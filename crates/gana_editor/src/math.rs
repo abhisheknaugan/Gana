@@ -1,4 +1,4 @@
-use gana_core::Transform;
+use gana_core::Affine;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -28,6 +28,9 @@ impl V3 {
     }
     pub fn from(a: [f32; 3]) -> Self {
         Self(a[0], a[1], a[2])
+    }
+    pub fn array(self) -> [f32; 3] {
+        [self.0, self.1, self.2]
     }
 }
 impl Add for V3 {
@@ -62,19 +65,6 @@ impl Neg for V3 {
 }
 
 pub const AXES: [V3; 3] = [V3(1., 0., 0.), V3(0., 1., 0.), V3(0., 0., 1.)];
-
-fn rotate_x(v: V3, a: f32) -> V3 {
-    let (s, c) = a.to_radians().sin_cos();
-    V3(v.0, c * v.1 - s * v.2, s * v.1 + c * v.2)
-}
-fn rotate_y(v: V3, a: f32) -> V3 {
-    let (s, c) = a.to_radians().sin_cos();
-    V3(c * v.0 + s * v.2, v.1, -s * v.0 + c * v.2)
-}
-fn rotate_z(v: V3, a: f32) -> V3 {
-    let (s, c) = a.to_radians().sin_cos();
-    V3(c * v.0 - s * v.1, s * v.0 + c * v.1, v.2)
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
@@ -149,17 +139,10 @@ impl Camera {
     }
 }
 
-pub fn hit_cube(origin: V3, direction: V3, transform: &Transform) -> Option<f32> {
-    let [rx, ry, rz] = transform.rotation;
-    let s = transform.scale;
-    if s.iter().any(|v| v.abs() < 0.001) {
-        return None;
-    }
-    let inverse = |v| rotate_x(rotate_y(rotate_z(v, -rz), -ry), -rx);
-    let a = inverse(origin - V3::from(transform.position));
-    let b = inverse(direction);
-    let o = [a.0 / s[0], a.1 / s[1], a.2 / s[2]];
-    let d = [b.0 / s[0], b.1 / s[1], b.2 / s[2]];
+pub fn hit_cube(origin: V3, direction: V3, world: Affine) -> Option<f32> {
+    let inverse = world.inverse()?;
+    let o = inverse.point(origin.array());
+    let d = inverse.vector(direction.array());
     let mut near = 0.0_f32;
     let mut far = f32::INFINITY;
     for i in 0..3 {
@@ -197,6 +180,7 @@ pub fn segment_distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> (f32, f3
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gana_core::Transform;
     #[test]
     fn center_ray_and_projection_agree() {
         let c = Camera::default();
@@ -212,7 +196,7 @@ mod tests {
             rotation: [0., 45., 0.],
             scale: [2., 1., 1.],
         };
-        assert!(hit_cube(V3(2., 0., 5.), V3(0., 0., -1.), &t).is_some());
-        assert!(hit_cube(V3(8., 0., 5.), V3(0., 0., -1.), &t).is_none());
+        assert!(hit_cube(V3(2., 0., 5.), V3(0., 0., -1.), Affine::from_transform(&t)).is_some());
+        assert!(hit_cube(V3(8., 0., 5.), V3(0., 0., -1.), Affine::from_transform(&t)).is_none());
     }
 }

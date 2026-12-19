@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 1";
+const HEADER: &str = "gana-scene 2";
 const MAX_OBJECTS: usize = 100_000;
 
 /// Write beside the destination and replace it only after the new data is complete.
@@ -43,13 +43,20 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     if scene.objects.len() > MAX_OBJECTS {
         return Err("Scene has too many objects".into());
     }
+    scene.world_transforms()?;
     let mut out = format!("{HEADER}\n");
     for object in &scene.objects {
         if object.name.is_empty() || object.name.len() > 1024 {
             return Err("Object name must contain 1 to 1024 bytes".into());
         }
         validate_transform(&object.transform)?;
-        out.push_str("object ");
+        write!(
+            &mut out,
+            "object {} {} ",
+            object.id,
+            object.parent.unwrap_or(0)
+        )
+        .map_err(|e| e.to_string())?;
         for byte in object.name.as_bytes() {
             write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
         }
@@ -69,9 +76,11 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
 
 pub fn decode(text: &str) -> Result<Scene, String> {
     let mut lines = text.lines();
-    if lines.next() != Some(HEADER) {
-        return Err("Unsupported scene format".into());
-    }
+    let legacy = match lines.next() {
+        Some(HEADER) => false,
+        Some("gana-scene 1") => true,
+        _ => return Err("Unsupported scene format".into()),
+    };
     let mut scene = Scene::default();
     for (index, line) in lines.enumerate() {
         if line.trim().is_empty() {
@@ -79,15 +88,23 @@ pub fn decode(text: &str) -> Result<Scene, String> {
         }
         let fail = || format!("Invalid scene data on line {}", index + 2);
         let parts: Vec<_> = line.split_whitespace().collect();
-        if parts.len() != 11
+        let name_index = if legacy { 1 } else { 3 };
+        if parts.len() != name_index + 10
             || parts[0] != "object"
-            || parts[1].len() % 2 != 0
-            || parts[1].len() > 2048
-            || !parts[1].is_ascii()
+            || parts[name_index].len() % 2 != 0
+            || parts[name_index].len() > 2048
+            || !parts[name_index].is_ascii()
         {
             return Err(fail());
         }
-        let bytes = parts[1]
+        let (id, parent) = if legacy {
+            (scene.objects.len() as u64 + 1, None)
+        } else {
+            let id = parts[1].parse::<u64>().map_err(|_| fail())?;
+            let parent = parts[2].parse::<u64>().map_err(|_| fail())?;
+            (id, (parent != 0).then_some(parent))
+        };
+        let bytes = parts[name_index]
             .as_bytes()
             .as_chunks::<2>()
             .0
@@ -102,7 +119,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             return Err(fail());
         }
         let mut values = [0.0; 9];
-        for (value, part) in values.iter_mut().zip(&parts[2..]) {
+        for (value, part) in values.iter_mut().zip(&parts[name_index + 1..]) {
             *value = part.parse().map_err(|_| fail())?;
         }
         let transform = Transform {
@@ -111,11 +128,17 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             scale: values[6..9].try_into().map_err(|_| fail())?,
         };
         validate_transform(&transform).map_err(|_| fail())?;
-        scene.objects.push(SceneObject { name, transform });
+        scene.objects.push(SceneObject {
+            id,
+            parent,
+            name,
+            transform,
+        });
         if scene.objects.len() > MAX_OBJECTS {
             return Err("Scene has too many objects".into());
         }
     }
+    scene.world_transforms()?;
     Ok(scene)
 }
 
@@ -152,6 +175,8 @@ mod tests {
         let mut scene = Scene::default();
         save(&path, &scene).unwrap();
         scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
             name: "Cube".into(),
             transform: Transform::default(),
         });
@@ -168,6 +193,8 @@ mod tests {
     fn scene_round_trip() {
         let scene = Scene {
             objects: vec![SceneObject {
+                id: 1,
+                parent: None,
                 name: "Cube α".into(),
                 transform: Transform::default(),
             }],
@@ -177,8 +204,19 @@ mod tests {
 
     #[test]
     fn rejects_invalid_data() {
-        assert!(decode("gana-scene 2\n").is_err());
+        assert!(decode("gana-scene 3\n").is_err());
         assert!(decode("gana-scene 1\nobject 41 NaN 0 0 0 0 0 1 1 1\n").is_err());
         assert!(decode("gana-scene 1\nobject 41 0 0 0 0 0 0 0 1 1\n").is_err());
+    }
+
+    #[test]
+    fn migrates_legacy_scenes_and_round_trips_parents() {
+        let mut scene =
+            decode("gana-scene 1\nobject 41 1 0 0 0 0 0 1 1 1\nobject 42 2 0 0 0 0 0 1 1 1\n")
+                .unwrap();
+        assert_eq!(scene.objects[1].id, 2);
+        scene.reparent(2, Some(1)).unwrap();
+        assert_eq!(decode(&encode(&scene).unwrap()).unwrap(), scene);
+        assert!(decode("gana-scene 2\nobject 1 2 41 0 0 0 0 0 0 1 1 1\n").is_err());
     }
 }

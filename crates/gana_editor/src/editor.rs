@@ -1,5 +1,6 @@
 use crate::math::{segment_distance, Camera, AXES, V3};
-use gana_core::{Scene, SceneObject, Transform};
+use gana_core::{Affine, Scene, SceneObject, Transform};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 pub const TOP: i32 = 52;
@@ -24,16 +25,18 @@ pub enum Command {
     Rotate,
     Scale,
     ToggleSnap,
+    SetParent,
+    ClearParent,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 14] = [
+pub const COMMANDS: [(Command, &str, &str); 16] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
     (Command::SaveAs, "Save scene as", "Ctrl+Shift+S"),
     (Command::AddCube, "Add cube", ""),
-    (Command::Duplicate, "Duplicate object", "Ctrl+D"),
-    (Command::Delete, "Delete object", "Delete"),
+    (Command::Duplicate, "Duplicate hierarchy", "Ctrl+D"),
+    (Command::Delete, "Delete hierarchy", "Delete"),
     (Command::Undo, "Undo", "Ctrl+Z"),
     (Command::Redo, "Redo", "Ctrl+Y"),
     (Command::Focus, "Focus selection", "F"),
@@ -41,6 +44,8 @@ pub const COMMANDS: [(Command, &str, &str); 14] = [
     (Command::Rotate, "Rotate tool", "2"),
     (Command::Scale, "Scale tool", "3"),
     (Command::ToggleSnap, "Toggle snapping", "G"),
+    (Command::SetParent, "Set parent", "P"),
+    (Command::ClearParent, "Clear parent", ""),
 ];
 
 #[derive(Default)]
@@ -136,6 +141,8 @@ pub struct Drag {
     pub direction: (f32, f32),
     pub original: Scene,
     pub transform: Transform,
+    pub parent_inverse: Affine,
+    pub world_position: V3,
 }
 
 pub struct Editor {
@@ -152,6 +159,7 @@ pub struct Editor {
     pub list_scroll: usize,
     pub snap: bool,
     pub palette: Option<Palette>,
+    pub parenting: Option<u64>,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
 }
@@ -172,10 +180,13 @@ impl Default for Editor {
             list_scroll: 0,
             snap: false,
             palette: None,
+            parenting: None,
             undo: Vec::new(),
             redo: Vec::new(),
         };
         e.scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
             name: "Cube".into(),
             transform: Transform {
                 position: [0., 0.5, 0.],
@@ -211,20 +222,35 @@ impl Editor {
         }
         self.edit = None;
         self.drag = None;
+        self.parenting = None;
     }
     pub fn undo(&mut self) {
+        let selected_id = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id);
         if let Some(old) = self.undo.pop() {
             self.redo.push(std::mem::replace(&mut self.scene, old));
             self.dirty = true;
             self.normalize_selection();
+            self.selected =
+                selected_id.and_then(|id| self.scene.objects.iter().position(|o| o.id == id));
+            self.reveal_selection();
             self.status = "Undo".into();
         }
     }
     pub fn redo(&mut self) {
+        let selected_id = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id);
         if let Some(next) = self.redo.pop() {
             self.undo.push(std::mem::replace(&mut self.scene, next));
             self.dirty = true;
             self.normalize_selection();
+            self.selected =
+                selected_id.and_then(|id| self.scene.objects.iter().position(|o| o.id == id));
+            self.reveal_selection();
             self.status = "Redo".into();
         }
     }
@@ -241,6 +267,14 @@ impl Editor {
         format!("{base} {}", self.scene.objects.len())
     }
     pub fn add_cube(&mut self) {
+        if self.scene.objects.len() >= 100_000 {
+            self.status = "Scene object limit reached".into();
+            return;
+        }
+        let Some(id) = self.scene.next_id() else {
+            self.status = "No object IDs available".into();
+            return;
+        };
         self.checkpoint();
         let name = self.unique_name("Cube");
         let x = if self.scene.objects.is_empty() {
@@ -249,6 +283,8 @@ impl Editor {
             self.scene.objects.len() as f32 * 1.5
         };
         self.scene.objects.push(SceneObject {
+            id,
+            parent: None,
             name,
             transform: Transform {
                 position: [x, 0.5, 0.],
@@ -260,32 +296,104 @@ impl Editor {
         self.status = "Cube added".into();
     }
     pub fn duplicate(&mut self) {
-        if let Some(mut obj) = self
+        let Some(root) = self
             .selected
             .and_then(|i| self.scene.objects.get(i))
-            .cloned()
+            .map(|o| o.id)
+        else {
+            return;
+        };
+        let (Ok(indices), Some(first)) = (self.scene.subtree(root), self.scene.next_id()) else {
+            return;
+        };
+        if first.checked_add(indices.len() as u64 - 1).is_none()
+            || self.scene.objects.len() + indices.len() > 100_000
         {
-            self.checkpoint();
-            obj.name = self.unique_name(&obj.name);
-            obj.transform.position[0] += 1.5;
-            self.scene.objects.push(obj);
-            self.selected = Some(self.scene.objects.len() - 1);
-            self.reveal_selection();
-            self.status = "Object duplicated".into();
+            self.status = "Cannot duplicate this hierarchy".into();
+            return;
         }
+        let remap: HashMap<_, _> = indices
+            .iter()
+            .enumerate()
+            .map(|(n, &i)| (self.scene.objects[i].id, first + n as u64))
+            .collect();
+        let mut copies = Vec::with_capacity(indices.len());
+        for i in indices {
+            let mut object = self.scene.objects[i].clone();
+            let is_root = object.id == root;
+            object.id = remap[&object.id];
+            object.parent = object.parent.map(|p| remap.get(&p).copied().unwrap_or(p));
+            if is_root {
+                object.name = self.unique_name(&object.name);
+                object.transform.position[0] += 1.5;
+            }
+            copies.push(object);
+        }
+        self.checkpoint();
+        self.selected = Some(self.scene.objects.len());
+        self.scene.objects.extend(copies);
+        self.reveal_selection();
+        self.status = "Hierarchy duplicated".into();
     }
     pub fn delete(&mut self) {
         if let Some(i) = self.selected.filter(|i| *i < self.scene.objects.len()) {
+            let Ok(indices) = self.scene.subtree(self.scene.objects[i].id) else {
+                return;
+            };
+            let ids: HashSet<_> = indices
+                .iter()
+                .map(|&index| self.scene.objects[index].id)
+                .collect();
             self.checkpoint();
-            self.scene.objects.remove(i);
+            self.scene.objects.retain(|o| !ids.contains(&o.id));
             self.selected = None;
             self.edit = None;
-            self.status = "Object deleted".into();
+            self.parenting = None;
+            self.list_scroll = 0;
+            self.status = "Hierarchy deleted".into();
         }
     }
     fn reveal_selection(&mut self) {
-        if let Some(i) = self.selected {
-            self.list_scroll = i.saturating_sub(6);
+        if let (Some(i), Ok(order)) = (self.selected, self.scene.hierarchy_order()) {
+            if let Some(row) = order.iter().position(|&(index, _)| index == i) {
+                self.list_scroll = row.saturating_sub(6);
+            }
+        }
+    }
+    pub fn begin_parent(&mut self) {
+        if let Some(id) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id)
+        {
+            self.parenting = Some(id);
+            self.status =
+                "Click parent in Scene -- local transform stays the same -- Esc to cancel".into();
+        }
+    }
+    pub fn apply_parent(&mut self, parent: Option<u64>) {
+        let Some(child) = self.parenting.take().or_else(|| {
+            self.selected
+                .and_then(|i| self.scene.objects.get(i))
+                .map(|o| o.id)
+        }) else {
+            return;
+        };
+        let mut next = self.scene.clone();
+        match next.reparent(child, parent) {
+            Ok(()) if next != self.scene => {
+                self.checkpoint();
+                self.scene = next;
+                self.reveal_selection();
+                self.status = if parent.is_some() {
+                    "Parent set"
+                } else {
+                    "Parent cleared"
+                }
+                .into();
+            }
+            Ok(()) => self.status = "Parent unchanged".into(),
+            Err(error) => self.status = error,
         }
     }
     pub fn replace_scene(&mut self, scene: Scene, path: Option<PathBuf>) {
@@ -294,6 +402,7 @@ impl Editor {
         self.selected = None;
         self.edit = None;
         self.drag = None;
+        self.parenting = None;
         self.undo.clear();
         self.redo.clear();
         self.dirty = false;
@@ -356,12 +465,19 @@ impl Editor {
                 Ok(v) if v.is_finite() && (g != 2 || (0.001..=10_000.).contains(&v)) => {
                     let t = &self.scene.objects[i].transform;
                     if [t.position, t.rotation, t.scale][g][a] != v {
-                        self.checkpoint();
-                        let t = &mut self.scene.objects[i].transform;
+                        let mut next = self.scene.clone();
+                        let t = &mut next.objects[i].transform;
                         match g {
                             0 => t.position[a] = v,
                             1 => t.rotation[a] = v,
                             _ => t.scale[a] = v,
+                        }
+                        match next.world_transforms() {
+                            Ok(_) => {
+                                self.checkpoint();
+                                self.scene = next;
+                            }
+                            Err(error) => self.status = error,
                         }
                     }
                 }
@@ -371,13 +487,21 @@ impl Editor {
         }
     }
     pub fn gizmo(&self, w: f32, h: f32) -> Option<Gizmo> {
-        let o = self.selected.and_then(|i| self.scene.objects.get(i))?;
-        let p = V3::from(o.transform.position);
+        let world = self.scene.world_transforms().ok()?;
+        self.gizmo_at(*world.get(self.selected?)?, w, h)
+    }
+    pub fn gizmo_at(&self, world: Affine, w: f32, h: f32) -> Option<Gizmo> {
+        let p = V3::from(world.translation);
         let center = self.camera.project(p, w, h)?;
         let size = ((p - self.camera.position).length() * 0.14).clamp(0.35, 1000.);
         let mut ends = [center; 3];
         for a in 0..3 {
-            ends[a] = self.camera.project(p + AXES[a] * size, w, h)?;
+            let axis = if self.mode == Mode::Move {
+                AXES[a]
+            } else {
+                V3::from(world.basis[a]).unit()
+            };
+            ends[a] = self.camera.project(p + axis * size, w, h)?;
         }
         Some((center, ends))
     }
@@ -406,12 +530,31 @@ impl Editor {
         else {
             return false;
         };
+        let Some(index) = self.selected else {
+            return false;
+        };
+        let Ok(world) = self.scene.world_transforms() else {
+            return false;
+        };
+        let parent_inverse = if let Some(parent) = self.scene.objects[index].parent {
+            let Some(parent_index) = self.scene.objects.iter().position(|o| o.id == parent) else {
+                return false;
+            };
+            let Some(inverse) = world[parent_index].inverse() else {
+                return false;
+            };
+            inverse
+        } else {
+            Affine::default()
+        };
         self.drag = Some(Drag {
             axis,
             start: p,
             direction: (dx / len, dy / len),
             original: self.scene.clone(),
             transform,
+            parent_inverse,
+            world_position: V3::from(world[index].translation),
         });
         true
     }
@@ -421,17 +564,19 @@ impl Editor {
             return;
         };
         let delta = (p.0 - d.start.0) * d.direction.0 + (p.1 - d.start.1) * d.direction.1;
-        let factor = (V3::from(d.transform.position) - self.camera.position).length() * 0.0018;
+        let factor = (d.world_position - self.camera.position).length() * 0.0018;
         let t = &mut self.scene.objects[i].transform;
         *t = d.transform.clone();
         match self.mode {
             Mode::Move => {
-                let value = t.position[d.axis] + delta * factor;
-                t.position[d.axis] = if self.snap {
+                let mut position = d.world_position.array();
+                let value = position[d.axis] + delta * factor;
+                position[d.axis] = if self.snap {
                     snap_value(value, 1.)
                 } else {
                     value
                 };
+                t.position = d.parent_inverse.point(position);
             }
             Mode::Rotate => {
                 let value = t.rotation[d.axis] + delta * 0.7;
@@ -455,6 +600,9 @@ impl Editor {
         if let Some(d) = self.drag.take() {
             if cancel {
                 self.scene = d.original;
+            } else if self.scene.world_transforms().is_err() {
+                self.scene = d.original;
+                self.status = "Transform exceeds world limits".into();
             } else if self.scene != d.original {
                 self.undo.push(d.original);
                 if self.undo.len() > 100 {
@@ -470,11 +618,12 @@ impl Editor {
         let ray = self.camera.ray(p.0, p.1, w, h);
         self.selected = self
             .scene
-            .objects
-            .iter()
+            .world_transforms()
+            .unwrap_or_default()
+            .into_iter()
             .enumerate()
-            .filter_map(|(i, o)| {
-                crate::math::hit_cube(self.camera.position, ray, &o.transform).map(|d| (i, d))
+            .filter_map(|(i, world)| {
+                crate::math::hit_cube(self.camera.position, ray, world).map(|d| (i, d))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i);
@@ -492,10 +641,17 @@ impl Editor {
         self.camera.position = self.camera.position + v.unit() * (dt * if fast { 18. } else { 6. });
     }
     pub fn focus(&mut self) {
-        if let Some(o) = self.selected.and_then(|i| self.scene.objects.get(i)) {
-            let size = o.transform.scale.iter().copied().fold(1.0_f32, f32::max);
+        if let Some(world) = self
+            .selected
+            .and_then(|i| self.scene.world_transforms().ok()?.get(i).copied())
+        {
+            let size = world
+                .basis
+                .map(|v| V3::from(v).length())
+                .into_iter()
+                .fold(1.0_f32, f32::max);
             self.camera.position =
-                V3::from(o.transform.position) - self.camera.forward() * (size * 3.5);
+                V3::from(world.translation) - self.camera.forward() * (size * 3.5);
         }
     }
 }
@@ -508,11 +664,54 @@ fn snap_value(value: f32, step: f32) -> f32 {
 mod tests {
     use super::*;
     #[test]
+    fn parenting_duplicate_delete_and_undo() {
+        let mut e = Editor::default();
+        e.add_cube();
+        e.begin_parent();
+        e.apply_parent(Some(1));
+        assert_eq!(e.scene.objects[1].parent, Some(1));
+        e.selected = Some(0);
+        e.begin_parent();
+        e.apply_parent(Some(2));
+        assert_eq!(e.scene.objects[0].parent, None);
+        e.duplicate();
+        assert_eq!(e.scene.objects.len(), 4);
+        assert_eq!(e.scene.objects[3].parent, Some(e.scene.objects[2].id));
+        e.delete();
+        assert_eq!(e.scene.objects.len(), 2);
+        e.undo();
+        assert_eq!(e.scene.objects.len(), 4);
+        assert!(e.scene.world_transforms().is_ok());
+    }
+    #[test]
+    fn moving_child_in_world_space_respects_parent_transform() {
+        let mut e = Editor::default();
+        e.scene.objects[0].transform.rotation[1] = 90.;
+        e.scene.objects[0].transform.scale = [2., 1., 3.];
+        e.add_cube();
+        e.apply_parent(Some(1));
+        let world = e.scene.world_transforms().unwrap();
+        let before = V3::from(world[1].translation);
+        e.drag = Some(Drag {
+            axis: 0,
+            start: (0., 0.),
+            direction: (1., 0.),
+            original: e.scene.clone(),
+            transform: e.scene.objects[1].transform.clone(),
+            parent_inverse: world[0].inverse().unwrap(),
+            world_position: before,
+        });
+        e.drag_gizmo((100., 0.));
+        let after = V3::from(e.scene.world_transforms().unwrap()[1].translation);
+        assert!(after.0 > before.0);
+        assert!((after.1 - before.1).abs() < 0.0001 && (after.2 - before.2).abs() < 0.0001);
+    }
+    #[test]
     fn command_search_and_navigation() {
         let mut palette = Palette::default();
         assert_eq!(palette.matches().len(), COMMANDS.len());
         palette.step(-1);
-        assert_eq!(palette.current(), Some(Command::ToggleSnap));
+        assert_eq!(palette.current(), Some(Command::ClearParent));
         palette.input('s');
         palette.input('n');
         assert_eq!(palette.current(), Some(Command::ToggleSnap));
@@ -534,6 +733,8 @@ mod tests {
             direction: (1., 0.),
             transform: original.objects[0].transform.clone(),
             original: original.clone(),
+            parent_inverse: Affine::default(),
+            world_position: V3(0., 0.5, 0.),
         });
         e.drag_gizmo((30., 0.));
         assert_eq!(e.scene.objects[0].transform.rotation[1], 15.);

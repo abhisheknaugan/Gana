@@ -198,6 +198,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::Rotate => e.mode = Mode::Rotate,
         Command::Scale => e.mode = Mode::Scale,
         Command::ToggleSnap => e.toggle_snap(),
+        Command::SetParent => e.begin_parent(),
+        Command::ClearParent => e.apply_parent(None),
     }
 }
 fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
@@ -214,6 +216,20 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         e.palette = None;
         if let Some(command) = command {
             execute(hwnd, e, command);
+        }
+        return;
+    }
+    if e.parenting.is_some() {
+        if x >= vw && (88..256).contains(&y) {
+            let row = e.list_scroll + ((y - 88) / 24) as usize;
+            if let Some((index, _)) = e
+                .scene
+                .hierarchy_order()
+                .ok()
+                .and_then(|order| order.get(row).copied())
+            {
+                e.apply_parent(Some(e.scene.objects[index].id));
+            }
         }
         return;
     }
@@ -237,8 +253,13 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
     } else if x >= vw {
         let py = y as f32;
         if (88. ..256.).contains(&py) {
-            let index = e.list_scroll + ((y - 88) / 24) as usize;
-            if index < e.scene.objects.len() {
+            let row = e.list_scroll + ((y - 88) / 24) as usize;
+            if let Some((index, _)) = e
+                .scene
+                .hierarchy_order()
+                .ok()
+                .and_then(|order| order.get(row).copied())
+            {
                 e.selected = Some(index);
                 e.status = "Object selected".into();
             }
@@ -401,7 +422,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             KEY => {
                 let ctrl = key_down(0x11);
                 let shift = key_down(0x10);
-                if let Some(palette) = &mut e.palette {
+                if e.parenting.is_some() {
+                    if wp == 27 || wp == 80 {
+                        e.parenting = None;
+                        e.status = "Parenting cancelled".into();
+                    } else {
+                        return false;
+                    }
+                } else if let Some(palette) = &mut e.palette {
                     match wp {
                         38 => palette.step(-1),
                         40 => palette.step(1),
@@ -442,9 +470,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         46 => e.delete(),
                         70 => e.focus(),
                         71 => e.toggle_snap(),
+                        80 => e.begin_parent(),
                         49 => e.mode = Mode::Move,
                         50 => e.mode = Mode::Rotate,
                         51 => e.mode = Mode::Scale,
+                        27 if e.parenting.take().is_some() => {
+                            e.status = "Parenting cancelled".into()
+                        }
                         27 => e.finish_gizmo(true),
                         _ => return false,
                     }

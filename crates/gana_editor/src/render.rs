@@ -107,7 +107,7 @@ const EDGES: [[usize; 2]; 12] = [
     [2, 6],
     [3, 7],
 ];
-fn world(e: &Editor) {
+fn world(e: &Editor, transforms: &[gana_core::Affine]) {
     unsafe {
         glBegin(LINES);
     }
@@ -129,15 +129,10 @@ fn world(e: &Editor) {
     unsafe {
         glEnd();
     }
-    for (i, o) in e.scene.objects.iter().enumerate() {
-        let t = &o.transform;
+    for (i, transform) in transforms.iter().enumerate() {
         unsafe {
             glPushMatrix();
-            glTranslatef(t.position[0], t.position[1], t.position[2]);
-            glRotatef(t.rotation[2], 0., 0., 1.);
-            glRotatef(t.rotation[1], 0., 1., 0.);
-            glRotatef(t.rotation[0], 1., 0., 0.);
-            glScalef(t.scale[0], t.scale[1], t.scale[2]);
+            glMultMatrixf(transform.matrix().as_ptr());
             glBegin(QUADS);
         }
         for (face, c) in FACES.iter().zip([0.48, 0.62, 0.40, 0.52, 0.78, 0.32]) {
@@ -198,7 +193,8 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glLoadIdentity();
         glMultMatrixf(e.camera.view_matrix().as_ptr());
     }
-    world(e);
+    let transforms = e.scene.world_transforms().unwrap_or_default();
+    world(e, &transforms);
     unsafe {
         glDisable(DEPTH_TEST);
         glViewport(0, 0, w, h);
@@ -233,7 +229,11 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     button(base, 608., 66., "Snap", e.snap);
     button(base, 690., 82., "Search", e.palette.is_some());
     label(base, 14., 57., "Viewport", 0.65);
-    if let Some(((cx, cy), ends)) = e.gizmo(vw as f32, vh as f32) {
+    if let Some(((cx, cy), ends)) = e
+        .selected
+        .and_then(|i| transforms.get(i))
+        .and_then(|&world| e.gizmo_at(world, vw as f32, vh as f32))
+    {
         for (i, (ex, ey)) in ends.iter().enumerate() {
             let c = [0.98, 0.72, 0.48][i];
             line(cx, cy + TOP as f32, *ex, *ey + TOP as f32, c);
@@ -252,20 +252,47 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glEnable(SCISSOR);
         glScissor(vw, BOTTOM, (w - vw).max(0), (h - TOP - BOTTOM).max(0));
     }
-    label(base, x + 12., 60., "Scene", 1.);
-    for row in 0..7 {
-        let idx = e.list_scroll + row;
+    label(
+        base,
+        x + 12.,
+        60.,
+        if e.parenting.is_some() {
+            "Scene -- pick parent"
+        } else {
+            "Scene"
+        },
+        1.,
+    );
+    let order = e.scene.hierarchy_order().unwrap_or_default();
+    for (row, &(idx, depth)) in order.iter().skip(e.list_scroll).take(7).enumerate() {
         let y = 88. + row as f32 * 24.;
         if let Some(o) = e.scene.objects.get(idx) {
             if e.selected == Some(idx) {
                 rect(x + 8., y, 244., 23., 0.18);
             }
-            let name: String = o.name.chars().take(28).collect();
-            label(base, x + 16., y + 3., &name, 0.94);
+            let indent = depth.min(6) as f32 * 12.;
+            if depth > 0 {
+                label(base, x + 12. + indent - 8., y + 3., ">", 0.55);
+            }
+            let name: String = o
+                .name
+                .chars()
+                .take(28usize.saturating_sub(depth.min(6) * 2))
+                .collect();
+            label(base, x + 16. + indent, y + 3., &name, 0.94);
         }
     }
     line(x + 12., 262., x + 248., 262., 0.20);
-    label(base, x + 12., 272., "Inspector", 1.);
+    let inspector = if e
+        .selected
+        .and_then(|i| e.scene.objects.get(i))
+        .is_some_and(|o| o.parent.is_some())
+    {
+        "Inspector -- local"
+    } else {
+        "Inspector"
+    };
+    label(base, x + 12., 272., inspector, 1.);
     if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
         let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
             let editing = e.edit.as_ref().filter(|v| v.field == id);

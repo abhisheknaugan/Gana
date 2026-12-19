@@ -24,3 +24,5 @@ The top bar contains scene actions and transform tools. The viewport occupies th
 The prototype uses grayscale controls and flat backgrounds. The text renderer currently displays characters outside printable ASCII as question marks, although scene names are stored as UTF-8. A broader text system is still needed.
 
 Command search opens a compact panel over the viewport. Results match command names and shortcuts. Arrow keys, Enter, Escape and clicking a result are supported. Snapping is a visible toolbar toggle with a keyboard shortcut.
+
+The Scene list indents children. Select a child and press P, then click its new parent in the list. Escape cancels the operation. Clear parent is available in command search. The inspector labels child transforms as local.

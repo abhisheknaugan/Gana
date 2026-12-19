@@ -1,6 +1,9 @@
 //! Shared scene data for the Gana editor and runtime.
 
+mod affine;
+mod hierarchy;
 pub mod scene_io;
+pub use affine::Affine;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transform {
@@ -22,6 +25,9 @@ impl Default for Transform {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneObject {
+    /// Stable within a scene, even when objects are reordered.
+    pub id: u64,
+    pub parent: Option<u64>,
     pub name: String,
     pub transform: Transform,
 }
@@ -38,6 +44,8 @@ mod tests {
     #[test]
     fn new_objects_have_identity_transform() {
         let object = SceneObject {
+            id: 1,
+            parent: None,
             name: "Cube".into(),
             transform: Transform::default(),
         };
