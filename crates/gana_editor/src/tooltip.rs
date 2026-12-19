@@ -110,10 +110,20 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
             text: "Drag to resize the panel dock",
         });
     }
-    let left = geometry.panel_x?;
+    let primary = geometry.panel_x?;
+    let split = geometry.inspector_x.is_some_and(|ix| ix != primary);
+    let on_inspector = split
+        && geometry
+            .inspector_x
+            .is_some_and(|ix| (ix..ix + geometry.panel_width).contains(&x));
+    let left = if on_inspector {
+        geometry.inspector_x?
+    } else {
+        primary
+    };
     let actual_y = y;
-    let y = if editor.dock.inspector_visible && !editor.dock.scene_visible {
-        y - editor.dock.inspector_offset()
+    let y = if on_inspector || (editor.dock.inspector_visible && !editor.dock.scene_visible) {
+        y - geometry.inspector_offset
     } else {
         y
     };
@@ -165,7 +175,7 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
             None
         };
     }
-    if !editor.dock.inspector_visible {
+    if !editor.dock.inspector_visible || (split && !on_inspector) {
         return None;
     }
     if (266..300).contains(&y) {
@@ -364,6 +374,29 @@ mod tests {
         );
         editor.dock.toggle_inspector();
         assert!(target_at(20, 110, 1000, 700, &editor).is_none());
+    }
+
+    #[test]
+    fn separate_inspector_hints_follow_its_side() {
+        let mut editor = Editor::default();
+        editor.dock.dock_inspector(crate::dock::Side::Left);
+        assert_eq!(
+            target_at(20, 110, 1200, 700, &editor).unwrap().text,
+            "Edit the object name"
+        );
+        assert_eq!(
+            target_at(246, 70, 1200, 700, &editor).unwrap().text,
+            "Hide the inspector"
+        );
+        assert_eq!(
+            target_at(1186, 70, 1200, 700, &editor).unwrap().text,
+            "Hide the scene panel"
+        );
+        assert!(target_at(1150, 320, 1200, 700, &editor).is_none());
+        assert_eq!(
+            target_at(260, 100, 1200, 700, &editor).unwrap().text,
+            "Drag to resize the panel dock"
+        );
     }
 
     #[test]

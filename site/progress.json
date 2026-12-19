@@ -388,7 +388,12 @@
             "evidence": "crates/gana_editor/src/dock.rs#panels_toggle_independently_and_restore"
           },
           {
-            "name": "Independent docking and floating windows",
+            "name": "Inspector docks separately from Scene",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/dock.rs#separate_docks_keep_viewport_and_dividers_consistent"
+          },
+          {
+            "name": "Floating windows",
             "status": "todo"
           },
           {

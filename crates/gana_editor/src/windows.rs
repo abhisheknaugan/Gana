@@ -36,7 +36,7 @@ struct Window {
     tick: Instant,
     hover: tooltip::Hover,
     dock_drag: Option<Side>,
-    dock_resize: Option<i32>,
+    dock_resize: Option<(i32, Side)>,
     smoke: bool,
     painted: bool,
     normal_smoke: bool,
@@ -235,10 +235,12 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ImportMesh => import_mesh(hwnd, e),
         Command::SceneLighting => e.show_lighting(),
         Command::DockLeft => {
+            e.dock.join_inspector();
             e.dock.move_to(Side::Left);
             e.status = "Panels docked left".into();
         }
         Command::DockRight => {
+            e.dock.join_inspector();
             e.dock.move_to(Side::Right);
             e.status = "Panels docked right".into();
         }
@@ -269,6 +271,18 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             }
             .into();
         }
+        Command::DockInspectorLeft => {
+            e.dock.dock_inspector(Side::Left);
+            e.status = "Inspector docked left".into();
+        }
+        Command::DockInspectorRight => {
+            e.dock.dock_inspector(Side::Right);
+            e.status = "Inspector docked right".into();
+        }
+        Command::JoinInspector => {
+            e.dock.join_inspector();
+            e.status = "Inspector joined to scene".into();
+        }
         Command::ResetLayout => {
             e.dock = dock::Dock::default();
             e.status = "Panel layout reset".into();
@@ -294,6 +308,23 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         }
         return;
     }
+    let split = geometry
+        .inspector_x
+        .is_some_and(|ix| Some(ix) != geometry.panel_x);
+    let on_inspector = split
+        && y >= TOP
+        && y < h - BOTTOM
+        && geometry
+            .inspector_x
+            .is_some_and(|ix| (ix..ix + geometry.panel_width).contains(&x));
+    let (x, y) = if on_inspector {
+        (
+            vw + x - geometry.inspector_x.unwrap(),
+            y - geometry.inspector_offset,
+        )
+    } else {
+        (x, y)
+    };
     if e.parenting.is_some() {
         if e.dock.scene_visible && geometry.panel_x.is_some() && x >= vw && (88..256).contains(&y) {
             let row = e.list_scroll + ((y - 88) / 24) as usize;
@@ -320,7 +351,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
     } else if y >= h - BOTTOM {
     } else if geometry.panel_x.is_some() && x >= vw && x < vw + geometry.panel_width {
         let y = if e.dock.inspector_visible && !e.dock.scene_visible {
-            y - e.dock.inspector_offset()
+            y - geometry.inspector_offset
         } else {
             y
         };
@@ -329,6 +360,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             return;
         }
         if e.dock.inspector_visible
+            && (!split || on_inspector)
             && (266..300).contains(&y)
             && x - vw >= geometry.panel_width - 20
         {
@@ -362,7 +394,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 e.lighting_view = false;
                 e.status = "Object selected".into();
             }
-        } else if e.dock.inspector_visible && y >= 266 {
+        } else if e.dock.inspector_visible && (!split || on_inspector) && y >= 266 {
             if (266..300).contains(&y) {
                 if e.lighting_view {
                     match x - vw {
@@ -670,12 +702,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 KillTimer(hwnd, 2);
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
-                if e.palette.is_none()
-                    && e.parenting.is_none()
-                    && dock::divider_at(x, y, e.dock.geometry(w), h)
+                if let Some(side) = dock::divider_side_at(x, y, e.dock.geometry(w), h)
+                    .filter(|_| e.palette.is_none() && e.parenting.is_none())
                 {
                     e.commit_edit();
-                    win.dock_resize = Some(e.dock.width);
+                    win.dock_resize = Some((e.dock.width, side));
                     e.status = "Resize panel dock".into();
                     SetCapture(hwnd);
                 } else if e.palette.is_none()
@@ -725,9 +756,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             MOVE => {
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
-                if win.dock_resize.is_some() {
+                if let Some((_, side)) = win.dock_resize {
                     SetCursor(LoadCursorW(0, 32644usize as *const u16));
-                    e.dock.resize(x, w);
+                    e.dock.resize(x, w, side);
                     invalidate(hwnd);
                     return true;
                 }
@@ -785,7 +816,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             CAPTURE_CHANGED | KILL_FOCUS => {
-                if let Some(width) = win.dock_resize.take() {
+                if let Some((width, _)) = win.dock_resize.take() {
                     e.dock.width = width;
                 }
                 win.dock_drag = None;
@@ -845,7 +876,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 win.hover.clear();
                 KillTimer(hwnd, 2);
                 if wp == 27 {
-                    if let Some(width) = win.dock_resize.take() {
+                    if let Some((width, _)) = win.dock_resize.take() {
                         e.dock.width = width;
                         ReleaseCapture();
                         e.status = "Panel resize cancelled".into();
@@ -1020,6 +1051,7 @@ pub fn run() -> Result<(), String> {
     let dock_smoke = std::env::args().any(|a| a == "--dock-left-smoke-test");
     let hidden_smoke = std::env::args().any(|a| a == "--panels-hidden-smoke-test");
     let inspector_smoke = std::env::args().any(|a| a == "--inspector-only-smoke-test");
+    let split_smoke = std::env::args().any(|a| a == "--split-dock-smoke-test");
     let scene_smoke = std::env::args().any(|a| a == "--scene-only-smoke-test");
     let interactive = !std::env::args().skip(1).any(|a| a.starts_with("--"));
     let layout_path = if interactive {
@@ -1032,6 +1064,9 @@ pub fn run() -> Result<(), String> {
     }
     if dock_smoke {
         editor.dock.move_to(Side::Left);
+    }
+    if split_smoke {
+        editor.dock.dock_inspector(Side::Left);
     }
     if inspector_smoke {
         editor.dock.scene_visible = false;
@@ -1126,6 +1161,7 @@ pub fn run() -> Result<(), String> {
             }
         };
         let smoke = dock_smoke
+            || split_smoke
             || inspector_smoke
             || scene_smoke
             || hidden_smoke

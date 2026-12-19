@@ -512,12 +512,21 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             (h - TOP - BOTTOM).max(0) as f32,
             0.035,
         );
-        let edge = if vx > 0 {
-            x + geometry.panel_width as f32
-        } else {
-            x
-        };
-        line(edge, TOP as f32, edge, bottom, 0.20);
+        if let Some(ix) = geometry.inspector_x.filter(|&ix| ix as f32 != x) {
+            rect(
+                ix as f32,
+                TOP as f32,
+                geometry.panel_width as f32,
+                (h - TOP - BOTTOM).max(0) as f32,
+                0.035,
+            );
+        }
+        if vx > 0 {
+            line(vx as f32, TOP as f32, vx as f32, bottom, 0.20);
+        }
+        if vx + vw < w {
+            line((vx + vw) as f32, TOP as f32, (vx + vw) as f32, bottom, 0.20);
+        }
     }
     rect(0., bottom, w as f32, BOTTOM as f32, 0.025);
     line(0., 51., w as f32, 51., 0.20);
@@ -635,12 +644,19 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             }
         }
         if e.dock.inspector_visible {
-            let offset = e.dock.inspector_offset();
+            let offset = geometry.inspector_offset;
+            let inspector_x = geometry.inspector_x.unwrap_or(x as i32);
             unsafe {
+                glScissor(
+                    inspector_x,
+                    BOTTOM,
+                    geometry.panel_width,
+                    (h - TOP - BOTTOM).max(0),
+                );
                 glPushMatrix();
-                glTranslatef(0., offset as f32, 0.);
+                glTranslatef(inspector_x as f32 - x, offset as f32, 0.);
             }
-            if e.dock.scene_visible {
+            if e.dock.scene_visible && geometry.inspector_offset == 0 {
                 line(
                     x + 12.,
                     262.,
