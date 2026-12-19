@@ -2,7 +2,9 @@
 
 Gana is an open-source game engine being built in Rust. The aim is to make realistic open-world games easier to create, with a spacious editor and visual scripting for game logic.
 
-The project is at its first development stage. The repository currently contains a Rust workspace and basic scene data. The graphical editor, renderer and visual scripting system are planned and are not available yet.
+The first Windows editor prototype is available. It opens a 3D viewport with a grid and editable cubes. You can select objects, change their transforms, and save or reopen scenes.
+
+The production renderer, standalone runtime, asset pipeline and visual scripting are still planned.
 
 ## Getting started
 
@@ -13,7 +15,25 @@ cargo test --workspace
 cargo run -p gana_editor
 ```
 
-The editor command currently prints a startup message in the terminal. A 3D window is part of the next milestone.
+On Windows, the editor command opens the native editor window. On other platforms it prints a message explaining the current platform requirement. Core scene tests run on all supported CI hosts.
+
+## Editor controls
+
+| Action | Control |
+| --- | --- |
+| Select an object | Click it in the viewport or scene list |
+| Add a cube | Click + Cube |
+| Move, rotate or scale | Choose a tool or press 1, 2 or 3, then drag an axis handle |
+| Edit properties | Click a name or transform field, type and press Enter |
+| Fly the camera | Hold the right mouse button and use WASD, Q and E |
+| Look or zoom | Drag with the right mouse button or use the mouse wheel |
+| Focus selection | F |
+| Duplicate or delete | Ctrl+D or Delete |
+| Undo or redo | Ctrl+Z or Ctrl+Y |
+| New, open or save | Ctrl+N, Ctrl+O or Ctrl+S |
+| Save as | Ctrl+Shift+S |
+
+Escape cancels an active field edit or transform drag. Scenes use the versioned `.gana` format.
 
 Windows developers also need the Visual Studio C++ build tools and Windows SDK. See [Windows development](docs/windows-setup.md) for setup and build commands.
 
@@ -28,7 +48,7 @@ Windows developers also need the Visual Studio C++ build tools and Windows SDK. 
 
 ## Current milestone
 
-The first editor milestone is a 3D viewport with a camera, grid, object selection and transform controls. Scene saving and loading follow as part of the same milestone.
+The viewport prototype includes camera navigation, selection, transform controls, basic undo and redo, and scene save and load. Parenting, snapping, dockable panels and a production graphics backend remain open.
 
 See the [architecture](docs/architecture.md) for system boundaries and the full development sequence. The [roadmap](docs/roadmap.md) tracks planned systems and the [editor design notes](docs/editor-design.md) cover interface guidelines.
 

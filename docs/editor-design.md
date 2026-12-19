@@ -16,3 +16,9 @@ The editor should be easy to understand and leave most of the screen for the vie
 - Make selection and keyboard focus visible.
 - Provide undo for scene edits.
 - Keep advanced settings available without crowding the main view.
+
+## Current layout
+
+The top bar contains scene actions and transform tools. The viewport occupies the remaining workspace beside a scene list and inspector. The bottom bar shows the current action and navigation shortcuts.
+
+The prototype uses grayscale controls and flat backgrounds. The text renderer currently displays characters outside printable ASCII as question marks, although scene names are stored as UTF-8. A broader text system is still needed.

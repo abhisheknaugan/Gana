@@ -1,9 +1,22 @@
-use gana_core::Scene;
+#![cfg_attr(not(windows), allow(dead_code))]
+
+#[cfg(any(windows, test))]
+mod editor;
+#[cfg(any(windows, test))]
+mod math;
+#[cfg(windows)]
+mod native;
+#[cfg(windows)]
+mod render;
+#[cfg(windows)]
+mod windows;
 
 fn main() {
-    let scene = Scene::default();
-    println!(
-        "Gana editor foundation: {} scene objects",
-        scene.objects.len()
-    );
+    #[cfg(windows)]
+    if let Err(error) = windows::run() {
+        eprintln!("Gana editor: {error}");
+        std::process::exit(1);
+    }
+    #[cfg(not(windows))]
+    eprintln!("The native Gana editor viewport currently requires Windows.");
 }

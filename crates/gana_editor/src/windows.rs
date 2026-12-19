@@ -1,0 +1,554 @@
+use crate::{
+    editor::{Editor, Field, Mode, BOTTOM, PANEL, TOP},
+    math::V3,
+    native::*,
+    render,
+};
+use gana_core::{scene_io, Scene};
+use std::{
+    cell::RefCell, ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr, time::Instant,
+};
+
+const PAINT: u32 = 0x000f;
+const CLOSE: u32 = 0x0010;
+const DESTROY: u32 = 0x0002;
+const SIZE: u32 = 0x0005;
+const ERASE: u32 = 0x0014;
+const KEY: u32 = 0x0100;
+const CHAR: u32 = 0x0102;
+const TIMER: u32 = 0x0113;
+const DOWN: u32 = 0x0201;
+const UP: u32 = 0x0202;
+const RIGHT_DOWN: u32 = 0x0204;
+const RIGHT_UP: u32 = 0x0205;
+const MOVE: u32 = 0x0200;
+const WHEEL: u32 = 0x020a;
+const CAPTURE_CHANGED: u32 = 0x0215;
+const KILL_FOCUS: u32 = 0x0008;
+
+struct Window {
+    editor: Editor,
+    dc: Handle,
+    rc: Handle,
+    font: u32,
+    tick: Instant,
+    smoke: bool,
+    painted: bool,
+}
+thread_local! { static WINDOW:RefCell<Option<Window>>=const { RefCell::new(None) }; }
+
+fn dimensions(hwnd: Handle) -> (i32, i32) {
+    let mut r = Rect::default();
+    unsafe {
+        GetClientRect(hwnd, &mut r);
+    }
+    (r.right - r.left, r.bottom - r.top)
+}
+fn invalidate(hwnd: Handle) {
+    unsafe {
+        InvalidateRect(hwnd, ptr::null(), 0);
+    }
+}
+fn xy(lp: isize) -> (i32, i32) {
+    ((lp as u16 as i16) as i32, ((lp >> 16) as u16 as i16) as i32)
+}
+fn key_down(k: i32) -> bool {
+    unsafe { GetKeyState(k) < 0 }
+}
+fn alert(hwnd: Handle, message: &str) {
+    unsafe {
+        MessageBoxW(hwnd, wide(message).as_ptr(), wide("gana").as_ptr(), 0x10);
+    }
+}
+fn choose_file(hwnd: Handle, save: bool) -> Option<PathBuf> {
+    let filter = wide("Gana scene (*.gana)\0*.gana\0All files (*.*)\0*.*\0");
+    let title = wide(if save { "Save scene" } else { "Open scene" });
+    let ext = wide("gana");
+    let mut buffer = vec![0u16; 32768];
+    let mut data: OpenFileName = unsafe { std::mem::zeroed() };
+    data.size = std::mem::size_of::<OpenFileName>() as u32;
+    data.owner = hwnd;
+    data.filter = filter.as_ptr();
+    data.filter_index = 1;
+    data.file = buffer.as_mut_ptr();
+    data.max_file = buffer.len() as u32;
+    data.title = title.as_ptr();
+    data.default_ext = ext.as_ptr();
+    data.flags = 0x00080000 | 0x800 | if save { 2 } else { 0x1000 };
+    let ok = unsafe {
+        if save {
+            GetSaveFileNameW(&mut data)
+        } else {
+            GetOpenFileNameW(&mut data)
+        }
+    };
+    if ok == 0 {
+        return None;
+    }
+    let end = buffer.iter().position(|v| *v == 0).unwrap_or(buffer.len());
+    Some(PathBuf::from(OsString::from_wide(&buffer[..end])))
+}
+fn save(hwnd: Handle, e: &mut Editor, save_as: bool) -> bool {
+    let path = if save_as || e.path.is_none() {
+        choose_file(hwnd, true)
+    } else {
+        e.path.clone()
+    };
+    let Some(path) = path else { return false };
+    let result = scene_io::save(&path, &e.scene);
+    match result {
+        Ok(()) => {
+            e.path = Some(path);
+            e.dirty = false;
+            e.status = "Scene saved".into();
+            true
+        }
+        Err(err) => {
+            e.status = "Save failed".into();
+            alert(hwnd, &err);
+            false
+        }
+    }
+}
+fn can_discard(hwnd: Handle, e: &mut Editor) -> bool {
+    e.commit_edit();
+    if !e.dirty {
+        return true;
+    }
+    let answer = unsafe {
+        MessageBoxW(
+            hwnd,
+            wide("Save changes to this scene?").as_ptr(),
+            wide("gana").as_ptr(),
+            0x23,
+        )
+    };
+    match answer {
+        6 => save(hwnd, e, false),
+        7 => true,
+        _ => false,
+    }
+}
+fn open(hwnd: Handle, e: &mut Editor) {
+    let Some(path) = choose_file(hwnd, false) else {
+        return;
+    };
+    let result = std::fs::metadata(&path)
+        .map_err(|x| x.to_string())
+        .and_then(|m| {
+            if m.len() > 32 * 1024 * 1024 {
+                return Err("Scene exceeds the 32 MB limit".into());
+            }
+            std::fs::read_to_string(&path).map_err(|x| x.to_string())
+        })
+        .and_then(|s| scene_io::decode(&s));
+    match result {
+        Ok(scene) if can_discard(hwnd, e) => {
+            e.replace_scene(scene, Some(path));
+            e.status = "Scene opened".into();
+        }
+        Ok(_) => {}
+        Err(err) => {
+            e.status = "Open failed".into();
+            alert(hwnd, &err);
+        }
+    }
+}
+fn new_scene(hwnd: Handle, e: &mut Editor) {
+    if can_discard(hwnd, e) {
+        e.replace_scene(Scene::default(), None);
+        e.status = "New scene".into();
+    }
+}
+fn title(hwnd: Handle, e: &Editor) {
+    let name = e
+        .path
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Untitled".into());
+    unsafe {
+        SetWindowTextW(
+            hwnd,
+            wide(&format!(
+                "gana -- {name}{}",
+                if e.dirty { " *" } else { "" }
+            ))
+            .as_ptr(),
+        );
+    }
+}
+fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
+    e.commit_edit();
+    let vw = (w - PANEL).max(1);
+    let vh = (h - TOP - BOTTOM).max(1);
+    if y < TOP {
+        match x {
+            100..=148 => new_scene(hwnd, e),
+            154..=202 => open(hwnd, e),
+            208..=256 => {
+                save(hwnd, e, false);
+            }
+            268..=351 => e.add_cube(),
+            386..=450 => e.mode = Mode::Move,
+            455..=523 => e.mode = Mode::Rotate,
+            528..=591 => e.mode = Mode::Scale,
+            _ => {}
+        }
+    } else if y >= h - BOTTOM {
+    } else if x >= vw {
+        let py = y as f32;
+        if (88. ..256.).contains(&py) {
+            let index = e.list_scroll + ((y - 88) / 24) as usize;
+            if index < e.scene.objects.len() {
+                e.selected = Some(index);
+                e.status = "Object selected".into();
+            }
+        } else if e.selected.is_some() {
+            if (310..336).contains(&y) {
+                e.begin_edit(Field::Name);
+            }
+            for (g, top) in [366, 425, 484].into_iter().enumerate() {
+                if (top..top + 26).contains(&y) && x >= vw + 12 {
+                    let axis = ((x - vw - 12) / 80) as usize;
+                    if axis < 3 {
+                        e.begin_edit(Field::Value(g, axis));
+                    }
+                }
+            }
+        }
+    } else {
+        let p = (x as f32, (y - TOP) as f32);
+        if e.start_gizmo(p, vw as f32, vh as f32) {
+            unsafe {
+                SetCapture(hwnd);
+            }
+        } else {
+            e.pick(p, vw as f32, vh as f32);
+        }
+    }
+}
+unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize {
+    if msg == 0x0024 && lp != 0 {
+        let info = &mut *(lp as *mut MinMaxInfo);
+        info.min_track = Point { x: 800, y: 600 };
+        return 0;
+    }
+    if msg == DESTROY {
+        PostQuitMessage(0);
+        return 0;
+    }
+    if msg == ERASE {
+        return 1;
+    }
+    if msg == PAINT {
+        let mut paint: Paint = std::mem::zeroed();
+        BeginPaint(hwnd, &mut paint);
+        WINDOW.with(|cell| {
+            if let Ok(mut slot) = cell.try_borrow_mut() {
+                if let Some(win) = slot.as_mut() {
+                    let (w, h) = dimensions(hwnd);
+                    render::draw(&win.editor, w, h, win.font);
+                    SwapBuffers(win.dc);
+                    if win.smoke && !win.painted {
+                        win.painted = true;
+                        let err = glGetError();
+                        let p = glGetString(0x1f02);
+                        let version = if p.is_null() {
+                            "unknown".into()
+                        } else {
+                            std::ffi::CStr::from_ptr(p.cast())
+                                .to_string_lossy()
+                                .into_owned()
+                        };
+                        println!("Viewport smoke test -- {w}x{h}, OpenGL {version}, error {err}");
+                        PostMessageW(hwnd, CLOSE, 0, 0);
+                    }
+                }
+            }
+        });
+        EndPaint(hwnd, &paint);
+        return 0;
+    }
+    let handled = WINDOW.with(|cell| {
+        let Ok(mut slot) = cell.try_borrow_mut() else {
+            return false;
+        };
+        let Some(win) = slot.as_mut() else {
+            return false;
+        };
+        let e = &mut win.editor;
+        match msg {
+            SIZE => {}
+            CLOSE => {
+                if can_discard(hwnd, e) {
+                    DestroyWindow(hwnd);
+                }
+                return true;
+            }
+            DOWN => {
+                let (x, y) = xy(lp);
+                let (w, h) = dimensions(hwnd);
+                click(hwnd, e, x, y, w, h);
+            }
+            UP => {
+                if e.drag.is_some() {
+                    e.finish_gizmo(false);
+                    ReleaseCapture();
+                }
+            }
+            RIGHT_DOWN => {
+                e.commit_edit();
+                e.right_drag = Some(xy(lp));
+                win.tick = Instant::now();
+                SetCapture(hwnd);
+                SetTimer(hwnd, 1, 16, 0);
+            }
+            RIGHT_UP => {
+                e.right_drag = None;
+                KillTimer(hwnd, 1);
+                ReleaseCapture();
+            }
+            MOVE => {
+                let (x, y) = xy(lp);
+                if e.drag.is_some() {
+                    e.drag_gizmo((x as f32, (y - TOP) as f32));
+                }
+                if let Some((ox, oy)) = e.right_drag {
+                    e.camera.yaw -= (x - ox) as f32 * 0.005;
+                    e.camera.pitch = (e.camera.pitch - (y - oy) as f32 * 0.005).clamp(-1.5, 1.5);
+                    e.right_drag = Some((x, y));
+                }
+                if e.drag.is_none() && e.right_drag.is_none() {
+                    return true;
+                }
+            }
+            CAPTURE_CHANGED | KILL_FOCUS => {
+                e.finish_gizmo(true);
+                e.right_drag = None;
+                KillTimer(hwnd, 1);
+            }
+            TIMER if wp == 1 => {
+                let dt = win.tick.elapsed().as_secs_f32().min(0.05);
+                win.tick = Instant::now();
+                if e.right_drag.is_some() {
+                    let down = |k: i32| if GetAsyncKeyState(k) < 0 { 1. } else { 0. };
+                    let v = V3(
+                        down(68) - down(65),
+                        down(69) - down(81),
+                        down(87) - down(83),
+                    );
+                    if v.length() == 0. {
+                        return true;
+                    }
+                    e.move_camera(v, dt, GetAsyncKeyState(0x10) < 0);
+                } else {
+                    return true;
+                }
+            }
+            WHEEL => {
+                let delta = ((wp >> 16) as u16 as i16) as f32 / 120.;
+                let mut point = Point::default();
+                GetCursorPos(&mut point);
+                ScreenToClient(hwnd, &mut point);
+                let (w, _) = dimensions(hwnd);
+                if point.x >= w - PANEL && point.y < 262 {
+                    let max = e.scene.objects.len().saturating_sub(7);
+                    e.list_scroll =
+                        (e.list_scroll as i32 - delta.round() as i32).clamp(0, max as i32) as usize;
+                } else if point.x < w - PANEL {
+                    e.camera.position = e.camera.position + e.camera.forward() * delta * 1.5;
+                }
+            }
+            KEY => {
+                let ctrl = key_down(0x11);
+                let shift = key_down(0x10);
+                if e.edit.is_some() {
+                    match wp {
+                        13 => e.commit_edit(),
+                        27 => e.edit = None,
+                        _ => return false,
+                    }
+                } else if ctrl {
+                    match wp {
+                        78 => new_scene(hwnd, e),
+                        79 => open(hwnd, e),
+                        83 => {
+                            save(hwnd, e, shift);
+                        }
+                        68 => e.duplicate(),
+                        90 if shift => e.redo(),
+                        90 => e.undo(),
+                        89 => e.redo(),
+                        _ => return false,
+                    }
+                } else {
+                    match wp {
+                        46 => e.delete(),
+                        70 => e.focus(),
+                        49 => e.mode = Mode::Move,
+                        50 => e.mode = Mode::Rotate,
+                        51 => e.mode = Mode::Scale,
+                        27 => e.finish_gizmo(true),
+                        _ => return false,
+                    }
+                }
+            }
+            CHAR => {
+                if let Some(ch) = char::from_u32(wp as u32) {
+                    e.edit_char(ch);
+                }
+            }
+            _ => return false,
+        }
+        title(hwnd, e);
+        true
+    });
+    if handled {
+        invalidate(hwnd);
+        0
+    } else {
+        DefWindowProcW(hwnd, msg, wp, lp)
+    }
+}
+
+fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
+    unsafe {
+        let dc = GetDC(hwnd);
+        if dc == 0 {
+            return Err("Could not acquire window device context".into());
+        }
+        let mut p: PixelFormat = std::mem::zeroed();
+        p.size = std::mem::size_of::<PixelFormat>() as u16;
+        p.version = 1;
+        p.flags = 0x25;
+        p.pixel_type = 0;
+        p.color_bits = 32;
+        p.depth_bits = 24;
+        p.stencil_bits = 8;
+        let format = ChoosePixelFormat(dc, &p);
+        if format == 0 || SetPixelFormat(dc, format, &p) == 0 {
+            ReleaseDC(hwnd, dc);
+            return Err("Could not set OpenGL pixel format".into());
+        }
+        let rc = wglCreateContext(dc);
+        if rc == 0 || wglMakeCurrent(dc, rc) == 0 {
+            if rc != 0 {
+                wglDeleteContext(rc);
+            }
+            ReleaseDC(hwnd, dc);
+            return Err("Could not create an OpenGL context".into());
+        }
+        let font = CreateFontW(
+            -15,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            wide("Segoe UI").as_ptr(),
+        );
+        let mut base = 0;
+        if font != 0 {
+            let old = SelectObject(dc, font);
+            base = glGenLists(96);
+            if base != 0 && wglUseFontBitmapsW(dc, 32, 96, base) == 0 {
+                glDeleteLists(base, 96);
+                base = 0;
+            }
+            SelectObject(dc, old);
+            DeleteObject(font);
+        }
+        if base == 0 {
+            wglMakeCurrent(0, 0);
+            wglDeleteContext(rc);
+            ReleaseDC(hwnd, dc);
+            return Err("Could not initialize editor text".into());
+        }
+        Ok((dc, rc, base))
+    }
+}
+pub fn run() -> Result<(), String> {
+    unsafe {
+        let instance = GetModuleHandleW(ptr::null());
+        let class_name = wide("GanaEditorWindow");
+        let class = WndClass {
+            style: 0x23,
+            proc: Some(wnd_proc),
+            cls_extra: 0,
+            wnd_extra: 0,
+            instance,
+            icon: 0,
+            cursor: LoadCursorW(0, 32512usize as *const u16),
+            background: 0,
+            menu_name: ptr::null(),
+            class_name: class_name.as_ptr(),
+        };
+        if RegisterClassW(&class) == 0 {
+            return Err("Could not register editor window".into());
+        }
+        let hwnd = CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            wide("gana -- Untitled").as_ptr(),
+            0x00cf0000,
+            i32::MIN,
+            i32::MIN,
+            1200,
+            780,
+            0,
+            0,
+            instance,
+            ptr::null_mut(),
+        );
+        if hwnd == 0 {
+            return Err("Could not create editor window".into());
+        }
+        let (dc, rc, font) = match init_gl(hwnd) {
+            Ok(v) => v,
+            Err(e) => {
+                DestroyWindow(hwnd);
+                return Err(e);
+            }
+        };
+        let smoke = std::env::args().any(|a| a == "--smoke-test");
+        WINDOW.with(|s| {
+            *s.borrow_mut() = Some(Window {
+                editor: Editor::default(),
+                dc,
+                rc,
+                font,
+                tick: Instant::now(),
+                smoke,
+                painted: false,
+            })
+        });
+        ShowWindow(hwnd, 1);
+        UpdateWindow(hwnd);
+        let mut msg = Msg::default();
+        loop {
+            let result = GetMessageW(&mut msg, 0, 0, 0);
+            if result <= 0 {
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        WINDOW.with(|s| {
+            if let Some(win) = s.borrow_mut().take() {
+                glDeleteLists(win.font, 96);
+                wglMakeCurrent(0, 0);
+                wglDeleteContext(win.rc);
+                ReleaseDC(hwnd, win.dc);
+            }
+        });
+        Ok(())
+    }
+}

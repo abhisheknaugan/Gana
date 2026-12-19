@@ -1,8 +1,11 @@
 //! Shared scene data for the Gana editor and runtime.
 
+pub mod scene_io;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transform {
     pub position: [f32; 3],
+    /// Euler angles in degrees, applied in X, Y, Z order.
     pub rotation: [f32; 3],
     pub scale: [f32; 3],
 }
@@ -23,7 +26,7 @@ pub struct SceneObject {
     pub transform: Transform,
 }
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct Scene {
     pub objects: Vec<SceneObject>,
 }

@@ -17,4 +17,12 @@ If Rust is installed in a custom directory, add its `bin` folder to the current 
 $env:PATH = "C:\workspace\tools\rust\bin;$env:PATH"
 ```
 
-The Visual Studio developer prompt supplies the linker and Windows SDK environment. The editor currently prints a startup message in the terminal.
+The Visual Studio developer prompt supplies the linker and Windows SDK environment. The editor opens a native Windows window. A working OpenGL driver is required.
+
+For a quick graphics initialization check, run
+
+```bat
+cargo run -p gana_editor -- --smoke-test
+```
+
+The window renders one frame, prints the OpenGL version and error code, then closes. Run without the flag to edit a scene.

@@ -1,0 +1,308 @@
+use crate::{
+    editor::{Editor, Field, Mode, BOTTOM, PANEL, TOP},
+    native::*,
+};
+
+const COLOR: u32 = 0x4000;
+const DEPTH: u32 = 0x0100;
+const DEPTH_TEST: u32 = 0x0b71;
+const SCISSOR: u32 = 0x0c11;
+const PROJECTION: u32 = 0x1701;
+const MODELVIEW: u32 = 0x1700;
+const LINES: u32 = 1;
+const QUADS: u32 = 7;
+
+fn color(c: f32) {
+    unsafe {
+        glColor3f(c, c, c);
+    }
+}
+fn line(x: f32, y: f32, a: f32, b: f32, c: f32) {
+    color(c);
+    unsafe {
+        glBegin(LINES);
+        glVertex3f(x, y, 0.);
+        glVertex3f(a, b, 0.);
+        glEnd();
+    }
+}
+fn rect(x: f32, y: f32, w: f32, h: f32, c: f32) {
+    color(c);
+    unsafe {
+        glBegin(QUADS);
+        for (a, b) in [(x, y), (x + w, y), (x + w, y + h), (x, y + h)] {
+            glVertex3f(a, b, 0.);
+        }
+        glEnd();
+    }
+}
+fn border(x: f32, y: f32, w: f32, h: f32, c: f32) {
+    line(x, y, x + w, y, c);
+    line(x + w, y, x + w, y + h, c);
+    line(x + w, y + h, x, y + h, c);
+    line(x, y + h, x, y, c);
+}
+fn label(base: u32, x: f32, y: f32, s: &str, c: f32) {
+    if base == 0 {
+        return;
+    }
+    let bytes: Vec<u8> = s
+        .chars()
+        .map(|c| {
+            if (' '..='~').contains(&c) {
+                c as u8
+            } else {
+                b'?'
+            }
+        })
+        .collect();
+    color(c);
+    unsafe {
+        glRasterPos2f(x, y + 15.);
+        glListBase(base.wrapping_sub(32));
+        glCallLists(bytes.len() as i32, 0x1401, bytes.as_ptr().cast());
+    }
+}
+fn button(base: u32, x: f32, w: f32, text: &str, active: bool) {
+    if active {
+        rect(x, 10., w, 31., 0.19);
+    }
+    border(x, 10., w, 31., if active { 0.85 } else { 0.24 });
+    label(base, x + 8., 16., text, 0.95);
+}
+fn vertex(p: [f32; 3]) {
+    unsafe {
+        glVertex3f(p[0], p[1], p[2]);
+    }
+}
+const P: [[f32; 3]; 8] = [
+    [-0.5, -0.5, -0.5],
+    [0.5, -0.5, -0.5],
+    [0.5, 0.5, -0.5],
+    [-0.5, 0.5, -0.5],
+    [-0.5, -0.5, 0.5],
+    [0.5, -0.5, 0.5],
+    [0.5, 0.5, 0.5],
+    [-0.5, 0.5, 0.5],
+];
+const FACES: [[usize; 4]; 6] = [
+    [0, 1, 2, 3],
+    [4, 5, 6, 7],
+    [0, 4, 7, 3],
+    [1, 5, 6, 2],
+    [3, 2, 6, 7],
+    [0, 1, 5, 4],
+];
+const EDGES: [[usize; 2]; 12] = [
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 0],
+    [4, 5],
+    [5, 6],
+    [6, 7],
+    [7, 4],
+    [0, 4],
+    [1, 5],
+    [2, 6],
+    [3, 7],
+];
+fn world(e: &Editor) {
+    unsafe {
+        glBegin(LINES);
+    }
+    for i in -50..=50 {
+        let c = if i == 0 {
+            0.40
+        } else if i % 5 == 0 {
+            0.23
+        } else {
+            0.13
+        };
+        color(c);
+        let n = i as f32;
+        vertex([n, 0., -50.]);
+        vertex([n, 0., 50.]);
+        vertex([-50., 0., n]);
+        vertex([50., 0., n]);
+    }
+    unsafe {
+        glEnd();
+    }
+    for (i, o) in e.scene.objects.iter().enumerate() {
+        let t = &o.transform;
+        unsafe {
+            glPushMatrix();
+            glTranslatef(t.position[0], t.position[1], t.position[2]);
+            glRotatef(t.rotation[2], 0., 0., 1.);
+            glRotatef(t.rotation[1], 0., 1., 0.);
+            glRotatef(t.rotation[0], 1., 0., 0.);
+            glScalef(t.scale[0], t.scale[1], t.scale[2]);
+            glBegin(QUADS);
+        }
+        for (face, c) in FACES.iter().zip([0.48, 0.62, 0.40, 0.52, 0.78, 0.32]) {
+            color(c);
+            for &v in face {
+                vertex(P[v]);
+            }
+        }
+        unsafe {
+            glEnd();
+        }
+        if e.selected == Some(i) {
+            unsafe {
+                glDisable(DEPTH_TEST);
+                glLineWidth(1.5);
+                glBegin(LINES);
+            }
+            color(0.95);
+            for edge in EDGES {
+                vertex(P[edge[0]]);
+                vertex(P[edge[1]]);
+            }
+            unsafe {
+                glEnd();
+                glLineWidth(1.);
+                glEnable(DEPTH_TEST);
+            }
+        }
+        unsafe {
+            glPopMatrix();
+        }
+    }
+}
+pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
+    if w < 1 || h < 1 {
+        return;
+    }
+    let vw = (w - PANEL).max(1);
+    let vh = (h - TOP - BOTTOM).max(1);
+    unsafe {
+        glDisable(SCISSOR);
+        glViewport(0, 0, w, h);
+        glClearColor(0.025, 0.025, 0.025, 1.);
+        glClear(COLOR | DEPTH);
+        glViewport(0, BOTTOM, vw, vh);
+        glEnable(SCISSOR);
+        glScissor(0, BOTTOM, vw, vh);
+        glClearColor(0.045, 0.045, 0.045, 1.);
+        glClear(COLOR | DEPTH);
+        glDisable(SCISSOR);
+        glEnable(DEPTH_TEST);
+        glMatrixMode(PROJECTION);
+        glLoadIdentity();
+        let t = 0.05 * (45.0_f64.to_radians() * 0.5).tan();
+        let aspect = vw as f64 / vh as f64;
+        glFrustum(-t * aspect, t * aspect, -t, t, 0.05, 5000.);
+        glMatrixMode(MODELVIEW);
+        glLoadIdentity();
+        glMultMatrixf(e.camera.view_matrix().as_ptr());
+    }
+    world(e);
+    unsafe {
+        glDisable(DEPTH_TEST);
+        glViewport(0, 0, w, h);
+        glMatrixMode(PROJECTION);
+        glLoadIdentity();
+        glOrtho(0., w as f64, h as f64, 0., -1., 1.);
+        glMatrixMode(MODELVIEW);
+        glLoadIdentity();
+    }
+    let x = vw as f32;
+    let bottom = (h - BOTTOM) as f32;
+    rect(0., 0., w as f32, TOP as f32, 0.025);
+    rect(
+        x,
+        TOP as f32,
+        PANEL as f32,
+        (h - TOP - BOTTOM).max(0) as f32,
+        0.035,
+    );
+    rect(0., bottom, w as f32, BOTTOM as f32, 0.025);
+    line(0., 51., w as f32, 51., 0.20);
+    line(x, 52., x, bottom, 0.20);
+    line(0., bottom, w as f32, bottom, 0.20);
+    label(base, 14., 16., "gana", 1.);
+    button(base, 100., 48., "New", false);
+    button(base, 154., 48., "Open", false);
+    button(base, 208., 48., "Save", false);
+    button(base, 268., 83., "+ Cube", false);
+    button(base, 386., 64., "Move", e.mode == Mode::Move);
+    button(base, 455., 68., "Rotate", e.mode == Mode::Rotate);
+    button(base, 528., 63., "Scale", e.mode == Mode::Scale);
+    label(base, 14., 57., "Viewport", 0.65);
+    if let Some(((cx, cy), ends)) = e.gizmo(vw as f32, vh as f32) {
+        for (i, (ex, ey)) in ends.iter().enumerate() {
+            let c = [0.98, 0.72, 0.48][i];
+            line(cx, cy + TOP as f32, *ex, *ey + TOP as f32, c);
+            rect(*ex - 3., *ey + TOP as f32 - 3., 6., 6., c);
+            label(
+                base,
+                *ex + 5.,
+                *ey + TOP as f32 - 10.,
+                ["X", "Y", "Z"][i],
+                c,
+            );
+        }
+        rect(cx - 3., cy + TOP as f32 - 3., 6., 6., 1.);
+    }
+    unsafe {
+        glEnable(SCISSOR);
+        glScissor(vw, BOTTOM, (w - vw).max(0), (h - TOP - BOTTOM).max(0));
+    }
+    label(base, x + 12., 60., "Scene", 1.);
+    for row in 0..7 {
+        let idx = e.list_scroll + row;
+        let y = 88. + row as f32 * 24.;
+        if let Some(o) = e.scene.objects.get(idx) {
+            if e.selected == Some(idx) {
+                rect(x + 8., y, 244., 23., 0.18);
+            }
+            let name: String = o.name.chars().take(28).collect();
+            label(base, x + 16., y + 3., &name, 0.94);
+        }
+    }
+    line(x + 12., 262., x + 248., 262., 0.20);
+    label(base, x + 12., 272., "Inspector", 1.);
+    if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
+        let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
+            let editing = e.edit.as_ref().filter(|v| v.field == id);
+            rect(fx, fy, fw, 26., 0.06);
+            border(fx, fy, fw, 26., if editing.is_some() { 0.9 } else { 0.25 });
+            let text = editing.map_or(value.as_str(), |v| v.text.as_str());
+            let clipped: String = text.chars().take((fw / 8.) as usize).collect();
+            label(base, fx + 5., fy + 5., &clipped, 0.95);
+        };
+        label(base, x + 12., 290., "Name", 0.65);
+        field(x + 12., 310., 236., o.name.clone(), Field::Name);
+        for (g, (title, y, values)) in [
+            ("Position", 346., o.transform.position),
+            ("Rotation", 405., o.transform.rotation),
+            ("Scale", 464., o.transform.scale),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            label(base, x + 12., y, title, 0.65);
+            for (a, v) in values.into_iter().enumerate() {
+                field(
+                    x + 12. + a as f32 * 80.,
+                    y + 20.,
+                    74.,
+                    format!("{:.2}", v),
+                    Field::Value(g, a),
+                );
+            }
+        }
+    } else {
+        label(base, x + 12., 300., "Select an object", 0.6);
+    }
+    unsafe {
+        glDisable(SCISSOR);
+    }
+    let status = format!(
+        "{}  --  RMB + WASD: fly  --  F: focus  --  1/2/3: tools",
+        e.status
+    );
+    label(base, 12., bottom + 4., &status, 0.68);
+}

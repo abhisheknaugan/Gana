@@ -2,6 +2,12 @@
 
 The levels below define the intended scope and order. A feature is complete when its behavior is implemented, tested and documented. Work can cross levels when a dependency requires it. Record the reason and keep the original deliverables visible.
 
+## Current progress
+
+The Windows editor prototype has a native viewport, grid, camera, cube selection, transform tools, an inspector, undo and redo, and versioned scene save and load. The graphics smoke test checks context initialization and one rendered frame.
+
+Parenting, snapping, dockable panels, command search, detailed profiling and the production renderer are still open. The prototype draws simple geometry using the system OpenGL interface.
+
 ## 1. Engine foundation
 
 - Rust workspace, modular structure, startup and shutdown

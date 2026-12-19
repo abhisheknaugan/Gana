@@ -28,6 +28,12 @@ The editor uses runtime APIs to preview scenes and changes. Exported games use t
 - Keep networking optional and define server authority, replication and prediction separately from local simulation.
 - Keep editor controls sparse and discoverable. Use black backgrounds, white text, clear focus, undo and contextual panels. Avoid gradients. Preserve natural scene colors.
 
+## Current viewport implementation
+
+The first Windows editor uses Win32 and the system OpenGL interface through a small native boundary. This dependency-free prototype makes camera, picking and editing behavior testable on the local machine. Its fixed-function drawing is limited to simple geometry and is unsuitable for the planned production renderer.
+
+Keep rendering separate from scene editing and shared scene data. Evaluate a modern graphics backend against representative workloads before replacing the prototype. The current editor is Windows-only and does not yet use a standalone runtime.
+
 ## Development sequence
 
 | Level | Deliverable |
