@@ -30,7 +30,7 @@ Windows developers also need the Visual Studio C++ build tools and Windows SDK. 
 
 The first editor milestone is a 3D viewport with a camera, grid, object selection and transform controls. Scene saving and loading follow as part of the same milestone.
 
-See the [roadmap](docs/roadmap.md) for planned systems and the [editor design notes](docs/editor-design.md) for interface guidelines.
+See the [architecture](docs/architecture.md) for system boundaries and the full development sequence. The [roadmap](docs/roadmap.md) tracks planned systems and the [editor design notes](docs/editor-design.md) cover interface guidelines.
 
 ## Contributing
 

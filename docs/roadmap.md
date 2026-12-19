@@ -1,47 +1,143 @@
 # Development roadmap
 
-This roadmap tracks the intended scope. A feature is complete when its behavior is implemented, tested and documented.
+The levels below define the intended scope and order. A feature is complete when its behavior is implemented, tested and documented. Work can cross levels when a dependency requires it. Record the reason and keep the original deliverables visible.
 
-## 1. Editor foundation
+## 1. Engine foundation
 
-- Native window and 3D viewport
-- Editor camera, grid and coordinate axes
-- Scene objects, selection and transform controls
-- Hierarchy and property inspector
+- Rust workspace, modular structure, startup and shutdown
+- Native window, graphics initialization and 3D viewport
+- Editor camera, grid, axes and basic shapes
+- Input handling, frame timing, logging and error reporting
+- Automated tests and performance measurements
+
+## 2. Basic editor
+
+- Selection, move, rotate and scale controls
+- Hierarchy, inspector, parenting, duplication and deletion
+- Snapping, undo and redo
 - Scene saving and loading
-- Undo and redo
+- Dockable panels, shortcuts, tooltips and command search
 
-## 2. Assets and rendering
+## 3. Assets and materials
 
-- Model and texture import, including glTF and GLB
-- Asset browser and dependency tracking
-- Materials, lights and shadows
-- Physically based rendering and scalable quality settings
-- Profiling and performance tests
+- glTF and GLB models, textures and asset browser
+- Asset identifiers, dependency tracking and conversion
+- Material assignment and editing, normal, roughness and metallic maps
+- Instancing, prefabs and level-of-detail generation
 
-## 3. World building
+## 4. Rendering
 
-- Terrain sculpting and painting
-- Vegetation placement and instancing
-- Sky, atmosphere, water and weather
-- World partitioning, background loading and level of detail
-- Optional volumetric terrain
+- Physically based materials, directional, point and spot lights
+- Shadow maps, cached shadows and environment lighting
+- Reflection probes, screen-space reflections and ambient occlusion
+- Anti-aliasing, HDR, tone mapping, exposure and bloom
+- Visibility and occlusion culling, GPU instancing and shader caching
+- Scalable quality settings and CPU/GPU profiling
+- Optional advanced lighting and ray tracing
 
-## 4. Gameplay tools
+## 5. Landscape creation
 
-- Play and stop mode, input mapping and cameras
-- Physics, collision and character movement
-- Visual scripting with debugging and reusable graphs
-- Animation, audio, UI and visual effects
-- Navigation and AI behavior tools
+- Heightmap terrain, import and export
+- Raise, lower, smooth and flatten brushes
+- Terrain painting, material layers and terrain level of detail
+- Vegetation painting and procedural placement
+- Roads, paths, water surfaces and terrain collision
+- Optional volumetric terrain for caves and overhangs
 
-## 5. Distribution
+## 6. Playable runtime and physics
 
-- Save games and persistent world changes
-- Standalone game packaging
-- Multiplayer and dedicated server support
-- Platform testing, documentation and releases
+- Play, pause and stop mode, input mapping and cameras
+- Fixed-step physics, gravity and collision detection
+- Rigid bodies, triggers, raycasts and shape casts
+- Joints, constraints and character controllers
+- Character movement and physics debugging
 
-## Reusing open-source components
+## 7. Visual scripting
 
-Jolt Physics, Terrain3D, Effekseer, Godot Voxel and Recast Navigation are candidates for evaluation. Some are native libraries and others depend on Godot. Review their licenses and dependencies before integrating or porting code. Preserve required notices and record upstream versions.
+- Node graph editor with typed connections
+- Events, variables, conditions, loops, functions and timers
+- Object references, reusable graphs and engine API nodes
+- Validation, breakpoints and runtime debugging
+- Visual gameplay, material, animation and UI graphs
+- A small exported game made without writing code
+
+## 8. Massive open worlds
+
+- World partitioning, background loading and unloading
+- Terrain and texture streaming, large-world coordinates
+- Level of detail and hierarchical level of detail
+- Memory budgets, streaming diagnostics and traversal benchmarks
+- World layers, persistent changes and distance-based simulation
+- Vegetation density and detail scaling
+
+## 9. Animation and characters
+
+- Skeletal meshes, animation import and playback
+- Blending, state machines and animation events
+- Inverse kinematics, foot placement and root motion
+- Retargeting, facial animation and visual animation editing
+- Distance-based animation updates
+
+## 10. AI and navigation
+
+- Navigation meshes, pathfinding and dynamic obstacles
+- Crowd movement, waypoints and perception
+- Behavior trees, state machines and visual behavior editing
+- AI debugging and distance-based updates
+
+## 11. Audio, effects and atmosphere
+
+- 2D and spatial audio, attenuation and mixing
+- Environmental audio zones
+- Particle systems, GPU particles and decals
+- Rain, snow, dust, wind and weather transitions
+- Sky, atmospheric scattering, clouds, fog and day/night cycles
+- Water and vegetation animation
+
+## 12. Production tools
+
+- UI designer, menus and HUDs
+- Cinematic timeline, sequencer and camera animation
+- Save games, localization and debug overlays
+- Project templates, plugin SDK and asset validation
+- Standalone builds, packaging and crash reporting
+
+## 13. Multiplayer
+
+- Separate client and server runtimes
+- Transport, session management and dedicated server builds
+- Server authority, replication, prediction and reconciliation
+- Interpolation, connection recovery and network debugging
+- Multiplayer integration tests
+
+## 14. Advanced rendering and optimization
+
+- GPU-driven rendering and advanced visibility
+- Temporal upscaling, dynamic resolution and virtual texturing where useful
+- Advanced indirect lighting and water rendering
+- Optional ray tracing
+- Shader compilation caching, CPU job scheduling and memory profiling
+- Hardware quality presets and automated performance regression tests
+
+## 15. Production readiness
+
+- Windows, Linux and macOS validation
+- Stable releases, versioned formats and project migrations
+- Plugin compatibility and license compliance
+- Integration, stress, shutdown and long-running stability tests
+- Large-world benchmarks and performance budgets
+- Documentation, examples, contribution guidance and release automation
+
+## Completion checks
+
+| Milestone | Evidence |
+| --- | --- |
+| Editor | Open a scene, navigate, edit a cube, save and reopen it |
+| Rendering | Render a small realistic scene with measured frame times |
+| Landscape | Sculpt and paint terrain, place vegetation and water |
+| Runtime | Walk through the scene and interact with physical objects |
+| Visual scripting | Build and export a small game without writing code |
+| Open world | Traverse streamed regions within measured memory and frame-time budgets |
+| Production | Package a game and run automated checks on supported platforms |
+
+Tests, profiling, documentation and license tracking begin at level 1 and continue throughout development. Evaluate upstream components as described in the [architecture](architecture.md).

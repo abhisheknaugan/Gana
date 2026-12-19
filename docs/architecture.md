@@ -1,0 +1,59 @@
+# Gana architecture
+
+Gana is a Rust-first, open-source game engine for realistic open worlds. The editor should be usable by beginners and support complete game creation through visual tools. The runtime must also run independently as a packaged game or dedicated server.
+
+This document describes the intended architecture. The current implementation is tracked in the README and roadmap. Planned systems are not claims of completed features.
+
+## System boundaries
+
+| Area | Responsibilities |
+| --- | --- |
+| Editor | Viewport, scene editing, hierarchy, inspector, asset browser, terrain, material, animation, visual scripting, UI and cinematic editors, profiler |
+| Runtime | Scene lifecycle, rendering, physics, animation, audio, navigation, AI, visual graphs, effects, UI and optional networking |
+| World and content | Asset conversion and caching, prefabs, world partitioning, streaming, terrain, vegetation, level of detail and persistent changes |
+| Core | Application lifecycle, time, task scheduling, data ownership, events, serialization, diagnostics and extension interfaces |
+| Platform | Windows, input, files, threads, GPU and audio device access; validate Linux and macOS support as the engine grows |
+| Development infrastructure | Cargo workspace, automated checks, tests, benchmarks, documentation, releases and license tracking |
+
+The editor uses runtime APIs to preview scenes and changes. Exported games use the same runtime APIs without depending on editor UI code. World and content systems provide data to runtime systems through explicit interfaces.
+
+## Technical decisions
+
+- Use Rust for engine-owned systems. Evaluate native libraries through narrow interfaces when they save work and meet the project's needs.
+- Use versioned scene, asset and save formats with stable identifiers. Keep source assets separate from runtime-ready converted assets.
+- Separate frame rendering from fixed simulation updates. Define ownership and synchronization for work crossing threads, bound queues and test shutdown.
+- Make visual graphs typed and validated. Support events, variables, conditions, functions, reusable graphs, debugging and runtime execution.
+- Start with a rasterized renderer and scalable quality settings. Evaluate `wgpu` for GPU access. Add advanced lighting or ray tracing only when measurements justify them.
+- Stream world regions and assets with explicit memory budgets. Support level of detail, visibility culling and instancing. Measure stalls during traversal.
+- Keep networking optional and define server authority, replication and prediction separately from local simulation.
+- Keep editor controls sparse and discoverable. Use black backgrounds, white text, clear focus, undo and contextual panels. Avoid gradients. Preserve natural scene colors.
+
+## Development sequence
+
+| Level | Deliverable |
+| --- | --- |
+| 1 | Native window, viewport, camera, grid, cube, input, timing and diagnostics |
+| 2 | Selection, transforms, hierarchy, inspector, snapping, undo and scene save/load |
+| 3 | Asset import, identifiers, browser, materials, prefabs and conversion |
+| 4 | Lighting, shadows, physically based materials, visibility, instancing and scalable rendering |
+| 5 | Heightmap terrain, sculpting, painting, vegetation, roads and water |
+| 6 | Play mode, input mapping, cameras, fixed-step physics, collision and character movement |
+| 7 | Visual scripting with validation, debugging and reusable graphs |
+| 8 | World partitioning, background streaming, level of detail and persistent world changes |
+| 9 | Skeletal animation, blending, state machines, inverse kinematics and retargeting |
+| 10 | Navigation, pathfinding, perception, behavior tools and crowds |
+| 11 | Spatial audio, mixing, particles, decals, weather and atmosphere |
+| 12 | UI designer, cinematics, localization, packaging, templates and plugin SDK |
+| 13 | Optional multiplayer, dedicated servers, replication, prediction and network debugging |
+| 14 | Advanced rendering and optimization based on measured bottlenecks |
+| 15 | Platform validation, migrations, stress tests, releases and production documentation |
+
+The first editor milestone covers levels 1 and 2. Demonstrate it by opening the editor, navigating a 3D scene, editing a cube and saving and reopening the scene. Profiling, tests and documentation begin at level 1 and continue throughout development.
+
+## Upstream components
+
+Jolt Physics is a physics candidate. Terrain3D provides terrain techniques and editor references. Effekseer provides particle authoring and playback. Godot Voxel is an optional reference for volumetric terrain. Recast and Detour are navigation candidates. Review licenses, native dependencies, maintenance and performance before choosing an integration. Record attribution and upstream revisions for reused code.
+
+## Change control
+
+Keep the agreed goals and deliverables intact. Record decisions when a technical constraint or benchmark calls for a change in implementation. Describe the evidence, affected modules and migration work. Keep incomplete features and unresolved risks visible in the roadmap.

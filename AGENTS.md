@@ -1,0 +1,22 @@
+# Gana project instructions
+
+Read `docs/architecture.md`, `docs/roadmap.md` and `docs/editor-design.md` before making changes. The architecture is the project baseline. Keep the full scope visible while working on individual milestones.
+
+## Direction
+
+- Build an open-source, Rust-first engine for realistic, large open worlds.
+- Keep the editor and exported runtime separate. Gameplay must work without the editor.
+- Deliver visual scripting and visual authoring tools so creators can build games without writing code.
+- Keep the editor minimal and spacious, with black backgrounds, white text and no gradients. Keep scene content in its natural colors.
+- Measure CPU, GPU, memory and loading costs throughout development.
+
+## Working on the project
+
+- Follow the milestone order in the roadmap. Build a small working result at each stage and keep later systems on the roadmap.
+- Preserve the architecture's module boundaries. Add dependencies only when a current feature needs them.
+- Evaluate upstream code for licensing, platform support and integration cost. Keep required notices and record upstream versions. Port or integrate components where appropriate.
+- Do not mark a feature complete until its behavior is implemented, tested and documented. Report blockers and incomplete work plainly.
+- Run formatting, Clippy and workspace tests for Rust changes. Add tests for behavior changes and benchmarks for performance-sensitive work.
+- Update the README, roadmap and relevant design notes as behavior changes. Keep descriptions accurate about what works today.
+- Work in the local project checkout. Keep commits focused and publish updates to the connected Gana repository when access permits. Verify the remote result.
+- Record significant architecture changes and their reasons in `docs/architecture.md`. If evidence requires a change, explain its impact and preserve the project goals.
