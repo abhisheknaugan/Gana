@@ -102,9 +102,17 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
             text: tool.hint,
         });
     }
-    let left = editor.dock.geometry(w).panel_x?;
+    let geometry = editor.dock.geometry(w);
+    if crate::dock::divider_at(x, y, geometry, h) {
+        return Some(Hint {
+            x: x - 12,
+            y,
+            text: "Drag to resize the panel dock",
+        });
+    }
+    let left = geometry.panel_x?;
     let local = x - left;
-    if !(0..crate::editor::PANEL).contains(&local) || y < TOP || y >= h - BOTTOM {
+    if !(0..geometry.panel_width).contains(&local) || y < TOP || y >= h - BOTTOM {
         return None;
     }
     let hint = |top, text| {
@@ -170,7 +178,7 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         (dy >= 0 && dy / 34 < count && dy % 34 < 26).then_some((dy / 34) as usize)
     };
     if editor.lighting_view {
-        if (136..248).contains(&local) {
+        if (136..geometry.panel_width - 12).contains(&local) {
             if let Some(i) = field_index(326, 5) {
                 return hint(
                     326 + i as i32 * 34,
@@ -196,7 +204,7 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         .is_some()
     {
         if editor.material_view {
-            if (136..248).contains(&local) {
+            if (136..geometry.panel_width - 12).contains(&local) {
                 if let Some(i) = field_index(326, 6) {
                     return hint(
                         326 + i as i32 * 34,
@@ -211,7 +219,7 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
                     );
                 }
             }
-        } else if (12..248).contains(&local) && (310..336).contains(&y) {
+        } else if (12..geometry.panel_width - 12).contains(&local) && (310..336).contains(&y) {
             return hint(310, "Edit the object name");
         } else if !editor.material_view {
             for (top, text) in [
@@ -220,8 +228,9 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
                 (484, "Local scale factor"),
             ] {
                 if (top..top + 26).contains(&y)
-                    && (12..248).contains(&local)
-                    && (local - 12) % 80 < 74
+                    && (12..geometry.panel_width - 12).contains(&local)
+                    && (local - 12) % ((geometry.panel_width - 36) / 3 + 6)
+                        < (geometry.panel_width - 36) / 3
                 {
                     return hint(top, text);
                 }

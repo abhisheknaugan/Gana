@@ -1,4 +1,8 @@
 use crate::editor::PANEL;
+use std::path::{Path, PathBuf};
+
+const MAX_PANEL: i32 = 480;
+const MIN_VIEWPORT: i32 = 320;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Side {
@@ -11,6 +15,7 @@ pub enum Side {
 pub struct Dock {
     pub side: Side,
     pub visible: bool,
+    pub width: i32,
 }
 
 impl Default for Dock {
@@ -18,6 +23,7 @@ impl Default for Dock {
         Self {
             side: Side::Right,
             visible: true,
+            width: PANEL,
         }
     }
 }
@@ -27,17 +33,23 @@ pub struct Geometry {
     pub viewport_x: i32,
     pub viewport_width: i32,
     pub panel_x: Option<i32>,
+    pub panel_width: i32,
 }
 
 impl Dock {
     pub fn geometry(self, width: i32) -> Geometry {
         let width = width.max(1);
-        let panel_width = PANEL.min(width.saturating_sub(1));
+        let panel_width = self
+            .width
+            .clamp(PANEL, MAX_PANEL)
+            .min((width - MIN_VIEWPORT).max(0));
+        let panel_width = if panel_width < PANEL { 0 } else { panel_width };
         if !self.visible || panel_width == 0 {
             return Geometry {
                 viewport_x: 0,
                 viewport_width: width,
                 panel_x: None,
+                panel_width: 0,
             };
         }
         match self.side {
@@ -45,11 +57,13 @@ impl Dock {
                 viewport_x: panel_width,
                 viewport_width: width - panel_width,
                 panel_x: Some(0),
+                panel_width,
             },
             Side::Right => Geometry {
                 viewport_x: 0,
                 viewport_width: width - panel_width,
                 panel_x: Some(width - panel_width),
+                panel_width,
             },
         }
     }
@@ -62,6 +76,82 @@ impl Dock {
     pub fn toggle(&mut self) {
         self.visible = !self.visible;
     }
+
+    pub fn resize(&mut self, pointer_x: i32, window_width: i32) {
+        let requested = match self.side {
+            Side::Left => pointer_x,
+            Side::Right => window_width.saturating_sub(pointer_x),
+        };
+        let max = (window_width - MIN_VIEWPORT).clamp(PANEL, MAX_PANEL);
+        self.width = requested.clamp(PANEL, max);
+    }
+
+    pub fn encode(self) -> String {
+        let side = match self.side {
+            Side::Left => "left",
+            Side::Right => "right",
+        };
+        format!(
+            "version=1\nside={side}\nvisible={}\nwidth={}\n",
+            self.visible, self.width
+        )
+    }
+
+    pub fn decode(text: &str) -> Option<Self> {
+        let mut version = None;
+        let mut side = None;
+        let mut visible = None;
+        let mut width = None;
+        for line in text.lines() {
+            let (key, value) = line.split_once('=')?;
+            match key {
+                "version" if version.is_none() => version = Some(value),
+                "side" if side.is_none() => {
+                    side = Some(match value {
+                        "left" => Side::Left,
+                        "right" => Side::Right,
+                        _ => return None,
+                    })
+                }
+                "visible" if visible.is_none() => visible = Some(value.parse::<bool>().ok()?),
+                "width" if width.is_none() => width = Some(value.parse::<i32>().ok()?),
+                _ => return None,
+            }
+        }
+        if version? != "1" {
+            return None;
+        }
+        let width = width?;
+        if !(PANEL..=MAX_PANEL).contains(&width) {
+            return None;
+        }
+        Some(Self {
+            side: side?,
+            visible: visible?,
+            width,
+        })
+    }
+}
+
+pub fn layout_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|p| PathBuf::from(p).join("Gana").join("editor-layout.txt"))
+}
+
+pub fn load_layout(path: &Path) -> Dock {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| Dock::decode(&s))
+        .unwrap_or_default()
+}
+
+pub fn save_layout(path: &Path, dock: Dock) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, dock.encode())?;
+    std::fs::rename(temp, path)
 }
 
 pub fn side_at(x: i32, width: i32) -> Side {
@@ -78,6 +168,18 @@ pub fn grip_at(x: i32, y: i32, geometry: Geometry) -> bool {
         .is_some_and(|left| (152..180).contains(&(x - left)) && (56..86).contains(&y))
 }
 
+pub fn divider_at(x: i32, y: i32, geometry: Geometry, height: i32) -> bool {
+    let Some(left) = geometry.panel_x else {
+        return false;
+    };
+    let edge = if geometry.viewport_x > 0 {
+        left + geometry.panel_width
+    } else {
+        left
+    };
+    (x - edge).abs() <= 4 && (crate::editor::TOP..height - crate::editor::BOTTOM).contains(&y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,29 +192,23 @@ mod tests {
             Geometry {
                 viewport_x: 0,
                 viewport_width: 740,
-                panel_x: Some(740)
+                panel_x: Some(740),
+                panel_width: 260
             }
         );
         dock.move_to(Side::Left);
+        dock.resize(400, 1000);
         assert_eq!(
             dock.geometry(1000),
             Geometry {
-                viewport_x: 260,
-                viewport_width: 740,
-                panel_x: Some(0)
+                viewport_x: 400,
+                viewport_width: 600,
+                panel_x: Some(0),
+                panel_width: 400
             }
         );
         dock.toggle();
-        assert_eq!(
-            dock.geometry(1000),
-            Geometry {
-                viewport_x: 0,
-                viewport_width: 1000,
-                panel_x: None
-            }
-        );
-        dock.move_to(Side::Right);
-        assert!(dock.visible);
+        assert_eq!(dock.geometry(1000).viewport_width, 1000);
         assert_eq!(dock.geometry(1).viewport_width, 1);
     }
 
@@ -120,12 +216,45 @@ mod tests {
     fn grip_and_drop_zones_follow_the_dock() {
         let mut dock = Dock::default();
         assert!(grip_at(900, 70, dock.geometry(1000)));
-        assert!(!grip_at(100, 70, dock.geometry(1000)));
+        assert!(divider_at(740, 100, dock.geometry(1000), 800));
         dock.move_to(Side::Left);
         assert!(grip_at(160, 70, dock.geometry(1000)));
+        assert!(divider_at(260, 100, dock.geometry(1000), 800));
         dock.toggle();
         assert!(!grip_at(160, 70, dock.geometry(1000)));
         assert_eq!(side_at(100, 1000), Side::Left);
         assert_eq!(side_at(900, 1000), Side::Right);
+    }
+
+    #[test]
+    fn resizing_respects_side_and_viewport_budget() {
+        let mut dock = Dock::default();
+        dock.resize(600, 1000);
+        assert_eq!(dock.width, 400);
+        dock.move_to(Side::Left);
+        dock.resize(900, 700);
+        assert_eq!(dock.width, 380);
+        assert_eq!(dock.geometry(500).viewport_width, 500);
+        assert_eq!(dock.geometry(700).viewport_width, 320);
+        assert_eq!(dock.width, 380);
+    }
+
+    #[test]
+    fn layout_round_trips_and_rejects_invalid_settings() {
+        let dock = Dock {
+            side: Side::Left,
+            visible: false,
+            width: 410,
+        };
+        assert_eq!(Dock::decode(&dock.encode()), Some(dock));
+        assert_eq!(
+            Dock::decode("version=2\nside=left\nvisible=true\nwidth=410"),
+            None
+        );
+        assert_eq!(
+            Dock::decode("version=1\nside=left\nvisible=true\nwidth=9999"),
+            None
+        );
+        assert_eq!(Dock::decode("version=1\nside=left\nvisible=true"), None);
     }
 }

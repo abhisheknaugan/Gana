@@ -35,6 +35,7 @@ On Windows, the editor command opens the native editor window. On other platform
 | Toggle snapping | Click Snap or press G |
 | Show a hint | Hover over a toolbar or panel control |
 | Move the panel dock | Drag the :: grip beside Assets |
+| Resize the dock | Drag the divider between the dock and viewport |
 | Show or hide panels | Ctrl+Shift+D |
 | Find a command | Click Search or press Ctrl+P, then type |
 | Import a mesh | Click Import in the Scene panel or press Ctrl+I |
@@ -51,9 +52,9 @@ On Windows, the editor command opens the native editor window. On other platform
 | New, open or save | Ctrl+N, Ctrl+O or Ctrl+S |
 | Save as | Ctrl+Shift+S |
 
-Use Ctrl+P to search for Dock panels left, Dock panels right or Reset panel layout. The Scene and Inspector panels currently move together.
+Use Ctrl+P to search for Dock panels left, Dock panels right or Reset panel layout. The Scene and Inspector panels currently move together. Dock position, width and visibility are restored when you reopen the editor.
 
-Escape cancels an active field edit, transform drag or dock move. Scenes use the versioned `.gana` format.
+Escape cancels an active field edit, transform drag, dock move or resize. Scenes use the versioned `.gana` format.
 
 Snapping uses 1 unit for movement, 15 degrees for rotation and 0.1 for scale. In command search, use the arrow keys to select a result and Enter to run it.
 
@@ -82,7 +83,7 @@ Windows developers also need the Visual Studio C++ build tools and Windows SDK. 
 
 ## Current milestone
 
-The viewport prototype includes camera navigation, selection, transform controls, snapping, command search, basic undo and redo, and scene save and load. Parenting, dockable panels and a production graphics backend remain open.
+The viewport prototype includes camera navigation, selection, transform controls, snapping, command search, basic undo and redo, and scene save and load. Independent floating panels and a production graphics backend remain open.
 
 See the [architecture](docs/architecture.md) for system boundaries and the full development sequence. The [roadmap](docs/roadmap.md) tracks planned systems and the [editor design notes](docs/editor-design.md) cover interface guidelines.
 

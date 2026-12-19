@@ -148,6 +148,7 @@ extern "system" {
     pub fn DispatchMessageW(msg: *const Msg) -> isize;
     pub fn PostQuitMessage(code: i32);
     pub fn LoadCursorW(instance: Handle, name: *const u16) -> Handle;
+    pub fn SetCursor(cursor: Handle) -> Handle;
     pub fn GetDC(hwnd: Handle) -> Handle;
     pub fn ReleaseDC(hwnd: Handle, dc: Handle) -> i32;
     pub fn BeginPaint(hwnd: Handle, paint: *mut Paint) -> Handle;

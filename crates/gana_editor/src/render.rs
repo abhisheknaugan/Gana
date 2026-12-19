@@ -1,5 +1,5 @@
 use crate::{
-    editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, PANEL, TOP},
+    editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, TOP},
     math::V3,
     native::*,
     normal_preview, shadows, tooltip,
@@ -508,11 +508,15 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         rect(
             x,
             TOP as f32,
-            PANEL as f32,
+            geometry.panel_width as f32,
             (h - TOP - BOTTOM).max(0) as f32,
             0.035,
         );
-        let edge = if vx > 0 { x + PANEL as f32 } else { x };
+        let edge = if vx > 0 {
+            x + geometry.panel_width as f32
+        } else {
+            x
+        };
         line(edge, TOP as f32, edge, bottom, 0.20);
     }
     rect(0., bottom, w as f32, BOTTOM as f32, 0.025);
@@ -555,7 +559,12 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     if geometry.panel_x.is_some() {
         unsafe {
             glEnable(SCISSOR);
-            glScissor(x as i32, BOTTOM, PANEL, (h - TOP - BOTTOM).max(0));
+            glScissor(
+                x as i32,
+                BOTTOM,
+                geometry.panel_width,
+                (h - TOP - BOTTOM).max(0),
+            );
         }
         label(
             base,
@@ -608,7 +617,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             let y = 88. + row as f32 * 24.;
             if let Some(o) = e.scene.objects.get(idx) {
                 if e.selected == Some(idx) {
-                    rect(x + 8., y, 244., 23., 0.18);
+                    rect(x + 8., y, (geometry.panel_width - 16) as f32, 23., 0.18);
                 }
                 let indent = depth.min(6) as f32 * 12.;
                 if depth > 0 {
@@ -622,7 +631,13 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 label(base, x + 16. + indent, y + 3., &name, 0.94);
             }
         }
-        line(x + 12., 262., x + 248., 262., 0.20);
+        line(
+            x + 12.,
+            262.,
+            x + geometry.panel_width as f32 - 12.,
+            262.,
+            0.20,
+        );
         let inspector = if e
             .selected
             .and_then(|i| e.scene.objects.get(i))
@@ -679,17 +694,23 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 field(
                     x + 136.,
                     y,
-                    112.,
+                    (geometry.panel_width - 148) as f32,
                     format!("{value:.3}"),
                     Field::Lighting(index),
                 );
             }
             label(base, x + 12., 511., "Shadows", 0.75);
-            rect(x + 136., 506., 112., 26., 0.06);
+            rect(
+                x + 136.,
+                506.,
+                (geometry.panel_width - 148) as f32,
+                26.,
+                0.06,
+            );
             border(
                 x + 136.,
                 506.,
-                112.,
+                (geometry.panel_width - 148) as f32,
                 26.,
                 if e.scene.lighting.shadows { 0.65 } else { 0.25 },
             );
@@ -744,7 +765,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                     field(
                         x + 136.,
                         y,
-                        112.,
+                        (geometry.panel_width - 148) as f32,
                         format!("{value:.3}"),
                         Field::Material(index),
                     );
@@ -752,7 +773,13 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 label(base, x + 12., 540., "Edits override all slots", 0.6);
             } else {
                 label(base, x + 12., 290., "Name", 0.65);
-                field(x + 12., 310., 236., o.name.clone(), Field::Name);
+                field(
+                    x + 12.,
+                    310.,
+                    (geometry.panel_width - 24) as f32,
+                    o.name.clone(),
+                    Field::Name,
+                );
                 for (g, (title, y, values)) in [
                     ("Position", 346., o.transform.position),
                     ("Rotation", 405., o.transform.rotation),
@@ -764,9 +791,9 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                     label(base, x + 12., y, title, 0.65);
                     for (a, v) in values.into_iter().enumerate() {
                         field(
-                            x + 12. + a as f32 * 80.,
+                            x + 12. + a as f32 * ((geometry.panel_width - 36) / 3 + 6) as f32,
                             y + 20.,
-                            74.,
+                            ((geometry.panel_width - 36) / 3) as f32,
                             format!("{:.2}", v),
                             Field::Value(g, a),
                         );
@@ -860,15 +887,15 @@ pub fn draw_tooltip(hover: &tooltip::Hover, w: i32, h: i32, base: u32) {
     label(base, x + 8., y + 6., tool.text, 0.95);
 }
 
-pub fn draw_dock_preview(side: crate::dock::Side, w: i32, h: i32) {
+pub fn draw_dock_preview(side: crate::dock::Side, w: i32, h: i32, panel_width: i32) {
     let x = match side {
         crate::dock::Side::Left => 0.,
-        crate::dock::Side::Right => (w - PANEL).max(0) as f32,
+        crate::dock::Side::Right => (w - panel_width).max(0) as f32,
     };
     border(
         x + 2.,
         TOP as f32 + 2.,
-        (PANEL - 4).max(1) as f32,
+        (panel_width - 4).max(1) as f32,
         (h - TOP - BOTTOM - 4).max(1) as f32,
         0.95,
     );

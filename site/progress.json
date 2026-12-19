@@ -378,12 +378,18 @@
             "evidence": "crates/gana_editor/src/tooltip.rs#panel_hints_follow_dock_visibility_and_side"
           },
           {
-            "name": "Independent panels, resizing and floating windows",
+            "name": "Dock width can be resized within viewport bounds",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/dock.rs#resizing_respects_side_and_viewport_budget"
+          },
+          {
+            "name": "Independent panels and floating windows",
             "status": "todo"
           },
           {
             "name": "Restore panel layout across editor sessions",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_editor/src/dock.rs#layout_round_trips_and_rejects_invalid_settings"
           }
         ]
       },

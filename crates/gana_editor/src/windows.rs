@@ -36,6 +36,7 @@ struct Window {
     tick: Instant,
     hover: tooltip::Hover,
     dock_drag: Option<Side>,
+    dock_resize: Option<i32>,
     smoke: bool,
     painted: bool,
     normal_smoke: bool,
@@ -299,7 +300,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             }
         }
     } else if y >= h - BOTTOM {
-    } else if geometry.panel_x.is_some() && x >= vw && x < vw + crate::editor::PANEL {
+    } else if geometry.panel_x.is_some() && x >= vw && x < vw + geometry.panel_width {
         if (56..86).contains(&y) {
             match x - vw {
                 0..=72 => e.asset_view = false,
@@ -383,8 +384,10 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 },
             ) {
                 if (top..top + 26).contains(&y) && x >= vw + 12 {
-                    let axis = ((x - vw - 12) / 80) as usize;
-                    if axis < 3 {
+                    let field_width = (geometry.panel_width - 36) / 3;
+                    let local = x - vw - 12;
+                    let axis = (local / (field_width + 6)) as usize;
+                    if axis < 3 && local % (field_width + 6) < field_width {
                         e.begin_edit(Field::Value(g, axis));
                     }
                 }
@@ -575,7 +578,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                     }
                     if let Some(side) = win.dock_drag {
-                        render::draw_dock_preview(side, w, h);
+                        render::draw_dock_preview(side, w, h, win.editor.dock.geometry(w).panel_width);
                     } else {
                         render::draw_tooltip(&win.hover, w, h, win.font);
                     }
@@ -635,6 +638,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 let (w, h) = dimensions(hwnd);
                 if e.palette.is_none()
                     && e.parenting.is_none()
+                    && dock::divider_at(x, y, e.dock.geometry(w), h)
+                {
+                    e.commit_edit();
+                    win.dock_resize = Some(e.dock.width);
+                    e.status = "Resize panel dock".into();
+                    SetCapture(hwnd);
+                } else if e.palette.is_none()
+                    && e.parenting.is_none()
                     && dock::grip_at(x, y, e.dock.geometry(w))
                 {
                     e.commit_edit();
@@ -646,6 +657,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             UP => {
+                if win.dock_resize.take().is_some() {
+                    e.status = "Panel width changed".into();
+                    ReleaseCapture();
+                }
                 if win.dock_drag.take().is_some() {
                     let (x, _) = xy(lp);
                     let (w, _) = dimensions(hwnd);
@@ -675,11 +690,23 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             MOVE => {
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
+                if win.dock_resize.is_some() {
+                    SetCursor(LoadCursorW(0, 32644usize as *const u16));
+                    e.dock.resize(x, w);
+                    invalidate(hwnd);
+                    return true;
+                }
                 if win.dock_drag.is_some() {
                     win.dock_drag = Some(dock::side_at(x, w));
                     invalidate(hwnd);
                     return true;
                 }
+                let cursor = if dock::divider_at(x, y, e.dock.geometry(w), h) {
+                    32644
+                } else {
+                    32512
+                };
+                SetCursor(LoadCursorW(0, cursor as *const u16));
                 let target = tooltip::target_at(x, y, w, h, e);
                 if win.hover.update(target) {
                     KillTimer(hwnd, 2);
@@ -723,6 +750,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             CAPTURE_CHANGED | KILL_FOCUS => {
+                if let Some(width) = win.dock_resize.take() {
+                    e.dock.width = width;
+                }
                 win.dock_drag = None;
                 win.hover.clear();
                 KillTimer(hwnd, 2);
@@ -757,7 +787,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 let geometry = e.dock.geometry(w);
                 if geometry
                     .panel_x
-                    .is_some_and(|left| (left..left + crate::editor::PANEL).contains(&point.x))
+                    .is_some_and(|left| (left..left + geometry.panel_width).contains(&point.x))
                     && point.y < 262
                 {
                     if e.asset_view {
@@ -778,6 +808,15 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             KEY => {
                 win.hover.clear();
                 KillTimer(hwnd, 2);
+                if wp == 27 {
+                    if let Some(width) = win.dock_resize.take() {
+                        e.dock.width = width;
+                        ReleaseCapture();
+                        e.status = "Panel resize cancelled".into();
+                        invalidate(hwnd);
+                        return true;
+                    }
+                }
                 if wp == 27 && win.dock_drag.take().is_some() {
                     ReleaseCapture();
                     e.status = "Dock move cancelled".into();
@@ -944,6 +983,15 @@ pub fn run() -> Result<(), String> {
     let mut editor = Editor::default();
     let dock_smoke = std::env::args().any(|a| a == "--dock-left-smoke-test");
     let hidden_smoke = std::env::args().any(|a| a == "--panels-hidden-smoke-test");
+    let interactive = !std::env::args().skip(1).any(|a| a.starts_with("--"));
+    let layout_path = if interactive {
+        dock::layout_path()
+    } else {
+        None
+    };
+    if let Some(path) = &layout_path {
+        editor.dock = dock::load_layout(path);
+    }
     if dock_smoke {
         editor.dock.move_to(Side::Left);
     }
@@ -1052,6 +1100,7 @@ pub fn run() -> Result<(), String> {
                 tick: Instant::now(),
                 hover: tooltip::Hover::default(),
                 dock_drag: None,
+                dock_resize: None,
                 smoke,
                 painted: false,
                 normal_smoke: normal_smoke || smooth_smoke,
@@ -1074,6 +1123,11 @@ pub fn run() -> Result<(), String> {
         }
         let error = WINDOW.with(|s| {
             if let Some(win) = s.borrow_mut().take() {
+                if let Some(path) = &layout_path {
+                    if let Err(error) = dock::save_layout(path, win.editor.dock) {
+                        eprintln!("Could not save editor layout: {error}");
+                    }
+                }
                 render::shutdown();
                 glDeleteLists(win.font, 96);
                 wglMakeCurrent(0, 0);

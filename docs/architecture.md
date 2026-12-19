@@ -36,7 +36,7 @@ Keep rendering separate from scene editing and shared scene data. Evaluate a mod
 
 ## Editor docking
 
-The editor owns a dock layout separate from scene data. A shared geometry calculation supplies the viewport and panel bounds to rendering, picking, tooltips and input. The first layout moves the Scene and Inspector together between the two sides and can hide the dock. Independent panels and saved layouts remain future work.
+The editor owns a dock layout separate from scene data. A shared geometry calculation supplies the viewport and panel bounds to rendering, picking, tooltips and input. The first layout moves the Scene and Inspector together between the two sides and can hide the dock. The dock width can be resized and its position, width and visibility are saved separately from scene data. Independent panels and floating windows remain future work.
 
 ## Scene hierarchy
 
