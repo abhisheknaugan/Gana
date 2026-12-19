@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod tests;
-use gana_core::{Affine, Mesh, MeshAsset};
+use gana_core::{Affine, Material, Mesh, MeshAsset};
 use json::JsonValue;
 use std::{
     collections::HashSet,
@@ -404,13 +404,49 @@ fn node_transform(node: &JsonValue) -> Result<Affine, String> {
         translation,
     })
 }
+#[derive(Default)]
+struct Geometry {
+    vertices: Vec<[f32; 3]>,
+    triangles: Vec<[u32; 3]>,
+    materials: Vec<Material>,
+    slots: Vec<u32>,
+}
+fn material(doc: &JsonValue, primitive: &JsonValue) -> Result<Material, String> {
+    if primitive["material"].is_null() {
+        return Ok(Material::gltf_default());
+    }
+    let index = number(&primitive["material"], "material index")?;
+    let value = &doc["materials"][index];
+    if value.is_null() {
+        return Err("Missing material".into());
+    }
+    let pbr = &value["pbrMetallicRoughness"];
+    let base_color = if pbr["baseColorFactor"].is_null() {
+        [1.; 4]
+    } else {
+        floats(&pbr["baseColorFactor"], "base color")?
+    };
+    let factor = |key: &str| -> Result<f32, String> {
+        if pbr[key].is_null() {
+            Ok(1.)
+        } else {
+            pbr[key].as_f32().ok_or_else(|| format!("Invalid {key}"))
+        }
+    };
+    let result = Material {
+        base_color,
+        roughness: factor("roughnessFactor")?,
+        metallic: factor("metallicFactor")?,
+    };
+    result.validate()?;
+    Ok(result)
+}
 fn append_mesh(
     doc: &JsonValue,
     buffers: &[Vec<u8>],
     index: usize,
     world: Affine,
-    vertices: &mut Vec<[f32; 3]>,
-    triangles: &mut Vec<[u32; 3]>,
+    geometry: &mut Geometry,
 ) -> Result<(), String> {
     let mesh = &doc["meshes"][index];
     if mesh.is_null() {
@@ -425,10 +461,10 @@ fn append_mesh(
         }
         let position = number(&primitive["attributes"]["POSITION"], "POSITION accessor")?;
         let (positions, _) = accessor(doc, buffers, position, "VEC3", 3, &[5126])?;
-        if vertices.len() + positions.count > MAX_VERTICES {
+        if geometry.vertices.len() + positions.count > MAX_VERTICES {
             return Err("Mesh exceeds the vertex limit".into());
         }
-        let base = vertices.len() as u32;
+        let base = geometry.vertices.len() as u32;
         for i in 0..positions.count {
             let offset = i * positions.stride;
             let p = std::array::from_fn(|a| {
@@ -438,7 +474,7 @@ fn append_mesh(
             if !p.iter().all(|v| v.is_finite()) {
                 return Err("Non-finite mesh position".into());
             }
-            vertices.push(p);
+            geometry.vertices.push(p);
         }
         let mut indices = Vec::new();
         if primitive["indices"].is_null() {
@@ -462,12 +498,25 @@ fn append_mesh(
         }
         if indices.len() % 3 != 0
             || indices.iter().any(|&i| i as usize >= positions.count)
-            || triangles.len() + indices.len() / 3 > MAX_TRIANGLES
+            || geometry.triangles.len() + indices.len() / 3 > MAX_TRIANGLES
         {
             return Err("Invalid or oversized triangle indices".into());
         }
+        let mat = material(doc, primitive)?;
+        let slot = if let Some(i) = geometry.materials.iter().position(|m| *m == mat) {
+            i
+        } else {
+            if geometry.materials.len() >= 4096 {
+                return Err("Too many material slots".into());
+            }
+            geometry.materials.push(mat);
+            geometry.materials.len() - 1
+        };
         for t in indices.as_chunks::<3>().0 {
-            triangles.push([base + t[0], base + t[1], base + t[2]]);
+            geometry
+                .triangles
+                .push([base + t[0], base + t[1], base + t[2]]);
+            geometry.slots.push(slot as u32);
         }
     }
     Ok(())
@@ -480,18 +529,10 @@ fn convert(doc: &JsonValue, buffers: &[Vec<u8>], name: String) -> Result<MeshAss
         return Err("Required glTF extensions are not supported yet".into());
     }
     let nodes = optional_array(&doc["nodes"], "nodes")?;
-    let mut vertices = Vec::new();
-    let mut triangles = Vec::new();
+    let mut geometry = Geometry::default();
     if nodes.is_empty() {
         for i in 0..array(&doc["meshes"], "meshes")?.len() {
-            append_mesh(
-                doc,
-                buffers,
-                i,
-                Affine::default(),
-                &mut vertices,
-                &mut triangles,
-            )?;
+            append_mesh(doc, buffers, i, Affine::default(), &mut geometry)?;
         }
     } else {
         let scenes = optional_array(&doc["scenes"], "scenes")?;
@@ -534,8 +575,7 @@ fn convert(doc: &JsonValue, buffers: &[Vec<u8>], name: String) -> Result<MeshAss
                     buffers,
                     number(&node["mesh"], "mesh index")?,
                     world,
-                    &mut vertices,
-                    &mut triangles,
+                    &mut geometry,
                 )?;
             }
             for child in optional_array(&node["children"], "children")?
@@ -549,10 +589,12 @@ fn convert(doc: &JsonValue, buffers: &[Vec<u8>], name: String) -> Result<MeshAss
             return Err("No root nodes in glTF scene".into());
         }
     }
-    MeshAsset::new(name, Mesh::new(vertices, triangles)?)
+    let mesh = Mesh::new(geometry.vertices, geometry.triangles)?
+        .with_materials(geometry.materials, geometry.slots)?;
+    MeshAsset::new(name, mesh)
 }
 
-/// Import a static triangle scene. Materials, textures and animation are not imported.
+/// Import a static triangle scene and its material factors. Textures and animation are omitted.
 pub fn import_gltf(path: &Path) -> Result<MeshAsset, String> {
     let bytes = read_file(path, MAX_FILE)?;
     let extension = path

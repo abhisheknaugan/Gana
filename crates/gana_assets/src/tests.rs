@@ -1,5 +1,5 @@
 use super::*;
-use gana_core::{scene_io, Scene, SceneObject, Transform};
+use gana_core::{scene_io, Material, Scene, SceneObject, Transform};
 
 #[test]
 fn imports_example_and_round_trips_scene() {
@@ -7,6 +7,11 @@ fn imports_example_and_round_trips_scene() {
     let asset = import_gltf(&path).unwrap();
     assert_eq!(asset.mesh.vertices().len(), 5);
     assert_eq!(asset.mesh.triangles().len(), 6);
+    assert_eq!(asset.mesh.materials().len(), 1);
+    assert_eq!(asset.mesh.materials()[0].base_color, [0.72, 0.24, 0.08, 1.]);
+    assert_eq!(asset.mesh.materials()[0].roughness, 0.3);
+    assert_eq!(asset.mesh.materials()[0].metallic, 0.65);
+    assert_eq!(asset.mesh.triangle_materials(), &[0; 6]);
     assert!(asset.mesh.ray_hit([0., 3., 0.], [0., -1., 0.]).is_some());
     assert!(asset.mesh.ray_hit([5., 3., 0.], [0., -1., 0.]).is_none());
     let mut scene = Scene::default();
@@ -15,6 +20,7 @@ fn imports_example_and_round_trips_scene() {
         id: 1,
         parent: None,
         mesh: Some(id),
+        material: Some(Material::default()),
         name: "Pyramid".into(),
         transform: Transform::default(),
     });

@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 3";
+const HEADER: &str = "gana-scene 4";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -78,6 +78,11 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         {
             write!(&mut out, " {value}").map_err(|e| e.to_string())?;
         }
+        if let Some(material) = object.material {
+            material.validate()?;
+            out.push_str(" mat");
+            mesh_io::write_material(&mut out, material)?;
+        }
         out.push('\n');
     }
     if out.len() > MAX_SCENE_BYTES {
@@ -92,7 +97,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 3,
+        Some(HEADER) => 4,
+        Some("gana-scene 3") => 3,
         Some("gana-scene 2") => 2,
         Some("gana-scene 1") => 1,
         _ => return Err("Unsupported scene format".into()),
@@ -102,8 +108,10 @@ pub fn decode(text: &str) -> Result<Scene, String> {
         if line.trim().is_empty() {
             continue;
         }
-        if version == 3 && line.starts_with("mesh ") {
-            scene.assets.push(mesh_io::decode(line, &mut lines)?);
+        if version >= 3 && line.starts_with("mesh ") {
+            scene
+                .assets
+                .push(mesh_io::decode(line, &mut lines, version >= 4)?);
             continue;
         }
         let fail = || "Invalid scene object data".to_string();
@@ -113,7 +121,10 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             2 => 3,
             _ => 4,
         };
-        if parts.len() != name_index + 10
+        let object_end = name_index + 10;
+        let has_material =
+            version >= 4 && parts.len() == object_end + 7 && parts[object_end] == "mat";
+        if (parts.len() != object_end && !has_material)
             || parts[0] != "object"
             || parts[name_index].len() % 2 != 0
             || parts[name_index].len() > 2048
@@ -128,7 +139,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             let parent = parts[2].parse::<u64>().map_err(|_| fail())?;
             (id, (parent != 0).then_some(parent))
         };
-        let mesh = if version == 3 {
+        let mesh = if version >= 3 {
             let id = parts[3].parse::<u64>().map_err(|_| fail())?;
             (id != 0).then_some(id)
         } else {
@@ -149,7 +160,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             return Err(fail());
         }
         let mut values = [0.0; 9];
-        for (value, part) in values.iter_mut().zip(&parts[name_index + 1..]) {
+        for (value, part) in values.iter_mut().zip(&parts[name_index + 1..object_end]) {
             *value = part.parse().map_err(|_| fail())?;
         }
         let transform = Transform {
@@ -162,6 +173,11 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             id,
             parent,
             mesh,
+            material: if has_material {
+                Some(mesh_io::read_material(&parts[object_end + 1..])?)
+            } else {
+                None
+            },
             name,
             transform,
         });
@@ -210,6 +226,7 @@ mod tests {
             id: 1,
             parent: None,
             mesh: None,
+            material: None,
             name: "Cube".into(),
             transform: Transform::default(),
         });
@@ -229,6 +246,7 @@ mod tests {
                 id: 1,
                 parent: None,
                 mesh: None,
+                material: None,
                 name: "Cube α".into(),
                 transform: Transform::default(),
             }],
@@ -239,7 +257,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_data() {
-        assert!(decode("gana-scene 4\n").is_err());
+        assert!(decode("gana-scene 5\n").is_err());
         assert!(decode("gana-scene 1\nobject 41 NaN 0 0 0 0 0 1 1 1\n").is_err());
         assert!(decode("gana-scene 1\nobject 41 0 0 0 0 0 0 0 1 1\n").is_err());
     }

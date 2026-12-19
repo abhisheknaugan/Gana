@@ -301,10 +301,28 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 e.status = "Object selected".into();
             }
         } else if e.selected.is_some() {
-            if (310..336).contains(&y) {
+            if (266..300).contains(&y) {
+                match x - vw {
+                    0..=112 => e.material_view = false,
+                    114..=185 => e.material_view = true,
+                    198..=259 if e.material_view => e.reset_material(),
+                    _ => {}
+                }
+            } else if e.material_view {
+                for channel in 0..6 {
+                    let top = 326 + channel as i32 * 34;
+                    if (top..top + 26).contains(&y) && x >= vw + 136 {
+                        e.begin_edit(Field::Material(channel));
+                    }
+                }
+            } else if (310..336).contains(&y) {
                 e.begin_edit(Field::Name);
             }
-            for (g, top) in [366, 425, 484].into_iter().enumerate() {
+            for (g, top) in [366, 425, 484]
+                .into_iter()
+                .enumerate()
+                .take(if e.material_view { 0 } else { 3 })
+            {
                 if (top..top + 26).contains(&y) && x >= vw + 12 {
                     let axis = ((x - vw - 12) / 80) as usize;
                     if axis < 3 {

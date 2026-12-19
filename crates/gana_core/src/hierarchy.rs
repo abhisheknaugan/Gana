@@ -113,6 +113,7 @@ mod tests {
             id,
             parent,
             mesh: None,
+            material: None,
             name: format!("Object {id}"),
             transform: Transform {
                 position: [x, 0., 0.],

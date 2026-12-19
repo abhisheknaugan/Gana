@@ -23,7 +23,8 @@
           "attributes": {
             "POSITION": 0
           },
-          "indices": 1
+          "indices": 1,
+          "material": 0
         }
       ]
     }
@@ -68,6 +69,21 @@
       "componentType": 5123,
       "count": 18,
       "type": "SCALAR"
+    }
+  ],
+  "materials": [
+    {
+      "name": "Copper",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.72,
+          0.24,
+          0.08,
+          1.0
+        ],
+        "metallicFactor": 0.65,
+        "roughnessFactor": 0.3
+      }
     }
   ]
 }

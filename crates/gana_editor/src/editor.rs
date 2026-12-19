@@ -1,5 +1,5 @@
 use crate::math::{segment_distance, Camera, AXES, V3};
-use gana_core::{Affine, MeshAsset, Scene, SceneObject, Transform};
+use gana_core::{Affine, Material, MeshAsset, Scene, SceneObject, Transform};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -128,6 +128,7 @@ pub enum Mode {
 pub enum Field {
     Name,
     Value(usize, usize),
+    Material(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -164,6 +165,7 @@ pub struct Editor {
     pub parenting: Option<u64>,
     pub asset_view: bool,
     pub asset_scroll: usize,
+    pub material_view: bool,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
 }
@@ -187,6 +189,7 @@ impl Default for Editor {
             parenting: None,
             asset_view: false,
             asset_scroll: 0,
+            material_view: false,
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -194,6 +197,7 @@ impl Default for Editor {
             id: 1,
             parent: None,
             mesh: None,
+            material: None,
             name: "Cube".into(),
             transform: Transform {
                 position: [0., 0.5, 0.],
@@ -299,6 +303,7 @@ impl Editor {
             id,
             parent: None,
             mesh: None,
+            material: None,
             name,
             transform: Transform {
                 position: [x, 0.5, 0.],
@@ -328,7 +333,7 @@ impl Editor {
                     .position(|a| a.id == id)
                     .unwrap_or(0)
                     .saturating_sub(6);
-                self.status = "Static mesh imported -- materials and animation omitted".into();
+                self.status = "Static mesh imported -- textures and animation omitted".into();
                 self.focus();
             }
             Err(error) => self.status = error,
@@ -344,6 +349,7 @@ impl Editor {
             id: object_id,
             parent: None,
             mesh: Some(id),
+            material: None,
             name,
             transform: Transform::default(),
         });
@@ -492,12 +498,36 @@ impl Editor {
                         o.transform.scale
                     ][g][a]
                 ),
+                Field::Material(channel) => {
+                    format!("{:.3}", self.object_material(o).factors()[channel])
+                }
             };
             self.edit = Some(Edit {
                 field,
                 text,
                 replace: true,
             });
+        }
+    }
+    pub fn object_material(&self, object: &SceneObject) -> Material {
+        object
+            .material
+            .or_else(|| {
+                object
+                    .mesh
+                    .and_then(|id| self.scene.asset(id))
+                    .and_then(|asset| asset.mesh.materials().first().copied())
+            })
+            .unwrap_or_default()
+    }
+    pub fn reset_material(&mut self) {
+        if let Some(i) = self
+            .selected
+            .filter(|&i| self.scene.objects[i].material.is_some())
+        {
+            self.checkpoint();
+            self.scene.objects[i].material = None;
+            self.status = "Material override cleared".into();
         }
     }
     pub fn edit_char(&mut self, ch: char) {
@@ -555,6 +585,22 @@ impl Editor {
                 }
                 _ => self.status = "Invalid value".into(),
             },
+            Field::Material(channel) => {
+                let mut factors = self.object_material(&self.scene.objects[i]).factors();
+                match edit.text.parse::<f32>() {
+                    Ok(value) if value.is_finite() && (0.0..=1.0).contains(&value) => {
+                        if factors[channel] != value {
+                            factors[channel] = value;
+                            if let Ok(material) = Material::from_factors(factors) {
+                                self.checkpoint();
+                                self.scene.objects[i].material = Some(material);
+                                self.status = "Material override updated".into();
+                            }
+                        }
+                    }
+                    _ => self.status = "Material factors must be between 0 and 1".into(),
+                }
+            }
             _ => self.status = "Name cannot be empty".into(),
         }
     }
@@ -870,6 +916,26 @@ mod tests {
         e.edit_char('1');
         e.commit_edit();
         assert_eq!(e.scene.objects[0].transform.scale[0], 1.);
+    }
+    #[test]
+    fn material_override_can_be_edited_reset_and_undone() {
+        let mut e = Editor::default();
+        e.begin_edit(Field::Material(0));
+        for ch in "0.2".chars() {
+            e.edit_char(ch);
+        }
+        e.commit_edit();
+        assert_eq!(e.scene.objects[0].material.unwrap().base_color[0], 0.2);
+        e.reset_material();
+        assert!(e.scene.objects[0].material.is_none());
+        e.undo();
+        assert_eq!(e.scene.objects[0].material.unwrap().base_color[0], 0.2);
+        e.begin_edit(Field::Material(4));
+        for ch in "2".chars() {
+            e.edit_char(ch);
+        }
+        e.commit_edit();
+        assert_eq!(e.scene.objects[0].material.unwrap().roughness, 0.7);
     }
     #[test]
     fn picking_initial_cube() {

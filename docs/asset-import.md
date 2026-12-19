@@ -11,17 +11,20 @@ The example at `examples/assets/pyramid.gltf` includes its buffer in the file. I
 - Float32 positions and unsigned 8, 16 or 32-bit indices
 - Interleaved position buffers and accessor offsets
 - Node matrices and translation, rotation and scale
+- Per-primitive base color, roughness and metallic factors
 - External buffer files inside the model folder and base64 buffer data URIs
 
 The default glTF scene is flattened into one mesh. Node transforms are baked into its vertices. When no scene is declared, root nodes are used. Meshes without nodes are imported at the origin.
 
 ## Current limits
 
-Materials, textures, normals, tangents, UVs, cameras and animation are not imported. Skinned meshes, morph targets, sparse accessors, compressed geometry and required extensions are rejected. Only triangle mode is supported.
+Textures, normals, tangents, UVs, cameras and animation are not imported. Material alpha is stored but transparency is not rendered. Skinned meshes, morph targets, sparse accessors, compressed geometry and required extensions are rejected. Only triangle mode is supported.
 
 The prototype limits each mesh to 200,000 vertices and 300,000 triangles. Scene files are limited to 32 MB. Input files and buffers also have size limits. External buffer paths cannot leave the model folder.
 
-The viewport uses simple precomputed grayscale face shading. It is intended for editing and inspection. Production materials, GPU mesh buffers, an external asset cache and level-of-detail generation are planned.
+Select an object and open Material in the inspector to edit its color, roughness and metallic factors from 0 to 1. Editing creates an object override for all its material slots. Reset restores the imported materials. Changes support undo and redo.
+
+The viewport uses a lightweight face-shading preview. Roughness and metallic appearance are approximate. A physically based GPU renderer, texture support, an external asset cache and level-of-detail generation are planned.
 
 ## Checks
 

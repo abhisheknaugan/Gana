@@ -1,4 +1,4 @@
-use crate::Scene;
+use crate::{Material, Scene};
 use std::{collections::HashSet, sync::Arc};
 
 pub const MAX_VERTICES: usize = 200_000;
@@ -11,6 +11,8 @@ pub struct Mesh {
     triangles: Vec<[u32; 3]>,
     bounds: [[f32; 3]; 2],
     shades: Vec<f32>,
+    materials: Vec<Material>,
+    triangle_materials: Vec<u32>,
 }
 
 impl Mesh {
@@ -61,7 +63,34 @@ impl Mesh {
             triangles,
             bounds,
             shades,
+            materials: Vec::new(),
+            triangle_materials: Vec::new(),
         })
+    }
+    pub fn with_materials(
+        mut self,
+        materials: Vec<Material>,
+        slots: Vec<u32>,
+    ) -> Result<Self, String> {
+        if materials.is_empty()
+            || materials.len() > 4096
+            || slots.len() != self.triangles.len()
+            || slots.iter().any(|&s| s as usize >= materials.len())
+        {
+            return Err("Invalid mesh material slots".into());
+        }
+        for material in &materials {
+            material.validate()?;
+        }
+        self.materials = materials;
+        self.triangle_materials = slots;
+        Ok(self)
+    }
+    pub fn materials(&self) -> &[Material] {
+        &self.materials
+    }
+    pub fn triangle_materials(&self) -> &[u32] {
+        &self.triangle_materials
     }
     pub fn vertices(&self) -> &[[f32; 3]] {
         &self.vertices
@@ -152,6 +181,24 @@ impl Mesh {
         for t in &self.triangles {
             for x in t {
                 for b in x.to_le_bytes() {
+                    byte(b);
+                }
+            }
+        }
+        if !self.materials.is_empty() {
+            byte(0xff);
+            for b in (self.materials.len() as u64).to_le_bytes() {
+                byte(b);
+            }
+            for material in &self.materials {
+                for value in material.factors() {
+                    for b in value.to_bits().to_le_bytes() {
+                        byte(b);
+                    }
+                }
+            }
+            for slot in &self.triangle_materials {
+                for b in slot.to_le_bytes() {
                     byte(b);
                 }
             }

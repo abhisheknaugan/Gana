@@ -2,10 +2,12 @@
 
 mod affine;
 mod hierarchy;
+mod material;
 mod mesh;
 mod mesh_io;
 pub mod scene_io;
 pub use affine::Affine;
+pub use material::Material;
 pub use mesh::{Mesh, MeshAsset};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +35,8 @@ pub struct SceneObject {
     pub parent: Option<u64>,
     /// None represents the built-in unit cube.
     pub mesh: Option<u64>,
+    /// An optional object-level override for all mesh material slots.
+    pub material: Option<Material>,
     pub name: String,
     pub transform: Transform,
 }
@@ -53,6 +57,7 @@ mod tests {
             id: 1,
             parent: None,
             mesh: None,
+            material: None,
             name: "Cube".into(),
             transform: Transform::default(),
         };

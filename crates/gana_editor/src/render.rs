@@ -2,6 +2,7 @@ use crate::{
     editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, PANEL, TOP},
     native::*,
 };
+use gana_core::Material;
 
 const COLOR: u32 = 0x4000;
 const DEPTH: u32 = 0x0100;
@@ -15,6 +16,17 @@ const QUADS: u32 = 7;
 fn color(c: f32) {
     unsafe {
         glColor3f(c, c, c);
+    }
+}
+// A lightweight directional preview until the production PBR renderer is available.
+fn surface(material: Material, shade: f32) {
+    let diffuse = shade * (1. - 0.5 * material.metallic);
+    let highlight = shade.powi(4) * (1. - material.roughness) * (0.15 + 0.35 * material.metallic);
+    let rgb = material
+        .base_color
+        .map(|c| (c * diffuse + highlight).clamp(0., 1.).sqrt());
+    unsafe {
+        glColor3f(rgb[0], rgb[1], rgb[2]);
     }
 }
 fn line(x: f32, y: f32, a: f32, b: f32, c: f32) {
@@ -139,8 +151,25 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
             unsafe {
                 glBegin(0x0004);
             }
-            for (triangle, &shade) in asset.mesh.triangles().iter().zip(asset.mesh.shades()) {
-                color(shade);
+            for (index, (triangle, &shade)) in asset
+                .mesh
+                .triangles()
+                .iter()
+                .zip(asset.mesh.shades())
+                .enumerate()
+            {
+                let material = e.scene.objects[i]
+                    .material
+                    .or_else(|| {
+                        asset
+                            .mesh
+                            .triangle_materials()
+                            .get(index)
+                            .and_then(|&slot| asset.mesh.materials().get(slot as usize))
+                            .copied()
+                    })
+                    .unwrap_or_default();
+                surface(material, shade);
                 for &index in triangle {
                     vertex(asset.mesh.vertices()[index as usize]);
                 }
@@ -150,7 +179,7 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
                 glBegin(QUADS);
             }
             for (face, c) in FACES.iter().zip([0.48, 0.62, 0.40, 0.52, 0.78, 0.32]) {
-                color(c);
+                surface(e.scene.objects[i].material.unwrap_or_default(), c);
                 for &v in face {
                     vertex(P[v]);
                 }
@@ -356,7 +385,23 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     } else {
         "Inspector"
     };
-    label(base, x + 12., 272., inspector, 1.);
+    label(
+        base,
+        x + 12.,
+        272.,
+        inspector,
+        if e.material_view { 0.6 } else { 1. },
+    );
+    label(
+        base,
+        x + 120.,
+        272.,
+        "Material",
+        if e.material_view { 1. } else { 0.6 },
+    );
+    if e.material_view {
+        label(base, x + 210., 272., "Reset", 0.8);
+    }
     if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
         let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
             let editing = e.edit.as_ref().filter(|v| v.field == id);
@@ -366,25 +411,56 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             let clipped: String = text.chars().take((fw / 8.) as usize).collect();
             label(base, fx + 5., fy + 5., &clipped, 0.95);
         };
-        label(base, x + 12., 290., "Name", 0.65);
-        field(x + 12., 310., 236., o.name.clone(), Field::Name);
-        for (g, (title, y, values)) in [
-            ("Position", 346., o.transform.position),
-            ("Rotation", 405., o.transform.rotation),
-            ("Scale", 464., o.transform.scale),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            label(base, x + 12., y, title, 0.65);
-            for (a, v) in values.into_iter().enumerate() {
+        if e.material_view {
+            let material = e.object_material(o);
+            label(
+                base,
+                x + 12.,
+                300.,
+                if o.material.is_some() {
+                    "Object override"
+                } else {
+                    "First source material"
+                },
+                0.65,
+            );
+            for (index, (name, value)) in ["Red", "Green", "Blue", "Alpha", "Roughness", "Metallic"]
+                .into_iter()
+                .zip(material.factors())
+                .enumerate()
+            {
+                let y = 326. + index as f32 * 34.;
+                label(base, x + 12., y + 5., name, 0.75);
                 field(
-                    x + 12. + a as f32 * 80.,
-                    y + 20.,
-                    74.,
-                    format!("{:.2}", v),
-                    Field::Value(g, a),
+                    x + 136.,
+                    y,
+                    112.,
+                    format!("{value:.3}"),
+                    Field::Material(index),
                 );
+            }
+            label(base, x + 12., 540., "Edits override all slots", 0.6);
+        } else {
+            label(base, x + 12., 290., "Name", 0.65);
+            field(x + 12., 310., 236., o.name.clone(), Field::Name);
+            for (g, (title, y, values)) in [
+                ("Position", 346., o.transform.position),
+                ("Rotation", 405., o.transform.rotation),
+                ("Scale", 464., o.transform.scale),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                label(base, x + 12., y, title, 0.65);
+                for (a, v) in values.into_iter().enumerate() {
+                    field(
+                        x + 12. + a as f32 * 80.,
+                        y + 20.,
+                        74.,
+                        format!("{:.2}", v),
+                        Field::Value(g, a),
+                    );
+                }
             }
         }
     } else {

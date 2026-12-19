@@ -42,7 +42,7 @@ Reparenting currently keeps the local transform. The scene format reads version 
 
 ## Static assets
 
-The asset importer converts glTF geometry into shared, validated triangle meshes. Scene objects reference a content ID, and version 3 scene files embed the mesh data once per asset. Older scene formats remain readable. This keeps early projects portable while an external asset database and conversion cache are developed.
+The asset importer converts glTF geometry into shared, validated triangle meshes. Scene objects reference a content ID, and version 4 scene files embed the mesh data once per asset. Material slots are stored with the mesh, and objects can override them with a single material. Older scene formats remain readable. This keeps early projects portable while an external asset database and conversion cache are developed.
 
 The JSON parser is vendored from [json-rust](https://github.com/maciejhirsz/json-rust) at commit `0775592d339002ab148185264970c2a6e30b5d37`. Its MIT and Apache license files are in `vendor/json`. The local manifest suppresses warnings from the unchanged upstream source. The importer follows the [Khronos glTF 2.0 specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html).
 
