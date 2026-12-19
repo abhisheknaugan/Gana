@@ -250,32 +250,35 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
                         normal.and_then(|n| texture_id(asset, Some(n.texture as usize)));
                     let base_id = texture_id(asset, texture);
                     bind_texture(base_id);
-                    shader = match (normal, normal_id) {
-                        (Some(n), Some(id)) => {
-                            normal_preview::enable(n, id, base_id.is_some(), material)
-                        }
-                        _ => false,
-                    };
+                    shader = (normal_id.is_some() || !asset.mesh.vertex_normals().is_empty())
+                        && normal_preview::enable(normal, normal_id, base_id.is_some(), material);
                     unsafe {
                         glBegin(0x0004);
                     }
                     current = Some(slot);
                 }
-                if shader {
-                    let n = asset.mesh.face_normals()[index];
-                    unsafe {
-                        glNormal3f(n[0], n[1], n[2]);
-                    }
-                } else {
+                if !shader {
                     surface(material, shade);
                 }
-                for &index in triangle {
-                    if let Some(uv) = asset.mesh.texcoords().get(index as usize) {
+                for &vertex_index in triangle {
+                    if shader {
+                        let n = asset
+                            .mesh
+                            .vertex_normals()
+                            .get(vertex_index as usize)
+                            .copied()
+                            .filter(|n| *n != [0.; 3])
+                            .unwrap_or_else(|| asset.mesh.face_normals()[index]);
+                        unsafe {
+                            glNormal3f(n[0], n[1], n[2]);
+                        }
+                    }
+                    if let Some(uv) = asset.mesh.texcoords().get(vertex_index as usize) {
                         unsafe {
                             glTexCoord2f(uv[0], uv[1]);
                         }
                     }
-                    vertex(asset.mesh.vertices()[index as usize]);
+                    vertex(asset.mesh.vertices()[vertex_index as usize]);
                 }
             }
         } else {

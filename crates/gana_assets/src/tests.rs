@@ -2,6 +2,64 @@ use super::*;
 use gana_core::{scene_io, Material, Scene, SceneObject, Transform};
 
 #[test]
+fn imports_smooth_normals_and_transforms_them_under_nonuniform_scale() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/smooth-sphere.gltf");
+    let source = std::fs::read_to_string(path).unwrap();
+    let mut doc = parse_json(source.as_bytes()).unwrap();
+    let buffers = load_buffers(&doc, None, Path::new(".")).unwrap();
+    let original = convert(&doc, &buffers, "Sphere".into(), Path::new(".")).unwrap();
+    assert_eq!(
+        original.mesh.vertex_normals().len(),
+        original.mesh.vertices().len()
+    );
+    doc["nodes"][0]["scale"] = json::parse("[2,1,3]").unwrap();
+    let scaled = convert(&doc, &buffers, "Scaled".into(), Path::new(".")).unwrap();
+    let n = original.mesh.vertex_normals()[26];
+    let expected = [n[0] / 2., n[1], n[2] / 3.];
+    let length = expected.iter().map(|v| v * v).sum::<f32>().sqrt();
+    assert!(scaled.mesh.vertex_normals()[26]
+        .iter()
+        .zip(expected)
+        .all(|(a, b)| (a - b / length).abs() < 0.0001));
+    let mut scene = Scene::default();
+    scene.add_asset(scaled).unwrap();
+    assert_eq!(
+        scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
+        scene
+    );
+    doc["nodes"][0]["scale"] = json::parse("[0,1,1]").unwrap();
+    assert!(convert(&doc, &buffers, "Singular".into(), Path::new(".")).is_err());
+}
+
+#[test]
+fn mixed_primitives_keep_missing_normals_as_face_fallbacks() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/smooth-sphere.gltf");
+    let source = std::fs::read_to_string(path).unwrap();
+    let mut doc = parse_json(source.as_bytes()).unwrap();
+    let buffers = load_buffers(&doc, None, Path::new(".")).unwrap();
+    let mut flat = doc["meshes"][0]["primitives"][0].clone();
+    flat["attributes"]["NORMAL"] = JsonValue::Null;
+    let smooth = doc["meshes"][0]["primitives"][0].clone();
+    doc["meshes"][0]["primitives"] = json::JsonValue::new_array();
+    doc["meshes"][0]["primitives"].push(flat).unwrap();
+    doc["meshes"][0]["primitives"].push(smooth).unwrap();
+    let asset = convert(&doc, &buffers, "Mixed".into(), Path::new(".")).unwrap();
+    let half = asset.mesh.vertices().len() / 2;
+    assert!(asset.mesh.vertex_normals()[..half]
+        .iter()
+        .all(|n| *n == [0.; 3]));
+    assert!(asset.mesh.vertex_normals()[half..]
+        .iter()
+        .all(|n| *n != [0.; 3]));
+    assert_eq!(
+        asset.mesh.face_normals().len(),
+        asset.mesh.triangles().len()
+    );
+}
+
+#[test]
 fn normal_maps_round_trip_and_validate_scale() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/normal-quad.gltf");
     let asset = import_gltf(&path).unwrap();
@@ -9,6 +67,12 @@ fn normal_maps_round_trip_and_validate_scale() {
     assert_eq!(normal.texture, 1);
     assert_eq!(normal.scale, 1.0);
     assert_eq!(asset.mesh.face_normals(), &[[0., 1., 0.]; 2]);
+    let smooth = (*asset.mesh)
+        .clone()
+        .with_vertex_normals(vec![[0., 1., 0.]; 4])
+        .unwrap();
+    assert!(smooth.face_normals().is_empty());
+    let asset = MeshAsset::new("Smooth normal map".into(), smooth).unwrap();
     let mut scene = Scene::default();
     scene.add_asset(asset).unwrap();
     assert_eq!(
@@ -34,6 +98,8 @@ fn reads_version_five_texture_scenes() {
     for line in encoded.lines().skip(1) {
         if line.starts_with("m ") {
             legacy.push_str(line.rsplitn(3, ' ').last().unwrap());
+        } else if line.starts_with("mesh ") {
+            legacy.push_str(line.strip_suffix(" 0").unwrap());
         } else {
             legacy.push_str(line);
         }
@@ -73,11 +139,11 @@ fn reads_version_four_material_scenes() {
     scene.add_asset(import_gltf(&path).unwrap()).unwrap();
     let encoded = scene_io::encode(&scene).unwrap();
     let mut lines = encoded.lines();
-    assert_eq!(lines.next(), Some("gana-scene 6"));
+    assert_eq!(lines.next(), Some("gana-scene 7"));
     let mut legacy = String::from("gana-scene 4\n");
     for line in lines {
         if line.starts_with("mesh ") {
-            legacy.push_str(line.strip_suffix(" 0").unwrap());
+            legacy.push_str(line.strip_suffix(" 0").unwrap().strip_suffix(" 0").unwrap());
         } else {
             legacy.push_str(line);
         }

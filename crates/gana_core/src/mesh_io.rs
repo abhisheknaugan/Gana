@@ -28,11 +28,12 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
     }
     writeln!(
         out,
-        " {} {} {} {}",
+        " {} {} {} {} {}",
         asset.mesh.vertices().len(),
         asset.mesh.triangles().len(),
         asset.mesh.materials().len(),
-        asset.mesh.textures().len()
+        asset.mesh.textures().len(),
+        u8::from(!asset.mesh.vertex_normals().is_empty())
     )
     .map_err(|e| e.to_string())?;
     for (i, &material) in asset.mesh.materials().iter().enumerate() {
@@ -78,6 +79,16 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
             write!(out, " {:08x} {:08x}", uv[0].to_bits(), uv[1].to_bits())
                 .map_err(|e| e.to_string())?;
         }
+        if let Some(normal) = asset.mesh.vertex_normals().get(i) {
+            write!(
+                out,
+                " {:08x} {:08x} {:08x}",
+                normal[0].to_bits(),
+                normal[1].to_bits(),
+                normal[2].to_bits()
+            )
+            .map_err(|e| e.to_string())?;
+        }
         out.push('\n');
     }
     for (i, t) in asset.mesh.triangles().iter().enumerate() {
@@ -96,11 +107,14 @@ pub fn decode<'a>(
     has_materials: bool,
     has_textures: bool,
     has_normals: bool,
+    has_vertex_normals: bool,
 ) -> Result<MeshAsset, String> {
     let invalid = || "Invalid mesh data".to_string();
     let fields: Vec<_> = header.split_whitespace().collect();
     if fields.len()
-        != if has_textures {
+        != if has_vertex_normals {
+            8
+        } else if has_textures {
             7
         } else if has_materials {
             6
@@ -147,6 +161,15 @@ pub fn decode<'a>(
     if nx > 4096 || (nx > 0 && nm == 0) {
         return Err(invalid());
     }
+    let has_vertex_data = if has_vertex_normals {
+        match fields[7] {
+            "0" => false,
+            "1" => true,
+            _ => return Err(invalid()),
+        }
+    } else {
+        false
+    };
     let mut materials = Vec::with_capacity(nm);
     let mut material_textures = Vec::with_capacity(nm);
     let mut normal_textures = Vec::with_capacity(nm);
@@ -226,6 +249,7 @@ pub fn decode<'a>(
     }
     let mut vertices = Vec::with_capacity(nv);
     let mut texcoords = Vec::new();
+    let mut vertex_normals = Vec::new();
     let mut triangles = Vec::with_capacity(nt);
     let mut slots = Vec::with_capacity(if nm > 0 { nt } else { 0 });
     for _ in 0..nv {
@@ -234,7 +258,8 @@ pub fn decode<'a>(
             .ok_or_else(invalid)?
             .split_whitespace()
             .collect();
-        if parts.len() != if nx > 0 { 6 } else { 4 } || parts[0] != "v" {
+        let uv_end = if nx > 0 { 6 } else { 4 };
+        if parts.len() != uv_end + if has_vertex_data { 3 } else { 0 } || parts[0] != "v" {
             return Err(invalid());
         }
         let mut v = [0.; 3];
@@ -248,6 +273,13 @@ pub fn decode<'a>(
                 *out = f32::from_bits(u32::from_str_radix(part, 16).map_err(|_| invalid())?);
             }
             texcoords.push(uv);
+        }
+        if has_vertex_data {
+            let mut normal = [0.; 3];
+            for (out, part) in normal.iter_mut().zip(&parts[uv_end..uv_end + 3]) {
+                *out = f32::from_bits(u32::from_str_radix(part, 16).map_err(|_| invalid())?);
+            }
+            vertex_normals.push(normal);
         }
     }
     for _ in 0..nt {
@@ -277,6 +309,9 @@ pub fn decode<'a>(
         if has_normals {
             mesh = mesh.with_normal_textures(normal_textures)?;
         }
+    }
+    if has_vertex_data {
+        mesh = mesh.with_vertex_normals(vertex_normals)?;
     }
     let asset = MeshAsset::new(name, mesh)?;
     if asset.id != id {

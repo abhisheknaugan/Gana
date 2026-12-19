@@ -8,7 +8,7 @@ The example at `examples/assets/pyramid.gltf` includes its buffer in the file. I
 
 - glTF 2.0 JSON and GLB 2.0
 - Static triangle primitives, with or without indices
-- Float32 positions and unsigned 8, 16 or 32-bit indices
+- Float32 positions and vertex normals, and unsigned 8, 16 or 32-bit indices
 - Interleaved position buffers and accessor offsets
 - Node matrices and translation, rotation and scale
 - Per-primitive base color, roughness and metallic factors
@@ -20,15 +20,17 @@ The default glTF scene is flattened into one mesh. Node transforms are baked int
 
 ## Current limits
 
-Only non-interlaced 8-bit PNG base-color and normal textures are supported. Normal scale is limited to -16 through 16. Each image is limited to 1024 by 1024 pixels and 8 MB of compressed input. Decoded textures are limited to 8 MB per mesh. Texture wrapping must use repeat. The preview uses linear filtering without mipmaps. JPEG, other texture maps, vertex normals, tangents, additional UV sets, cameras and animation are not imported. Material alpha is stored but transparency is not rendered. Skinned meshes, morph targets, sparse accessors, compressed geometry and required extensions are rejected. Only triangle mode is supported.
+Only non-interlaced 8-bit PNG base-color and normal textures are supported. Normal scale is limited to -16 through 16. Each image is limited to 1024 by 1024 pixels and 8 MB of compressed input. Decoded textures are limited to 8 MB per mesh. Texture wrapping must use repeat. The preview uses linear filtering without mipmaps. JPEG, other texture maps, tangents, additional UV sets, cameras and animation are not imported. Normal transforms require a nonsingular node transform. Material alpha is stored but transparency is not rendered. Skinned meshes, morph targets, sparse accessors, compressed geometry and required extensions are rejected. Only triangle mode is supported.
 
 The prototype limits each mesh to 200,000 vertices and 300,000 triangles. Scene files are limited to 32 MB. Input files and buffers also have size limits. External buffer paths cannot leave the model folder.
 
 Select an object and open Material in the inspector to edit its color, roughness and metallic factors from 0 to 1. Editing creates an object override for all its material slots. Reset restores the imported materials. Changes support undo and redo.
 
-The viewport uses a lightweight face-shading preview. Normal-mapped meshes use a per-pixel shader with generated face normals and a camera-space light. If the shader is unavailable, the editor logs the failure and uses the basic preview. Roughness and metallic appearance are approximate. A physically based GPU renderer, additional texture maps, mipmaps, an external asset cache and level-of-detail generation are planned. Color factors remain editable on textured objects.
+The viewport uses a lightweight face-shading preview. Meshes with vertex normals or normal maps use a per-pixel shader with a camera-space light. Missing vertex normals use generated face normals. If the shader is unavailable, the editor logs the failure and uses the basic preview. Roughness and metallic appearance are approximate. A physically based GPU renderer, additional texture maps, mipmaps, an external asset cache and level-of-detail generation are planned. Color factors remain editable on textured objects.
 
 Try `examples/assets/textured-quad.gltf` with Ctrl+I, then press F to focus. For a normal-map example, import `examples/assets/normal-quad.gltf`. On Windows, `cargo run -p gana_editor -- --normal-smoke-test` checks shader initialization and OpenGL errors.
+
+For smooth shading, import `examples/assets/smooth-sphere.gltf` and press F. Run `cargo run -p gana_editor -- --smooth-smoke-test` on Windows to check shader initialization.
 
 To check texture upload on Windows, run `cargo run -p gana_editor -- --texture-smoke-test` from the repository root.
 
@@ -49,3 +51,5 @@ On the Windows development PC, 100 release imports of the five-vertex example me
 The 8 by 8 textured quad measured 0.101 ms median and 0.234 ms maximum over 100 release imports on the same PC. This measures import and decoding, excluding GPU upload.
 
 The normal-mapped quad measured 0.114 ms median and 0.279 ms maximum over 100 release imports. Larger assets and GPU frame times still need separate measurements.
+
+The smooth sphere measured 0.152 ms median and 0.343 ms maximum over 100 release imports on the Windows development PC. This small sample excludes GPU rendering.

@@ -416,6 +416,8 @@ struct Geometry {
     image_indices: Vec<usize>,
     material_textures: Vec<Option<u32>>,
     normal_textures: Vec<Option<NormalTexture>>,
+    vertex_normals: Vec<[f32; 3]>,
+    has_vertex_normals: bool,
 }
 
 fn texture_info(
@@ -551,6 +553,25 @@ fn append_mesh(
         }
         let position = number(&primitive["attributes"]["POSITION"], "POSITION accessor")?;
         let (positions, _) = accessor(doc, buffers, position, "VEC3", 3, &[5126])?;
+        let normals = if primitive["attributes"]["NORMAL"].is_null() {
+            None
+        } else {
+            let index = number(&primitive["attributes"]["NORMAL"], "NORMAL accessor")?;
+            let (access, _) = accessor(doc, buffers, index, "VEC3", 3, &[5126])?;
+            if access.count != positions.count {
+                return Err("Normal and position counts differ".into());
+            }
+            let transform = world
+                .normal_transform()
+                .ok_or("Cannot transform normals through a singular matrix")?;
+            if !geometry.has_vertex_normals {
+                geometry
+                    .vertex_normals
+                    .resize(geometry.vertices.len(), [0.; 3]);
+            }
+            geometry.has_vertex_normals = true;
+            Some((access, transform))
+        };
         let material_index = if primitive["material"].is_null() {
             None
         } else {
@@ -614,6 +635,23 @@ fn append_mesh(
                 return Err("Non-finite mesh position".into());
             }
             geometry.vertices.push(p);
+            let mut normal = [0.; 3];
+            if let Some((access, transform)) = &normals {
+                let start = i * access.stride;
+                let mut source = [0.; 3];
+                for (axis, value) in source.iter_mut().enumerate() {
+                    *value = f32::from_bits(u32_at(access.data, start + axis * 4)?);
+                }
+                let transformed = transform.vector(source);
+                let length = transformed.iter().map(|v| v * v).sum::<f32>().sqrt();
+                if !length.is_finite() || length < 1e-10 {
+                    return Err("Invalid vertex normal".into());
+                }
+                normal = transformed.map(|v| v / length);
+            }
+            if geometry.has_vertex_normals {
+                geometry.vertex_normals.push(normal);
+            }
             let mut coord = [0.; 2];
             if let Some((access, size)) = &uv {
                 for (axis, value) in coord.iter_mut().enumerate() {
@@ -769,6 +807,9 @@ fn convert(
             geometry.material_textures,
         )?;
         mesh = mesh.with_normal_textures(geometry.normal_textures)?;
+    }
+    if geometry.has_vertex_normals {
+        mesh = mesh.with_vertex_normals(geometry.vertex_normals)?;
     }
     MeshAsset::new(name, mesh)
 }

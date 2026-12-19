@@ -21,6 +21,7 @@ const FRAGMENT: &str = r#"
 uniform sampler2D base_map;
 uniform sampler2D normal_map;
 uniform int has_base;
+uniform int has_normal;
 uniform vec4 base_color;
 uniform float roughness;
 uniform float metallic;
@@ -30,10 +31,11 @@ varying vec3 eye_normal;
 varying vec2 uv;
 void main() {
     vec3 n = normalize(eye_normal);
-    vec3 px = dFdx(eye_pos), py = dFdy(eye_pos);
-    vec2 ux = dFdx(uv), uy = dFdy(uv);
-    float det = ux.x * uy.y - ux.y * uy.x;
-    if (abs(det) > 0.000001) {
+    if (has_normal != 0) {
+      vec3 px = dFdx(eye_pos), py = dFdy(eye_pos);
+      vec2 ux = dFdx(uv), uy = dFdy(uv);
+      float det = ux.x * uy.y - ux.y * uy.x;
+      if (abs(det) > 0.000001) {
         vec3 t = (px * uy.y - py * ux.y) / det;
         t -= n * dot(n, t);
         if (length(t) > 0.000001) {
@@ -46,6 +48,7 @@ void main() {
             vec3 mapped = t * m.x + b * m.y + n * m.z;
             if (length(mapped) > 0.000001) n = normalize(mapped);
         }
+      }
     }
     vec3 color = base_color.rgb;
     if (has_base != 0) color *= pow(texture2D(base_map, uv).rgb, vec3(2.2));
@@ -89,6 +92,7 @@ struct Api {
     base_map: i32,
     normal_map: i32,
     has_base: i32,
+    has_normal: i32,
     base_color: i32,
     roughness: i32,
     metallic: i32,
@@ -173,6 +177,7 @@ unsafe fn initialize() -> Option<Api> {
         base_map: loc("base_map"),
         normal_map: loc("normal_map"),
         has_base: loc("has_base"),
+        has_normal: loc("has_normal"),
         base_color: loc("base_color"),
         roughness: loc("roughness"),
         metallic: loc("metallic"),
@@ -192,7 +197,12 @@ thread_local! {
     static API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
 }
 
-pub fn enable(normal: NormalTexture, texture_id: u32, has_base: bool, material: Material) -> bool {
+pub fn enable(
+    normal: Option<NormalTexture>,
+    texture_id: Option<u32>,
+    has_base: bool,
+    material: Material,
+) -> bool {
     API.with(|cell| {
         let mut state = cell.borrow_mut();
         let api = state.get_or_insert_with(|| unsafe {
@@ -205,17 +215,20 @@ pub fn enable(normal: NormalTexture, texture_id: u32, has_base: bool, material: 
         let Some(api) = api else { return false };
         unsafe {
             (api.use_program)(api.program);
-            (api.active_texture)(0x84c1);
-            glBindTexture(0x0de1, texture_id);
-            (api.active_texture)(0x84c0);
+            if let Some(id) = texture_id {
+                (api.active_texture)(0x84c1);
+                glBindTexture(0x0de1, id);
+                (api.active_texture)(0x84c0);
+            }
             (api.uniform1i)(api.base_map, 0);
             (api.uniform1i)(api.normal_map, 1);
             (api.uniform1i)(api.has_base, i32::from(has_base));
+            (api.uniform1i)(api.has_normal, i32::from(texture_id.is_some()));
             let [r, g, b, a] = material.base_color;
             (api.uniform4f)(api.base_color, r, g, b, a);
             (api.uniform1f)(api.roughness, material.roughness);
             (api.uniform1f)(api.metallic, material.metallic);
-            (api.uniform1f)(api.normal_scale, normal.scale);
+            (api.uniform1f)(api.normal_scale, normal.map_or(1., |n| n.scale));
         }
         true
     })

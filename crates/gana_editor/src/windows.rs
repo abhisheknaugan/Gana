@@ -654,6 +654,7 @@ pub fn run() -> Result<(), String> {
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let normal_smoke = std::env::args().any(|a| a == "--normal-smoke-test");
+    let smooth_smoke = std::env::args().any(|a| a == "--smooth-smoke-test");
     let mut editor = Editor::default();
     if asset_smoke {
         let asset = gana_assets::import_gltf(std::path::Path::new("examples/assets/pyramid.gltf"))?;
@@ -667,6 +668,11 @@ pub fn run() -> Result<(), String> {
     if normal_smoke {
         let asset =
             gana_assets::import_gltf(std::path::Path::new("examples/assets/normal-quad.gltf"))?;
+        editor.import_asset(asset);
+    }
+    if smooth_smoke {
+        let asset =
+            gana_assets::import_gltf(std::path::Path::new("examples/assets/smooth-sphere.gltf"))?;
         editor.import_asset(asset);
     }
     unsafe {
@@ -714,6 +720,7 @@ pub fn run() -> Result<(), String> {
         let smoke = asset_smoke
             || texture_smoke
             || normal_smoke
+            || smooth_smoke
             || std::env::args().any(|a| a == "--smoke-test");
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
@@ -724,7 +731,7 @@ pub fn run() -> Result<(), String> {
                 tick: Instant::now(),
                 smoke,
                 painted: false,
-                normal_smoke,
+                normal_smoke: normal_smoke || smooth_smoke,
                 smoke_error: None,
             })
         });

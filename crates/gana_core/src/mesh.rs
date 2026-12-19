@@ -12,6 +12,7 @@ pub struct Mesh {
     bounds: [[f32; 3]; 2],
     shades: Vec<f32>,
     face_normals: Vec<[f32; 3]>,
+    vertex_normals: Vec<[f32; 3]>,
     materials: Vec<Material>,
     triangle_materials: Vec<u32>,
     texcoords: Vec<[f32; 2]>,
@@ -69,6 +70,7 @@ impl Mesh {
             bounds,
             shades,
             face_normals: Vec::new(),
+            vertex_normals: Vec::new(),
             materials: Vec::new(),
             triangle_materials: Vec::new(),
             texcoords: Vec::new(),
@@ -125,7 +127,9 @@ impl Mesh {
         self.textures = textures;
         self.material_textures = material_textures;
         self.normal_textures.clear();
-        self.face_normals.clear();
+        if self.vertex_normals.is_empty() {
+            self.face_normals.clear();
+        }
         Ok(self)
     }
     pub fn with_normal_textures(
@@ -147,7 +151,35 @@ impl Mesh {
         } else {
             Vec::new()
         };
-        self.face_normals = if self.normal_textures.is_empty() {
+        self.update_face_normals();
+        Ok(self)
+    }
+    /// Zero entries denote vertices without an imported normal.
+    pub fn with_vertex_normals(mut self, normals: Vec<[f32; 3]>) -> Result<Self, String> {
+        if normals.len() != self.vertices.len()
+            || normals.iter().any(|n| {
+                let length_squared = n.iter().map(|v| v * v).sum::<f32>();
+                !length_squared.is_finite()
+                    || (length_squared != 0.0 && (length_squared - 1.0).abs() > 0.001)
+            })
+        {
+            return Err("Invalid vertex normals".into());
+        }
+        self.vertex_normals = if normals.iter().any(|n| *n != [0.; 3]) {
+            normals
+        } else {
+            Vec::new()
+        };
+        self.update_face_normals();
+        Ok(self)
+    }
+    fn update_face_normals(&mut self) {
+        let needs_faces = if self.vertex_normals.is_empty() {
+            !self.normal_textures.is_empty()
+        } else {
+            self.vertex_normals.contains(&[0.; 3])
+        };
+        self.face_normals = if !needs_faces {
             Vec::new()
         } else {
             self.triangles
@@ -170,7 +202,9 @@ impl Mesh {
                 })
                 .collect()
         };
-        Ok(self)
+    }
+    pub fn vertex_normals(&self) -> &[[f32; 3]] {
+        &self.vertex_normals
     }
     pub fn normal_textures(&self) -> &[Option<NormalTexture>] {
         &self.normal_textures
@@ -337,6 +371,16 @@ impl Mesh {
                 }
             }
         }
+        if !self.vertex_normals.is_empty() {
+            byte(0xfc);
+            for normal in &self.vertex_normals {
+                for value in normal {
+                    for b in value.to_bits().to_le_bytes() {
+                        byte(b);
+                    }
+                }
+            }
+        }
         if hash == 0 {
             1
         } else {
@@ -408,6 +452,27 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vertex_normals_validate_and_generate_missing_face_normals() {
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        assert!(mesh
+            .clone()
+            .with_vertex_normals(vec![[2., 0., 0.]; 3])
+            .is_err());
+        let smooth = mesh
+            .clone()
+            .with_vertex_normals(vec![[0., 0., 1.]; 3])
+            .unwrap();
+        assert!(smooth.face_normals().is_empty());
+        let mixed = mesh
+            .with_vertex_normals(vec![[0., 0., 1.], [0.; 3], [0., 0., 1.]])
+            .unwrap();
+        assert_eq!(mixed.face_normals(), &[[0., 0., 1.]]);
+    }
     #[test]
     fn validates_and_deduplicates_meshes() {
         assert!(Mesh::new(vec![[0.; 3]], vec![[0, 1, 0]]).is_err());

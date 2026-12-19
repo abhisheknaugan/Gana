@@ -95,6 +95,20 @@ impl Affine {
             None
         }
     }
+    /// Inverse transpose for transforming surface normals under nonuniform scale.
+    pub fn normal_transform(self) -> Option<Self> {
+        let inverse = self.inverse()?;
+        Some(Self {
+            basis: std::array::from_fn(|i| {
+                [
+                    inverse.basis[0][i],
+                    inverse.basis[1][i],
+                    inverse.basis[2][i],
+                ]
+            }),
+            translation: [0.; 3],
+        })
+    }
     pub fn matrix(self) -> [f32; 16] {
         let [a, b, c] = self.basis;
         let p = self.translation;
@@ -123,5 +137,16 @@ mod tests {
         let p = [0.2, -0.8, 1.5];
         let recovered = world.inverse().unwrap().point(world.point(p));
         assert!(p.iter().zip(recovered).all(|(a, b)| (a - b).abs() < 0.0001));
+    }
+    #[test]
+    fn normal_transform_preserves_perpendicularity() {
+        let a = Affine::from_transform(&Transform {
+            rotation: [15., 35., 5.],
+            scale: [2., 1., 4.],
+            ..Transform::default()
+        });
+        let tangent = a.vector([1., 1., 0.]);
+        let normal = a.normal_transform().unwrap().vector([1., -1., 0.]);
+        assert!(dot(tangent, normal).abs() < 0.0001);
     }
 }
