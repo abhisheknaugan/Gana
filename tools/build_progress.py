@@ -3,6 +3,7 @@ import argparse
 import html
 import json
 from pathlib import Path
+import progress_graphics
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "docs/progress.json"
@@ -89,14 +90,21 @@ def main():
     args = parser.parse_args()
     groups = load_groups()
     page = render(groups)
-    outputs = {"index.html": page, "progress.html": page, "progress.json": SOURCE.read_text(encoding="utf-8")}
+    outputs = {
+        SITE / "index.html": page,
+        SITE / "progress.html": page,
+        SITE / "progress.json": SOURCE.read_text(encoding="utf-8"),
+        ROOT / "docs/status-badges.svg": progress_graphics.badges(
+            groups, percent([f for g in groups for f in g["features"]])
+        ),
+        ROOT / "docs/status-map.svg": progress_graphics.feature_map(groups, percent),
+    }
     if not args.check:
         SITE.mkdir(exist_ok=True)
-    for name, content in outputs.items():
-        path = SITE / name
+    for path, content in outputs.items():
         if args.check:
             if not path.exists() or path.read_text(encoding="utf-8") != content:
-                raise SystemExit(f"{name} is stale; run python tools/build_progress.py")
+                raise SystemExit(f"{path.name} is stale; run python tools/build_progress.py")
         else:
             path.write_text(content, encoding="utf-8", newline="\n")
 

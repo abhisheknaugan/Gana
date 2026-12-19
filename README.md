@@ -8,6 +8,14 @@ The first Windows editor prototype is available. It opens a 3D viewport with a g
 
 Static glTF and GLB mesh import, PNG base-color and normal-map previews, smooth vertex normals, basic material editing and adjustable directional lighting with preview shadows are available in the editor. The production renderer, standalone runtime and visual scripting are still planned.
 
+## Status
+
+[![Gana progress](docs/status-badges.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
+
+[![Gana feature status map](docs/status-map.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
+
+Green is working, amber is partial and gray is planned. Each tile represents one tracked feature. Select the map for the interactive dashboard and full feature names.
+
 ## Getting started
 
 Install the stable Rust toolchain using [rustup](https://rustup.rs/), then run these commands from the repository folder.
