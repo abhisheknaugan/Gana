@@ -1,7 +1,5 @@
 # Gana
 
-[Engine progress dashboard](https://abhisheknaugan.github.io/Gana/progress.html) · [Feature checklist](docs/progress.json)
-
 Gana is an open-source game engine being built in Rust. The aim is to make realistic open-world games easier to create, with a spacious editor and visual scripting for game logic.
 
 The first Windows editor prototype is available. It opens a 3D viewport with a grid and editable cubes. You can select objects, change their transforms, and save or reopen scenes.
