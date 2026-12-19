@@ -37,6 +37,8 @@ On Windows, the editor command opens the native editor window. On other platform
 | Move the panel dock | Drag the :: grip beside Assets |
 | Resize the dock | Drag the divider between the dock and viewport |
 | Show or hide panels | Ctrl+Shift+D |
+| Hide one panel | Click x in its header |
+| Restore one panel | Ctrl+P, then search Toggle scene panel or Toggle inspector panel |
 | Find a command | Click Search or press Ctrl+P, then type |
 | Import a mesh | Click Import in the Scene panel or press Ctrl+I |
 | Place an imported mesh | Open Assets and click a mesh |
@@ -52,7 +54,7 @@ On Windows, the editor command opens the native editor window. On other platform
 | New, open or save | Ctrl+N, Ctrl+O or Ctrl+S |
 | Save as | Ctrl+Shift+S |
 
-Use Ctrl+P to search for Dock panels left, Dock panels right or Reset panel layout. The Scene and Inspector panels currently move together. Dock position, width and visibility are restored when you reopen the editor.
+Use Ctrl+P to search for Dock panels left, Dock panels right or Reset panel layout. The Scene and Inspector panels can be hidden independently and currently move together. Dock position, width and visibility are restored when you reopen the editor.
 
 Escape cancels an active field edit, transform drag, dock move or resize. Scenes use the versioned `.gana` format.
 

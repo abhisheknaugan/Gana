@@ -251,6 +251,24 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             }
             .into();
         }
+        Command::ToggleScenePanel => {
+            e.dock.toggle_scene();
+            e.status = if e.dock.scene_visible {
+                "Scene panel shown"
+            } else {
+                "Scene panel hidden"
+            }
+            .into();
+        }
+        Command::ToggleInspectorPanel => {
+            e.dock.toggle_inspector();
+            e.status = if e.dock.inspector_visible {
+                "Inspector shown"
+            } else {
+                "Inspector hidden"
+            }
+            .into();
+        }
         Command::ResetLayout => {
             e.dock = dock::Dock::default();
             e.status = "Panel layout reset".into();
@@ -277,7 +295,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         return;
     }
     if e.parenting.is_some() {
-        if geometry.panel_x.is_some() && x >= vw && (88..256).contains(&y) {
+        if e.dock.scene_visible && geometry.panel_x.is_some() && x >= vw && (88..256).contains(&y) {
             let row = e.list_scroll + ((y - 88) / 24) as usize;
             if let Some((index, _)) = e
                 .scene
@@ -301,7 +319,23 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         }
     } else if y >= h - BOTTOM {
     } else if geometry.panel_x.is_some() && x >= vw && x < vw + geometry.panel_width {
-        if (56..86).contains(&y) {
+        let y = if e.dock.inspector_visible && !e.dock.scene_visible {
+            y - e.dock.inspector_offset()
+        } else {
+            y
+        };
+        if e.dock.scene_visible && (56..86).contains(&y) && x - vw >= geometry.panel_width - 20 {
+            e.dock.toggle_scene();
+            return;
+        }
+        if e.dock.inspector_visible
+            && (266..300).contains(&y)
+            && x - vw >= geometry.panel_width - 20
+        {
+            e.dock.toggle_inspector();
+            return;
+        }
+        if e.dock.scene_visible && (56..86).contains(&y) {
             match x - vw {
                 0..=72 => e.asset_view = false,
                 76..=150 => e.asset_view = true,
@@ -311,7 +345,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             return;
         }
         let py = y as f32;
-        if (88. ..256.).contains(&py) {
+        if e.dock.scene_visible && (88. ..256.).contains(&py) {
             let row = e.list_scroll + ((y - 88) / 24) as usize;
             if e.asset_view {
                 let index = e.asset_scroll + ((y - 88) / 24) as usize;
@@ -328,20 +362,20 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 e.lighting_view = false;
                 e.status = "Object selected".into();
             }
-        } else {
+        } else if e.dock.inspector_visible && y >= 266 {
             if (266..300).contains(&y) {
                 if e.lighting_view {
                     match x - vw {
                         0..=185 => e.lighting_view = false,
-                        198..=259 => e.reset_lighting(),
+                        190..=239 => e.reset_lighting(),
                         _ => {}
                     }
                 } else {
                     match x - vw {
                         0..=112 => e.material_view = false,
                         114..=185 => e.material_view = true,
-                        198..=259 if e.material_view => e.reset_material(),
-                        198..=259 => e.show_lighting(),
+                        190..=239 if e.material_view => e.reset_material(),
+                        190..=239 => e.show_lighting(),
                         _ => {}
                     }
                 }
@@ -646,6 +680,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     SetCapture(hwnd);
                 } else if e.palette.is_none()
                     && e.parenting.is_none()
+                    && e.dock.scene_visible
                     && dock::grip_at(x, y, e.dock.geometry(w))
                 {
                     e.commit_edit();
@@ -788,6 +823,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 if geometry
                     .panel_x
                     .is_some_and(|left| (left..left + geometry.panel_width).contains(&point.x))
+                    && e.dock.scene_visible
                     && point.y < 262
                 {
                     if e.asset_view {
@@ -983,6 +1019,8 @@ pub fn run() -> Result<(), String> {
     let mut editor = Editor::default();
     let dock_smoke = std::env::args().any(|a| a == "--dock-left-smoke-test");
     let hidden_smoke = std::env::args().any(|a| a == "--panels-hidden-smoke-test");
+    let inspector_smoke = std::env::args().any(|a| a == "--inspector-only-smoke-test");
+    let scene_smoke = std::env::args().any(|a| a == "--scene-only-smoke-test");
     let interactive = !std::env::args().skip(1).any(|a| a.starts_with("--"));
     let layout_path = if interactive {
         dock::layout_path()
@@ -994,6 +1032,12 @@ pub fn run() -> Result<(), String> {
     }
     if dock_smoke {
         editor.dock.move_to(Side::Left);
+    }
+    if inspector_smoke {
+        editor.dock.scene_visible = false;
+    }
+    if scene_smoke {
+        editor.dock.inspector_visible = false;
     }
     if hidden_smoke {
         editor.dock.visible = false;
@@ -1082,6 +1126,8 @@ pub fn run() -> Result<(), String> {
             }
         };
         let smoke = dock_smoke
+            || inspector_smoke
+            || scene_smoke
             || hidden_smoke
             || asset_smoke
             || texture_smoke

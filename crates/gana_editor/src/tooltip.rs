@@ -111,18 +111,27 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         });
     }
     let left = geometry.panel_x?;
+    let actual_y = y;
+    let y = if editor.dock.inspector_visible && !editor.dock.scene_visible {
+        y - editor.dock.inspector_offset()
+    } else {
+        y
+    };
     let local = x - left;
-    if !(0..geometry.panel_width).contains(&local) || y < TOP || y >= h - BOTTOM {
+    if !(0..geometry.panel_width).contains(&local) || actual_y < TOP || actual_y >= h - BOTTOM {
         return None;
     }
     let hint = |top, text| {
         Some(Hint {
             x: left + 12,
-            y: top,
+            y: top + actual_y - y,
             text,
         })
     };
-    if (56..86).contains(&y) {
+    if editor.dock.scene_visible && (56..86).contains(&y) {
+        if local >= geometry.panel_width - 20 {
+            return hint(56, "Hide the scene panel");
+        }
         return match local {
             0..=72 => hint(56, "Scene  --  Show scene objects"),
             76..=150 => hint(56, "Assets  --  Show imported meshes"),
@@ -131,7 +140,7 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
             _ => None,
         };
     }
-    if (88..256).contains(&y) {
+    if editor.dock.scene_visible && (88..256).contains(&y) {
         let row = ((y - 88) / 24) as usize;
         if row >= 7 || !(8..252).contains(&local) {
             return None;
@@ -156,19 +165,25 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
             None
         };
     }
+    if !editor.dock.inspector_visible {
+        return None;
+    }
     if (266..300).contains(&y) {
+        if local >= geometry.panel_width - 20 {
+            return hint(266, "Hide the inspector");
+        }
         return if editor.lighting_view {
             match local {
                 0..=185 => hint(266, "Back to the inspector"),
-                198..=259 => hint(266, "Reset scene lighting"),
+                190..=239 => hint(266, "Reset scene lighting"),
                 _ => None,
             }
         } else {
             match local {
                 0..=112 => hint(266, "Inspect object properties"),
                 114..=185 => hint(266, "Edit the object material"),
-                198..=259 if editor.material_view => hint(266, "Reset the material override"),
-                198..=259 => hint(266, "Edit scene lighting"),
+                190..=239 if editor.material_view => hint(266, "Reset the material override"),
+                190..=239 => hint(266, "Edit scene lighting"),
                 _ => None,
             }
         };
@@ -326,6 +341,31 @@ mod tests {
         assert_eq!(at(20, 320, &editor), None);
         assert!(target_at(900, 680, 1000, 700, &editor).is_none());
     }
+    #[test]
+    fn hints_follow_independent_panel_visibility() {
+        let mut editor = Editor::default();
+        editor.dock.move_to(crate::dock::Side::Left);
+        assert_eq!(
+            target_at(246, 70, 1000, 700, &editor).unwrap().text,
+            "Hide the scene panel"
+        );
+        assert_eq!(
+            target_at(246, 280, 1000, 700, &editor).unwrap().text,
+            "Hide the inspector"
+        );
+        editor.dock.toggle_scene();
+        assert_eq!(
+            target_at(20, 110, 1000, 700, &editor).unwrap().text,
+            "Edit the object name"
+        );
+        assert_eq!(
+            target_at(246, 70, 1000, 700, &editor).unwrap().text,
+            "Hide the inspector"
+        );
+        editor.dock.toggle_inspector();
+        assert!(target_at(20, 110, 1000, 700, &editor).is_none());
+    }
+
     #[test]
     fn panel_hints_follow_dock_visibility_and_side() {
         let mut editor = Editor::default();

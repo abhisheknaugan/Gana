@@ -16,6 +16,8 @@ pub struct Dock {
     pub side: Side,
     pub visible: bool,
     pub width: i32,
+    pub scene_visible: bool,
+    pub inspector_visible: bool,
 }
 
 impl Default for Dock {
@@ -24,6 +26,8 @@ impl Default for Dock {
             side: Side::Right,
             visible: true,
             width: PANEL,
+            scene_visible: true,
+            inspector_visible: true,
         }
     }
 }
@@ -44,7 +48,7 @@ impl Dock {
             .clamp(PANEL, MAX_PANEL)
             .min((width - MIN_VIEWPORT).max(0));
         let panel_width = if panel_width < PANEL { 0 } else { panel_width };
-        if !self.visible || panel_width == 0 {
+        if !self.visible || (!self.scene_visible && !self.inspector_visible) || panel_width == 0 {
             return Geometry {
                 viewport_x: 0,
                 viewport_width: width,
@@ -68,13 +72,52 @@ impl Dock {
         }
     }
 
+    pub fn inspector_offset(self) -> i32 {
+        if self.scene_visible {
+            0
+        } else {
+            -210
+        }
+    }
+
+    pub fn toggle_scene(&mut self) {
+        if !self.visible {
+            self.visible = true;
+            self.scene_visible = true;
+        } else {
+            self.scene_visible = !self.scene_visible;
+        }
+    }
+
+    pub fn toggle_inspector(&mut self) {
+        if !self.visible {
+            self.visible = true;
+            self.inspector_visible = true;
+        } else {
+            self.inspector_visible = !self.inspector_visible;
+        }
+    }
+
     pub fn move_to(&mut self, side: Side) {
         self.side = side;
         self.visible = true;
+        if !self.scene_visible && !self.inspector_visible {
+            self.scene_visible = true;
+            self.inspector_visible = true;
+        }
     }
 
     pub fn toggle(&mut self) {
+        if self.visible && !self.scene_visible && !self.inspector_visible {
+            self.scene_visible = true;
+            self.inspector_visible = true;
+            return;
+        }
         self.visible = !self.visible;
+        if self.visible && !self.scene_visible && !self.inspector_visible {
+            self.scene_visible = true;
+            self.inspector_visible = true;
+        }
     }
 
     pub fn resize(&mut self, pointer_x: i32, window_width: i32) {
@@ -92,8 +135,8 @@ impl Dock {
             Side::Right => "right",
         };
         format!(
-            "version=1\nside={side}\nvisible={}\nwidth={}\n",
-            self.visible, self.width
+            "version=2\nside={side}\nvisible={}\nwidth={}\nscene={}\ninspector={}\n",
+            self.visible, self.width, self.scene_visible, self.inspector_visible
         )
     }
 
@@ -102,6 +145,8 @@ impl Dock {
         let mut side = None;
         let mut visible = None;
         let mut width = None;
+        let mut scene = None;
+        let mut inspector = None;
         for line in text.lines() {
             let (key, value) = line.split_once('=')?;
             match key {
@@ -115,12 +160,16 @@ impl Dock {
                 }
                 "visible" if visible.is_none() => visible = Some(value.parse::<bool>().ok()?),
                 "width" if width.is_none() => width = Some(value.parse::<i32>().ok()?),
+                "scene" if scene.is_none() => scene = Some(value.parse::<bool>().ok()?),
+                "inspector" if inspector.is_none() => inspector = Some(value.parse::<bool>().ok()?),
                 _ => return None,
             }
         }
-        if version? != "1" {
-            return None;
-        }
+        let (scene_visible, inspector_visible) = match version? {
+            "1" if scene.is_none() && inspector.is_none() => (true, true),
+            "2" => (scene?, inspector?),
+            _ => return None,
+        };
         let width = width?;
         if !(PANEL..=MAX_PANEL).contains(&width) {
             return None;
@@ -129,6 +178,8 @@ impl Dock {
             side: side?,
             visible: visible?,
             width,
+            scene_visible,
+            inspector_visible,
         })
     }
 }
@@ -240,11 +291,33 @@ mod tests {
     }
 
     #[test]
+    fn panels_toggle_independently_and_restore() {
+        let mut dock = Dock::default();
+        dock.toggle_scene();
+        assert!(!dock.scene_visible && dock.inspector_visible);
+        assert_eq!(dock.inspector_offset(), -210);
+        assert!(dock.geometry(1000).panel_x.is_some());
+        dock.toggle_inspector();
+        assert!(dock.geometry(1000).panel_x.is_none());
+        let mut restored = dock;
+        restored.toggle();
+        assert!(restored.scene_visible && restored.inspector_visible);
+        dock.toggle_scene();
+        assert!(dock.scene_visible && !dock.inspector_visible);
+        assert_eq!(dock.inspector_offset(), 0);
+        assert_eq!(Dock::decode(&dock.encode()), Some(dock));
+        let old = Dock::decode("version=1\nside=left\nvisible=true\nwidth=300").unwrap();
+        assert!(old.scene_visible && old.inspector_visible);
+    }
+
+    #[test]
     fn layout_round_trips_and_rejects_invalid_settings() {
         let dock = Dock {
             side: Side::Left,
             visible: false,
             width: 410,
+            scene_visible: false,
+            inspector_visible: true,
         };
         assert_eq!(Dock::decode(&dock.encode()), Some(dock));
         assert_eq!(

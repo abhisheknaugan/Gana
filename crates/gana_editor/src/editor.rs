@@ -32,10 +32,12 @@ pub enum Command {
     DockLeft,
     DockRight,
     TogglePanels,
+    ToggleScenePanel,
+    ToggleInspectorPanel,
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 22] = [
+pub const COMMANDS: [(Command, &str, &str); 24] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -57,6 +59,8 @@ pub const COMMANDS: [(Command, &str, &str); 22] = [
     (Command::DockLeft, "Dock panels left", ""),
     (Command::DockRight, "Dock panels right", ""),
     (Command::TogglePanels, "Toggle panels", "Ctrl+Shift+D"),
+    (Command::ToggleScenePanel, "Toggle scene panel", ""),
+    (Command::ToggleInspectorPanel, "Toggle inspector panel", ""),
     (Command::ResetLayout, "Reset panel layout", ""),
 ];
 
@@ -450,6 +454,8 @@ impl Editor {
         }
     }
     pub fn begin_parent(&mut self) {
+        self.dock.visible = true;
+        self.dock.scene_visible = true;
         if let Some(id) = self
             .selected
             .and_then(|i| self.scene.objects.get(i))

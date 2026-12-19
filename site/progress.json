@@ -383,7 +383,12 @@
             "evidence": "crates/gana_editor/src/dock.rs#resizing_respects_side_and_viewport_budget"
           },
           {
-            "name": "Independent panels and floating windows",
+            "name": "Scene and inspector can be hidden independently",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/dock.rs#panels_toggle_independently_and_restore"
+          },
+          {
+            "name": "Independent docking and floating windows",
             "status": "todo"
           },
           {
