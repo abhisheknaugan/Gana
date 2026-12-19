@@ -29,9 +29,13 @@ pub enum Command {
     ClearParent,
     ImportMesh,
     SceneLighting,
+    DockLeft,
+    DockRight,
+    TogglePanels,
+    ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 18] = [
+pub const COMMANDS: [(Command, &str, &str); 22] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -50,6 +54,10 @@ pub const COMMANDS: [(Command, &str, &str); 18] = [
     (Command::ClearParent, "Clear parent", ""),
     (Command::ImportMesh, "Import mesh", "Ctrl+I"),
     (Command::SceneLighting, "Scene lighting", ""),
+    (Command::DockLeft, "Dock panels left", ""),
+    (Command::DockRight, "Dock panels right", ""),
+    (Command::TogglePanels, "Toggle panels", "Ctrl+Shift+D"),
+    (Command::ResetLayout, "Reset panel layout", ""),
 ];
 
 #[derive(Default)]
@@ -152,6 +160,7 @@ pub struct Drag {
 }
 
 pub struct Editor {
+    pub dock: crate::dock::Dock,
     pub scene: Scene,
     pub selected: Option<usize>,
     pub camera: Camera,
@@ -177,6 +186,7 @@ pub struct Editor {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            dock: crate::dock::Dock::default(),
             scene: Scene::default(),
             selected: None,
             camera: Camera::default(),
@@ -937,7 +947,7 @@ mod tests {
         let mut palette = Palette::default();
         assert_eq!(palette.matches().len(), COMMANDS.len());
         palette.step(-1);
-        assert_eq!(palette.current(), Some(Command::SceneLighting));
+        assert_eq!(palette.current(), Some(Command::ResetLayout));
         palette.input('s');
         palette.input('n');
         assert_eq!(palette.current(), Some(Command::ToggleSnap));

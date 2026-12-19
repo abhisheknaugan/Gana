@@ -34,6 +34,10 @@ The first Windows editor uses Win32 and the system OpenGL interface through a sm
 
 Keep rendering separate from scene editing and shared scene data. Evaluate a modern graphics backend against representative workloads before replacing the prototype. The current editor is Windows-only and does not yet use a standalone runtime.
 
+## Editor docking
+
+The editor owns a dock layout separate from scene data. A shared geometry calculation supplies the viewport and panel bounds to rendering, picking, tooltips and input. The first layout moves the Scene and Inspector together between the two sides and can hide the dock. Independent panels and saved layouts remain future work.
+
 ## Scene hierarchy
 
 Objects have nonzero, scene-local IDs and an optional parent ID. The core validates missing parents, duplicate IDs and cycles. Parent-first traversal composes affine transforms, preserving shear from rotated, nonuniformly scaled parents. Rendering and picking use the same world transforms.

@@ -1,4 +1,4 @@
-use crate::editor::{Command, Editor, BOTTOM, PANEL, TOP};
+use crate::editor::{Command, Editor, BOTTOM, TOP};
 
 pub struct Tool {
     pub x: i32,
@@ -102,9 +102,9 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
             text: tool.hint,
         });
     }
-    let left = (w - PANEL).max(1);
+    let left = editor.dock.geometry(w).panel_x?;
     let local = x - left;
-    if !(0..PANEL).contains(&local) || y < TOP || y >= h - BOTTOM {
+    if !(0..crate::editor::PANEL).contains(&local) || y < TOP || y >= h - BOTTOM {
         return None;
     }
     let hint = |top, text| {
@@ -118,6 +118,7 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         return match local {
             0..=72 => hint(56, "Scene  --  Show scene objects"),
             76..=150 => hint(56, "Assets  --  Show imported meshes"),
+            152..=179 => hint(56, "Drag to move the panel dock"),
             184..=259 => hint(56, "Import a glTF or GLB mesh  --  Ctrl+I"),
             _ => None,
         };
@@ -315,5 +316,20 @@ mod tests {
         editor.lighting_view = false;
         assert_eq!(at(20, 320, &editor), None);
         assert!(target_at(900, 680, 1000, 700, &editor).is_none());
+    }
+    #[test]
+    fn panel_hints_follow_dock_visibility_and_side() {
+        let mut editor = Editor::default();
+        editor.dock.move_to(crate::dock::Side::Left);
+        assert_eq!(
+            target_at(160, 70, 1000, 700, &editor).unwrap().text,
+            "Drag to move the panel dock"
+        );
+        assert_eq!(
+            target_at(20, 320, 1000, 700, &editor).unwrap().text,
+            "Edit the object name"
+        );
+        editor.dock.visible = false;
+        assert!(target_at(20, 320, 1000, 700, &editor).is_none());
     }
 }

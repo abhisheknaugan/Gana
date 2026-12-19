@@ -34,6 +34,8 @@ On Windows, the editor command opens the native editor window. On other platform
 | Move, rotate or scale | Choose a tool or press 1, 2 or 3, then drag an axis handle |
 | Toggle snapping | Click Snap or press G |
 | Show a hint | Hover over a toolbar or panel control |
+| Move the panel dock | Drag the :: grip beside Assets |
+| Show or hide panels | Ctrl+Shift+D |
 | Find a command | Click Search or press Ctrl+P, then type |
 | Import a mesh | Click Import in the Scene panel or press Ctrl+I |
 | Place an imported mesh | Open Assets and click a mesh |
@@ -49,7 +51,9 @@ On Windows, the editor command opens the native editor window. On other platform
 | New, open or save | Ctrl+N, Ctrl+O or Ctrl+S |
 | Save as | Ctrl+Shift+S |
 
-Escape cancels an active field edit or transform drag. Scenes use the versioned `.gana` format.
+Use Ctrl+P to search for Dock panels left, Dock panels right or Reset panel layout. The Scene and Inspector panels currently move together.
+
+Escape cancels an active field edit, transform drag or dock move. Scenes use the versioned `.gana` format.
 
 Snapping uses 1 unit for movement, 15 degrees for rotation and 0.1 for scale. In command search, use the arrow keys to select a result and Enter to run it.
 

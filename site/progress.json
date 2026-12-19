@@ -363,7 +363,26 @@
         "name": "Dockable panels",
         "checks": [
           {
-            "name": "Implement, test and document Dockable panels",
+            "name": "Panel dock switches sides and can be hidden",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/dock.rs#layouts_partition_the_window"
+          },
+          {
+            "name": "Dock grip and drop zones follow the layout",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/dock.rs#grip_and_drop_zones_follow_the_dock"
+          },
+          {
+            "name": "Panel hints follow dock placement",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tooltip.rs#panel_hints_follow_dock_visibility_and_side"
+          },
+          {
+            "name": "Independent panels, resizing and floating windows",
+            "status": "todo"
+          },
+          {
+            "name": "Restore panel layout across editor sessions",
             "status": "todo"
           }
         ]

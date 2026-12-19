@@ -459,16 +459,18 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             }
         })
     });
-    let vw = (w - PANEL).max(1);
+    let geometry = e.dock.geometry(w);
+    let vx = geometry.viewport_x;
+    let vw = geometry.viewport_width;
     let vh = (h - TOP - BOTTOM).max(1);
     unsafe {
         glDisable(SCISSOR);
         glViewport(0, 0, w, h);
         glClearColor(0.025, 0.025, 0.025, 1.);
         glClear(COLOR | DEPTH);
-        glViewport(0, BOTTOM, vw, vh);
+        glViewport(vx, BOTTOM, vw, vh);
         glEnable(SCISSOR);
-        glScissor(0, BOTTOM, vw, vh);
+        glScissor(vx, BOTTOM, vw, vh);
         glClearColor(0.045, 0.045, 0.045, 1.);
         glClear(COLOR | DEPTH);
         glDisable(SCISSOR);
@@ -487,7 +489,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         shadows::update(&e.scene, &transforms, || shadow_geometry(e, &transforms));
     }
     unsafe {
-        glViewport(0, BOTTOM, vw, vh);
+        glViewport(vx, BOTTOM, vw, vh);
     }
     world(e, &transforms);
     unsafe {
@@ -499,19 +501,22 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glMatrixMode(MODELVIEW);
         glLoadIdentity();
     }
-    let x = vw as f32;
+    let x = geometry.panel_x.unwrap_or(0) as f32;
     let bottom = (h - BOTTOM) as f32;
     rect(0., 0., w as f32, TOP as f32, 0.025);
-    rect(
-        x,
-        TOP as f32,
-        PANEL as f32,
-        (h - TOP - BOTTOM).max(0) as f32,
-        0.035,
-    );
+    if geometry.panel_x.is_some() {
+        rect(
+            x,
+            TOP as f32,
+            PANEL as f32,
+            (h - TOP - BOTTOM).max(0) as f32,
+            0.035,
+        );
+        let edge = if vx > 0 { x + PANEL as f32 } else { x };
+        line(edge, TOP as f32, edge, bottom, 0.20);
+    }
     rect(0., bottom, w as f32, BOTTOM as f32, 0.025);
     line(0., 51., w as f32, 51., 0.20);
-    line(x, 52., x, bottom, 0.20);
     line(0., bottom, w as f32, bottom, 0.20);
     label(base, 14., 16., "gana", 1.);
     for tool in &tooltip::TOOLS {
@@ -525,13 +530,15 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         };
         button(base, tool.x as f32, tool.width as f32, tool.label, active);
     }
-    label(base, 14., 57., "Viewport", 0.65);
+    label(base, vx as f32 + 14., 57., "Viewport", 0.65);
     if let Some(((cx, cy), ends)) = e
         .selected
         .and_then(|i| transforms.get(i))
         .and_then(|&world| e.gizmo_at(world, vw as f32, vh as f32))
     {
+        let cx = cx + vx as f32;
         for (i, (ex, ey)) in ends.iter().enumerate() {
+            let ex = &(ex + vx as f32);
             let c = [0.98, 0.72, 0.48][i];
             line(cx, cy + TOP as f32, *ex, *ey + TOP as f32, c);
             rect(*ex - 3., *ey + TOP as f32 - 3., 6., 6., c);
@@ -545,188 +552,126 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         }
         rect(cx - 3., cy + TOP as f32 - 3., 6., 6., 1.);
     }
-    unsafe {
-        glEnable(SCISSOR);
-        glScissor(vw, BOTTOM, (w - vw).max(0), (h - TOP - BOTTOM).max(0));
-    }
-    label(
-        base,
-        x + 12.,
-        60.,
-        "Scene",
-        if e.asset_view { 0.6 } else { 1. },
-    );
-    label(
-        base,
-        x + 88.,
-        60.,
-        "Assets",
-        if e.asset_view { 1. } else { 0.6 },
-    );
-    label(base, x + 190., 60., "Import", 0.9);
-    line(
-        if e.asset_view { x + 88. } else { x + 12. },
-        84.,
-        if e.asset_view { x + 140. } else { x + 56. },
-        84.,
-        0.8,
-    );
-    if e.parenting.is_some() {
-        label(base, x + 146., 60., "Pick", 0.8);
-    }
-    if e.asset_view {
-        for (row, asset) in e
-            .scene
-            .assets
-            .iter()
-            .skip(e.asset_scroll)
-            .take(7)
-            .enumerate()
-        {
-            let name: String = asset.name.chars().take(26).collect();
-            label(base, x + 16., 91. + row as f32 * 24., &name, 0.94);
+    if geometry.panel_x.is_some() {
+        unsafe {
+            glEnable(SCISSOR);
+            glScissor(x as i32, BOTTOM, PANEL, (h - TOP - BOTTOM).max(0));
         }
-        if e.scene.assets.is_empty() {
-            label(base, x + 16., 91., "Import a glTF or GLB", 0.6);
-        }
-    }
-    let order = if e.asset_view {
-        Vec::new()
-    } else {
-        e.scene.hierarchy_order().unwrap_or_default()
-    };
-    for (row, &(idx, depth)) in order.iter().skip(e.list_scroll).take(7).enumerate() {
-        let y = 88. + row as f32 * 24.;
-        if let Some(o) = e.scene.objects.get(idx) {
-            if e.selected == Some(idx) {
-                rect(x + 8., y, 244., 23., 0.18);
-            }
-            let indent = depth.min(6) as f32 * 12.;
-            if depth > 0 {
-                label(base, x + 12. + indent - 8., y + 3., ">", 0.55);
-            }
-            let name: String = o
-                .name
-                .chars()
-                .take(28usize.saturating_sub(depth.min(6) * 2))
-                .collect();
-            label(base, x + 16. + indent, y + 3., &name, 0.94);
-        }
-    }
-    line(x + 12., 262., x + 248., 262., 0.20);
-    let inspector = if e
-        .selected
-        .and_then(|i| e.scene.objects.get(i))
-        .is_some_and(|o| o.parent.is_some())
-    {
-        "Inspector -- local"
-    } else {
-        "Inspector"
-    };
-    if e.lighting_view {
-        label(base, x + 12., 272., "Scene light", 1.);
-        label(base, x + 120., 272., "Back", 0.6);
-        label(base, x + 210., 272., "Reset", 0.8);
-    } else {
         label(
             base,
             x + 12.,
-            272.,
-            inspector,
-            if e.material_view { 0.6 } else { 1. },
+            60.,
+            "Scene",
+            if e.asset_view { 0.6 } else { 1. },
         );
         label(
             base,
-            x + 120.,
-            272.,
-            "Material",
-            if e.material_view { 1. } else { 0.6 },
+            x + 88.,
+            60.,
+            "Assets",
+            if e.asset_view { 1. } else { 0.6 },
         );
-        label(
-            base,
-            x + 210.,
-            272.,
-            if e.material_view { "Reset" } else { "Light" },
+        label(base, x + 156., 60., "::", 0.55);
+        label(base, x + 190., 60., "Import", 0.9);
+        line(
+            if e.asset_view { x + 88. } else { x + 12. },
+            84.,
+            if e.asset_view { x + 140. } else { x + 56. },
+            84.,
             0.8,
         );
-    }
-    let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
-        let editing = e.edit.as_ref().filter(|v| v.field == id);
-        rect(fx, fy, fw, 26., 0.06);
-        border(fx, fy, fw, 26., if editing.is_some() { 0.9 } else { 0.25 });
-        let text = editing.map_or(value.as_str(), |v| v.text.as_str());
-        let clipped: String = text.chars().take((fw / 8.) as usize).collect();
-        label(base, fx + 5., fy + 5., &clipped, 0.95);
-    };
-    if e.lighting_view {
-        label(base, x + 12., 300., "Direction toward light", 0.65);
-        for (index, (name, value)) in ["X", "Y", "Z", "Intensity", "Ambient"]
-            .into_iter()
-            .zip(e.scene.lighting.values())
-            .enumerate()
-        {
-            let y = 326. + index as f32 * 34.;
-            label(base, x + 12., y + 5., name, 0.75);
-            field(
-                x + 136.,
-                y,
-                112.,
-                format!("{value:.3}"),
-                Field::Lighting(index),
-            );
+        if e.parenting.is_some() {
+            label(base, x + 146., 60., "Pick", 0.8);
         }
-        label(base, x + 12., 511., "Shadows", 0.75);
-        rect(x + 136., 506., 112., 26., 0.06);
-        border(
-            x + 136.,
-            506.,
-            112.,
-            26.,
-            if e.scene.lighting.shadows { 0.65 } else { 0.25 },
-        );
-        label(
-            base,
-            x + 145.,
-            511.,
-            if e.scene.lighting.shadows {
-                "On"
-            } else {
-                "Off"
-            },
-            0.95,
-        );
-        label(base, x + 12., 548., "Shadow quality", 0.75);
-        for (i, (name, quality)) in [
-            ("Low", gana_core::ShadowQuality::Low),
-            ("Med", gana_core::ShadowQuality::Medium),
-            ("High", gana_core::ShadowQuality::High),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let left = x + 136. + i as f32 * 37.;
-            let active = e.scene.lighting.shadow_quality == quality;
-            rect(left, 543., 36., 26., if active { 0.19 } else { 0.06 });
-            border(left, 543., 36., 26., if active { 0.8 } else { 0.25 });
-            label(base, left + 4., 548., name, 0.95);
+        if e.asset_view {
+            for (row, asset) in e
+                .scene
+                .assets
+                .iter()
+                .skip(e.asset_scroll)
+                .take(7)
+                .enumerate()
+            {
+                let name: String = asset.name.chars().take(26).collect();
+                label(base, x + 16., 91. + row as f32 * 24., &name, 0.94);
+            }
+            if e.scene.assets.is_empty() {
+                label(base, x + 16., 91., "Import a glTF or GLB", 0.6);
+            }
         }
-    } else if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
-        if e.material_view {
-            let material = e.object_material(o);
+        let order = if e.asset_view {
+            Vec::new()
+        } else {
+            e.scene.hierarchy_order().unwrap_or_default()
+        };
+        for (row, &(idx, depth)) in order.iter().skip(e.list_scroll).take(7).enumerate() {
+            let y = 88. + row as f32 * 24.;
+            if let Some(o) = e.scene.objects.get(idx) {
+                if e.selected == Some(idx) {
+                    rect(x + 8., y, 244., 23., 0.18);
+                }
+                let indent = depth.min(6) as f32 * 12.;
+                if depth > 0 {
+                    label(base, x + 12. + indent - 8., y + 3., ">", 0.55);
+                }
+                let name: String = o
+                    .name
+                    .chars()
+                    .take(28usize.saturating_sub(depth.min(6) * 2))
+                    .collect();
+                label(base, x + 16. + indent, y + 3., &name, 0.94);
+            }
+        }
+        line(x + 12., 262., x + 248., 262., 0.20);
+        let inspector = if e
+            .selected
+            .and_then(|i| e.scene.objects.get(i))
+            .is_some_and(|o| o.parent.is_some())
+        {
+            "Inspector -- local"
+        } else {
+            "Inspector"
+        };
+        if e.lighting_view {
+            label(base, x + 12., 272., "Scene light", 1.);
+            label(base, x + 120., 272., "Back", 0.6);
+            label(base, x + 210., 272., "Reset", 0.8);
+        } else {
             label(
                 base,
                 x + 12.,
-                300.,
-                if o.material.is_some() {
-                    "Object override"
-                } else {
-                    "First source material"
-                },
-                0.65,
+                272.,
+                inspector,
+                if e.material_view { 0.6 } else { 1. },
             );
-            for (index, (name, value)) in ["Red", "Green", "Blue", "Alpha", "Roughness", "Metallic"]
+            label(
+                base,
+                x + 120.,
+                272.,
+                "Material",
+                if e.material_view { 1. } else { 0.6 },
+            );
+            label(
+                base,
+                x + 210.,
+                272.,
+                if e.material_view { "Reset" } else { "Light" },
+                0.8,
+            );
+        }
+        let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
+            let editing = e.edit.as_ref().filter(|v| v.field == id);
+            rect(fx, fy, fw, 26., 0.06);
+            border(fx, fy, fw, 26., if editing.is_some() { 0.9 } else { 0.25 });
+            let text = editing.map_or(value.as_str(), |v| v.text.as_str());
+            let clipped: String = text.chars().take((fw / 8.) as usize).collect();
+            label(base, fx + 5., fy + 5., &clipped, 0.95);
+        };
+        if e.lighting_view {
+            label(base, x + 12., 300., "Direction toward light", 0.65);
+            for (index, (name, value)) in ["X", "Y", "Z", "Intensity", "Ambient"]
                 .into_iter()
-                .zip(material.factors())
+                .zip(e.scene.lighting.values())
                 .enumerate()
             {
                 let y = 326. + index as f32 * 34.;
@@ -736,38 +681,104 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                     y,
                     112.,
                     format!("{value:.3}"),
-                    Field::Material(index),
+                    Field::Lighting(index),
                 );
             }
-            label(base, x + 12., 540., "Edits override all slots", 0.6);
-        } else {
-            label(base, x + 12., 290., "Name", 0.65);
-            field(x + 12., 310., 236., o.name.clone(), Field::Name);
-            for (g, (title, y, values)) in [
-                ("Position", 346., o.transform.position),
-                ("Rotation", 405., o.transform.rotation),
-                ("Scale", 464., o.transform.scale),
+            label(base, x + 12., 511., "Shadows", 0.75);
+            rect(x + 136., 506., 112., 26., 0.06);
+            border(
+                x + 136.,
+                506.,
+                112.,
+                26.,
+                if e.scene.lighting.shadows { 0.65 } else { 0.25 },
+            );
+            label(
+                base,
+                x + 145.,
+                511.,
+                if e.scene.lighting.shadows {
+                    "On"
+                } else {
+                    "Off"
+                },
+                0.95,
+            );
+            label(base, x + 12., 548., "Shadow quality", 0.75);
+            for (i, (name, quality)) in [
+                ("Low", gana_core::ShadowQuality::Low),
+                ("Med", gana_core::ShadowQuality::Medium),
+                ("High", gana_core::ShadowQuality::High),
             ]
             .into_iter()
             .enumerate()
             {
-                label(base, x + 12., y, title, 0.65);
-                for (a, v) in values.into_iter().enumerate() {
+                let left = x + 136. + i as f32 * 37.;
+                let active = e.scene.lighting.shadow_quality == quality;
+                rect(left, 543., 36., 26., if active { 0.19 } else { 0.06 });
+                border(left, 543., 36., 26., if active { 0.8 } else { 0.25 });
+                label(base, left + 4., 548., name, 0.95);
+            }
+        } else if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
+            if e.material_view {
+                let material = e.object_material(o);
+                label(
+                    base,
+                    x + 12.,
+                    300.,
+                    if o.material.is_some() {
+                        "Object override"
+                    } else {
+                        "First source material"
+                    },
+                    0.65,
+                );
+                for (index, (name, value)) in
+                    ["Red", "Green", "Blue", "Alpha", "Roughness", "Metallic"]
+                        .into_iter()
+                        .zip(material.factors())
+                        .enumerate()
+                {
+                    let y = 326. + index as f32 * 34.;
+                    label(base, x + 12., y + 5., name, 0.75);
                     field(
-                        x + 12. + a as f32 * 80.,
-                        y + 20.,
-                        74.,
-                        format!("{:.2}", v),
-                        Field::Value(g, a),
+                        x + 136.,
+                        y,
+                        112.,
+                        format!("{value:.3}"),
+                        Field::Material(index),
                     );
                 }
+                label(base, x + 12., 540., "Edits override all slots", 0.6);
+            } else {
+                label(base, x + 12., 290., "Name", 0.65);
+                field(x + 12., 310., 236., o.name.clone(), Field::Name);
+                for (g, (title, y, values)) in [
+                    ("Position", 346., o.transform.position),
+                    ("Rotation", 405., o.transform.rotation),
+                    ("Scale", 464., o.transform.scale),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    label(base, x + 12., y, title, 0.65);
+                    for (a, v) in values.into_iter().enumerate() {
+                        field(
+                            x + 12. + a as f32 * 80.,
+                            y + 20.,
+                            74.,
+                            format!("{:.2}", v),
+                            Field::Value(g, a),
+                        );
+                    }
+                }
             }
+        } else {
+            label(base, x + 12., 300., "Select an object", 0.6);
         }
-    } else {
-        label(base, x + 12., 300., "Select an object", 0.6);
-    }
-    unsafe {
-        glDisable(SCISSOR);
+        unsafe {
+            glDisable(SCISSOR);
+        }
     }
     let status = format!(
         "{}  --  RMB + WASD: fly  --  F: focus  --  1/2/3: tools",
@@ -775,7 +786,8 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     );
     label(base, 12., bottom + 4., &status, 0.68);
     if let Some(palette) = &e.palette {
-        let layout = PaletteLayout::new(vw as f32);
+        let mut layout = PaletteLayout::new(vw as f32);
+        layout.x += vx as f32;
         let matches = palette.matches();
         let start = PaletteLayout::page(palette.selected);
         let count = matches.len().saturating_sub(start).min(PaletteLayout::ROWS);
@@ -846,4 +858,18 @@ pub fn draw_tooltip(hover: &tooltip::Hover, w: i32, h: i32, base: u32) {
     rect(x, y, width, 30., 0.035);
     border(x, y, width, 30., 0.42);
     label(base, x + 8., y + 6., tool.text, 0.95);
+}
+
+pub fn draw_dock_preview(side: crate::dock::Side, w: i32, h: i32) {
+    let x = match side {
+        crate::dock::Side::Left => 0.,
+        crate::dock::Side::Right => (w - PANEL).max(0) as f32,
+    };
+    border(
+        x + 2.,
+        TOP as f32 + 2.,
+        (PANEL - 4).max(1) as f32,
+        (h - TOP - BOTTOM - 4).max(1) as f32,
+        0.95,
+    );
 }

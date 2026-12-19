@@ -1,5 +1,6 @@
 use crate::{
-    editor::{Command, Editor, Field, Mode, Palette, PaletteLayout, BOTTOM, PANEL, TOP},
+    dock::{self, Side},
+    editor::{Command, Editor, Field, Mode, Palette, PaletteLayout, BOTTOM, TOP},
     math::V3,
     native::*,
     normal_preview, render, tooltip,
@@ -34,6 +35,7 @@ struct Window {
     font: u32,
     tick: Instant,
     hover: tooltip::Hover,
+    dock_drag: Option<Side>,
     smoke: bool,
     painted: bool,
     normal_smoke: bool,
@@ -231,13 +233,36 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ClearParent => e.apply_parent(None),
         Command::ImportMesh => import_mesh(hwnd, e),
         Command::SceneLighting => e.show_lighting(),
+        Command::DockLeft => {
+            e.dock.move_to(Side::Left);
+            e.status = "Panels docked left".into();
+        }
+        Command::DockRight => {
+            e.dock.move_to(Side::Right);
+            e.status = "Panels docked right".into();
+        }
+        Command::TogglePanels => {
+            e.dock.toggle();
+            e.status = if e.dock.visible {
+                "Panels shown"
+            } else {
+                "Panels hidden"
+            }
+            .into();
+        }
+        Command::ResetLayout => {
+            e.dock = dock::Dock::default();
+            e.status = "Panel layout reset".into();
+        }
     }
 }
 fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
-    let vw = (w - PANEL).max(1);
+    let geometry = e.dock.geometry(w);
+    let vw = geometry.panel_x.unwrap_or(w);
     let vh = (h - TOP - BOTTOM).max(1);
     if let Some(palette) = &e.palette {
-        let layout = PaletteLayout::new(vw as f32);
+        let mut layout = PaletteLayout::new(geometry.viewport_width as f32);
+        layout.x += geometry.viewport_x as f32;
         let command = layout.hit(x as f32, y as f32).and_then(|row| {
             palette
                 .matches()
@@ -251,7 +276,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         return;
     }
     if e.parenting.is_some() {
-        if x >= vw && (88..256).contains(&y) {
+        if geometry.panel_x.is_some() && x >= vw && (88..256).contains(&y) {
             let row = e.list_scroll + ((y - 88) / 24) as usize;
             if let Some((index, _)) = e
                 .scene
@@ -274,7 +299,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             }
         }
     } else if y >= h - BOTTOM {
-    } else if x >= vw {
+    } else if geometry.panel_x.is_some() && x >= vw && x < vw + crate::editor::PANEL {
         if (56..86).contains(&y) {
             match x - vw {
                 0..=72 => e.asset_view = false,
@@ -366,13 +391,13 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             }
         }
     } else {
-        let p = (x as f32, (y - TOP) as f32);
-        if e.start_gizmo(p, vw as f32, vh as f32) {
+        let p = ((x - geometry.viewport_x) as f32, (y - TOP) as f32);
+        if e.start_gizmo(p, geometry.viewport_width as f32, vh as f32) {
             unsafe {
                 SetCapture(hwnd);
             }
         } else {
-            e.pick(p, vw as f32, vh as f32);
+            e.pick(p, geometry.viewport_width as f32, vh as f32);
             e.lighting_view = false;
         }
     }
@@ -438,7 +463,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                     }
                     if win.shadow_smoke && !win.painted {
-                        let vw = (w - PANEL).max(1);
+                        let geometry = win.editor.dock.geometry(w);
+                        let vw = geometry.viewport_width;
                         let vh = (h - TOP - BOTTOM).max(1);
                         if let Some((x, y)) =
                             win.editor
@@ -449,7 +475,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             let mut unshaded = [0u8; 4];
                             let py = BOTTOM + vh - y as i32 - 1;
                             glReadPixels(
-                                x as i32,
+                                geometry.viewport_x + x as i32,
                                 py,
                                 1,
                                 1,
@@ -460,7 +486,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.editor.scene.lighting.shadows = false;
                             render::draw(&win.editor, w, h, win.font);
                             glReadPixels(
-                                x as i32,
+                                geometry.viewport_x + x as i32,
                                 py,
                                 1,
                                 1,
@@ -484,7 +510,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 render::draw(&win.editor, w, h, win.font);
                                 let mut pixel = [0u8; 4];
                                 glReadPixels(
-                                    x as i32,
+                                    geometry.viewport_x + x as i32,
                                     py,
                                     1,
                                     1,
@@ -505,7 +531,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                     }
                     if win.lighting_smoke && !win.painted {
-                        let vw = (w - PANEL).max(1);
+                        let geometry = win.editor.dock.geometry(w);
+                        let vw = geometry.viewport_width;
                         let vh = (h - TOP - BOTTOM).max(1);
                         if let Some((x, y)) =
                             win.editor
@@ -516,7 +543,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             let mut dark = [0u8; 4];
                             let py = BOTTOM + vh - y as i32 - 1;
                             glReadPixels(
-                                x as i32,
+                                geometry.viewport_x + x as i32,
                                 py,
                                 1,
                                 1,
@@ -529,7 +556,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.editor.scene.lighting.ambient = 0.05;
                             render::draw(&win.editor, w, h, win.font);
                             glReadPixels(
-                                x as i32,
+                                geometry.viewport_x + x as i32,
                                 py,
                                 1,
                                 1,
@@ -547,7 +574,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 Some("Could not project the lighting test point".into());
                         }
                     }
-                    render::draw_tooltip(&win.hover, w, h, win.font);
+                    if let Some(side) = win.dock_drag {
+                        render::draw_dock_preview(side, w, h);
+                    } else {
+                        render::draw_tooltip(&win.hover, w, h, win.font);
+                    }
                     SwapBuffers(win.dc);
                     if win.smoke && !win.painted {
                         win.painted = true;
@@ -602,9 +633,26 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 KillTimer(hwnd, 2);
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
-                click(hwnd, e, x, y, w, h);
+                if e.palette.is_none()
+                    && e.parenting.is_none()
+                    && dock::grip_at(x, y, e.dock.geometry(w))
+                {
+                    e.commit_edit();
+                    win.dock_drag = Some(e.dock.side);
+                    e.status = "Drag the dock to either side".into();
+                    SetCapture(hwnd);
+                } else {
+                    click(hwnd, e, x, y, w, h);
+                }
             }
             UP => {
+                if win.dock_drag.take().is_some() {
+                    let (x, _) = xy(lp);
+                    let (w, _) = dimensions(hwnd);
+                    e.dock.move_to(dock::side_at(x, w));
+                    e.status = "Panel dock moved".into();
+                    ReleaseCapture();
+                }
                 if e.drag.is_some() {
                     e.finish_gizmo(false);
                     ReleaseCapture();
@@ -627,6 +675,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             MOVE => {
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
+                if win.dock_drag.is_some() {
+                    win.dock_drag = Some(dock::side_at(x, w));
+                    invalidate(hwnd);
+                    return true;
+                }
                 let target = tooltip::target_at(x, y, w, h, e);
                 if win.hover.update(target) {
                     KillTimer(hwnd, 2);
@@ -643,7 +696,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     invalidate(hwnd);
                 }
                 if e.drag.is_some() {
-                    e.drag_gizmo((x as f32, (y - TOP) as f32));
+                    e.drag_gizmo(((x - e.dock.geometry(w).viewport_x) as f32, (y - TOP) as f32));
                 }
                 if let Some((ox, oy)) = e.right_drag {
                     e.camera.yaw -= (x - ox) as f32 * 0.005;
@@ -670,6 +723,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             CAPTURE_CHANGED | KILL_FOCUS => {
+                win.dock_drag = None;
                 win.hover.clear();
                 KillTimer(hwnd, 2);
                 e.finish_gizmo(true);
@@ -700,7 +754,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 GetCursorPos(&mut point);
                 ScreenToClient(hwnd, &mut point);
                 let (w, _) = dimensions(hwnd);
-                if point.x >= w - PANEL && point.y < 262 {
+                let geometry = e.dock.geometry(w);
+                if geometry
+                    .panel_x
+                    .is_some_and(|left| (left..left + crate::editor::PANEL).contains(&point.x))
+                    && point.y < 262
+                {
                     if e.asset_view {
                         let max = e.scene.assets.len().saturating_sub(7);
                         e.asset_scroll = (e.asset_scroll as i32 - delta.round() as i32)
@@ -710,13 +769,21 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         e.list_scroll = (e.list_scroll as i32 - delta.round() as i32)
                             .clamp(0, max as i32) as usize;
                     }
-                } else if point.x < w - PANEL {
+                } else if (geometry.viewport_x..geometry.viewport_x + geometry.viewport_width)
+                    .contains(&point.x)
+                {
                     e.camera.position = e.camera.position + e.camera.forward() * delta * 1.5;
                 }
             }
             KEY => {
                 win.hover.clear();
                 KillTimer(hwnd, 2);
+                if wp == 27 && win.dock_drag.take().is_some() {
+                    ReleaseCapture();
+                    e.status = "Dock move cancelled".into();
+                    invalidate(hwnd);
+                    return true;
+                }
                 let ctrl = key_down(0x11);
                 let shift = key_down(0x10);
                 if e.parenting.is_some() {
@@ -756,6 +823,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         83 => {
                             save(hwnd, e, shift);
                         }
+                        68 if shift => execute(hwnd, e, Command::TogglePanels),
                         68 => e.duplicate(),
                         73 => import_mesh(hwnd, e),
                         90 if shift => e.redo(),
@@ -874,6 +942,14 @@ pub fn run() -> Result<(), String> {
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
+    let dock_smoke = std::env::args().any(|a| a == "--dock-left-smoke-test");
+    let hidden_smoke = std::env::args().any(|a| a == "--panels-hidden-smoke-test");
+    if dock_smoke {
+        editor.dock.move_to(Side::Left);
+    }
+    if hidden_smoke {
+        editor.dock.visible = false;
+    }
     if shadow_bench {
         editor.selected = None;
         let cube = editor.scene.objects[0].clone();
@@ -957,7 +1033,9 @@ pub fn run() -> Result<(), String> {
                 return Err(e);
             }
         };
-        let smoke = asset_smoke
+        let smoke = dock_smoke
+            || hidden_smoke
+            || asset_smoke
             || texture_smoke
             || normal_smoke
             || smooth_smoke
@@ -973,6 +1051,7 @@ pub fn run() -> Result<(), String> {
                 font,
                 tick: Instant::now(),
                 hover: tooltip::Hover::default(),
+                dock_drag: None,
                 smoke,
                 painted: false,
                 normal_smoke: normal_smoke || smooth_smoke,

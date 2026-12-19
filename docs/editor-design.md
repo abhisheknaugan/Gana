@@ -32,3 +32,5 @@ The Light button in the inspector header opens scene lighting. Direction, intens
 Directional preview shadows update automatically as objects or the light move. The editor grid receives a shadow overlay without hiding objects below the grid. The Light panel includes a Shadows switch and three quality buttons. The active quality is highlighted. Both settings support undo and are saved with the scene.
 
 Toolbar buttons show a short hint and shortcut after a 650 ms hover. Moving to another button, leaving the window, clicking or using the keyboard dismisses the hint. Scene, asset, inspector, material and lighting controls also show contextual hints. Hints follow the active panel and disappear over empty space.
+
+The Scene and Inspector share a dock. Drag the :: grip beside Assets to the left or right edge. A border previews the destination. Escape cancels the move. Ctrl+Shift+D hides or shows the dock. Command search offers Dock panels left, Dock panels right and Reset panel layout. The layout currently resets when the editor restarts. Independent docking, resizing and floating panels remain planned.
