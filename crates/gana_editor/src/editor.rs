@@ -37,10 +37,11 @@ pub enum Command {
     DockInspectorLeft,
     DockInspectorRight,
     JoinInspector,
+    FloatInspector,
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 27] = [
+pub const COMMANDS: [(Command, &str, &str); 28] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -67,6 +68,7 @@ pub const COMMANDS: [(Command, &str, &str); 27] = [
     (Command::DockInspectorLeft, "Dock inspector left", ""),
     (Command::DockInspectorRight, "Dock inspector right", ""),
     (Command::JoinInspector, "Join inspector to scene", ""),
+    (Command::FloatInspector, "Float inspector", ""),
     (Command::ResetLayout, "Reset panel layout", ""),
 ];
 

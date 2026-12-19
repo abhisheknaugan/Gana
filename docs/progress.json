@@ -393,7 +393,12 @@
             "evidence": "crates/gana_editor/src/dock.rs#separate_docks_keep_viewport_and_dividers_consistent"
           },
           {
-            "name": "Floating windows",
+            "name": "Inspector floats inside the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/dock.rs#floating_inspector_preserves_viewport_and_clamps_position"
+          },
+          {
+            "name": "Detached native panel windows",
             "status": "todo"
           },
           {

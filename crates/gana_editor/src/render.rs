@@ -459,7 +459,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             }
         })
     });
-    let geometry = e.dock.geometry(w);
+    let geometry = e.dock.geometry_in(w, h);
     let vx = geometry.viewport_x;
     let vw = geometry.viewport_width;
     let vh = (h - TOP - BOTTOM).max(1);
@@ -501,7 +501,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glMatrixMode(MODELVIEW);
         glLoadIdentity();
     }
-    let x = geometry.panel_x.unwrap_or(0) as f32;
+    let x = geometry.panel_x.or(geometry.inspector_x).unwrap_or(0) as f32;
     let bottom = (h - BOTTOM) as f32;
     rect(0., 0., w as f32, TOP as f32, 0.025);
     if geometry.panel_x.is_some() {
@@ -512,7 +512,10 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             (h - TOP - BOTTOM).max(0) as f32,
             0.035,
         );
-        if let Some(ix) = geometry.inspector_x.filter(|&ix| ix as f32 != x) {
+        if let Some(ix) = geometry
+            .inspector_x
+            .filter(|&ix| ix as f32 != x && geometry.floating.is_none())
+        {
             rect(
                 ix as f32,
                 TOP as f32,
@@ -565,7 +568,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         }
         rect(cx - 3., cy + TOP as f32 - 3., 6., 6., 1.);
     }
-    if geometry.panel_x.is_some() {
+    if geometry.panel_x.is_some() || geometry.floating.is_some() {
         unsafe {
             glEnable(SCISSOR);
             glScissor(
@@ -646,17 +649,41 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         if e.dock.inspector_visible {
             let offset = geometry.inspector_offset;
             let inspector_x = geometry.inspector_x.unwrap_or(x as i32);
-            unsafe {
-                glScissor(
-                    inspector_x,
-                    BOTTOM,
-                    geometry.panel_width,
-                    (h - TOP - BOTTOM).max(0),
+            if let Some(r) = geometry.floating {
+                unsafe {
+                    glScissor(r.x, h - r.y - r.height, r.width, r.height);
+                }
+                rect(
+                    r.x as f32,
+                    r.y as f32,
+                    r.width as f32,
+                    r.height as f32,
+                    0.035,
                 );
+                border(
+                    r.x as f32,
+                    r.y as f32,
+                    r.width as f32,
+                    r.height as f32,
+                    0.42,
+                );
+            }
+            unsafe {
+                if let Some(r) = geometry.floating {
+                    glScissor(r.x, h - r.y - r.height, r.width, r.height);
+                } else {
+                    glScissor(
+                        inspector_x,
+                        BOTTOM,
+                        geometry.panel_width,
+                        (h - TOP - BOTTOM).max(0),
+                    );
+                }
                 glPushMatrix();
                 glTranslatef(inspector_x as f32 - x, offset as f32, 0.);
             }
-            if e.dock.scene_visible && geometry.inspector_offset == 0 {
+            if e.dock.scene_visible && geometry.inspector_offset == 0 && geometry.floating.is_none()
+            {
                 line(
                     x + 12.,
                     262.,

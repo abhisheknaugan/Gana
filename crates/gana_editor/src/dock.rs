@@ -19,6 +19,7 @@ pub struct Dock {
     pub scene_visible: bool,
     pub inspector_visible: bool,
     pub inspector_side: Option<Side>,
+    pub floating: Option<(i32, i32)>,
 }
 
 impl Default for Dock {
@@ -30,6 +31,7 @@ impl Default for Dock {
             scene_visible: true,
             inspector_visible: true,
             inspector_side: None,
+            floating: None,
         }
     }
 }
@@ -42,9 +44,71 @@ pub struct Geometry {
     pub panel_width: i32,
     pub inspector_x: Option<i32>,
     pub inspector_offset: i32,
+    pub floating: Option<FloatRect>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FloatRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl FloatRect {
+    pub fn contains(self, x: i32, y: i32) -> bool {
+        (self.x..self.x + self.width).contains(&x) && (self.y..self.y + self.height).contains(&y)
+    }
 }
 
 impl Dock {
+    pub fn geometry_in(self, width: i32, height: i32) -> Geometry {
+        let Some((x, y)) = self
+            .floating
+            .filter(|_| self.visible && self.inspector_visible)
+        else {
+            return self.geometry(width);
+        };
+        let mut background = self;
+        background.inspector_visible = false;
+        let mut g = background.geometry(width);
+        let fw = if g.panel_x.is_some() {
+            g.panel_width
+        } else {
+            self.width.clamp(PANEL, MAX_PANEL).min(width.max(1))
+        };
+        let fh = 330.min((height - crate::editor::TOP - crate::editor::BOTTOM).max(1));
+        let fx = x.clamp(0, (width - fw).max(0));
+        let fy = y.clamp(
+            crate::editor::TOP.min((height - fh).max(0)),
+            (height - crate::editor::BOTTOM - fh).max(crate::editor::TOP),
+        );
+        let rect = FloatRect {
+            x: fx,
+            y: fy,
+            width: fw,
+            height: fh,
+        };
+        g.panel_width = fw;
+        g.inspector_x = Some(fx);
+        g.inspector_offset = fy - 264;
+        g.floating = Some(rect);
+        g
+    }
+
+    pub fn float_inspector(&mut self) {
+        self.floating.get_or_insert((300, 90));
+        self.visible = true;
+        self.inspector_visible = true;
+    }
+
+    pub fn move_float(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        self.floating = Some((x, y));
+        if let Some(r) = self.geometry_in(width, height).floating {
+            self.floating = Some((r.x, r.y));
+        }
+    }
+
     pub fn geometry(self, width: i32) -> Geometry {
         let width = width.max(1);
         let empty = Geometry {
@@ -54,6 +118,7 @@ impl Dock {
             panel_width: 0,
             inspector_x: None,
             inspector_offset: 0,
+            floating: None,
         };
         if !self.visible || (!self.scene_visible && !self.inspector_visible) {
             return empty;
@@ -96,6 +161,7 @@ impl Dock {
             } else {
                 panel_x
             }),
+            floating: None,
             inspector_offset: if split || !self.scene_visible {
                 -210
             } else {
@@ -105,12 +171,14 @@ impl Dock {
     }
 
     pub fn dock_inspector(&mut self, side: Side) {
+        self.floating = None;
         self.inspector_side = (side != self.side).then_some(side);
         self.inspector_visible = true;
         self.visible = true;
     }
 
     pub fn join_inspector(&mut self) {
+        self.floating = None;
         self.inspector_side = None;
     }
 
@@ -181,9 +249,10 @@ impl Dock {
             Side::Right => "right",
         };
         format!(
-            "version=3\nside={side}\nvisible={}\nwidth={}\nscene={}\ninspector={}\ninspector_side={}\n",
+            "version=4\nside={side}\nvisible={}\nwidth={}\nscene={}\ninspector={}\ninspector_side={}\nfloat={}\n",
             self.visible, self.width, self.scene_visible, self.inspector_visible,
-            match self.inspector_side { None => "shared", Some(Side::Left) => "left", Some(Side::Right) => "right" }
+            match self.inspector_side { None => "shared", Some(Side::Left) => "left", Some(Side::Right) => "right" },
+            self.floating.map_or_else(|| "none".to_string(), |(x,y)| format!("{x},{y}"))
         )
     }
 
@@ -195,6 +264,7 @@ impl Dock {
         let mut scene = None;
         let mut inspector = None;
         let mut inspector_side = None;
+        let mut floating = None;
         for line in text.lines() {
             let (key, value) = line.split_once('=')?;
             match key {
@@ -210,6 +280,18 @@ impl Dock {
                 "width" if width.is_none() => width = Some(value.parse::<i32>().ok()?),
                 "scene" if scene.is_none() => scene = Some(value.parse::<bool>().ok()?),
                 "inspector" if inspector.is_none() => inspector = Some(value.parse::<bool>().ok()?),
+                "float" if floating.is_none() => {
+                    floating = Some(if value == "none" {
+                        None
+                    } else {
+                        let (x, y) = value.split_once(',')?;
+                        let (x, y) = (x.parse::<i32>().ok()?, y.parse::<i32>().ok()?);
+                        if !(0..=100000).contains(&x) || !(0..=100000).contains(&y) {
+                            return None;
+                        }
+                        Some((x, y))
+                    });
+                }
                 "inspector_side" if inspector_side.is_none() => {
                     inspector_side = Some(match value {
                         "shared" => None,
@@ -222,11 +304,16 @@ impl Dock {
             }
         }
         let (scene_visible, inspector_visible) = match version? {
-            "1" if scene.is_none() && inspector.is_none() && inspector_side.is_none() => {
+            "1" if scene.is_none()
+                && inspector.is_none()
+                && inspector_side.is_none()
+                && floating.is_none() =>
+            {
                 (true, true)
             }
-            "2" if inspector_side.is_none() => (scene?, inspector?),
-            "3" => (scene?, inspector?),
+            "2" if inspector_side.is_none() && floating.is_none() => (scene?, inspector?),
+            "3" if floating.is_none() => (scene?, inspector?),
+            "4" => (scene?, inspector?),
             _ => return None,
         };
         let width = width?;
@@ -239,7 +326,8 @@ impl Dock {
             width,
             scene_visible,
             inspector_visible,
-            inspector_side: if version? == "3" {
+            floating: if version? == "4" { floating? } else { None },
+            inspector_side: if matches!(version?, "3" | "4") {
                 inspector_side?
             } else {
                 None
@@ -294,7 +382,7 @@ pub fn divider_side_at(x: i32, y: i32, geometry: Geometry, height: i32) -> Optio
     }
     let right_edge = geometry.viewport_x + geometry.viewport_width;
     let has_right = geometry.panel_x.is_some_and(|p| p >= right_edge)
-        || geometry.inspector_x.is_some_and(|p| p >= right_edge);
+        || (geometry.floating.is_none() && geometry.inspector_x.is_some_and(|p| p >= right_edge));
     if has_right && (x - right_edge).abs() <= 4 {
         return Some(Side::Right);
     }
@@ -320,7 +408,8 @@ mod tests {
                 panel_x: Some(740),
                 panel_width: 260,
                 inspector_x: Some(740),
-                inspector_offset: 0
+                inspector_offset: 0,
+                floating: None
             }
         );
         dock.move_to(Side::Left);
@@ -333,7 +422,8 @@ mod tests {
                 panel_x: Some(0),
                 panel_width: 400,
                 inspector_x: Some(0),
-                inspector_offset: 0
+                inspector_offset: 0,
+                floating: None
             }
         );
         dock.toggle();
@@ -410,6 +500,22 @@ mod tests {
     }
 
     #[test]
+    fn floating_inspector_preserves_viewport_and_clamps_position() {
+        let mut dock = Dock::default();
+        dock.float_inspector();
+        let g = dock.geometry_in(1200, 780);
+        assert_eq!(g.viewport_width, 940);
+        let r = g.floating.unwrap();
+        assert!(r.contains(310, 100));
+        dock.move_float(9999, 9999, 1200, 780);
+        let r = dock.geometry_in(1200, 780).floating.unwrap();
+        assert_eq!((r.x, r.y), (940, 422));
+        assert_eq!(Dock::decode(&dock.encode()), Some(dock));
+        dock.dock_inspector(Side::Left);
+        assert!(dock.geometry_in(1200, 780).floating.is_none());
+    }
+
+    #[test]
     fn layout_round_trips_and_rejects_invalid_settings() {
         let dock = Dock {
             side: Side::Left,
@@ -418,6 +524,7 @@ mod tests {
             scene_visible: false,
             inspector_visible: true,
             inspector_side: Some(Side::Right),
+            floating: Some((300, 90)),
         };
         assert_eq!(Dock::decode(&dock.encode()), Some(dock));
         assert_eq!(

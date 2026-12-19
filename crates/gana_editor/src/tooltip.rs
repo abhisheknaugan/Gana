@@ -102,20 +102,27 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
             text: tool.hint,
         });
     }
-    let geometry = editor.dock.geometry(w);
-    if crate::dock::divider_at(x, y, geometry, h) {
+    let geometry = editor.dock.geometry_in(w, h);
+    if !geometry.floating.is_some_and(|r| r.contains(x, y))
+        && crate::dock::divider_at(x, y, geometry, h)
+    {
         return Some(Hint {
             x: x - 12,
             y,
             text: "Drag to resize the panel dock",
         });
     }
-    let primary = geometry.panel_x?;
-    let split = geometry.inspector_x.is_some_and(|ix| ix != primary);
-    let on_inspector = split
-        && geometry
-            .inspector_x
-            .is_some_and(|ix| (ix..ix + geometry.panel_width).contains(&x));
+    let primary = geometry.panel_x.or(geometry.inspector_x)?;
+    let split = geometry.floating.is_some() || geometry.inspector_x.is_some_and(|ix| ix != primary);
+    let on_inspector = geometry.floating.is_some_and(|r| r.contains(x, y))
+        || (geometry.floating.is_none()
+            && split
+            && geometry
+                .inspector_x
+                .is_some_and(|ix| (ix..ix + geometry.panel_width).contains(&x)));
+    if geometry.floating.is_some() && !on_inspector && geometry.panel_x.is_none() {
+        return None;
+    }
     let left = if on_inspector {
         geometry.inspector_x?
     } else {
@@ -179,6 +186,12 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         return None;
     }
     if (266..300).contains(&y) {
+        if geometry.floating.is_some() && on_inspector && (12..110).contains(&local) {
+            return hint(266, "Drag to move the floating inspector");
+        }
+        if geometry.floating.is_some() && on_inspector && (12..110).contains(&local) {
+            return hint(266, "Drag to move the floating inspector");
+        }
         if local >= geometry.panel_width - 20 {
             return hint(266, "Hide the inspector");
         }
@@ -374,6 +387,22 @@ mod tests {
         );
         editor.dock.toggle_inspector();
         assert!(target_at(20, 110, 1000, 700, &editor).is_none());
+    }
+
+    #[test]
+    fn floating_inspector_hints_stay_inside_its_bounds() {
+        let mut editor = Editor::default();
+        editor.dock.scene_visible = false;
+        editor.dock.float_inspector();
+        assert_eq!(
+            target_at(325, 110, 1200, 780, &editor).unwrap().text,
+            "Drag to move the floating inspector"
+        );
+        assert_eq!(
+            target_at(320, 140, 1200, 780, &editor).unwrap().text,
+            "Edit the object name"
+        );
+        assert!(target_at(320, 450, 1200, 780, &editor).is_none());
     }
 
     #[test]

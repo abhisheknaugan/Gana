@@ -37,6 +37,7 @@ struct Window {
     hover: tooltip::Hover,
     dock_drag: Option<Side>,
     dock_resize: Option<(i32, Side)>,
+    float_drag: Option<((i32, i32), i32, i32)>,
     smoke: bool,
     painted: bool,
     normal_smoke: bool,
@@ -283,6 +284,10 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             e.dock.join_inspector();
             e.status = "Inspector joined to scene".into();
         }
+        Command::FloatInspector => {
+            e.dock.float_inspector();
+            e.status = "Inspector floating".into();
+        }
         Command::ResetLayout => {
             e.dock = dock::Dock::default();
             e.status = "Panel layout reset".into();
@@ -290,8 +295,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
     }
 }
 fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
-    let geometry = e.dock.geometry(w);
-    let vw = geometry.panel_x.unwrap_or(w);
+    let geometry = e.dock.geometry_in(w, h);
+    let vw = geometry.panel_x.or(geometry.inspector_x).unwrap_or(w);
     let vh = (h - TOP - BOTTOM).max(1);
     if let Some(palette) = &e.palette {
         let mut layout = PaletteLayout::new(geometry.viewport_width as f32);
@@ -308,15 +313,18 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         }
         return;
     }
-    let split = geometry
-        .inspector_x
-        .is_some_and(|ix| Some(ix) != geometry.panel_x);
-    let on_inspector = split
-        && y >= TOP
-        && y < h - BOTTOM
-        && geometry
+    let split = geometry.floating.is_some()
+        || geometry
             .inspector_x
-            .is_some_and(|ix| (ix..ix + geometry.panel_width).contains(&x));
+            .is_some_and(|ix| Some(ix) != geometry.panel_x);
+    let on_inspector = geometry.floating.is_some_and(|r| r.contains(x, y))
+        || (geometry.floating.is_none()
+            && split
+            && y >= TOP
+            && y < h - BOTTOM
+            && geometry
+                .inspector_x
+                .is_some_and(|ix| (ix..ix + geometry.panel_width).contains(&x)));
     let (x, y) = if on_inspector {
         (
             vw + x - geometry.inspector_x.unwrap(),
@@ -349,8 +357,10 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             }
         }
     } else if y >= h - BOTTOM {
-    } else if geometry.panel_x.is_some() && x >= vw && x < vw + geometry.panel_width {
-        let y = if e.dock.inspector_visible && !e.dock.scene_visible {
+    } else if on_inspector
+        || (geometry.panel_x.is_some() && x >= vw && x < vw + geometry.panel_width)
+    {
+        let y = if e.dock.inspector_visible && !e.dock.scene_visible && !on_inspector {
             y - geometry.inspector_offset
         } else {
             y
@@ -532,7 +542,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                     }
                     if win.shadow_smoke && !win.painted {
-                        let geometry = win.editor.dock.geometry(w);
+                        let geometry = win.editor.dock.geometry_in(w, h);
                         let vw = geometry.viewport_width;
                         let vh = (h - TOP - BOTTOM).max(1);
                         if let Some((x, y)) =
@@ -600,7 +610,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                     }
                     if win.lighting_smoke && !win.painted {
-                        let geometry = win.editor.dock.geometry(w);
+                        let geometry = win.editor.dock.geometry_in(w, h);
                         let vw = geometry.viewport_width;
                         let vh = (h - TOP - BOTTOM).max(1);
                         if let Some((x, y)) =
@@ -644,7 +654,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                     }
                     if let Some(side) = win.dock_drag {
-                        render::draw_dock_preview(side, w, h, win.editor.dock.geometry(w).panel_width);
+                        render::draw_dock_preview(side, w, h, win.editor.dock.geometry_in(w, h).panel_width);
                     } else {
                         render::draw_tooltip(&win.hover, w, h, win.font);
                     }
@@ -702,7 +712,20 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 KillTimer(hwnd, 2);
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
-                if let Some(side) = dock::divider_side_at(x, y, e.dock.geometry(w), h)
+                let geometry = e.dock.geometry_in(w, h);
+                if let Some(r) = geometry.floating.filter(|r| r.contains(x, y)) {
+                    if e.palette.is_none()
+                        && e.parenting.is_none()
+                        && y < r.y + 34
+                        && (r.x + 12..r.x + 110).contains(&x)
+                    {
+                        e.commit_edit();
+                        win.float_drag = Some((e.dock.floating.unwrap(), x - r.x, y - r.y));
+                        SetCapture(hwnd);
+                    } else {
+                        click(hwnd, e, x, y, w, h);
+                    }
+                } else if let Some(side) = dock::divider_side_at(x, y, geometry, h)
                     .filter(|_| e.palette.is_none() && e.parenting.is_none())
                 {
                     e.commit_edit();
@@ -712,7 +735,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 } else if e.palette.is_none()
                     && e.parenting.is_none()
                     && e.dock.scene_visible
-                    && dock::grip_at(x, y, e.dock.geometry(w))
+                    && dock::grip_at(x, y, e.dock.geometry_in(w, h))
                 {
                     e.commit_edit();
                     win.dock_drag = Some(e.dock.side);
@@ -723,6 +746,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             UP => {
+                if win.float_drag.take().is_some() {
+                    e.status = "Floating inspector moved".into();
+                    ReleaseCapture();
+                }
                 if win.dock_resize.take().is_some() {
                     e.status = "Panel width changed".into();
                     ReleaseCapture();
@@ -740,6 +767,15 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             RIGHT_DOWN => {
+                let (w, h) = dimensions(hwnd);
+                let (x, y) = xy(lp);
+                if e.dock
+                    .geometry_in(w, h)
+                    .floating
+                    .is_some_and(|r| r.contains(x, y))
+                {
+                    return true;
+                }
                 win.hover.clear();
                 KillTimer(hwnd, 2);
                 e.commit_edit();
@@ -756,6 +792,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             MOVE => {
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
+                if let Some((_, dx, dy)) = win.float_drag {
+                    e.dock.move_float(x - dx, y - dy, w, h);
+                    invalidate(hwnd);
+                    return true;
+                }
                 if let Some((_, side)) = win.dock_resize {
                     SetCursor(LoadCursorW(0, 32644usize as *const u16));
                     e.dock.resize(x, w, side);
@@ -767,7 +808,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     invalidate(hwnd);
                     return true;
                 }
-                let cursor = if dock::divider_at(x, y, e.dock.geometry(w), h) {
+                let cursor = if !e
+                    .dock
+                    .geometry_in(w, h)
+                    .floating
+                    .is_some_and(|r| r.contains(x, y))
+                    && dock::divider_at(x, y, e.dock.geometry_in(w, h), h)
+                {
                     32644
                 } else {
                     32512
@@ -789,7 +836,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     invalidate(hwnd);
                 }
                 if e.drag.is_some() {
-                    e.drag_gizmo(((x - e.dock.geometry(w).viewport_x) as f32, (y - TOP) as f32));
+                    e.drag_gizmo((
+                        (x - e.dock.geometry_in(w, h).viewport_x) as f32,
+                        (y - TOP) as f32,
+                    ));
                 }
                 if let Some((ox, oy)) = e.right_drag {
                     e.camera.yaw -= (x - ox) as f32 * 0.005;
@@ -816,6 +866,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             CAPTURE_CHANGED | KILL_FOCUS => {
+                if let Some((original, _, _)) = win.float_drag.take() {
+                    e.dock.floating = Some(original);
+                }
                 if let Some((width, _)) = win.dock_resize.take() {
                     e.dock.width = width;
                 }
@@ -849,8 +902,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 let mut point = Point::default();
                 GetCursorPos(&mut point);
                 ScreenToClient(hwnd, &mut point);
-                let (w, _) = dimensions(hwnd);
-                let geometry = e.dock.geometry(w);
+                let (w, h) = dimensions(hwnd);
+                let geometry = e.dock.geometry_in(w, h);
+                if geometry
+                    .floating
+                    .is_some_and(|r| r.contains(point.x, point.y))
+                {
+                    return true;
+                }
                 if geometry
                     .panel_x
                     .is_some_and(|left| (left..left + geometry.panel_width).contains(&point.x))
@@ -876,6 +935,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 win.hover.clear();
                 KillTimer(hwnd, 2);
                 if wp == 27 {
+                    if let Some((original, _, _)) = win.float_drag.take() {
+                        e.dock.floating = Some(original);
+                        ReleaseCapture();
+                        e.status = "Floating panel move cancelled".into();
+                        invalidate(hwnd);
+                        return true;
+                    }
                     if let Some((width, _)) = win.dock_resize.take() {
                         e.dock.width = width;
                         ReleaseCapture();
@@ -1052,6 +1118,7 @@ pub fn run() -> Result<(), String> {
     let hidden_smoke = std::env::args().any(|a| a == "--panels-hidden-smoke-test");
     let inspector_smoke = std::env::args().any(|a| a == "--inspector-only-smoke-test");
     let split_smoke = std::env::args().any(|a| a == "--split-dock-smoke-test");
+    let float_smoke = std::env::args().any(|a| a == "--floating-inspector-smoke-test");
     let scene_smoke = std::env::args().any(|a| a == "--scene-only-smoke-test");
     let interactive = !std::env::args().skip(1).any(|a| a.starts_with("--"));
     let layout_path = if interactive {
@@ -1064,6 +1131,9 @@ pub fn run() -> Result<(), String> {
     }
     if dock_smoke {
         editor.dock.move_to(Side::Left);
+    }
+    if float_smoke {
+        editor.dock.float_inspector();
     }
     if split_smoke {
         editor.dock.dock_inspector(Side::Left);
@@ -1161,6 +1231,7 @@ pub fn run() -> Result<(), String> {
             }
         };
         let smoke = dock_smoke
+            || float_smoke
             || split_smoke
             || inspector_smoke
             || scene_smoke
@@ -1183,6 +1254,7 @@ pub fn run() -> Result<(), String> {
                 hover: tooltip::Hover::default(),
                 dock_drag: None,
                 dock_resize: None,
+                float_drag: None,
                 smoke,
                 painted: false,
                 normal_smoke: normal_smoke || smooth_smoke,
