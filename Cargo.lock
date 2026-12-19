@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "gana_assets"
+version = "0.1.0"
+dependencies = [
+ "gana_core",
+ "json",
+]
+
+[[package]]
 name = "gana_core"
 version = "0.1.0"
 
@@ -10,5 +18,10 @@ version = "0.1.0"
 name = "gana_editor"
 version = "0.1.0"
 dependencies = [
+ "gana_assets",
  "gana_core",
 ]
+
+[[package]]
+name = "json"
+version = "0.12.4"

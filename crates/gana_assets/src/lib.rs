@@ -1,0 +1,580 @@
+//! Static triangle import for glTF 2.0 and GLB 2.0.
+
+#[cfg(test)]
+mod tests;
+use gana_core::{Affine, Mesh, MeshAsset};
+use json::JsonValue;
+use std::{
+    collections::HashSet,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+const MAX_FILE: usize = 64 * 1024 * 1024;
+const MAX_JSON: usize = 16 * 1024 * 1024;
+const MAX_TOTAL_BUFFERS: usize = 128 * 1024 * 1024;
+const MAX_VERTICES: usize = 200_000;
+const MAX_TRIANGLES: usize = 300_000;
+
+fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > limit {
+        return Err("Asset file exceeds the import limit".into());
+    }
+    Ok(bytes)
+}
+fn u32_at(bytes: &[u8], offset: usize) -> Result<u32, String> {
+    let end = offset.checked_add(4).ok_or("Invalid byte offset")?;
+    let slice = bytes.get(offset..end).ok_or("Truncated binary data")?;
+    Ok(u32::from_le_bytes(
+        slice.try_into().map_err(|_| "Invalid binary data")?,
+    ))
+}
+fn unpack_glb(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), String> {
+    if bytes.len() < 20
+        || &bytes[..4] != b"glTF"
+        || u32_at(bytes, 4)? != 2
+        || u32_at(bytes, 8)? as usize != bytes.len()
+    {
+        return Err("Invalid or unsupported GLB header".into());
+    }
+    let mut pos = 12;
+    let mut document = None;
+    let mut bin = None;
+    while pos < bytes.len() {
+        let len = u32_at(bytes, pos)? as usize;
+        let kind = u32_at(bytes, pos + 4)?;
+        let start = pos.checked_add(8).ok_or("Invalid GLB chunk")?;
+        let end = start.checked_add(len).ok_or("Invalid GLB chunk")?;
+        let data = bytes.get(start..end).ok_or("Truncated GLB chunk")?;
+        if !len.is_multiple_of(4) {
+            return Err("Unaligned GLB chunk".into());
+        }
+        if pos == 12 && kind != 0x4e4f534a {
+            return Err("GLB must start with JSON".into());
+        }
+        match kind {
+            0x4e4f534a if document.is_none() => document = Some(data),
+            0x004e4942 if bin.is_none() => bin = Some(data),
+            0x4e4f534a | 0x004e4942 => return Err("Duplicate GLB chunk".into()),
+            _ => {}
+        }
+        pos = end;
+    }
+    Ok((document.ok_or("Missing GLB JSON")?, bin))
+}
+fn parse_json(bytes: &[u8]) -> Result<JsonValue, String> {
+    if bytes.len() > MAX_JSON {
+        return Err("glTF JSON exceeds the import limit".into());
+    }
+    // Bound parser recursion before passing untrusted JSON to the parser.
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut escaped = false;
+    for &b in bytes {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                quoted = false;
+            }
+        } else {
+            match b {
+                b'"' => quoted = true,
+                b'{' | b'[' => {
+                    depth += 1;
+                    if depth > 64 {
+                        return Err("glTF JSON is nested too deeply".into());
+                    }
+                }
+                b'}' | b']' => {
+                    depth = depth.checked_sub(1).ok_or("Invalid glTF JSON")?;
+                }
+                _ => {}
+            }
+        }
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "glTF JSON is not UTF-8")?;
+    json::parse(text.trim_end_matches([' ', '\n', '\r', '\t', '\0']))
+        .map_err(|e| format!("Invalid glTF JSON: {e}"))
+}
+fn number(v: &JsonValue, label: &str) -> Result<usize, String> {
+    let n = v
+        .as_f64()
+        .ok_or_else(|| format!("Missing or invalid {label}"))?;
+    if !n.is_finite() || n < 0. || n.fract() != 0. || n > u32::MAX as f64 {
+        return Err(format!("Invalid {label}"));
+    }
+    Ok(n as usize)
+}
+fn opt_num(v: &JsonValue, label: &str, default: usize) -> Result<usize, String> {
+    if v.is_null() {
+        Ok(default)
+    } else {
+        number(v, label)
+    }
+}
+fn array<'a>(v: &'a JsonValue, label: &str) -> Result<Vec<&'a JsonValue>, String> {
+    if !v.is_array() {
+        return Err(format!("Missing or invalid {label}"));
+    }
+    Ok(v.members().collect())
+}
+fn optional_array<'a>(v: &'a JsonValue, label: &str) -> Result<Vec<&'a JsonValue>, String> {
+    if v.is_null() {
+        Ok(Vec::new())
+    } else {
+        array(v, label)
+    }
+}
+fn floats<const N: usize>(v: &JsonValue, label: &str) -> Result<[f32; N], String> {
+    let values = array(v, label)?;
+    if values.len() != N {
+        return Err(format!("Invalid {label} length"));
+    }
+    let mut out = [0.; N];
+    for (dst, src) in out.iter_mut().zip(values) {
+        *dst = src
+            .as_f32()
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| format!("Invalid {label}"))?;
+    }
+    Ok(out)
+}
+fn percent_decode(s: &str) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    let mut iter = s.bytes();
+    while let Some(b) = iter.next() {
+        if b == b'%' {
+            let a = iter.next().ok_or("Invalid URI escape")?;
+            let c = iter.next().ok_or("Invalid URI escape")?;
+            let hex = [a, c];
+            let hex = std::str::from_utf8(&hex).map_err(|_| "Invalid URI escape")?;
+            bytes.push(u8::from_str_radix(hex, 16).map_err(|_| "Invalid URI escape")?);
+        } else {
+            bytes.push(b);
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| "Invalid URI text".into())
+}
+fn external_buffer(base: &Path, uri: &str) -> Result<Vec<u8>, String> {
+    let decoded = percent_decode(uri)?;
+    let relative = Path::new(&decoded);
+    if decoded.contains(':')
+        || decoded.contains('\\')
+        || relative.is_absolute()
+        || relative.components().any(|c| {
+            !matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
+    {
+        return Err("Buffer URI must be a relative path inside the model folder".into());
+    }
+    let root = base.canonicalize().map_err(|e| e.to_string())?;
+    let path: PathBuf = root
+        .join(relative)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    if !path.starts_with(&root) {
+        return Err("Buffer URI leaves the model folder".into());
+    }
+    read_file(&path, MAX_FILE)
+}
+fn base64(data: &str) -> Result<Vec<u8>, String> {
+    fn digit(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    if data.len() > MAX_FILE * 2 || !data.len().is_multiple_of(4) {
+        return Err("Invalid base64 buffer".into());
+    }
+    let mut out = Vec::with_capacity(data.len() / 4 * 3);
+    let chunks = data.as_bytes().as_chunks::<4>().0;
+    let count = chunks.len();
+    for (i, c) in chunks.iter().enumerate() {
+        let a = digit(c[0]).ok_or("Invalid base64 buffer")?;
+        let b = digit(c[1]).ok_or("Invalid base64 buffer")?;
+        let pad = if c[2] == b'=' {
+            2
+        } else if c[3] == b'=' {
+            1
+        } else {
+            0
+        };
+        if pad > 0 && i + 1 != count || pad == 2 && c[3] != b'=' {
+            return Err("Invalid base64 padding".into());
+        }
+        let d = if pad < 2 {
+            digit(c[2]).ok_or("Invalid base64 buffer")?
+        } else {
+            0
+        };
+        let e = if pad == 0 {
+            digit(c[3]).ok_or("Invalid base64 buffer")?
+        } else {
+            0
+        };
+        out.push((a << 2) | (b >> 4));
+        if pad < 2 {
+            out.push((b << 4) | (d >> 2));
+        }
+        if pad == 0 {
+            out.push((d << 6) | e);
+        }
+    }
+    Ok(out)
+}
+fn load_buffers(doc: &JsonValue, bin: Option<&[u8]>, base: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let mut result = Vec::new();
+    let mut total = 0usize;
+    for (i, buf) in optional_array(&doc["buffers"], "buffers")?
+        .into_iter()
+        .enumerate()
+    {
+        let len = number(&buf["byteLength"], "buffer byteLength")?;
+        total = total.checked_add(len).ok_or("Buffer size overflow")?;
+        if len > MAX_FILE || total > MAX_TOTAL_BUFFERS {
+            return Err("Buffers exceed the import limit".into());
+        }
+        let mut data = if let Some(uri) = buf["uri"].as_str() {
+            if let Some((header, encoded)) =
+                uri.split_once(',').filter(|(h, _)| h.starts_with("data:"))
+            {
+                if header != "data:application/octet-stream;base64"
+                    && header != "data:application/gltf-buffer;base64"
+                {
+                    return Err("Unsupported buffer data URI".into());
+                }
+                base64(encoded)?
+            } else {
+                external_buffer(base, uri)?
+            }
+        } else if i == 0 {
+            bin.ok_or("Missing GLB binary buffer")?.to_vec()
+        } else {
+            return Err("Buffer has no URI".into());
+        };
+        if data.len() < len {
+            return Err("Buffer is shorter than declared".into());
+        }
+        data.truncate(len);
+        result.push(data);
+    }
+    Ok(result)
+}
+
+struct Access<'a> {
+    data: &'a [u8],
+    stride: usize,
+    count: usize,
+}
+fn accessor<'a>(
+    doc: &JsonValue,
+    buffers: &'a [Vec<u8>],
+    index: usize,
+    kind: &str,
+    components: usize,
+    allowed: &[usize],
+) -> Result<(Access<'a>, usize), String> {
+    let a = &doc["accessors"][index];
+    if a.is_null() || !a["sparse"].is_null() || a["type"].as_str() != Some(kind) {
+        return Err("Unsupported or missing accessor".into());
+    }
+    let component = number(&a["componentType"], "componentType")?;
+    if !allowed.contains(&component) {
+        return Err("Unsupported accessor component type".into());
+    }
+    let size = match component {
+        5121 => 1,
+        5123 => 2,
+        5125 | 5126 => 4,
+        _ => return Err("Unsupported component type".into()),
+    };
+    let element = size * components;
+    let count = number(&a["count"], "accessor count")?;
+    if count == 0 || count > MAX_TRIANGLES * 3 {
+        return Err("Accessor count exceeds the import limit".into());
+    }
+    let view_index = number(&a["bufferView"], "bufferView")?;
+    let view = &doc["bufferViews"][view_index];
+    if view.is_null() || !view["extensions"]["EXT_meshopt_compression"].is_null() {
+        return Err("Missing or compressed buffer view".into());
+    }
+    let buffer_index = number(&view["buffer"], "buffer index")?;
+    let buffer = buffers.get(buffer_index).ok_or("Missing buffer")?;
+    let offset = opt_num(&view["byteOffset"], "buffer view offset", 0)?;
+    let length = number(&view["byteLength"], "buffer view length")?;
+    let end = offset.checked_add(length).ok_or("Buffer view overflow")?;
+    let data = buffer
+        .get(offset..end)
+        .ok_or("Buffer view outside buffer")?;
+    let start = opt_num(&a["byteOffset"], "accessor offset", 0)?;
+    let stride = opt_num(&view["byteStride"], "byteStride", element)?;
+    if stride < element || stride % size != 0 {
+        return Err("Invalid accessor stride".into());
+    }
+    let needed = (count - 1)
+        .checked_mul(stride)
+        .and_then(|v| v.checked_add(element))
+        .and_then(|v| v.checked_add(start))
+        .ok_or("Accessor overflow")?;
+    if needed > data.len() {
+        return Err("Accessor outside buffer view".into());
+    }
+    Ok((
+        Access {
+            data: &data[start..needed],
+            stride,
+            count,
+        },
+        size,
+    ))
+}
+fn node_transform(node: &JsonValue) -> Result<Affine, String> {
+    if !node["matrix"].is_null() {
+        if ["translation", "rotation", "scale"]
+            .iter()
+            .any(|k| !node[*k].is_null())
+        {
+            return Err("Node has both matrix and TRS".into());
+        }
+        let m = floats::<16>(&node["matrix"], "node matrix")?;
+        if m[3].abs() > 1e-5 || m[7].abs() > 1e-5 || m[11].abs() > 1e-5 || (m[15] - 1.).abs() > 1e-5
+        {
+            return Err("Node matrix is not affine".into());
+        }
+        return Ok(Affine {
+            basis: [[m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]]],
+            translation: [m[12], m[13], m[14]],
+        });
+    }
+    let translation = if node["translation"].is_null() {
+        [0.; 3]
+    } else {
+        floats(&node["translation"], "translation")?
+    };
+    let scale = if node["scale"].is_null() {
+        [1.; 3]
+    } else {
+        floats(&node["scale"], "scale")?
+    };
+    let [x, y, z, w] = if node["rotation"].is_null() {
+        [0., 0., 0., 1.]
+    } else {
+        floats(&node["rotation"], "rotation")?
+    };
+    let norm = (x * x + y * y + z * z + w * w).sqrt();
+    if !norm.is_finite() || (norm - 1.).abs() > 0.01 {
+        return Err("Invalid node quaternion".into());
+    }
+    let (x, y, z, w) = (x / norm, y / norm, z / norm, w / norm);
+    let rotation = [
+        [
+            1. - 2. * (y * y + z * z),
+            2. * (x * y + z * w),
+            2. * (x * z - y * w),
+        ],
+        [
+            2. * (x * y - z * w),
+            1. - 2. * (x * x + z * z),
+            2. * (y * z + x * w),
+        ],
+        [
+            2. * (x * z + y * w),
+            2. * (y * z - x * w),
+            1. - 2. * (x * x + y * y),
+        ],
+    ];
+    Ok(Affine {
+        basis: std::array::from_fn(|i| rotation[i].map(|v| v * scale[i])),
+        translation,
+    })
+}
+fn append_mesh(
+    doc: &JsonValue,
+    buffers: &[Vec<u8>],
+    index: usize,
+    world: Affine,
+    vertices: &mut Vec<[f32; 3]>,
+    triangles: &mut Vec<[u32; 3]>,
+) -> Result<(), String> {
+    let mesh = &doc["meshes"][index];
+    if mesh.is_null() {
+        return Err("Missing mesh".into());
+    }
+    for primitive in array(&mesh["primitives"], "mesh primitives")? {
+        if opt_num(&primitive["mode"], "primitive mode", 4)? != 4
+            || !primitive["targets"].is_null()
+            || !primitive["extensions"]["KHR_draco_mesh_compression"].is_null()
+        {
+            return Err("Only uncompressed static triangle primitives are supported".into());
+        }
+        let position = number(&primitive["attributes"]["POSITION"], "POSITION accessor")?;
+        let (positions, _) = accessor(doc, buffers, position, "VEC3", 3, &[5126])?;
+        if vertices.len() + positions.count > MAX_VERTICES {
+            return Err("Mesh exceeds the vertex limit".into());
+        }
+        let base = vertices.len() as u32;
+        for i in 0..positions.count {
+            let offset = i * positions.stride;
+            let p = std::array::from_fn(|a| {
+                f32::from_bits(u32_at(positions.data, offset + a * 4).unwrap_or(u32::MAX))
+            });
+            let p = world.point(p);
+            if !p.iter().all(|v| v.is_finite()) {
+                return Err("Non-finite mesh position".into());
+            }
+            vertices.push(p);
+        }
+        let mut indices = Vec::new();
+        if primitive["indices"].is_null() {
+            indices.extend((0..positions.count).map(|i| i as u32));
+        } else {
+            let index = number(&primitive["indices"], "indices accessor")?;
+            let (access, size) = accessor(doc, buffers, index, "SCALAR", 1, &[5121, 5123, 5125])?;
+            for i in 0..access.count {
+                let offset = i * access.stride;
+                let value = match size {
+                    1 => access.data[offset] as u32,
+                    2 => u16::from_le_bytes(
+                        access.data[offset..offset + 2]
+                            .try_into()
+                            .map_err(|_| "Invalid index")?,
+                    ) as u32,
+                    _ => u32_at(access.data, offset)?,
+                };
+                indices.push(value);
+            }
+        }
+        if indices.len() % 3 != 0
+            || indices.iter().any(|&i| i as usize >= positions.count)
+            || triangles.len() + indices.len() / 3 > MAX_TRIANGLES
+        {
+            return Err("Invalid or oversized triangle indices".into());
+        }
+        for t in indices.as_chunks::<3>().0 {
+            triangles.push([base + t[0], base + t[1], base + t[2]]);
+        }
+    }
+    Ok(())
+}
+fn convert(doc: &JsonValue, buffers: &[Vec<u8>], name: String) -> Result<MeshAsset, String> {
+    if doc["asset"]["version"].as_str() != Some("2.0") {
+        return Err("Only glTF 2.0 is supported".into());
+    }
+    if !optional_array(&doc["extensionsRequired"], "extensionsRequired")?.is_empty() {
+        return Err("Required glTF extensions are not supported yet".into());
+    }
+    let nodes = optional_array(&doc["nodes"], "nodes")?;
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    if nodes.is_empty() {
+        for i in 0..array(&doc["meshes"], "meshes")?.len() {
+            append_mesh(
+                doc,
+                buffers,
+                i,
+                Affine::default(),
+                &mut vertices,
+                &mut triangles,
+            )?;
+        }
+    } else {
+        let scenes = optional_array(&doc["scenes"], "scenes")?;
+        let roots = if scenes.is_empty() {
+            let mut children = HashSet::new();
+            for node in &nodes {
+                for c in optional_array(&node["children"], "children")? {
+                    children.insert(number(c, "child index")?);
+                }
+            }
+            (0..nodes.len())
+                .filter(|i| !children.contains(i))
+                .collect::<Vec<_>>()
+        } else {
+            let index = opt_num(&doc["scene"], "default scene", 0)?;
+            let scene = *scenes.get(index).ok_or("Missing default scene")?;
+            optional_array(&scene["nodes"], "scene nodes")?
+                .into_iter()
+                .map(|v| number(v, "root node"))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut stack: Vec<_> = roots
+            .into_iter()
+            .rev()
+            .map(|i| (i, Affine::default()))
+            .collect();
+        let mut visited = HashSet::new();
+        while let Some((i, parent)) = stack.pop() {
+            if !visited.insert(i) {
+                return Err("Repeated or cyclic glTF node".into());
+            }
+            let node = *nodes.get(i).ok_or("Node index out of range")?;
+            if !node["skin"].is_null() || !node["weights"].is_null() {
+                return Err("Skinned or morph nodes are not supported".into());
+            }
+            let world = parent.compose(node_transform(node)?);
+            if !node["mesh"].is_null() {
+                append_mesh(
+                    doc,
+                    buffers,
+                    number(&node["mesh"], "mesh index")?,
+                    world,
+                    &mut vertices,
+                    &mut triangles,
+                )?;
+            }
+            for child in optional_array(&node["children"], "children")?
+                .into_iter()
+                .rev()
+            {
+                stack.push((number(child, "child index")?, world));
+            }
+        }
+        if visited.is_empty() {
+            return Err("No root nodes in glTF scene".into());
+        }
+    }
+    MeshAsset::new(name, Mesh::new(vertices, triangles)?)
+}
+
+/// Import a static triangle scene. Materials, textures and animation are not imported.
+pub fn import_gltf(path: &Path) -> Result<MeshAsset, String> {
+    let bytes = read_file(path, MAX_FILE)?;
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let (json_bytes, bin) = match extension.as_str() {
+        "glb" => unpack_glb(&bytes)?,
+        "gltf" => (bytes.as_slice(), None),
+        _ => return Err("Choose a .gltf or .glb file".into()),
+    };
+    let doc = parse_json(json_bytes)?;
+    if doc["asset"]["version"].as_str() != Some("2.0") {
+        return Err("Only glTF 2.0 is supported".into());
+    }
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let buffers = load_buffers(&doc, bin, base)?;
+    let name = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    convert(&doc, &buffers, name)
+}

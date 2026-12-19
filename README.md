@@ -4,7 +4,7 @@ Gana is an open-source game engine being built in Rust. The aim is to make reali
 
 The first Windows editor prototype is available. It opens a 3D viewport with a grid and editable cubes. You can select objects, change their transforms, and save or reopen scenes.
 
-The production renderer, standalone runtime, asset pipeline and visual scripting are still planned.
+Static glTF and GLB mesh import is available in the editor. The production renderer, standalone runtime, material pipeline and visual scripting are still planned.
 
 ## Getting started
 
@@ -26,6 +26,8 @@ On Windows, the editor command opens the native editor window. On other platform
 | Move, rotate or scale | Choose a tool or press 1, 2 or 3, then drag an axis handle |
 | Toggle snapping | Click Snap or press G |
 | Find a command | Click Search or press Ctrl+P, then type |
+| Import a mesh | Click Import in the Scene panel or press Ctrl+I |
+| Place an imported mesh | Open Assets and click a mesh |
 | Set a parent | Select the child, press P, then click the parent in Scene |
 | Remove a parent | Search for Clear parent |
 | Edit properties | Click a name or transform field, type and press Enter |
@@ -44,6 +46,10 @@ Snapping uses 1 unit for movement, 15 degrees for rotation and 0.1 for scale. In
 Scene indents show parent and child objects. Parenting keeps the child's local transform, so its world position can change. Press Esc to cancel parent selection. Duplicate and Delete include the selected object's children and can be undone.
 
 The inspector shows local transforms for children. The move tool uses world axes. Scenes saved by the earlier editor are upgraded when opened and saved in the new format.
+
+To try the importer, press Ctrl+I and select `examples/assets/pyramid.gltf` from the repository. Press F to focus the selected mesh. Imported geometry is stored in the scene file, so it can be reopened without the source file.
+
+The importer currently handles static triangles. Materials, textures, animation and skinning are not imported. See [asset import](docs/asset-import.md) for limits and supported inputs.
 
 Windows developers also need the Visual Studio C++ build tools and Windows SDK. See [Windows development](docs/windows-setup.md) for setup and build commands.
 

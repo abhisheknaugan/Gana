@@ -8,6 +8,8 @@ The Windows editor prototype has a native viewport, grid, camera, cube selection
 
 Dockable panels, tooltips, detailed profiling and the production renderer are still open. Parenting keeps local transforms. Preserving world transforms during reparenting remains open. The prototype draws simple geometry using the system OpenGL interface.
 
+Level 3 has started with static glTF/GLB triangle import, an in-scene asset browser and embedded mesh storage. Materials, textures, external asset caching, prefabs and level-of-detail generation remain open.
+
 ## 1. Engine foundation
 
 - Rust workspace, modular structure, startup and shutdown

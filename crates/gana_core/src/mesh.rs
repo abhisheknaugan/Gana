@@ -1,0 +1,244 @@
+use crate::Scene;
+use std::{collections::HashSet, sync::Arc};
+
+pub const MAX_VERTICES: usize = 200_000;
+pub const MAX_TRIANGLES: usize = 300_000;
+
+/// Static triangle geometry in Gana's coordinate system.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mesh {
+    vertices: Vec<[f32; 3]>,
+    triangles: Vec<[u32; 3]>,
+    bounds: [[f32; 3]; 2],
+    shades: Vec<f32>,
+}
+
+impl Mesh {
+    pub fn new(vertices: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Result<Self, String> {
+        if vertices.is_empty()
+            || triangles.is_empty()
+            || vertices.len() > MAX_VERTICES
+            || triangles.len() > MAX_TRIANGLES
+        {
+            return Err("Mesh is empty or exceeds the prototype size limit".into());
+        }
+        if !vertices.iter().flatten().all(|x| x.is_finite())
+            || triangles
+                .iter()
+                .flatten()
+                .any(|&i| i as usize >= vertices.len())
+        {
+            return Err("Mesh contains invalid positions or indices".into());
+        }
+        let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+        for v in &vertices {
+            for a in 0..3 {
+                bounds[0][a] = bounds[0][a].min(v[a]);
+                bounds[1][a] = bounds[1][a].max(v[a]);
+            }
+        }
+        let shades = triangles
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| vertices[i as usize]);
+                let u = std::array::from_fn::<_, 3, _>(|i| b[i] - a[i]);
+                let v = std::array::from_fn::<_, 3, _>(|i| c[i] - a[i]);
+                let n = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                let length = (n.iter().map(|x| x * x).sum::<f32>()).sqrt();
+                if length.is_finite() && length > 1e-10 {
+                    (0.48 + 0.28 * (n[0] * 0.3 + n[1] * 0.8 + n[2] * 0.5) / length).clamp(0.2, 0.85)
+                } else {
+                    0.48
+                }
+            })
+            .collect();
+        Ok(Self {
+            vertices,
+            triangles,
+            bounds,
+            shades,
+        })
+    }
+    pub fn vertices(&self) -> &[[f32; 3]] {
+        &self.vertices
+    }
+    pub fn triangles(&self) -> &[[u32; 3]] {
+        &self.triangles
+    }
+    pub fn bounds(&self) -> [[f32; 3]; 2] {
+        self.bounds
+    }
+    pub fn shades(&self) -> &[f32] {
+        &self.shades
+    }
+    /// Intersect a ray in mesh space. The direction need not be normalized.
+    pub fn ray_hit(&self, origin: [f32; 3], direction: [f32; 3]) -> Option<f32> {
+        let mut near = 0.0_f32;
+        let mut far = f32::INFINITY;
+        for a in 0..3 {
+            if direction[a].abs() < 1e-12 {
+                if origin[a] < self.bounds[0][a] || origin[a] > self.bounds[1][a] {
+                    return None;
+                }
+            } else {
+                let x = (self.bounds[0][a] - origin[a]) / direction[a];
+                let y = (self.bounds[1][a] - origin[a]) / direction[a];
+                near = near.max(x.min(y));
+                far = far.min(x.max(y));
+                if far < near {
+                    return None;
+                }
+            }
+        }
+        let sub = |a: [f32; 3], b: [f32; 3]| std::array::from_fn::<_, 3, _>(|i| a[i] - b[i]);
+        let cross = |a: [f32; 3], b: [f32; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let dot = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f32>();
+        let mut best = f32::INFINITY;
+        for t in &self.triangles {
+            let [a, b, c] = t.map(|i| self.vertices[i as usize]);
+            let e1 = sub(b, a);
+            let e2 = sub(c, a);
+            let p = cross(direction, e2);
+            let det = dot(e1, p);
+            if det.abs() < 1e-10 {
+                continue;
+            }
+            let s = sub(origin, a);
+            let u = dot(s, p) / det;
+            if !(0.0..=1.0).contains(&u) {
+                continue;
+            }
+            let q = cross(s, e1);
+            let v = dot(direction, q) / det;
+            if v < 0. || u + v > 1. {
+                continue;
+            }
+            let distance = dot(e2, q) / det;
+            if distance >= 0. && distance < best {
+                best = distance;
+            }
+        }
+        best.is_finite().then_some(best)
+    }
+    /// Content hash used for scene-local asset references. Collisions are checked on insertion.
+    pub fn content_id(&self) -> u64 {
+        let mut hash = 0xcbf29ce484222325u64;
+        let mut byte = |b: u8| {
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        };
+        for count in [self.vertices.len() as u64, self.triangles.len() as u64] {
+            for b in count.to_le_bytes() {
+                byte(b);
+            }
+        }
+        for v in &self.vertices {
+            for x in v {
+                for b in x.to_bits().to_le_bytes() {
+                    byte(b);
+                }
+            }
+        }
+        for t in &self.triangles {
+            for x in t {
+                for b in x.to_le_bytes() {
+                    byte(b);
+                }
+            }
+        }
+        if hash == 0 {
+            1
+        } else {
+            hash
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshAsset {
+    pub id: u64,
+    pub name: String,
+    pub mesh: Arc<Mesh>,
+}
+
+impl MeshAsset {
+    pub fn new(name: String, mesh: Mesh) -> Result<Self, String> {
+        if name.trim().is_empty() || name.len() > 1024 {
+            return Err("Invalid asset name".into());
+        }
+        Ok(Self {
+            id: mesh.content_id(),
+            name,
+            mesh: Arc::new(mesh),
+        })
+    }
+}
+
+impl Scene {
+    pub fn validate_assets(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        for asset in &self.assets {
+            if asset.id != asset.mesh.content_id()
+                || !ids.insert(asset.id)
+                || asset.name.trim().is_empty()
+                || asset.name.len() > 1024
+            {
+                return Err("Invalid or duplicate mesh asset".into());
+            }
+        }
+        if self
+            .objects
+            .iter()
+            .any(|o| o.mesh.is_some_and(|id| !ids.contains(&id)))
+        {
+            return Err("Object refers to a missing mesh asset".into());
+        }
+        Ok(())
+    }
+    pub fn add_asset(&mut self, asset: MeshAsset) -> Result<u64, String> {
+        if let Some(existing) = self.assets.iter().find(|a| a.id == asset.id) {
+            if existing.mesh != asset.mesh {
+                return Err("Mesh asset ID collision".into());
+            }
+            return Ok(existing.id);
+        }
+        if asset.id != asset.mesh.content_id() {
+            return Err("Invalid mesh asset ID".into());
+        }
+        let id = asset.id;
+        self.assets.push(asset);
+        Ok(id)
+    }
+    pub fn asset(&self, id: u64) -> Option<&MeshAsset> {
+        self.assets.iter().find(|a| a.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validates_and_deduplicates_meshes() {
+        assert!(Mesh::new(vec![[0.; 3]], vec![[0, 1, 0]]).is_err());
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let mut scene = Scene::default();
+        let a = MeshAsset::new("Triangle".into(), mesh).unwrap();
+        let id = scene.add_asset(a.clone()).unwrap();
+        assert_eq!(scene.add_asset(a).unwrap(), id);
+        assert_eq!(scene.assets.len(), 1);
+    }
+}

@@ -112,6 +112,7 @@ mod tests {
         SceneObject {
             id,
             parent,
+            mesh: None,
             name: format!("Object {id}"),
             transform: Transform {
                 position: [x, 0., 0.],
@@ -123,6 +124,7 @@ mod tests {
     fn hierarchy_composes_and_rejects_cycles() {
         let mut scene = Scene {
             objects: vec![object(2, Some(1), 2.), object(1, None, 3.)],
+            ..Scene::default()
         };
         assert_eq!(scene.hierarchy_order().unwrap(), vec![(1, 0), (0, 1)]);
         assert_eq!(
@@ -144,7 +146,12 @@ mod tests {
             vec![object(1, None, 0.), object(1, None, 0.)],
             vec![object(1, Some(2), 0.), object(2, Some(1), 0.)],
         ] {
-            assert!(Scene { objects }.world_transforms().is_err());
+            assert!(Scene {
+                objects,
+                ..Scene::default()
+            }
+            .world_transforms()
+            .is_err());
         }
     }
 }

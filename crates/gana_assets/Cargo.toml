@@ -1,0 +1,9 @@
+[package]
+name = "gana_assets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gana_core = { path = "../gana_core" }
+json = { path = "../../vendor/json" }

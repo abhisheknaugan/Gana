@@ -1,5 +1,5 @@
 use crate::math::{segment_distance, Camera, AXES, V3};
-use gana_core::{Affine, Scene, SceneObject, Transform};
+use gana_core::{Affine, MeshAsset, Scene, SceneObject, Transform};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -27,9 +27,10 @@ pub enum Command {
     ToggleSnap,
     SetParent,
     ClearParent,
+    ImportMesh,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 16] = [
+pub const COMMANDS: [(Command, &str, &str); 17] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -46,6 +47,7 @@ pub const COMMANDS: [(Command, &str, &str); 16] = [
     (Command::ToggleSnap, "Toggle snapping", "G"),
     (Command::SetParent, "Set parent", "P"),
     (Command::ClearParent, "Clear parent", ""),
+    (Command::ImportMesh, "Import mesh", "Ctrl+I"),
 ];
 
 #[derive(Default)]
@@ -160,6 +162,8 @@ pub struct Editor {
     pub snap: bool,
     pub palette: Option<Palette>,
     pub parenting: Option<u64>,
+    pub asset_view: bool,
+    pub asset_scroll: usize,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
 }
@@ -181,12 +185,15 @@ impl Default for Editor {
             snap: false,
             palette: None,
             parenting: None,
+            asset_view: false,
+            asset_scroll: 0,
             undo: Vec::new(),
             redo: Vec::new(),
         };
         e.scene.objects.push(SceneObject {
             id: 1,
             parent: None,
+            mesh: None,
             name: "Cube".into(),
             transform: Transform {
                 position: [0., 0.5, 0.],
@@ -223,6 +230,12 @@ impl Editor {
         self.edit = None;
         self.drag = None;
         self.parenting = None;
+        self.asset_scroll = self
+            .asset_scroll
+            .min(self.scene.assets.len().saturating_sub(7));
+        self.list_scroll = self
+            .list_scroll
+            .min(self.scene.objects.len().saturating_sub(7));
     }
     pub fn undo(&mut self) {
         let selected_id = self
@@ -285,6 +298,7 @@ impl Editor {
         self.scene.objects.push(SceneObject {
             id,
             parent: None,
+            mesh: None,
             name,
             transform: Transform {
                 position: [x, 0.5, 0.],
@@ -294,6 +308,60 @@ impl Editor {
         self.selected = Some(self.scene.objects.len() - 1);
         self.reveal_selection();
         self.status = "Cube added".into();
+    }
+    pub fn import_asset(&mut self, asset: MeshAsset) {
+        let mut next = self.scene.clone();
+        match next.add_asset(asset) {
+            Ok(id) => {
+                if self.place_in_scene(&mut next, id).is_err() {
+                    self.status = "Cannot add another object".into();
+                    return;
+                }
+                self.checkpoint();
+                self.scene = next;
+                self.selected = Some(self.scene.objects.len() - 1);
+                self.asset_view = true;
+                self.asset_scroll = self
+                    .scene
+                    .assets
+                    .iter()
+                    .position(|a| a.id == id)
+                    .unwrap_or(0)
+                    .saturating_sub(6);
+                self.status = "Static mesh imported -- materials and animation omitted".into();
+                self.focus();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+    fn place_in_scene(&self, scene: &mut Scene, id: u64) -> Result<(), String> {
+        if scene.objects.len() >= 100_000 {
+            return Err("Scene object limit reached".into());
+        }
+        let name = scene.asset(id).ok_or("Missing mesh asset")?.name.clone();
+        let object_id = scene.next_id().ok_or("No object IDs available")?;
+        scene.objects.push(SceneObject {
+            id: object_id,
+            parent: None,
+            mesh: Some(id),
+            name,
+            transform: Transform::default(),
+        });
+        Ok(())
+    }
+    pub fn place_asset(&mut self, id: u64) {
+        let mut next = self.scene.clone();
+        match self.place_in_scene(&mut next, id) {
+            Ok(()) => {
+                self.checkpoint();
+                self.scene = next;
+                self.selected = Some(self.scene.objects.len() - 1);
+                self.asset_view = false;
+                self.reveal_selection();
+                self.status = "Mesh instance added".into();
+            }
+            Err(error) => self.status = error,
+        }
     }
     pub fn duplicate(&mut self) {
         let Some(root) = self
@@ -367,6 +435,8 @@ impl Editor {
             .map(|o| o.id)
         {
             self.parenting = Some(id);
+            self.asset_view = false;
+            self.reveal_selection();
             self.status =
                 "Click parent in Scene -- local transform stays the same -- Esc to cancel".into();
         }
@@ -407,6 +477,8 @@ impl Editor {
         self.redo.clear();
         self.dirty = false;
         self.list_scroll = 0;
+        self.asset_scroll = 0;
+        self.asset_view = false;
     }
     pub fn begin_edit(&mut self, field: Field) {
         if let Some(o) = self.selected.and_then(|i| self.scene.objects.get(i)) {
@@ -623,11 +695,23 @@ impl Editor {
             .into_iter()
             .enumerate()
             .filter_map(|(i, world)| {
-                crate::math::hit_cube(self.camera.position, ray, world).map(|d| (i, d))
+                let object = &self.scene.objects[i];
+                let hit = if let Some(id) = object.mesh {
+                    let inverse = world.inverse()?;
+                    self.scene.asset(id)?.mesh.ray_hit(
+                        inverse.point(self.camera.position.array()),
+                        inverse.vector(ray.array()),
+                    )
+                } else {
+                    crate::math::hit_cube(self.camera.position, ray, world)
+                };
+                hit.map(|d| (i, d))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i);
         self.edit = None;
+        self.asset_view = false;
+        self.reveal_selection();
         self.status = if self.selected.is_some() {
             "Object selected"
         } else {
@@ -645,13 +729,21 @@ impl Editor {
             .selected
             .and_then(|i| self.scene.world_transforms().ok()?.get(i).copied())
         {
-            let size = world
-                .basis
-                .map(|v| V3::from(v).length())
-                .into_iter()
-                .fold(1.0_f32, f32::max);
+            let bounds = self
+                .selected
+                .and_then(|i| self.scene.objects.get(i))
+                .and_then(|o| o.mesh)
+                .and_then(|id| self.scene.asset(id))
+                .map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
+            let center = std::array::from_fn(|i| (bounds[0][i] + bounds[1][i]) * 0.5);
+            let radius = (0..8)
+                .map(|corner| {
+                    let p = std::array::from_fn(|i| bounds[(corner >> i) & 1][i] - center[i]);
+                    V3::from(world.vector(p)).length()
+                })
+                .fold(0.5_f32, f32::max);
             self.camera.position =
-                V3::from(world.translation) - self.camera.forward() * (size * 3.5);
+                V3::from(world.point(center)) - self.camera.forward() * (radius * 4.0);
         }
     }
 }
@@ -663,6 +755,24 @@ fn snap_value(value: f32, step: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn import_place_and_undo_mesh_instances() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/pyramid.gltf");
+        let asset = gana_assets::import_gltf(&path).unwrap();
+        let id = asset.id;
+        let mut e = Editor::default();
+        e.import_asset(asset);
+        assert_eq!(e.scene.objects.last().unwrap().mesh, Some(id));
+        e.place_asset(id);
+        assert_eq!(e.scene.assets.len(), 1);
+        assert_eq!(e.scene.objects.len(), 3);
+        e.undo();
+        assert_eq!(e.scene.objects.len(), 2);
+        e.undo();
+        assert!(e.scene.assets.is_empty());
+        assert_eq!(e.scene.objects.len(), 1);
+    }
     #[test]
     fn parenting_duplicate_delete_and_undo() {
         let mut e = Editor::default();
@@ -711,7 +821,7 @@ mod tests {
         let mut palette = Palette::default();
         assert_eq!(palette.matches().len(), COMMANDS.len());
         palette.step(-1);
-        assert_eq!(palette.current(), Some(Command::ClearParent));
+        assert_eq!(palette.current(), Some(Command::ImportMesh));
         palette.input('s');
         palette.input('n');
         assert_eq!(palette.current(), Some(Command::ToggleSnap));

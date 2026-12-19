@@ -1,13 +1,14 @@
 //! Versioned scene text format. Object names are UTF-8 encoded as hex so each
 //! object occupies one unambiguous line.
 
-use crate::{Scene, SceneObject, Transform};
+use crate::{mesh_io, Scene, SceneObject, Transform};
 use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 2";
+const HEADER: &str = "gana-scene 3";
 const MAX_OBJECTS: usize = 100_000;
+pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Write beside the destination and replace it only after the new data is complete.
 pub fn save(path: &Path, scene: &Scene) -> Result<(), String> {
@@ -44,7 +45,14 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         return Err("Scene has too many objects".into());
     }
     scene.world_transforms()?;
+    scene.validate_assets()?;
     let mut out = format!("{HEADER}\n");
+    for asset in &scene.assets {
+        mesh_io::encode(asset, &mut out)?;
+        if out.len() > MAX_SCENE_BYTES {
+            return Err("Scene exceeds the 32 MB limit".into());
+        }
+    }
     for object in &scene.objects {
         if object.name.is_empty() || object.name.len() > 1024 {
             return Err("Object name must contain 1 to 1024 bytes".into());
@@ -52,9 +60,10 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         validate_transform(&object.transform)?;
         write!(
             &mut out,
-            "object {} {} ",
+            "object {} {} {} ",
             object.id,
-            object.parent.unwrap_or(0)
+            object.parent.unwrap_or(0),
+            object.mesh.unwrap_or(0)
         )
         .map_err(|e| e.to_string())?;
         for byte in object.name.as_bytes() {
@@ -71,24 +80,39 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         }
         out.push('\n');
     }
+    if out.len() > MAX_SCENE_BYTES {
+        return Err("Scene exceeds the 32 MB limit".into());
+    }
     Ok(out)
 }
 
 pub fn decode(text: &str) -> Result<Scene, String> {
+    if text.len() > MAX_SCENE_BYTES {
+        return Err("Scene exceeds the 32 MB limit".into());
+    }
     let mut lines = text.lines();
-    let legacy = match lines.next() {
-        Some(HEADER) => false,
-        Some("gana-scene 1") => true,
+    let version = match lines.next() {
+        Some(HEADER) => 3,
+        Some("gana-scene 2") => 2,
+        Some("gana-scene 1") => 1,
         _ => return Err("Unsupported scene format".into()),
     };
     let mut scene = Scene::default();
-    for (index, line) in lines.enumerate() {
+    while let Some(line) = lines.next() {
         if line.trim().is_empty() {
             continue;
         }
-        let fail = || format!("Invalid scene data on line {}", index + 2);
+        if version == 3 && line.starts_with("mesh ") {
+            scene.assets.push(mesh_io::decode(line, &mut lines)?);
+            continue;
+        }
+        let fail = || "Invalid scene object data".to_string();
         let parts: Vec<_> = line.split_whitespace().collect();
-        let name_index = if legacy { 1 } else { 3 };
+        let name_index = match version {
+            1 => 1,
+            2 => 3,
+            _ => 4,
+        };
         if parts.len() != name_index + 10
             || parts[0] != "object"
             || parts[name_index].len() % 2 != 0
@@ -97,12 +121,18 @@ pub fn decode(text: &str) -> Result<Scene, String> {
         {
             return Err(fail());
         }
-        let (id, parent) = if legacy {
+        let (id, parent) = if version == 1 {
             (scene.objects.len() as u64 + 1, None)
         } else {
             let id = parts[1].parse::<u64>().map_err(|_| fail())?;
             let parent = parts[2].parse::<u64>().map_err(|_| fail())?;
             (id, (parent != 0).then_some(parent))
+        };
+        let mesh = if version == 3 {
+            let id = parts[3].parse::<u64>().map_err(|_| fail())?;
+            (id != 0).then_some(id)
+        } else {
+            None
         };
         let bytes = parts[name_index]
             .as_bytes()
@@ -131,6 +161,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
         scene.objects.push(SceneObject {
             id,
             parent,
+            mesh,
             name,
             transform,
         });
@@ -139,6 +170,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
         }
     }
     scene.world_transforms()?;
+    scene.validate_assets()?;
     Ok(scene)
 }
 
@@ -177,6 +209,7 @@ mod tests {
         scene.objects.push(SceneObject {
             id: 1,
             parent: None,
+            mesh: None,
             name: "Cube".into(),
             transform: Transform::default(),
         });
@@ -195,16 +228,18 @@ mod tests {
             objects: vec![SceneObject {
                 id: 1,
                 parent: None,
+                mesh: None,
                 name: "Cube α".into(),
                 transform: Transform::default(),
             }],
+            ..Scene::default()
         };
         assert_eq!(decode(&encode(&scene).unwrap()).unwrap(), scene);
     }
 
     #[test]
     fn rejects_invalid_data() {
-        assert!(decode("gana-scene 3\n").is_err());
+        assert!(decode("gana-scene 4\n").is_err());
         assert!(decode("gana-scene 1\nobject 41 NaN 0 0 0 0 0 1 1 1\n").is_err());
         assert!(decode("gana-scene 1\nobject 41 0 0 0 0 0 0 0 1 1\n").is_err());
     }

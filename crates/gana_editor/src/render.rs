@@ -130,21 +130,50 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
         glEnd();
     }
     for (i, transform) in transforms.iter().enumerate() {
+        let asset = e.scene.objects[i].mesh.and_then(|id| e.scene.asset(id));
         unsafe {
             glPushMatrix();
             glMultMatrixf(transform.matrix().as_ptr());
-            glBegin(QUADS);
         }
-        for (face, c) in FACES.iter().zip([0.48, 0.62, 0.40, 0.52, 0.78, 0.32]) {
-            color(c);
-            for &v in face {
-                vertex(P[v]);
+        if let Some(asset) = asset {
+            unsafe {
+                glBegin(0x0004);
+            }
+            for (triangle, &shade) in asset.mesh.triangles().iter().zip(asset.mesh.shades()) {
+                color(shade);
+                for &index in triangle {
+                    vertex(asset.mesh.vertices()[index as usize]);
+                }
+            }
+        } else {
+            unsafe {
+                glBegin(QUADS);
+            }
+            for (face, c) in FACES.iter().zip([0.48, 0.62, 0.40, 0.52, 0.78, 0.32]) {
+                color(c);
+                for &v in face {
+                    vertex(P[v]);
+                }
             }
         }
         unsafe {
             glEnd();
         }
         if e.selected == Some(i) {
+            unsafe {
+                glPushMatrix();
+            }
+            if let Some(asset) = asset {
+                let [min, max] = asset.mesh.bounds();
+                unsafe {
+                    glTranslatef(
+                        (min[0] + max[0]) * 0.5,
+                        (min[1] + max[1]) * 0.5,
+                        (min[2] + max[2]) * 0.5,
+                    );
+                    glScalef(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+                }
+            }
             unsafe {
                 glDisable(DEPTH_TEST);
                 glLineWidth(1.5);
@@ -159,6 +188,7 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
                 glEnd();
                 glLineWidth(1.);
                 glEnable(DEPTH_TEST);
+                glPopMatrix();
             }
         }
         unsafe {
@@ -256,14 +286,48 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         base,
         x + 12.,
         60.,
-        if e.parenting.is_some() {
-            "Scene -- pick parent"
-        } else {
-            "Scene"
-        },
-        1.,
+        "Scene",
+        if e.asset_view { 0.6 } else { 1. },
     );
-    let order = e.scene.hierarchy_order().unwrap_or_default();
+    label(
+        base,
+        x + 88.,
+        60.,
+        "Assets",
+        if e.asset_view { 1. } else { 0.6 },
+    );
+    label(base, x + 190., 60., "Import", 0.9);
+    line(
+        if e.asset_view { x + 88. } else { x + 12. },
+        84.,
+        if e.asset_view { x + 140. } else { x + 56. },
+        84.,
+        0.8,
+    );
+    if e.parenting.is_some() {
+        label(base, x + 146., 60., "Pick", 0.8);
+    }
+    if e.asset_view {
+        for (row, asset) in e
+            .scene
+            .assets
+            .iter()
+            .skip(e.asset_scroll)
+            .take(7)
+            .enumerate()
+        {
+            let name: String = asset.name.chars().take(26).collect();
+            label(base, x + 16., 91. + row as f32 * 24., &name, 0.94);
+        }
+        if e.scene.assets.is_empty() {
+            label(base, x + 16., 91., "Import a glTF or GLB", 0.6);
+        }
+    }
+    let order = if e.asset_view {
+        Vec::new()
+    } else {
+        e.scene.hierarchy_order().unwrap_or_default()
+    };
     for (row, &(idx, depth)) in order.iter().skip(e.list_scroll).take(7).enumerate() {
         let y = 88. + row as f32 * 24.;
         if let Some(o) = e.scene.objects.get(idx) {

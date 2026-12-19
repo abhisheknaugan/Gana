@@ -2,8 +2,11 @@
 
 mod affine;
 mod hierarchy;
+mod mesh;
+mod mesh_io;
 pub mod scene_io;
 pub use affine::Affine;
+pub use mesh::{Mesh, MeshAsset};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transform {
@@ -28,6 +31,8 @@ pub struct SceneObject {
     /// Stable within a scene, even when objects are reordered.
     pub id: u64,
     pub parent: Option<u64>,
+    /// None represents the built-in unit cube.
+    pub mesh: Option<u64>,
     pub name: String,
     pub transform: Transform,
 }
@@ -35,6 +40,7 @@ pub struct SceneObject {
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Scene {
     pub objects: Vec<SceneObject>,
+    pub assets: Vec<MeshAsset>,
 }
 
 #[cfg(test)]
@@ -46,6 +52,7 @@ mod tests {
         let object = SceneObject {
             id: 1,
             parent: None,
+            mesh: None,
             name: "Cube".into(),
             transform: Transform::default(),
         };

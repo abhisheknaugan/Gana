@@ -60,9 +60,19 @@ fn alert(hwnd: Handle, message: &str) {
         MessageBoxW(hwnd, wide(message).as_ptr(), wide("gana").as_ptr(), 0x10);
     }
 }
-fn choose_file(hwnd: Handle, save: bool) -> Option<PathBuf> {
-    let filter = wide("Gana scene (*.gana)\0*.gana\0All files (*.*)\0*.*\0");
-    let title = wide(if save { "Save scene" } else { "Open scene" });
+fn choose_file(hwnd: Handle, save: bool, mesh: bool) -> Option<PathBuf> {
+    let filter = if mesh {
+        wide("glTF models (*.gltf;*.glb)\0*.gltf;*.glb\0All files (*.*)\0*.*\0")
+    } else {
+        wide("Gana scene (*.gana)\0*.gana\0All files (*.*)\0*.*\0")
+    };
+    let title = wide(if mesh {
+        "Import static mesh"
+    } else if save {
+        "Save scene"
+    } else {
+        "Open scene"
+    });
     let ext = wide("gana");
     let mut buffer = vec![0u16; 32768];
     let mut data: OpenFileName = unsafe { std::mem::zeroed() };
@@ -90,7 +100,7 @@ fn choose_file(hwnd: Handle, save: bool) -> Option<PathBuf> {
 }
 fn save(hwnd: Handle, e: &mut Editor, save_as: bool) -> bool {
     let path = if save_as || e.path.is_none() {
-        choose_file(hwnd, true)
+        choose_file(hwnd, true, false)
     } else {
         e.path.clone()
     };
@@ -130,7 +140,7 @@ fn can_discard(hwnd: Handle, e: &mut Editor) -> bool {
     }
 }
 fn open(hwnd: Handle, e: &mut Editor) {
-    let Some(path) = choose_file(hwnd, false) else {
+    let Some(path) = choose_file(hwnd, false, false) else {
         return;
     };
     let result = std::fs::metadata(&path)
@@ -151,6 +161,18 @@ fn open(hwnd: Handle, e: &mut Editor) {
         Err(err) => {
             e.status = "Open failed".into();
             alert(hwnd, &err);
+        }
+    }
+}
+fn import_mesh(hwnd: Handle, e: &mut Editor) {
+    let Some(path) = choose_file(hwnd, false, true) else {
+        return;
+    };
+    match gana_assets::import_gltf(&path) {
+        Ok(asset) => e.import_asset(asset),
+        Err(error) => {
+            e.status = "Mesh import failed".into();
+            alert(hwnd, &error);
         }
     }
 }
@@ -200,6 +222,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleSnap => e.toggle_snap(),
         Command::SetParent => e.begin_parent(),
         Command::ClearParent => e.apply_parent(None),
+        Command::ImportMesh => import_mesh(hwnd, e),
     }
 }
 fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
@@ -251,10 +274,24 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         }
     } else if y >= h - BOTTOM {
     } else if x >= vw {
+        if (56..86).contains(&y) {
+            match x - vw {
+                0..=72 => e.asset_view = false,
+                76..=150 => e.asset_view = true,
+                184..=259 => import_mesh(hwnd, e),
+                _ => {}
+            }
+            return;
+        }
         let py = y as f32;
         if (88. ..256.).contains(&py) {
             let row = e.list_scroll + ((y - 88) / 24) as usize;
-            if let Some((index, _)) = e
+            if e.asset_view {
+                let index = e.asset_scroll + ((y - 88) / 24) as usize;
+                if let Some(id) = e.scene.assets.get(index).map(|a| a.id) {
+                    e.place_asset(id);
+                }
+            } else if let Some((index, _)) = e
                 .scene
                 .hierarchy_order()
                 .ok()
@@ -288,6 +325,18 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
     }
 }
 unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize {
+    if msg == 0x8001 {
+        let is_smoke = WINDOW.with(|cell| {
+            cell.try_borrow()
+                .ok()
+                .and_then(|slot| slot.as_ref().map(|win| win.smoke && win.painted))
+                .unwrap_or(false)
+        });
+        if is_smoke {
+            DestroyWindow(hwnd);
+        }
+        return 0;
+    }
     if msg == 0x0024 && lp != 0 {
         let info = &mut *(lp as *mut MinMaxInfo);
         info.min_track = Point { x: 800, y: 600 };
@@ -321,7 +370,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 .into_owned()
                         };
                         println!("Viewport smoke test -- {w}x{h}, OpenGL {version}, error {err}");
-                        PostMessageW(hwnd, CLOSE, 0, 0);
+                        PostMessageW(hwnd, 0x8001, 0, 0);
                     }
                 }
             }
@@ -412,9 +461,15 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 ScreenToClient(hwnd, &mut point);
                 let (w, _) = dimensions(hwnd);
                 if point.x >= w - PANEL && point.y < 262 {
-                    let max = e.scene.objects.len().saturating_sub(7);
-                    e.list_scroll =
-                        (e.list_scroll as i32 - delta.round() as i32).clamp(0, max as i32) as usize;
+                    if e.asset_view {
+                        let max = e.scene.assets.len().saturating_sub(7);
+                        e.asset_scroll = (e.asset_scroll as i32 - delta.round() as i32)
+                            .clamp(0, max as i32) as usize;
+                    } else {
+                        let max = e.scene.objects.len().saturating_sub(7);
+                        e.list_scroll = (e.list_scroll as i32 - delta.round() as i32)
+                            .clamp(0, max as i32) as usize;
+                    }
                 } else if point.x < w - PANEL {
                     e.camera.position = e.camera.position + e.camera.forward() * delta * 1.5;
                 }
@@ -460,6 +515,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             save(hwnd, e, shift);
                         }
                         68 => e.duplicate(),
+                        73 => import_mesh(hwnd, e),
                         90 if shift => e.redo(),
                         90 => e.undo(),
                         89 => e.redo(),
@@ -568,6 +624,12 @@ fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
     }
 }
 pub fn run() -> Result<(), String> {
+    let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
+    let mut editor = Editor::default();
+    if asset_smoke {
+        let asset = gana_assets::import_gltf(std::path::Path::new("examples/assets/pyramid.gltf"))?;
+        editor.import_asset(asset);
+    }
     unsafe {
         let instance = GetModuleHandleW(ptr::null());
         let class_name = wide("GanaEditorWindow");
@@ -610,10 +672,10 @@ pub fn run() -> Result<(), String> {
                 return Err(e);
             }
         };
-        let smoke = std::env::args().any(|a| a == "--smoke-test");
+        let smoke = asset_smoke || std::env::args().any(|a| a == "--smoke-test");
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
-                editor: Editor::default(),
+                editor,
                 dc,
                 rc,
                 font,
