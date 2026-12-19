@@ -10,6 +10,8 @@ Dockable panels, tooltips, detailed profiling and the production renderer are st
 
 Level 3 includes static glTF/GLB triangle import, an in-scene asset browser, material factors and PNG base-color and normal-map previews, and smooth vertex shading. Other texture maps, external asset caching, prefabs and level-of-detail generation remain open.
 
+Level 4 has an editable world-space directional light and ambient brightness in the Windows preview. Shadows, local lights, physically based rendering and profiling remain open.
+
 ## 1. Engine foundation
 
 - Rust workspace, modular structure, startup and shutdown

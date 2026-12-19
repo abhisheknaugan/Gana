@@ -26,3 +26,5 @@ The prototype uses grayscale controls and flat backgrounds. The text renderer cu
 Command search opens a compact panel over the viewport. Results match command names and shortcuts. Arrow keys, Enter, Escape and clicking a result are supported. Snapping is a visible toolbar toggle with a keyboard shortcut.
 
 The Scene list indents children. Select a child and press P, then click its new parent in the list. Escape cancels the operation. Clear parent is available in command search. The inspector labels child transforms as local.
+
+The Light button in the inspector header opens scene lighting. Direction, intensity and ambient brightness can be edited without selecting an object. Enter applies a field, Escape cancels it, and Reset restores the defaults. Scene lighting edits support undo and redo.

@@ -45,7 +45,7 @@ impl Mesh {
                 bounds[1][a] = bounds[1][a].max(v[a]);
             }
         }
-        let shades = triangles
+        let (shades, face_normals) = triangles
             .iter()
             .map(|t| {
                 let [a, b, c] = t.map(|i| vertices[i as usize]);
@@ -58,18 +58,22 @@ impl Mesh {
                 ];
                 let length = (n.iter().map(|x| x * x).sum::<f32>()).sqrt();
                 if length.is_finite() && length > 1e-10 {
-                    (0.48 + 0.28 * (n[0] * 0.3 + n[1] * 0.8 + n[2] * 0.5) / length).clamp(0.2, 0.85)
+                    (
+                        (0.48 + 0.28 * (n[0] * 0.3 + n[1] * 0.8 + n[2] * 0.5) / length)
+                            .clamp(0.2, 0.85),
+                        n.map(|v| v / length),
+                    )
                 } else {
-                    0.48
+                    (0.48, [0., 1., 0.])
                 }
             })
-            .collect();
+            .unzip();
         Ok(Self {
             vertices,
             triangles,
             bounds,
             shades,
-            face_normals: Vec::new(),
+            face_normals,
             vertex_normals: Vec::new(),
             materials: Vec::new(),
             triangle_materials: Vec::new(),
@@ -127,9 +131,6 @@ impl Mesh {
         self.textures = textures;
         self.material_textures = material_textures;
         self.normal_textures.clear();
-        if self.vertex_normals.is_empty() {
-            self.face_normals.clear();
-        }
         Ok(self)
     }
     pub fn with_normal_textures(
@@ -151,7 +152,6 @@ impl Mesh {
         } else {
             Vec::new()
         };
-        self.update_face_normals();
         Ok(self)
     }
     /// Zero entries denote vertices without an imported normal.
@@ -174,11 +174,10 @@ impl Mesh {
         Ok(self)
     }
     fn update_face_normals(&mut self) {
-        let needs_faces = if self.vertex_normals.is_empty() {
-            !self.normal_textures.is_empty()
-        } else {
-            self.vertex_normals.contains(&[0.; 3])
-        };
+        let needs_faces = self.vertex_normals.is_empty() || self.vertex_normals.contains(&[0.; 3]);
+        if needs_faces && !self.face_normals.is_empty() {
+            return;
+        }
         self.face_normals = if !needs_faces {
             Vec::new()
         } else {

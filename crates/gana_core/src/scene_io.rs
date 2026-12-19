@@ -1,12 +1,12 @@
 //! Versioned scene text format. Object names are UTF-8 encoded as hex so each
 //! object occupies one unambiguous line.
 
-use crate::{mesh_io, Scene, SceneObject, Transform};
+use crate::{mesh_io, Scene, SceneLighting, SceneObject, Transform};
 use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 7";
+const HEADER: &str = "gana-scene 8";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -46,7 +46,10 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     }
     scene.world_transforms()?;
     scene.validate_assets()?;
+    scene.lighting.validate()?;
     let mut out = format!("{HEADER}\n");
+    let [x, y, z, intensity, ambient] = scene.lighting.values();
+    writeln!(&mut out, "lighting {x} {y} {z} {intensity} {ambient}").map_err(|e| e.to_string())?;
     for asset in &scene.assets {
         mesh_io::encode(asset, &mut out)?;
         if out.len() > MAX_SCENE_BYTES {
@@ -97,7 +100,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 7,
+        Some(HEADER) => 8,
+        Some("gana-scene 7") => 7,
         Some("gana-scene 6") => 6,
         Some("gana-scene 5") => 5,
         Some("gana-scene 4") => 4,
@@ -107,8 +111,25 @@ pub fn decode(text: &str) -> Result<Scene, String> {
         _ => return Err("Unsupported scene format".into()),
     };
     let mut scene = Scene::default();
+    let mut has_lighting = false;
     while let Some(line) = lines.next() {
         if line.trim().is_empty() {
+            continue;
+        }
+        if version >= 8 && line.starts_with("lighting ") {
+            if has_lighting {
+                return Err("Duplicate scene lighting".into());
+            }
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            let mut values = [0.; 5];
+            if parts.len() != values.len() {
+                return Err("Invalid scene lighting".into());
+            }
+            for (value, part) in values.iter_mut().zip(parts) {
+                *value = part.parse().map_err(|_| "Invalid scene lighting")?;
+            }
+            scene.lighting = SceneLighting::from_values(values)?;
+            has_lighting = true;
             continue;
         }
         if version >= 3 && line.starts_with("mesh ") {
@@ -193,6 +214,9 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             return Err("Scene has too many objects".into());
         }
     }
+    if version >= 8 && !has_lighting {
+        return Err("Missing scene lighting".into());
+    }
     scene.world_transforms()?;
     scene.validate_assets()?;
     Ok(scene)
@@ -215,6 +239,23 @@ fn validate_transform(transform: &Transform) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lighting_round_trips_and_legacy_scenes_use_defaults() {
+        let scene = Scene {
+            lighting: SceneLighting::from_values([1., -0.5, 0.25, 3., 0.4]).unwrap(),
+            ..Scene::default()
+        };
+        assert_eq!(decode(&encode(&scene).unwrap()).unwrap(), scene);
+        assert_eq!(
+            decode("gana-scene 7\n").unwrap().lighting,
+            SceneLighting::default()
+        );
+        assert!(decode("gana-scene 8\n").is_err());
+        assert!(decode("gana-scene 8\nlighting 0 0 0 1 0.2\n").is_err());
+        assert!(decode("gana-scene 8\nlighting 1 0 0 NaN 0.2\n").is_err());
+        assert!(decode("gana-scene 8\nlighting 1 0 0 1 0.2\nlighting 1 0 0 1 0.2\n").is_err());
+    }
 
     #[test]
     fn saves_and_replaces_scene() {
@@ -265,7 +306,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_data() {
-        assert!(decode("gana-scene 8\n").is_err());
+        assert!(decode("gana-scene 9\n").is_err());
         assert!(decode("gana-scene 1\nobject 41 NaN 0 0 0 0 0 1 1 1\n").is_err());
         assert!(decode("gana-scene 1\nobject 41 0 0 0 0 0 0 0 1 1\n").is_err());
     }

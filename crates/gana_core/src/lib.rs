@@ -2,12 +2,14 @@
 
 mod affine;
 mod hierarchy;
+mod lighting;
 mod material;
 mod mesh;
 mod mesh_io;
 pub mod scene_io;
 mod texture;
 pub use affine::Affine;
+pub use lighting::SceneLighting;
 pub use material::{Material, NormalTexture};
 pub use mesh::{Mesh, MeshAsset};
 pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
@@ -47,6 +49,7 @@ pub struct SceneObject {
 pub struct Scene {
     pub objects: Vec<SceneObject>,
     pub assets: Vec<MeshAsset>,
+    pub lighting: SceneLighting,
 }
 
 #[cfg(test)]

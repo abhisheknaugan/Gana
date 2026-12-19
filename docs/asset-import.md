@@ -26,7 +26,11 @@ The prototype limits each mesh to 200,000 vertices and 300,000 triangles. Scene 
 
 Select an object and open Material in the inspector to edit its color, roughness and metallic factors from 0 to 1. Editing creates an object override for all its material slots. Reset restores the imported materials. Changes support undo and redo.
 
-The viewport uses a lightweight face-shading preview. Meshes with vertex normals or normal maps use a per-pixel shader with a camera-space light. Missing vertex normals use generated face normals. If the shader is unavailable, the editor logs the failure and uses the basic preview. Roughness and metallic appearance are approximate. A physically based GPU renderer, additional texture maps, mipmaps, an external asset cache and level-of-detail generation are planned. Color factors remain editable on textured objects.
+The viewport uses a lightweight per-pixel shader with a world-space directional light. Missing vertex normals use generated face normals. If the shader is unavailable, the editor logs the failure and uses the basic preview, which does not reflect scene lighting settings. Roughness and metallic appearance are approximate. A physically based GPU renderer, additional texture maps, mipmaps, an external asset cache and level-of-detail generation are planned. Color factors remain editable on textured objects.
+
+On Windows, `cargo run -p gana_editor -- --lighting-smoke-test` checks that changing the light changes a rendered pixel. To measure CPU mesh preparation, run `cargo run --release -p gana_core --example lighting_bench -- 50`. This measures mesh construction and normal assignment on a generated 80,000-triangle grid and excludes GPU rendering and input allocation.
+
+On the Windows development PC, 50 release runs measured 0.546 ms median for flat meshes and 0.624 ms for meshes with vertex normals. These figures cover CPU preparation only.
 
 Try `examples/assets/textured-quad.gltf` with Ctrl+I, then press F to focus. For a normal-map example, import `examples/assets/normal-quad.gltf`. On Windows, `cargo run -p gana_editor -- --normal-smoke-test` checks shader initialization and OpenGL errors.
 

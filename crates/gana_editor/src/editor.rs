@@ -28,9 +28,10 @@ pub enum Command {
     SetParent,
     ClearParent,
     ImportMesh,
+    SceneLighting,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 17] = [
+pub const COMMANDS: [(Command, &str, &str); 18] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -48,6 +49,7 @@ pub const COMMANDS: [(Command, &str, &str); 17] = [
     (Command::SetParent, "Set parent", "P"),
     (Command::ClearParent, "Clear parent", ""),
     (Command::ImportMesh, "Import mesh", "Ctrl+I"),
+    (Command::SceneLighting, "Scene lighting", ""),
 ];
 
 #[derive(Default)]
@@ -129,6 +131,7 @@ pub enum Field {
     Name,
     Value(usize, usize),
     Material(usize),
+    Lighting(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -166,6 +169,7 @@ pub struct Editor {
     pub asset_view: bool,
     pub asset_scroll: usize,
     pub material_view: bool,
+    pub lighting_view: bool,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
 }
@@ -190,6 +194,7 @@ impl Default for Editor {
             asset_view: false,
             asset_scroll: 0,
             material_view: false,
+            lighting_view: false,
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -487,6 +492,16 @@ impl Editor {
         self.asset_view = false;
     }
     pub fn begin_edit(&mut self, field: Field) {
+        if let Field::Lighting(index) = field {
+            if let Some(value) = self.scene.lighting.values().get(index) {
+                self.edit = Some(Edit {
+                    field,
+                    text: format!("{value:.3}"),
+                    replace: true,
+                });
+            }
+            return;
+        }
         if let Some(o) = self.selected.and_then(|i| self.scene.objects.get(i)) {
             let text = match field {
                 Field::Name => o.name.clone(),
@@ -501,6 +516,7 @@ impl Editor {
                 Field::Material(channel) => {
                     format!("{:.3}", self.object_material(o).factors()[channel])
                 }
+                Field::Lighting(_) => unreachable!(),
             };
             self.edit = Some(Edit {
                 field,
@@ -530,6 +546,19 @@ impl Editor {
             self.status = "Material override cleared".into();
         }
     }
+    pub fn show_lighting(&mut self) {
+        self.lighting_view = true;
+        self.material_view = false;
+        self.edit = None;
+        self.status = "Scene lighting".into();
+    }
+    pub fn reset_lighting(&mut self) {
+        if self.scene.lighting != gana_core::SceneLighting::default() {
+            self.checkpoint();
+            self.scene.lighting = Default::default();
+            self.status = "Scene lighting reset".into();
+        }
+    }
     pub fn edit_char(&mut self, ch: char) {
         if let Some(edit) = &mut self.edit {
             if ch == '\u{8}' {
@@ -553,6 +582,27 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if let Field::Lighting(index) = edit.field {
+            let mut values = self.scene.lighting.values();
+            let result = edit
+                .text
+                .parse::<f32>()
+                .map_err(|_| "Invalid light value".to_string())
+                .and_then(|value| {
+                    *values.get_mut(index).ok_or("Invalid light field")? = value;
+                    gana_core::SceneLighting::from_values(values)
+                });
+            match result {
+                Ok(light) if light != self.scene.lighting => {
+                    self.checkpoint();
+                    self.scene.lighting = light;
+                    self.status = "Scene lighting updated".into();
+                }
+                Ok(_) => {}
+                Err(error) => self.status = error,
+            }
+            return;
+        }
         let Some(i) = self.selected.filter(|i| *i < self.scene.objects.len()) else {
             return;
         };
@@ -867,13 +917,37 @@ mod tests {
         let mut palette = Palette::default();
         assert_eq!(palette.matches().len(), COMMANDS.len());
         palette.step(-1);
-        assert_eq!(palette.current(), Some(Command::ImportMesh));
+        assert_eq!(palette.current(), Some(Command::SceneLighting));
         palette.input('s');
         palette.input('n');
         assert_eq!(palette.current(), Some(Command::ToggleSnap));
         palette.input('\u{8}');
         palette.input('z');
         assert!(palette.current().is_none());
+    }
+    #[test]
+    fn lighting_edits_work_without_selection_and_can_be_undone() {
+        let mut e = Editor {
+            selected: None,
+            ..Editor::default()
+        };
+        e.show_lighting();
+        let original = e.scene.lighting;
+        e.begin_edit(Field::Lighting(3));
+        for ch in "2.5".chars() {
+            e.edit_char(ch);
+        }
+        e.commit_edit();
+        assert_eq!(e.scene.lighting.intensity, 2.5);
+        e.undo();
+        assert_eq!(e.scene.lighting, original);
+        e.redo();
+        e.reset_lighting();
+        assert_eq!(e.scene.lighting, original);
+        e.begin_edit(Field::Lighting(4));
+        e.edit_char('9');
+        e.commit_edit();
+        assert_eq!(e.scene.lighting, original);
     }
     #[test]
     fn snapping_applies_to_drag_and_cancel_restores_scene() {

@@ -243,6 +243,15 @@ extern "system" {
     pub fn glListBase(base: u32);
     pub fn glCallLists(n: i32, kind: u32, lists: *const c_void);
     pub fn glGetError() -> u32;
+    pub fn glReadPixels(
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        format: u32,
+        kind: u32,
+        data: *mut c_void,
+    );
     pub fn glGetString(name: u32) -> *const u8;
 }
 pub fn wide(s: &str) -> Vec<u16> {

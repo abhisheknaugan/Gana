@@ -1,6 +1,6 @@
 //! Optional compatibility-profile shader for the editor's normal map preview.
 use crate::native::*;
-use gana_core::{Material, NormalTexture};
+use gana_core::{Material, NormalTexture, SceneLighting};
 use std::{cell::RefCell, ffi::c_void};
 
 const VERTEX: &str = r#"
@@ -26,6 +26,9 @@ uniform vec4 base_color;
 uniform float roughness;
 uniform float metallic;
 uniform float normal_scale;
+uniform vec3 light_direction;
+uniform float light_intensity;
+uniform float ambient;
 varying vec3 eye_pos;
 varying vec3 eye_normal;
 varying vec2 uv;
@@ -52,13 +55,13 @@ void main() {
     }
     vec3 color = base_color.rgb;
     if (has_base != 0) color *= pow(texture2D(base_map, uv).rgb, vec3(2.2));
-    vec3 light = normalize(vec3(0.35, 0.7, 1.0));
+    vec3 light = normalize(light_direction);
     vec3 view = normalize(-eye_pos);
     vec3 half_dir = normalize(light + view);
     float diffuse = max(dot(n, light), 0.0);
-    float spec = pow(max(dot(n, half_dir), 0.0), mix(96.0, 4.0, roughness));
-    vec3 lit = color * (0.18 + 0.82 * diffuse) * (1.0 - 0.65 * metallic);
-    lit += mix(vec3(0.04), color, metallic) * spec;
+    float spec = diffuse > 0.0 ? pow(max(dot(n, half_dir), 0.0), mix(96.0, 4.0, roughness)) : 0.0;
+    vec3 lit = color * (ambient + (1.0 - ambient) * diffuse * light_intensity) * (1.0 - 0.65 * metallic);
+    lit += mix(vec3(0.04), color, metallic) * spec * light_intensity;
     gl_FragColor = vec4(pow(clamp(lit, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }
 "#;
@@ -79,6 +82,7 @@ type GetUniform = unsafe extern "system" fn(u32, *const u8) -> i32;
 type Uniform1i = unsafe extern "system" fn(i32, i32);
 type Uniform1f = unsafe extern "system" fn(i32, f32);
 type Uniform4f = unsafe extern "system" fn(i32, f32, f32, f32, f32);
+type Uniform3f = unsafe extern "system" fn(i32, f32, f32, f32);
 type ActiveTexture = unsafe extern "system" fn(u32);
 
 struct Api {
@@ -88,6 +92,7 @@ struct Api {
     uniform1i: Uniform1i,
     uniform1f: Uniform1f,
     uniform4f: Uniform4f,
+    uniform3f: Uniform3f,
     program: u32,
     base_map: i32,
     normal_map: i32,
@@ -97,6 +102,9 @@ struct Api {
     roughness: i32,
     metallic: i32,
     normal_scale: i32,
+    light_direction: i32,
+    light_intensity: i32,
+    ambient: i32,
 }
 
 unsafe fn initialize() -> Option<Api> {
@@ -126,6 +134,7 @@ unsafe fn initialize() -> Option<Api> {
     let uniform1i = load!("glUniform1i", Uniform1i);
     let uniform1f = load!("glUniform1f", Uniform1f);
     let uniform4f = load!("glUniform4f", Uniform4f);
+    let uniform3f = load!("glUniform3f", Uniform3f);
     let active_texture = load!("glActiveTexture", ActiveTexture);
     let mut shaders = Vec::new();
     for (kind, text) in [(0x8b31, VERTEX), (0x8b30, FRAGMENT)] {
@@ -173,6 +182,7 @@ unsafe fn initialize() -> Option<Api> {
         uniform1i,
         uniform1f,
         uniform4f,
+        uniform3f,
         program,
         base_map: loc("base_map"),
         normal_map: loc("normal_map"),
@@ -182,6 +192,9 @@ unsafe fn initialize() -> Option<Api> {
         roughness: loc("roughness"),
         metallic: loc("metallic"),
         normal_scale: loc("normal_scale"),
+        light_direction: loc("light_direction"),
+        light_intensity: loc("light_intensity"),
+        ambient: loc("ambient"),
     })
 }
 
@@ -202,6 +215,7 @@ pub fn enable(
     texture_id: Option<u32>,
     has_base: bool,
     material: Material,
+    light: SceneLighting,
 ) -> bool {
     API.with(|cell| {
         let mut state = cell.borrow_mut();
@@ -229,6 +243,10 @@ pub fn enable(
             (api.uniform1f)(api.roughness, material.roughness);
             (api.uniform1f)(api.metallic, material.metallic);
             (api.uniform1f)(api.normal_scale, normal.map_or(1., |n| n.scale));
+            let [x, y, z] = light.direction;
+            (api.uniform3f)(api.light_direction, x, y, z);
+            (api.uniform1f)(api.light_intensity, light.intensity);
+            (api.uniform1f)(api.ambient, light.ambient);
         }
         true
     })

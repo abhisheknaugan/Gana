@@ -35,6 +35,7 @@ struct Window {
     smoke: bool,
     painted: bool,
     normal_smoke: bool,
+    lighting_smoke: bool,
     smoke_error: Option<String>,
 }
 thread_local! { static WINDOW:RefCell<Option<Window>>=const { RefCell::new(None) }; }
@@ -225,6 +226,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::SetParent => e.begin_parent(),
         Command::ClearParent => e.apply_parent(None),
         Command::ImportMesh => import_mesh(hwnd, e),
+        Command::SceneLighting => e.show_lighting(),
     }
 }
 fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
@@ -300,15 +302,32 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 .and_then(|order| order.get(row).copied())
             {
                 e.selected = Some(index);
+                e.lighting_view = false;
                 e.status = "Object selected".into();
             }
-        } else if e.selected.is_some() {
+        } else {
             if (266..300).contains(&y) {
-                match x - vw {
-                    0..=112 => e.material_view = false,
-                    114..=185 => e.material_view = true,
-                    198..=259 if e.material_view => e.reset_material(),
-                    _ => {}
+                if e.lighting_view {
+                    match x - vw {
+                        0..=185 => e.lighting_view = false,
+                        198..=259 => e.reset_lighting(),
+                        _ => {}
+                    }
+                } else {
+                    match x - vw {
+                        0..=112 => e.material_view = false,
+                        114..=185 => e.material_view = true,
+                        198..=259 if e.material_view => e.reset_material(),
+                        198..=259 => e.show_lighting(),
+                        _ => {}
+                    }
+                }
+            } else if e.lighting_view {
+                for channel in 0..5 {
+                    let top = 326 + channel as i32 * 34;
+                    if (top..top + 26).contains(&y) && x >= vw + 136 {
+                        e.begin_edit(Field::Lighting(channel));
+                    }
                 }
             } else if e.material_view {
                 for channel in 0..6 {
@@ -320,11 +339,13 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             } else if (310..336).contains(&y) {
                 e.begin_edit(Field::Name);
             }
-            for (g, top) in [366, 425, 484]
-                .into_iter()
-                .enumerate()
-                .take(if e.material_view { 0 } else { 3 })
-            {
+            for (g, top) in [366, 425, 484].into_iter().enumerate().take(
+                if e.material_view || e.lighting_view {
+                    0
+                } else {
+                    3
+                },
+            ) {
                 if (top..top + 26).contains(&y) && x >= vw + 12 {
                     let axis = ((x - vw - 12) / 80) as usize;
                     if axis < 3 {
@@ -341,6 +362,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             }
         } else {
             e.pick(p, vw as f32, vh as f32);
+            e.lighting_view = false;
         }
     }
 }
@@ -377,6 +399,49 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 if let Some(win) = slot.as_mut() {
                     let (w, h) = dimensions(hwnd);
                     render::draw(&win.editor, w, h, win.font);
+                    if win.lighting_smoke && !win.painted {
+                        let vw = (w - PANEL).max(1);
+                        let vh = (h - TOP - BOTTOM).max(1);
+                        if let Some((x, y)) =
+                            win.editor
+                                .camera
+                                .project(V3(0.27, 1., 0.21), vw as f32, vh as f32)
+                        {
+                            let mut bright = [0u8; 4];
+                            let mut dark = [0u8; 4];
+                            let py = BOTTOM + vh - y as i32 - 1;
+                            glReadPixels(
+                                x as i32,
+                                py,
+                                1,
+                                1,
+                                0x1908,
+                                0x1401,
+                                bright.as_mut_ptr().cast(),
+                            );
+                            let original = win.editor.scene.lighting;
+                            win.editor.scene.lighting.intensity = 0.;
+                            win.editor.scene.lighting.ambient = 0.05;
+                            render::draw(&win.editor, w, h, win.font);
+                            glReadPixels(
+                                x as i32,
+                                py,
+                                1,
+                                1,
+                                0x1908,
+                                0x1401,
+                                dark.as_mut_ptr().cast(),
+                            );
+                            win.editor.scene.lighting = original;
+                            if bright[..3] == dark[..3] {
+                                win.smoke_error =
+                                    Some("Lighting did not change the sampled pixel".into());
+                            }
+                        } else {
+                            win.smoke_error =
+                                Some("Could not project the lighting test point".into());
+                        }
+                    }
                     SwapBuffers(win.dc);
                     if win.smoke && !win.painted {
                         win.painted = true;
@@ -393,9 +458,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if err != 0 {
                             win.smoke_error =
                                 Some(format!("OpenGL smoke test failed with error {err}"));
-                        } else if win.normal_smoke && !normal_preview::ready() {
+                        } else if (win.normal_smoke || win.lighting_smoke)
+                            && !normal_preview::ready()
+                        {
                             win.smoke_error =
-                                Some("Normal map shader could not be initialized".into());
+                                Some("Lighting shader could not be initialized".into());
                         }
                         PostMessageW(hwnd, 0x8001, 0, 0);
                     }
@@ -655,7 +722,14 @@ pub fn run() -> Result<(), String> {
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let normal_smoke = std::env::args().any(|a| a == "--normal-smoke-test");
     let smooth_smoke = std::env::args().any(|a| a == "--smooth-smoke-test");
+    let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
     let mut editor = Editor::default();
+    if lighting_smoke {
+        editor.selected = None;
+        editor.scene.lighting.direction = [0., 1., 0.];
+        editor.scene.lighting.intensity = 2.;
+        editor.scene.lighting.ambient = 0.1;
+    }
     if asset_smoke {
         let asset = gana_assets::import_gltf(std::path::Path::new("examples/assets/pyramid.gltf"))?;
         editor.import_asset(asset);
@@ -721,6 +795,7 @@ pub fn run() -> Result<(), String> {
             || texture_smoke
             || normal_smoke
             || smooth_smoke
+            || lighting_smoke
             || std::env::args().any(|a| a == "--smoke-test");
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
@@ -732,6 +807,7 @@ pub fn run() -> Result<(), String> {
                 smoke,
                 painted: false,
                 normal_smoke: normal_smoke || smooth_smoke,
+                lighting_smoke,
                 smoke_error: None,
             })
         });

@@ -1,9 +1,10 @@
 use crate::{
     editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, PANEL, TOP},
+    math::V3,
     native::*,
     normal_preview,
 };
-use gana_core::Material;
+use gana_core::{Material, SceneLighting};
 use std::{cell::RefCell, collections::HashMap};
 
 const TEXTURE_2D: u32 = 0x0de1;
@@ -176,6 +177,16 @@ const EDGES: [[usize; 2]; 12] = [
     [3, 7],
 ];
 fn world(e: &Editor, transforms: &[gana_core::Affine]) {
+    let (right, up, forward) = e.camera.basis();
+    let direction = V3::from(e.scene.lighting.direction).unit();
+    let light = SceneLighting {
+        direction: [
+            right.dot(direction),
+            up.dot(direction),
+            -forward.dot(direction),
+        ],
+        ..e.scene.lighting
+    };
     unsafe {
         glBegin(LINES);
     }
@@ -250,8 +261,13 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
                         normal.and_then(|n| texture_id(asset, Some(n.texture as usize)));
                     let base_id = texture_id(asset, texture);
                     bind_texture(base_id);
-                    shader = (normal_id.is_some() || !asset.mesh.vertex_normals().is_empty())
-                        && normal_preview::enable(normal, normal_id, base_id.is_some(), material);
+                    shader = normal_preview::enable(
+                        normal,
+                        normal_id,
+                        base_id.is_some(),
+                        material,
+                        light,
+                    );
                     unsafe {
                         glBegin(0x0004);
                     }
@@ -285,11 +301,31 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
             unsafe {
                 glDisable(TEXTURE_2D);
             }
+            let material = e.scene.objects[i].material.unwrap_or_default();
+            let shader = normal_preview::enable(None, None, false, material, light);
             unsafe {
                 glBegin(QUADS);
             }
-            for (face, c) in FACES.iter().zip([0.48, 0.62, 0.40, 0.52, 0.78, 0.32]) {
-                surface(e.scene.objects[i].material.unwrap_or_default(), c);
+            let normals = [
+                [0., 0., -1.],
+                [0., 0., 1.],
+                [-1., 0., 0.],
+                [1., 0., 0.],
+                [0., 1., 0.],
+                [0., -1., 0.],
+            ];
+            for ((face, c), n) in FACES
+                .iter()
+                .zip([0.48, 0.62, 0.40, 0.52, 0.78, 0.32])
+                .zip(normals)
+            {
+                if shader {
+                    unsafe {
+                        glNormal3f(n[0], n[1], n[2]);
+                    }
+                } else {
+                    surface(material, c);
+                }
                 for &v in face {
                     vertex(P[v]);
                 }
@@ -509,32 +545,59 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     } else {
         "Inspector"
     };
-    label(
-        base,
-        x + 12.,
-        272.,
-        inspector,
-        if e.material_view { 0.6 } else { 1. },
-    );
-    label(
-        base,
-        x + 120.,
-        272.,
-        "Material",
-        if e.material_view { 1. } else { 0.6 },
-    );
-    if e.material_view {
+    if e.lighting_view {
+        label(base, x + 12., 272., "Scene light", 1.);
+        label(base, x + 120., 272., "Back", 0.6);
         label(base, x + 210., 272., "Reset", 0.8);
+    } else {
+        label(
+            base,
+            x + 12.,
+            272.,
+            inspector,
+            if e.material_view { 0.6 } else { 1. },
+        );
+        label(
+            base,
+            x + 120.,
+            272.,
+            "Material",
+            if e.material_view { 1. } else { 0.6 },
+        );
+        label(
+            base,
+            x + 210.,
+            272.,
+            if e.material_view { "Reset" } else { "Light" },
+            0.8,
+        );
     }
-    if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
-        let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
-            let editing = e.edit.as_ref().filter(|v| v.field == id);
-            rect(fx, fy, fw, 26., 0.06);
-            border(fx, fy, fw, 26., if editing.is_some() { 0.9 } else { 0.25 });
-            let text = editing.map_or(value.as_str(), |v| v.text.as_str());
-            let clipped: String = text.chars().take((fw / 8.) as usize).collect();
-            label(base, fx + 5., fy + 5., &clipped, 0.95);
-        };
+    let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
+        let editing = e.edit.as_ref().filter(|v| v.field == id);
+        rect(fx, fy, fw, 26., 0.06);
+        border(fx, fy, fw, 26., if editing.is_some() { 0.9 } else { 0.25 });
+        let text = editing.map_or(value.as_str(), |v| v.text.as_str());
+        let clipped: String = text.chars().take((fw / 8.) as usize).collect();
+        label(base, fx + 5., fy + 5., &clipped, 0.95);
+    };
+    if e.lighting_view {
+        label(base, x + 12., 300., "Direction toward light", 0.65);
+        for (index, (name, value)) in ["X", "Y", "Z", "Intensity", "Ambient"]
+            .into_iter()
+            .zip(e.scene.lighting.values())
+            .enumerate()
+        {
+            let y = 326. + index as f32 * 34.;
+            label(base, x + 12., y + 5., name, 0.75);
+            field(
+                x + 136.,
+                y,
+                112.,
+                format!("{value:.3}"),
+                Field::Lighting(index),
+            );
+        }
+    } else if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
         if e.material_view {
             let material = e.object_material(o);
             label(

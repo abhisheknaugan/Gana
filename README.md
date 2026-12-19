@@ -4,7 +4,7 @@ Gana is an open-source game engine being built in Rust. The aim is to make reali
 
 The first Windows editor prototype is available. It opens a 3D viewport with a grid and editable cubes. You can select objects, change their transforms, and save or reopen scenes.
 
-Static glTF and GLB mesh import, PNG base-color and normal-map previews, smooth vertex normals and basic material editing are available in the editor. The production renderer, standalone runtime and visual scripting are still planned.
+Static glTF and GLB mesh import, PNG base-color and normal-map previews, smooth vertex normals, basic material editing and adjustable directional lighting are available in the editor. The production renderer, standalone runtime and visual scripting are still planned.
 
 ## Getting started
 
@@ -31,6 +31,7 @@ On Windows, the editor command opens the native editor window. On other platform
 | Set a parent | Select the child, press P, then click the parent in Scene |
 | Remove a parent | Search for Clear parent |
 | Edit properties | Click a name or transform field, type and press Enter |
+| Edit scene lighting | Click Light in the inspector header or search for Scene lighting |
 | Fly the camera | Hold the right mouse button and use WASD, Q and E |
 | Look or zoom | Drag with the right mouse button or use the mouse wheel |
 | Focus selection | F |
@@ -50,6 +51,8 @@ The inspector shows local transforms for children. The move tool uses world axes
 To try the importer, press Ctrl+I and select `examples/assets/pyramid.gltf` from the repository. Press F to focus the selected mesh. Imported geometry is stored in the scene file, so it can be reopened without the source file.
 
 Try `examples/assets/smooth-sphere.gltf` with Ctrl+I, then press F to preview smooth shading. The normal-map example is `examples/assets/normal-quad.gltf`. Select an object and open Material to edit its appearance. PNG base-color and normal textures are supported with limits. Other texture maps, animation and skinning are not imported. See [asset import](docs/asset-import.md) for limits and supported inputs.
+
+Scene lighting controls the direction toward the light, its intensity and ambient brightness. Changes can be undone and are saved with the scene. Use Reset in the Light panel to restore the defaults.
 
 Windows developers also need the Visual Studio C++ build tools and Windows SDK. See [Windows development](docs/windows-setup.md) for setup and build commands.
 
