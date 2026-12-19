@@ -36,6 +36,8 @@ struct Window {
     painted: bool,
     normal_smoke: bool,
     lighting_smoke: bool,
+    shadow_smoke: bool,
+    shadow_bench: bool,
     smoke_error: Option<String>,
 }
 thread_local! { static WINDOW:RefCell<Option<Window>>=const { RefCell::new(None) }; }
@@ -399,6 +401,74 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 if let Some(win) = slot.as_mut() {
                     let (w, h) = dimensions(hwnd);
                     render::draw(&win.editor, w, h, win.font);
+                    if win.shadow_bench && !win.painted {
+                        for moving in [false, true] {
+                            let mut samples = Vec::new();
+                            for frame in 0..30 {
+                                if moving {
+                                    win.editor.scene.objects[0].transform.position[1] =
+                                        0.5 + (frame % 2) as f32 * 0.1;
+                                }
+                                glFinish();
+                                let start = Instant::now();
+                                render::draw(&win.editor, w, h, win.font);
+                                glFinish();
+                                samples.push(start.elapsed());
+                            }
+                            samples.sort_unstable();
+                            println!(
+                                "Shadow benchmark -- {} 100 cubes, median {:.3} ms, max {:.3} ms",
+                                if moving { "rebuild" } else { "cached" },
+                                samples[15].as_secs_f64() * 1000.,
+                                samples[29].as_secs_f64() * 1000.
+                            );
+                        }
+                    }
+                    if win.shadow_smoke && !win.painted {
+                        let vw = (w - PANEL).max(1);
+                        let vh = (h - TOP - BOTTOM).max(1);
+                        if let Some((x, y)) =
+                            win.editor
+                                .camera
+                                .project(V3(-1.15, 0., 0.2), vw as f32, vh as f32)
+                        {
+                            let mut shaded = [0u8; 4];
+                            let mut unshaded = [0u8; 4];
+                            let py = BOTTOM + vh - y as i32 - 1;
+                            glReadPixels(
+                                x as i32,
+                                py,
+                                1,
+                                1,
+                                0x1908,
+                                0x1401,
+                                shaded.as_mut_ptr().cast(),
+                            );
+                            let intensity = win.editor.scene.lighting.intensity;
+                            win.editor.scene.lighting.intensity = 0.;
+                            render::draw(&win.editor, w, h, win.font);
+                            glReadPixels(
+                                x as i32,
+                                py,
+                                1,
+                                1,
+                                0x1908,
+                                0x1401,
+                                unshaded.as_mut_ptr().cast(),
+                            );
+                            win.editor.scene.lighting.intensity = intensity;
+                            if shaded[..3].iter().map(|&v| v as u32).sum::<u32>()
+                                >= unshaded[..3].iter().map(|&v| v as u32).sum::<u32>()
+                            {
+                                win.smoke_error = Some(format!(
+                                    "Ground shadow not visible: {shaded:?} vs {unshaded:?}"
+                                ));
+                            }
+                        } else {
+                            win.smoke_error =
+                                Some("Could not project the shadow test point".into());
+                        }
+                    }
                     if win.lighting_smoke && !win.painted {
                         let vw = (w - PANEL).max(1);
                         let vh = (h - TOP - BOTTOM).max(1);
@@ -458,7 +528,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if err != 0 {
                             win.smoke_error =
                                 Some(format!("OpenGL smoke test failed with error {err}"));
-                        } else if (win.normal_smoke || win.lighting_smoke)
+                        } else if (win.normal_smoke
+                            || win.lighting_smoke
+                            || win.shadow_smoke
+                            || win.shadow_bench)
                             && !normal_preview::ready()
                         {
                             win.smoke_error =
@@ -723,7 +796,25 @@ pub fn run() -> Result<(), String> {
     let normal_smoke = std::env::args().any(|a| a == "--normal-smoke-test");
     let smooth_smoke = std::env::args().any(|a| a == "--smooth-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
+    let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
+    let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
+    if shadow_bench {
+        editor.selected = None;
+        let cube = editor.scene.objects[0].clone();
+        for i in 1..100 {
+            let mut object = cube.clone();
+            object.id = i + 1;
+            object.transform.position =
+                [(i % 10) as f32 * 1.5 - 7., 0.5, (i / 10) as f32 * 1.5 - 7.];
+            editor.scene.objects.push(object);
+        }
+        editor.scene.objects[0].transform.position = [-7., 0.5, -7.];
+    }
+    if shadow_smoke {
+        editor.selected = None;
+        editor.scene.lighting.direction = [1., 1., 0.];
+    }
     if lighting_smoke {
         editor.selected = None;
         editor.scene.lighting.direction = [0., 1., 0.];
@@ -796,6 +887,8 @@ pub fn run() -> Result<(), String> {
             || normal_smoke
             || smooth_smoke
             || lighting_smoke
+            || shadow_smoke
+            || shadow_bench
             || std::env::args().any(|a| a == "--smoke-test");
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
@@ -808,6 +901,8 @@ pub fn run() -> Result<(), String> {
                 painted: false,
                 normal_smoke: normal_smoke || smooth_smoke,
                 lighting_smoke,
+                shadow_smoke,
+                shadow_bench,
                 smoke_error: None,
             })
         });

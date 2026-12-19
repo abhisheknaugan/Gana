@@ -28,3 +28,5 @@ Command search opens a compact panel over the viewport. Results match command na
 The Scene list indents children. Select a child and press P, then click its new parent in the list. Escape cancels the operation. Clear parent is available in command search. The inspector labels child transforms as local.
 
 The Light button in the inspector header opens scene lighting. Direction, intensity and ambient brightness can be edited without selecting an object. Enter applies a field, Escape cancels it, and Reset restores the defaults. Scene lighting edits support undo and redo.
+
+Directional preview shadows update automatically as objects or the light move. The editor grid receives a shadow overlay without hiding objects below the grid.

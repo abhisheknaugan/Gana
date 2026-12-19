@@ -11,6 +11,8 @@ mod normal_preview;
 #[cfg(windows)]
 mod render;
 #[cfg(windows)]
+mod shadows;
+#[cfg(windows)]
 mod windows;
 
 fn main() {

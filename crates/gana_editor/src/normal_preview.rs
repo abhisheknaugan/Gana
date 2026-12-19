@@ -8,11 +8,14 @@ const VERTEX: &str = r#"
 varying vec3 eye_pos;
 varying vec3 eye_normal;
 varying vec2 uv;
+varying vec4 shadow_position;
+uniform mat4 world_shadow;
 void main() {
     vec4 p = gl_ModelViewMatrix * gl_Vertex;
     eye_pos = p.xyz;
     eye_normal = gl_NormalMatrix * gl_Normal;
     uv = gl_MultiTexCoord0.xy;
+    shadow_position = world_shadow * p;
     gl_Position = gl_ProjectionMatrix * p;
 }
 "#;
@@ -29,9 +32,28 @@ uniform float normal_scale;
 uniform vec3 light_direction;
 uniform float light_intensity;
 uniform float ambient;
+uniform sampler2D shadow_map;
+uniform int has_shadow;
+uniform int shadow_only;
 varying vec3 eye_pos;
 varying vec3 eye_normal;
 varying vec2 uv;
+varying vec4 shadow_position;
+float visibility(float slope) {
+    if (has_shadow == 0) return 1.0;
+    vec3 p = shadow_position.xyz / shadow_position.w;
+    if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0 || p.z <= 0.0) return 1.0;
+    float bias = max(0.0008, 0.003 * (1.0 - slope));
+    float lit = 0.0;
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 2; ++x) {
+            vec2 offset = (vec2(float(x), float(y)) - 0.5) / 1024.0;
+            float depth = texture2D(shadow_map, p.xy + offset).r;
+            lit += (depth >= 0.99999 || p.z - bias <= depth) ? 1.0 : 0.0;
+        }
+    }
+    return lit * 0.25;
+}
 void main() {
     vec3 n = normalize(eye_normal);
     if (has_normal != 0) {
@@ -59,9 +81,16 @@ void main() {
     vec3 view = normalize(-eye_pos);
     vec3 half_dir = normalize(light + view);
     float diffuse = max(dot(n, light), 0.0);
+    float shadow = visibility(diffuse);
+    if (shadow_only != 0) {
+        if (shadow >= 1.0) discard;
+        float strength = min(light_intensity, 1.0) * (1.0 - ambient);
+        gl_FragColor = vec4(0.0, 0.0, 0.0, (1.0 - shadow) * 0.8 * strength);
+        return;
+    }
     float spec = diffuse > 0.0 ? pow(max(dot(n, half_dir), 0.0), mix(96.0, 4.0, roughness)) : 0.0;
-    vec3 lit = color * (ambient + (1.0 - ambient) * diffuse * light_intensity) * (1.0 - 0.65 * metallic);
-    lit += mix(vec3(0.04), color, metallic) * spec * light_intensity;
+    vec3 lit = color * (ambient + (1.0 - ambient) * diffuse * light_intensity * shadow) * (1.0 - 0.65 * metallic);
+    lit += mix(vec3(0.04), color, metallic) * spec * light_intensity * shadow;
     gl_FragColor = vec4(pow(clamp(lit, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }
 "#;
@@ -83,6 +112,7 @@ type Uniform1i = unsafe extern "system" fn(i32, i32);
 type Uniform1f = unsafe extern "system" fn(i32, f32);
 type Uniform4f = unsafe extern "system" fn(i32, f32, f32, f32, f32);
 type Uniform3f = unsafe extern "system" fn(i32, f32, f32, f32);
+type UniformMatrix = unsafe extern "system" fn(i32, i32, u8, *const f32);
 type ActiveTexture = unsafe extern "system" fn(u32);
 
 struct Api {
@@ -105,6 +135,11 @@ struct Api {
     light_direction: i32,
     light_intensity: i32,
     ambient: i32,
+    uniform_matrix: UniformMatrix,
+    shadow_map: i32,
+    has_shadow: i32,
+    shadow_only: i32,
+    world_shadow: i32,
 }
 
 unsafe fn initialize() -> Option<Api> {
@@ -135,6 +170,7 @@ unsafe fn initialize() -> Option<Api> {
     let uniform1f = load!("glUniform1f", Uniform1f);
     let uniform4f = load!("glUniform4f", Uniform4f);
     let uniform3f = load!("glUniform3f", Uniform3f);
+    let uniform_matrix = load!("glUniformMatrix4fv", UniformMatrix);
     let active_texture = load!("glActiveTexture", ActiveTexture);
     let mut shaders = Vec::new();
     for (kind, text) in [(0x8b31, VERTEX), (0x8b30, FRAGMENT)] {
@@ -195,6 +231,11 @@ unsafe fn initialize() -> Option<Api> {
         light_direction: loc("light_direction"),
         light_intensity: loc("light_intensity"),
         ambient: loc("ambient"),
+        uniform_matrix,
+        shadow_map: loc("shadow_map"),
+        has_shadow: loc("has_shadow"),
+        shadow_only: loc("shadow_only"),
+        world_shadow: loc("world_shadow"),
     })
 }
 
@@ -216,6 +257,8 @@ pub fn enable(
     has_base: bool,
     material: Material,
     light: SceneLighting,
+    shadow: Option<(u32, [f32; 16])>,
+    shadow_only: bool,
 ) -> bool {
     API.with(|cell| {
         let mut state = cell.borrow_mut();
@@ -247,6 +290,15 @@ pub fn enable(
             (api.uniform3f)(api.light_direction, x, y, z);
             (api.uniform1f)(api.light_intensity, light.intensity);
             (api.uniform1f)(api.ambient, light.ambient);
+            (api.uniform1i)(api.shadow_map, 2);
+            (api.uniform1i)(api.has_shadow, i32::from(shadow.is_some()));
+            (api.uniform1i)(api.shadow_only, i32::from(shadow_only));
+            if let Some((texture, matrix)) = shadow {
+                (api.active_texture)(0x84c2);
+                glBindTexture(0x0de1, texture);
+                (api.active_texture)(0x84c0);
+                (api.uniform_matrix)(api.world_shadow, 1, 0, matrix.as_ptr());
+            }
         }
         true
     })

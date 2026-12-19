@@ -237,12 +237,18 @@ extern "system" {
         pixels: *const c_void,
     );
     pub fn glLineWidth(width: f32);
+    pub fn glPolygonOffset(factor: f32, units: f32);
+    pub fn glBlendFunc(source: u32, destination: u32);
+    pub fn glDepthMask(enabled: u8);
+    pub fn glDrawBuffer(buffer: u32);
+    pub fn glReadBuffer(buffer: u32);
     pub fn glRasterPos2f(x: f32, y: f32);
     pub fn glGenLists(range: i32) -> u32;
     pub fn glDeleteLists(list: u32, range: i32);
     pub fn glListBase(base: u32);
     pub fn glCallLists(n: i32, kind: u32, lists: *const c_void);
     pub fn glGetError() -> u32;
+    pub fn glFinish();
     pub fn glReadPixels(
         x: i32,
         y: i32,

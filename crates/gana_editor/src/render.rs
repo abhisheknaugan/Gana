@@ -2,7 +2,7 @@ use crate::{
     editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, PANEL, TOP},
     math::V3,
     native::*,
-    normal_preview,
+    normal_preview, shadows,
 };
 use gana_core::{Material, SceneLighting};
 use std::{cell::RefCell, collections::HashMap};
@@ -52,6 +52,7 @@ fn bind_texture(id: Option<u32>) {
 
 pub fn shutdown() {
     normal_preview::shutdown();
+    shadows::shutdown();
     TEXTURES.with(|cache| {
         for (_, id) in cache.borrow_mut().drain() {
             unsafe {
@@ -176,6 +177,38 @@ const EDGES: [[usize; 2]; 12] = [
     [2, 6],
     [3, 7],
 ];
+fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine]) {
+    for (object, transform) in e.scene.objects.iter().zip(transforms) {
+        unsafe {
+            glPushMatrix();
+            glMultMatrixf(transform.matrix().as_ptr());
+        }
+        if let Some(asset) = object.mesh.and_then(|id| e.scene.asset(id)) {
+            unsafe {
+                glBegin(0x0004);
+            }
+            for triangle in asset.mesh.triangles() {
+                for &index in triangle {
+                    vertex(asset.mesh.vertices()[index as usize]);
+                }
+            }
+        } else {
+            unsafe {
+                glBegin(QUADS);
+            }
+            for face in FACES {
+                for index in face {
+                    vertex(P[index]);
+                }
+            }
+        }
+        unsafe {
+            glEnd();
+            glPopMatrix();
+        }
+    }
+}
+
 fn world(e: &Editor, transforms: &[gana_core::Affine]) {
     let (right, up, forward) = e.camera.basis();
     let direction = V3::from(e.scene.lighting.direction).unit();
@@ -187,6 +220,7 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
         ],
         ..e.scene.lighting
     };
+    let shadow = shadows::binding(e.camera);
     unsafe {
         glBegin(LINES);
     }
@@ -207,6 +241,36 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
     }
     unsafe {
         glEnd();
+    }
+    // Draw over the grid before scene objects so shadows remain visible on its lines.
+    if shadow.is_some() && e.scene.lighting.direction[1] > 0.001 && light.intensity > 0. {
+        let shader =
+            normal_preview::enable(None, None, false, Material::default(), light, shadow, true);
+        if shader {
+            unsafe {
+                glEnable(0x0be2);
+                glBlendFunc(0x0302, 0x0303);
+                glDisable(DEPTH_TEST);
+                glDepthMask(0);
+                glBegin(QUADS);
+                glNormal3f(0., 1., 0.);
+            }
+            for p in [
+                [-50., 0., -50.],
+                [-50., 0., 50.],
+                [50., 0., 50.],
+                [50., 0., -50.],
+            ] {
+                vertex(p);
+            }
+            unsafe {
+                glEnd();
+                glDepthMask(1);
+                glEnable(DEPTH_TEST);
+                glDisable(0x0be2);
+            }
+        }
+        normal_preview::disable();
     }
     for (i, transform) in transforms.iter().enumerate() {
         let asset = e.scene.objects[i].mesh.and_then(|id| e.scene.asset(id));
@@ -267,6 +331,8 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
                         base_id.is_some(),
                         material,
                         light,
+                        shadow,
+                        false,
                     );
                     unsafe {
                         glBegin(0x0004);
@@ -302,7 +368,7 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
                 glDisable(TEXTURE_2D);
             }
             let material = e.scene.objects[i].material.unwrap_or_default();
-            let shader = normal_preview::enable(None, None, false, material, light);
+            let shader = normal_preview::enable(None, None, false, material, light, shadow, false);
             unsafe {
                 glBegin(QUADS);
             }
@@ -413,6 +479,10 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glMultMatrixf(e.camera.view_matrix().as_ptr());
     }
     let transforms = e.scene.world_transforms().unwrap_or_default();
+    shadows::update(&e.scene, &transforms, || shadow_geometry(e, &transforms));
+    unsafe {
+        glViewport(0, BOTTOM, vw, vh);
+    }
     world(e, &transforms);
     unsafe {
         glDisable(DEPTH_TEST);

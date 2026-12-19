@@ -4,7 +4,7 @@ Gana is an open-source game engine being built in Rust. The aim is to make reali
 
 The first Windows editor prototype is available. It opens a 3D viewport with a grid and editable cubes. You can select objects, change their transforms, and save or reopen scenes.
 
-Static glTF and GLB mesh import, PNG base-color and normal-map previews, smooth vertex normals, basic material editing and adjustable directional lighting are available in the editor. The production renderer, standalone runtime and visual scripting are still planned.
+Static glTF and GLB mesh import, PNG base-color and normal-map previews, smooth vertex normals, basic material editing and adjustable directional lighting with preview shadows are available in the editor. The production renderer, standalone runtime and visual scripting are still planned.
 
 ## Getting started
 
@@ -53,6 +53,8 @@ To try the importer, press Ctrl+I and select `examples/assets/pyramid.gltf` from
 Try `examples/assets/smooth-sphere.gltf` with Ctrl+I, then press F to preview smooth shading. The normal-map example is `examples/assets/normal-quad.gltf`. Select an object and open Material to edit its appearance. PNG base-color and normal textures are supported with limits. Other texture maps, animation and skinning are not imported. See [asset import](docs/asset-import.md) for limits and supported inputs.
 
 Scene lighting controls the direction toward the light, its intensity and ambient brightness. Changes can be undone and are saved with the scene. Use Reset in the Light panel to restore the defaults.
+
+Directional shadows appear automatically on objects and the editor grid. Add a second cube and move it near the first to try them.
 
 Windows developers also need the Visual Studio C++ build tools and Windows SDK. See [Windows development](docs/windows-setup.md) for setup and build commands.
 

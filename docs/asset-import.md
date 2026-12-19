@@ -32,6 +32,10 @@ On Windows, `cargo run -p gana_editor -- --lighting-smoke-test` checks that chan
 
 On the Windows development PC, 50 release runs measured 0.546 ms median for flat meshes and 0.624 ms for meshes with vertex normals. These figures cover CPU preparation only.
 
+On Windows, `cargo run -p gana_editor -- --shadow-smoke-test` checks a shadow pixel. Run `cargo run --release -p gana_editor -- --shadow-bench` to compare cached and rebuilt shadow maps across 100 cubes. The benchmark includes editor drawing and a GPU finish per frame.
+
+On the Windows development PC with NVIDIA OpenGL 4.6, 30 release frames measured 0.660 ms median with a cached map and 0.771 ms when rebuilding. The rebuild maximum was 20.448 ms. These small-scene timings include the full preview and do not establish large-world performance.
+
 Try `examples/assets/textured-quad.gltf` with Ctrl+I, then press F to focus. For a normal-map example, import `examples/assets/normal-quad.gltf`. On Windows, `cargo run -p gana_editor -- --normal-smoke-test` checks shader initialization and OpenGL errors.
 
 For smooth shading, import `examples/assets/smooth-sphere.gltf` and press F. Run `cargo run -p gana_editor -- --smooth-smoke-test` on Windows to check shader initialization.
