@@ -5,13 +5,12 @@ use crate::{
 };
 use gana_core::{Affine, Scene};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::hash_map::DefaultHasher,
     ffi::c_void,
     hash::{Hash, Hasher},
 };
 
-const SIZE: i32 = 1024;
 const FRAMEBUFFER: u32 = 0x8d40;
 const DEPTH_TEXTURE: u32 = 0x0de1;
 
@@ -22,6 +21,7 @@ type Check = unsafe extern "system" fn(u32) -> u32;
 type Delete = unsafe extern "system" fn(i32, *const u32);
 
 struct Map {
+    size: i32,
     framebuffer: u32,
     texture: u32,
     bind: Bind,
@@ -31,9 +31,10 @@ struct Map {
 }
 thread_local! {
     static MAP: RefCell<Option<Option<Map>>> = const { RefCell::new(None) };
+    static FAILED_SIZE: Cell<Option<i32>> = const { Cell::new(None) };
 }
 
-unsafe fn initialize() -> Option<Map> {
+unsafe fn initialize(size: i32) -> Option<Map> {
     macro_rules! load {
         ($name:literal, $ty:ty) => {{
             let p = wglGetProcAddress(concat!($name, "\0").as_ptr());
@@ -69,8 +70,8 @@ unsafe fn initialize() -> Option<Map> {
         DEPTH_TEXTURE,
         0,
         0x81a6,
-        SIZE,
-        SIZE,
+        size,
+        size,
         0,
         0x1902,
         0x1405,
@@ -89,6 +90,7 @@ unsafe fn initialize() -> Option<Map> {
         return None;
     }
     Some(Map {
+        size,
         framebuffer,
         texture,
         bind,
@@ -167,9 +169,23 @@ fn fit(scene: &Scene, transforms: &[Affine]) -> Option<[f32; 16]> {
 pub fn update(scene: &Scene, transforms: &[Affine], draw: impl FnOnce()) {
     MAP.with(|cell| {
         let mut state = cell.borrow_mut();
+        let size = scene.lighting.shadow_quality.resolution();
+        if matches!(*state, Some(None)) && FAILED_SIZE.with(|failed| failed.get()) != Some(size) {
+            *state = None;
+        }
+        if let Some(Some(map)) = state.as_ref() {
+            if map.size != size {
+                unsafe {
+                    (map.delete)(1, &map.framebuffer);
+                    glDeleteTextures(1, &map.texture);
+                }
+                *state = None;
+            }
+        }
         let Some(map) = state.get_or_insert_with(|| unsafe {
-            let result = initialize();
+            let result = initialize(size);
             if result.is_none() {
+                FAILED_SIZE.with(|failed| failed.set(Some(size)));
                 eprintln!(
                     "Directional shadows unavailable -- depth framebuffer initialization failed"
                 );
@@ -202,7 +218,7 @@ pub fn update(scene: &Scene, transforms: &[Affine], draw: impl FnOnce()) {
         map.world_to_texture = multiply(bias, clip);
         unsafe {
             (map.bind)(FRAMEBUFFER, map.framebuffer);
-            glViewport(0, 0, SIZE, SIZE);
+            glViewport(0, 0, map.size, map.size);
             glClear(0x0100);
             glMatrixMode(0x1701);
             glPushMatrix();
@@ -225,7 +241,7 @@ pub fn update(scene: &Scene, transforms: &[Affine], draw: impl FnOnce()) {
     });
 }
 
-pub fn binding(camera: Camera) -> Option<(u32, [f32; 16])> {
+pub fn binding(camera: Camera) -> Option<(u32, [f32; 16], f32)> {
     MAP.with(|cell| {
         let state = cell.borrow();
         let map = state.as_ref()?.as_ref()?;
@@ -235,7 +251,11 @@ pub fn binding(camera: Camera) -> Option<(u32, [f32; 16])> {
         let eye_to_world = [
             r.0, r.1, r.2, 0., u.0, u.1, u.2, 0., -f.0, -f.1, -f.2, 0., p.0, p.1, p.2, 1.,
         ];
-        Some((map.texture, multiply(map.world_to_texture, eye_to_world)))
+        Some((
+            map.texture,
+            multiply(map.world_to_texture, eye_to_world),
+            1. / map.size as f32,
+        ))
     })
 }
 

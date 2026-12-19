@@ -9,7 +9,7 @@ mod mesh_io;
 pub mod scene_io;
 mod texture;
 pub use affine::Affine;
-pub use lighting::SceneLighting;
+pub use lighting::{SceneLighting, ShadowQuality};
 pub use material::{Material, NormalTexture};
 pub use mesh::{Mesh, MeshAsset};
 pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};

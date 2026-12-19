@@ -36,6 +36,8 @@ On Windows, `cargo run -p gana_editor -- --shadow-smoke-test` checks a shadow pi
 
 On the Windows development PC with NVIDIA OpenGL 4.6, 30 release frames measured 0.660 ms median with a cached map and 0.771 ms when rebuilding. The rebuild maximum was 20.448 ms. These small-scene timings include the full preview and do not establish large-world performance.
 
+The shadow benchmark also runs each quality level. One Windows run measured cached/rebuilt medians of 0.762/0.942 ms for Low, 0.802/0.871 ms for Medium and 0.760/0.960 ms for High. These short runs include timing noise and do not establish a reliable ranking. The shadow smoke test checks all three resolutions.
+
 Try `examples/assets/textured-quad.gltf` with Ctrl+I, then press F to focus. For a normal-map example, import `examples/assets/normal-quad.gltf`. On Windows, `cargo run -p gana_editor -- --normal-smoke-test` checks shader initialization and OpenGL errors.
 
 For smooth shading, import `examples/assets/smooth-sphere.gltf` and press F. Run `cargo run -p gana_editor -- --smooth-smoke-test` on Windows to check shader initialization.

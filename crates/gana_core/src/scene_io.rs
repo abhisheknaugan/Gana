@@ -1,12 +1,12 @@
 //! Versioned scene text format. Object names are UTF-8 encoded as hex so each
 //! object occupies one unambiguous line.
 
-use crate::{mesh_io, Scene, SceneLighting, SceneObject, Transform};
+use crate::{mesh_io, Scene, SceneLighting, SceneObject, ShadowQuality, Transform};
 use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 8";
+const HEADER: &str = "gana-scene 9";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -49,7 +49,17 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     scene.lighting.validate()?;
     let mut out = format!("{HEADER}\n");
     let [x, y, z, intensity, ambient] = scene.lighting.values();
-    writeln!(&mut out, "lighting {x} {y} {z} {intensity} {ambient}").map_err(|e| e.to_string())?;
+    let quality = match scene.lighting.shadow_quality {
+        ShadowQuality::Low => "low",
+        ShadowQuality::Medium => "medium",
+        ShadowQuality::High => "high",
+    };
+    writeln!(
+        &mut out,
+        "lighting {x} {y} {z} {intensity} {ambient} {} {quality}",
+        u8::from(scene.lighting.shadows)
+    )
+    .map_err(|e| e.to_string())?;
     for asset in &scene.assets {
         mesh_io::encode(asset, &mut out)?;
         if out.len() > MAX_SCENE_BYTES {
@@ -100,7 +110,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 8,
+        Some(HEADER) => 9,
+        Some("gana-scene 8") => 8,
         Some("gana-scene 7") => 7,
         Some("gana-scene 6") => 6,
         Some("gana-scene 5") => 5,
@@ -122,13 +133,26 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             }
             let parts: Vec<_> = line.split_whitespace().skip(1).collect();
             let mut values = [0.; 5];
-            if parts.len() != values.len() {
+            if parts.len() != values.len() + 2 * usize::from(version >= 9) {
                 return Err("Invalid scene lighting".into());
             }
-            for (value, part) in values.iter_mut().zip(parts) {
+            for (value, part) in values.iter_mut().zip(&parts) {
                 *value = part.parse().map_err(|_| "Invalid scene lighting")?;
             }
             scene.lighting = SceneLighting::from_values(values)?;
+            if version >= 9 {
+                scene.lighting.shadows = match parts[5] {
+                    "0" => false,
+                    "1" => true,
+                    _ => return Err("Invalid scene shadow setting".into()),
+                };
+                scene.lighting.shadow_quality = match parts[6] {
+                    "low" => ShadowQuality::Low,
+                    "medium" => ShadowQuality::Medium,
+                    "high" => ShadowQuality::High,
+                    _ => return Err("Invalid scene shadow quality".into()),
+                };
+            }
             has_lighting = true;
             continue;
         }
@@ -242,8 +266,11 @@ mod tests {
 
     #[test]
     fn lighting_round_trips_and_legacy_scenes_use_defaults() {
+        let mut lighting = SceneLighting::from_values([1., -0.5, 0.25, 3., 0.4]).unwrap();
+        lighting.shadows = false;
+        lighting.shadow_quality = ShadowQuality::High;
         let scene = Scene {
-            lighting: SceneLighting::from_values([1., -0.5, 0.25, 3., 0.4]).unwrap(),
+            lighting,
             ..Scene::default()
         };
         assert_eq!(decode(&encode(&scene).unwrap()).unwrap(), scene);
@@ -251,6 +278,15 @@ mod tests {
             decode("gana-scene 7\n").unwrap().lighting,
             SceneLighting::default()
         );
+        assert!(
+            decode("gana-scene 8\nlighting 1 0 0 1 0.2\n")
+                .unwrap()
+                .lighting
+                .shadows
+        );
+        assert!(decode("gana-scene 9\nlighting 1 0 0 1 0.2 2\n").is_err());
+        assert!(decode("gana-scene 9\nlighting 1 0 0 1 0.2 1 ultra\n").is_err());
+        assert!(decode("gana-scene 9\nlighting 1 0 0 1 0.2\n").is_err());
         assert!(decode("gana-scene 8\n").is_err());
         assert!(decode("gana-scene 8\nlighting 0 0 0 1 0.2\n").is_err());
         assert!(decode("gana-scene 8\nlighting 1 0 0 NaN 0.2\n").is_err());

@@ -220,7 +220,11 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
         ],
         ..e.scene.lighting
     };
-    let shadow = shadows::binding(e.camera);
+    let shadow = if e.scene.lighting.shadows {
+        shadows::binding(e.camera)
+    } else {
+        None
+    };
     unsafe {
         glBegin(LINES);
     }
@@ -479,7 +483,9 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glMultMatrixf(e.camera.view_matrix().as_ptr());
     }
     let transforms = e.scene.world_transforms().unwrap_or_default();
-    shadows::update(&e.scene, &transforms, || shadow_geometry(e, &transforms));
+    if e.scene.lighting.shadows {
+        shadows::update(&e.scene, &transforms, || shadow_geometry(e, &transforms));
+    }
     unsafe {
         glViewport(0, BOTTOM, vw, vh);
     }
@@ -666,6 +672,41 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 format!("{value:.3}"),
                 Field::Lighting(index),
             );
+        }
+        label(base, x + 12., 511., "Shadows", 0.75);
+        rect(x + 136., 506., 112., 26., 0.06);
+        border(
+            x + 136.,
+            506.,
+            112.,
+            26.,
+            if e.scene.lighting.shadows { 0.65 } else { 0.25 },
+        );
+        label(
+            base,
+            x + 145.,
+            511.,
+            if e.scene.lighting.shadows {
+                "On"
+            } else {
+                "Off"
+            },
+            0.95,
+        );
+        label(base, x + 12., 548., "Shadow quality", 0.75);
+        for (i, (name, quality)) in [
+            ("Low", gana_core::ShadowQuality::Low),
+            ("Med", gana_core::ShadowQuality::Medium),
+            ("High", gana_core::ShadowQuality::High),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let left = x + 136. + i as f32 * 37.;
+            let active = e.scene.lighting.shadow_quality == quality;
+            rect(left, 543., 36., 26., if active { 0.19 } else { 0.06 });
+            border(left, 543., 36., 26., if active { 0.8 } else { 0.25 });
+            label(base, left + 4., 548., name, 0.95);
         }
     } else if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
         if e.material_view {

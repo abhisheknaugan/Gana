@@ -325,6 +325,20 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     }
                 }
             } else if e.lighting_view {
+                if (506..532).contains(&y) && (vw + 12..=vw + 248).contains(&x) {
+                    e.toggle_shadows();
+                }
+                if (543..569).contains(&y) {
+                    let left = x - vw - 136;
+                    if (0..110).contains(&left) && left % 37 < 36 {
+                        let quality = [
+                            gana_core::ShadowQuality::Low,
+                            gana_core::ShadowQuality::Medium,
+                            gana_core::ShadowQuality::High,
+                        ][(left / 37) as usize];
+                        e.set_shadow_quality(quality);
+                    }
+                }
                 for channel in 0..5 {
                     let top = 326 + channel as i32 * 34;
                     if (top..top + 26).contains(&y) && x >= vw + 136 {
@@ -402,6 +416,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     let (w, h) = dimensions(hwnd);
                     render::draw(&win.editor, w, h, win.font);
                     if win.shadow_bench && !win.painted {
+                        for quality in [gana_core::ShadowQuality::Low, gana_core::ShadowQuality::Medium, gana_core::ShadowQuality::High] {
+                        win.editor.scene.lighting.shadow_quality = quality;
+                        render::draw(&win.editor, w, h, win.font);
                         for moving in [false, true] {
                             let mut samples = Vec::new();
                             for frame in 0..30 {
@@ -417,11 +434,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             }
                             samples.sort_unstable();
                             println!(
-                                "Shadow benchmark -- {} 100 cubes, median {:.3} ms, max {:.3} ms",
+                                "Shadow benchmark -- {quality:?} {} 100 cubes, median {:.3} ms, max {:.3} ms",
                                 if moving { "rebuild" } else { "cached" },
                                 samples[15].as_secs_f64() * 1000.,
                                 samples[29].as_secs_f64() * 1000.
                             );
+                        }
                         }
                     }
                     if win.shadow_smoke && !win.painted {
@@ -444,8 +462,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 0x1401,
                                 shaded.as_mut_ptr().cast(),
                             );
-                            let intensity = win.editor.scene.lighting.intensity;
-                            win.editor.scene.lighting.intensity = 0.;
+                            win.editor.scene.lighting.shadows = false;
                             render::draw(&win.editor, w, h, win.font);
                             glReadPixels(
                                 x as i32,
@@ -456,7 +473,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 0x1401,
                                 unshaded.as_mut_ptr().cast(),
                             );
-                            win.editor.scene.lighting.intensity = intensity;
+                            win.editor.scene.lighting.shadows = true;
                             if shaded[..3].iter().map(|&v| v as u32).sum::<u32>()
                                 >= unshaded[..3].iter().map(|&v| v as u32).sum::<u32>()
                             {
@@ -464,6 +481,29 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                     "Ground shadow not visible: {shaded:?} vs {unshaded:?}"
                                 ));
                             }
+                            for quality in [
+                                gana_core::ShadowQuality::Low,
+                                gana_core::ShadowQuality::High,
+                            ] {
+                                win.editor.scene.lighting.shadow_quality = quality;
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixel = [0u8; 4];
+                                glReadPixels(
+                                    x as i32,
+                                    py,
+                                    1,
+                                    1,
+                                    0x1908,
+                                    0x1401,
+                                    pixel.as_mut_ptr().cast(),
+                                );
+                                if pixel[..3] == unshaded[..3] {
+                                    win.smoke_error =
+                                        Some(format!("Shadow quality {quality:?} did not render"));
+                                }
+                            }
+                            win.editor.scene.lighting.shadow_quality =
+                                gana_core::ShadowQuality::Medium;
                         } else {
                             win.smoke_error =
                                 Some("Could not project the shadow test point".into());

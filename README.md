@@ -54,7 +54,7 @@ Try `examples/assets/smooth-sphere.gltf` with Ctrl+I, then press F to preview sm
 
 Scene lighting controls the direction toward the light, its intensity and ambient brightness. Changes can be undone and are saved with the scene. Use Reset in the Light panel to restore the defaults.
 
-Directional shadows appear automatically on objects and the editor grid. Add a second cube and move it near the first to try them.
+Directional shadows appear automatically on objects and the editor grid. In the Light panel, switch Shadows on or off and choose Low, Med or High quality. Low uses less shadow memory. Add a second cube and move it near the first to try them. These settings are saved with the scene and support undo.
 
 Windows developers also need the Visual Studio C++ build tools and Windows SDK. See [Windows development](docs/windows-setup.md) for setup and build commands.
 

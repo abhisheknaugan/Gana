@@ -33,6 +33,7 @@ uniform vec3 light_direction;
 uniform float light_intensity;
 uniform float ambient;
 uniform sampler2D shadow_map;
+uniform float shadow_texel;
 uniform int has_shadow;
 uniform int shadow_only;
 varying vec3 eye_pos;
@@ -47,7 +48,7 @@ float visibility(float slope) {
     float lit = 0.0;
     for (int y = 0; y < 2; ++y) {
         for (int x = 0; x < 2; ++x) {
-            vec2 offset = (vec2(float(x), float(y)) - 0.5) / 1024.0;
+            vec2 offset = (vec2(float(x), float(y)) - 0.5) * shadow_texel;
             float depth = texture2D(shadow_map, p.xy + offset).r;
             lit += (depth >= 0.99999 || p.z - bias <= depth) ? 1.0 : 0.0;
         }
@@ -137,6 +138,7 @@ struct Api {
     ambient: i32,
     uniform_matrix: UniformMatrix,
     shadow_map: i32,
+    shadow_texel: i32,
     has_shadow: i32,
     shadow_only: i32,
     world_shadow: i32,
@@ -233,6 +235,7 @@ unsafe fn initialize() -> Option<Api> {
         ambient: loc("ambient"),
         uniform_matrix,
         shadow_map: loc("shadow_map"),
+        shadow_texel: loc("shadow_texel"),
         has_shadow: loc("has_shadow"),
         shadow_only: loc("shadow_only"),
         world_shadow: loc("world_shadow"),
@@ -257,7 +260,7 @@ pub fn enable(
     has_base: bool,
     material: Material,
     light: SceneLighting,
-    shadow: Option<(u32, [f32; 16])>,
+    shadow: Option<(u32, [f32; 16], f32)>,
     shadow_only: bool,
 ) -> bool {
     API.with(|cell| {
@@ -293,11 +296,12 @@ pub fn enable(
             (api.uniform1i)(api.shadow_map, 2);
             (api.uniform1i)(api.has_shadow, i32::from(shadow.is_some()));
             (api.uniform1i)(api.shadow_only, i32::from(shadow_only));
-            if let Some((texture, matrix)) = shadow {
+            if let Some((texture, matrix, texel)) = shadow {
                 (api.active_texture)(0x84c2);
                 glBindTexture(0x0de1, texture);
                 (api.active_texture)(0x84c0);
                 (api.uniform_matrix)(api.world_shadow, 1, 0, matrix.as_ptr());
+                (api.uniform1f)(api.shadow_texel, texel);
             }
         }
         true

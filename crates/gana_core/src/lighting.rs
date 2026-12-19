@@ -1,9 +1,28 @@
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShadowQuality {
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+impl ShadowQuality {
+    pub fn resolution(self) -> i32 {
+        match self {
+            Self::Low => 512,
+            Self::Medium => 1024,
+            Self::High => 2048,
+        }
+    }
+}
+
 /// Scene-wide directional light. Direction points from surfaces toward the light.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneLighting {
     pub direction: [f32; 3],
     pub intensity: f32,
     pub ambient: f32,
+    pub shadows: bool,
+    pub shadow_quality: ShadowQuality,
 }
 
 impl Default for SceneLighting {
@@ -12,6 +31,8 @@ impl Default for SceneLighting {
             direction: [0.35, 0.8, 0.5],
             intensity: 1.,
             ambient: 0.18,
+            shadows: true,
+            shadow_quality: ShadowQuality::default(),
         }
     }
 }
@@ -30,6 +51,8 @@ impl SceneLighting {
             direction: [v[0], v[1], v[2]],
             intensity: v[3],
             ambient: v[4],
+            shadows: true,
+            shadow_quality: ShadowQuality::default(),
         };
         light.validate()?;
         Ok(light)

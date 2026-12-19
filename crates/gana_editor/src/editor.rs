@@ -559,6 +559,23 @@ impl Editor {
             self.status = "Scene lighting reset".into();
         }
     }
+    pub fn toggle_shadows(&mut self) {
+        self.checkpoint();
+        self.scene.lighting.shadows = !self.scene.lighting.shadows;
+        self.status = if self.scene.lighting.shadows {
+            "Scene shadows on"
+        } else {
+            "Scene shadows off"
+        }
+        .into();
+    }
+    pub fn set_shadow_quality(&mut self, quality: gana_core::ShadowQuality) {
+        if self.scene.lighting.shadow_quality != quality {
+            self.checkpoint();
+            self.scene.lighting.shadow_quality = quality;
+            self.status = "Shadow quality updated".into();
+        }
+    }
     pub fn edit_char(&mut self, ch: char) {
         if let Some(edit) = &mut self.edit {
             if ch == '\u{8}' {
@@ -590,7 +607,10 @@ impl Editor {
                 .map_err(|_| "Invalid light value".to_string())
                 .and_then(|value| {
                     *values.get_mut(index).ok_or("Invalid light field")? = value;
-                    gana_core::SceneLighting::from_values(values)
+                    let mut light = gana_core::SceneLighting::from_values(values)?;
+                    light.shadows = self.scene.lighting.shadows;
+                    light.shadow_quality = self.scene.lighting.shadow_quality;
+                    Ok(light)
                 });
             match result {
                 Ok(light) if light != self.scene.lighting => {
@@ -948,6 +968,35 @@ mod tests {
         e.edit_char('9');
         e.commit_edit();
         assert_eq!(e.scene.lighting, original);
+    }
+    #[test]
+    fn shadow_toggle_survives_light_edits_and_undo() {
+        let mut e = Editor::default();
+        e.toggle_shadows();
+        assert!(!e.scene.lighting.shadows);
+        e.set_shadow_quality(gana_core::ShadowQuality::High);
+        e.begin_edit(Field::Lighting(3));
+        e.edit_char('2');
+        e.commit_edit();
+        assert!(!e.scene.lighting.shadows);
+        assert_eq!(
+            e.scene.lighting.shadow_quality,
+            gana_core::ShadowQuality::High
+        );
+        assert_eq!(e.scene.lighting.intensity, 2.);
+        e.undo();
+        assert!(!e.scene.lighting.shadows);
+        e.undo();
+        assert_eq!(
+            e.scene.lighting.shadow_quality,
+            gana_core::ShadowQuality::Medium
+        );
+        e.undo();
+        assert!(e.scene.lighting.shadows);
+        e.redo();
+        assert!(!e.scene.lighting.shadows);
+        e.reset_lighting();
+        assert!(e.scene.lighting.shadows);
     }
     #[test]
     fn snapping_applies_to_drag_and_cancel_restores_scene() {
