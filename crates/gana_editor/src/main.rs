@@ -12,6 +12,8 @@ mod normal_preview;
 mod render;
 #[cfg(windows)]
 mod shadows;
+#[cfg(any(windows, test))]
+mod tooltip;
 #[cfg(windows)]
 mod windows;
 

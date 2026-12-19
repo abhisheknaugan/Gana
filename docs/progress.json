@@ -372,7 +372,17 @@
         "name": "Tooltips",
         "checks": [
           {
-            "name": "Implement, test and document Tooltips",
+            "name": "Toolbar hit testing respects button boundaries",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tooltip.rs#toolbar_hit_testing_respects_gaps_and_edges"
+          },
+          {
+            "name": "Hover reveals the current tool and clears stale hints",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tooltip.rs#hover_reveals_only_the_current_tool"
+          },
+          {
+            "name": "Contextual hints for inspector and scene controls",
             "status": "todo"
           }
         ]

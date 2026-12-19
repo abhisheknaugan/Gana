@@ -30,3 +30,5 @@ The Scene list indents children. Select a child and press P, then click its new 
 The Light button in the inspector header opens scene lighting. Direction, intensity and ambient brightness can be edited without selecting an object. Enter applies a field, Escape cancels it, and Reset restores the defaults. Scene lighting edits support undo and redo.
 
 Directional preview shadows update automatically as objects or the light move. The editor grid receives a shadow overlay without hiding objects below the grid. The Light panel includes a Shadows switch and three quality buttons. The active quality is highlighted. Both settings support undo and are saved with the scene.
+
+Toolbar buttons show a short hint and shortcut after a 650 ms hover. Moving to another button, leaving the window, clicking or using the keyboard dismisses the hint. Inspector and scene control hints remain planned.

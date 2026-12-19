@@ -2,7 +2,7 @@ use crate::{
     editor::{Command, Editor, Field, Mode, Palette, PaletteLayout, BOTTOM, PANEL, TOP},
     math::V3,
     native::*,
-    normal_preview, render,
+    normal_preview, render, tooltip,
 };
 use gana_core::{scene_io, Scene};
 use std::{
@@ -22,6 +22,7 @@ const UP: u32 = 0x0202;
 const RIGHT_DOWN: u32 = 0x0204;
 const RIGHT_UP: u32 = 0x0205;
 const MOVE: u32 = 0x0200;
+const MOUSE_LEAVE: u32 = 0x02a3;
 const WHEEL: u32 = 0x020a;
 const CAPTURE_CHANGED: u32 = 0x0215;
 const KILL_FOCUS: u32 = 0x0008;
@@ -32,6 +33,7 @@ struct Window {
     rc: Handle,
     font: u32,
     tick: Instant,
+    hover: tooltip::Hover,
     smoke: bool,
     painted: bool,
     normal_smoke: bool,
@@ -264,19 +266,12 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
     }
     e.commit_edit();
     if y < TOP {
-        match x {
-            100..=148 => new_scene(hwnd, e),
-            154..=202 => open(hwnd, e),
-            208..=256 => {
-                save(hwnd, e, false);
+        if let Some(index) = tooltip::hit(x, y) {
+            if let Some(command) = tooltip::TOOLS[index].command {
+                execute(hwnd, e, command);
+            } else {
+                e.palette = Some(Palette::default());
             }
-            268..=351 => e.add_cube(),
-            386..=450 => e.mode = Mode::Move,
-            455..=523 => e.mode = Mode::Rotate,
-            528..=591 => e.mode = Mode::Scale,
-            608..=674 => e.toggle_snap(),
-            690..=772 => e.palette = Some(Palette::default()),
-            _ => {}
         }
     } else if y >= h - BOTTOM {
     } else if x >= vw {
@@ -552,6 +547,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 Some("Could not project the lighting test point".into());
                         }
                     }
+                    render::draw_tooltip(&win.hover, w, h, win.font);
                     SwapBuffers(win.dc);
                     if win.smoke && !win.painted {
                         win.painted = true;
@@ -602,6 +598,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 return true;
             }
             DOWN => {
+                win.hover.clear();
+                KillTimer(hwnd, 2);
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
                 click(hwnd, e, x, y, w, h);
@@ -613,6 +611,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             RIGHT_DOWN => {
+                win.hover.clear();
+                KillTimer(hwnd, 2);
                 e.commit_edit();
                 e.right_drag = Some(xy(lp));
                 win.tick = Instant::now();
@@ -626,6 +626,24 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
             MOVE => {
                 let (x, y) = xy(lp);
+                if e.drag.is_none()
+                    && e.right_drag.is_none()
+                    && e.palette.is_none()
+                    && win.hover.update(x, y)
+                {
+                    KillTimer(hwnd, 2);
+                    if tooltip::hit(x, y).is_some() {
+                        let mut track = TrackMouse {
+                            size: std::mem::size_of::<TrackMouse>() as u32,
+                            flags: 2,
+                            hwnd,
+                            hover_time: 0,
+                        };
+                        TrackMouseEvent(&mut track);
+                        SetTimer(hwnd, 2, 650, 0);
+                    }
+                    invalidate(hwnd);
+                }
                 if e.drag.is_some() {
                     e.drag_gizmo((x as f32, (y - TOP) as f32));
                 }
@@ -638,7 +656,22 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     return true;
                 }
             }
+            MOUSE_LEAVE => {
+                win.hover.clear();
+                KillTimer(hwnd, 2);
+            }
+            TIMER if wp == 2 => {
+                KillTimer(hwnd, 2);
+                let mut point = Point::default();
+                if GetCursorPos(&mut point) != 0 && ScreenToClient(hwnd, &mut point) != 0 {
+                    win.hover.reveal(point.x, point.y);
+                } else {
+                    win.hover.clear();
+                }
+            }
             CAPTURE_CHANGED | KILL_FOCUS => {
+                win.hover.clear();
+                KillTimer(hwnd, 2);
                 e.finish_gizmo(true);
                 e.right_drag = None;
                 KillTimer(hwnd, 1);
@@ -682,6 +715,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             KEY => {
+                win.hover.clear();
+                KillTimer(hwnd, 2);
                 let ctrl = key_down(0x11);
                 let shift = key_down(0x10);
                 if e.parenting.is_some() {
@@ -937,6 +972,7 @@ pub fn run() -> Result<(), String> {
                 rc,
                 font,
                 tick: Instant::now(),
+                hover: tooltip::Hover::default(),
                 smoke,
                 painted: false,
                 normal_smoke: normal_smoke || smooth_smoke,

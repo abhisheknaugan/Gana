@@ -8,7 +8,7 @@ The levels below define the intended scope and order. A feature is complete when
 
 The Windows editor prototype has a native viewport, grid, camera, cube selection, transform tools with snapping, command search, an inspector, scene parenting, undo and redo, and versioned scene save and load. The graphics smoke test checks context initialization and one rendered frame.
 
-Dockable panels, tooltips, detailed profiling and the production renderer are still open. Parenting keeps local transforms. Preserving world transforms during reparenting remains open. The prototype draws simple geometry using the system OpenGL interface.
+Toolbar tooltips are available. Dockable panels, contextual panel hints, detailed profiling and the production renderer are still open. Parenting keeps local transforms. Preserving world transforms during reparenting remains open. The prototype draws simple geometry using the system OpenGL interface.
 
 Level 3 includes static glTF/GLB triangle import, an in-scene asset browser, material factors and PNG base-color and normal-map previews, and smooth vertex shading. Other texture maps, external asset caching, prefabs and level-of-detail generation remain open.
 

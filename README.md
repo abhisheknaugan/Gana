@@ -33,6 +33,7 @@ On Windows, the editor command opens the native editor window. On other platform
 | Add a cube | Click + Cube |
 | Move, rotate or scale | Choose a tool or press 1, 2 or 3, then drag an axis handle |
 | Toggle snapping | Click Snap or press G |
+| Show a toolbar hint | Hover over a toolbar button |
 | Find a command | Click Search or press Ctrl+P, then type |
 | Import a mesh | Click Import in the Scene panel or press Ctrl+I |
 | Place an imported mesh | Open Assets and click a mesh |

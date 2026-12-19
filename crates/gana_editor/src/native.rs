@@ -11,6 +11,13 @@ pub struct Point {
     pub y: i32,
 }
 #[repr(C)]
+pub struct TrackMouse {
+    pub size: u32,
+    pub flags: u32,
+    pub hwnd: Handle,
+    pub hover_time: u32,
+}
+#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Rect {
     pub left: i32,
@@ -154,6 +161,7 @@ extern "system" {
     pub fn GetKeyState(key: i32) -> i16;
     pub fn GetAsyncKeyState(key: i32) -> i16;
     pub fn GetCursorPos(point: *mut Point) -> i32;
+    pub fn TrackMouseEvent(event: *mut TrackMouse) -> i32;
     pub fn ScreenToClient(hwnd: Handle, point: *mut Point) -> i32;
     pub fn MessageBoxW(hwnd: Handle, text: *const u16, caption: *const u16, kind: u32) -> i32;
     pub fn SetWindowTextW(hwnd: Handle, text: *const u16) -> i32;

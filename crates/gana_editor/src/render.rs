@@ -2,7 +2,7 @@ use crate::{
     editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, PANEL, TOP},
     math::V3,
     native::*,
-    normal_preview, shadows,
+    normal_preview, shadows, tooltip,
 };
 use gana_core::{Material, SceneLighting};
 use std::{cell::RefCell, collections::HashMap};
@@ -514,15 +514,17 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     line(x, 52., x, bottom, 0.20);
     line(0., bottom, w as f32, bottom, 0.20);
     label(base, 14., 16., "gana", 1.);
-    button(base, 100., 48., "New", false);
-    button(base, 154., 48., "Open", false);
-    button(base, 208., 48., "Save", false);
-    button(base, 268., 83., "+ Cube", false);
-    button(base, 386., 64., "Move", e.mode == Mode::Move);
-    button(base, 455., 68., "Rotate", e.mode == Mode::Rotate);
-    button(base, 528., 63., "Scale", e.mode == Mode::Scale);
-    button(base, 608., 66., "Snap", e.snap);
-    button(base, 690., 82., "Search", e.palette.is_some());
+    for tool in &tooltip::TOOLS {
+        let active = match tool.command {
+            Some(crate::editor::Command::Move) => e.mode == Mode::Move,
+            Some(crate::editor::Command::Rotate) => e.mode == Mode::Rotate,
+            Some(crate::editor::Command::Scale) => e.mode == Mode::Scale,
+            Some(crate::editor::Command::ToggleSnap) => e.snap,
+            None => e.palette.is_some(),
+            _ => false,
+        };
+        button(base, tool.x as f32, tool.width as f32, tool.label, active);
+    }
     label(base, 14., 57., "Viewport", 0.65);
     if let Some(((cx, cy), ends)) = e
         .selected
@@ -831,4 +833,17 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             0.6,
         );
     }
+}
+
+pub fn draw_tooltip(hover: &tooltip::Hover, w: i32, h: i32, base: u32) {
+    let Some(tool) = hover.current() else { return };
+    let width = (tool.hint.len() as f32 * 9. + 24.).min((w - 8).max(1) as f32);
+    let x = (tool.x as f32).min((w as f32 - width - 4.).max(4.));
+    let y = 46.;
+    if h < 80 {
+        return;
+    }
+    rect(x, y, width, 30., 0.035);
+    border(x, y, width, 30., 0.42);
+    label(base, x + 8., y + 6., tool.hint, 0.95);
 }
