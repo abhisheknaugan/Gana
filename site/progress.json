@@ -6,59 +6,212 @@
     "features": [
       {
         "name": "Rust workspace",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Workspace crates are declared",
+            "status": "done",
+            "evidence": "Cargo.toml#members"
+          },
+          {
+            "name": "Workspace tests run in CI",
+            "status": "done",
+            "evidence": ".github/workflows/ci.yml#cargo test"
+          }
+        ]
       },
       {
         "name": "Scene data",
-        "status": "done"
+        "checks": [
+          {
+            "name": "New scenes start empty",
+            "status": "done",
+            "evidence": "crates/gana_core/src/lib.rs#new_scene_is_empty"
+          },
+          {
+            "name": "Objects start with identity transforms",
+            "status": "done",
+            "evidence": "crates/gana_core/src/lib.rs#new_objects_have_identity_transform"
+          },
+          {
+            "name": "Meshes validate indices and deduplicate",
+            "status": "done",
+            "evidence": "crates/gana_core/src/mesh.rs#validates_and_deduplicates_meshes"
+          }
+        ]
       },
       {
         "name": "Native window",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Win32 window creation is wired",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#CreateWindowExW"
+          },
+          {
+            "name": "Window smoke-test entry point is available",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--smoke-test"
+          }
+        ]
       },
       {
         "name": "Graphics initialization",
-        "status": "done"
+        "checks": [
+          {
+            "name": "OpenGL context setup is wired",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#wglCreateContext"
+          },
+          {
+            "name": "Frame presentation is wired",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#SwapBuffers"
+          }
+        ]
       },
       {
         "name": "3D viewport",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Projection and center ray agree",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/math.rs#center_ray_and_projection_agree"
+          },
+          {
+            "name": "Scaled and rotated objects can be picked",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/math.rs#picks_scaled_rotated_cube"
+          }
+        ]
       },
       {
         "name": "Editor camera",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Camera projection agrees with center ray",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/math.rs#center_ray_and_projection_agree"
+          },
+          {
+            "name": "Fly navigation controls are wired",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#move_camera"
+          }
+        ]
       },
       {
         "name": "Grid and axes",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Grid drawing is wired",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/render.rs#grid"
+          }
+        ]
       },
       {
         "name": "Input handling",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Command navigation is tested",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#command_search_and_navigation"
+          },
+          {
+            "name": "Transform drag cancellation is tested",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#snapping_applies_to_drag_and_cancel_restores_scene"
+          },
+          {
+            "name": "Runtime input mapping and device abstraction",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Frame timing",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Editor frame clock is wired",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#Instant"
+          },
+          {
+            "name": "Runtime fixed-step timing",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Logging and diagnostics",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Scene decoding rejects invalid data",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#rejects_invalid_data"
+          },
+          {
+            "name": "Structured logging and diagnostics",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Automated tests",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Scene tests are present",
+            "status": "done",
+            "evidence": "crates/gana_core/src/lib.rs#new_scene_is_empty"
+          },
+          {
+            "name": "Asset import tests are present",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#rejects_bad_inputs"
+          },
+          {
+            "name": "Editor tests are present",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#edits_can_be_undone_and_redone"
+          },
+          {
+            "name": "CI runs workspace tests",
+            "status": "done",
+            "evidence": ".github/workflows/ci.yml#cargo test"
+          }
+        ]
       },
       {
         "name": "Performance measurements",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Graphics smoke-test entry point exists",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--smoke-test"
+          },
+          {
+            "name": "CPU and GPU timing benchmarks",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Task scheduling",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Task scheduling",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Standalone application lifecycle",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Standalone application lifecycle",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -69,55 +222,169 @@
     "features": [
       {
         "name": "Object selection",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Initial cube picking is tested",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#picking_initial_cube"
+          },
+          {
+            "name": "Transformed cube picking is tested",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/math.rs#picks_scaled_rotated_cube"
+          }
+        ]
       },
       {
         "name": "Move, rotate and scale",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Invalid scale is rejected",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#invalid_scale_is_rejected"
+          },
+          {
+            "name": "Child movement respects parent transforms",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#moving_child_in_world_space_respects_parent_transform"
+          },
+          {
+            "name": "Drag snapping and cancellation are tested",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#snapping_applies_to_drag_and_cancel_restores_scene"
+          }
+        ]
       },
       {
         "name": "Scene hierarchy",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Parent transforms compose",
+            "status": "done",
+            "evidence": "crates/gana_core/src/hierarchy.rs#hierarchy_composes_and_rejects_cycles"
+          },
+          {
+            "name": "Invalid and cyclic IDs are rejected",
+            "status": "done",
+            "evidence": "crates/gana_core/src/hierarchy.rs#detects_missing_duplicate_and_cyclic_ids"
+          }
+        ]
       },
       {
         "name": "Parenting",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Parenting and subtree edits are tested",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#parenting_duplicate_delete_and_undo"
+          },
+          {
+            "name": "World-preserving reparenting",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Inspector",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Material overrides can be edited and undone",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#material_override_can_be_edited_reset_and_undone"
+          },
+          {
+            "name": "Lighting edits work without selection",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#lighting_edits_work_without_selection_and_can_be_undone"
+          }
+        ]
       },
       {
         "name": "Duplicate and delete",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Subtree duplication and deletion can be undone",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#parenting_duplicate_delete_and_undo"
+          }
+        ]
       },
       {
         "name": "Snapping",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Drag snapping and cancellation are tested",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#snapping_applies_to_drag_and_cancel_restores_scene"
+          }
+        ]
       },
       {
         "name": "Undo and redo",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Edits can be undone and redone",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#edits_can_be_undone_and_redone"
+          }
+        ]
       },
       {
         "name": "Scene save and load",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Scenes round-trip",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#scene_round_trip"
+          },
+          {
+            "name": "Save replacement is tested",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#saves_and_replaces_scene"
+          },
+          {
+            "name": "Legacy scenes migrate",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#migrates_legacy_scenes_and_round_trips_parents"
+          }
+        ]
       },
       {
         "name": "Command search",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Search and keyboard navigation are tested",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#command_search_and_navigation"
+          }
+        ]
       },
       {
         "name": "Dockable panels",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Dockable panels",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Tooltips",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Tooltips",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "World-preserving reparenting",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document World-preserving reparenting",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -128,55 +395,168 @@
     "features": [
       {
         "name": "Static glTF and GLB",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Example glTF imports and round-trips",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#imports_example_and_round_trips_scene"
+          },
+          {
+            "name": "GLB node transforms and strides are tested",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#imports_glb_with_node_transforms_and_strided_positions"
+          },
+          {
+            "name": "Bad inputs are rejected",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#rejects_bad_inputs"
+          }
+        ]
       },
       {
         "name": "Asset browser",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Import and place mesh instances",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#import_place_and_undo_mesh_instances"
+          },
+          {
+            "name": "External asset library and dependency browsing",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Asset identifiers",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Mesh content IDs are computed and checked",
+            "status": "done",
+            "evidence": "crates/gana_core/src/mesh.rs#content_id"
+          }
+        ]
       },
       {
         "name": "Dependency tracking",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Dependency tracking",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Material editing",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Material overrides can be edited and reset",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#material_override_can_be_edited_reset_and_undone"
+          },
+          {
+            "name": "Full per-slot material editor",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Base-color textures",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Texture scenes read correctly",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#reads_version_five_texture_scenes"
+          },
+          {
+            "name": "PNG filters and corruption are tested",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/png.rs#decodes_all_scanline_filters_and_rejects_corruption"
+          },
+          {
+            "name": "Broader texture format support",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Normal maps",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Normal maps round-trip and validate scale",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#normal_maps_round_trip_and_validate_scale"
+          },
+          {
+            "name": "Production tangent-space pipeline",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Smooth normals",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Imported normals transform under nonuniform scale",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#imports_smooth_normals_and_transforms_them_under_nonuniform_scale"
+          },
+          {
+            "name": "Missing normals use face fallbacks",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#mixed_primitives_keep_missing_normals_as_face_fallbacks"
+          },
+          {
+            "name": "Normal transforms preserve perpendicularity",
+            "status": "done",
+            "evidence": "crates/gana_core/src/affine.rs#normal_transform_preserves_perpendicularity"
+          }
+        ]
       },
       {
         "name": "Roughness and metallic maps",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Roughness and metallic maps",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "External asset cache",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document External asset cache",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Prefabs",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Prefabs",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Level-of-detail generation",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Level-of-detail generation",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Asset conversion pipeline",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Asset conversion pipeline",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -187,71 +567,179 @@
     "features": [
       {
         "name": "Rasterized preview",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Lighting preview smoke entry point exists",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--lighting-smoke-test"
+          },
+          {
+            "name": "Production graphics backend",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Directional lighting",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Lighting scene values round-trip",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#lighting_round_trips_and_legacy_scenes_use_defaults"
+          },
+          {
+            "name": "Light edits can be undone",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#lighting_edits_work_without_selection_and_can_be_undone"
+          }
+        ]
       },
       {
         "name": "Ambient brightness",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Light settings round-trip",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#lighting_round_trips_and_legacy_scenes_use_defaults"
+          }
+        ]
       },
       {
         "name": "Directional shadow maps",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Shadow settings survive edits and undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#shadow_toggle_survives_light_edits_and_undo"
+          },
+          {
+            "name": "Shadow bounds contain transformed corners",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/shadows.rs#fitted_bounds_contain_transformed_corners"
+          },
+          {
+            "name": "Cascaded production shadows",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Shadow quality controls",
-        "status": "done"
+        "checks": [
+          {
+            "name": "Shadow toggle and quality edits are tested",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#shadow_toggle_survives_light_edits_and_undo"
+          }
+        ]
       },
       {
         "name": "Point lights",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Point lights",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Spot lights",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Spot lights",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Physically based materials",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Physically based materials",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Cascaded shadows",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Cascaded shadows",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Environment lighting",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Environment lighting",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Reflection probes",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Reflection probes",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Ambient occlusion",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Ambient occlusion",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Anti-aliasing",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Anti-aliasing",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "HDR and tone mapping",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document HDR and tone mapping",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Visibility culling",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Visibility culling",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "GPU instancing",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document GPU instancing",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "GPU profiling",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document GPU profiling",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -262,39 +750,84 @@
     "features": [
       {
         "name": "Heightmap import and export",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Heightmap import and export",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Terrain sculpting",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Terrain sculpting",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Terrain painting",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Terrain painting",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Terrain level of detail",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Terrain level of detail",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Vegetation placement",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Vegetation placement",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Roads and paths",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Roads and paths",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Water surfaces",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Water surfaces",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Terrain collision",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Terrain collision",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Volumetric terrain",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Volumetric terrain",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -305,43 +838,93 @@
     "features": [
       {
         "name": "Play, pause and stop",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Play, pause and stop",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Runtime input mapping",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Runtime input mapping",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Game cameras",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Game cameras",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Fixed-step simulation",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Fixed-step simulation",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Rigid bodies",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Rigid bodies",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Collision and triggers",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Collision and triggers",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Raycasts and shape casts",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Raycasts and shape casts",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Joints and constraints",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Joints and constraints",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Character controller",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Character controller",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Physics debugging",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Physics debugging",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -352,43 +935,93 @@
     "features": [
       {
         "name": "Graph editor",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Graph editor",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Typed connections",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Typed connections",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Events and variables",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Events and variables",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Conditions and loops",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Conditions and loops",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Functions and timers",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Functions and timers",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Reusable graphs",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Reusable graphs",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Validation",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Validation",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Runtime execution",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Runtime execution",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Graph debugging",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Graph debugging",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Code-free game export",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Code-free game export",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -399,43 +1032,93 @@
     "features": [
       {
         "name": "World partitioning",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document World partitioning",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Background streaming",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Background streaming",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Terrain streaming",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Terrain streaming",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Texture streaming",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Texture streaming",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Large-world coordinates",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Large-world coordinates",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Hierarchical level of detail",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Hierarchical level of detail",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Memory budgets",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Memory budgets",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Persistent world changes",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Persistent world changes",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Distance-based simulation",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Distance-based simulation",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Vegetation scaling",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Vegetation scaling",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -446,43 +1129,93 @@
     "features": [
       {
         "name": "Skeletal meshes",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Skeletal meshes",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Animation import",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Animation import",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Animation playback",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Animation playback",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Blending",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Blending",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "State machines",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document State machines",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Animation events",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Animation events",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Inverse kinematics",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Inverse kinematics",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Root motion",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Root motion",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Retargeting",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Retargeting",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Facial animation",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Facial animation",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -493,35 +1226,75 @@
     "features": [
       {
         "name": "Navigation meshes",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Navigation meshes",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Pathfinding",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Pathfinding",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Dynamic obstacles",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Dynamic obstacles",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Crowd movement",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Crowd movement",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Waypoints",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Waypoints",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Perception",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Perception",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Behavior trees",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Behavior trees",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "AI debugging",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document AI debugging",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -532,39 +1305,84 @@
     "features": [
       {
         "name": "Spatial audio",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Spatial audio",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Audio mixing",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Audio mixing",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Audio zones",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Audio zones",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Particle systems",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Particle systems",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Decals",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Decals",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Weather",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Weather",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Sky and atmosphere",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Sky and atmosphere",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Fog",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Fog",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Water and vegetation animation",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Water and vegetation animation",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -575,43 +1393,93 @@
     "features": [
       {
         "name": "UI designer",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document UI designer",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Menus and HUDs",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Menus and HUDs",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Cinematic timeline",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Cinematic timeline",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Camera sequencing",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Camera sequencing",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Save games",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Save games",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Localization",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Localization",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Project templates",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Project templates",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Plugin SDK",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Plugin SDK",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Standalone packaging",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Standalone packaging",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Crash reporting",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Crash reporting",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -622,43 +1490,93 @@
     "features": [
       {
         "name": "Network transport",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Network transport",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Session management",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Session management",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Dedicated server",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Dedicated server",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Authority and replication",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Authority and replication",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Prediction",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Prediction",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Reconciliation",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Reconciliation",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Interpolation",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Interpolation",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Connection recovery",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Connection recovery",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Network debugging",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Network debugging",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Multiplayer tests",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Multiplayer tests",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -669,47 +1587,102 @@
     "features": [
       {
         "name": "GPU-driven rendering",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document GPU-driven rendering",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Advanced visibility",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Advanced visibility",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Temporal upscaling",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Temporal upscaling",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Dynamic resolution",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Dynamic resolution",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Virtual texturing",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Virtual texturing",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Indirect lighting",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Indirect lighting",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Shader caching",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Shader caching",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "CPU job scheduling",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document CPU job scheduling",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Memory profiling",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Memory profiling",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Hardware presets",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Hardware presets",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Performance regression tests",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Performance regression tests",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },
@@ -720,43 +1693,138 @@
     "features": [
       {
         "name": "Windows validation",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Windows CI runs workspace tests",
+            "status": "done",
+            "evidence": ".github/workflows/ci.yml#windows"
+          },
+          {
+            "name": "Native GPU smoke coverage in CI",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Linux validation",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Linux CI runs workspace tests",
+            "status": "done",
+            "evidence": ".github/workflows/ci.yml#ubuntu"
+          },
+          {
+            "name": "Linux editor rendering validation",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "macOS validation",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document macOS validation",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Versioned formats and migrations",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Legacy scenes migrate with parents",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#migrates_legacy_scenes_and_round_trips_parents"
+          },
+          {
+            "name": "Lighting defaults migrate",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#lighting_round_trips_and_legacy_scenes_use_defaults"
+          },
+          {
+            "name": "Migration matrix for all future formats",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "License tracking",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Vendored parser licenses are documented",
+            "status": "done",
+            "evidence": "docs/architecture.md#0775592"
+          },
+          {
+            "name": "Automated license inventory checks",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Integration tests",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Imported scenes round-trip",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#imports_example_and_round_trips_scene"
+          },
+          {
+            "name": "Editor import and placement are tested",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#import_place_and_undo_mesh_instances"
+          },
+          {
+            "name": "Full runtime integration suite",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Stress and stability tests",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Stress and stability tests",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Large-world benchmarks",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Large-world benchmarks",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Release automation",
-        "status": "planned"
+        "checks": [
+          {
+            "name": "Implement, test and document Release automation",
+            "status": "todo"
+          }
+        ]
       },
       {
         "name": "Production documentation",
-        "status": "partial"
+        "checks": [
+          {
+            "name": "Architecture and boundaries are documented",
+            "status": "done",
+            "evidence": "docs/architecture.md#System boundaries"
+          },
+          {
+            "name": "Editor controls are documented",
+            "status": "done",
+            "evidence": "README.md#Editor controls"
+          },
+          {
+            "name": "Production release documentation",
+            "status": "todo"
+          }
+        ]
       }
     ]
   }

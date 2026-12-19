@@ -14,7 +14,7 @@ Static glTF and GLB mesh import, PNG base-color and normal-map previews, smooth 
 
 [![Gana feature status map](docs/status-map.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
 
-Green is working, amber is partial and gray is planned. Each tile represents one tracked feature. Select the map for the interactive dashboard and full feature names.
+Each tile represents one named check. Green means the check has reviewed evidence and gray means it is open. Select the map to inspect each check and its evidence. The percentage covers the current checklist, which can grow as the engine develops.
 
 ## Getting started
 
