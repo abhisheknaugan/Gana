@@ -1,0 +1,763 @@
+[
+  {
+    "id": "foundation",
+    "name": "Engine foundation",
+    "reference": "crates/gana_core/src/lib.rs",
+    "features": [
+      {
+        "name": "Rust workspace",
+        "status": "done"
+      },
+      {
+        "name": "Scene data",
+        "status": "done"
+      },
+      {
+        "name": "Native window",
+        "status": "done"
+      },
+      {
+        "name": "Graphics initialization",
+        "status": "done"
+      },
+      {
+        "name": "3D viewport",
+        "status": "done"
+      },
+      {
+        "name": "Editor camera",
+        "status": "done"
+      },
+      {
+        "name": "Grid and axes",
+        "status": "done"
+      },
+      {
+        "name": "Input handling",
+        "status": "partial"
+      },
+      {
+        "name": "Frame timing",
+        "status": "partial"
+      },
+      {
+        "name": "Logging and diagnostics",
+        "status": "partial"
+      },
+      {
+        "name": "Automated tests",
+        "status": "done"
+      },
+      {
+        "name": "Performance measurements",
+        "status": "partial"
+      },
+      {
+        "name": "Task scheduling",
+        "status": "planned"
+      },
+      {
+        "name": "Standalone application lifecycle",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "editor",
+    "name": "Basic editor",
+    "reference": "crates/gana_editor/src/editor.rs",
+    "features": [
+      {
+        "name": "Object selection",
+        "status": "done"
+      },
+      {
+        "name": "Move, rotate and scale",
+        "status": "done"
+      },
+      {
+        "name": "Scene hierarchy",
+        "status": "done"
+      },
+      {
+        "name": "Parenting",
+        "status": "partial"
+      },
+      {
+        "name": "Inspector",
+        "status": "done"
+      },
+      {
+        "name": "Duplicate and delete",
+        "status": "done"
+      },
+      {
+        "name": "Snapping",
+        "status": "done"
+      },
+      {
+        "name": "Undo and redo",
+        "status": "done"
+      },
+      {
+        "name": "Scene save and load",
+        "status": "done"
+      },
+      {
+        "name": "Command search",
+        "status": "done"
+      },
+      {
+        "name": "Dockable panels",
+        "status": "planned"
+      },
+      {
+        "name": "Tooltips",
+        "status": "planned"
+      },
+      {
+        "name": "World-preserving reparenting",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "assets",
+    "name": "Assets and materials",
+    "reference": "crates/gana_assets/src/lib.rs",
+    "features": [
+      {
+        "name": "Static glTF and GLB",
+        "status": "done"
+      },
+      {
+        "name": "Asset browser",
+        "status": "partial"
+      },
+      {
+        "name": "Asset identifiers",
+        "status": "done"
+      },
+      {
+        "name": "Dependency tracking",
+        "status": "planned"
+      },
+      {
+        "name": "Material editing",
+        "status": "partial"
+      },
+      {
+        "name": "Base-color textures",
+        "status": "partial"
+      },
+      {
+        "name": "Normal maps",
+        "status": "partial"
+      },
+      {
+        "name": "Smooth normals",
+        "status": "done"
+      },
+      {
+        "name": "Roughness and metallic maps",
+        "status": "planned"
+      },
+      {
+        "name": "External asset cache",
+        "status": "planned"
+      },
+      {
+        "name": "Prefabs",
+        "status": "planned"
+      },
+      {
+        "name": "Level-of-detail generation",
+        "status": "planned"
+      },
+      {
+        "name": "Asset conversion pipeline",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "rendering",
+    "name": "Rendering",
+    "reference": "crates/gana_editor/src/render.rs",
+    "features": [
+      {
+        "name": "Rasterized preview",
+        "status": "partial"
+      },
+      {
+        "name": "Directional lighting",
+        "status": "done"
+      },
+      {
+        "name": "Ambient brightness",
+        "status": "done"
+      },
+      {
+        "name": "Directional shadow maps",
+        "status": "partial"
+      },
+      {
+        "name": "Shadow quality controls",
+        "status": "done"
+      },
+      {
+        "name": "Point lights",
+        "status": "planned"
+      },
+      {
+        "name": "Spot lights",
+        "status": "planned"
+      },
+      {
+        "name": "Physically based materials",
+        "status": "planned"
+      },
+      {
+        "name": "Cascaded shadows",
+        "status": "planned"
+      },
+      {
+        "name": "Environment lighting",
+        "status": "planned"
+      },
+      {
+        "name": "Reflection probes",
+        "status": "planned"
+      },
+      {
+        "name": "Ambient occlusion",
+        "status": "planned"
+      },
+      {
+        "name": "Anti-aliasing",
+        "status": "planned"
+      },
+      {
+        "name": "HDR and tone mapping",
+        "status": "planned"
+      },
+      {
+        "name": "Visibility culling",
+        "status": "planned"
+      },
+      {
+        "name": "GPU instancing",
+        "status": "planned"
+      },
+      {
+        "name": "GPU profiling",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "landscape",
+    "name": "Landscape",
+    "reference": "docs/roadmap.md",
+    "features": [
+      {
+        "name": "Heightmap import and export",
+        "status": "planned"
+      },
+      {
+        "name": "Terrain sculpting",
+        "status": "planned"
+      },
+      {
+        "name": "Terrain painting",
+        "status": "planned"
+      },
+      {
+        "name": "Terrain level of detail",
+        "status": "planned"
+      },
+      {
+        "name": "Vegetation placement",
+        "status": "planned"
+      },
+      {
+        "name": "Roads and paths",
+        "status": "planned"
+      },
+      {
+        "name": "Water surfaces",
+        "status": "planned"
+      },
+      {
+        "name": "Terrain collision",
+        "status": "planned"
+      },
+      {
+        "name": "Volumetric terrain",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "runtime",
+    "name": "Playable runtime and physics",
+    "reference": "docs/roadmap.md",
+    "features": [
+      {
+        "name": "Play, pause and stop",
+        "status": "planned"
+      },
+      {
+        "name": "Runtime input mapping",
+        "status": "planned"
+      },
+      {
+        "name": "Game cameras",
+        "status": "planned"
+      },
+      {
+        "name": "Fixed-step simulation",
+        "status": "planned"
+      },
+      {
+        "name": "Rigid bodies",
+        "status": "planned"
+      },
+      {
+        "name": "Collision and triggers",
+        "status": "planned"
+      },
+      {
+        "name": "Raycasts and shape casts",
+        "status": "planned"
+      },
+      {
+        "name": "Joints and constraints",
+        "status": "planned"
+      },
+      {
+        "name": "Character controller",
+        "status": "planned"
+      },
+      {
+        "name": "Physics debugging",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "scripting",
+    "name": "Visual scripting",
+    "reference": "docs/roadmap.md",
+    "features": [
+      {
+        "name": "Graph editor",
+        "status": "planned"
+      },
+      {
+        "name": "Typed connections",
+        "status": "planned"
+      },
+      {
+        "name": "Events and variables",
+        "status": "planned"
+      },
+      {
+        "name": "Conditions and loops",
+        "status": "planned"
+      },
+      {
+        "name": "Functions and timers",
+        "status": "planned"
+      },
+      {
+        "name": "Reusable graphs",
+        "status": "planned"
+      },
+      {
+        "name": "Validation",
+        "status": "planned"
+      },
+      {
+        "name": "Runtime execution",
+        "status": "planned"
+      },
+      {
+        "name": "Graph debugging",
+        "status": "planned"
+      },
+      {
+        "name": "Code-free game export",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "world",
+    "name": "Massive open worlds",
+    "reference": "docs/roadmap.md",
+    "features": [
+      {
+        "name": "World partitioning",
+        "status": "planned"
+      },
+      {
+        "name": "Background streaming",
+        "status": "planned"
+      },
+      {
+        "name": "Terrain streaming",
+        "status": "planned"
+      },
+      {
+        "name": "Texture streaming",
+        "status": "planned"
+      },
+      {
+        "name": "Large-world coordinates",
+        "status": "planned"
+      },
+      {
+        "name": "Hierarchical level of detail",
+        "status": "planned"
+      },
+      {
+        "name": "Memory budgets",
+        "status": "planned"
+      },
+      {
+        "name": "Persistent world changes",
+        "status": "planned"
+      },
+      {
+        "name": "Distance-based simulation",
+        "status": "planned"
+      },
+      {
+        "name": "Vegetation scaling",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "animation",
+    "name": "Characters and animation",
+    "reference": "docs/roadmap.md",
+    "features": [
+      {
+        "name": "Skeletal meshes",
+        "status": "planned"
+      },
+      {
+        "name": "Animation import",
+        "status": "planned"
+      },
+      {
+        "name": "Animation playback",
+        "status": "planned"
+      },
+      {
+        "name": "Blending",
+        "status": "planned"
+      },
+      {
+        "name": "State machines",
+        "status": "planned"
+      },
+      {
+        "name": "Animation events",
+        "status": "planned"
+      },
+      {
+        "name": "Inverse kinematics",
+        "status": "planned"
+      },
+      {
+        "name": "Root motion",
+        "status": "planned"
+      },
+      {
+        "name": "Retargeting",
+        "status": "planned"
+      },
+      {
+        "name": "Facial animation",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "navigation",
+    "name": "AI and navigation",
+    "reference": "docs/roadmap.md",
+    "features": [
+      {
+        "name": "Navigation meshes",
+        "status": "planned"
+      },
+      {
+        "name": "Pathfinding",
+        "status": "planned"
+      },
+      {
+        "name": "Dynamic obstacles",
+        "status": "planned"
+      },
+      {
+        "name": "Crowd movement",
+        "status": "planned"
+      },
+      {
+        "name": "Waypoints",
+        "status": "planned"
+      },
+      {
+        "name": "Perception",
+        "status": "planned"
+      },
+      {
+        "name": "Behavior trees",
+        "status": "planned"
+      },
+      {
+        "name": "AI debugging",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "effects",
+    "name": "Audio, effects and atmosphere",
+    "reference": "docs/roadmap.md",
+    "features": [
+      {
+        "name": "Spatial audio",
+        "status": "planned"
+      },
+      {
+        "name": "Audio mixing",
+        "status": "planned"
+      },
+      {
+        "name": "Audio zones",
+        "status": "planned"
+      },
+      {
+        "name": "Particle systems",
+        "status": "planned"
+      },
+      {
+        "name": "Decals",
+        "status": "planned"
+      },
+      {
+        "name": "Weather",
+        "status": "planned"
+      },
+      {
+        "name": "Sky and atmosphere",
+        "status": "planned"
+      },
+      {
+        "name": "Fog",
+        "status": "planned"
+      },
+      {
+        "name": "Water and vegetation animation",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "tools",
+    "name": "Production tools",
+    "reference": "docs/roadmap.md",
+    "features": [
+      {
+        "name": "UI designer",
+        "status": "planned"
+      },
+      {
+        "name": "Menus and HUDs",
+        "status": "planned"
+      },
+      {
+        "name": "Cinematic timeline",
+        "status": "planned"
+      },
+      {
+        "name": "Camera sequencing",
+        "status": "planned"
+      },
+      {
+        "name": "Save games",
+        "status": "planned"
+      },
+      {
+        "name": "Localization",
+        "status": "planned"
+      },
+      {
+        "name": "Project templates",
+        "status": "planned"
+      },
+      {
+        "name": "Plugin SDK",
+        "status": "planned"
+      },
+      {
+        "name": "Standalone packaging",
+        "status": "planned"
+      },
+      {
+        "name": "Crash reporting",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "network",
+    "name": "Multiplayer",
+    "reference": "docs/roadmap.md",
+    "features": [
+      {
+        "name": "Network transport",
+        "status": "planned"
+      },
+      {
+        "name": "Session management",
+        "status": "planned"
+      },
+      {
+        "name": "Dedicated server",
+        "status": "planned"
+      },
+      {
+        "name": "Authority and replication",
+        "status": "planned"
+      },
+      {
+        "name": "Prediction",
+        "status": "planned"
+      },
+      {
+        "name": "Reconciliation",
+        "status": "planned"
+      },
+      {
+        "name": "Interpolation",
+        "status": "planned"
+      },
+      {
+        "name": "Connection recovery",
+        "status": "planned"
+      },
+      {
+        "name": "Network debugging",
+        "status": "planned"
+      },
+      {
+        "name": "Multiplayer tests",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "optimization",
+    "name": "Advanced optimization",
+    "reference": "docs/roadmap.md",
+    "features": [
+      {
+        "name": "GPU-driven rendering",
+        "status": "planned"
+      },
+      {
+        "name": "Advanced visibility",
+        "status": "planned"
+      },
+      {
+        "name": "Temporal upscaling",
+        "status": "planned"
+      },
+      {
+        "name": "Dynamic resolution",
+        "status": "planned"
+      },
+      {
+        "name": "Virtual texturing",
+        "status": "planned"
+      },
+      {
+        "name": "Indirect lighting",
+        "status": "planned"
+      },
+      {
+        "name": "Shader caching",
+        "status": "planned"
+      },
+      {
+        "name": "CPU job scheduling",
+        "status": "planned"
+      },
+      {
+        "name": "Memory profiling",
+        "status": "planned"
+      },
+      {
+        "name": "Hardware presets",
+        "status": "planned"
+      },
+      {
+        "name": "Performance regression tests",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "id": "readiness",
+    "name": "Production readiness",
+    "reference": "docs/roadmap.md",
+    "features": [
+      {
+        "name": "Windows validation",
+        "status": "partial"
+      },
+      {
+        "name": "Linux validation",
+        "status": "partial"
+      },
+      {
+        "name": "macOS validation",
+        "status": "planned"
+      },
+      {
+        "name": "Versioned formats and migrations",
+        "status": "partial"
+      },
+      {
+        "name": "License tracking",
+        "status": "partial"
+      },
+      {
+        "name": "Integration tests",
+        "status": "partial"
+      },
+      {
+        "name": "Stress and stability tests",
+        "status": "planned"
+      },
+      {
+        "name": "Large-world benchmarks",
+        "status": "planned"
+      },
+      {
+        "name": "Release automation",
+        "status": "planned"
+      },
+      {
+        "name": "Production documentation",
+        "status": "partial"
+      }
+    ]
+  }
+]

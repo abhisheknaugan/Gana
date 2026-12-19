@@ -1,5 +1,7 @@
 # Development roadmap
 
+The [progress dashboard](https://abhisheknaugan.github.io/Gana/progress.html) tracks individual features. Update `docs/progress.json` when feature behavior changes, then run `python tools/build_progress.py` and commit the generated files in `site`. Run `python tools/build_progress.py --check` to check for stale output. The Pages workflow validates and publishes the dashboard on pushes to main.
+
 The levels below define the intended scope and order. A feature is complete when its behavior is implemented, tested and documented. Work can cross levels when a dependency requires it. Record the reason and keep the original deliverables visible.
 
 ## Current progress
