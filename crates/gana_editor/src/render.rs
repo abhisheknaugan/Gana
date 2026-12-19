@@ -1,6 +1,7 @@
 use crate::{
     editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, PANEL, TOP},
     native::*,
+    normal_preview,
 };
 use gana_core::Material;
 use std::{cell::RefCell, collections::HashMap};
@@ -10,14 +11,8 @@ thread_local! {
     static TEXTURES: RefCell<HashMap<(u64, usize), u32>> = RefCell::new(HashMap::new());
 }
 
-fn bind_texture(asset: &gana_core::MeshAsset, slot: Option<usize>) {
-    let Some((index, texture)) = slot.and_then(|i| asset.mesh.textures().get(i).map(|t| (i, t)))
-    else {
-        unsafe {
-            glDisable(TEXTURE_2D);
-        }
-        return;
-    };
+fn texture_id(asset: &gana_core::MeshAsset, slot: Option<usize>) -> Option<u32> {
+    let (index, texture) = slot.and_then(|i| asset.mesh.textures().get(i).map(|t| (i, t)))?;
     let id = TEXTURES.with(|cache| {
         let mut cache = cache.borrow_mut();
         *cache.entry((asset.id, index)).or_insert_with(|| unsafe {
@@ -40,10 +35,29 @@ fn bind_texture(asset: &gana_core::MeshAsset, slot: Option<usize>) {
             id
         })
     });
+    Some(id)
+}
+
+fn bind_texture(id: Option<u32>) {
     unsafe {
-        glEnable(TEXTURE_2D);
-        glBindTexture(TEXTURE_2D, id);
+        if let Some(id) = id {
+            glEnable(TEXTURE_2D);
+            glBindTexture(TEXTURE_2D, id);
+        } else {
+            glDisable(TEXTURE_2D);
+        }
     }
+}
+
+pub fn shutdown() {
+    normal_preview::shutdown();
+    TEXTURES.with(|cache| {
+        for (_, id) in cache.borrow_mut().drain() {
+            unsafe {
+                glDeleteTextures(1, &id);
+            }
+        }
+    });
 }
 
 const COLOR: u32 = 0x4000;
@@ -191,6 +205,8 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
         }
         if let Some(asset) = asset {
             let mut current = None;
+            let mut shader = false;
+            let mut material = Material::default();
             for (index, (triangle, &shade)) in asset
                 .mesh
                 .triangles()
@@ -205,6 +221,13 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
                             glEnd();
                         }
                     }
+                    normal_preview::disable();
+                    material = e.scene.objects[i]
+                        .material
+                        .or_else(|| {
+                            slot.and_then(|s| asset.mesh.materials().get(s as usize).copied())
+                        })
+                        .unwrap_or_default();
                     let texture = slot
                         .and_then(|s| {
                             asset
@@ -215,24 +238,37 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
                                 .flatten()
                         })
                         .map(|s| s as usize);
-                    bind_texture(asset, texture);
+                    let normal = slot.and_then(|s| {
+                        asset
+                            .mesh
+                            .normal_textures()
+                            .get(s as usize)
+                            .copied()
+                            .flatten()
+                    });
+                    let normal_id =
+                        normal.and_then(|n| texture_id(asset, Some(n.texture as usize)));
+                    let base_id = texture_id(asset, texture);
+                    bind_texture(base_id);
+                    shader = match (normal, normal_id) {
+                        (Some(n), Some(id)) => {
+                            normal_preview::enable(n, id, base_id.is_some(), material)
+                        }
+                        _ => false,
+                    };
                     unsafe {
                         glBegin(0x0004);
                     }
                     current = Some(slot);
                 }
-                let material = e.scene.objects[i]
-                    .material
-                    .or_else(|| {
-                        asset
-                            .mesh
-                            .triangle_materials()
-                            .get(index)
-                            .and_then(|&slot| asset.mesh.materials().get(slot as usize))
-                            .copied()
-                    })
-                    .unwrap_or_default();
-                surface(material, shade);
+                if shader {
+                    let n = asset.mesh.face_normals()[index];
+                    unsafe {
+                        glNormal3f(n[0], n[1], n[2]);
+                    }
+                } else {
+                    surface(material, shade);
+                }
                 for &index in triangle {
                     if let Some(uv) = asset.mesh.texcoords().get(index as usize) {
                         unsafe {
@@ -260,6 +296,7 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
             glEnd();
             glDisable(TEXTURE_2D);
         }
+        normal_preview::disable();
         if e.selected == Some(i) {
             unsafe {
                 glPushMatrix();

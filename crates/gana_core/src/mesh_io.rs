@@ -1,6 +1,6 @@
 use crate::{
     mesh::{MAX_TRIANGLES, MAX_VERTICES},
-    Material, Mesh, MeshAsset, Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE,
+    Material, Mesh, MeshAsset, NormalTexture, Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE,
 };
 use std::fmt::Write;
 
@@ -45,6 +45,14 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
                 asset.mesh.material_textures()[i].map_or(-1, i64::from)
             )
             .map_err(|e| e.to_string())?;
+            let normal = asset.mesh.normal_textures().get(i).copied().flatten();
+            write!(
+                out,
+                " {} {:08x}",
+                normal.map_or(-1, |n| i64::from(n.texture)),
+                normal.map_or(1.0, |n| n.scale).to_bits()
+            )
+            .map_err(|e| e.to_string())?;
         }
         out.push('\n');
     }
@@ -87,6 +95,7 @@ pub fn decode<'a>(
     lines: &mut impl Iterator<Item = &'a str>,
     has_materials: bool,
     has_textures: bool,
+    has_normals: bool,
 ) -> Result<MeshAsset, String> {
     let invalid = || "Invalid mesh data".to_string();
     let fields: Vec<_> = header.split_whitespace().collect();
@@ -140,6 +149,7 @@ pub fn decode<'a>(
     }
     let mut materials = Vec::with_capacity(nm);
     let mut material_textures = Vec::with_capacity(nm);
+    let mut normal_textures = Vec::with_capacity(nm);
     for _ in 0..nm {
         let parts: Vec<_> = lines
             .next()
@@ -150,7 +160,7 @@ pub fn decode<'a>(
             return Err(invalid());
         }
         if nx > 0 {
-            if parts.len() != 8 {
+            if parts.len() != if has_normals { 10 } else { 8 } {
                 return Err(invalid());
             }
             materials.push(read_material(&parts[1..7])?);
@@ -162,6 +172,21 @@ pub fn decode<'a>(
             } else {
                 return Err(invalid());
             });
+            if has_normals {
+                let slot = parts[8].parse::<i64>().map_err(|_| invalid())?;
+                let scale =
+                    f32::from_bits(u32::from_str_radix(parts[9], 16).map_err(|_| invalid())?);
+                normal_textures.push(if slot == -1 {
+                    None
+                } else if slot >= 0 && slot < nx as i64 {
+                    Some(NormalTexture {
+                        texture: slot as u32,
+                        scale,
+                    })
+                } else {
+                    return Err(invalid());
+                });
+            }
         } else {
             materials.push(read_material(&parts[1..])?);
         }
@@ -249,6 +274,9 @@ pub fn decode<'a>(
     }
     if nx > 0 {
         mesh = mesh.with_textures(texcoords, textures, material_textures)?;
+        if has_normals {
+            mesh = mesh.with_normal_textures(normal_textures)?;
+        }
     }
     let asset = MeshAsset::new(name, mesh)?;
     if asset.id != id {

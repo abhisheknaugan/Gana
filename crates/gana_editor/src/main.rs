@@ -7,6 +7,8 @@ mod math;
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]
+mod normal_preview;
+#[cfg(windows)]
 mod render;
 #[cfg(windows)]
 mod windows;

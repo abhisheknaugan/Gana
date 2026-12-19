@@ -1,0 +1,247 @@
+//! Optional compatibility-profile shader for the editor's normal map preview.
+use crate::native::*;
+use gana_core::{Material, NormalTexture};
+use std::{cell::RefCell, ffi::c_void};
+
+const VERTEX: &str = r#"
+#version 120
+varying vec3 eye_pos;
+varying vec3 eye_normal;
+varying vec2 uv;
+void main() {
+    vec4 p = gl_ModelViewMatrix * gl_Vertex;
+    eye_pos = p.xyz;
+    eye_normal = gl_NormalMatrix * gl_Normal;
+    uv = gl_MultiTexCoord0.xy;
+    gl_Position = gl_ProjectionMatrix * p;
+}
+"#;
+const FRAGMENT: &str = r#"
+#version 120
+uniform sampler2D base_map;
+uniform sampler2D normal_map;
+uniform int has_base;
+uniform vec4 base_color;
+uniform float roughness;
+uniform float metallic;
+uniform float normal_scale;
+varying vec3 eye_pos;
+varying vec3 eye_normal;
+varying vec2 uv;
+void main() {
+    vec3 n = normalize(eye_normal);
+    vec3 px = dFdx(eye_pos), py = dFdy(eye_pos);
+    vec2 ux = dFdx(uv), uy = dFdy(uv);
+    float det = ux.x * uy.y - ux.y * uy.x;
+    if (abs(det) > 0.000001) {
+        vec3 t = (px * uy.y - py * ux.y) / det;
+        t -= n * dot(n, t);
+        if (length(t) > 0.000001) {
+            t = normalize(t);
+            vec3 b = normalize(cross(n, t));
+            vec3 raw_b = (py * ux.x - px * uy.x) / det;
+            if (dot(b, raw_b) < 0.0) b = -b;
+            vec3 m = texture2D(normal_map, uv).xyz * 2.0 - 1.0;
+            m.xy *= normal_scale;
+            vec3 mapped = t * m.x + b * m.y + n * m.z;
+            if (length(mapped) > 0.000001) n = normalize(mapped);
+        }
+    }
+    vec3 color = base_color.rgb;
+    if (has_base != 0) color *= pow(texture2D(base_map, uv).rgb, vec3(2.2));
+    vec3 light = normalize(vec3(0.35, 0.7, 1.0));
+    vec3 view = normalize(-eye_pos);
+    vec3 half_dir = normalize(light + view);
+    float diffuse = max(dot(n, light), 0.0);
+    float spec = pow(max(dot(n, half_dir), 0.0), mix(96.0, 4.0, roughness));
+    vec3 lit = color * (0.18 + 0.82 * diffuse) * (1.0 - 0.65 * metallic);
+    lit += mix(vec3(0.04), color, metallic) * spec;
+    gl_FragColor = vec4(pow(clamp(lit, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+}
+"#;
+
+type CreateShader = unsafe extern "system" fn(u32) -> u32;
+type ShaderSource = unsafe extern "system" fn(u32, i32, *const *const u8, *const i32);
+type CompileShader = unsafe extern "system" fn(u32);
+type GetShaderiv = unsafe extern "system" fn(u32, u32, *mut i32);
+type GetInfoLog = unsafe extern "system" fn(u32, i32, *mut i32, *mut u8);
+type DeleteShader = unsafe extern "system" fn(u32);
+type CreateProgram = unsafe extern "system" fn() -> u32;
+type AttachShader = unsafe extern "system" fn(u32, u32);
+type LinkProgram = unsafe extern "system" fn(u32);
+type GetProgramiv = unsafe extern "system" fn(u32, u32, *mut i32);
+type UseProgram = unsafe extern "system" fn(u32);
+type DeleteProgram = unsafe extern "system" fn(u32);
+type GetUniform = unsafe extern "system" fn(u32, *const u8) -> i32;
+type Uniform1i = unsafe extern "system" fn(i32, i32);
+type Uniform1f = unsafe extern "system" fn(i32, f32);
+type Uniform4f = unsafe extern "system" fn(i32, f32, f32, f32, f32);
+type ActiveTexture = unsafe extern "system" fn(u32);
+
+struct Api {
+    use_program: UseProgram,
+    delete_program: DeleteProgram,
+    active_texture: ActiveTexture,
+    uniform1i: Uniform1i,
+    uniform1f: Uniform1f,
+    uniform4f: Uniform4f,
+    program: u32,
+    base_map: i32,
+    normal_map: i32,
+    has_base: i32,
+    base_color: i32,
+    roughness: i32,
+    metallic: i32,
+    normal_scale: i32,
+}
+
+unsafe fn initialize() -> Option<Api> {
+    macro_rules! load {
+        ($name:literal, $ty:ty) => {{
+            let p = wglGetProcAddress(concat!($name, "\0").as_ptr());
+            if p.is_null() || p as usize <= 3 || p as usize == usize::MAX {
+                return None;
+            }
+            std::mem::transmute::<*const c_void, $ty>(p)
+        }};
+    }
+    let create = load!("glCreateShader", CreateShader);
+    let source = load!("glShaderSource", ShaderSource);
+    let compile = load!("glCompileShader", CompileShader);
+    let shader_iv = load!("glGetShaderiv", GetShaderiv);
+    let shader_log = load!("glGetShaderInfoLog", GetInfoLog);
+    let delete_shader = load!("glDeleteShader", DeleteShader);
+    let create_program = load!("glCreateProgram", CreateProgram);
+    let attach = load!("glAttachShader", AttachShader);
+    let link = load!("glLinkProgram", LinkProgram);
+    let program_iv = load!("glGetProgramiv", GetProgramiv);
+    let program_log = load!("glGetProgramInfoLog", GetInfoLog);
+    let use_program = load!("glUseProgram", UseProgram);
+    let delete_program = load!("glDeleteProgram", DeleteProgram);
+    let uniform = load!("glGetUniformLocation", GetUniform);
+    let uniform1i = load!("glUniform1i", Uniform1i);
+    let uniform1f = load!("glUniform1f", Uniform1f);
+    let uniform4f = load!("glUniform4f", Uniform4f);
+    let active_texture = load!("glActiveTexture", ActiveTexture);
+    let mut shaders = Vec::new();
+    for (kind, text) in [(0x8b31, VERTEX), (0x8b30, FRAGMENT)] {
+        let shader = create(kind);
+        let ptr = text.as_ptr();
+        let len = text.len() as i32;
+        source(shader, 1, &ptr, &len);
+        compile(shader);
+        let mut ok = 0;
+        shader_iv(shader, 0x8b81, &mut ok);
+        if ok == 0 {
+            log_error(shader_log, shader, "Normal preview shader");
+            delete_shader(shader);
+            for s in shaders {
+                delete_shader(s);
+            }
+            return None;
+        }
+        shaders.push(shader);
+    }
+    let program = create_program();
+    for &s in &shaders {
+        attach(program, s);
+    }
+    link(program);
+    for s in shaders {
+        delete_shader(s);
+    }
+    let mut ok = 0;
+    program_iv(program, 0x8b82, &mut ok);
+    if ok == 0 {
+        log_error(program_log, program, "Normal preview program");
+        delete_program(program);
+        return None;
+    }
+    let loc = |name: &str| {
+        let mut bytes = name.as_bytes().to_vec();
+        bytes.push(0);
+        uniform(program, bytes.as_ptr())
+    };
+    Some(Api {
+        use_program,
+        delete_program,
+        active_texture,
+        uniform1i,
+        uniform1f,
+        uniform4f,
+        program,
+        base_map: loc("base_map"),
+        normal_map: loc("normal_map"),
+        has_base: loc("has_base"),
+        base_color: loc("base_color"),
+        roughness: loc("roughness"),
+        metallic: loc("metallic"),
+        normal_scale: loc("normal_scale"),
+    })
+}
+
+unsafe fn log_error(get_log: GetInfoLog, id: u32, label: &str) {
+    let mut bytes = [0u8; 4096];
+    let mut len = 0;
+    get_log(id, bytes.len() as i32, &mut len, bytes.as_mut_ptr());
+    let len = (len as usize).min(bytes.len());
+    eprintln!("{label}: {}", String::from_utf8_lossy(&bytes[..len]));
+}
+
+thread_local! {
+    static API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
+}
+
+pub fn enable(normal: NormalTexture, texture_id: u32, has_base: bool, material: Material) -> bool {
+    API.with(|cell| {
+        let mut state = cell.borrow_mut();
+        let api = state.get_or_insert_with(|| unsafe {
+            let api = initialize();
+            if api.is_none() {
+                eprintln!("Normal map preview unavailable -- using the basic viewport preview");
+            }
+            api
+        });
+        let Some(api) = api else { return false };
+        unsafe {
+            (api.use_program)(api.program);
+            (api.active_texture)(0x84c1);
+            glBindTexture(0x0de1, texture_id);
+            (api.active_texture)(0x84c0);
+            (api.uniform1i)(api.base_map, 0);
+            (api.uniform1i)(api.normal_map, 1);
+            (api.uniform1i)(api.has_base, i32::from(has_base));
+            let [r, g, b, a] = material.base_color;
+            (api.uniform4f)(api.base_color, r, g, b, a);
+            (api.uniform1f)(api.roughness, material.roughness);
+            (api.uniform1f)(api.metallic, material.metallic);
+            (api.uniform1f)(api.normal_scale, normal.scale);
+        }
+        true
+    })
+}
+
+pub fn disable() {
+    API.with(|cell| {
+        if let Some(Some(api)) = cell.borrow().as_ref() {
+            unsafe {
+                (api.use_program)(0);
+            }
+        }
+    });
+}
+
+pub fn ready() -> bool {
+    API.with(|cell| matches!(&*cell.borrow(), Some(Some(_))))
+}
+
+pub fn shutdown() {
+    API.with(|cell| {
+        if let Some(Some(api)) = cell.borrow_mut().take() {
+            unsafe {
+                (api.use_program)(0);
+                (api.delete_program)(api.program);
+            }
+        }
+    });
+}

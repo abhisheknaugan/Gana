@@ -1,4 +1,4 @@
-use crate::{Material, Scene, Texture, MAX_TEXTURE_BYTES};
+use crate::{Material, NormalTexture, Scene, Texture, MAX_TEXTURE_BYTES};
 use std::{collections::HashSet, sync::Arc};
 
 pub const MAX_VERTICES: usize = 200_000;
@@ -11,11 +11,13 @@ pub struct Mesh {
     triangles: Vec<[u32; 3]>,
     bounds: [[f32; 3]; 2],
     shades: Vec<f32>,
+    face_normals: Vec<[f32; 3]>,
     materials: Vec<Material>,
     triangle_materials: Vec<u32>,
     texcoords: Vec<[f32; 2]>,
     textures: Vec<Texture>,
     material_textures: Vec<Option<u32>>,
+    normal_textures: Vec<Option<NormalTexture>>,
 }
 
 impl Mesh {
@@ -66,11 +68,13 @@ impl Mesh {
             triangles,
             bounds,
             shades,
+            face_normals: Vec::new(),
             materials: Vec::new(),
             triangle_materials: Vec::new(),
             texcoords: Vec::new(),
             textures: Vec::new(),
             material_textures: Vec::new(),
+            normal_textures: Vec::new(),
         })
     }
     pub fn with_materials(
@@ -120,7 +124,56 @@ impl Mesh {
         self.texcoords = texcoords;
         self.textures = textures;
         self.material_textures = material_textures;
+        self.normal_textures.clear();
+        self.face_normals.clear();
         Ok(self)
+    }
+    pub fn with_normal_textures(
+        mut self,
+        normals: Vec<Option<NormalTexture>>,
+    ) -> Result<Self, String> {
+        if self.textures.is_empty()
+            || normals.len() != self.materials.len()
+            || normals.iter().flatten().any(|n| {
+                n.texture as usize >= self.textures.len()
+                    || !n.scale.is_finite()
+                    || !(-16.0..=16.0).contains(&n.scale)
+            })
+        {
+            return Err("Invalid normal texture data".into());
+        }
+        self.normal_textures = if normals.iter().any(Option::is_some) {
+            normals
+        } else {
+            Vec::new()
+        };
+        self.face_normals = if self.normal_textures.is_empty() {
+            Vec::new()
+        } else {
+            self.triangles
+                .iter()
+                .map(|t| {
+                    let [a, b, c] = t.map(|i| self.vertices[i as usize]);
+                    let u: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
+                    let v: [f32; 3] = std::array::from_fn(|i| c[i] - a[i]);
+                    let n = [
+                        u[1] * v[2] - u[2] * v[1],
+                        u[2] * v[0] - u[0] * v[2],
+                        u[0] * v[1] - u[1] * v[0],
+                    ];
+                    let length = n.iter().map(|x| x * x).sum::<f32>().sqrt();
+                    if length.is_finite() && length > 1e-10 {
+                        n.map(|v| v / length)
+                    } else {
+                        [0., 1., 0.]
+                    }
+                })
+                .collect()
+        };
+        Ok(self)
+    }
+    pub fn normal_textures(&self) -> &[Option<NormalTexture>] {
+        &self.normal_textures
     }
     pub fn texcoords(&self) -> &[[f32; 2]] {
         &self.texcoords
@@ -145,6 +198,9 @@ impl Mesh {
     }
     pub fn shades(&self) -> &[f32] {
         &self.shades
+    }
+    pub fn face_normals(&self) -> &[[f32; 3]] {
+        &self.face_normals
     }
     /// Intersect a ray in mesh space. The direction need not be normalized.
     pub fn ray_hit(&self, origin: [f32; 3], direction: [f32; 3]) -> Option<f32> {
@@ -266,6 +322,17 @@ impl Mesh {
             }
             for slot in &self.material_textures {
                 for b in slot.unwrap_or(u32::MAX).to_le_bytes() {
+                    byte(b);
+                }
+            }
+        }
+        if !self.normal_textures.is_empty() {
+            byte(0xfd);
+            for normal in &self.normal_textures {
+                for b in normal.map_or(u32::MAX, |n| n.texture).to_le_bytes() {
+                    byte(b);
+                }
+                for b in normal.map_or(1.0, |n| n.scale).to_bits().to_le_bytes() {
                     byte(b);
                 }
             }

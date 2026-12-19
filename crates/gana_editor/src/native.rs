@@ -195,6 +195,7 @@ extern "system" {
 #[link(name = "opengl32")]
 extern "system" {
     pub fn wglCreateContext(dc: Handle) -> Handle;
+    pub fn wglGetProcAddress(name: *const u8) -> *const c_void;
     pub fn wglMakeCurrent(dc: Handle, rc: Handle) -> i32;
     pub fn wglDeleteContext(rc: Handle) -> i32;
     pub fn wglUseFontBitmapsW(dc: Handle, first: u32, count: u32, base: u32) -> i32;
@@ -219,6 +220,7 @@ extern "system" {
     pub fn glVertex3f(x: f32, y: f32, z: f32);
     pub fn glColor3f(r: f32, g: f32, b: f32);
     pub fn glTexCoord2f(s: f32, t: f32);
+    pub fn glNormal3f(x: f32, y: f32, z: f32);
     pub fn glGenTextures(n: i32, textures: *mut u32);
     pub fn glDeleteTextures(n: i32, textures: *const u32);
     pub fn glBindTexture(target: u32, texture: u32);

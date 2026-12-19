@@ -2,7 +2,7 @@ use crate::{
     editor::{Command, Editor, Field, Mode, Palette, PaletteLayout, BOTTOM, PANEL, TOP},
     math::V3,
     native::*,
-    render,
+    normal_preview, render,
 };
 use gana_core::{scene_io, Scene};
 use std::{
@@ -34,6 +34,8 @@ struct Window {
     tick: Instant,
     smoke: bool,
     painted: bool,
+    normal_smoke: bool,
+    smoke_error: Option<String>,
 }
 thread_local! { static WINDOW:RefCell<Option<Window>>=const { RefCell::new(None) }; }
 
@@ -388,6 +390,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 .into_owned()
                         };
                         println!("Viewport smoke test -- {w}x{h}, OpenGL {version}, error {err}");
+                        if err != 0 {
+                            win.smoke_error =
+                                Some(format!("OpenGL smoke test failed with error {err}"));
+                        } else if win.normal_smoke && !normal_preview::ready() {
+                            win.smoke_error =
+                                Some("Normal map shader could not be initialized".into());
+                        }
                         PostMessageW(hwnd, 0x8001, 0, 0);
                     }
                 }
@@ -644,6 +653,7 @@ fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
 pub fn run() -> Result<(), String> {
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
+    let normal_smoke = std::env::args().any(|a| a == "--normal-smoke-test");
     let mut editor = Editor::default();
     if asset_smoke {
         let asset = gana_assets::import_gltf(std::path::Path::new("examples/assets/pyramid.gltf"))?;
@@ -652,6 +662,11 @@ pub fn run() -> Result<(), String> {
     if texture_smoke {
         let asset =
             gana_assets::import_gltf(std::path::Path::new("examples/assets/textured-quad.gltf"))?;
+        editor.import_asset(asset);
+    }
+    if normal_smoke {
+        let asset =
+            gana_assets::import_gltf(std::path::Path::new("examples/assets/normal-quad.gltf"))?;
         editor.import_asset(asset);
     }
     unsafe {
@@ -696,7 +711,10 @@ pub fn run() -> Result<(), String> {
                 return Err(e);
             }
         };
-        let smoke = asset_smoke || texture_smoke || std::env::args().any(|a| a == "--smoke-test");
+        let smoke = asset_smoke
+            || texture_smoke
+            || normal_smoke
+            || std::env::args().any(|a| a == "--smoke-test");
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
                 editor,
@@ -706,6 +724,8 @@ pub fn run() -> Result<(), String> {
                 tick: Instant::now(),
                 smoke,
                 painted: false,
+                normal_smoke,
+                smoke_error: None,
             })
         });
         ShowWindow(hwnd, 1);
@@ -719,14 +739,17 @@ pub fn run() -> Result<(), String> {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        WINDOW.with(|s| {
+        let error = WINDOW.with(|s| {
             if let Some(win) = s.borrow_mut().take() {
+                render::shutdown();
                 glDeleteLists(win.font, 96);
                 wglMakeCurrent(0, 0);
                 wglDeleteContext(win.rc);
                 ReleaseDC(hwnd, win.dc);
+                return win.smoke_error;
             }
+            None
         });
-        Ok(())
+        error.map_or(Ok(()), Err)
     }
 }

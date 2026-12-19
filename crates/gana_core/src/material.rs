@@ -55,3 +55,9 @@ impl Material {
         }
     }
 }
+/// A tangent-space normal map using the mesh's first UV set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NormalTexture {
+    pub texture: u32,
+    pub scale: f32,
+}

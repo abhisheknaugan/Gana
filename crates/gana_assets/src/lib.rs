@@ -3,7 +3,7 @@
 mod png;
 #[cfg(test)]
 mod tests;
-use gana_core::{Affine, Material, Mesh, MeshAsset, Texture, MAX_TEXTURE_BYTES};
+use gana_core::{Affine, Material, Mesh, MeshAsset, NormalTexture, Texture, MAX_TEXTURE_BYTES};
 use json::JsonValue;
 use std::{
     collections::HashSet,
@@ -415,19 +415,16 @@ struct Geometry {
     textures: Vec<Texture>,
     image_indices: Vec<usize>,
     material_textures: Vec<Option<u32>>,
+    normal_textures: Vec<Option<NormalTexture>>,
 }
 
-fn base_color_texture(
+fn texture_info(
     doc: &JsonValue,
-    primitive: &JsonValue,
+    info: &JsonValue,
     buffers: &[Vec<u8>],
     base: &Path,
     geometry: &mut Geometry,
 ) -> Result<Option<u32>, String> {
-    let Some(index) = primitive["material"].as_f64() else {
-        return Ok(None);
-    };
-    let info = &doc["materials"][index as usize]["pbrMetallicRoughness"]["baseColorTexture"];
     if info.is_null() {
         return Ok(None);
     }
@@ -554,8 +551,39 @@ fn append_mesh(
         }
         let position = number(&primitive["attributes"]["POSITION"], "POSITION accessor")?;
         let (positions, _) = accessor(doc, buffers, position, "VEC3", 3, &[5126])?;
-        let texture = base_color_texture(doc, primitive, buffers, base_path, geometry)?;
-        let uv = if texture.is_some() {
+        let material_index = if primitive["material"].is_null() {
+            None
+        } else {
+            Some(number(&primitive["material"], "material index")?)
+        };
+        let source_material = material_index
+            .map(|i| &doc["materials"][i])
+            .unwrap_or(&JsonValue::Null);
+        let texture = texture_info(
+            doc,
+            &source_material["pbrMetallicRoughness"]["baseColorTexture"],
+            buffers,
+            base_path,
+            geometry,
+        )?;
+        let normal_info = &source_material["normalTexture"];
+        let normal =
+            if let Some(texture) = texture_info(doc, normal_info, buffers, base_path, geometry)? {
+                let scale = if normal_info["scale"].is_null() {
+                    1.0
+                } else {
+                    normal_info["scale"]
+                        .as_f32()
+                        .ok_or("Invalid normal scale")?
+                };
+                if !scale.is_finite() || !(-16.0..=16.0).contains(&scale) {
+                    return Err("Normal scale must be between -16 and 16".into());
+                }
+                Some(NormalTexture { texture, scale })
+            } else {
+                None
+            };
+        let uv = if texture.is_some() || normal.is_some() {
             let index = number(
                 &primitive["attributes"]["TEXCOORD_0"],
                 "TEXCOORD_0 accessor",
@@ -634,12 +662,11 @@ fn append_mesh(
             return Err("Invalid or oversized triangle indices".into());
         }
         let mat = material(doc, primitive)?;
-        let slot = if let Some(i) = geometry
-            .materials
-            .iter()
-            .enumerate()
-            .position(|(i, m)| *m == mat && geometry.material_textures[i] == texture)
-        {
+        let slot = if let Some(i) = geometry.materials.iter().enumerate().position(|(i, m)| {
+            *m == mat
+                && geometry.material_textures[i] == texture
+                && geometry.normal_textures[i] == normal
+        }) {
             i
         } else {
             if geometry.materials.len() >= 4096 {
@@ -647,6 +674,7 @@ fn append_mesh(
             }
             geometry.materials.push(mat);
             geometry.material_textures.push(texture);
+            geometry.normal_textures.push(normal);
             geometry.materials.len() - 1
         };
         for t in indices.as_chunks::<3>().0 {
@@ -740,6 +768,7 @@ fn convert(
             geometry.textures,
             geometry.material_textures,
         )?;
+        mesh = mesh.with_normal_textures(geometry.normal_textures)?;
     }
     MeshAsset::new(name, mesh)
 }
