@@ -1,4 +1,4 @@
-use crate::editor::{Command, TOP};
+use crate::editor::{Command, Editor, BOTTOM, PANEL, TOP};
 
 pub struct Tool {
     pub x: i32,
@@ -83,15 +83,161 @@ pub fn hit(x: i32, y: i32) -> Option<usize> {
         .position(|tool| (tool.x..tool.x + tool.width).contains(&x))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Hint {
+    pub x: i32,
+    pub y: i32,
+    pub text: &'static str,
+}
+
+pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint> {
+    if editor.palette.is_some() || editor.drag.is_some() || editor.right_drag.is_some() {
+        return None;
+    }
+    if let Some(index) = hit(x, y) {
+        let tool = &TOOLS[index];
+        return Some(Hint {
+            x: tool.x,
+            y: 10,
+            text: tool.hint,
+        });
+    }
+    let left = (w - PANEL).max(1);
+    let local = x - left;
+    if !(0..PANEL).contains(&local) || y < TOP || y >= h - BOTTOM {
+        return None;
+    }
+    let hint = |top, text| {
+        Some(Hint {
+            x: left + 12,
+            y: top,
+            text,
+        })
+    };
+    if (56..86).contains(&y) {
+        return match local {
+            0..=72 => hint(56, "Scene  --  Show scene objects"),
+            76..=150 => hint(56, "Assets  --  Show imported meshes"),
+            184..=259 => hint(56, "Import a glTF or GLB mesh  --  Ctrl+I"),
+            _ => None,
+        };
+    }
+    if (88..256).contains(&y) {
+        let row = ((y - 88) / 24) as usize;
+        if row >= 7 || !(8..252).contains(&local) {
+            return None;
+        }
+        let index = if editor.asset_view {
+            editor.asset_scroll
+        } else {
+            editor.list_scroll
+        } + row;
+        return if editor.asset_view && index < editor.scene.assets.len() {
+            hint(88 + row as i32 * 24, "Place this mesh in the scene")
+        } else if !editor.asset_view && index < editor.scene.objects.len() {
+            hint(
+                88 + row as i32 * 24,
+                if editor.parenting.is_some() {
+                    "Choose this object as parent"
+                } else {
+                    "Select this scene object"
+                },
+            )
+        } else {
+            None
+        };
+    }
+    if (266..300).contains(&y) {
+        return if editor.lighting_view {
+            match local {
+                0..=185 => hint(266, "Back to the inspector"),
+                198..=259 => hint(266, "Reset scene lighting"),
+                _ => None,
+            }
+        } else {
+            match local {
+                0..=112 => hint(266, "Inspect object properties"),
+                114..=185 => hint(266, "Edit the object material"),
+                198..=259 if editor.material_view => hint(266, "Reset the material override"),
+                198..=259 => hint(266, "Edit scene lighting"),
+                _ => None,
+            }
+        };
+    }
+    let field_index = |start: i32, count: i32| {
+        let dy = y - start;
+        (dy >= 0 && dy / 34 < count && dy % 34 < 26).then_some((dy / 34) as usize)
+    };
+    if editor.lighting_view {
+        if (136..248).contains(&local) {
+            if let Some(i) = field_index(326, 5) {
+                return hint(
+                    326 + i as i32 * 34,
+                    [
+                        "Light direction toward X",
+                        "Light direction toward Y",
+                        "Light direction toward Z",
+                        "Directional light intensity",
+                        "Ambient brightness",
+                    ][i],
+                );
+            }
+            if (506..532).contains(&y) {
+                return hint(506, "Toggle directional shadows");
+            }
+            if (543..569).contains(&y) && local < 247 && (local - 136) % 37 < 36 {
+                return hint(543, "Set shadow map quality");
+            }
+        }
+    } else if editor
+        .selected
+        .and_then(|i| editor.scene.objects.get(i))
+        .is_some()
+    {
+        if editor.material_view {
+            if (136..248).contains(&local) {
+                if let Some(i) = field_index(326, 6) {
+                    return hint(
+                        326 + i as i32 * 34,
+                        [
+                            "Red base color",
+                            "Green base color",
+                            "Blue base color",
+                            "Material opacity",
+                            "Surface roughness",
+                            "Metallic amount",
+                        ][i],
+                    );
+                }
+            }
+        } else if (12..248).contains(&local) && (310..336).contains(&y) {
+            return hint(310, "Edit the object name");
+        } else if !editor.material_view {
+            for (top, text) in [
+                (366, "Local position in scene units"),
+                (425, "Local rotation in degrees"),
+                (484, "Local scale factor"),
+            ] {
+                if (top..top + 26).contains(&y)
+                    && (12..248).contains(&local)
+                    && (local - 12) % 80 < 74
+                {
+                    return hint(top, text);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[derive(Default)]
 pub struct Hover {
-    target: Option<usize>,
+    target: Option<Hint>,
     pub visible: bool,
 }
 
 impl Hover {
-    pub fn update(&mut self, x: i32, y: i32) -> bool {
-        let target = hit(x, y);
+    pub fn update(&mut self, target: Option<Hint>) -> bool {
         if target == self.target {
             return false;
         }
@@ -105,14 +251,12 @@ impl Hover {
         self.visible = false;
     }
 
-    pub fn reveal(&mut self, x: i32, y: i32) {
-        self.visible = self.target.is_some() && self.target == hit(x, y);
+    pub fn reveal(&mut self, target: Option<Hint>) {
+        self.visible = self.target.is_some() && self.target == target;
     }
 
-    pub fn current(&self) -> Option<&'static Tool> {
-        self.target
-            .filter(|_| self.visible)
-            .map(|index| &TOOLS[index])
+    pub fn current(&self) -> Option<Hint> {
+        self.target.filter(|_| self.visible)
     }
 }
 
@@ -132,18 +276,44 @@ mod tests {
 
     #[test]
     fn hover_reveals_only_the_current_tool() {
+        let editor = Editor::default();
+        let target = |x| target_at(x, 20, 1000, 700, &editor);
         let mut hover = Hover::default();
-        assert!(hover.update(110, 20));
+        assert!(hover.update(target(110)));
         assert!(hover.current().is_none());
-        hover.reveal(110, 20);
-        assert_eq!(hover.current().unwrap().label, "New");
-        assert!(!hover.update(120, 20));
-        assert!(hover.update(160, 20));
-        hover.reveal(110, 20);
+        hover.reveal(target(110));
+        assert_eq!(hover.current().unwrap().text, TOOLS[0].hint);
+        assert!(!hover.update(target(120)));
+        assert!(hover.update(target(160)));
+        hover.reveal(target(110));
         assert!(hover.current().is_none());
-        hover.reveal(160, 20);
-        assert_eq!(hover.current().unwrap().label, "Open");
+        hover.reveal(target(160));
+        assert_eq!(hover.current().unwrap().text, TOOLS[1].hint);
         hover.clear();
         assert!(hover.current().is_none());
+    }
+
+    #[test]
+    fn panel_hints_follow_visible_controls() {
+        let mut editor = Editor::default();
+        let at = |x, y, e: &Editor| target_at(740 + x, y, 1000, 700, e).map(|h| h.text);
+        assert_eq!(
+            at(190, 70, &editor),
+            Some("Import a glTF or GLB mesh  --  Ctrl+I")
+        );
+        assert_eq!(at(20, 320, &editor), Some("Edit the object name"));
+        assert_eq!(at(20, 430, &editor), Some("Local rotation in degrees"));
+        assert_eq!(at(140, 340, &editor), None);
+        editor.material_view = true;
+        assert_eq!(at(140, 330, &editor), Some("Red base color"));
+        assert_eq!(at(20, 430, &editor), None);
+        editor.lighting_view = true;
+        assert_eq!(at(140, 430, &editor), Some("Directional light intensity"));
+        assert_eq!(at(140, 510, &editor), Some("Toggle directional shadows"));
+        editor.selected = None;
+        assert!(at(140, 330, &editor).is_some());
+        editor.lighting_view = false;
+        assert_eq!(at(20, 320, &editor), None);
+        assert!(target_at(900, 680, 1000, 700, &editor).is_none());
     }
 }

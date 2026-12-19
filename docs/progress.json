@@ -382,8 +382,9 @@
             "evidence": "crates/gana_editor/src/tooltip.rs#hover_reveals_only_the_current_tool"
           },
           {
-            "name": "Contextual hints for inspector and scene controls",
-            "status": "todo"
+            "name": "Scene and inspector hints follow visible controls",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tooltip.rs#panel_hints_follow_visible_controls"
           }
         ]
       },

@@ -837,13 +837,13 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
 
 pub fn draw_tooltip(hover: &tooltip::Hover, w: i32, h: i32, base: u32) {
     let Some(tool) = hover.current() else { return };
-    let width = (tool.hint.len() as f32 * 9. + 24.).min((w - 8).max(1) as f32);
+    let width = (tool.text.len() as f32 * 9. + 24.).min((w - 8).max(1) as f32);
     let x = (tool.x as f32).min((w as f32 - width - 4.).max(4.));
-    let y = 46.;
     if h < 80 {
         return;
     }
+    let y = ((tool.y + 36) as f32).min((h - 34) as f32);
     rect(x, y, width, 30., 0.035);
     border(x, y, width, 30., 0.42);
-    label(base, x + 8., y + 6., tool.hint, 0.95);
+    label(base, x + 8., y + 6., tool.text, 0.95);
 }

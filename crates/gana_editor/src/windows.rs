@@ -626,13 +626,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
             MOVE => {
                 let (x, y) = xy(lp);
-                if e.drag.is_none()
-                    && e.right_drag.is_none()
-                    && e.palette.is_none()
-                    && win.hover.update(x, y)
-                {
+                let (w, h) = dimensions(hwnd);
+                let target = tooltip::target_at(x, y, w, h, e);
+                if win.hover.update(target) {
                     KillTimer(hwnd, 2);
-                    if tooltip::hit(x, y).is_some() {
+                    if target.is_some() {
                         let mut track = TrackMouse {
                             size: std::mem::size_of::<TrackMouse>() as u32,
                             flags: 2,
@@ -664,7 +662,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 KillTimer(hwnd, 2);
                 let mut point = Point::default();
                 if GetCursorPos(&mut point) != 0 && ScreenToClient(hwnd, &mut point) != 0 {
-                    win.hover.reveal(point.x, point.y);
+                    let (w, h) = dimensions(hwnd);
+                    win.hover
+                        .reveal(tooltip::target_at(point.x, point.y, w, h, e));
                 } else {
                     win.hover.clear();
                 }
