@@ -15,6 +15,7 @@ Read `docs/architecture.md`, `docs/roadmap.md` and `docs/editor-design.md` befor
 - Follow the milestone order in the roadmap. Build a small working result at each stage and keep later systems on the roadmap.
 - Preserve the architecture's module boundaries. Add dependencies only when a current feature needs them.
 - Evaluate upstream code for licensing, platform support and integration cost. Keep required notices and record upstream versions. Port or integrate components where appropriate.
+- Treat upstream implementations as a starting point. Look for improvements to performance, memory use, usability and maintainability in Gana's own context. Test promising ideas against a baseline before adopting them. Record results and keep useful upstream fixes in view.
 - Do not mark a feature complete until its behavior is implemented, tested and documented. Report blockers and incomplete work plainly.
 - Run formatting, Clippy and workspace tests for Rust changes. Add tests for behavior changes and benchmarks for performance-sensitive work.
 - Update the README, roadmap and relevant design notes as behavior changes. Keep descriptions accurate about what works today.

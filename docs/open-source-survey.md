@@ -103,4 +103,6 @@ A library being written in Rust or described as optimized does not establish its
 
 For each candidate, record the pinned revision, license, supported platforms, build cost and integration effort. Benchmark a fixed scene on target hardware with the feature enabled and disabled. Track CPU and GPU frame times, frame-time spikes, RAM, VRAM, loading latency and visual quality. Test shutdown, cancellation and repeated loading. Retain a fallback when a feature exceeds its budget.
 
+Use upstream code as a baseline for improvement. Explore Gana-specific changes where measurements or usability tests reveal a problem. Compare the change with the baseline, document the result and keep the simpler implementation when an experiment shows no benefit.
+
 No upstream code has been incorporated as part of this survey.
