@@ -24,6 +24,8 @@ On Windows, the editor command opens the native editor window. On other platform
 | Select an object | Click it in the viewport or scene list |
 | Add a cube | Click + Cube |
 | Move, rotate or scale | Choose a tool or press 1, 2 or 3, then drag an axis handle |
+| Toggle snapping | Click Snap or press G |
+| Find a command | Click Search or press Ctrl+P, then type |
 | Edit properties | Click a name or transform field, type and press Enter |
 | Fly the camera | Hold the right mouse button and use WASD, Q and E |
 | Look or zoom | Drag with the right mouse button or use the mouse wheel |
@@ -34,6 +36,8 @@ On Windows, the editor command opens the native editor window. On other platform
 | Save as | Ctrl+Shift+S |
 
 Escape cancels an active field edit or transform drag. Scenes use the versioned `.gana` format.
+
+Snapping uses 1 unit for movement, 15 degrees for rotation and 0.1 for scale. In command search, use the arrow keys to select a result and Enter to run it.
 
 Windows developers also need the Visual Studio C++ build tools and Windows SDK. See [Windows development](docs/windows-setup.md) for setup and build commands.
 
@@ -48,7 +52,7 @@ Windows developers also need the Visual Studio C++ build tools and Windows SDK. 
 
 ## Current milestone
 
-The viewport prototype includes camera navigation, selection, transform controls, basic undo and redo, and scene save and load. Parenting, snapping, dockable panels and a production graphics backend remain open.
+The viewport prototype includes camera navigation, selection, transform controls, snapping, command search, basic undo and redo, and scene save and load. Parenting, dockable panels and a production graphics backend remain open.
 
 See the [architecture](docs/architecture.md) for system boundaries and the full development sequence. The [roadmap](docs/roadmap.md) tracks planned systems and the [editor design notes](docs/editor-design.md) cover interface guidelines.
 

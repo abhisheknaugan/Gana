@@ -22,3 +22,5 @@ The editor should be easy to understand and leave most of the screen for the vie
 The top bar contains scene actions and transform tools. The viewport occupies the remaining workspace beside a scene list and inspector. The bottom bar shows the current action and navigation shortcuts.
 
 The prototype uses grayscale controls and flat backgrounds. The text renderer currently displays characters outside printable ASCII as question marks, although scene names are stored as UTF-8. A broader text system is still needed.
+
+Command search opens a compact panel over the viewport. Results match command names and shortcuts. Arrow keys, Enter, Escape and clicking a result are supported. Snapping is a visible toolbar toggle with a keyboard shortcut.

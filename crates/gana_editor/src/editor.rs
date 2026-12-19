@@ -9,6 +9,109 @@ pub type ScreenPoint = (f32, f32);
 pub type Gizmo = (ScreenPoint, [ScreenPoint; 3]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    AddCube,
+    Duplicate,
+    Delete,
+    Undo,
+    Redo,
+    Focus,
+    Move,
+    Rotate,
+    Scale,
+    ToggleSnap,
+}
+
+pub const COMMANDS: [(Command, &str, &str); 14] = [
+    (Command::New, "New scene", "Ctrl+N"),
+    (Command::Open, "Open scene", "Ctrl+O"),
+    (Command::Save, "Save scene", "Ctrl+S"),
+    (Command::SaveAs, "Save scene as", "Ctrl+Shift+S"),
+    (Command::AddCube, "Add cube", ""),
+    (Command::Duplicate, "Duplicate object", "Ctrl+D"),
+    (Command::Delete, "Delete object", "Delete"),
+    (Command::Undo, "Undo", "Ctrl+Z"),
+    (Command::Redo, "Redo", "Ctrl+Y"),
+    (Command::Focus, "Focus selection", "F"),
+    (Command::Move, "Move tool", "1"),
+    (Command::Rotate, "Rotate tool", "2"),
+    (Command::Scale, "Scale tool", "3"),
+    (Command::ToggleSnap, "Toggle snapping", "G"),
+];
+
+#[derive(Default)]
+pub struct Palette {
+    pub query: String,
+    pub selected: usize,
+}
+
+impl Palette {
+    pub fn matches(&self) -> Vec<Command> {
+        let query = self.query.to_ascii_lowercase();
+        COMMANDS
+            .iter()
+            .filter(|(_, name, shortcut)| {
+                let text = format!("{name} {shortcut}").to_ascii_lowercase();
+                query.split_whitespace().all(|word| text.contains(word))
+            })
+            .map(|(command, _, _)| *command)
+            .collect()
+    }
+    pub fn step(&mut self, direction: i32) {
+        let count = self.matches().len();
+        if count != 0 {
+            self.selected = (self.selected as i32 + direction).rem_euclid(count as i32) as usize;
+        }
+    }
+    pub fn input(&mut self, ch: char) {
+        if ch == '\u{8}' {
+            self.query.pop();
+        } else if !ch.is_control() && self.query.len() < 80 {
+            self.query.push(ch);
+        } else {
+            return;
+        }
+        self.selected = 0;
+    }
+    pub fn current(&self) -> Option<Command> {
+        self.matches().get(self.selected).copied()
+    }
+}
+
+pub struct PaletteLayout {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+}
+impl PaletteLayout {
+    pub const ROWS: usize = 7;
+    pub fn new(view_width: f32) -> Self {
+        let width = (view_width - 24.).clamp(180., 480.);
+        Self {
+            x: (view_width - width) * 0.5,
+            y: 68.,
+            width,
+        }
+    }
+    pub fn row_y(&self, row: usize) -> f32 {
+        self.y + 76. + row as f32 * 28.
+    }
+    pub fn page(selected: usize) -> usize {
+        selected / Self::ROWS * Self::ROWS
+    }
+    pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
+        if x < self.x || x >= self.x + self.width {
+            return None;
+        }
+        (0..Self::ROWS).find(|&row| (self.row_y(row)..self.row_y(row) + 28.).contains(&y))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Move,
     Rotate,
@@ -47,6 +150,8 @@ pub struct Editor {
     pub drag: Option<Drag>,
     pub right_drag: Option<(i32, i32)>,
     pub list_scroll: usize,
+    pub snap: bool,
+    pub palette: Option<Palette>,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
 }
@@ -65,6 +170,8 @@ impl Default for Editor {
             drag: None,
             right_drag: None,
             list_scroll: 0,
+            snap: false,
+            palette: None,
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -88,6 +195,15 @@ impl Editor {
         }
         self.redo.clear();
         self.dirty = true;
+    }
+    pub fn toggle_snap(&mut self) {
+        self.snap = !self.snap;
+        self.status = if self.snap {
+            "Snapping on"
+        } else {
+            "Snapping off"
+        }
+        .into();
     }
     fn normalize_selection(&mut self) {
         if self.selected.is_some_and(|i| i >= self.scene.objects.len()) {
@@ -309,10 +425,29 @@ impl Editor {
         let t = &mut self.scene.objects[i].transform;
         *t = d.transform.clone();
         match self.mode {
-            Mode::Move => t.position[d.axis] += delta * factor,
-            Mode::Rotate => t.rotation[d.axis] += delta * 0.7,
+            Mode::Move => {
+                let value = t.position[d.axis] + delta * factor;
+                t.position[d.axis] = if self.snap {
+                    snap_value(value, 1.)
+                } else {
+                    value
+                };
+            }
+            Mode::Rotate => {
+                let value = t.rotation[d.axis] + delta * 0.7;
+                t.rotation[d.axis] = if self.snap {
+                    snap_value(value, 15.)
+                } else {
+                    value
+                };
+            }
             Mode::Scale => {
-                t.scale[d.axis] = (t.scale[d.axis] * (delta * 0.01).exp()).clamp(0.001, 10_000.)
+                let value = (t.scale[d.axis] * (delta * 0.01).exp()).clamp(0.001, 10_000.);
+                t.scale[d.axis] = if self.snap {
+                    snap_value(value, 0.1).clamp(0.1, 10_000.)
+                } else {
+                    value
+                };
             }
         }
     }
@@ -365,9 +500,47 @@ impl Editor {
     }
 }
 
+fn snap_value(value: f32, step: f32) -> f32 {
+    (value / step).round() * step
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn command_search_and_navigation() {
+        let mut palette = Palette::default();
+        assert_eq!(palette.matches().len(), COMMANDS.len());
+        palette.step(-1);
+        assert_eq!(palette.current(), Some(Command::ToggleSnap));
+        palette.input('s');
+        palette.input('n');
+        assert_eq!(palette.current(), Some(Command::ToggleSnap));
+        palette.input('\u{8}');
+        palette.input('z');
+        assert!(palette.current().is_none());
+    }
+    #[test]
+    fn snapping_applies_to_drag_and_cancel_restores_scene() {
+        let mut e = Editor {
+            mode: Mode::Rotate,
+            ..Editor::default()
+        };
+        e.toggle_snap();
+        let original = e.scene.clone();
+        e.drag = Some(Drag {
+            axis: 1,
+            start: (0., 0.),
+            direction: (1., 0.),
+            transform: original.objects[0].transform.clone(),
+            original: original.clone(),
+        });
+        e.drag_gizmo((30., 0.));
+        assert_eq!(e.scene.objects[0].transform.rotation[1], 15.);
+        e.finish_gizmo(true);
+        assert_eq!(e.scene, original);
+        assert_eq!(snap_value(-1.6, 1.), -2.);
+    }
     #[test]
     fn edits_can_be_undone_and_redone() {
         let mut e = Editor::default();

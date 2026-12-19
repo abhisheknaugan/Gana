@@ -1,5 +1,5 @@
 use crate::{
-    editor::{Editor, Field, Mode, BOTTOM, PANEL, TOP},
+    editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, PANEL, TOP},
     native::*,
 };
 
@@ -230,6 +230,8 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     button(base, 386., 64., "Move", e.mode == Mode::Move);
     button(base, 455., 68., "Rotate", e.mode == Mode::Rotate);
     button(base, 528., 63., "Scale", e.mode == Mode::Scale);
+    button(base, 608., 66., "Snap", e.snap);
+    button(base, 690., 82., "Search", e.palette.is_some());
     label(base, 14., 57., "Viewport", 0.65);
     if let Some(((cx, cy), ends)) = e.gizmo(vw as f32, vh as f32) {
         for (i, (ex, ey)) in ends.iter().enumerate() {
@@ -305,4 +307,63 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         e.status
     );
     label(base, 12., bottom + 4., &status, 0.68);
+    if let Some(palette) = &e.palette {
+        let layout = PaletteLayout::new(vw as f32);
+        let matches = palette.matches();
+        let start = PaletteLayout::page(palette.selected);
+        let count = matches.len().saturating_sub(start).min(PaletteLayout::ROWS);
+        let height = 104. + count.max(1) as f32 * 28.;
+        rect(layout.x, layout.y, layout.width, height, 0.035);
+        border(layout.x, layout.y, layout.width, height, 0.4);
+        label(
+            base,
+            layout.x + 12.,
+            layout.y + 8.,
+            "Commands  --  Ctrl+P",
+            0.7,
+        );
+        rect(
+            layout.x + 10.,
+            layout.y + 34.,
+            layout.width - 20.,
+            32.,
+            0.08,
+        );
+        border(layout.x + 10., layout.y + 34., layout.width - 20., 32., 0.6);
+        let query = if palette.query.is_empty() {
+            "Search commands..."
+        } else {
+            &palette.query
+        };
+        let query: String = query.chars().take(40).collect();
+        label(base, layout.x + 18., layout.y + 40., &query, 0.95);
+        if count == 0 {
+            label(
+                base,
+                layout.x + 14.,
+                layout.row_y(0) + 3.,
+                "No matching commands",
+                0.65,
+            );
+        }
+        for (row, command) in matches.iter().skip(start).take(count).enumerate() {
+            let y = layout.row_y(row);
+            if start + row == palette.selected {
+                rect(layout.x + 8., y, layout.width - 16., 27., 0.18);
+            }
+            if let Some((_, name, shortcut)) = COMMANDS.iter().find(|(c, _, _)| c == command) {
+                label(base, layout.x + 16., y + 3., name, 0.95);
+                if layout.width >= 360. {
+                    label(base, layout.x + layout.width - 108., y + 3., shortcut, 0.65);
+                }
+            }
+        }
+        label(
+            base,
+            layout.x + 12.,
+            layout.y + height - 24.,
+            "Arrows: select  --  Enter: run  --  Esc: close",
+            0.6,
+        );
+    }
 }

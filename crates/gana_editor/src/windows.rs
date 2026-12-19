@@ -1,5 +1,5 @@
 use crate::{
-    editor::{Editor, Field, Mode, BOTTOM, PANEL, TOP},
+    editor::{Command, Editor, Field, Mode, Palette, PaletteLayout, BOTTOM, PANEL, TOP},
     math::V3,
     native::*,
     render,
@@ -178,10 +178,46 @@ fn title(hwnd: Handle, e: &Editor) {
         );
     }
 }
+fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
+    match command {
+        Command::New => new_scene(hwnd, e),
+        Command::Open => open(hwnd, e),
+        Command::Save => {
+            save(hwnd, e, false);
+        }
+        Command::SaveAs => {
+            save(hwnd, e, true);
+        }
+        Command::AddCube => e.add_cube(),
+        Command::Duplicate => e.duplicate(),
+        Command::Delete => e.delete(),
+        Command::Undo => e.undo(),
+        Command::Redo => e.redo(),
+        Command::Focus => e.focus(),
+        Command::Move => e.mode = Mode::Move,
+        Command::Rotate => e.mode = Mode::Rotate,
+        Command::Scale => e.mode = Mode::Scale,
+        Command::ToggleSnap => e.toggle_snap(),
+    }
+}
 fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
-    e.commit_edit();
     let vw = (w - PANEL).max(1);
     let vh = (h - TOP - BOTTOM).max(1);
+    if let Some(palette) = &e.palette {
+        let layout = PaletteLayout::new(vw as f32);
+        let command = layout.hit(x as f32, y as f32).and_then(|row| {
+            palette
+                .matches()
+                .get(PaletteLayout::page(palette.selected) + row)
+                .copied()
+        });
+        e.palette = None;
+        if let Some(command) = command {
+            execute(hwnd, e, command);
+        }
+        return;
+    }
+    e.commit_edit();
     if y < TOP {
         match x {
             100..=148 => new_scene(hwnd, e),
@@ -193,6 +229,8 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             386..=450 => e.mode = Mode::Move,
             455..=523 => e.mode = Mode::Rotate,
             528..=591 => e.mode = Mode::Scale,
+            608..=674 => e.toggle_snap(),
+            690..=772 => e.palette = Some(Palette::default()),
             _ => {}
         }
     } else if y >= h - BOTTOM {
@@ -363,7 +401,24 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             KEY => {
                 let ctrl = key_down(0x11);
                 let shift = key_down(0x10);
-                if e.edit.is_some() {
+                if let Some(palette) = &mut e.palette {
+                    match wp {
+                        38 => palette.step(-1),
+                        40 => palette.step(1),
+                        27 => e.palette = None,
+                        13 => {
+                            let command = palette.current();
+                            e.palette = None;
+                            if let Some(command) = command {
+                                execute(hwnd, e, command);
+                            }
+                        }
+                        _ => return false,
+                    }
+                } else if ctrl && wp == 80 {
+                    e.commit_edit();
+                    e.palette = Some(Palette::default());
+                } else if e.edit.is_some() {
                     match wp {
                         13 => e.commit_edit(),
                         27 => e.edit = None,
@@ -386,6 +441,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     match wp {
                         46 => e.delete(),
                         70 => e.focus(),
+                        71 => e.toggle_snap(),
                         49 => e.mode = Mode::Move,
                         50 => e.mode = Mode::Rotate,
                         51 => e.mode = Mode::Scale,
@@ -396,7 +452,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
             CHAR => {
                 if let Some(ch) = char::from_u32(wp as u32) {
-                    e.edit_char(ch);
+                    if let Some(palette) = &mut e.palette {
+                        palette.input(ch);
+                    } else {
+                        e.edit_char(ch);
+                    }
                 }
             }
             _ => return false,
