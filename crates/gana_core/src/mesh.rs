@@ -1,4 +1,4 @@
-use crate::{Material, Scene};
+use crate::{Material, Scene, Texture, MAX_TEXTURE_BYTES};
 use std::{collections::HashSet, sync::Arc};
 
 pub const MAX_VERTICES: usize = 200_000;
@@ -13,6 +13,9 @@ pub struct Mesh {
     shades: Vec<f32>,
     materials: Vec<Material>,
     triangle_materials: Vec<u32>,
+    texcoords: Vec<[f32; 2]>,
+    textures: Vec<Texture>,
+    material_textures: Vec<Option<u32>>,
 }
 
 impl Mesh {
@@ -65,6 +68,9 @@ impl Mesh {
             shades,
             materials: Vec::new(),
             triangle_materials: Vec::new(),
+            texcoords: Vec::new(),
+            textures: Vec::new(),
+            material_textures: Vec::new(),
         })
     }
     pub fn with_materials(
@@ -72,6 +78,9 @@ impl Mesh {
         materials: Vec<Material>,
         slots: Vec<u32>,
     ) -> Result<Self, String> {
+        if !self.textures.is_empty() {
+            return Err("Set material slots before assigning textures".into());
+        }
         if materials.is_empty()
             || materials.len() > 4096
             || slots.len() != self.triangles.len()
@@ -88,6 +97,39 @@ impl Mesh {
     }
     pub fn materials(&self) -> &[Material] {
         &self.materials
+    }
+    pub fn with_textures(
+        mut self,
+        texcoords: Vec<[f32; 2]>,
+        textures: Vec<Texture>,
+        material_textures: Vec<Option<u32>>,
+    ) -> Result<Self, String> {
+        if texcoords.len() != self.vertices.len()
+            || !texcoords.iter().flatten().all(|v| v.is_finite())
+            || textures.is_empty()
+            || textures.len() > 4096
+            || textures.iter().map(|t| t.pixels().len()).sum::<usize>() > MAX_TEXTURE_BYTES
+            || material_textures.len() != self.materials.len()
+            || material_textures
+                .iter()
+                .flatten()
+                .any(|&i| i as usize >= textures.len())
+        {
+            return Err("Invalid mesh texture data".into());
+        }
+        self.texcoords = texcoords;
+        self.textures = textures;
+        self.material_textures = material_textures;
+        Ok(self)
+    }
+    pub fn texcoords(&self) -> &[[f32; 2]] {
+        &self.texcoords
+    }
+    pub fn textures(&self) -> &[Texture] {
+        &self.textures
+    }
+    pub fn material_textures(&self) -> &[Option<u32>] {
+        &self.material_textures
     }
     pub fn triangle_materials(&self) -> &[u32] {
         &self.triangle_materials
@@ -199,6 +241,31 @@ impl Mesh {
             }
             for slot in &self.triangle_materials {
                 for b in slot.to_le_bytes() {
+                    byte(b);
+                }
+            }
+        }
+        if !self.textures.is_empty() {
+            byte(0xfe);
+            for uv in &self.texcoords {
+                for value in uv {
+                    for b in value.to_bits().to_le_bytes() {
+                        byte(b);
+                    }
+                }
+            }
+            for texture in &self.textures {
+                for value in [texture.width(), texture.height()] {
+                    for b in value.to_le_bytes() {
+                        byte(b);
+                    }
+                }
+                for &b in texture.pixels() {
+                    byte(b);
+                }
+            }
+            for slot in &self.material_textures {
+                for b in slot.unwrap_or(u32::MAX).to_le_bytes() {
                     byte(b);
                 }
             }

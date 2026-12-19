@@ -3,11 +3,16 @@
 version = 4
 
 [[package]]
+name = "adler2"
+version = "2.0.1"
+
+[[package]]
 name = "gana_assets"
 version = "0.1.0"
 dependencies = [
  "gana_core",
  "json",
+ "miniz_oxide",
 ]
 
 [[package]]
@@ -25,3 +30,10 @@ dependencies = [
 [[package]]
 name = "json"
 version = "0.12.4"
+
+[[package]]
+name = "miniz_oxide"
+version = "0.8.9"
+dependencies = [
+ "adler2",
+]

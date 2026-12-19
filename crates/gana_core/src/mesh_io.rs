@@ -1,6 +1,6 @@
 use crate::{
     mesh::{MAX_TRIANGLES, MAX_VERTICES},
-    Material, Mesh, MeshAsset,
+    Material, Mesh, MeshAsset, Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE,
 };
 use std::fmt::Write;
 
@@ -28,19 +28,37 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
     }
     writeln!(
         out,
-        " {} {} {}",
+        " {} {} {} {}",
         asset.mesh.vertices().len(),
         asset.mesh.triangles().len(),
-        asset.mesh.materials().len()
+        asset.mesh.materials().len(),
+        asset.mesh.textures().len()
     )
     .map_err(|e| e.to_string())?;
-    for &material in asset.mesh.materials() {
+    for (i, &material) in asset.mesh.materials().iter().enumerate() {
         out.push('m');
         write_material(out, material)?;
+        if !asset.mesh.textures().is_empty() {
+            write!(
+                out,
+                " {}",
+                asset.mesh.material_textures()[i].map_or(-1, i64::from)
+            )
+            .map_err(|e| e.to_string())?;
+        }
         out.push('\n');
     }
-    for v in asset.mesh.vertices() {
-        writeln!(
+    for texture in asset.mesh.textures() {
+        write!(out, "x {} {} ", texture.width(), texture.height()).map_err(|e| e.to_string())?;
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        for &b in texture.pixels() {
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 15) as usize] as char);
+        }
+        out.push('\n');
+    }
+    for (i, v) in asset.mesh.vertices().iter().enumerate() {
+        write!(
             out,
             "v {:08x} {:08x} {:08x}",
             v[0].to_bits(),
@@ -48,6 +66,11 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
             v[2].to_bits()
         )
         .map_err(|e| e.to_string())?;
+        if let Some(uv) = asset.mesh.texcoords().get(i) {
+            write!(out, " {:08x} {:08x}", uv[0].to_bits(), uv[1].to_bits())
+                .map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
     }
     for (i, t) in asset.mesh.triangles().iter().enumerate() {
         write!(out, "t {} {} {}", t[0], t[1], t[2]).map_err(|e| e.to_string())?;
@@ -63,10 +86,20 @@ pub fn decode<'a>(
     header: &str,
     lines: &mut impl Iterator<Item = &'a str>,
     has_materials: bool,
+    has_textures: bool,
 ) -> Result<MeshAsset, String> {
     let invalid = || "Invalid mesh data".to_string();
     let fields: Vec<_> = header.split_whitespace().collect();
-    if fields.len() != if has_materials { 6 } else { 5 } || fields[0] != "mesh" {
+    if fields.len()
+        != if has_textures {
+            7
+        } else if has_materials {
+            6
+        } else {
+            5
+        }
+        || fields[0] != "mesh"
+    {
         return Err(invalid());
     }
     let id = fields[1].parse::<u64>().map_err(|_| invalid())?;
@@ -97,7 +130,16 @@ pub fn decode<'a>(
     if nm > 4096 {
         return Err(invalid());
     }
+    let nx = if has_textures {
+        fields[6].parse::<usize>().map_err(|_| invalid())?
+    } else {
+        0
+    };
+    if nx > 4096 || (nx > 0 && nm == 0) {
+        return Err(invalid());
+    }
     let mut materials = Vec::with_capacity(nm);
+    let mut material_textures = Vec::with_capacity(nm);
     for _ in 0..nm {
         let parts: Vec<_> = lines
             .next()
@@ -107,9 +149,58 @@ pub fn decode<'a>(
         if parts.first() != Some(&"m") {
             return Err(invalid());
         }
-        materials.push(read_material(&parts[1..])?);
+        if nx > 0 {
+            if parts.len() != 8 {
+                return Err(invalid());
+            }
+            materials.push(read_material(&parts[1..7])?);
+            let slot = parts[7].parse::<i64>().map_err(|_| invalid())?;
+            material_textures.push(if slot == -1 {
+                None
+            } else if slot >= 0 && slot < nx as i64 {
+                Some(slot as u32)
+            } else {
+                return Err(invalid());
+            });
+        } else {
+            materials.push(read_material(&parts[1..])?);
+        }
+    }
+    let mut textures = Vec::with_capacity(nx);
+    let mut texture_bytes = 0usize;
+    for _ in 0..nx {
+        let parts: Vec<_> = lines
+            .next()
+            .ok_or_else(invalid)?
+            .split_whitespace()
+            .collect();
+        if parts.len() != 4 || parts[0] != "x" {
+            return Err(invalid());
+        }
+        let w = parts[1].parse::<u32>().map_err(|_| invalid())?;
+        let h = parts[2].parse::<u32>().map_err(|_| invalid())?;
+        if w == 0 || h == 0 || w > MAX_TEXTURE_SIDE || h > MAX_TEXTURE_SIDE {
+            return Err(invalid());
+        }
+        let size = w as usize * h as usize * 4;
+        texture_bytes = texture_bytes.checked_add(size).ok_or_else(invalid)?;
+        if texture_bytes > MAX_TEXTURE_BYTES || parts[3].len() != size * 2 || !parts[3].is_ascii() {
+            return Err(invalid());
+        }
+        let pixels = parts[3]
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| {
+                u8::from_str_radix(std::str::from_utf8(b).map_err(|_| invalid())?, 16)
+                    .map_err(|_| invalid())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        textures.push(Texture::new(w, h, pixels)?);
     }
     let mut vertices = Vec::with_capacity(nv);
+    let mut texcoords = Vec::new();
     let mut triangles = Vec::with_capacity(nt);
     let mut slots = Vec::with_capacity(if nm > 0 { nt } else { 0 });
     for _ in 0..nv {
@@ -118,14 +209,21 @@ pub fn decode<'a>(
             .ok_or_else(invalid)?
             .split_whitespace()
             .collect();
-        if parts.len() != 4 || parts[0] != "v" {
+        if parts.len() != if nx > 0 { 6 } else { 4 } || parts[0] != "v" {
             return Err(invalid());
         }
         let mut v = [0.; 3];
-        for (out, part) in v.iter_mut().zip(&parts[1..]) {
+        for (out, part) in v.iter_mut().zip(&parts[1..4]) {
             *out = f32::from_bits(u32::from_str_radix(part, 16).map_err(|_| invalid())?);
         }
         vertices.push(v);
+        if nx > 0 {
+            let mut uv = [0.; 2];
+            for (out, part) in uv.iter_mut().zip(&parts[4..6]) {
+                *out = f32::from_bits(u32::from_str_radix(part, 16).map_err(|_| invalid())?);
+            }
+            texcoords.push(uv);
+        }
     }
     for _ in 0..nt {
         let parts: Vec<_> = lines
@@ -148,6 +246,9 @@ pub fn decode<'a>(
     let mut mesh = Mesh::new(vertices, triangles)?;
     if nm > 0 {
         mesh = mesh.with_materials(materials, slots)?;
+    }
+    if nx > 0 {
+        mesh = mesh.with_textures(texcoords, textures, material_textures)?;
     }
     let asset = MeshAsset::new(name, mesh)?;
     if asset.id != id {

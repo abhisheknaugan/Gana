@@ -12,19 +12,23 @@ The example at `examples/assets/pyramid.gltf` includes its buffer in the file. I
 - Interleaved position buffers and accessor offsets
 - Node matrices and translation, rotation and scale
 - Per-primitive base color, roughness and metallic factors
+- PNG base-color textures with TEXCOORD_0, including normalized 8/16-bit or float UVs
+- PNG images from a local relative path, base64 data URI or GLB buffer view
 - External buffer files inside the model folder and base64 buffer data URIs
 
 The default glTF scene is flattened into one mesh. Node transforms are baked into its vertices. When no scene is declared, root nodes are used. Meshes without nodes are imported at the origin.
 
 ## Current limits
 
-Textures, normals, tangents, UVs, cameras and animation are not imported. Material alpha is stored but transparency is not rendered. Skinned meshes, morph targets, sparse accessors, compressed geometry and required extensions are rejected. Only triangle mode is supported.
+Only non-interlaced 8-bit PNG base-color textures are supported. Each image is limited to 1024 by 1024 pixels and 8 MB of compressed input. Decoded textures are limited to 8 MB per mesh. Texture wrapping must use repeat. The preview uses linear filtering without mipmaps. JPEG, other texture maps, normals, tangents, additional UV sets, cameras and animation are not imported. Material alpha is stored but transparency is not rendered. Skinned meshes, morph targets, sparse accessors, compressed geometry and required extensions are rejected. Only triangle mode is supported.
 
 The prototype limits each mesh to 200,000 vertices and 300,000 triangles. Scene files are limited to 32 MB. Input files and buffers also have size limits. External buffer paths cannot leave the model folder.
 
 Select an object and open Material in the inspector to edit its color, roughness and metallic factors from 0 to 1. Editing creates an object override for all its material slots. Reset restores the imported materials. Changes support undo and redo.
 
-The viewport uses a lightweight face-shading preview. Roughness and metallic appearance are approximate. A physically based GPU renderer, texture support, an external asset cache and level-of-detail generation are planned.
+The viewport uses a lightweight face-shading preview. Roughness and metallic appearance are approximate. A physically based GPU renderer, additional texture maps, mipmaps, an external asset cache and level-of-detail generation are planned. Color factors remain editable on textured objects.
+
+Try `examples/assets/textured-quad.gltf` with Ctrl+I, then press F to focus. To check texture upload on Windows, run `cargo run -p gana_editor -- --texture-smoke-test` from the repository root.
 
 ## Checks
 
@@ -39,3 +43,5 @@ cargo run --release -p gana_assets --example import_bench -- examples/assets/pyr
 The sample is only a smoke test. Use production-sized models when comparing import performance.
 
 On the Windows development PC, 100 release imports of the five-vertex example measured 0.098 ms median and 0.340 ms maximum. This includes file reading and conversion. No large-model or GPU performance claim follows from this sample.
+
+The 8 by 8 textured quad measured 0.101 ms median and 0.234 ms maximum over 100 release imports on the same PC. This measures import and decoding, excluding GPU upload.

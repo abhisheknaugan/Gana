@@ -218,6 +218,22 @@ extern "system" {
     pub fn glEnd();
     pub fn glVertex3f(x: f32, y: f32, z: f32);
     pub fn glColor3f(r: f32, g: f32, b: f32);
+    pub fn glTexCoord2f(s: f32, t: f32);
+    pub fn glGenTextures(n: i32, textures: *mut u32);
+    pub fn glDeleteTextures(n: i32, textures: *const u32);
+    pub fn glBindTexture(target: u32, texture: u32);
+    pub fn glTexParameteri(target: u32, name: u32, value: i32);
+    pub fn glTexImage2D(
+        target: u32,
+        level: i32,
+        internal: i32,
+        width: i32,
+        height: i32,
+        border: i32,
+        format: u32,
+        kind: u32,
+        pixels: *const c_void,
+    );
     pub fn glLineWidth(width: f32);
     pub fn glRasterPos2f(x: f32, y: f32);
     pub fn glGenLists(range: i32) -> u32;

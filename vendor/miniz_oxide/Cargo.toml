@@ -1,0 +1,18 @@
+[package]
+name = "miniz_oxide"
+version = "0.8.9"
+edition = "2021"
+license = "MIT OR Zlib OR Apache-2.0"
+
+[dependencies]
+adler2 = { path = "../adler2", default-features = false }
+
+[features]
+default = ["with-alloc"]
+with-alloc = []
+std = []
+block-boundary = []
+rustc-dep-of-std = []
+
+[lints.rust]
+unexpected_cfgs = "allow"

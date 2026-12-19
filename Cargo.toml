@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/gana_core", "crates/gana_assets", "crates/gana_editor"]
-exclude = ["vendor/json"]
+exclude = ["vendor/json", "vendor/miniz_oxide", "vendor/adler2"]
 resolver = "2"
 
 [workspace.package]

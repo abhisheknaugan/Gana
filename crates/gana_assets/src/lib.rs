@@ -1,8 +1,9 @@
 //! Static triangle import for glTF 2.0 and GLB 2.0.
 
+mod png;
 #[cfg(test)]
 mod tests;
-use gana_core::{Affine, Material, Mesh, MeshAsset};
+use gana_core::{Affine, Material, Mesh, MeshAsset, Texture, MAX_TEXTURE_BYTES};
 use json::JsonValue;
 use std::{
     collections::HashSet,
@@ -410,6 +411,97 @@ struct Geometry {
     triangles: Vec<[u32; 3]>,
     materials: Vec<Material>,
     slots: Vec<u32>,
+    texcoords: Vec<[f32; 2]>,
+    textures: Vec<Texture>,
+    image_indices: Vec<usize>,
+    material_textures: Vec<Option<u32>>,
+}
+
+fn base_color_texture(
+    doc: &JsonValue,
+    primitive: &JsonValue,
+    buffers: &[Vec<u8>],
+    base: &Path,
+    geometry: &mut Geometry,
+) -> Result<Option<u32>, String> {
+    let Some(index) = primitive["material"].as_f64() else {
+        return Ok(None);
+    };
+    let info = &doc["materials"][index as usize]["pbrMetallicRoughness"]["baseColorTexture"];
+    if info.is_null() {
+        return Ok(None);
+    }
+    if opt_num(&info["texCoord"], "texture coordinate set", 0)? != 0
+        || !info["extensions"].is_null()
+    {
+        return Err("Only untransformed TEXCOORD_0 textures are supported".into());
+    }
+    let texture = &doc["textures"][number(&info["index"], "texture index")?];
+    if texture.is_null() {
+        return Err("Missing texture".into());
+    }
+    if !texture["sampler"].is_null() {
+        let sampler = &doc["samplers"][number(&texture["sampler"], "sampler index")?];
+        if sampler.is_null() {
+            return Err("Missing texture sampler".into());
+        }
+        for axis in ["wrapS", "wrapT"] {
+            if opt_num(&sampler[axis], "texture wrap", 10497)? != 10497 {
+                return Err("Only repeating texture wrapping is supported".into());
+            }
+        }
+    }
+    let image_index = number(&texture["source"], "image index")?;
+    if let Some(i) = geometry
+        .image_indices
+        .iter()
+        .position(|&v| v == image_index)
+    {
+        return Ok(Some(i as u32));
+    }
+    let image = &doc["images"][image_index];
+    if image.is_null() {
+        return Err("Missing texture image".into());
+    }
+    let bytes = if let Some(uri) = image["uri"].as_str() {
+        if let Some(data) = uri.strip_prefix("data:image/png;base64,") {
+            base64(data)?
+        } else if uri.starts_with("data:") {
+            return Err("Only PNG base64 image data is supported".into());
+        } else {
+            external_buffer(base, uri)?
+        }
+    } else {
+        if image["mimeType"].as_str() != Some("image/png") {
+            return Err("Only PNG images are supported".into());
+        }
+        let view = &doc["bufferViews"][number(&image["bufferView"], "image bufferView")?];
+        let buffer = buffers
+            .get(number(&view["buffer"], "image buffer")?)
+            .ok_or("Missing image buffer")?;
+        let start = opt_num(&view["byteOffset"], "image offset", 0)?;
+        let end = start
+            .checked_add(number(&view["byteLength"], "image length")?)
+            .ok_or("Image size overflow")?;
+        buffer
+            .get(start..end)
+            .ok_or("Image outside buffer")?
+            .to_vec()
+    };
+    let decoded = png::decode(&bytes)?;
+    if geometry
+        .textures
+        .iter()
+        .map(|t| t.pixels().len())
+        .sum::<usize>()
+        + decoded.pixels().len()
+        > MAX_TEXTURE_BYTES
+    {
+        return Err("Textures exceed the 8 MB decoded limit".into());
+    }
+    geometry.image_indices.push(image_index);
+    geometry.textures.push(decoded);
+    Ok(Some((geometry.textures.len() - 1) as u32))
 }
 fn material(doc: &JsonValue, primitive: &JsonValue) -> Result<Material, String> {
     if primitive["material"].is_null() {
@@ -447,6 +539,7 @@ fn append_mesh(
     index: usize,
     world: Affine,
     geometry: &mut Geometry,
+    base_path: &Path,
 ) -> Result<(), String> {
     let mesh = &doc["meshes"][index];
     if mesh.is_null() {
@@ -461,6 +554,24 @@ fn append_mesh(
         }
         let position = number(&primitive["attributes"]["POSITION"], "POSITION accessor")?;
         let (positions, _) = accessor(doc, buffers, position, "VEC3", 3, &[5126])?;
+        let texture = base_color_texture(doc, primitive, buffers, base_path, geometry)?;
+        let uv = if texture.is_some() {
+            let index = number(
+                &primitive["attributes"]["TEXCOORD_0"],
+                "TEXCOORD_0 accessor",
+            )?;
+            let (access, size) = accessor(doc, buffers, index, "VEC2", 2, &[5121, 5123, 5126])?;
+            let component = number(&doc["accessors"][index]["componentType"], "UV component")?;
+            if access.count != positions.count
+                || (component != 5126
+                    && doc["accessors"][index]["normalized"].as_bool() != Some(true))
+            {
+                return Err("Invalid texture coordinates".into());
+            }
+            Some((access, size))
+        } else {
+            None
+        };
         if geometry.vertices.len() + positions.count > MAX_VERTICES {
             return Err("Mesh exceeds the vertex limit".into());
         }
@@ -475,6 +586,26 @@ fn append_mesh(
                 return Err("Non-finite mesh position".into());
             }
             geometry.vertices.push(p);
+            let mut coord = [0.; 2];
+            if let Some((access, size)) = &uv {
+                for (axis, value) in coord.iter_mut().enumerate() {
+                    let start = i * access.stride + axis * size;
+                    *value = match size {
+                        1 => f32::from(access.data[start]) / 255.,
+                        2 => {
+                            f32::from(u16::from_le_bytes([
+                                access.data[start],
+                                access.data[start + 1],
+                            ])) / 65535.
+                        }
+                        _ => f32::from_bits(u32_at(access.data, start)?),
+                    };
+                }
+                if !coord.iter().all(|v| v.is_finite()) {
+                    return Err("Non-finite texture coordinates".into());
+                }
+            }
+            geometry.texcoords.push(coord);
         }
         let mut indices = Vec::new();
         if primitive["indices"].is_null() {
@@ -503,13 +634,19 @@ fn append_mesh(
             return Err("Invalid or oversized triangle indices".into());
         }
         let mat = material(doc, primitive)?;
-        let slot = if let Some(i) = geometry.materials.iter().position(|m| *m == mat) {
+        let slot = if let Some(i) = geometry
+            .materials
+            .iter()
+            .enumerate()
+            .position(|(i, m)| *m == mat && geometry.material_textures[i] == texture)
+        {
             i
         } else {
             if geometry.materials.len() >= 4096 {
                 return Err("Too many material slots".into());
             }
             geometry.materials.push(mat);
+            geometry.material_textures.push(texture);
             geometry.materials.len() - 1
         };
         for t in indices.as_chunks::<3>().0 {
@@ -521,7 +658,12 @@ fn append_mesh(
     }
     Ok(())
 }
-fn convert(doc: &JsonValue, buffers: &[Vec<u8>], name: String) -> Result<MeshAsset, String> {
+fn convert(
+    doc: &JsonValue,
+    buffers: &[Vec<u8>],
+    name: String,
+    base: &Path,
+) -> Result<MeshAsset, String> {
     if doc["asset"]["version"].as_str() != Some("2.0") {
         return Err("Only glTF 2.0 is supported".into());
     }
@@ -532,7 +674,7 @@ fn convert(doc: &JsonValue, buffers: &[Vec<u8>], name: String) -> Result<MeshAss
     let mut geometry = Geometry::default();
     if nodes.is_empty() {
         for i in 0..array(&doc["meshes"], "meshes")?.len() {
-            append_mesh(doc, buffers, i, Affine::default(), &mut geometry)?;
+            append_mesh(doc, buffers, i, Affine::default(), &mut geometry, base)?;
         }
     } else {
         let scenes = optional_array(&doc["scenes"], "scenes")?;
@@ -576,6 +718,7 @@ fn convert(doc: &JsonValue, buffers: &[Vec<u8>], name: String) -> Result<MeshAss
                     number(&node["mesh"], "mesh index")?,
                     world,
                     &mut geometry,
+                    base,
                 )?;
             }
             for child in optional_array(&node["children"], "children")?
@@ -589,12 +732,19 @@ fn convert(doc: &JsonValue, buffers: &[Vec<u8>], name: String) -> Result<MeshAss
             return Err("No root nodes in glTF scene".into());
         }
     }
-    let mesh = Mesh::new(geometry.vertices, geometry.triangles)?
+    let mut mesh = Mesh::new(geometry.vertices, geometry.triangles)?
         .with_materials(geometry.materials, geometry.slots)?;
+    if !geometry.textures.is_empty() {
+        mesh = mesh.with_textures(
+            geometry.texcoords,
+            geometry.textures,
+            geometry.material_textures,
+        )?;
+    }
     MeshAsset::new(name, mesh)
 }
 
-/// Import a static triangle scene and its material factors. Textures and animation are omitted.
+/// Import a static triangle scene, material factors and PNG base color textures.
 pub fn import_gltf(path: &Path) -> Result<MeshAsset, String> {
     let bytes = read_file(path, MAX_FILE)?;
     let extension = path
@@ -618,5 +768,5 @@ pub fn import_gltf(path: &Path) -> Result<MeshAsset, String> {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    convert(&doc, &buffers, name)
+    convert(&doc, &buffers, name, base)
 }

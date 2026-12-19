@@ -4,7 +4,7 @@ Gana is an open-source game engine being built in Rust. The aim is to make reali
 
 The first Windows editor prototype is available. It opens a 3D viewport with a grid and editable cubes. You can select objects, change their transforms, and save or reopen scenes.
 
-Static glTF and GLB mesh import and basic material editing are available in the editor. The production renderer, standalone runtime and visual scripting are still planned.
+Static glTF and GLB mesh import, PNG base-color previews and basic material editing are available in the editor. The production renderer, standalone runtime and visual scripting are still planned.
 
 ## Getting started
 
@@ -49,7 +49,7 @@ The inspector shows local transforms for children. The move tool uses world axes
 
 To try the importer, press Ctrl+I and select `examples/assets/pyramid.gltf` from the repository. Press F to focus the selected mesh. Imported geometry is stored in the scene file, so it can be reopened without the source file.
 
-The importer handles static triangles and basic material factors. Select an object and open Material to edit its appearance. Textures, animation and skinning are not imported. See [asset import](docs/asset-import.md) for limits and supported inputs.
+Try `examples/assets/textured-quad.gltf` with Ctrl+I to preview a texture. Select an object and open Material to edit its appearance. PNG base-color textures are supported with limits. Other texture maps, animation and skinning are not imported. See [asset import](docs/asset-import.md) for limits and supported inputs.
 
 Windows developers also need the Visual Studio C++ build tools and Windows SDK. See [Windows development](docs/windows-setup.md) for setup and build commands.
 

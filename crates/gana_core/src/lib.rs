@@ -6,9 +6,11 @@ mod material;
 mod mesh;
 mod mesh_io;
 pub mod scene_io;
+mod texture;
 pub use affine::Affine;
 pub use material::Material;
 pub use mesh::{Mesh, MeshAsset};
+pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transform {

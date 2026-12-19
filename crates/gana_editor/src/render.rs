@@ -3,6 +3,48 @@ use crate::{
     native::*,
 };
 use gana_core::Material;
+use std::{cell::RefCell, collections::HashMap};
+
+const TEXTURE_2D: u32 = 0x0de1;
+thread_local! {
+    static TEXTURES: RefCell<HashMap<(u64, usize), u32>> = RefCell::new(HashMap::new());
+}
+
+fn bind_texture(asset: &gana_core::MeshAsset, slot: Option<usize>) {
+    let Some((index, texture)) = slot.and_then(|i| asset.mesh.textures().get(i).map(|t| (i, t)))
+    else {
+        unsafe {
+            glDisable(TEXTURE_2D);
+        }
+        return;
+    };
+    let id = TEXTURES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        *cache.entry((asset.id, index)).or_insert_with(|| unsafe {
+            let mut id = 0;
+            glGenTextures(1, &mut id);
+            glBindTexture(TEXTURE_2D, id);
+            glTexParameteri(TEXTURE_2D, 0x2801, 0x2601);
+            glTexParameteri(TEXTURE_2D, 0x2800, 0x2601);
+            glTexImage2D(
+                TEXTURE_2D,
+                0,
+                0x1908,
+                texture.width() as i32,
+                texture.height() as i32,
+                0,
+                0x1908,
+                0x1401,
+                texture.pixels().as_ptr().cast(),
+            );
+            id
+        })
+    });
+    unsafe {
+        glEnable(TEXTURE_2D);
+        glBindTexture(TEXTURE_2D, id);
+    }
+}
 
 const COLOR: u32 = 0x4000;
 const DEPTH: u32 = 0x0100;
@@ -148,9 +190,7 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
             glMultMatrixf(transform.matrix().as_ptr());
         }
         if let Some(asset) = asset {
-            unsafe {
-                glBegin(0x0004);
-            }
+            let mut current = None;
             for (index, (triangle, &shade)) in asset
                 .mesh
                 .triangles()
@@ -158,6 +198,29 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
                 .zip(asset.mesh.shades())
                 .enumerate()
             {
+                let slot = asset.mesh.triangle_materials().get(index).copied();
+                if current != Some(slot) {
+                    if current.is_some() {
+                        unsafe {
+                            glEnd();
+                        }
+                    }
+                    let texture = slot
+                        .and_then(|s| {
+                            asset
+                                .mesh
+                                .material_textures()
+                                .get(s as usize)
+                                .copied()
+                                .flatten()
+                        })
+                        .map(|s| s as usize);
+                    bind_texture(asset, texture);
+                    unsafe {
+                        glBegin(0x0004);
+                    }
+                    current = Some(slot);
+                }
                 let material = e.scene.objects[i]
                     .material
                     .or_else(|| {
@@ -171,10 +234,18 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
                     .unwrap_or_default();
                 surface(material, shade);
                 for &index in triangle {
+                    if let Some(uv) = asset.mesh.texcoords().get(index as usize) {
+                        unsafe {
+                            glTexCoord2f(uv[0], uv[1]);
+                        }
+                    }
                     vertex(asset.mesh.vertices()[index as usize]);
                 }
             }
         } else {
+            unsafe {
+                glDisable(TEXTURE_2D);
+            }
             unsafe {
                 glBegin(QUADS);
             }
@@ -187,6 +258,7 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
         }
         unsafe {
             glEnd();
+            glDisable(TEXTURE_2D);
         }
         if e.selected == Some(i) {
             unsafe {
@@ -229,6 +301,18 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     if w < 1 || h < 1 {
         return;
     }
+    TEXTURES.with(|cache| {
+        cache.borrow_mut().retain(|(id, _), texture| {
+            if e.scene.assets.iter().any(|asset| asset.id == *id) {
+                true
+            } else {
+                unsafe {
+                    glDeleteTextures(1, texture);
+                }
+                false
+            }
+        })
+    });
     let vw = (w - PANEL).max(1);
     let vh = (h - TOP - BOTTOM).max(1);
     unsafe {

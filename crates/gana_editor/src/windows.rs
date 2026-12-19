@@ -643,9 +643,15 @@ fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
 }
 pub fn run() -> Result<(), String> {
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
+    let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let mut editor = Editor::default();
     if asset_smoke {
         let asset = gana_assets::import_gltf(std::path::Path::new("examples/assets/pyramid.gltf"))?;
+        editor.import_asset(asset);
+    }
+    if texture_smoke {
+        let asset =
+            gana_assets::import_gltf(std::path::Path::new("examples/assets/textured-quad.gltf"))?;
         editor.import_asset(asset);
     }
     unsafe {
@@ -690,7 +696,7 @@ pub fn run() -> Result<(), String> {
                 return Err(e);
             }
         };
-        let smoke = asset_smoke || std::env::args().any(|a| a == "--smoke-test");
+        let smoke = asset_smoke || texture_smoke || std::env::args().any(|a| a == "--smoke-test");
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
                 editor,

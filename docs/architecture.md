@@ -42,9 +42,9 @@ Reparenting currently keeps the local transform. The scene format reads version 
 
 ## Static assets
 
-The asset importer converts glTF geometry into shared, validated triangle meshes. Scene objects reference a content ID, and version 4 scene files embed the mesh data once per asset. Material slots are stored with the mesh, and objects can override them with a single material. Older scene formats remain readable. This keeps early projects portable while an external asset database and conversion cache are developed.
+The asset importer converts glTF geometry into shared, validated triangle meshes. Scene objects reference a content ID, and version 5 scene files embed the mesh data once per asset. Material slots, UV coordinates and decoded base-color textures are stored with the mesh. Objects can override material factors with a single material. The Windows preview caches uploaded textures by asset and texture slot and releases them when the asset leaves the scene. Older scene formats remain readable. This keeps early projects portable while an external asset database and conversion cache are developed.
 
-The JSON parser is vendored from [json-rust](https://github.com/maciejhirsz/json-rust) at commit `0775592d339002ab148185264970c2a6e30b5d37`. Its MIT and Apache license files are in `vendor/json`. The local manifest suppresses warnings from the unchanged upstream source. The importer follows the [Khronos glTF 2.0 specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html).
+The JSON parser is vendored from [json-rust](https://github.com/maciejhirsz/json-rust) at commit `0775592d339002ab148185264970c2a6e30b5d37`. Its MIT and Apache license files are in `vendor/json`. The local manifest suppresses warnings from the unchanged upstream source. PNG decompression uses vendored [miniz_oxide](https://github.com/Frommi/miniz_oxide) 0.8.9 and [adler2](https://github.com/oyvindln/adler2) at commit `89a031a0f42eeff31c70dc598b398cbf31f1680f`. License files are included under `vendor`. Local manifests use path dependencies for offline builds. The importer follows the [Khronos glTF 2.0 specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html).
 
 ## Development sequence
 
