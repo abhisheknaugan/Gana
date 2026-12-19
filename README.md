@@ -32,6 +32,8 @@ The first editor milestone is a 3D viewport with a camera, grid, object selectio
 
 See the [architecture](docs/architecture.md) for system boundaries and the full development sequence. The [roadmap](docs/roadmap.md) tracks planned systems and the [editor design notes](docs/editor-design.md) cover interface guidelines.
 
+The [open-source survey](docs/open-source-survey.md) lists candidate libraries and references, their licenses and integration tradeoffs.
+
 ## Contributing
 
 Run `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` before submitting a change. Keep changes focused and update the documentation when behavior changes.
