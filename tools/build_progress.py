@@ -76,28 +76,22 @@ def render(groups):
                      f'&middot; {percent(entries):g}%</span></summary><ul>{"".join(rows)}</ul></details>')
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gana - Engine progress</title><link rel="stylesheet" href="progress.css"><script src="progress.js" defer></script></head>
+<title>Gana progress</title><link rel="stylesheet" href="progress.css"><script src="progress.js" defer></script></head>
 <body><main>
-<header><a class="brand" href="{REPO}">gana <span>/ engine status</span></a><a class="repo" href="{REPO}">GitHub</a></header>
-<section class="overview"><h1>Engine progress</h1>
-<div class="total"><strong>{total:g}%</strong><span>{done} / {len(items)} verified checks</span></div>
-<div class="bar" role="progressbar" aria-label="Checklist progress" aria-valuenow="{total:g}" aria-valuemin="0" aria-valuemax="100"><i style="width:{total}%"></i></div>
-<div class="stats"><span><i class="dot done"></i>{done} verified</span><span><i class="dot todo"></i>{len(items)-done} open</span>
-<span>{len(groups)} systems</span></div></section>
-<section><div class="section-head"><h2>System map</h2><a class="data-link" href="progress.json">Raw data</a></div>
-<p class="hint">Each tile is one tracked check. Hover for its name or select it to see the check and evidence.</p>
-<div class="map">{graphics.feature_map(groups)}</div></section>
-<section><div class="section-head"><h2>Check details</h2></div>
+<h1>Progress</h1>
+<div class="badges">{graphics.badges(groups)}</div>
+<div class="map">{graphics.feature_map(groups)}</div>
+<p class="hint">Green means verified. Gray means open. Select a colored region for its check and evidence.</p>
+<details class="all-checks"><summary>Check details</summary>
 <div class="filters"><label>Search <input id="search" type="search" placeholder="Find a system or check"></label>
 <label>Status <select id="status"><option value="all">All statuses</option><option value="done">Verified</option>
 <option value="todo">Open</option></select></label></div>
-<p id="empty" hidden>No matching checks.</p><div class="cards">{"".join(cards)}</div></section>
-<footer>Progress is the number of verified checks divided by all checks in the current
-<a href="{REPO}/blob/main/docs/progress.json">catalog</a>. Open checks include unfinished work.
-The catalog can grow as the engine develops. Evidence links identify the reviewed source or test.
-A green tile does not guarantee the whole system is complete.</footer>
+<p id="empty" hidden>No matching checks.</p><div class="cards">{"".join(cards)}</div></details>
+<footer>Counts cover the current <a href="{REPO}/blob/main/docs/progress.json">check catalog</a>.
+The catalog can grow as the engine develops. <a href="progress.json">Raw data</a> · <a href="{REPO}">Gana on GitHub</a></footer>
 </main></body></html>
 '''
+
 
 
 def main():

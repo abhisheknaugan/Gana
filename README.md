@@ -14,7 +14,7 @@ Static glTF and GLB mesh import, PNG base-color and normal-map previews, smooth 
 
 [![Gana feature status map](docs/status-map.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
 
-Each tile represents one named check. Green means the check has reviewed evidence and gray means it is open. Select the map to inspect each check and its evidence. The percentage covers the current checklist, which can grow as the engine develops.
+Each colored region represents one named check. The fine grid shows its status in green for verified and gray for open. Select the map to inspect the checks and their evidence. The percentage covers the current checklist, which can grow as the engine develops.
 
 ## Getting started
 

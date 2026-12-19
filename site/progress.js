@@ -27,7 +27,9 @@ function openCheck(id) {
   search.value = "";
   status.value = "all";
   filterChecks();
-  row.closest("details").open = true;
+  for (let parent = row.parentElement; parent; parent = parent.parentElement) {
+    if (parent.tagName === "DETAILS") parent.open = true;
+  }
   row.focus({ preventScroll: true });
   row.scrollIntoView({ block: "center" });
 }

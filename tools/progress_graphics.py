@@ -87,31 +87,73 @@ def badges(groups):
 
 
 def feature_map(groups):
-    width, height = 840, 480
+    """Draw feature groups as reference-style panels and individual check cells."""
+    width, panel, gap, map_height, header = 1000, 495, 10, 280, 30
+    entries = []
+    for group in groups:
+        offset = 0
+        for feature in group["features"]:
+            items = []
+            for check in feature["checks"]:
+                items.append((f'{group["id"]}-{offset}', check))
+                offset += 1
+            entries.append((group["name"], feature["name"], items))
+    tiers = [
+        ("Larger feature groups", sorted((e for e in entries if len(e[2]) >= 3), key=lambda e: -len(e[2]))),
+        ("Medium feature groups", sorted((e for e in entries if len(e[2]) == 2), key=lambda e: e[1].lower())),
+        ("Small feature groups", sorted((e for e in entries if len(e[2]) == 1), key=lambda e: e[1].lower())),
+    ]
+    columns, row_height = 12, 28
+    small_height = math.ceil(len(tiers[2][1]) / columns) * row_height
+    height = header + map_height + (header + small_height if small_height else 0)
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}" role="img" aria-label="Gana check status map">',
+        f'viewBox="0 0 {width} {height}" role="group" aria-label="Gana check status map">',
         f'<rect width="100%" height="100%" fill="{BG}"/>',
-        '<g font-family="Verdana,DejaVu Sans,sans-serif" fill="#fff">'
+        f'<defs><pattern id="check-grid" width="4" height="4" patternUnits="userSpaceOnUse">'
+        f'<path d="M4 0H0V4" fill="none" stroke="{BG}" stroke-width=".65"/></pattern></defs>',
+        '<g font-family="sans-serif" fill="#fff">'
     ]
-    ordered = sorted(groups, key=lambda g: -len(checks(g)))
-    for group, (x, y, w, h) in layout([(g, len(checks(g))) for g in ordered], 0, 0, width, height):
-        items = checks(group)
-        label = f'{group["name"]} {percent(items):g}%'
-        limit = max(3, int((w - 8) / 6))
-        short = label if len(label) <= limit else label[:limit - 1] + "."
-        parts.append(f'<g><title>{esc(label)} ({sum(c["status"] == "done" for _, c in items)}/{len(items)})</title>')
-        parts.append(f'<rect x="{x+1:.2f}" y="{y+1:.2f}" width="{max(0,w-2):.2f}" '
-                     f'height="{max(0,h-2):.2f}" fill="#20272e"/>')
-        header = min(18, h * .28)
-        if h >= 20 and w >= 28:
-            parts.append(f'<text x="{x+4:.2f}" y="{y+min(13,header-2):.2f}" font-size="10" '
-                         f'font-weight="bold">{esc(short)}</text>')
-        for i, (a, b, c, d) in grid(len(items), x+2, y+header, w-4, h-header-2):
-            feature, check = items[i]
-            title = f'{group["name"]} / {feature} / {check["name"]} - {check["status"]}'
-            parts.append(f'<a href="#{group["id"]}-{i}"><title>{esc(title)}</title>'
-                         f'<rect x="{a+.45:.2f}" y="{b+.45:.2f}" width="{max(0,c-.9):.2f}" '
-                         f'height="{max(0,d-.9):.2f}" fill="{COLORS[check["status"]]}"/></a>')
+
+    def heading(title, subset, x, y):
+        all_checks = [c for _, _, items in subset for _, c in items]
+        done = sum(c["status"] == "done" for c in all_checks)
+        value = f'{title}: {100 * done / len(all_checks):.1f}% ({done}/{len(all_checks)})' if all_checks else title + ": 0/0"
+        parts.append(f'<text x="{x+4}" y="{y+21}" font-size="16">{esc(value)}</text>')
+
+    def tile(entry, x, y, w, h):
+        system, name, items = entry
+        ordered = sorted(items, key=lambda item: item[1]["status"] != "done")
+        done = sum(c["status"] == "done" for _, c in items)
+        parts.append(f'<g><title>{esc(system + " / " + name)}: {done}/{len(items)}</title>')
+        for i, (a, b, c, d) in grid(len(ordered), x+1, y+1, w-2, h-2):
+            anchor, check = ordered[i]
+            color = "#2ea043" if check["status"] == "done" else "#6e7681"
+            title = f'{system} / {name} / {check["name"]} - {check["status"]}'
+            parts.append(f'<a href="#{anchor}"><title>{esc(title)}</title>'
+                         f'<rect x="{a:.2f}" y="{b:.2f}" width="{c:.2f}" height="{d:.2f}" '
+                         f'fill="{color}" stroke="{BG}" stroke-width=".5"/>'
+                         f'<rect x="{a:.2f}" y="{b:.2f}" width="{c:.2f}" height="{d:.2f}" '
+                         f'fill="url(#check-grid)"/></a>')
+        parts.append(f'<rect x="{x:.2f}" y="{y:.2f}" width="{w:.2f}" height="{h:.2f}" '
+                     f'fill="none" stroke="{BG}" stroke-width="2" pointer-events="none"/>')
+        limit = int((w-10) / 7)
+        label = name if len(name) <= limit else name[:max(0, limit-1)] + "."
+        if h > 22 and limit >= 3:
+            parts.append(f'<text x="{x+5:.2f}" y="{y+16:.2f}" font-size="12" '
+                         f'stroke="{BG}" stroke-width="3" paint-order="stroke" '
+                         f'pointer-events="none">{esc(label)}</text>')
         parts.append('</g>')
+
+    for index, (title, subset) in enumerate(tiers[:2]):
+        left = index * (panel + gap)
+        heading(title, subset, left, 0)
+        for entry, (x, y, w, h) in layout([(e, len(e[2])) for e in subset], left, header, panel, map_height):
+            tile(entry, x, y, w, h)
+    if tiers[2][1]:
+        top = header + map_height
+        heading(tiers[2][0], tiers[2][1], 0, top)
+        for i, entry in enumerate(tiers[2][1]):
+            tile(entry, (i % columns) * width / columns, top + header + (i // columns) * row_height,
+                 width / columns, row_height)
     return "".join(parts) + '</g></svg>\n'
