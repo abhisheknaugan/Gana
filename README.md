@@ -41,6 +41,7 @@ On Windows, the editor command opens the native editor window. On other platform
 | Restore one panel | Ctrl+P, then search Toggle scene panel or Toggle inspector panel |
 | Dock Inspector separately | Ctrl+P, then search Dock inspector left or Dock inspector right |
 | Float Inspector | Ctrl+P, then search Float inspector and drag its title |
+| Detach Inspector | Ctrl+P, then search Detach inspector window |
 | Find a command | Click Search or press Ctrl+P, then type |
 | Import a mesh | Click Import in the Scene panel or press Ctrl+I |
 | Place an imported mesh | Open Assets and click a mesh |
@@ -56,7 +57,7 @@ On Windows, the editor command opens the native editor window. On other platform
 | New, open or save | Ctrl+N, Ctrl+O or Ctrl+S |
 | Save as | Ctrl+Shift+S |
 
-Use Ctrl+P to search for Dock panels left, Dock panels right or Reset panel layout. The Scene and Inspector panels can be hidden independently. Search for Dock inspector left or Dock inspector right to place Inspector separately. Join inspector to scene restores the shared dock. Float inspector opens a movable panel inside the editor. Its position is saved on exit. Dock position, width and visibility are restored when you reopen the editor.
+Use Ctrl+P to search for Dock panels left, Dock panels right or Reset panel layout. The Scene and Inspector panels can be hidden independently. Search for Dock inspector left or Dock inspector right to place Inspector separately. Join inspector to scene restores the shared dock. Float inspector opens a movable panel inside the editor. Its position is saved on exit. Detach inspector window opens a separate Windows window. Close it to return Inspector to the dock. The editor remembers its bounds and detached state. Dock position, width and visibility are restored when you reopen the editor.
 
 Escape cancels an active field edit, transform drag, dock move or resize. Scenes use the versioned `.gana` format.
 

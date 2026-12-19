@@ -646,221 +646,8 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 }
             }
         }
-        if e.dock.inspector_visible {
-            let offset = geometry.inspector_offset;
-            let inspector_x = geometry.inspector_x.unwrap_or(x as i32);
-            if let Some(r) = geometry.floating {
-                unsafe {
-                    glScissor(r.x, h - r.y - r.height, r.width, r.height);
-                }
-                rect(
-                    r.x as f32,
-                    r.y as f32,
-                    r.width as f32,
-                    r.height as f32,
-                    0.035,
-                );
-                border(
-                    r.x as f32,
-                    r.y as f32,
-                    r.width as f32,
-                    r.height as f32,
-                    0.42,
-                );
-            }
-            unsafe {
-                if let Some(r) = geometry.floating {
-                    glScissor(r.x, h - r.y - r.height, r.width, r.height);
-                } else {
-                    glScissor(
-                        inspector_x,
-                        BOTTOM,
-                        geometry.panel_width,
-                        (h - TOP - BOTTOM).max(0),
-                    );
-                }
-                glPushMatrix();
-                glTranslatef(inspector_x as f32 - x, offset as f32, 0.);
-            }
-            if e.dock.scene_visible && geometry.inspector_offset == 0 && geometry.floating.is_none()
-            {
-                line(
-                    x + 12.,
-                    262.,
-                    x + geometry.panel_width as f32 - 12.,
-                    262.,
-                    0.20,
-                );
-            }
-            label(base, x + geometry.panel_width as f32 - 16., 272., "x", 0.65);
-            let inspector = if e
-                .selected
-                .and_then(|i| e.scene.objects.get(i))
-                .is_some_and(|o| o.parent.is_some())
-            {
-                "Inspector -- local"
-            } else {
-                "Inspector"
-            };
-            if e.lighting_view {
-                label(base, x + 12., 272., "Scene light", 1.);
-                label(base, x + 120., 272., "Back", 0.6);
-                label(base, x + 194., 272., "Reset", 0.8);
-            } else {
-                label(
-                    base,
-                    x + 12.,
-                    272.,
-                    inspector,
-                    if e.material_view { 0.6 } else { 1. },
-                );
-                label(
-                    base,
-                    x + 120.,
-                    272.,
-                    "Material",
-                    if e.material_view { 1. } else { 0.6 },
-                );
-                label(
-                    base,
-                    x + 194.,
-                    272.,
-                    if e.material_view { "Reset" } else { "Light" },
-                    0.8,
-                );
-            }
-            let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
-                let editing = e.edit.as_ref().filter(|v| v.field == id);
-                rect(fx, fy, fw, 26., 0.06);
-                border(fx, fy, fw, 26., if editing.is_some() { 0.9 } else { 0.25 });
-                let text = editing.map_or(value.as_str(), |v| v.text.as_str());
-                let clipped: String = text.chars().take((fw / 8.) as usize).collect();
-                label(base, fx + 5., fy + 5., &clipped, 0.95);
-            };
-            if e.lighting_view {
-                label(base, x + 12., 300., "Direction toward light", 0.65);
-                for (index, (name, value)) in ["X", "Y", "Z", "Intensity", "Ambient"]
-                    .into_iter()
-                    .zip(e.scene.lighting.values())
-                    .enumerate()
-                {
-                    let y = 326. + index as f32 * 34.;
-                    label(base, x + 12., y + 5., name, 0.75);
-                    field(
-                        x + 136.,
-                        y,
-                        (geometry.panel_width - 148) as f32,
-                        format!("{value:.3}"),
-                        Field::Lighting(index),
-                    );
-                }
-                label(base, x + 12., 511., "Shadows", 0.75);
-                rect(
-                    x + 136.,
-                    506.,
-                    (geometry.panel_width - 148) as f32,
-                    26.,
-                    0.06,
-                );
-                border(
-                    x + 136.,
-                    506.,
-                    (geometry.panel_width - 148) as f32,
-                    26.,
-                    if e.scene.lighting.shadows { 0.65 } else { 0.25 },
-                );
-                label(
-                    base,
-                    x + 145.,
-                    511.,
-                    if e.scene.lighting.shadows {
-                        "On"
-                    } else {
-                        "Off"
-                    },
-                    0.95,
-                );
-                label(base, x + 12., 548., "Shadow quality", 0.75);
-                for (i, (name, quality)) in [
-                    ("Low", gana_core::ShadowQuality::Low),
-                    ("Med", gana_core::ShadowQuality::Medium),
-                    ("High", gana_core::ShadowQuality::High),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let left = x + 136. + i as f32 * 37.;
-                    let active = e.scene.lighting.shadow_quality == quality;
-                    rect(left, 543., 36., 26., if active { 0.19 } else { 0.06 });
-                    border(left, 543., 36., 26., if active { 0.8 } else { 0.25 });
-                    label(base, left + 4., 548., name, 0.95);
-                }
-            } else if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
-                if e.material_view {
-                    let material = e.object_material(o);
-                    label(
-                        base,
-                        x + 12.,
-                        300.,
-                        if o.material.is_some() {
-                            "Object override"
-                        } else {
-                            "First source material"
-                        },
-                        0.65,
-                    );
-                    for (index, (name, value)) in
-                        ["Red", "Green", "Blue", "Alpha", "Roughness", "Metallic"]
-                            .into_iter()
-                            .zip(material.factors())
-                            .enumerate()
-                    {
-                        let y = 326. + index as f32 * 34.;
-                        label(base, x + 12., y + 5., name, 0.75);
-                        field(
-                            x + 136.,
-                            y,
-                            (geometry.panel_width - 148) as f32,
-                            format!("{value:.3}"),
-                            Field::Material(index),
-                        );
-                    }
-                    label(base, x + 12., 540., "Edits override all slots", 0.6);
-                } else {
-                    label(base, x + 12., 290., "Name", 0.65);
-                    field(
-                        x + 12.,
-                        310.,
-                        (geometry.panel_width - 24) as f32,
-                        o.name.clone(),
-                        Field::Name,
-                    );
-                    for (g, (title, y, values)) in [
-                        ("Position", 346., o.transform.position),
-                        ("Rotation", 405., o.transform.rotation),
-                        ("Scale", 464., o.transform.scale),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
-                        label(base, x + 12., y, title, 0.65);
-                        for (a, v) in values.into_iter().enumerate() {
-                            field(
-                                x + 12. + a as f32 * ((geometry.panel_width - 36) / 3 + 6) as f32,
-                                y + 20.,
-                                ((geometry.panel_width - 36) / 3) as f32,
-                                format!("{:.2}", v),
-                                Field::Value(g, a),
-                            );
-                        }
-                    }
-                }
-            } else {
-                label(base, x + 12., 300., "Select an object", 0.6);
-            }
-            unsafe {
-                glPopMatrix();
-            }
+        if geometry.inspector_x.is_some() {
+            draw_inspector(e, geometry, x, h, base);
         }
         unsafe {
             glDisable(SCISSOR);
@@ -930,6 +717,257 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             "Arrows: select  --  Enter: run  --  Esc: close",
             0.6,
         );
+    }
+}
+
+fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, base: u32) {
+    let offset = geometry.inspector_offset;
+    let inspector_x = geometry.inspector_x.unwrap_or(x as i32);
+    if let Some(r) = geometry.floating {
+        unsafe {
+            glScissor(r.x, h - r.y - r.height, r.width, r.height);
+        }
+        rect(
+            r.x as f32,
+            r.y as f32,
+            r.width as f32,
+            r.height as f32,
+            0.035,
+        );
+        border(
+            r.x as f32,
+            r.y as f32,
+            r.width as f32,
+            r.height as f32,
+            0.42,
+        );
+    }
+    unsafe {
+        if let Some(r) = geometry.floating {
+            glScissor(r.x, h - r.y - r.height, r.width, r.height);
+        } else {
+            glScissor(
+                inspector_x,
+                BOTTOM,
+                geometry.panel_width,
+                (h - TOP - BOTTOM).max(0),
+            );
+        }
+        glPushMatrix();
+        glTranslatef(inspector_x as f32 - x, offset as f32, 0.);
+    }
+    if e.dock.scene_visible && geometry.inspector_offset == 0 && geometry.floating.is_none() {
+        line(
+            x + 12.,
+            262.,
+            x + geometry.panel_width as f32 - 12.,
+            262.,
+            0.20,
+        );
+    }
+    label(base, x + geometry.panel_width as f32 - 16., 272., "x", 0.65);
+    let inspector = if e
+        .selected
+        .and_then(|i| e.scene.objects.get(i))
+        .is_some_and(|o| o.parent.is_some())
+    {
+        "Inspector -- local"
+    } else {
+        "Inspector"
+    };
+    if e.lighting_view {
+        label(base, x + 12., 272., "Scene light", 1.);
+        label(base, x + 120., 272., "Back", 0.6);
+        label(base, x + 194., 272., "Reset", 0.8);
+    } else {
+        label(
+            base,
+            x + 12.,
+            272.,
+            inspector,
+            if e.material_view { 0.6 } else { 1. },
+        );
+        label(
+            base,
+            x + 120.,
+            272.,
+            "Material",
+            if e.material_view { 1. } else { 0.6 },
+        );
+        label(
+            base,
+            x + 194.,
+            272.,
+            if e.material_view { "Reset" } else { "Light" },
+            0.8,
+        );
+    }
+    let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
+        let editing = e.edit.as_ref().filter(|v| v.field == id);
+        rect(fx, fy, fw, 26., 0.06);
+        border(fx, fy, fw, 26., if editing.is_some() { 0.9 } else { 0.25 });
+        let text = editing.map_or(value.as_str(), |v| v.text.as_str());
+        let clipped: String = text.chars().take((fw / 8.) as usize).collect();
+        label(base, fx + 5., fy + 5., &clipped, 0.95);
+    };
+    if e.lighting_view {
+        label(base, x + 12., 300., "Direction toward light", 0.65);
+        for (index, (name, value)) in ["X", "Y", "Z", "Intensity", "Ambient"]
+            .into_iter()
+            .zip(e.scene.lighting.values())
+            .enumerate()
+        {
+            let y = 326. + index as f32 * 34.;
+            label(base, x + 12., y + 5., name, 0.75);
+            field(
+                x + 136.,
+                y,
+                (geometry.panel_width - 148) as f32,
+                format!("{value:.3}"),
+                Field::Lighting(index),
+            );
+        }
+        label(base, x + 12., 511., "Shadows", 0.75);
+        rect(
+            x + 136.,
+            506.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.06,
+        );
+        border(
+            x + 136.,
+            506.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            if e.scene.lighting.shadows { 0.65 } else { 0.25 },
+        );
+        label(
+            base,
+            x + 145.,
+            511.,
+            if e.scene.lighting.shadows {
+                "On"
+            } else {
+                "Off"
+            },
+            0.95,
+        );
+        label(base, x + 12., 548., "Shadow quality", 0.75);
+        for (i, (name, quality)) in [
+            ("Low", gana_core::ShadowQuality::Low),
+            ("Med", gana_core::ShadowQuality::Medium),
+            ("High", gana_core::ShadowQuality::High),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let left = x + 136. + i as f32 * 37.;
+            let active = e.scene.lighting.shadow_quality == quality;
+            rect(left, 543., 36., 26., if active { 0.19 } else { 0.06 });
+            border(left, 543., 36., 26., if active { 0.8 } else { 0.25 });
+            label(base, left + 4., 548., name, 0.95);
+        }
+    } else if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
+        if e.material_view {
+            let material = e.object_material(o);
+            label(
+                base,
+                x + 12.,
+                300.,
+                if o.material.is_some() {
+                    "Object override"
+                } else {
+                    "First source material"
+                },
+                0.65,
+            );
+            for (index, (name, value)) in ["Red", "Green", "Blue", "Alpha", "Roughness", "Metallic"]
+                .into_iter()
+                .zip(material.factors())
+                .enumerate()
+            {
+                let y = 326. + index as f32 * 34.;
+                label(base, x + 12., y + 5., name, 0.75);
+                field(
+                    x + 136.,
+                    y,
+                    (geometry.panel_width - 148) as f32,
+                    format!("{value:.3}"),
+                    Field::Material(index),
+                );
+            }
+            label(base, x + 12., 540., "Edits override all slots", 0.6);
+        } else {
+            label(base, x + 12., 290., "Name", 0.65);
+            field(
+                x + 12.,
+                310.,
+                (geometry.panel_width - 24) as f32,
+                o.name.clone(),
+                Field::Name,
+            );
+            for (g, (title, y, values)) in [
+                ("Position", 346., o.transform.position),
+                ("Rotation", 405., o.transform.rotation),
+                ("Scale", 464., o.transform.scale),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                label(base, x + 12., y, title, 0.65);
+                for (a, v) in values.into_iter().enumerate() {
+                    field(
+                        x + 12. + a as f32 * ((geometry.panel_width - 36) / 3 + 6) as f32,
+                        y + 20.,
+                        ((geometry.panel_width - 36) / 3) as f32,
+                        format!("{:.2}", v),
+                        Field::Value(g, a),
+                    );
+                }
+            }
+        }
+    } else {
+        label(base, x + 12., 300., "Select an object", 0.6);
+    }
+    unsafe {
+        glPopMatrix();
+    }
+}
+
+pub fn draw_detached_inspector(e: &Editor, w: i32, h: i32, base: u32) {
+    let (w, h) = (w.max(1), h.max(1));
+    unsafe {
+        glDisable(SCISSOR);
+        glDisable(DEPTH_TEST);
+        glViewport(0, 0, w, h);
+        glClearColor(0.035, 0.035, 0.035, 1.);
+        glClear(COLOR | DEPTH);
+        glMatrixMode(PROJECTION);
+        glLoadIdentity();
+        glOrtho(0., w as f64, h as f64, 0., -1., 1.);
+        glMatrixMode(MODELVIEW);
+        glLoadIdentity();
+        glEnable(SCISSOR);
+        glScissor(0, 0, w, h);
+    }
+    let geometry = crate::dock::Geometry {
+        viewport_x: 0,
+        viewport_width: 0,
+        panel_x: None,
+        panel_width: w,
+        inspector_x: Some(0),
+        inspector_offset: -264,
+        floating: Some(crate::dock::FloatRect {
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+        }),
+    };
+    draw_inspector(e, geometry, 0., h, base);
+    unsafe {
+        glDisable(SCISSOR);
     }
 }
 

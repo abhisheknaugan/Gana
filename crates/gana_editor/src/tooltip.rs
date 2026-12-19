@@ -182,7 +182,7 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
             None
         };
     }
-    if !editor.dock.inspector_visible || (split && !on_inspector) {
+    if geometry.inspector_x.is_none() || (split && !on_inspector) {
         return None;
     }
     if (266..300).contains(&y) {

@@ -20,6 +20,8 @@ pub struct Dock {
     pub inspector_visible: bool,
     pub inspector_side: Option<Side>,
     pub floating: Option<(i32, i32)>,
+    pub detached: bool,
+    pub native_bounds: Option<(i32, i32, i32, i32)>,
 }
 
 impl Default for Dock {
@@ -32,6 +34,8 @@ impl Default for Dock {
             inspector_visible: true,
             inspector_side: None,
             floating: None,
+            detached: false,
+            native_bounds: None,
         }
     }
 }
@@ -63,6 +67,11 @@ impl FloatRect {
 
 impl Dock {
     pub fn geometry_in(self, width: i32, height: i32) -> Geometry {
+        if self.detached {
+            let mut background = self;
+            background.inspector_visible = false;
+            return background.geometry(width);
+        }
         let Some((x, y)) = self
             .floating
             .filter(|_| self.visible && self.inspector_visible)
@@ -96,7 +105,15 @@ impl Dock {
         g
     }
 
+    pub fn detach_inspector(&mut self) {
+        self.detached = true;
+        self.floating = None;
+        self.visible = true;
+        self.inspector_visible = true;
+    }
+
     pub fn float_inspector(&mut self) {
+        self.detached = false;
         self.floating.get_or_insert((300, 90));
         self.visible = true;
         self.inspector_visible = true;
@@ -171,6 +188,7 @@ impl Dock {
     }
 
     pub fn dock_inspector(&mut self, side: Side) {
+        self.detached = false;
         self.floating = None;
         self.inspector_side = (side != self.side).then_some(side);
         self.inspector_visible = true;
@@ -178,6 +196,7 @@ impl Dock {
     }
 
     pub fn join_inspector(&mut self) {
+        self.detached = false;
         self.floating = None;
         self.inspector_side = None;
     }
@@ -230,7 +249,8 @@ impl Dock {
             Side::Left => pointer_x,
             Side::Right => window_width.saturating_sub(pointer_x),
         };
-        let count = if self.scene_visible
+        let count = if !self.detached
+            && self.scene_visible
             && self.inspector_visible
             && self.inspector_side.is_some_and(|s| s != self.side)
             && window_width >= MIN_VIEWPORT + 2 * PANEL
@@ -249,10 +269,11 @@ impl Dock {
             Side::Right => "right",
         };
         format!(
-            "version=4\nside={side}\nvisible={}\nwidth={}\nscene={}\ninspector={}\ninspector_side={}\nfloat={}\n",
+            "version=5\nside={side}\nvisible={}\nwidth={}\nscene={}\ninspector={}\ninspector_side={}\nfloat={}\ndetached={}\nbounds={}\n",
             self.visible, self.width, self.scene_visible, self.inspector_visible,
             match self.inspector_side { None => "shared", Some(Side::Left) => "left", Some(Side::Right) => "right" },
-            self.floating.map_or_else(|| "none".to_string(), |(x,y)| format!("{x},{y}"))
+            self.floating.map_or_else(|| "none".to_string(), |(x,y)| format!("{x},{y}")), self.detached,
+            self.native_bounds.map_or_else(|| "none".to_string(), |(x,y,w,h)| format!("{x},{y},{w},{h}"))
         )
     }
 
@@ -265,6 +286,8 @@ impl Dock {
         let mut inspector = None;
         let mut inspector_side = None;
         let mut floating = None;
+        let mut detached = None;
+        let mut bounds = None;
         for line in text.lines() {
             let (key, value) = line.split_once('=')?;
             match key {
@@ -280,6 +303,29 @@ impl Dock {
                 "width" if width.is_none() => width = Some(value.parse::<i32>().ok()?),
                 "scene" if scene.is_none() => scene = Some(value.parse::<bool>().ok()?),
                 "inspector" if inspector.is_none() => inspector = Some(value.parse::<bool>().ok()?),
+                "bounds" if bounds.is_none() => {
+                    bounds = Some(if value == "none" {
+                        None
+                    } else {
+                        let values: Vec<i32> = value
+                            .split(',')
+                            .map(str::parse)
+                            .collect::<Result<_, _>>()
+                            .ok()?;
+                        let [x, y, w, h] = values.as_slice() else {
+                            return None;
+                        };
+                        if !(-100000..=100000).contains(x)
+                            || !(-100000..=100000).contains(y)
+                            || !(290..=500).contains(w)
+                            || !(370..=2000).contains(h)
+                        {
+                            return None;
+                        }
+                        Some((*x, *y, *w, *h))
+                    });
+                }
+                "detached" if detached.is_none() => detached = Some(value.parse::<bool>().ok()?),
                 "float" if floating.is_none() => {
                     floating = Some(if value == "none" {
                         None
@@ -313,7 +359,8 @@ impl Dock {
             }
             "2" if inspector_side.is_none() && floating.is_none() => (scene?, inspector?),
             "3" if floating.is_none() => (scene?, inspector?),
-            "4" => (scene?, inspector?),
+            "4" if detached.is_none() => (scene?, inspector?),
+            "5" => (scene?, inspector?),
             _ => return None,
         };
         let width = width?;
@@ -326,8 +373,14 @@ impl Dock {
             width,
             scene_visible,
             inspector_visible,
-            floating: if version? == "4" { floating? } else { None },
-            inspector_side: if matches!(version?, "3" | "4") {
+            native_bounds: if version? == "5" { bounds? } else { None },
+            detached: if version? == "5" { detached? } else { false },
+            floating: if matches!(version?, "4" | "5") {
+                floating?
+            } else {
+                None
+            },
+            inspector_side: if matches!(version?, "3" | "4" | "5") {
                 inspector_side?
             } else {
                 None
@@ -500,6 +553,20 @@ mod tests {
     }
 
     #[test]
+    fn detached_inspector_leaves_main_layout_and_can_redock() {
+        let mut dock = Dock::default();
+        dock.detach_inspector();
+        assert!(dock.detached);
+        let g = dock.geometry_in(1200, 780);
+        assert!(g.inspector_x.is_none());
+        assert_eq!(g.viewport_width, 940);
+        assert_eq!(Dock::decode(&dock.encode()), Some(dock));
+        dock.join_inspector();
+        assert!(!dock.detached);
+        assert!(dock.geometry_in(1200, 780).inspector_x.is_some());
+    }
+
+    #[test]
     fn floating_inspector_preserves_viewport_and_clamps_position() {
         let mut dock = Dock::default();
         dock.float_inspector();
@@ -525,6 +592,8 @@ mod tests {
             inspector_visible: true,
             inspector_side: Some(Side::Right),
             floating: Some((300, 90)),
+            detached: false,
+            native_bounds: Some((-20, 80, 320, 400)),
         };
         assert_eq!(Dock::decode(&dock.encode()), Some(dock));
         assert_eq!(

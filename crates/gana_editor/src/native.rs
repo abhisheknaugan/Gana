@@ -154,6 +154,8 @@ extern "system" {
     pub fn BeginPaint(hwnd: Handle, paint: *mut Paint) -> Handle;
     pub fn EndPaint(hwnd: Handle, paint: *const Paint) -> i32;
     pub fn GetClientRect(hwnd: Handle, rect: *mut Rect) -> i32;
+    pub fn GetWindowRect(hwnd: Handle, rect: *mut Rect) -> i32;
+    pub fn GetSystemMetrics(index: i32) -> i32;
     pub fn InvalidateRect(hwnd: Handle, rect: *const Rect, erase: i32) -> i32;
     pub fn SetCapture(hwnd: Handle) -> Handle;
     pub fn ReleaseCapture() -> i32;
@@ -166,7 +168,9 @@ extern "system" {
     pub fn ScreenToClient(hwnd: Handle, point: *mut Point) -> i32;
     pub fn MessageBoxW(hwnd: Handle, text: *const u16, caption: *const u16, kind: u32) -> i32;
     pub fn SetWindowTextW(hwnd: Handle, text: *const u16) -> i32;
+    pub fn SetForegroundWindow(hwnd: Handle) -> i32;
     pub fn PostMessageW(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> i32;
+    pub fn SendMessageW(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize;
 }
 #[link(name = "kernel32")]
 extern "system" {

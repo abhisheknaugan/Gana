@@ -398,7 +398,12 @@
             "evidence": "crates/gana_editor/src/dock.rs#floating_inspector_preserves_viewport_and_clamps_position"
           },
           {
-            "name": "Detached native panel windows",
+            "name": "Inspector opens in a native window and returns to the dock",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/dock.rs#detached_inspector_leaves_main_layout_and_can_redock"
+          },
+          {
+            "name": "Scene opens in a native window",
             "status": "todo"
           },
           {

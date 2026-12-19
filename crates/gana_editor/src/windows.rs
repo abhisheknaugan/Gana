@@ -10,6 +10,10 @@ use std::{
     cell::RefCell, ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr, time::Instant,
 };
 
+mod detached;
+
+const PANEL_SYNC: u32 = 0x8002;
+const PANEL_CLOSE: u32 = 0x8003;
 const PAINT: u32 = 0x000f;
 const CLOSE: u32 = 0x0010;
 const DESTROY: u32 = 0x0002;
@@ -29,6 +33,9 @@ const CAPTURE_CHANGED: u32 = 0x0215;
 const KILL_FOCUS: u32 = 0x0008;
 
 struct Window {
+    main_hwnd: Handle,
+    native_panel: Option<detached::Panel>,
+    detached_smoke: bool,
     editor: Editor,
     dc: Handle,
     rc: Handle,
@@ -288,6 +295,10 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             e.dock.float_inspector();
             e.status = "Inspector floating".into();
         }
+        Command::DetachInspector => {
+            e.dock.detach_inspector();
+            e.status = "Inspector detached".into();
+        }
         Command::ResetLayout => {
             e.dock = dock::Dock::default();
             e.status = "Panel layout reset".into();
@@ -369,7 +380,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             e.dock.toggle_scene();
             return;
         }
-        if e.dock.inspector_visible
+        if geometry.inspector_x.is_some()
             && (!split || on_inspector)
             && (266..300).contains(&y)
             && x - vw >= geometry.panel_width - 20
@@ -404,7 +415,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 e.lighting_view = false;
                 e.status = "Object selected".into();
             }
-        } else if e.dock.inspector_visible && (!split || on_inspector) && y >= 266 {
+        } else if geometry.inspector_x.is_some() && (!split || on_inspector) && y >= 266 {
             if (266..300).contains(&y) {
                 if e.lighting_view {
                     match x - vw {
@@ -490,6 +501,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 .unwrap_or(false)
         });
         if is_smoke {
+            WINDOW.with(|cell| {
+                if let Ok(mut slot) = cell.try_borrow_mut() {
+                    if let Some(win) = slot.as_mut() {
+                        detached::close(win);
+                    }
+                }
+            });
             DestroyWindow(hwnd);
         }
         return 0;
@@ -512,6 +530,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
         WINDOW.with(|cell| {
             if let Ok(mut slot) = cell.try_borrow_mut() {
                 if let Some(win) = slot.as_mut() {
+                    wglMakeCurrent(win.dc, win.rc);
                     let (w, h) = dimensions(hwnd);
                     render::draw(&win.editor, w, h, win.font);
                     if win.shadow_bench && !win.painted {
@@ -659,7 +678,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         render::draw_tooltip(&win.hover, w, h, win.font);
                     }
                     SwapBuffers(win.dc);
-                    if win.smoke && !win.painted {
+                    if win.smoke && !win.detached_smoke && !win.painted {
                         win.painted = true;
                         let err = glGetError();
                         let p = glGetString(0x1f02);
@@ -700,9 +719,25 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
         };
         let e = &mut win.editor;
         match msg {
+            PANEL_SYNC => {}
+            PANEL_CLOSE => {
+                e.commit_edit();
+                if win.detached_smoke && win.painted {
+                    if e.scene.objects.first().is_none_or(|o| o.name != "Z") {
+                        win.smoke_error =
+                            Some("Detached Inspector edit did not reach the scene".into());
+                    }
+                    PostMessageW(hwnd, 0x8001, 0, 0);
+                }
+                e.dock.join_inspector();
+                e.dock.inspector_visible = true;
+                e.dock.visible = true;
+                e.status = "Inspector returned to dock".into();
+            }
             SIZE => {}
             CLOSE => {
                 if can_discard(hwnd, e) {
+                    detached::close(win);
                     DestroyWindow(hwnd);
                 }
                 return true;
@@ -1032,6 +1067,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             _ => return false,
         }
         title(hwnd, e);
+        detached::sync(win);
         true
     });
     if handled {
@@ -1118,6 +1154,7 @@ pub fn run() -> Result<(), String> {
     let hidden_smoke = std::env::args().any(|a| a == "--panels-hidden-smoke-test");
     let inspector_smoke = std::env::args().any(|a| a == "--inspector-only-smoke-test");
     let split_smoke = std::env::args().any(|a| a == "--split-dock-smoke-test");
+    let detached_smoke = std::env::args().any(|a| a == "--detached-inspector-smoke-test");
     let float_smoke = std::env::args().any(|a| a == "--floating-inspector-smoke-test");
     let scene_smoke = std::env::args().any(|a| a == "--scene-only-smoke-test");
     let interactive = !std::env::args().skip(1).any(|a| a.starts_with("--"));
@@ -1131,6 +1168,9 @@ pub fn run() -> Result<(), String> {
     }
     if dock_smoke {
         editor.dock.move_to(Side::Left);
+    }
+    if detached_smoke {
+        editor.dock.detach_inspector();
     }
     if float_smoke {
         editor.dock.float_inspector();
@@ -1231,6 +1271,7 @@ pub fn run() -> Result<(), String> {
             }
         };
         let smoke = dock_smoke
+            || detached_smoke
             || float_smoke
             || split_smoke
             || inspector_smoke
@@ -1246,6 +1287,9 @@ pub fn run() -> Result<(), String> {
             || std::env::args().any(|a| a == "--smoke-test");
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
+                main_hwnd: hwnd,
+                native_panel: None,
+                detached_smoke,
                 editor,
                 dc,
                 rc,
@@ -1264,6 +1308,7 @@ pub fn run() -> Result<(), String> {
                 smoke_error: None,
             })
         });
+        PostMessageW(hwnd, PANEL_SYNC, 0, 0);
         ShowWindow(hwnd, 1);
         UpdateWindow(hwnd);
         let mut msg = Msg::default();
@@ -1276,7 +1321,9 @@ pub fn run() -> Result<(), String> {
             DispatchMessageW(&msg);
         }
         let error = WINDOW.with(|s| {
-            if let Some(win) = s.borrow_mut().take() {
+            if let Some(mut win) = s.borrow_mut().take() {
+                detached::close(&mut win);
+                wglMakeCurrent(win.dc, win.rc);
                 if let Some(path) = &layout_path {
                     if let Err(error) = dock::save_layout(path, win.editor.dock) {
                         eprintln!("Could not save editor layout: {error}");
