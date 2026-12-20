@@ -475,6 +475,11 @@
         "name": "Asset browser",
         "checks": [
           {
+            "name": "Search scene and project assets",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#asset_indices"
+          },
+          {
             "name": "Import and place mesh instances",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#import_place_and_undo_mesh_instances"

@@ -590,3 +590,7 @@ The runtime tracks tiled texture requests, coarse mip fallback and physical slot
 ## Diffuse light probes
 
 The core projects weighted linear radiance samples into second-order spherical harmonics and interpolates probes in a regular grid. Irradiance evaluation applies cosine convolution. Probe baking, scene persistence and viewport shading integration remain open.
+
+## Asset search
+
+The asset panel filters scene asset names or project paths by case-insensitive search terms. Click the search field, type and press Enter. Clear the field to show all assets. Selecting a filtered row still places the corresponding asset.

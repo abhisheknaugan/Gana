@@ -1601,40 +1601,50 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             }
             if e.asset_view && e.project_view {
                 if let Some(catalog) = &e.project_catalog {
-                    for (row, asset) in catalog
-                        .assets
-                        .iter()
-                        .skip(e.asset_scroll)
-                        .take(7)
-                        .enumerate()
-                    {
+                    for (row, index) in e.asset_indices().skip(e.asset_scroll).take(6).enumerate() {
+                        let asset = &catalog.assets[index];
                         let name: String = asset
                             .relative_path
                             .to_string_lossy()
                             .chars()
                             .take(28)
                             .collect();
-                        label(base, x + 16., 91. + row as f32 * 24., &name, 0.94);
+                        label(base, x + 16., 115. + row as f32 * 24., &name, 0.94);
                     }
-                    if catalog.assets.is_empty() {
-                        label(base, x + 16., 91., "No models found", 0.6);
+                    if e.asset_indices().next().is_none() {
+                        label(base, x + 16., 115., "No matching models", 0.6);
                     }
                 }
             } else if e.asset_view {
-                for (row, asset) in e
-                    .scene
-                    .assets
-                    .iter()
-                    .skip(e.asset_scroll)
-                    .take(7)
-                    .enumerate()
-                {
+                for (row, index) in e.asset_indices().skip(e.asset_scroll).take(6).enumerate() {
+                    let asset = &e.scene.assets[index];
                     let name: String = asset.name.chars().take(26).collect();
-                    label(base, x + 16., 91. + row as f32 * 24., &name, 0.94);
+                    label(base, x + 16., 115. + row as f32 * 24., &name, 0.94);
                 }
-                if e.scene.assets.is_empty() {
-                    label(base, x + 16., 91., "Import a glTF or GLB", 0.6);
+                if e.asset_indices().next().is_none() {
+                    label(base, x + 16., 115., "No matching assets", 0.6);
                 }
+            }
+            if e.asset_view {
+                let editing = e
+                    .edit
+                    .as_ref()
+                    .filter(|edit| edit.field == Field::AssetSearch);
+                rect(x + 12., 88., geometry.panel_width as f32 - 24., 23., 0.06);
+                border(
+                    x + 12.,
+                    88.,
+                    geometry.panel_width as f32 - 24.,
+                    23.,
+                    if editing.is_some() { 0.9 } else { 0.25 },
+                );
+                let query = editing.map_or(e.asset_query.as_str(), |edit| edit.text.as_str());
+                let text: String = if query.is_empty() && editing.is_none() {
+                    "Search assets".into()
+                } else {
+                    query.chars().take(26).collect()
+                };
+                label(base, x + 17., 91., &text, 0.85);
             }
             let order = if e.asset_view {
                 Vec::new()

@@ -1379,12 +1379,18 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         }
         let py = y as f32;
         if e.dock.scene_visible && (88. ..256.).contains(&py) {
+            if e.asset_view && y < 112 {
+                e.begin_edit(Field::AssetSearch);
+                return;
+            }
             let row = e.list_scroll + ((y - 88) / 24) as usize;
             if e.asset_view && e.project_view {
-                let index = e.asset_scroll + ((y - 88) / 24) as usize;
+                let index = e
+                    .asset_indices()
+                    .nth(e.asset_scroll + ((y - 112) / 24) as usize);
                 let path = e.project_catalog.as_ref().and_then(|catalog| {
                     let path = catalog
-                        .source_path(catalog.assets.get(index)?)
+                        .source_path(catalog.assets.get(index?)?)
                         .canonicalize()
                         .ok()?;
                     path.starts_with(&catalog.root).then_some(path)
@@ -1397,8 +1403,10 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     e.asset_scroll = scroll;
                 }
             } else if e.asset_view {
-                let index = e.asset_scroll + ((y - 88) / 24) as usize;
-                if let Some(id) = e.scene.assets.get(index).map(|a| a.id) {
+                let index = e
+                    .asset_indices()
+                    .nth(e.asset_scroll + ((y - 112) / 24) as usize);
+                if let Some(id) = index.and_then(|i| e.scene.assets.get(i)).map(|a| a.id) {
                     e.place_asset(id);
                 }
             } else if let Some((index, _)) = e
@@ -2948,12 +2956,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     && point.y < 262
                 {
                     if e.asset_view {
-                        let count = if e.project_view {
-                            e.project_catalog.as_ref().map_or(0, |c| c.assets.len())
-                        } else {
-                            e.scene.assets.len()
-                        };
-                        let max = count.saturating_sub(7);
+                        let count = e.asset_indices().count();
+                        let max = count.saturating_sub(6);
                         e.asset_scroll = (e.asset_scroll as i32 - delta.round() as i32)
                             .clamp(0, max as i32) as usize;
                     } else {

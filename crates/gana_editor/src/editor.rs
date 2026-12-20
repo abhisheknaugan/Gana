@@ -461,6 +461,7 @@ pub enum Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Name,
+    AssetSearch,
     Value(usize, usize),
     Material(usize),
     Lighting(usize),
@@ -520,6 +521,7 @@ pub struct Editor {
     parent_keep_local: bool,
     pub asset_view: bool,
     pub asset_scroll: usize,
+    pub asset_query: String,
     pub project_view: bool,
     pub project_catalog: Option<gana_assets::ProjectCatalog>,
     pub prefab_auto_sync: bool,
@@ -587,6 +589,7 @@ impl Default for Editor {
             parent_keep_local: false,
             asset_view: false,
             asset_scroll: 0,
+            asset_query: String::new(),
             project_view: false,
             project_catalog: None,
             prefab_auto_sync: true,
@@ -2218,7 +2221,38 @@ impl Editor {
         self.asset_scroll = 0;
         self.asset_view = false;
     }
+    pub fn asset_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        let count = if self.project_view {
+            self.project_catalog.as_ref().map_or(0, |c| c.assets.len())
+        } else {
+            self.scene.assets.len()
+        };
+        let query = self.asset_query.to_lowercase();
+        (0..count).filter(move |&i| {
+            if query.is_empty() {
+                return true;
+            }
+            let name = if self.project_view {
+                self.project_catalog.as_ref().unwrap().assets[i]
+                    .relative_path
+                    .to_string_lossy()
+                    .to_lowercase()
+            } else {
+                self.scene.assets[i].name.to_lowercase()
+            };
+            query.split_whitespace().all(|part| name.contains(part))
+        })
+    }
+
     pub fn begin_edit(&mut self, field: Field) {
+        if field == Field::AssetSearch {
+            self.edit = Some(Edit {
+                field,
+                text: self.asset_query.clone(),
+                replace: true,
+            });
+            return;
+        }
         if let Field::SpotLight(channel) = field {
             if let Some(value) = self
                 .spot_light_index
@@ -2273,7 +2307,10 @@ impl Editor {
                 Field::Material(channel) => {
                     format!("{:.3}", self.object_material(o).factors()[channel])
                 }
-                Field::Lighting(_) | Field::PointLight(_) | Field::SpotLight(_) => unreachable!(),
+                Field::AssetSearch
+                | Field::Lighting(_)
+                | Field::PointLight(_)
+                | Field::SpotLight(_) => unreachable!(),
             };
             self.edit = Some(Edit {
                 field,
@@ -2499,7 +2536,8 @@ impl Editor {
                 }
             } else if !ch.is_control()
                 && edit.text.len() < 128
-                && (edit.field == Field::Name || "0123456789.-+eE".contains(ch))
+                && (matches!(edit.field, Field::Name | Field::AssetSearch)
+                    || "0123456789.-+eE".contains(ch))
             {
                 if edit.replace {
                     edit.text.clear();
@@ -2511,6 +2549,12 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if edit.field == Field::AssetSearch {
+            self.asset_query = edit.text.trim().to_owned();
+            self.asset_scroll = 0;
+            self.status = "Asset search updated".into();
+            return;
+        }
         if let Field::SpotLight(channel) = edit.field {
             let Some(i) = self
                 .spot_light_index
@@ -4156,6 +4200,34 @@ mod tests {
         e.commit_edit();
         assert_eq!(e.scene.objects[0].material.unwrap().roughness, 0.7);
     }
+    #[test]
+    fn asset_search_filters_and_resets_scroll_without_editing_scene() {
+        let mut editor = Editor::default();
+        for (name, size) in [("Rock Large", 1.), ("Rock Small", 2.), ("Tree", 3.)] {
+            let mesh = gana_core::Mesh::new(
+                vec![[0., 0., 0.], [size, 0., 0.], [0., 1., 0.]],
+                vec![[0, 1, 2]],
+            )
+            .unwrap();
+            let asset = MeshAsset::new(name.into(), mesh).unwrap();
+            editor.scene.add_asset(asset).unwrap();
+        }
+        let scene = editor.scene.clone();
+        editor.asset_scroll = 2;
+        editor.begin_edit(Field::AssetSearch);
+        for ch in "ROCK small".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(editor.asset_indices().collect::<Vec<_>>(), vec![1]);
+        assert_eq!(editor.asset_scroll, 0);
+        assert_eq!(editor.scene, scene);
+        editor.begin_edit(Field::AssetSearch);
+        editor.edit_char('\u{8}');
+        editor.commit_edit();
+        assert_eq!(editor.asset_indices().count(), 3);
+    }
+
     #[test]
     fn picking_initial_cube() {
         let mut e = Editor::default();
