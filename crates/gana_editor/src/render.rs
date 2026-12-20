@@ -983,6 +983,8 @@ fn graph_canvas(e: &Editor, x: f32, y: f32, width: f32, height: f32, base: u32) 
             HEIGHT,
             if graph.selected == Some(node.id) {
                 1.
+            } else if graph.trace.contains(&node.id) {
+                0.75
             } else {
                 0.32
             },

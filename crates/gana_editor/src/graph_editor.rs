@@ -56,6 +56,7 @@ pub struct GraphEditor {
     pub active: bool,
     pub dirty: bool,
     pub state: GraphState,
+    pub trace: Vec<u32>,
     pub graph: Graph,
     pub positions: BTreeMap<u32, [f32; 2]>,
     pub selected: Option<u32>,
@@ -88,6 +89,7 @@ impl Default for GraphEditor {
             active: false,
             dirty: false,
             state: GraphState::default(),
+            trace: Vec::new(),
             graph,
             positions: [(1, [32., 54.]), (2, [260., 54.])].into(),
             selected: None,
@@ -153,6 +155,7 @@ impl GraphEditor {
             active: true,
             dirty: false,
             state: GraphState::default(),
+            trace: Vec::new(),
             graph,
             positions,
             selected: None,
@@ -173,6 +176,7 @@ impl GraphEditor {
         let position = [32. + (n % 3) as f32 * 210., 54. + (n / 3) as f32 * 140.];
         self.graph.nodes.push(GraphNode { id, kind });
         self.dirty = true;
+        self.trace.clear();
         self.positions.insert(id, position);
         self.selected = Some(id);
         self.active = true;
@@ -189,6 +193,7 @@ impl GraphEditor {
         self.graph.data.retain(|l| l.from != id && l.to != id);
         self.positions.remove(&id);
         self.dirty = true;
+        self.trace.clear();
         self.pending = None;
     }
 
@@ -212,6 +217,7 @@ impl GraphEditor {
             other => other,
         };
         self.dirty = true;
+        self.trace.clear();
     }
 
     pub fn click(&mut self, point: [f32; 2]) -> String {
@@ -275,6 +281,7 @@ impl GraphEditor {
                     _ => return "Incompatible ports".into(),
                 }
                 self.dirty = true;
+                self.trace.clear();
                 "Ports connected".into()
             }
         }
@@ -282,6 +289,19 @@ impl GraphEditor {
 
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
+    }
+
+    pub fn run_preview(&mut self, event: gana_runtime::GraphEvent) -> Result<Vec<u32>, String> {
+        self.trace.clear();
+        let program = self.graph.compile()?;
+        let (signals, trace) = program.run_traced(event, &mut self.state)?;
+        self.trace = trace;
+        Ok(signals)
+    }
+
+    pub fn reset_preview(&mut self) {
+        self.state = GraphState::default();
+        self.trace.clear();
     }
     pub fn move_pointer(&mut self, point: [f32; 2]) {
         if let Some((id, start, pos)) = self.drag {
@@ -304,6 +324,23 @@ impl GraphEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_highlights_executed_nodes_and_resets_after_edits() {
+        let mut editor = GraphEditor::default();
+        assert_eq!(
+            editor.run_preview(gana_runtime::GraphEvent::Start).unwrap(),
+            vec![1]
+        );
+        assert_eq!(editor.trace, vec![1, 2]);
+        editor.add(NodeKind::Tick).unwrap();
+        assert!(editor.trace.is_empty());
+        editor.run_preview(gana_runtime::GraphEvent::Tick).unwrap();
+        assert_eq!(editor.trace.len(), 1);
+        editor.reset_preview();
+        assert!(editor.trace.is_empty());
+        assert_eq!(editor.state, GraphState::default());
+    }
 
     #[test]
     fn graph_canvas_connects_typed_ports_and_round_trips_layout() {

@@ -1800,6 +1800,11 @@
         "name": "Graph debugging",
         "checks": [
           {
+            "name": "Trace executed nodes in graph preview",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/graph_editor.rs#preview_highlights_executed_nodes_and_resets_after_edits"
+          },
+          {
             "name": "Implement, test and document Graph debugging",
             "status": "todo"
           }

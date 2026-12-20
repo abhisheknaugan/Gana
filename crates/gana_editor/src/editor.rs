@@ -47,6 +47,7 @@ pub enum Command {
     GraphBind,
     GraphEditScene,
     GraphUnbind,
+    GraphReset,
     New,
     Open,
     Save,
@@ -147,7 +148,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 134] = [
+pub const COMMANDS: [(Command, &str, &str); 135] = [
     (Command::PlayScene, "Play scene", ""),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
@@ -184,6 +185,7 @@ pub const COMMANDS: [(Command, &str, &str); 134] = [
     (Command::GraphBind, "Bind graph to scene", ""),
     (Command::GraphEditScene, "Edit scene graph", ""),
     (Command::GraphUnbind, "Remove scene graph", ""),
+    (Command::GraphReset, "Reset graph preview", ""),
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),

@@ -86,3 +86,5 @@ Search Toggle physics debug in Ctrl+P to show all box collider bounds. Trigger b
 Open Ctrl+P and search for Toggle graph editor to show the canvas. Search for Add graph to place nodes. Drag a node by its header and click an output followed by a compatible input to connect them. Scroll to pan vertically or hold Shift while scrolling to pan horizontally. Select a node and use plus or minus to adjust its value, or Delete to remove it.
 
 Use Ctrl+P to validate, open or save a graph. Graph files use the .gana-graph extension. Use Bind graph to scene to save the current graph and its layout with the scene. Use Edit scene graph to restore it, or Remove scene graph to unbind it. Bind again after editing to update the scene copy. Start and tick events run in the play snapshot. The latest signal appears in the status bar.
+
+Run graph start or Run graph tick highlights the execution nodes from the latest preview. Select Reset graph preview to clear the trace and numeric variables. Data nodes are not included in the execution trace.

@@ -263,6 +263,26 @@ impl Program {
 
     /// Run all matching event nodes in ID order. State changes commit only on success.
     pub fn run(&self, event: GraphEvent, state: &mut GraphState) -> Result<Vec<u32>, String> {
+        self.run_internal(event, state, None)
+    }
+
+    /// Return the execution node IDs in the order they ran.
+    pub fn run_traced(
+        &self,
+        event: GraphEvent,
+        state: &mut GraphState,
+    ) -> Result<(Vec<u32>, Vec<u32>), String> {
+        let mut trace = Vec::new();
+        let signals = self.run_internal(event, state, Some(&mut trace))?;
+        Ok((signals, trace))
+    }
+
+    fn run_internal(
+        &self,
+        event: GraphEvent,
+        state: &mut GraphState,
+        mut trace: Option<&mut Vec<u32>>,
+    ) -> Result<Vec<u32>, String> {
         let mut next_state = state.clone();
         let mut signals = Vec::new();
         let mut budget = 1024usize;
@@ -279,6 +299,9 @@ impl Program {
                     return Err("Graph execution budget exceeded".into());
                 }
                 budget -= 1;
+                if let Some(trace) = trace.as_mut() {
+                    trace.push(id);
+                }
                 let mut port = ExecPort::Next;
                 let mut cache = BTreeMap::new();
                 match self.nodes[&id] {

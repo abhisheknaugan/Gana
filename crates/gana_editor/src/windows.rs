@@ -773,15 +773,14 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
             } else {
                 GraphEvent::Tick
             };
-            match e
-                .graph
-                .graph
-                .compile()
-                .and_then(|program| program.run(event, &mut e.graph.state))
-            {
-                Ok(signals) => format!("Graph ran, signals: {signals:?}"),
+            match e.graph.run_preview(event) {
+                Ok(signals) => format!("{} nodes ran, signals: {signals:?}", e.graph.trace.len()),
                 Err(error) => error,
             }
+        }
+        Command::GraphReset => {
+            e.graph.reset_preview();
+            "Graph preview reset".into()
         }
         Command::GraphDelete => {
             e.graph.delete_selected();
@@ -878,6 +877,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphBind
         | Command::GraphEditScene
         | Command::GraphUnbind
+        | Command::GraphReset
         | Command::GraphDelete
         | Command::GraphIncrease
         | Command::GraphDecrease => graph_command(hwnd, e, command),
