@@ -1566,6 +1566,11 @@
             "evidence": "crates/gana_core/src/collider.rs#collider_scene_and_linked_prefab_round_trip"
           },
           {
+            "name": "Deliver moving box trigger events during play",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#moving_boxes_emit_trigger_enter_and_exit_in_tick_order"
+          },
+          {
             "name": "Support general collision shapes and contact resolution",
             "status": "todo"
           }

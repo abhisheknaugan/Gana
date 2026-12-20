@@ -587,7 +587,22 @@ impl Editor {
     pub fn step_play(&mut self) {
         if let Some(play) = &mut self.play {
             match play.step_once() {
-                Ok(()) => self.status = "Play stepped".into(),
+                Ok(()) => {
+                    self.status = "Play stepped".into();
+                    let events = play.drain_trigger_events();
+                    if let Some(event) = events.last() {
+                        self.status = format!(
+                            "Trigger {}: {} object {}",
+                            event.trigger,
+                            if event.entered {
+                                "entered by"
+                            } else {
+                                "exited by"
+                            },
+                            event.other
+                        );
+                    }
+                }
                 Err(error) => self.status = error,
             }
             self.update_play_camera();

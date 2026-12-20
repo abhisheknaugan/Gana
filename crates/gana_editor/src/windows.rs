@@ -2313,8 +2313,23 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     .set_view_yaw(e.camera.yaw)
                     .and_then(|()| play.advance(elapsed).map(|_| ()));
                 if let Err(error) = result {
+                    play.drain_trigger_events();
                     e.toggle_play_pause();
                     e.status = error;
+                } else {
+                    let events = play.drain_trigger_events();
+                    if let Some(event) = events.last() {
+                        e.status = format!(
+                            "Trigger {}: {} object {}",
+                            event.trigger,
+                            if event.entered {
+                                "entered by"
+                            } else {
+                                "exited by"
+                            },
+                            event.other
+                        );
+                    }
                 }
                 e.update_play_camera();
             }

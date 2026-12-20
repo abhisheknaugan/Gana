@@ -85,6 +85,24 @@ pub struct CollisionWorld {
 }
 
 impl CollisionWorld {
+    pub(crate) fn dynamic_trigger_overlaps(
+        &self,
+        dynamic: &CollisionWorld,
+    ) -> Result<HashSet<(u64, u64)>, String> {
+        let mut overlaps = HashSet::new();
+        for body in &dynamic.shapes {
+            for trigger in self.candidates(body.bounds) {
+                if trigger.spec.trigger && trigger.overlaps(body) {
+                    overlaps.insert((trigger.spec.object, body.spec.object));
+                    if overlaps.len() > 65_536 {
+                        return Err("Too many dynamic trigger overlaps".into());
+                    }
+                }
+            }
+        }
+        Ok(overlaps)
+    }
+
     pub(crate) fn dynamic_queries(bodies: &crate::BoxDynamics) -> Self {
         let mut shapes: Vec<_> = bodies
             .bodies()

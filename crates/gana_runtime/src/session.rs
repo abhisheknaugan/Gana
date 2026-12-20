@@ -1,7 +1,11 @@
+use crate::TriggerEvent;
 use crate::{
     BoxCollider, BoxDynamics, Character, CollisionWorld, DynamicBox, FixedClock, InputMap, StepPlan,
 };
 use gana_core::Scene;
+use std::collections::HashSet;
+
+const MAX_PENDING_TRIGGERS: usize = 65_536;
 
 /// A play session owns a scene snapshot and never changes the editor scene.
 pub struct PlaySession {
@@ -16,6 +20,8 @@ pub struct PlaySession {
     colliders: Option<CollisionWorld>,
     dynamics: Option<BoxDynamics>,
     body_objects: Vec<(usize, u64)>,
+    dynamic_overlaps: HashSet<(u64, u64)>,
+    trigger_events: Vec<TriggerEvent>,
 }
 
 impl PlaySession {
@@ -33,6 +39,8 @@ impl PlaySession {
             colliders: None,
             dynamics: None,
             body_objects: Vec::new(),
+            dynamic_overlaps: HashSet::new(),
+            trigger_events: Vec::new(),
         })
     }
 
@@ -86,10 +94,23 @@ impl PlaySession {
                 static_boxes.push(collider);
             }
         }
-        world.sync(scene, &static_boxes)?;
+        session.trigger_events = world.sync(scene, &static_boxes)?;
+        if session.trigger_events.len() > MAX_PENDING_TRIGGERS {
+            return Err("Too many pending trigger events".into());
+        }
         if !session.body_objects.is_empty() {
+            let dynamic = CollisionWorld::dynamic_queries(&dynamics);
+            Self::collect_triggers(
+                &world,
+                &dynamic,
+                &mut session.dynamic_overlaps,
+                &mut session.trigger_events,
+            )?;
             session.dynamics = Some(dynamics);
         }
+        session
+            .trigger_events
+            .sort_by_key(|e| (e.trigger, e.other, e.entered));
         session.colliders = Some(world);
         Ok(session)
     }
@@ -97,6 +118,44 @@ impl PlaySession {
     /// The simulation snapshot, including the current positions of dynamic boxes.
     pub fn scene(&self) -> &Scene {
         &self.scene
+    }
+
+    /// Events are ordered by simulation tick, then by trigger and object ID.
+    pub fn drain_trigger_events(&mut self) -> Vec<TriggerEvent> {
+        std::mem::take(&mut self.trigger_events)
+    }
+
+    fn collect_triggers(
+        world: &CollisionWorld,
+        dynamic: &CollisionWorld,
+        overlaps: &mut HashSet<(u64, u64)>,
+        events: &mut Vec<TriggerEvent>,
+    ) -> Result<(), String> {
+        let next = world.dynamic_trigger_overlaps(dynamic)?;
+        let mut changes: Vec<_> = next
+            .difference(overlaps)
+            .map(|&(trigger, other)| TriggerEvent {
+                trigger,
+                other,
+                entered: true,
+            })
+            .chain(
+                overlaps
+                    .difference(&next)
+                    .map(|&(trigger, other)| TriggerEvent {
+                        trigger,
+                        other,
+                        entered: false,
+                    }),
+            )
+            .collect();
+        if events.len() + changes.len() > MAX_PENDING_TRIGGERS {
+            return Err("Too many pending trigger events; drain events before advancing".into());
+        }
+        changes.sort_by_key(|e| (e.trigger, e.other, e.entered));
+        events.extend(changes);
+        *overlaps = next;
+        Ok(())
     }
 
     fn apply_bodies(&mut self) {
@@ -112,14 +171,13 @@ impl PlaySession {
     fn step_character(
         &self,
         character: &mut Character,
-        dynamics: Option<&BoxDynamics>,
+        dynamic: Option<&CollisionWorld>,
         input: crate::InputFrame,
         dt: f32,
     ) -> Result<(), String> {
-        match (&self.colliders, dynamics) {
-            (Some(world), Some(bodies)) => {
-                let dynamic = CollisionWorld::dynamic_queries(bodies);
-                character.step_with_worlds(&self.scene, world, &dynamic, input, dt)
+        match (&self.colliders, dynamic) {
+            (Some(world), Some(dynamic)) => {
+                character.step_with_worlds(&self.scene, world, dynamic, input, dt)
             }
             (Some(world), None) => character.step_with_colliders(&self.scene, world, input, dt),
             (None, _) => character.step(&self.scene, input, dt),
@@ -193,6 +251,8 @@ impl PlaySession {
         let mut character = self.character.clone();
         let mut input = self.input.clone();
         let mut dynamics = self.dynamics.clone();
+        let mut overlaps = self.dynamic_overlaps.clone();
+        let mut events = self.trigger_events.clone();
         let mut previous = self.previous;
         for _ in 0..plan.steps {
             if let Some(bodies) = &mut dynamics {
@@ -204,9 +264,20 @@ impl PlaySession {
                 )?;
             }
             previous = character.position;
+            let dynamic = dynamics.as_ref().map(CollisionWorld::dynamic_queries);
+            if let Some(dynamic) = &dynamic {
+                Self::collect_triggers(
+                    self.colliders
+                        .as_ref()
+                        .ok_or("Missing static collision world")?,
+                    dynamic,
+                    &mut overlaps,
+                    &mut events,
+                )?;
+            }
             self.step_character(
                 &mut character,
-                dynamics.as_ref(),
+                dynamic.as_ref(),
                 Self::input_frame(&mut input, self.view_yaw),
                 plan.step_seconds as f32,
             )?;
@@ -215,6 +286,8 @@ impl PlaySession {
         self.character = character;
         self.input = input;
         self.dynamics = dynamics;
+        self.dynamic_overlaps = overlaps;
+        self.trigger_events = events;
         self.apply_bodies();
         self.previous = previous;
         self.alpha = plan.alpha as f32;
@@ -228,6 +301,8 @@ impl PlaySession {
         let mut character = self.character.clone();
         let mut input = self.input.clone();
         let mut dynamics = self.dynamics.clone();
+        let mut overlaps = self.dynamic_overlaps.clone();
+        let mut events = self.trigger_events.clone();
         if let Some(bodies) = &mut dynamics {
             bodies.step(
                 self.colliders
@@ -236,9 +311,20 @@ impl PlaySession {
                 1. / 60.,
             )?;
         }
+        let dynamic = dynamics.as_ref().map(CollisionWorld::dynamic_queries);
+        if let Some(dynamic) = &dynamic {
+            Self::collect_triggers(
+                self.colliders
+                    .as_ref()
+                    .ok_or("Missing static collision world")?,
+                dynamic,
+                &mut overlaps,
+                &mut events,
+            )?;
+        }
         self.step_character(
             &mut character,
-            dynamics.as_ref(),
+            dynamic.as_ref(),
             Self::input_frame(&mut input, self.view_yaw),
             1. / 60.,
         )?;
@@ -246,6 +332,8 @@ impl PlaySession {
         self.character = character;
         self.input = input;
         self.dynamics = dynamics;
+        self.dynamic_overlaps = overlaps;
+        self.trigger_events = events;
         self.apply_bodies();
         self.alpha = 1.;
         Ok(())
@@ -382,5 +470,59 @@ mod tests {
         play.input().set_key(1, true);
         play.advance(1. / 60.).unwrap();
         assert!(play.character().position[0] <= 0.011);
+    }
+
+    #[test]
+    fn moving_boxes_emit_trigger_enter_and_exit_in_tick_order() {
+        use gana_core::{BoxBody, SceneObject, Transform};
+        let mut scene = Scene::default();
+        for (id, y) in [(1, 1.), (2, 2.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Box {id}"),
+                transform: Transform {
+                    position: [0., y, 0.],
+                    ..Default::default()
+                },
+            });
+        }
+        scene.box_colliders = vec![
+            BoxCollider {
+                object: 1,
+                half_extents: [1., 0.2, 1.],
+                trigger: true,
+                body: None,
+            },
+            BoxCollider {
+                object: 2,
+                half_extents: [0.1; 3],
+                trigger: false,
+                body: Some(BoxBody::default()),
+            },
+        ];
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [10., 0., 0.], &scene.box_colliders).unwrap();
+        for _ in 0..60 {
+            play.advance(1. / 60.).unwrap();
+        }
+        assert_eq!(
+            play.drain_trigger_events(),
+            vec![
+                TriggerEvent {
+                    trigger: 1,
+                    other: 2,
+                    entered: true
+                },
+                TriggerEvent {
+                    trigger: 1,
+                    other: 2,
+                    entered: false
+                },
+            ]
+        );
+        assert!(play.drain_trigger_events().is_empty());
     }
 }
