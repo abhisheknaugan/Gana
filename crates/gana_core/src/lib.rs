@@ -35,7 +35,7 @@ pub use terrain::{
     TerrainChunkUpdate, TerrainHit, TerrainNoise, TerrainRenderCache, TerrainSurface,
     TERRAIN_LAYER_COLORS,
 };
-pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
+pub use texture::{Texture, TextureUsage, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 pub use water::{water_mesh, WaterHit};
 pub use world_catalog::WorldCellCatalog;
 pub use world_cells::WorldSceneCells;

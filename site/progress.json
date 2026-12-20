@@ -1952,6 +1952,11 @@
         "name": "Texture streaming",
         "checks": [
           {
+            "name": "Generate usage-aware texture mipmaps",
+            "status": "done",
+            "evidence": "crates/gana_core/src/texture.rs#mipmaps_average_color_in_linear_light_and_include_odd_edges"
+          },
+          {
             "name": "Implement, test and document Texture streaming",
             "status": "todo"
           }

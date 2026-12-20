@@ -306,3 +306,7 @@ TerrainRenderCache retains CPU meshes across camera updates. Height edits rebuil
 ## Terrain in world previews
 
 The read-only world preview replaces invertible terrain instances with cached, distance-based chunk meshes. Chunks inherit the terrain transform and share surface pixels. The original terrain remains available to the source scene.
+
+## Texture mipmaps
+
+The preview uploads complete mip chains and uses trilinear filtering. Color averages in linear light, data averages directly and normal maps are renormalized. GPU textures are shared by content and usage.

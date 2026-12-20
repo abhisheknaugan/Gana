@@ -7,39 +7,50 @@ use crate::{
     native::*,
     normal_preview, shadows, tooltip, visibility,
 };
-use gana_core::{Material, SceneLighting};
-use std::{cell::RefCell, collections::HashMap};
+use gana_core::{Material, SceneLighting, TextureUsage};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 const TEXTURE_2D: u32 = 0x0de1;
 thread_local! {
-    static TEXTURES: RefCell<HashMap<(u64, usize), u32>> = RefCell::new(HashMap::new());
+    static TEXTURES: RefCell<HashMap<(u64, TextureUsage), u32>> = RefCell::new(HashMap::new());
     static LOD_HISTORY: RefCell<Vec<Option<(u64, u64, u64)>>> = const { RefCell::new(Vec::new()) };
     static LIGHT_HISTORY: RefCell<(LightSelection, LightSelection)> = RefCell::new(Default::default());
 }
 
-fn texture_id(asset: &gana_core::MeshAsset, slot: Option<usize>) -> Option<u32> {
-    let (index, texture) = slot.and_then(|i| asset.mesh.textures().get(i).map(|t| (i, t)))?;
+fn texture_id(
+    asset: &gana_core::MeshAsset,
+    slot: Option<usize>,
+    usage: TextureUsage,
+) -> Option<u32> {
+    let texture = slot.and_then(|i| asset.mesh.textures().get(i))?;
     let id = TEXTURES.with(|cache| {
         let mut cache = cache.borrow_mut();
-        *cache.entry((asset.id, index)).or_insert_with(|| unsafe {
-            let mut id = 0;
-            glGenTextures(1, &mut id);
-            glBindTexture(TEXTURE_2D, id);
-            glTexParameteri(TEXTURE_2D, 0x2801, 0x2601);
-            glTexParameteri(TEXTURE_2D, 0x2800, 0x2601);
-            glTexImage2D(
-                TEXTURE_2D,
-                0,
-                0x1908,
-                texture.width() as i32,
-                texture.height() as i32,
-                0,
-                0x1908,
-                0x1401,
-                texture.pixels().as_ptr().cast(),
-            );
-            id
-        })
+        *cache
+            .entry((texture.content_id(), usage))
+            .or_insert_with(|| unsafe {
+                let mut id = 0;
+                glGenTextures(1, &mut id);
+                glBindTexture(TEXTURE_2D, id);
+                glTexParameteri(TEXTURE_2D, 0x2801, 0x2703);
+                glTexParameteri(TEXTURE_2D, 0x2800, 0x2601);
+                for (level, mip) in texture.mipmaps(usage).iter().enumerate() {
+                    glTexImage2D(
+                        TEXTURE_2D,
+                        level as i32,
+                        0x1908,
+                        mip.width() as i32,
+                        mip.height() as i32,
+                        0,
+                        0x1908,
+                        0x1401,
+                        mip.pixels().as_ptr().cast(),
+                    );
+                }
+                id
+            })
     });
     Some(id)
 }
@@ -314,7 +325,8 @@ fn bind_mesh_material(
             .copied()
             .flatten()
     });
-    let normal_id = normal.and_then(|n| texture_id(asset, Some(n.texture as usize)));
+    let normal_id =
+        normal.and_then(|n| texture_id(asset, Some(n.texture as usize), TextureUsage::Normal));
     let metallic_roughness_id = slot
         .and_then(|s| {
             asset
@@ -324,8 +336,8 @@ fn bind_mesh_material(
                 .copied()
                 .flatten()
         })
-        .and_then(|s| texture_id(asset, Some(s as usize)));
-    let base_id = texture_id(asset, texture);
+        .and_then(|s| texture_id(asset, Some(s as usize), TextureUsage::Data));
+    let base_id = texture_id(asset, texture, TextureUsage::Color);
     bind_texture(base_id);
     let shader = normal_preview::enable_mode(
         normal_preview::PreviewTextures {
@@ -1039,9 +1051,21 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     if w < 1 || h < 1 {
         return;
     }
+    let active_textures: HashSet<_> = e
+        .scene
+        .assets
+        .iter()
+        .flat_map(|asset| {
+            asset
+                .mesh
+                .textures()
+                .iter()
+                .map(|texture| texture.content_id())
+        })
+        .collect();
     TEXTURES.with(|cache| {
         cache.borrow_mut().retain(|(id, _), texture| {
-            if e.scene.assets.iter().any(|asset| asset.id == *id) {
+            if active_textures.contains(id) {
                 true
             } else {
                 unsafe {
