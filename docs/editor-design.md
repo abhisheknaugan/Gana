@@ -72,3 +72,5 @@ Use + Terrain to add terrain. Selecting a terrain shows the sculpt toolbar in th
 Select an object or hierarchy and search Drop selection to terrain in Ctrl+P. The command places the hierarchy's lowest bounds on the highest terrain under its root, preserving its parent and supporting undo.
 
 Click Play or search Play scene in Ctrl+P to walk on the first terrain in the scene. Use WASD to move, Space to jump and right-drag to look. Press P to pause or resume, period to step while paused and Esc to stop. Losing window focus pauses play. Stopping restores the editor camera and leaves scene edits untouched. General mesh collisions are not yet available in play mode.
+
+During play, press V to switch between first-person and third-person views. Third person shows a wireframe character proxy. Camera obstruction currently checks terrain only.

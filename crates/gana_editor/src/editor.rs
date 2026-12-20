@@ -364,6 +364,7 @@ pub struct Drag {
 
 pub struct Editor {
     pub play: Option<gana_runtime::PlaySession>,
+    pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
     saved_camera: Option<Camera>,
     pub dock: crate::dock::Dock,
@@ -417,6 +418,7 @@ impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
             play: None,
+            play_rig: Default::default(),
             play_tick: None,
             saved_camera: None,
             dock: crate::dock::Dock::default(),
@@ -522,9 +524,20 @@ impl Editor {
 
     pub fn update_play_camera(&mut self) {
         if let Some(play) = &self.play {
-            let [x, y, z] = play.render_position();
-            self.camera.position = V3(x, y + 1.6, z);
+            match play.camera_pose(&self.play_rig, self.camera.yaw, self.camera.pitch) {
+                Ok(pose) => self.camera.position = V3::from(pose.position),
+                Err(error) => self.status = error,
+            }
         }
+    }
+
+    pub fn toggle_play_camera(&mut self) {
+        use gana_runtime::CameraMode;
+        self.play_rig.mode = match self.play_rig.mode {
+            CameraMode::FirstPerson => CameraMode::ThirdPerson,
+            CameraMode::ThirdPerson => CameraMode::FirstPerson,
+        };
+        self.update_play_camera();
     }
 
     pub fn toggle_play_pause(&mut self) {
@@ -555,6 +568,7 @@ impl Editor {
     pub fn stop_play(&mut self) {
         if self.play.take().is_some() {
             self.play_tick = None;
+            self.play_rig = Default::default();
             if let Some(camera) = self.saved_camera.take() {
                 self.camera = camera;
             }
@@ -2781,6 +2795,10 @@ mod tests {
         play.input().set_key(87, true);
         play.advance(1. / 60.).unwrap();
         editor.update_play_camera();
+        let first_person = editor.camera.position;
+        editor.toggle_play_camera();
+        assert_ne!(editor.camera.position, first_person);
+        editor.toggle_play_camera();
         editor.toggle_play_pause();
         assert!(editor.play.as_ref().unwrap().paused());
         editor.step_play();

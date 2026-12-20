@@ -64,6 +64,7 @@ struct Window {
     point_smoke: bool,
     spot_smoke: bool,
     terrain_smoke: bool,
+    play_smoke: bool,
     local_light_bench: bool,
     shadow_smoke: bool,
     cascade_smoke: bool,
@@ -1542,6 +1543,24 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some("Metallic-roughness map did not change the rendered image".into());
                         }
                     }
+                    if win.play_smoke && !win.painted {
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let width = geometry.viewport_width;
+                        let height = (h - TOP - BOTTOM).max(1);
+                        let mut first = vec![0u8; width as usize * height as usize * 4];
+                        let mut third = vec![0u8; first.len()];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, first.as_mut_ptr().cast());
+                        win.editor.toggle_play_camera();
+                        render::draw(&win.editor, w, h, win.font);
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, third.as_mut_ptr().cast());
+                        let different = first.as_chunks::<4>().0.iter().zip(third.as_chunks::<4>().0)
+                            .filter(|(a,b)| a != b).count();
+                        println!("Play camera smoke test: {different} differing pixels");
+                        if win.editor.play.is_none() || different < 100 {
+                            win.smoke_error = Some("Play camera did not render a distinct view".into());
+                        }
+                        win.editor.stop_play();
+                    }
                     if win.terrain_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
@@ -1938,6 +1957,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         80 => e.toggle_play_pause(),
                         190 => e.step_play(),
+                        86 => e.toggle_play_camera(),
                         _ => {}
                     }
                 }
@@ -2176,6 +2196,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     e.camera.yaw -= (x - ox) as f32 * 0.005;
                     e.camera.pitch = (e.camera.pitch - (y - oy) as f32 * 0.005).clamp(-1.5, 1.5);
                     e.right_drag = Some((x, y));
+                    if e.play.is_some() {
+                        e.update_play_camera();
+                    }
                 }
                 if e.terrain_brush.is_some() {
                     let mut track = TrackMouse {
@@ -2564,6 +2587,7 @@ pub fn run() -> Result<(), String> {
     let point_smoke = std::env::args().any(|a| a == "--point-light-smoke-test");
     let spot_smoke = std::env::args().any(|a| a == "--spot-light-smoke-test");
     let terrain_smoke = std::env::args().any(|a| a == "--terrain-smoke-test");
+    let play_smoke = std::env::args().any(|a| a == "--play-smoke-test");
     let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
     let pbr_smoke = std::env::args().any(|a| a == "--pbr-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
@@ -2574,6 +2598,13 @@ pub fn run() -> Result<(), String> {
     let mut editor = Editor::default();
     if terrain_smoke {
         editor.add_terrain();
+    }
+    if play_smoke {
+        editor.add_terrain();
+        editor.start_play();
+        if editor.play.is_none() {
+            return Err(editor.status.clone());
+        }
     }
     if project_smoke {
         scan_project_assets(&mut editor, std::path::Path::new("examples/assets"));
@@ -2913,6 +2944,7 @@ pub fn run() -> Result<(), String> {
             || smooth_smoke
             || spot_smoke
             || terrain_smoke
+            || play_smoke
             || point_smoke
             || environment_smoke
             || pbr_smoke
@@ -2946,6 +2978,7 @@ pub fn run() -> Result<(), String> {
                 point_smoke,
                 spot_smoke,
                 terrain_smoke,
+                play_smoke,
                 local_light_bench,
                 shadow_smoke,
                 cascade_smoke,

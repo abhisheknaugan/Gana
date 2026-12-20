@@ -34,6 +34,14 @@ impl PlaySession {
     pub fn character(&self) -> &Character {
         &self.character
     }
+    pub fn camera_pose(
+        &self,
+        rig: &crate::CameraRig,
+        yaw: f32,
+        pitch: f32,
+    ) -> Result<crate::CameraPose, String> {
+        rig.pose(&self.scene, self.render_position(), yaw, pitch)
+    }
     pub fn paused(&self) -> bool {
         self.paused
     }

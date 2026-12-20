@@ -194,3 +194,11 @@ The core provides a unit water plane with a one-unit local volume below it. Its 
 The separate gana_runtime crate depends on core scene data and has no editor dependency. It provides a bounded fixed-step clock, action mapping with queued jump edges and a terrain-only character controller. The controller uses world-space terrain queries and supports gravity, jumping, slope limits and small steps. Rigid bodies, mesh collisions and platform input adapters remain open. Run cargo run -p gana_runtime --example walk for a headless simulation.
 
 PlaySession owns a snapshot of the scene, a fixed clock and a terrain character. It interpolates the camera position between simulation ticks. Pausing resets accumulated time and clears held input. A paused session can advance one tick. The Windows editor uses the session for terrain walking and restores its camera on stop.
+
+The runtime camera rig supports first-person and third-person poses. Third-person follow distance is shortened by terrain ray hits with configurable padding. Mesh obstruction and authored cinematic cameras remain open.
+
+## Runtime box queries
+
+CollisionWorld syncs object-local boxes to scene transforms. A sorted X sweep filters candidate trigger pairs, followed by separating-axis tests for transformed boxes, including sheared hierarchies. Sync returns deterministic enter and exit events. Ray queries use local slabs and transform normals back to world space. Invalid syncs leave the previous world intact. Boxes are supplied by the caller. Contact resolution, rigid bodies, shape casts and editor collider authoring remain open.
+
+Run cargo test --release -p gana_runtime collision_broadphase_benchmark -- --ignored --nocapture for a synthetic benchmark. One local run averaged 1.30 ms per sync of 4096 separated box triggers over 20 iterations. Dense overlaps and moving hierarchies have different costs.

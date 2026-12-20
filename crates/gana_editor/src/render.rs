@@ -682,6 +682,38 @@ fn world(
             glPopMatrix();
         }
     }
+    if let Some(play) = &e.play {
+        if e.play_rig.mode == gana_runtime::CameraMode::ThirdPerson {
+            let [x, y, z] = play.render_position();
+            unsafe {
+                glBegin(LINES);
+            }
+            color(0.9);
+            for level in [0.25, 1.35] {
+                for i in 0..16 {
+                    let point = |n: usize| {
+                        let a = n as f32 * std::f32::consts::TAU / 16.;
+                        [x + 0.25 * a.cos(), y + level, z + 0.25 * a.sin()]
+                    };
+                    vertex(point(i));
+                    vertex(point(i + 1));
+                }
+            }
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::TAU / 8.;
+                let (dx, dz) = (0.25 * a.cos(), 0.25 * a.sin());
+                vertex([x, y, z]);
+                vertex([x + dx, y + 0.25, z + dz]);
+                vertex([x + dx, y + 0.25, z + dz]);
+                vertex([x + dx, y + 1.35, z + dz]);
+                vertex([x + dx, y + 1.35, z + dz]);
+                vertex([x, y + 1.6, z]);
+            }
+            unsafe {
+                glEnd();
+            }
+        }
+    }
     if let (Some(path), Some(index)) = (&e.terrain_path, e.selected) {
         if e.scene
             .objects
@@ -1013,8 +1045,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             if play.paused() {
                 "Play paused  /  P resume  /  Esc stop".into()
             } else {
-                "Play  /  WASD move  /  Space jump  /  Right-drag look  /  P pause  /  Esc stop"
-                    .into()
+                "Play  /  WASD move  /  Space jump  /  V camera  /  P pause  /  Esc stop".into()
             }
         } else {
             format!("Viewport  {}/{} visible", visible.len(), transforms.len())

@@ -1483,7 +1483,17 @@
         "name": "Game cameras",
         "checks": [
           {
-            "name": "Implement, test and document Game cameras",
+            "name": "Provide first-person and terrain-aware third-person camera poses",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/camera.rs#camera_rig_shortens_follow_distance_at_terrain"
+          },
+          {
+            "name": "Switch play camera modes in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#play_restores_camera_and_keeps_editor_scene_unchanged"
+          },
+          {
+            "name": "Support authored cameras and mesh camera obstruction",
             "status": "todo"
           }
         ]
@@ -1516,7 +1526,12 @@
         "name": "Collision and triggers",
         "checks": [
           {
-            "name": "Implement, test and document Collision and triggers",
+            "name": "Track transformed box overlaps and trigger transitions",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/collision.rs#box_rays_and_trigger_transitions_follow_transforms"
+          },
+          {
+            "name": "Support general collision shapes and contact resolution",
             "status": "todo"
           }
         ]
@@ -1525,7 +1540,12 @@
         "name": "Raycasts and shape casts",
         "checks": [
           {
-            "name": "Implement, test and document Raycasts and shape casts",
+            "name": "Raycast transformed box colliders",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/collision.rs#box_rays_and_trigger_transitions_follow_transforms"
+          },
+          {
+            "name": "Implement shape casts",
             "status": "todo"
           }
         ]

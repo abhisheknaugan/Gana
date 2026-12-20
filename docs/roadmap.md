@@ -211,3 +211,5 @@ Search Add water surface in Ctrl+P to create a finite plane. Use Move, Rotate an
 The separate runtime crate now has fixed-step timing, action mapping and a terrain-only walking controller. Run cargo run -p gana_runtime --example walk for a headless example. Editor play mode, platform input and general collision remain open.
 
 Click Play or search Play scene in Ctrl+P to start walking on terrain. Use WASD, Space and right-drag to look. P pauses or resumes, period steps while paused and Esc stops. The scene remains unchanged when play stops. General physics and mesh collision remain open.
+
+The runtime can query transformed box colliders and report trigger enter and exit events. Collider definitions currently come from runtime code. Editor authoring, contact resolution and shape casts remain open.

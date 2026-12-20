@@ -1,0 +1,100 @@
+use gana_core::Scene;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraMode {
+    FirstPerson,
+    ThirdPerson,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraRig {
+    pub mode: CameraMode,
+    pub eye_height: f32,
+    pub follow_distance: f32,
+    pub collision_padding: f32,
+}
+
+impl Default for CameraRig {
+    fn default() -> Self {
+        Self {
+            mode: CameraMode::FirstPerson,
+            eye_height: 1.6,
+            follow_distance: 4.,
+            collision_padding: 0.2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraPose {
+    pub position: [f32; 3],
+    pub forward: [f32; 3],
+}
+
+impl CameraRig {
+    /// Follow a feet position. Third-person obstruction tests currently use terrain only.
+    pub fn pose(
+        &self,
+        scene: &Scene,
+        feet: [f32; 3],
+        yaw: f32,
+        pitch: f32,
+    ) -> Result<CameraPose, String> {
+        if !feet.iter().chain([&yaw, &pitch]).all(|v| v.is_finite())
+            || !(0. ..=10.).contains(&self.eye_height)
+            || !(0.1..=100.).contains(&self.follow_distance)
+            || !(0. ..=10.).contains(&self.collision_padding)
+        {
+            return Err("Invalid camera rig".into());
+        }
+        let (sy, cy) = yaw.sin_cos();
+        let (sp, cp) = pitch.sin_cos();
+        let forward = [sy * cp, sp, cy * cp];
+        let eye = [feet[0], feet[1] + self.eye_height, feet[2]];
+        let mut position = eye;
+        if self.mode == CameraMode::ThirdPerson {
+            let back = forward.map(|v| -v);
+            let distance = scene
+                .terrain_raycast(eye, back, self.follow_distance, None)?
+                .map_or(self.follow_distance, |hit| {
+                    (hit.distance - self.collision_padding).max(0.)
+                });
+            position = std::array::from_fn(|i| eye[i] + back[i] * distance);
+        }
+        Ok(CameraPose { position, forward })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::{HeightField, MeshAsset, SceneObject, TerrainAsset, Transform};
+
+    #[test]
+    fn camera_rig_shortens_follow_distance_at_terrain() {
+        let field = HeightField::flat(33, 33, 1., 0.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Terrain".into(),
+            transform: Transform::default(),
+        });
+        let rig = CameraRig {
+            mode: CameraMode::ThirdPerson,
+            ..Default::default()
+        };
+        let pose = rig.pose(&scene, [0.; 3], 0., 1.).unwrap();
+        assert!(pose.position[1] > 0.);
+        assert!(pose.position[2].abs() < 4.);
+        let first = CameraRig::default().pose(&scene, [0.; 3], 0., 1.).unwrap();
+        assert_eq!(first.position, [0., 1.6, 0.]);
+        assert!(rig.pose(&scene, [f32::NAN; 3], 0., 0.).is_err());
+    }
+}
