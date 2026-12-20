@@ -270,3 +270,7 @@ WorldCellCatalog indexes actual content bounds for each owning cell and serializ
 ## World bundle export
 
 WorldBundle exports global scene data, owned cell scenes and a coverage catalog into a new directory. The catalog is written last. Existing directories are never overwritten. Failed exports leave an incomplete directory for inspection. Bundle opening validates the catalog and global scene; individual cell files are checked on load.
+
+## Editor world bundles
+
+The Windows editor can export a new world bundle through command search. The selected parent receives a new Gana World directory. Existing directories are never overwritten. Export currently runs on the editor thread.

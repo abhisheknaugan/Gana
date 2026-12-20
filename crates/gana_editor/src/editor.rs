@@ -62,6 +62,7 @@ pub enum Command {
     GraphDisconnect,
     GraphSetValue,
     WorldExportIndex,
+    WorldExportBundle,
     WorldLargerCells,
     WorldSmallerCells,
     New,
@@ -164,7 +165,8 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 151] = [
+pub const COMMANDS: [(Command, &str, &str); 152] = [
+    (Command::WorldExportBundle, "Export world bundle", ""),
     (Command::WorldExportIndex, "Export world index", ""),
     (Command::WorldLargerCells, "Increase world cell size", ""),
     (Command::WorldSmallerCells, "Decrease world cell size", ""),

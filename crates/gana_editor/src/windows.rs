@@ -531,10 +531,10 @@ fn import_mesh_at(hwnd: Handle, e: &mut Editor, path: PathBuf) {
         }
     }
 }
-fn choose_asset_folder(hwnd: Handle) -> Option<PathBuf> {
+fn choose_folder(hwnd: Handle, prompt: &str) -> Option<PathBuf> {
     unsafe {
         let initialized = CoInitializeEx(ptr::null_mut(), 2) >= 0;
-        let title = wide("Choose a folder containing project assets");
+        let title = wide(prompt);
         let mut display = [0u16; 260];
         let mut info = BrowseInfo {
             owner: hwnd,
@@ -565,6 +565,27 @@ fn choose_asset_folder(hwnd: Handle) -> Option<PathBuf> {
         }
         result
     }
+}
+
+fn choose_asset_folder(hwnd: Handle) -> Option<PathBuf> {
+    choose_folder(hwnd, "Choose a folder containing project assets")
+}
+
+fn export_world_bundle(hwnd: Handle, e: &mut Editor) {
+    let Some(parent) = choose_folder(
+        hwnd,
+        "Choose a parent folder for a new Gana World directory",
+    ) else {
+        return;
+    };
+    let root = parent.join("Gana World");
+    e.status = match gana_runtime::WorldBundle::export_new(&root, &e.scene, e.world_cell_size) {
+        Ok(_) => format!("World exported to {}", root.display()),
+        Err(error) => {
+            alert(hwnd, &error);
+            error
+        }
+    };
 }
 fn show_project_assets(e: &mut Editor) {
     if e.project_catalog.is_none() {
@@ -906,6 +927,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
     }
     match command {
         Command::WorldExportIndex => export_world_index(hwnd, e),
+        Command::WorldExportBundle => export_world_bundle(hwnd, e),
         Command::WorldLargerCells => e.resize_world_cells(true),
         Command::WorldSmallerCells => e.resize_world_cells(false),
         Command::GraphEditor => {

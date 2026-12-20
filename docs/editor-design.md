@@ -98,3 +98,5 @@ Select a value node and search for Set graph value to enter a number, boolean, v
 Tick count returns the number of graph ticks since the preview or play session began. Every ticks passes execution on each multiple of its positive interval. After ticks passes execution once the count reaches its interval and on subsequent ticks. Connect these gates after a Tick event for periodic or delayed signals. Edit the interval with Set graph value.
 
 Search Export world index to save the current scene object bounds as a .gana-index file. Increase world cell size and Decrease world cell size change the export size for this editor session. Export does not create cell scenes.
+
+Search Export world bundle and choose a parent folder. The editor creates a new Gana World directory using the current cell size. Existing directories are never overwritten. The export runs on the editor thread and may take time for large scenes.
