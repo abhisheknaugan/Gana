@@ -28,6 +28,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gana_runtime"
+version = "0.1.0"
+dependencies = [
+ "gana_core",
+]
+
+[[package]]
 name = "json"
 version = "0.12.4"
 

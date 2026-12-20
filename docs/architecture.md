@@ -188,3 +188,7 @@ The heightfield can grade a corridor along a local-space polyline. Heights inter
 ## Planar water
 
 The core provides a unit water plane with a one-unit local volume below it. Its mesh content ID identifies water instances, so ordinary scene and prefab transforms preserve the surface without a format change. Material overrides do not change this identity. World-space queries return the surface point, normal and perpendicular depth. The current preview uses an opaque blue material. Waves, refraction, reflections and water simulation remain open.
+
+## Runtime foundation
+
+The separate gana_runtime crate depends on core scene data and has no editor dependency. It provides a bounded fixed-step clock, action mapping with queued jump edges and a terrain-only character controller. The controller uses world-space terrain queries and supports gravity, jumping, slope limits and small steps. Rigid bodies, mesh collisions and platform input adapters remain open. Run cargo run -p gana_runtime --example walk for a headless simulation.

@@ -1462,7 +1462,12 @@
         "name": "Runtime input mapping",
         "checks": [
           {
-            "name": "Implement, test and document Runtime input mapping",
+            "name": "Map multiple keys to actions and queue jump edges",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/input.rs#input_queues_edges_and_normalizes_diagonals"
+          },
+          {
+            "name": "Connect platform input to runtime actions",
             "status": "todo"
           }
         ]
@@ -1480,7 +1485,12 @@
         "name": "Fixed-step simulation",
         "checks": [
           {
-            "name": "Implement, test and document Fixed-step simulation",
+            "name": "Schedule bounded fixed steps with interpolation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/clock.rs#fixed_clock_is_frame_rate_independent_and_bounds_catchup"
+          },
+          {
+            "name": "Integrate the clock with a running game loop",
             "status": "todo"
           }
         ]
@@ -1525,7 +1535,12 @@
         "name": "Character controller",
         "checks": [
           {
-            "name": "Implement, test and document Character controller",
+            "name": "Walk, jump and land on heightfield terrain",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/character.rs#character_walks_jumps_and_lands_on_terrain"
+          },
+          {
+            "name": "Add rigid body and mesh collision to character movement",
             "status": "todo"
           }
         ]
