@@ -402,3 +402,7 @@ The character importer combines a glTF mesh node with its rig and maps up to fou
 ## Animation retargeting
 
 The retargeter maps local rotation changes between rest joint frames and preserves target bone translations. It requires unit rest scales and explicit joint pairs.
+
+## Morph targets
+
+Character import supports sparse position and normal blend shape deltas and animated weight tracks. The runtime applies blend shapes before skinning. Morph tangent deltas are rejected.

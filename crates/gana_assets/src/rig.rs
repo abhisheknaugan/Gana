@@ -153,6 +153,9 @@ pub(super) fn import_rig(
             let Some(&joint) = map.get(&node) else {
                 continue;
             };
+            if target["path"].as_str() == Some("weights") {
+                continue;
+            }
             let (property, kind, components) = match target["path"].as_str() {
                 Some("translation") => (TrackProperty::Translation, "VEC3", 3),
                 Some("rotation") => (TrackProperty::Rotation, "VEC4", 4),

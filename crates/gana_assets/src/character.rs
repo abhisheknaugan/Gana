@@ -1,6 +1,6 @@
 use super::*;
 use crate::rig::{import_rig, ImportedRig};
-use gana_core::SkinWeights;
+use gana_core::{Interpolation, MorphAnimation, MorphDelta, MorphKey, MorphTarget, SkinWeights};
 
 #[cfg(test)]
 #[path = "character_tests.rs"]
@@ -12,6 +12,110 @@ pub struct ImportedCharacter {
     pub mesh: MeshAsset,
     /// One influence record per vertex, using skeleton indices.
     pub weights: Vec<SkinWeights>,
+    pub morph_targets: Vec<MorphTarget>,
+    pub morph_weights: Vec<f32>,
+    pub morph_animations: Vec<MorphAnimation>,
+}
+
+fn morph_animations(
+    doc: &JsonValue,
+    buffers: &[Vec<u8>],
+    node: usize,
+    count: usize,
+) -> Result<Vec<MorphAnimation>, String> {
+    let mut result = Vec::new();
+    for (index, anim) in optional_array(&doc["animations"], "animations")?
+        .into_iter()
+        .enumerate()
+    {
+        let mut found = false;
+        for channel in array(&anim["channels"], "animation channels")? {
+            let target = &channel["target"];
+            if target["path"].as_str() != Some("weights")
+                || target["node"].is_null()
+                || number(&target["node"], "animation node")? != node
+            {
+                continue;
+            }
+            if found || count == 0 {
+                return Err("Invalid morph animation channel".into());
+            }
+            found = true;
+            let samplers = array(&anim["samplers"], "animation samplers")?;
+            let sampler = *samplers
+                .get(number(&channel["sampler"], "sampler")?)
+                .ok_or("Missing morph sampler")?;
+            let mode = match sampler["interpolation"].as_str().unwrap_or("LINEAR") {
+                "STEP" => Interpolation::Step,
+                "LINEAR" => Interpolation::Linear,
+                "CUBICSPLINE" => Interpolation::Cubic,
+                _ => return Err("Unsupported morph interpolation".into()),
+            };
+            let (times, _) = accessor(
+                doc,
+                buffers,
+                number(&sampler["input"], "input")?,
+                "SCALAR",
+                1,
+                &[5126],
+            )?;
+            let (values, _) = accessor(
+                doc,
+                buffers,
+                number(&sampler["output"], "output")?,
+                "SCALAR",
+                1,
+                &[5126],
+            )?;
+            let factor = if mode == Interpolation::Cubic { 3 } else { 1 };
+            if times.count.saturating_mul(count) > 4_000_000
+                || values.count != times.count * count * factor
+            {
+                return Err("Morph animation output count mismatch".into());
+            }
+            let read = |i: usize| -> Result<f32, String> {
+                Ok(f32::from_bits(u32_at(values.data, i * values.stride)?))
+            };
+            let mut keys = Vec::with_capacity(times.count);
+            for i in 0..times.count {
+                let time = f32::from_bits(u32_at(times.data, i * times.stride)?);
+                let start = i * count * factor;
+                let values = (0..count)
+                    .map(|j| read(start + usize::from(factor == 3) * count + j))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let incoming = if factor == 3 {
+                    (0..count)
+                        .map(|j| read(start + j))
+                        .collect::<Result<Vec<_>, _>>()?
+                } else {
+                    vec![0.; count]
+                };
+                let outgoing = if factor == 3 {
+                    (0..count)
+                        .map(|j| read(start + 2 * count + j))
+                        .collect::<Result<Vec<_>, _>>()?
+                } else {
+                    vec![0.; count]
+                };
+                keys.push(MorphKey {
+                    time,
+                    values,
+                    incoming,
+                    outgoing,
+                });
+            }
+            result.push(MorphAnimation::new(
+                anim["name"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("Animation {index}")),
+                mode,
+                keys,
+                count,
+            )?);
+        }
+    }
+    Ok(result)
 }
 
 fn unsigned(access: &Access<'_>, row: usize, axis: usize, size: usize) -> Result<u32, String> {
@@ -57,15 +161,12 @@ fn character(
     let node = &doc["nodes"][node_index];
     let skin = number(&node["skin"], "skin index")?;
     let mesh_index = number(&node["mesh"], "mesh index")?;
-    if !node["weights"].is_null() {
-        return Err("Morph targets are not supported".into());
-    }
     let rig = import_rig(doc, buffers, skin)?;
     let mesh = &doc["meshes"][mesh_index];
-    if !mesh["weights"].is_null() {
-        return Err("Morph targets are not supported".into());
-    }
     let mut weights = Vec::new();
+    let mut shapes: Vec<Vec<MorphDelta>> = Vec::new();
+    let mut shape_count = None;
+    let mut delta_count = 0usize;
     for p in array(&mesh["primitives"], "mesh primitives")? {
         let attrs = &p["attributes"];
         if !attrs["JOINTS_1"].is_null() || !attrs["WEIGHTS_1"].is_null() {
@@ -90,6 +191,64 @@ fn character(
             || weights.len() + positions.count > MAX_VERTICES
         {
             return Err("Invalid skin attribute layout".into());
+        }
+        let targets = optional_array(&p["targets"], "morph targets")?;
+        if targets.len() > 128 || shape_count.is_some_and(|n| n != targets.len()) {
+            return Err("Inconsistent or excessive morph targets".into());
+        }
+        shape_count = Some(targets.len());
+        if shapes.is_empty() {
+            shapes.resize_with(targets.len(), Vec::new);
+        }
+        let base = weights.len();
+        for (shape, target) in targets.iter().enumerate() {
+            if !target["TANGENT"].is_null() {
+                return Err("Morph tangent deltas are not supported".into());
+            }
+            let mut channels = [None, None];
+            for (i, name) in ["POSITION", "NORMAL"].into_iter().enumerate() {
+                if !target[name].is_null() {
+                    let (access, _) = accessor(
+                        doc,
+                        buffers,
+                        number(&target[name], name)?,
+                        "VEC3",
+                        3,
+                        &[5126],
+                    )?;
+                    if access.count != positions.count {
+                        return Err("Morph vertex count mismatch".into());
+                    }
+                    channels[i] = Some(access);
+                }
+            }
+            for row in 0..positions.count {
+                let mut delta = [[0.; 3]; 2];
+                for (i, channel) in channels.iter().enumerate() {
+                    if let Some(access) = channel {
+                        for (axis, value) in delta[i].iter_mut().enumerate() {
+                            *value = f32::from_bits(u32_at(
+                                access.data,
+                                row * access.stride + axis * 4,
+                            )?);
+                        }
+                    }
+                }
+                if delta.iter().flatten().any(|v| !v.is_finite()) {
+                    return Err("Non-finite morph delta".into());
+                }
+                if delta != [[0.; 3]; 2] {
+                    delta_count += 1;
+                    if delta_count > 4_000_000 {
+                        return Err("Morph deltas exceed import limit".into());
+                    }
+                    shapes[shape].push(MorphDelta {
+                        vertex: base + row,
+                        position: delta[0],
+                        normal: delta[1],
+                    });
+                }
+            }
         }
         for row in 0..positions.count {
             let mut joint = [0_u16; 4];
@@ -125,13 +284,52 @@ fn character(
         Affine::default(),
         &mut geometry,
         files,
+        true,
     )?;
     if geometry.vertices.len() != weights.len() {
         return Err("Skin vertex count mismatch".into());
     }
+    let names = optional_array(&mesh["extras"]["targetNames"], "morph target names")?;
+    let morph_targets = shapes
+        .into_iter()
+        .enumerate()
+        .map(|(i, deltas)| {
+            let name = names
+                .get(i)
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("Shape {i}"));
+            MorphTarget::new(name, weights.len(), deltas)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let defaults = if !node["weights"].is_null() {
+        &node["weights"]
+    } else {
+        &mesh["weights"]
+    };
+    let morph_weights = if defaults.is_null() {
+        vec![0.; morph_targets.len()]
+    } else {
+        let values = array(defaults, "morph weights")?;
+        if values.len() != morph_targets.len() {
+            return Err("Morph weight count mismatch".into());
+        }
+        values
+            .into_iter()
+            .map(|v| {
+                v.as_f32()
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| "Invalid morph weight".to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let morph_animations = morph_animations(doc, buffers, node_index, morph_targets.len())?;
     Ok(ImportedCharacter {
         rig,
         mesh: finish_geometry(geometry, name)?,
         weights,
+        morph_targets,
+        morph_weights,
+        morph_animations,
     })
 }

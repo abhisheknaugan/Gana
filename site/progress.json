@@ -2193,6 +2193,11 @@
         "name": "Facial animation",
         "checks": [
           {
+            "name": "Import and sample sparse morph targets and weight tracks",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/character_tests.rs#imports_skinned_triangle_with_joint_mapping"
+          },
+          {
             "name": "Implement, test and document Facial animation",
             "status": "todo"
           }

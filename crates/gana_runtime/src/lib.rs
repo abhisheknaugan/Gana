@@ -10,6 +10,7 @@ mod graph;
 mod graph_io;
 mod ik;
 mod input;
+mod morph;
 mod navigation;
 mod retarget;
 mod root_motion;
@@ -34,6 +35,7 @@ pub use graph::{
 };
 pub use ik::{solve_two_bone, IkResult};
 pub use input::{Action, InputFrame, InputMap};
+pub use morph::morph_vertices;
 pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
     NavObstacles, NavPath, NavPoint,

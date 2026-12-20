@@ -11,6 +11,8 @@ mod material;
 mod mesh;
 mod mesh_io;
 mod mesh_lod;
+mod morph;
+mod morph_animation;
 pub mod prefab;
 pub mod scene_io;
 mod skeleton;
@@ -34,6 +36,8 @@ pub use lod_chain::{LodChain, LodLevel};
 pub use material::{Material, NormalTexture};
 pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
 pub use mesh_lod::MeshLodReport;
+pub use morph::{MorphDelta, MorphTarget};
+pub use morph_animation::{MorphAnimation, MorphKey};
 pub use skeleton::{Joint, JointPose, Rotation, Skeleton, SkinWeights};
 pub use sources::AssetSource;
 pub use terrain::{

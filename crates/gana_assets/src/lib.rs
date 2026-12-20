@@ -582,6 +582,7 @@ fn append_mesh(
     world: Affine,
     geometry: &mut Geometry,
     base_path: SourceFiles<'_>,
+    allow_morphs: bool,
 ) -> Result<(), String> {
     let mesh = &doc["meshes"][index];
     if mesh.is_null() {
@@ -589,7 +590,7 @@ fn append_mesh(
     }
     for primitive in array(&mesh["primitives"], "mesh primitives")? {
         if opt_num(&primitive["mode"], "primitive mode", 4)? != 4
-            || !primitive["targets"].is_null()
+            || (!allow_morphs && !primitive["targets"].is_null())
             || !primitive["extensions"]["KHR_draco_mesh_compression"].is_null()
         {
             return Err("Only uncompressed static triangle primitives are supported".into());
@@ -794,7 +795,15 @@ fn convert(
     let mut geometry = Geometry::default();
     if nodes.is_empty() {
         for i in 0..array(&doc["meshes"], "meshes")?.len() {
-            append_mesh(doc, buffers, i, Affine::default(), &mut geometry, base)?;
+            append_mesh(
+                doc,
+                buffers,
+                i,
+                Affine::default(),
+                &mut geometry,
+                base,
+                false,
+            )?;
         }
     } else {
         let scenes = optional_array(&doc["scenes"], "scenes")?;
@@ -839,6 +848,7 @@ fn convert(
                     world,
                     &mut geometry,
                     base,
+                    false,
                 )?;
             }
             for child in optional_array(&node["children"], "children")?
