@@ -734,6 +734,10 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::MoreTiles => e.adjust_terrain_tiles(true),
         Command::DropToTerrain => e.drop_to_terrain(),
         Command::ScatterOnTerrain => e.scatter_on_terrain(),
+        Command::ScatterMore => e.adjust_scatter(true, true),
+        Command::ScatterLess => e.adjust_scatter(true, false),
+        Command::ScatterWider => e.adjust_scatter(false, true),
+        Command::ScatterNarrower => e.adjust_scatter(false, false),
         Command::SculptExit => {
             e.terrain_brush = None;
             e.terrain_paint = None;

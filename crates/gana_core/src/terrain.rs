@@ -6,7 +6,7 @@ use std::{collections::HashSet, fmt::Write, sync::Arc};
 mod chunks;
 #[path = "terrain_layers.rs"]
 mod layers;
-pub use chunks::{TerrainChunk, TerrainChunkGrid};
+pub use chunks::{TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate};
 
 pub const MAX_TERRAIN_SIDE: usize = 257;
 const MAX_TERRAINS: usize = 256;

@@ -1,11 +1,13 @@
 //! CPU-side terrain tiles for a future streaming renderer.
 use super::HeightField;
 use crate::Mesh;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerrainChunkGrid {
     width: usize,
     depth: usize,
+    spacing: f32,
     cells: usize,
 }
 
@@ -17,6 +19,98 @@ pub struct TerrainChunk {
     pub normals: Vec<[f32; 3]>,
     pub uv: Vec<[f32; 2]>,
     pub triangles: Vec<[u32; 3]>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TerrainChunkUpdate {
+    pub built: usize,
+    pub removed: usize,
+    pub retained: usize,
+}
+
+/// Keeps nearby CPU tiles alive between camera updates.
+pub struct TerrainChunkCache {
+    grid: TerrainChunkGrid,
+    chunks: HashMap<[usize; 2], TerrainChunk>,
+}
+
+impl TerrainChunkCache {
+    pub fn new(field: &HeightField, cells: usize) -> Result<Self, String> {
+        Ok(Self {
+            grid: TerrainChunkGrid::new(field, cells)?,
+            chunks: HashMap::new(),
+        })
+    }
+
+    pub fn grid(&self) -> &TerrainChunkGrid {
+        &self.grid
+    }
+
+    pub fn chunks(&self) -> impl Iterator<Item = &TerrainChunk> {
+        self.chunks.values()
+    }
+
+    /// Camera and radius are in heightfield-local units. Dirty bounds use sample indices.
+    pub fn update(
+        &mut self,
+        field: &HeightField,
+        camera: [f32; 3],
+        radius: f32,
+        dirty: Option<[[usize; 2]; 2]>,
+    ) -> Result<TerrainChunkUpdate, String> {
+        let (width, depth, spacing) = field.dimensions();
+        if (width, depth, spacing) != (self.grid.width, self.grid.depth, self.grid.spacing)
+            || !camera.iter().all(|v| v.is_finite())
+            || !radius.is_finite()
+            || radius <= 0.
+        {
+            return Err("Invalid terrain cache dimensions or view".into());
+        }
+        let dirty: HashSet<_> = dirty
+            .into_iter()
+            .flat_map(|b| self.grid.affected(b))
+            .collect();
+        let mut keep = HashSet::new();
+        let mut rebuilt = Vec::new();
+        for coord in self.grid.coordinates() {
+            let [a, b] = self.grid.range(coord).unwrap();
+            let mut distance_sq = 0.;
+            for (axis, size) in [(0, width), (1, depth)] {
+                let min = (a[axis] as f32 - (size - 1) as f32 * 0.5) * spacing;
+                let max = (b[axis] as f32 - (size - 1) as f32 * 0.5) * spacing;
+                let value = camera[axis * 2];
+                distance_sq += (value - value.clamp(min, max)).powi(2);
+            }
+            let distance = distance_sq.sqrt();
+            let previous = self.chunks.get(&coord);
+            let limit = if previous.is_some() {
+                radius * 1.1
+            } else {
+                radius
+            };
+            if distance > limit {
+                continue;
+            }
+            keep.insert(coord);
+            let lod = self
+                .grid
+                .distance_lod(distance, spacing, previous.map_or(0, |c| c.lod));
+            if previous.is_none_or(|c| c.lod != lod) || dirty.contains(&coord) {
+                rebuilt.push((coord, self.grid.build(field, coord, lod)?));
+            }
+        }
+        let old_count = self.chunks.len();
+        self.chunks.retain(|coord, _| keep.contains(coord));
+        let removed = old_count - self.chunks.len();
+        let built = rebuilt.len();
+        let retained = keep.len() - built;
+        self.chunks.extend(rebuilt);
+        Ok(TerrainChunkUpdate {
+            built,
+            removed,
+            retained,
+        })
+    }
 }
 
 impl TerrainChunk {
@@ -32,10 +126,11 @@ impl TerrainChunkGrid {
         if !(4..=128).contains(&cells) || !cells.is_power_of_two() {
             return Err("Terrain chunk size must be a power of two from 4 to 128".into());
         }
-        let (width, depth, _) = field.dimensions();
+        let (width, depth, spacing) = field.dimensions();
         Ok(Self {
             width,
             depth,
+            spacing,
             cells,
         })
     }
@@ -113,7 +208,8 @@ impl TerrainChunkGrid {
         lod: u32,
     ) -> Result<TerrainChunk, String> {
         let (width, depth, spacing) = field.dimensions();
-        if (width, depth) != (self.width, self.depth) || lod > self.max_lod() {
+        if (width, depth, spacing) != (self.width, self.depth, self.spacing) || lod > self.max_lod()
+        {
             return Err("Terrain chunk dimensions or LOD do not match".into());
         }
         let [start, end] = self.range(coordinate).ok_or("Invalid terrain chunk")?;
@@ -189,6 +285,40 @@ impl TerrainChunkGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_cache_reuses_tiles_and_rebuilds_only_dirty_neighbors() {
+        let field = HeightField::new(65, 65, 1., vec![0.; 65 * 65]).unwrap();
+        let mut cache = TerrainChunkCache::new(&field, 16).unwrap();
+        let first = cache.update(&field, [0.; 3], 100., None).unwrap();
+        assert_eq!(first.built, 16);
+        let same = cache.update(&field, [0.; 3], 100., None).unwrap();
+        assert_eq!(same.retained, 16);
+        assert_eq!(same.built, 0);
+        let mut edited = field.clone();
+        edited
+            .sculpt(
+                [0., 0.],
+                crate::Brush {
+                    mode: crate::BrushMode::Raise,
+                    radius: 0.5,
+                    strength: 1.,
+                },
+            )
+            .unwrap();
+        let changed = cache
+            .update(&edited, [0.; 3], 100., Some([[32, 32], [32, 32]]))
+            .unwrap();
+        assert_eq!(changed.built, 4);
+        assert_eq!(changed.retained, 12);
+        let moved = cache
+            .update(&edited, [1000., 0., 1000.], 10., None)
+            .unwrap();
+        assert_eq!(moved.removed, 16);
+        assert_eq!(cache.chunks().count(), 0);
+        let other = HeightField::new(65, 65, 2., vec![0.; 65 * 65]).unwrap();
+        assert!(cache.update(&other, [0.; 3], 10., None).is_err());
+    }
 
     #[test]
     fn terrain_chunks_cover_edges_and_reduce_geometry() {

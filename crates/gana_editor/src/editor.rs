@@ -34,6 +34,10 @@ pub enum Command {
     MoreTiles,
     DropToTerrain,
     ScatterOnTerrain,
+    ScatterMore,
+    ScatterLess,
+    ScatterWider,
+    ScatterNarrower,
     SculptExit,
     BrushLarger,
     BrushSmaller,
@@ -90,7 +94,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 77] = [
+pub const COMMANDS: [(Command, &str, &str); 81] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -118,6 +122,10 @@ pub const COMMANDS: [(Command, &str, &str); 77] = [
         "Scatter selection on terrain",
         "",
     ),
+    (Command::ScatterMore, "Increase scatter count", ""),
+    (Command::ScatterLess, "Decrease scatter count", ""),
+    (Command::ScatterWider, "Increase scatter radius", ""),
+    (Command::ScatterNarrower, "Decrease scatter radius", ""),
     (Command::SculptExit, "Exit terrain sculpt", ""),
     (Command::BrushLarger, "Increase terrain brush radius", ""),
     (Command::BrushSmaller, "Decrease terrain brush radius", ""),
@@ -314,6 +322,8 @@ pub struct Editor {
     pub terrain_brush: Option<gana_core::Brush>,
     pub terrain_paint: Option<usize>,
     pub terrain_hover: Option<[f32; 3]>,
+    pub scatter_count: usize,
+    pub scatter_radius: f32,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
 }
@@ -350,6 +360,8 @@ impl Default for Editor {
             terrain_brush: None,
             terrain_paint: None,
             terrain_hover: None,
+            scatter_count: 24,
+            scatter_radius: 8.,
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -732,6 +744,23 @@ impl Editor {
         }
     }
 
+    pub fn adjust_scatter(&mut self, count: bool, increase: bool) {
+        if count {
+            self.scatter_count = if increase {
+                self.scatter_count.saturating_add(8).min(128)
+            } else {
+                self.scatter_count.saturating_sub(8).max(1)
+            };
+        } else {
+            self.scatter_radius =
+                (self.scatter_radius * if increase { 1.5 } else { 1. / 1.5 }).clamp(1., 1000.);
+        }
+        self.status = format!(
+            "Scatter: {} objects, radius {:.1}",
+            self.scatter_count, self.scatter_radius
+        );
+    }
+
     /// Place shared-mesh copies around a selected leaf object on the terrain.
     pub fn scatter_on_terrain(&mut self) {
         let result = (|| -> Result<Vec<SceneObject>, String> {
@@ -795,13 +824,17 @@ impl Editor {
                 Affine::default()
             };
             let first = self.scene.next_id().ok_or("No object IDs available")?;
-            if first.checked_add(23).is_none() || self.scene.objects.len() + 24 > 100_000 {
+            let count = self.scatter_count.clamp(1, 128);
+            if first.checked_add(count as u64 - 1).is_none()
+                || self.scene.objects.len() + count > 100_000
+            {
                 return Err("Scene object limit reached".into());
             }
             let center = world[index].translation;
             let mut copies = Vec::new();
-            for n in 0..24 {
-                let radius = 8. * ((n as f32 + 0.5) / 24.).sqrt();
+            for n in 0..count {
+                let radius =
+                    self.scatter_radius.clamp(1., 1000.) * ((n as f32 + 0.5) / count as f32).sqrt();
                 let angle = n as f32 * 2.3999632 + (root.id % 97) as f32;
                 let dx = radius * angle.cos();
                 let dz = radius * angle.sin();
@@ -2307,6 +2340,28 @@ mod tests {
         assert_eq!(editor.scene, before);
         editor.scatter_on_terrain();
         assert_eq!(editor.scene, after);
+    }
+
+    #[test]
+    fn scatter_settings_limit_count_and_radius() {
+        let mut editor = Editor::default();
+        for _ in 0..100 {
+            editor.adjust_scatter(true, true);
+            editor.adjust_scatter(false, true);
+        }
+        assert_eq!(editor.scatter_count, 128);
+        assert_eq!(editor.scatter_radius, 1000.);
+        for _ in 0..100 {
+            editor.adjust_scatter(true, false);
+            editor.adjust_scatter(false, false);
+        }
+        assert_eq!(editor.scatter_count, 1);
+        assert_eq!(editor.scatter_radius, 1.);
+        editor.add_terrain();
+        editor.add_cube();
+        let count = editor.scene.objects.len();
+        editor.scatter_on_terrain();
+        assert_eq!(editor.scene.objects.len(), count + 1);
     }
 
     #[test]

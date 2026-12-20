@@ -1312,7 +1312,12 @@
             "evidence": "crates/gana_editor/src/editor.rs#terrain_scatter_shares_meshes_and_undoes_as_one_edit"
           },
           {
-            "name": "Support configurable scatter density and vegetation rules",
+            "name": "Adjust scatter count and radius",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#scatter_settings_limit_count_and_radius"
+          },
+          {
+            "name": "Support slope and vegetation placement rules",
             "status": "todo"
           }
         ]
@@ -1347,6 +1352,11 @@
             "name": "Track edited tile boundaries and apply LOD hysteresis",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain_chunks.rs#terrain_chunk_edits_and_lod_hysteresis_include_boundaries"
+          },
+          {
+            "name": "Cache nearby tiles and rebuild only edited neighbors",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#terrain_cache_reuses_tiles_and_rebuilds_only_dirty_neighbors"
           },
           {
             "name": "Integrate terrain tiles with viewport rendering and streaming",
