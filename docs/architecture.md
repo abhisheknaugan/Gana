@@ -470,3 +470,19 @@ Behavior trees expose the last status of each node for diagnostic views.
 ## Datagram transport
 
 The runtime provides nonblocking UDP sockets and a bounded peer protocol with ordered reliable delivery, retransmission and best-effort messages. Session IDs distinguish sessions and do not authenticate peers. Payloads are limited to 1150 bytes.
+
+## Session membership
+
+The session host tracks authenticated identities supplied by the application, connection generations, timeouts and reconnect reservations.
+
+## Connection recovery
+
+Reconnection preserves the player ID within the grace period and rejects stale connection generations.
+
+## Snapshot replication
+
+The authoritative world produces component deltas against acknowledged baselines. Clients apply deltas atomically and retain a bounded snapshot history.
+
+## Message fragmentation
+
+Large messages can be split into transport-sized fragments and reassembled out of order under bounded memory and expiry limits.

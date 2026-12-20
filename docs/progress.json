@@ -2603,6 +2603,11 @@
         "name": "Network transport",
         "checks": [
           {
+            "name": "Bounded message fragmentation and reassembly",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/fragments.rs#assembles_out_of_order_and_ignores_duplicates"
+          },
+          {
             "name": "Bounded reliable and best effort UDP channels",
             "status": "done",
             "evidence": "crates/gana_runtime/src/transport.rs#reliable_survives_loss_reordering_and_ack_loss"
@@ -2616,6 +2621,11 @@
       {
         "name": "Session management",
         "checks": [
+          {
+            "name": "Authoritative membership and reconnect grace",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/network_session.rs#reconnect_keeps_player_and_rejects_old_connection"
+          },
           {
             "name": "Implement, test and document Session management",
             "status": "todo"
@@ -2634,6 +2644,11 @@
       {
         "name": "Authority and replication",
         "checks": [
+          {
+            "name": "Acknowledged snapshot deltas and bounded wire codec",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/replication.rs#deltas_use_acknowledged_baseline_and_apply_atomically"
+          },
           {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
@@ -2670,6 +2685,11 @@
       {
         "name": "Connection recovery",
         "checks": [
+          {
+            "name": "Reconnect with a new connection generation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/network_session.rs#reconnect_keeps_player_and_rejects_old_connection"
+          },
           {
             "name": "Implement, test and document Connection recovery",
             "status": "todo"

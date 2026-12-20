@@ -9,14 +9,17 @@ mod clock;
 mod collision;
 mod dynamics;
 mod environment;
+mod fragments;
 mod graph;
 mod graph_io;
 mod ik;
 mod input;
 mod morph;
 mod navigation;
+mod network_session;
 mod particles;
 mod perception;
+mod replication;
 mod retarget;
 mod root_motion;
 mod session;
@@ -43,6 +46,7 @@ pub use dynamics::{BoxDynamics, DistanceJoint, DynamicBox};
 pub use environment::{
     sky_radiance, sun_direction, HeightFog, Weather, WeatherKey, WeatherTimeline,
 };
+pub use fragments::{FragmentAssembler, Fragmenter};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
     Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
@@ -54,8 +58,13 @@ pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
     NavObstacles, NavPath, NavPoint,
 };
+pub use network_session::{ConnectionKey, PlayerId, SessionEvent, SessionHost, SessionSettings};
 pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, ParticleStep};
 pub use perception::{hear, Noise, SeenTarget, SenseTarget, SightSensor, SightSettings};
+pub use replication::{
+    ComponentChange, ComponentId, EntityId, ReplicaStore, ReplicationDelta, ReplicationSender,
+    ReplicationWorld,
+};
 pub use retarget::Retargeter;
 pub use root_motion::{root_motion, RootMotion};
 pub use session::PlaySession;
