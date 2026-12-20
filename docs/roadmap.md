@@ -12,7 +12,7 @@ Toolbar and contextual panel tooltips are available. The Scene and Inspector doc
 
 Level 3 includes static glTF/GLB triangle import, an in-scene asset browser, material factors and PNG base-color, normal and packed metallic-roughness previews, and smooth vertex shading. The glTF importer fingerprints declared local dependencies and caches validated binary products. Scenes retain source links for manual reimport and relinking with undo. The editor can browse a model folder, inspect dependencies and place linked prefabs with property overrides and automatic or manual sync. A persistent project-wide asset database, automatic model reimport, other texture maps, nested prefabs, structural prefab sync and standalone runtime LOD selection remain open. The editor can generate, save and preview static mesh LOD chains.
 
-Level 4 has an editable world-space directional light, ambient brightness and cached directional shadow maps with an on/off switch and three quality levels in the Windows preview. Cascaded shadows, local lights, physically based rendering and detailed GPU profiling remain open.
+Level 4 has an editable world-space directional light, ambient brightness and cached directional shadow maps with an on/off switch and three quality levels in the Windows preview. The preview supports three shadow cascades. Production runtime shadows, local lights, physically based rendering and detailed GPU profiling remain open.
 
 ## 1. Engine foundation
 
@@ -166,4 +166,4 @@ The Windows preview instances repeated imported meshes with matching LOD assets.
 
 The preview caches instance transforms and updates small changes by range. Standalone renderer integration remains open.
 
-The Windows shadow pass uses indexed and instanced submission for imported meshes. Cascaded shadows and standalone runtime integration remain open.
+The Windows shadow pass uses indexed and instanced submission for imported meshes. Cascaded preview shadows are available. Standalone runtime integration remains open.

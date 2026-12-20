@@ -59,6 +59,7 @@ struct Window {
     metallic_roughness_smoke: bool,
     lighting_smoke: bool,
     shadow_smoke: bool,
+    cascade_smoke: bool,
     shadow_buffer_smoke: bool,
     shadow_buffer_bench: bool,
     shadow_bench: bool,
@@ -1008,7 +1009,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 shadows::invalidate();
                                 glFinish();
                                 let start = Instant::now();
-                                shadows::update(&win.editor.scene, &transforms, || render::shadow_geometry(&win.editor, &transforms));
+                                shadows::update(&win.editor.scene, &transforms, win.editor.camera, 1.6, |clip| render::shadow_geometry(&win.editor, &transforms, clip));
                                 glFinish();
                                 if iteration > 0 { samples.push(start.elapsed()); }
                             }
@@ -1078,6 +1079,35 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             );
                         }
                         }
+                    }
+                    if win.cascade_smoke && !win.painted {
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let vw = geometry.viewport_width;
+                        let vh = (h - TOP - BOTTOM).max(1);
+                        let mut shaded = Vec::new();
+                        for z in [4., 25., 70.] {
+                            let point = V3(-3., 0.01, z);
+                            if let Some((x, y)) = win.editor.camera.project(point, vw as f32, vh as f32) {
+                                let mut pixel = [0u8; 4];
+                                glReadPixels(geometry.viewport_x + x as i32, BOTTOM + vh - y as i32 - 1, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+                                shaded.push((x as i32, y as i32, pixel));
+                            }
+                        }
+                        let count = shadows::binding(win.editor.camera).map_or(0, |b| b.count);
+                        win.editor.scene.lighting.shadows = false;
+                        render::draw(&win.editor, w, h, win.font);
+                        for (i, (x, y, pixel)) in shaded.iter().enumerate() {
+                            let mut unshaded = [0u8; 4];
+                            glReadPixels(geometry.viewport_x + x, BOTTOM + vh - y - 1, 1, 1, 0x1908, 0x1401, unshaded.as_mut_ptr().cast());
+                            println!("Cascade {i} -- {pixel:?} vs {unshaded:?}");
+                            if pixel[..3].iter().map(|&v| v as u32).sum::<u32>() >= unshaded[..3].iter().map(|&v| v as u32).sum::<u32>() {
+                                win.smoke_error = Some(format!("Cascade {i} shadow not visible"));
+                            }
+                        }
+                        if count != 3 || shaded.len() != 3 {
+                            win.smoke_error = Some("Three cascades were not available".into());
+                        }
+                        win.editor.scene.lighting.shadows = true;
                     }
                     if win.shadow_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
@@ -1787,6 +1817,7 @@ pub fn run() -> Result<(), String> {
     let project_smoke = std::env::args().any(|a| a == "--project-assets-smoke-test");
     let smooth_smoke = std::env::args().any(|a| a == "--smooth-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
+    let cascade_smoke = std::env::args().any(|a| a == "--cascade-smoke-test");
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
@@ -1832,6 +1863,34 @@ pub fn run() -> Result<(), String> {
     }
     if hidden_smoke {
         editor.dock.visible = false;
+    }
+    if cascade_smoke {
+        use gana_core::{SceneObject, Transform};
+        editor.scene = Scene::default();
+        editor.scene.lighting.direction = [1., 1., 0.];
+        for (i, z) in [4., 25., 70.].into_iter().enumerate() {
+            for (offset, name, position, scale) in [
+                (0, "Caster", [0., 2., z], [2., 4., 2.]),
+                (1, "Ground", [0., -0.5, z], [18., 1., 18.]),
+            ] {
+                editor.scene.objects.push(SceneObject {
+                    id: (i * 2 + offset + 1) as u64,
+                    parent: None,
+                    mesh: None,
+                    material: None,
+                    name: name.into(),
+                    transform: Transform {
+                        position,
+                        scale,
+                        ..Transform::default()
+                    },
+                });
+            }
+        }
+        editor.selected = None;
+        editor.camera.position = V3(-4., 3., -4.);
+        editor.camera.yaw = 0.;
+        editor.camera.pitch = -0.15;
     }
     if shadow_bench {
         editor.selected = None;
@@ -2050,6 +2109,7 @@ pub fn run() -> Result<(), String> {
             || project_smoke
             || smooth_smoke
             || lighting_smoke
+            || cascade_smoke
             || shadow_smoke
             || shadow_bench
             || std::env::args().any(|a| a == "--smoke-test");
@@ -2073,6 +2133,7 @@ pub fn run() -> Result<(), String> {
                 metallic_roughness_smoke,
                 lighting_smoke,
                 shadow_smoke,
+                cascade_smoke,
                 shadow_buffer_smoke,
                 shadow_buffer_bench,
                 shadow_bench,

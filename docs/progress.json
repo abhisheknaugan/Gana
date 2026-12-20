@@ -807,6 +807,21 @@
             "evidence": "crates/gana_editor/src/shadows.rs#projected_bounds_match_all_transformed_corners"
           },
           {
+            "name": "Fit and cache camera-relative shadow cascades",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/shadows.rs#cascade_covers_frustum_slice_and_keeps_offscreen_caster_depth"
+          },
+          {
+            "name": "Cull shadow casters in light space",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/shadows.rs#shadow_culling_keeps_intersecting_transformed_bounds"
+          },
+          {
+            "name": "Verify shadows at three distances on Windows",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#cascade_smoke"
+          },
+          {
             "name": "Cascaded production shadows",
             "status": "todo"
           }

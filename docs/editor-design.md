@@ -48,3 +48,5 @@ The viewport label shows visible and total object counts. Objects outside the ca
 The preview caches a bounds hierarchy across camera movement. Small object moves refit the affected nodes. Large edits rebuild the hierarchy.
 
 Repeated imported meshes share shadow draws when the driver supports instancing. Offscreen objects can still cast shadows.
+
+The preview automatically adjusts shadow cascades as the camera moves. The existing light quality buttons set the resolution of each cascade.

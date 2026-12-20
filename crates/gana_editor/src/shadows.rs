@@ -1,6 +1,6 @@
 //! Cached directional depth map for the Windows viewport preview.
 use crate::{
-    math::{Camera, V3},
+    math::{Camera, Frustum, V3},
     native::*,
 };
 use gana_core::{Affine, Scene};
@@ -27,10 +27,11 @@ struct Map {
     bind: Bind,
     delete: Delete,
     key: Option<u64>,
+    input_key: Option<u64>,
     world_to_texture: [f32; 16],
 }
 thread_local! {
-    static MAP: RefCell<Option<Option<Map>>> = const { RefCell::new(None) };
+    static MAPS: RefCell<Option<Vec<Map>>> = const { RefCell::new(None) };
     static FAILED_SIZE: Cell<Option<i32>> = const { Cell::new(None) };
 }
 
@@ -96,6 +97,7 @@ unsafe fn initialize(size: i32) -> Option<Map> {
         bind,
         delete,
         key: None,
+        input_key: None,
         world_to_texture: [0.; 16],
     })
 }
@@ -175,114 +177,286 @@ fn fit(scene: &Scene, transforms: &[Affine]) -> Option<[f32; 16]> {
     matrix.iter().all(|v| v.is_finite()).then_some(matrix)
 }
 
-/// Render only when geometry or the light direction changes.
-pub fn update(scene: &Scene, transforms: &[Affine], draw: impl FnOnce()) {
-    MAP.with(|cell| {
+/// Conservative light-space box test. Casters outside the camera can still pass.
+pub fn intersects(clip: [f32; 16], bounds: [[f32; 3]; 2], transform: Affine) -> bool {
+    let center = V3::from(transform.point(std::array::from_fn(|i| {
+        bounds[0][i] * 0.5 + bounds[1][i] * 0.5
+    })));
+    let half: [f32; 3] = std::array::from_fn(|i| bounds[1][i] * 0.5 - bounds[0][i] * 0.5);
+    for row in 0..3 {
+        let axis = V3(clip[row], clip[4 + row], clip[8 + row]);
+        let distance = axis.dot(center) + clip[12 + row];
+        let radius: f32 = (0..3)
+            .map(|i| axis.dot(V3::from(transform.basis[i])).abs() * half[i])
+            .sum();
+        if distance.is_finite()
+            && radius.is_finite()
+            && distance.abs() - radius > 1. + 0.001 * (1. + distance.abs() + radius)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Maximum shadow distances in camera space. The last cascade fades to unshadowed.
+const SPLITS: [f32; 3] = [12., 45., 180.];
+
+#[derive(Clone, Copy)]
+pub struct Binding {
+    pub textures: [u32; 3],
+    pub matrices: [[f32; 16]; 3],
+    pub texel: f32,
+    pub splits: [f32; 3],
+    pub count: i32,
+}
+
+fn light_axes(direction: V3) -> Option<[V3; 3]> {
+    let direction = direction.unit();
+    if direction.length() < 0.5 {
+        return None;
+    }
+    let helper = if direction.1.abs() > 0.95 {
+        V3(1., 0., 0.)
+    } else {
+        V3(0., 1., 0.)
+    };
+    let right = helper.cross(direction).unit();
+    Some([right, direction.cross(right).unit(), -direction])
+}
+
+fn cascade_clip(
+    scene: &Scene,
+    transforms: &[Affine],
+    camera: Camera,
+    aspect: f32,
+    near: f32,
+    far: f32,
+    size: i32,
+) -> Option<[f32; 16]> {
+    let axes = light_axes(V3::from(scene.lighting.direction))?;
+    if !aspect.is_finite() || aspect <= 0. || size <= 0 || far <= near {
+        return None;
+    }
+    let tangent = (Frustum::FOV.to_radians() * 0.5).tan();
+    let midpoint = (near + far) * 0.5;
+    let center = camera.position + camera.forward() * midpoint;
+    // A sphere around the slice keeps the projection size stable as the camera rotates.
+    let radius = (((far - midpoint).powi(2) + (far * tangent).powi(2) * (1. + aspect * aspect))
+        .sqrt()
+        * 1.02)
+        .max(0.1);
+    let texel = 2. * radius / size as f32;
+    let snap = |v: f32| (v / texel).round() * texel;
+    let cx = snap(axes[0].dot(center));
+    let cy = snap(axes[1].dot(center));
+    // Include overlapping light-space casters, even when behind the camera.
+    let assets: HashMap<_, _> = scene
+        .assets
+        .iter()
+        .map(|a| (a.id, a.mesh.bounds()))
+        .collect();
+    let mut zlo = axes[2].dot(center) - radius;
+    let mut zhi = axes[2].dot(center) + radius;
+    for (object, transform) in scene.objects.iter().zip(transforms) {
+        let bounds = object
+            .mesh
+            .and_then(|id| assets.get(&id).copied())
+            .unwrap_or([[-0.5; 3], [0.5; 3]]);
+        let [lo, hi] = projected_bounds(*transform, bounds, axes);
+        let margin = radius + 2. * texel;
+        if hi[0] < cx - margin || lo[0] > cx + margin || hi[1] < cy - margin || lo[1] > cy + margin
+        {
+            continue;
+        }
+        zlo = zlo.min(lo[2]);
+        zhi = zhi.max(hi[2]);
+    }
+    let zscale = 2. / ((zhi - zlo).max(0.1) * 1.05);
+    let rows = [
+        [
+            axes[0].0 / radius,
+            axes[0].1 / radius,
+            axes[0].2 / radius,
+            -cx / radius,
+        ],
+        [
+            axes[1].0 / radius,
+            axes[1].1 / radius,
+            axes[1].2 / radius,
+            -cy / radius,
+        ],
+        [
+            axes[2].0 * zscale,
+            axes[2].1 * zscale,
+            axes[2].2 * zscale,
+            -(zlo * 0.5 + zhi * 0.5) * zscale,
+        ],
+    ];
+    let matrix = std::array::from_fn(|i| {
+        let (r, c) = (i % 4, i / 4);
+        if r == 3 {
+            if c == 3 {
+                1.
+            } else {
+                0.
+            }
+        } else {
+            rows[r][c]
+        }
+    });
+    matrix.iter().all(|v| v.is_finite()).then_some(matrix)
+}
+
+fn release(map: Map) {
+    unsafe {
+        (map.delete)(1, &map.framebuffer);
+        glDeleteTextures(1, &map.texture);
+    }
+}
+
+/// Rebuild only when geometry, light or the fitted cascade projection changes.
+pub fn update(
+    scene: &Scene,
+    transforms: &[Affine],
+    camera: Camera,
+    aspect: f32,
+    mut draw: impl FnMut([f32; 16]),
+) {
+    MAPS.with(|cell| {
         let mut state = cell.borrow_mut();
         let size = scene.lighting.shadow_quality.resolution();
-        if matches!(*state, Some(None)) && FAILED_SIZE.with(|failed| failed.get()) != Some(size) {
-            *state = None;
+        if state.as_ref().is_some_and(|maps| maps[0].size != size) {
+            for map in state.take().unwrap() { release(map); }
         }
-        if let Some(Some(map)) = state.as_ref() {
-            if map.size != size {
-                unsafe {
-                    (map.delete)(1, &map.framebuffer);
-                    glDeleteTextures(1, &map.texture);
+        if state.is_none() {
+            if FAILED_SIZE.with(|failed| failed.get()) == Some(size) { return; }
+            let mut maps = Vec::new();
+            for _ in 0..3 {
+                if let Some(map) = unsafe { initialize(size) } { maps.push(map); } else { break; }
+            }
+            if maps.len() != 3 {
+                for map in maps.drain(..) { release(map); }
+                if let Some(map) = unsafe { initialize(size) } {
+                    maps.push(map);
+                    eprintln!("Cascaded shadows unavailable -- using a single shadow map");
+                } else {
+                    FAILED_SIZE.with(|failed| failed.set(Some(size)));
+                    eprintln!("Directional shadows unavailable -- depth framebuffer initialization failed");
+                    return;
                 }
-                *state = None;
             }
+            *state = Some(maps);
         }
-        let Some(map) = state.get_or_insert_with(|| unsafe {
-            let result = initialize(size);
-            if result.is_none() {
-                FAILED_SIZE.with(|failed| failed.set(Some(size)));
-                eprintln!(
-                    "Directional shadows unavailable -- depth framebuffer initialization failed"
-                );
-            }
-            result
-        }) else {
-            return;
-        };
+        let maps = state.as_mut().unwrap();
         let mut hash = DefaultHasher::new();
-        for v in scene.lighting.direction {
-            v.to_bits().hash(&mut hash);
-        }
+        for v in scene.lighting.direction { v.to_bits().hash(&mut hash); }
         for (object, transform) in scene.objects.iter().zip(transforms) {
             object.mesh.hash(&mut hash);
-            for v in transform.matrix() {
-                v.to_bits().hash(&mut hash);
+            for v in transform.matrix() { v.to_bits().hash(&mut hash); }
+        }
+        let geometry_key = hash.finish();
+        let mut input = DefaultHasher::new();
+        geometry_key.hash(&mut input);
+        if maps.len() > 1 {
+            for v in camera.position.array().into_iter().chain([camera.yaw, camera.pitch, aspect]) {
+                v.to_bits().hash(&mut input);
             }
         }
-        let key = hash.finish();
-        if map.key == Some(key) {
+        let input_key = input.finish();
+        if maps.iter().all(|map| map.input_key == Some(input_key) && map.key.is_some()) {
             return;
         }
-        let Some(clip) = fit(scene, transforms) else {
-            map.key = None;
-            return;
-        };
         let bias = [
             0.5, 0., 0., 0., 0., 0.5, 0., 0., 0., 0., 0.5, 0., 0.5, 0.5, 0.5, 1.,
         ];
-        map.world_to_texture = multiply(bias, clip);
-        unsafe {
-            (map.bind)(FRAMEBUFFER, map.framebuffer);
-            glViewport(0, 0, map.size, map.size);
-            glClear(0x0100);
-            glMatrixMode(0x1701);
-            glPushMatrix();
-            glLoadIdentity();
-            glMultMatrixf(clip.as_ptr());
-            glMatrixMode(0x1700);
-            glPushMatrix();
-            glLoadIdentity();
-            glEnable(0x8037);
-            glPolygonOffset(2., 4.);
-            draw();
-            glDisable(0x8037);
-            glPopMatrix();
-            glMatrixMode(0x1701);
-            glPopMatrix();
-            glMatrixMode(0x1700);
-            (map.bind)(FRAMEBUFFER, 0);
+        let count = maps.len();
+        for (index, map) in maps.iter_mut().enumerate() {
+            // Overlap slices by ten percent for blending at boundaries.
+            let near = if index == 0 { Frustum::NEAR } else { SPLITS[index - 1] * 0.9 };
+            let clip = if count == 1 {
+                fit(scene, transforms)
+            } else {
+                cascade_clip(scene, transforms, camera, aspect, near, SPLITS[index], size)
+            };
+            let Some(clip) = clip else {
+                map.key = None;
+                map.input_key = None;
+                continue;
+            };
+            map.input_key = Some(input_key);
+            let mut hash = DefaultHasher::new();
+            geometry_key.hash(&mut hash);
+            for v in clip { v.to_bits().hash(&mut hash); }
+            let key = hash.finish();
+            if map.key == Some(key) { continue; }
+            map.world_to_texture = multiply(bias, clip);
+            unsafe {
+                (map.bind)(FRAMEBUFFER, map.framebuffer);
+                glViewport(0, 0, map.size, map.size);
+                glClear(0x0100);
+                glMatrixMode(0x1701);
+                glPushMatrix();
+                glLoadIdentity();
+                glMultMatrixf(clip.as_ptr());
+                glMatrixMode(0x1700);
+                glPushMatrix();
+                glLoadIdentity();
+                glEnable(0x8037);
+                glPolygonOffset(2., 4.);
+                draw(clip);
+                glDisable(0x8037);
+                glPopMatrix();
+                glMatrixMode(0x1701);
+                glPopMatrix();
+                glMatrixMode(0x1700);
+                (map.bind)(FRAMEBUFFER, 0);
+            }
+            map.key = Some(key);
         }
-        map.key = Some(key);
     });
 }
 
-pub fn binding(camera: Camera) -> Option<(u32, [f32; 16], f32)> {
-    MAP.with(|cell| {
+pub fn binding(camera: Camera) -> Option<Binding> {
+    MAPS.with(|cell| {
         let state = cell.borrow();
-        let map = state.as_ref()?.as_ref()?;
-        map.key?;
+        let maps = state.as_ref()?;
+        if maps.iter().any(|map| map.key.is_none()) {
+            return None;
+        }
         let (r, u, f) = camera.basis();
         let p = camera.position;
         let eye_to_world = [
             r.0, r.1, r.2, 0., u.0, u.1, u.2, 0., -f.0, -f.1, -f.2, 0., p.0, p.1, p.2, 1.,
         ];
-        Some((
-            map.texture,
-            multiply(map.world_to_texture, eye_to_world),
-            1. / map.size as f32,
-        ))
+        Some(Binding {
+            textures: std::array::from_fn(|i| maps[i.min(maps.len() - 1)].texture),
+            matrices: std::array::from_fn(|i| {
+                multiply(maps[i.min(maps.len() - 1)].world_to_texture, eye_to_world)
+            }),
+            texel: 1. / maps[0].size as f32,
+            splits: SPLITS,
+            count: maps.len() as i32,
+        })
     })
 }
 
 pub fn invalidate() {
-    MAP.with(|cell| {
-        if let Some(Some(map)) = cell.borrow_mut().as_mut() {
-            map.key = None;
+    MAPS.with(|cell| {
+        if let Some(maps) = cell.borrow_mut().as_mut() {
+            for map in maps {
+                map.key = None;
+                map.input_key = None;
+            }
         }
     });
 }
 
 pub fn shutdown() {
-    MAP.with(|cell| {
-        if let Some(Some(map)) = cell.borrow_mut().take() {
-            unsafe {
-                (map.delete)(1, &map.framebuffer);
-                glDeleteTextures(1, &map.texture);
+    MAPS.with(|cell| {
+        if let Some(maps) = cell.borrow_mut().take() {
+            for map in maps {
+                release(map);
             }
         }
     });
@@ -368,6 +542,89 @@ mod tests {
                 assert!((hi[j] - reference_hi[j]).abs() < 0.0001);
             }
         }
+    }
+
+    #[test]
+    fn cascade_covers_frustum_slice_and_keeps_offscreen_caster_depth() {
+        let mut scene = Scene::default();
+        let camera = Camera::default();
+        let axes = light_axes(V3::from(scene.lighting.direction)).unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Caster".into(),
+            transform: Transform::default(),
+        });
+        for aspect in [0.6, 1., 1.8, 3.] {
+            for (near, far) in [(Frustum::NEAR, 12.), (10.8, 45.), (40.5, 180.)] {
+                let caster = Affine {
+                    translation: (camera.position
+                        + camera.forward() * ((near + far) * 0.5)
+                        + axes[2] * 100.)
+                        .array(),
+                    ..Affine::default()
+                };
+                let clip =
+                    cascade_clip(&scene, &[caster], camera, aspect, near, far, 1024).unwrap();
+                let (right, up, forward) = camera.basis();
+                let tangent = (Frustum::FOV.to_radians() * 0.5).tan();
+                for depth in [near, far] {
+                    for x in [-1., 1.] {
+                        for y in [-1., 1.] {
+                            let corner = camera.position
+                                + forward * depth
+                                + right * (x * depth * tangent * aspect)
+                                + up * (y * depth * tangent);
+                            assert!(point(clip, corner).array().iter().all(|v| v.abs() <= 1.001));
+                        }
+                    }
+                }
+                let caster_depth = point(clip, V3::from(caster.translation)).2;
+                assert!(caster_depth.abs() <= 1.);
+                assert!(axes[2].dot(V3::from(caster.translation)).is_finite());
+            }
+        }
+        assert!(cascade_clip(&scene, &[Affine::default()], camera, 0., 0.05, 12., 1024).is_none());
+    }
+
+    #[test]
+    fn shadow_culling_keeps_intersecting_transformed_bounds() {
+        let clip = fit(
+            &{
+                let mut scene = Scene::default();
+                scene.objects.push(SceneObject {
+                    id: 1,
+                    parent: None,
+                    mesh: None,
+                    material: None,
+                    name: "Cube".into(),
+                    transform: Transform::default(),
+                });
+                scene
+            },
+            &[Affine::default()],
+        )
+        .unwrap();
+        let bounds = [[-0.5; 3], [0.5; 3]];
+        assert!(intersects(clip, bounds, Affine::default()));
+        assert!(!intersects(
+            clip,
+            bounds,
+            Affine {
+                translation: [1000., 0., 0.],
+                ..Affine::default()
+            }
+        ));
+        assert!(intersects(
+            clip,
+            bounds,
+            Affine {
+                basis: [[10., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+                translation: [2., 0., 0.]
+            }
+        ));
     }
 
     #[test]

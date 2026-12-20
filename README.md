@@ -133,3 +133,5 @@ The Windows preview automatically instances repeated imported meshes. Run `cargo
 The preview reuses unchanged instance transforms. Use `--instancing-unshadowed-smoke-test` to check the unshadowed path on Windows.
 
 The Windows preview also batches repeated shadow casters. Use `--shadow-buffer-smoke-test` to compare the shadow path and `--shadow-buffer-bench` in a release build to measure rebuilds.
+
+The Windows preview uses three directional shadow cascades with distance blending. Run `cargo run -p gana_editor -- --cascade-smoke-test` to check shadows at three distances.

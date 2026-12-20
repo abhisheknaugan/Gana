@@ -1,5 +1,5 @@
 //! Optional compatibility-profile shader for the editor's normal map preview.
-use crate::native::*;
+use crate::{native::*, shadows::Binding};
 use gana_core::{Material, NormalTexture, SceneLighting};
 use std::{cell::RefCell, ffi::c_void};
 
@@ -8,14 +8,11 @@ const VERTEX: &str = r#"
 varying vec3 eye_pos;
 varying vec3 eye_normal;
 varying vec2 uv;
-varying vec4 shadow_position;
-uniform mat4 world_shadow;
 void main() {
     vec4 p = gl_ModelViewMatrix * gl_Vertex;
     eye_pos = p.xyz;
     eye_normal = gl_NormalMatrix * gl_Normal;
     uv = gl_MultiTexCoord0.xy;
-    shadow_position = world_shadow * p;
     gl_Position = gl_ProjectionMatrix * p;
 }
 "#;
@@ -34,8 +31,6 @@ attribute vec3 normal2;
 varying vec3 eye_pos;
 varying vec3 eye_normal;
 varying vec2 uv;
-varying vec4 shadow_position;
-uniform mat4 world_shadow;
 void main() {
     mat4 model = mat4(model0, model1, model2, model3);
     mat3 normal_model = mat3(normal0, normal1, normal2);
@@ -43,7 +38,6 @@ void main() {
     eye_pos = p.xyz;
     eye_normal = gl_NormalMatrix * normal_model * vertex_normal;
     uv = vertex_uv;
-    shadow_position = world_shadow * p;
     gl_Position = gl_ProjectionMatrix * p;
 }
 "#;
@@ -79,28 +73,54 @@ uniform vec3 light_direction;
 uniform float light_intensity;
 uniform float ambient;
 uniform sampler2D shadow_map;
+uniform sampler2D shadow_map1;
+uniform sampler2D shadow_map2;
+uniform mat4 world_shadow;
+uniform mat4 world_shadow1;
+uniform mat4 world_shadow2;
+uniform vec3 shadow_splits;
+uniform int shadow_count;
 uniform float shadow_texel;
 uniform int has_shadow;
 uniform int shadow_only;
 varying vec3 eye_pos;
 varying vec3 eye_normal;
 varying vec2 uv;
-varying vec4 shadow_position;
-float visibility(float slope) {
-    if (has_shadow == 0) return 1.0;
-    vec3 p = shadow_position.xyz / shadow_position.w;
-    if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0 || p.z <= 0.0) return 1.0;
+float sample_shadow(sampler2D map, mat4 matrix, float slope) {
+    vec3 p = (matrix * vec4(eye_pos, 1.0)).xyz;
+    if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
     float bias = max(0.0008, 0.003 * (1.0 - slope));
     float lit = 0.0;
     for (int y = 0; y < 2; ++y) {
         for (int x = 0; x < 2; ++x) {
             vec2 offset = (vec2(float(x), float(y)) - 0.5) * shadow_texel;
-            float depth = texture2D(shadow_map, p.xy + offset).r;
+            float depth = texture2D(map, p.xy + offset).r;
             lit += (depth >= 0.99999 || p.z - bias <= depth) ? 1.0 : 0.0;
         }
     }
     return lit * 0.25;
 }
+float visibility(float slope) {
+    if (has_shadow == 0) return 1.0;
+    float depth = -eye_pos.z;
+    if (shadow_count < 2) return sample_shadow(shadow_map, world_shadow, slope);
+    if (depth < shadow_splits.x * 0.9) return sample_shadow(shadow_map, world_shadow, slope);
+    if (depth < shadow_splits.x) {
+        return mix(sample_shadow(shadow_map, world_shadow, slope),
+                   sample_shadow(shadow_map1, world_shadow1, slope),
+                   smoothstep(shadow_splits.x * 0.9, shadow_splits.x, depth));
+    }
+    if (depth < shadow_splits.y * 0.9) return sample_shadow(shadow_map1, world_shadow1, slope);
+    if (depth < shadow_splits.y) {
+        return mix(sample_shadow(shadow_map1, world_shadow1, slope),
+                   sample_shadow(shadow_map2, world_shadow2, slope),
+                   smoothstep(shadow_splits.y * 0.9, shadow_splits.y, depth));
+    }
+    if (depth >= shadow_splits.z) return 1.0;
+    return mix(sample_shadow(shadow_map2, world_shadow2, slope), 1.0,
+               smoothstep(shadow_splits.z * 0.9, shadow_splits.z, depth));
+}
+
 void main() {
     vec3 n = normalize(eye_normal);
     if (has_normal != 0) {
@@ -196,7 +216,10 @@ struct Api {
     shadow_texel: i32,
     has_shadow: i32,
     shadow_only: i32,
-    world_shadow: i32,
+    world_shadow: [i32; 3],
+    extra_shadow_maps: [i32; 2],
+    shadow_splits: i32,
+    shadow_count: i32,
 }
 
 unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
@@ -334,7 +357,14 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         shadow_texel: loc("shadow_texel"),
         has_shadow: loc("has_shadow"),
         shadow_only: loc("shadow_only"),
-        world_shadow: loc("world_shadow"),
+        world_shadow: [
+            loc("world_shadow"),
+            loc("world_shadow1"),
+            loc("world_shadow2"),
+        ],
+        extra_shadow_maps: [loc("shadow_map1"), loc("shadow_map2")],
+        shadow_splits: loc("shadow_splits"),
+        shadow_count: loc("shadow_count"),
     })
 }
 
@@ -364,7 +394,7 @@ pub fn enable(
     textures: PreviewTextures,
     material: Material,
     light: SceneLighting,
-    shadow: Option<(u32, [f32; 16], f32)>,
+    shadow: Option<Binding>,
     shadow_only: bool,
 ) -> bool {
     enable_mode(textures, material, light, shadow, shadow_only, false)
@@ -374,7 +404,7 @@ pub fn enable_mode(
     textures: PreviewTextures,
     material: Material,
     light: SceneLighting,
-    shadow: Option<(u32, [f32; 16], f32)>,
+    shadow: Option<Binding>,
     shadow_only: bool,
     instanced: bool,
 ) -> bool {
@@ -421,12 +451,19 @@ pub fn enable_mode(
             (api.uniform1i)(api.shadow_map, 2);
             (api.uniform1i)(api.has_shadow, i32::from(shadow.is_some()));
             (api.uniform1i)(api.shadow_only, i32::from(shadow_only));
-            if let Some((texture, matrix, texel)) = shadow {
-                (api.active_texture)(0x84c2);
-                glBindTexture(0x0de1, texture);
+            if let Some(shadow) = shadow {
+                for (i, unit) in [2u32, 4, 5].into_iter().enumerate() {
+                    (api.active_texture)(0x84c0 + unit);
+                    glBindTexture(0x0de1, shadow.textures[i]);
+                    (api.uniform_matrix)(api.world_shadow[i], 1, 0, shadow.matrices[i].as_ptr());
+                }
                 (api.active_texture)(0x84c0);
-                (api.uniform_matrix)(api.world_shadow, 1, 0, matrix.as_ptr());
-                (api.uniform1f)(api.shadow_texel, texel);
+                (api.uniform1i)(api.extra_shadow_maps[0], 4);
+                (api.uniform1i)(api.extra_shadow_maps[1], 5);
+                (api.uniform1i)(api.shadow_count, shadow.count);
+                let [a, b, c] = shadow.splits;
+                (api.uniform3f)(api.shadow_splits, a, b, c);
+                (api.uniform1f)(api.shadow_texel, shadow.texel);
             }
         }
         true

@@ -183,16 +183,13 @@ const EDGES: [[usize; 2]; 12] = [
     [2, 6],
     [3, 7],
 ];
-pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine]) {
+pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine], clip: [f32; 16]) {
     instancing::begin_shadow_pass();
     let assets: HashMap<_, _> = e.scene.assets.iter().map(|a| (a.id, a)).collect();
-    let groups = instancing::groups(
-        e.scene
-            .objects
-            .iter()
-            .enumerate()
-            .filter_map(|(i, o)| Some((i, *assets.get(&o.mesh?)?))),
-    );
+    let groups = instancing::groups(e.scene.objects.iter().enumerate().filter_map(|(i, o)| {
+        let asset = *assets.get(&o.mesh?)?;
+        shadows::intersects(clip, asset.mesh.bounds(), transforms[i]).then_some((i, asset))
+    }));
     let mut drawn = vec![false; transforms.len()];
     for (asset, indices) in groups {
         for (number, chunk) in indices.chunks(instancing::MAX_INSTANCES).enumerate() {
@@ -229,11 +226,16 @@ pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine]) {
         if drawn[i] {
             continue;
         }
+        let asset = object.mesh.and_then(|id| assets.get(&id));
+        let bounds = asset.map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
+        if !shadows::intersects(clip, bounds, *transform) {
+            continue;
+        }
         unsafe {
             glPushMatrix();
             glMultMatrixf(transform.matrix().as_ptr());
         }
-        if let Some(asset) = object.mesh.and_then(|id| assets.get(&id)) {
+        if let Some(asset) = asset {
             if let Some((buffers, _)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
                 mesh_buffer::draw(
                     buffers,
@@ -281,7 +283,7 @@ fn bind_mesh_material(
     asset: &gana_core::MeshAsset,
     slot: Option<u32>,
     light: SceneLighting,
-    shadow: Option<(u32, [f32; 16], f32)>,
+    shadow: Option<shadows::Binding>,
     instanced: bool,
 ) -> (Material, bool) {
     let material = e.scene.objects[i]
@@ -340,7 +342,7 @@ fn draw_mesh(
     i: usize,
     asset: &gana_core::MeshAsset,
     light: SceneLighting,
-    shadow: Option<(u32, [f32; 16], f32)>,
+    shadow: Option<shadows::Binding>,
 ) {
     if let Some((name, runs)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
         for &run in runs.iter() {
@@ -430,7 +432,7 @@ fn draw_instances(
     indices: &[usize],
     chunk: usize,
     light: SceneLighting,
-    shadow: Option<(u32, [f32; 16], f32)>,
+    shadow: Option<shadows::Binding>,
 ) -> bool {
     let Some((buffers, runs)) = mesh_buffer::prepare(asset.id, &asset.mesh) else {
         return false;
@@ -716,7 +718,13 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             .collect()
     });
     if e.scene.lighting.shadows {
-        shadows::update(&e.scene, &transforms, || shadow_geometry(e, &transforms));
+        shadows::update(
+            &e.scene,
+            &transforms,
+            e.camera,
+            vw as f32 / vh as f32,
+            |clip| shadow_geometry(e, &transforms, clip),
+        );
     }
     unsafe {
         glViewport(vx, BOTTOM, vw, vh);
