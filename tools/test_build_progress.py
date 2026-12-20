@@ -32,19 +32,16 @@ class ProgressTests(unittest.TestCase):
             self.assertIsNotNone(link.find("s:rect", ns))
         ET.fromstring(graphics.badges(groups))
 
-    def test_square_grid_has_no_extra_or_clipped_cells(self):
+    def test_cells_fill_the_tile(self):
         for count in range(1, 101):
-            cells = list(graphics.square_grid(count, 0, 0, 100))
+            cells = list(graphics.rectangles(count, 0, 0, 240, 130))
             self.assertEqual(len(cells), count)
-            self.assertEqual([i for i, _, _, _ in cells], list(range(count)))
-            for _, x, y, size in cells:
-                self.assertGreater(size, 0)
-                self.assertTrue(0 <= x <= 100 - size)
-                self.assertTrue(0 <= y <= 100 - size)
-            for i, (_, x, y, size) in enumerate(cells):
-                for _, a, b, other in cells[i+1:]:
-                    self.assertTrue(x + size <= a or a + other <= x
-                                    or y + size <= b or b + other <= y)
+            self.assertAlmostEqual(sum(w * h for _, _, _, w, h in cells), 240 * 130)
+            for _, x, y, w, h in cells:
+                self.assertGreater(w, 0)
+                self.assertGreater(h, 0)
+                self.assertLessEqual(x + w, 240.00001)
+                self.assertLessEqual(y + h, 130.00001)
 
     def test_map_cell_colors_match_catalog(self):
         groups = progress.load_groups()
@@ -54,14 +51,20 @@ class ProgressTests(unittest.TestCase):
         for group in groups:
             for i, (_, check) in enumerate(graphics.checks(group)):
                 rect = links[f'#{group["id"]}-{i}'].find("s:rect", ns)
-                self.assertEqual(rect.attrib["width"], rect.attrib["height"])
+                self.assertGreater(float(rect.attrib["width"]), 0)
+                self.assertGreater(float(rect.attrib["height"]), 0)
                 self.assertEqual(rect.attrib["fill"], graphics.COLORS[check["status"]])
 
-    def test_sections_include_every_system_once(self):
-        groups = progress.load_groups()
-        ids = [g["id"] for _, members in graphics.sections(groups) for g in members]
-        self.assertCountEqual(ids, [g["id"] for g in groups])
-        self.assertEqual(len(ids), len(set(ids)))
+    def test_treemap_covers_panel(self):
+        weights = [56, 44, 32, 29]
+        tiles = list(graphics.treemap(weights, 0, 0, 495, 280))
+        self.assertEqual(len(tiles), len(weights))
+        self.assertAlmostEqual(sum(w * h for _, _, _, w, h in tiles), 495 * 280)
+        for _, x, y, w, h in tiles:
+            self.assertGreater(w, 0)
+            self.assertGreater(h, 0)
+            self.assertLessEqual(x + w, 495.00001)
+            self.assertLessEqual(y + h, 280.00001)
 
 
 if __name__ == "__main__":

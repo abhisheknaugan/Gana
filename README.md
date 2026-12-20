@@ -12,7 +12,6 @@ Static glTF and GLB mesh import with a local conversion cache, PNG base-color, n
 
 [![Gana feature status map](docs/status-map.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
 
-Each large square represents an engine system. The small squares are individual checks, green when verified and gray when open. Select the map to inspect checks and evidence. Status badges are green at 80% or more, yellow at 40–79%, and red below 40%. The percentage covers the current checklist, which can grow as the engine develops.
 
 ## Getting started
 

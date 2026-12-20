@@ -1,18 +1,9 @@
 """Generate the progress dashboard graphics from the reviewed check catalog."""
 import html
 import math
-import textwrap
 
 BG = "#0d1117"
-PANEL = "#161b22"
-TILE = "#212832"
 COLORS = {"done": "#2ea043", "todo": "#6e7681"}
-SECTIONS = (
-    ("Core and tools", ("foundation", "editor", "assets", "tools")),
-    ("World and rendering", ("rendering", "landscape", "world", "effects")),
-    ("Gameplay systems", ("runtime", "scripting", "animation", "navigation")),
-    ("Production", ("network", "optimization", "readiness")),
-)
 
 
 def checks(group):
@@ -28,11 +19,16 @@ def percent(items):
 
 
 def sections(groups):
-    """Keep section membership explicit; new systems appear under Production."""
+    definitions = (
+        ("Core and tools", ("foundation", "editor", "assets", "tools")),
+        ("World and rendering", ("rendering", "landscape", "world", "effects")),
+        ("Gameplay systems", ("runtime", "scripting", "animation", "navigation")),
+        ("Production", ("network", "optimization", "readiness")),
+    )
     by_id = {group["id"]: group for group in groups}
     used = set()
     result = []
-    for title, ids in SECTIONS:
+    for title, ids in definitions:
         members = [by_id[key] for key in ids if key in by_id]
         used.update(key for key in ids if key in by_id)
         result.append((title, members))
@@ -71,73 +67,117 @@ def badges(groups):
             'text-anchor="middle">' + "".join(pieces) + '</g></svg>\n')
 
 
-def square_grid(count, x, y, side):
-    """Place one full square per check, centered in a square area."""
+
+def rectangles(count, x, y, width, height):
+    """Divide a tile into complete cells, keeping their proportions close to square."""
     if not count:
         return
-    columns = math.ceil(math.sqrt(count))
-    rows = math.ceil(count / columns)
-    gap = 2
-    size = max(1, (side - gap * (columns - 1)) // columns)
-    left = x + (side - (columns * size + gap * (columns - 1))) // 2
-    top = y + (side - (rows * size + gap * (rows - 1))) // 2
-    for index in range(count):
-        yield index, left + (index % columns) * (size + gap), top + (index // columns) * (size + gap), size
+    rows = max(1, min(count, round(math.sqrt(count * height / width))))
+    index = 0
+    for row in range(rows):
+        columns = count // rows + (row < count % rows)
+        for col in range(columns):
+            yield index, x + col * width / columns, y + row * height / rows, width / columns, height / rows
+            index += 1
+
+
+def treemap(weights, x, y, width, height):
+    """Pack weighted tiles into the available panel without gaps."""
+    if not weights:
+        return
+    areas = [weight * width * height / sum(weights) for weight in weights]
+
+    def score(row, side):
+        area = sum(row)
+        return max(side * side * max(row) / (area * area), area * area / (side * side * min(row)))
+
+    index = 0
+    while areas:
+        row = [areas.pop(0)]
+        side = min(width, height)
+        while areas and score(row + [areas[0]], side) <= score(row, side):
+            row.append(areas.pop(0))
+        thickness = sum(row) / side
+        offset = 0
+        for area in row:
+            length = area / thickness
+            if width >= height:
+                yield index, x, y + offset, thickness, length
+            else:
+                yield index, x + offset, y, length, thickness
+            offset += length
+            index += 1
+        if width >= height:
+            x, width = x + thickness, max(0, width - thickness)
+        else:
+            y, height = y + thickness, max(0, height - thickness)
 
 
 def feature_map(groups):
-    """Draw square system tiles containing one square per named check."""
-    width, panel_width, panel_gap = 1024, 490, 20
-    tile_size, tile_gap, inset, header = 150, 8, 12, 42
-    columns = 3
-    blocks = sections(groups)
-    heights = [48 + math.ceil(len(members) / columns) * (tile_size + tile_gap) + 4
-               for _, members in blocks]
-    positions = []
-    y = 12
-    for i in range(0, len(blocks), 2):
-        positions.append((y, max(heights[i:i+2])))
-        y += max(heights[i:i+2]) + panel_gap
-    height = y - panel_gap + 12
+    width, panel, gap, panel_height, heading = 1000, 495, 10, 280, 30
+    systems = []
+    for group in groups:
+        entries = []
+        index = 0
+        for feature in group["features"]:
+            cells = []
+            for check in feature["checks"]:
+                cells.append((f'{group["id"]}-{index}', feature["name"], check))
+                index += 1
+            entries.append((feature["name"], cells))
+        systems.append((group["name"], [cell for _, cells in entries for cell in cells], entries))
+    systems.sort(key=lambda entry: -len(entry[1]))
+    large, medium, small = systems[:4], systems[4:8], systems[8:]
+    small_tiles = [(name, cells) for _, _, entries in small for name, cells in entries]
+    small_tiles.sort(key=lambda entry: entry[0].lower())
+    columns, row_height = 12, 28
+    small_top = 2 * heading + panel_height + gap
+    height = small_top + heading + math.ceil(len(small_tiles) / columns) * row_height
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}" role="group" aria-label="Gana checklist status map">',
+        f'viewBox="0 0 {width} {height}" role="group" aria-label="Gana progress">',
         f'<rect width="100%" height="100%" fill="{BG}"/>',
-        '<g font-family="Segoe UI,Arial,sans-serif" fill="#f0f6fc">'
+        f'<defs><pattern id="cell-lines" width="4" height="4" patternUnits="userSpaceOnUse">'
+        f'<path d="M4 0H0V4" fill="none" stroke="{BG}" stroke-width=".55"/></pattern></defs>'
     ]
-    offsets = {group["id"]: {id(check): i for i, (_, check) in enumerate(checks(group))}
-               for group in groups}
-    for n, (title, members) in enumerate(blocks):
-        px = 12 + (n % 2) * (panel_width + panel_gap)
-        py, ph = positions[n // 2]
-        done, count, rate = totals(members)
-        parts.append(f'<rect x="{px}" y="{py}" width="{panel_width}" height="{ph}" '
-                     f'rx="6" fill="{PANEL}"/>')
-        parts.append(f'<text x="{px+inset}" y="{py+20}" font-size="15" font-weight="600">{esc(title)}</text>')
-        parts.append(f'<text x="{px+inset}" y="{py+36}" font-size="11" fill="#a6adb3">'
-                     f'{done}/{count} verified · {rate:g}%</text>')
-        for j, group in enumerate(members):
-            x = px + inset + (j % columns) * (tile_size + tile_gap)
-            ty = py + 46 + (j // columns) * (tile_size + tile_gap)
-            entries = checks(group)
-            complete, total, rate = totals([group])
-            parts.append(f'<g><title>{esc(group["name"])}: {complete}/{total} verified</title>')
-            parts.append(f'<rect x="{x}" y="{ty}" width="{tile_size}" height="{tile_size}" '
-                         f'fill="{TILE}" stroke="#30363d"/>')
-            lines = textwrap.wrap(group["name"], width=22, break_long_words=True)
-            for line, label in enumerate(lines[:2]):
-                parts.append(f'<text x="{x+7}" y="{ty+13+line*12}" font-size="11" '
-                             f'font-weight="600">{esc(label)}</text>')
-            parts.append(f'<rect x="{x+7}" y="{ty+30}" width="6" height="6" fill="{rate_color(rate)}"/>')
-            parts.append(f'<text x="{x+17}" y="{ty+36}" font-size="10" fill="#a6adb3">'
-                         f'{complete}/{total} · {rate:g}%</text>')
-            ordered = entries
-            for i, cx, cy, size in square_grid(len(ordered), x+25, ty+header+2, 100):
-                feature, check = ordered[i]
-                anchor = f'{group["id"]}-{offsets[group["id"]][id(check)]}'
-                title_text = f'{group["name"]} / {feature} / {check["name"]} - {check["status"]}'
-                parts.append(f'<a href="#{anchor}"><title>{esc(title_text)}</title>'
-                             f'<rect x="{cx}" y="{cy}" width="{size}" height="{size}" '
-                             f'fill="{COLORS[check["status"]]}"/></a>')
-            parts.append('</g>')
-    return "".join(parts) + '</g></svg>\n'
+
+    def text(x, y, label, size):
+        return (f'<text x="{x:.2f}" y="{y:.2f}" font-family="sans-serif" font-size="{size}" '
+                f'fill="#fff" stroke="{BG}" stroke-width="3" stroke-linejoin="round" '
+                f'paint-order="stroke" pointer-events="none">{esc(label)}</text>')
+
+    def title(label, tiles, x, y):
+        entries = [cell for _, cells in tiles for cell in cells]
+        done = sum(check["status"] == "done" for _, _, check in entries)
+        rate = round(100 * done / len(entries), 1) if entries else 0
+        parts.append(text(x + 4, y + 20, f"{label}: {rate:g}% ({done}/{len(entries)})", 16))
+
+    def tile(name, cells, x, y, w, h):
+        parts.append(f'<g><title>{esc(name)}</title>')
+        for index, cx, cy, cw, ch in rectangles(len(cells), x + 1, y + 1, w - 2, h - 2):
+            anchor, feature, check = cells[index]
+            label = f'{feature} / {check["name"]} - {check["status"]}'
+            parts.append(f'<a href="#{anchor}"><title>{esc(label)}</title>'
+                         f'<rect x="{cx:.2f}" y="{cy:.2f}" width="{cw:.2f}" height="{ch:.2f}" '
+                         f'fill="{COLORS[check["status"]]}" stroke="{BG}" stroke-width=".5"/></a>')
+        parts.append(f'<rect x="{x:.2f}" y="{y:.2f}" width="{w:.2f}" height="{h:.2f}" '
+                     f'fill="url(#cell-lines)" pointer-events="none"/>')
+        parts.append(f'<rect x="{x:.2f}" y="{y:.2f}" width="{w:.2f}" height="{h:.2f}" '
+                     f'fill="none" stroke="{BG}" stroke-width="2" pointer-events="none"/>')
+        limit = max(0, int((w - 10) / 7))
+        if h > 22 and (len(name) <= limit or limit >= 3):
+            parts.append(text(x + 5, y + 16, name[:limit], 12))
+        parts.append('</g>')
+
+    title("Gana checklist", [(name, cells) for name, cells, _ in systems], 0, 0)
+    for column, (label, subset) in enumerate((("Large systems", large), ("Medium systems", medium))):
+        left = column * (panel + gap)
+        tiles = [(name, cells) for name, cells, _ in subset]
+        title(label, tiles, left, heading)
+        for i, x, y, w, h in treemap([len(cells) for _, cells in tiles], left, 2 * heading, panel, panel_height):
+            tile(*tiles[i], x, y, w, h)
+    title("Small systems", small_tiles, 0, small_top)
+    for i, (name, cells) in enumerate(small_tiles):
+        tile(name, cells, (i % columns) * width / columns, small_top + heading + (i // columns) * row_height,
+             width / columns, row_height)
+    return "".join(parts) + '</svg>\n'
