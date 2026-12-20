@@ -115,3 +115,7 @@ Run `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` a
 ## License
 
 Gana is released under the [MIT license](LICENSE).
+
+The viewport label shows visible and total objects. The preview skips drawing objects outside the camera frustum. Shadow maps still include off-screen casters.
+
+Run `cargo test --release -p gana_editor visibility_benchmark -- --ignored --nocapture` to compare CPU bounds tests on a synthetic scene.

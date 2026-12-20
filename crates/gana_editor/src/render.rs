@@ -1,6 +1,6 @@
 use crate::{
     editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, TOP},
-    math::V3,
+    math::{Frustum, V3},
     native::*,
     normal_preview, shadows, tooltip,
 };
@@ -209,7 +209,11 @@ fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine]) {
     }
 }
 
-fn world(e: &Editor, transforms: &[gana_core::Affine]) {
+fn world(
+    e: &Editor,
+    transforms: &[gana_core::Affine],
+    visible: &[(usize, Option<&gana_core::MeshAsset>)],
+) {
     let (right, up, forward) = e.camera.basis();
     let direction = V3::from(e.scene.lighting.direction).unit();
     let light = SceneLighting {
@@ -281,8 +285,8 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
         }
         normal_preview::disable();
     }
-    for (i, transform) in transforms.iter().enumerate() {
-        let asset = e.preview_asset(i, *transform);
+    for &(i, asset) in visible {
+        let transform = &transforms[i];
         unsafe {
             glPushMatrix();
             glMultMatrixf(transform.matrix().as_ptr());
@@ -501,21 +505,38 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glEnable(DEPTH_TEST);
         glMatrixMode(PROJECTION);
         glLoadIdentity();
-        let t = 0.05 * (45.0_f64.to_radians() * 0.5).tan();
+        let t = f64::from(Frustum::NEAR) * (f64::from(Frustum::FOV).to_radians() * 0.5).tan();
         let aspect = vw as f64 / vh as f64;
-        glFrustum(-t * aspect, t * aspect, -t, t, 0.05, 5000.);
+        glFrustum(
+            -t * aspect,
+            t * aspect,
+            -t,
+            t,
+            Frustum::NEAR.into(),
+            Frustum::FAR.into(),
+        );
         glMatrixMode(MODELVIEW);
         glLoadIdentity();
         glMultMatrixf(e.camera.view_matrix().as_ptr());
     }
     let transforms = e.scene.world_transforms().unwrap_or_default();
+    let frustum = Frustum::new(e.camera, vw as f32 / vh as f32);
+    let visible: Vec<_> = transforms
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &world)| {
+            let asset = e.preview_asset(i, world);
+            let bounds = asset.map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
+            frustum.intersects(bounds, world).then_some((i, asset))
+        })
+        .collect();
     if e.scene.lighting.shadows {
         shadows::update(&e.scene, &transforms, || shadow_geometry(e, &transforms));
     }
     unsafe {
         glViewport(vx, BOTTOM, vw, vh);
     }
-    world(e, &transforms);
+    world(e, &transforms, &visible);
     unsafe {
         glDisable(DEPTH_TEST);
         glViewport(0, 0, w, h);
@@ -570,7 +591,13 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         };
         button(base, tool.x as f32, tool.width as f32, tool.label, active);
     }
-    label(base, vx as f32 + 14., 57., "Viewport", 0.65);
+    label(
+        base,
+        vx as f32 + 14.,
+        57.,
+        &format!("Viewport  {}/{} visible", visible.len(), transforms.len()),
+        0.65,
+    );
     if let Some(((cx, cy), ends)) = e
         .selected
         .and_then(|i| transforms.get(i))

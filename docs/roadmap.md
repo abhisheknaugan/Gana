@@ -153,3 +153,5 @@ Level 4 has an editable world-space directional light, ambient brightness and ca
 | Production | Package a game and run automated checks on supported platforms |
 
 Tests, profiling, documentation and license tracking begin at level 1 and continue throughout development. Evaluate upstream components as described in the [architecture](architecture.md).
+
+The Windows preview has CPU frustum culling for transformed bounds. Hierarchical and occlusion culling remain open.

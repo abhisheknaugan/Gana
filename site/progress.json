@@ -882,7 +882,12 @@
         "name": "Visibility culling",
         "checks": [
           {
-            "name": "Implement, test and document Visibility culling",
+            "name": "Cull transformed bounds against the viewport frustum",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/math.rs#transformed_boxes_never_reject_corner_visible_bounds"
+          },
+          {
+            "name": "Add hierarchical visibility and occlusion",
             "status": "todo"
           }
         ]

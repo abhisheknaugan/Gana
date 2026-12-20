@@ -139,6 +139,56 @@ impl Camera {
     }
 }
 
+/// Camera-space planes matching the viewport projection.
+pub struct Frustum {
+    planes: [(V3, f32); 6],
+    origin: V3,
+}
+
+impl Frustum {
+    pub const NEAR: f32 = 0.05;
+    pub const FAR: f32 = 5000.;
+    pub const FOV: f32 = 45.;
+
+    pub fn new(camera: Camera, aspect: f32) -> Self {
+        let (right, up, forward) = camera.basis();
+        let height = (Self::FOV.to_radians() * 0.5).tan();
+        let width = height * aspect;
+        Self {
+            origin: camera.position,
+            planes: [
+                (forward, -Self::NEAR),
+                (forward * -1., Self::FAR),
+                (forward * width + right, 0.),
+                (forward * width - right, 0.),
+                (forward * height + up, 0.),
+                (forward * height - up, 0.),
+            ],
+        }
+    }
+
+    /// Test a transformed local box using its support point on each plane.
+    /// Invalid input stays visible so a numerical error cannot hide geometry.
+    pub fn intersects(&self, bounds: [[f32; 3]; 2], world: Affine) -> bool {
+        let center = std::array::from_fn(|i| bounds[0][i] * 0.5 + bounds[1][i] * 0.5);
+        let extent = std::array::from_fn::<_, 3, _>(|i| (bounds[1][i] - bounds[0][i]) * 0.5);
+        let relative = V3::from(world.point(center)) - self.origin;
+        for &(normal, offset) in &self.planes {
+            let radius: f32 = (0..3)
+                .map(|i| normal.dot(V3::from(world.basis[i])).abs() * extent[i])
+                .sum();
+            let distance = normal.dot(relative) + offset;
+            if distance.is_finite()
+                && radius.is_finite()
+                && distance + radius < -0.001 * (1. + distance.abs() + radius.abs())
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 pub fn hit_cube(origin: V3, direction: V3, world: Affine) -> Option<f32> {
     let inverse = world.inverse()?;
     let o = inverse.point(origin.array());
@@ -181,6 +231,99 @@ pub fn segment_distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> (f32, f3
 mod tests {
     use super::*;
     use gana_core::Transform;
+    #[test]
+    fn frustum_keeps_intersecting_boxes_and_rejects_outside() {
+        let camera = Camera {
+            position: V3::default(),
+            yaw: 0.,
+            pitch: 0.,
+        };
+        let frustum = Frustum::new(camera, 1.);
+        let bounds = [[-0.5; 3], [0.5; 3]];
+        let at = |position| {
+            Affine::from_transform(&Transform {
+                position,
+                ..Transform::default()
+            })
+        };
+        assert!(frustum.intersects(bounds, at([0., 0., 3.])));
+        assert!(frustum.intersects(bounds, at([1.5, 0., 3.])));
+        assert!(!frustum.intersects(bounds, at([4., 0., 3.])));
+        assert!(!frustum.intersects(bounds, at([0., 0., -2.])));
+        assert!(!frustum.intersects(bounds, at([0., 0., 6000.])));
+        assert!(frustum.intersects(bounds, at([0., 0., 0.])));
+        assert!(frustum.intersects(bounds, at([f32::NAN, 0., 0.])));
+    }
+
+    fn corner_visible(frustum: &Frustum, bounds: [[f32; 3]; 2], world: Affine) -> bool {
+        let points: [V3; 8] = std::array::from_fn(|corner| {
+            V3::from(world.point(std::array::from_fn(|axis| {
+                bounds[(corner >> axis) & 1][axis]
+            }))) - frustum.origin
+        });
+        frustum
+            .planes
+            .iter()
+            .all(|&(n, d)| points.iter().any(|&p| n.dot(p) + d >= 0.))
+    }
+
+    #[test]
+    fn transformed_boxes_never_reject_corner_visible_bounds() {
+        let frustum = Frustum::new(Camera::default(), 1.7);
+        let bounds = [[-2., -0.3, -1.], [0.8, 3., 2.]];
+        for i in 0..3000 {
+            let t = i as f32;
+            let parent = Affine::from_transform(&Transform {
+                position: [
+                    (t * 0.73).sin() * 60.,
+                    (t * 0.17).cos() * 25.,
+                    (t * 0.31).sin() * 70.,
+                ],
+                rotation: [t % 360., (t * 3.) % 360., 20.],
+                scale: [2., 0.7, 1.3],
+            });
+            let child = Affine::from_transform(&Transform {
+                rotation: [15., t % 180., 45.],
+                ..Transform::default()
+            });
+            let world = parent.compose(child);
+            if corner_visible(&frustum, bounds, world) {
+                assert!(frustum.intersects(bounds, world), "box {i}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "manual CPU visibility benchmark"]
+    fn visibility_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        let frustum = Frustum::new(Camera::default(), 16. / 9.);
+        let worlds: Vec<_> = (0..100_000)
+            .map(|i| {
+                Affine::from_transform(&Transform {
+                    position: [(i % 400) as f32 - 200., 0., (i / 400) as f32 - 125.],
+                    ..Transform::default()
+                })
+            })
+            .collect();
+        let bounds = [[-0.5; 3], [0.5; 3]];
+        let start = Instant::now();
+        let corners = worlds
+            .iter()
+            .filter(|&&w| corner_visible(&frustum, bounds, black_box(w)))
+            .count();
+        let corner_time = start.elapsed();
+        let start = Instant::now();
+        let support = worlds
+            .iter()
+            .filter(|&&w| frustum.intersects(bounds, black_box(w)))
+            .count();
+        println!(
+            "corners {corners} in {corner_time:?}, support {support} in {:?}",
+            start.elapsed()
+        );
+        assert!(support >= corners);
+    }
     #[test]
     fn center_ray_and_projection_agree() {
         let c = Camera::default();
