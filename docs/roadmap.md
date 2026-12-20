@@ -179,3 +179,5 @@ Preview exposure and fixed highlight compression are available. HDR render targe
 The preview approximates sky and ground ambient lighting. Authored environment maps and reflection probes remain open.
 
 The Windows preview supports four editable, unshadowed point lights. Spot lights and production local lighting remain open.
+
+Selected point lights show a radius guide. A local-light count benchmark is available.

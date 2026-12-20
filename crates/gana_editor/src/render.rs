@@ -646,6 +646,42 @@ fn world(
             glPopMatrix();
         }
     }
+    if e.lighting_view {
+        if let Some(light) = e
+            .point_light_index
+            .and_then(|i| e.scene.point_lights.get(i))
+        {
+            let center = V3::from(light.position);
+            unsafe {
+                glBegin(LINES);
+            }
+            color(0.4);
+            for plane in 0..3 {
+                let circle = |step: usize| {
+                    let angle = step as f32 * std::f32::consts::TAU / 48.;
+                    let (s, c) = angle.sin_cos();
+                    let mut offset = [0.; 3];
+                    offset[(plane + 1) % 3] = c * light.radius;
+                    offset[(plane + 2) % 3] = s * light.radius;
+                    (center + V3::from(offset)).array()
+                };
+                for step in 0..48 {
+                    vertex(circle(step));
+                    vertex(circle(step + 1));
+                }
+            }
+            color(0.95);
+            for axis in 0..3 {
+                let mut offset = [0.; 3];
+                offset[axis] = (light.radius * 0.04).clamp(0.08, 0.5);
+                vertex((center - V3::from(offset)).array());
+                vertex((center + V3::from(offset)).array());
+            }
+            unsafe {
+                glEnd();
+            }
+        }
+    }
 }
 pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     if w < 1 || h < 1 {

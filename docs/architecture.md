@@ -152,3 +152,5 @@ Scene format 14 stores exposure in EV from -8 to 8. Earlier scenes default to 0 
 The hemisphere is an analytic preview approximation. Image-based lighting, reflection probes and authored environment maps remain open. Run `--environment-smoke-test` to check camera-orbit consistency.
 
 Scene format 15 adds up to four unshadowed point lights in world space. Each has RGB color, intensity and radius. The preview transforms positions to view space and evaluates the same metallic-roughness BRDF as the directional light, with smooth radius falloff and inverse-square attenuation. Earlier scenes have no point lights. Light positions are independent of scene objects. Clustered lighting and point-light shadows remain open.
+
+The selected point light displays a viewport radius guide. Run `cargo run --release -p gana_editor -- --local-light-bench` for a synchronized synthetic comparison of zero, one and four lights. One local run measured 0.523, 0.517 and 0.512 ms median. The grid scene covers little screen area with local lighting, so these values do not establish worst-case cost.

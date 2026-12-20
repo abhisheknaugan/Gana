@@ -147,3 +147,5 @@ Adjust Exposure (EV) in the Light panel to control preview brightness. Scene fil
 The preview includes world-oriented sky and ground ambient lighting. Use `--environment-smoke-test` to check it on Windows.
 
 Use Light > Point lights to edit up to four local lights. Run `--point-light-smoke-test` to check color and radius falloff on Windows.
+
+Selected point lights show their radius in the viewport. Run `--local-light-bench` in a release build to measure the preview.

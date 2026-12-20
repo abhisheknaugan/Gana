@@ -61,6 +61,7 @@ struct Window {
     pbr_smoke: bool,
     environment_smoke: bool,
     point_smoke: bool,
+    local_light_bench: bool,
     shadow_smoke: bool,
     cascade_smoke: bool,
     cascade_bench: bool,
@@ -1017,7 +1018,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     wglMakeCurrent(win.dc, win.rc);
                     let (w, h) = dimensions(hwnd);
                     render::draw(&win.editor, w, h, win.font);
-                    if win.instance_bench && !win.shadow_buffer_bench && !win.cascade_bench && !win.uniform_bench && !win.painted {
+                    if win.instance_bench && !win.shadow_buffer_bench && !win.cascade_bench && !win.local_light_bench && !win.uniform_bench && !win.painted {
                         for individual in [false, true] {
                             instancing::force_off(individual);
                             render::draw(&win.editor, w, h, win.font);
@@ -1039,6 +1040,29 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if instancing::draw_count() == 0 {
                             win.smoke_error = Some("Benchmark could not draw instances".into());
                         }
+                    }
+                    if win.local_light_bench && !win.painted {
+                        let original = win.editor.scene.point_lights.clone();
+                        for count in [0, 1, 4] {
+                            win.editor.scene.point_lights = (0..count).map(|i| gana_core::PointLight {
+                                position: [if i % 2 == 0 { -8. } else { 8. }, 4., if i < 2 { -8. } else { 8. }],
+                                color: [1., 0.7, 0.4], intensity: 30., radius: 14.,
+                            }).collect();
+                            render::draw(&win.editor, w, h, win.font);
+                            glFinish();
+                            let mut samples = Vec::new();
+                            for _ in 0..15 {
+                                glFinish();
+                                let start = Instant::now();
+                                render::draw(&win.editor, w, h, win.font);
+                                glFinish();
+                                samples.push(start.elapsed());
+                            }
+                            samples.sort_unstable();
+                            println!("Local light benchmark -- {count} lights, median {:.3} ms, max {:.3} ms",
+                                samples[7].as_secs_f64() * 1000., samples[14].as_secs_f64() * 1000.);
+                        }
+                        win.editor.scene.point_lights = original;
                     }
                     if win.uniform_bench && !win.painted {
                         instancing::force_off(true);
@@ -1318,6 +1342,20 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             let mut pixels = vec![0u8; width as usize * height as usize * 4];
                             glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
                             images.push(pixels);
+                        }
+                        win.editor.scene.point_lights.push(gana_core::PointLight::default());
+                        win.editor.lighting_view = true;
+                        win.editor.point_light_index = Some(0);
+                        render::draw(&win.editor, w, h, win.font);
+                        let mut marker = vec![0u8; width as usize * height as usize * 4];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, marker.as_mut_ptr().cast());
+                        win.editor.lighting_view = false;
+                        win.editor.point_light_index = None;
+                        win.editor.scene.point_lights.clear();
+                        let marker_pixels = marker.as_chunks::<4>().0.iter().zip(images[2].as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 4)).count();
+                        if marker_pixels < 10 {
+                            win.smoke_error = Some("Point light range marker was not visible".into());
                         }
                         let red: i64 = images[0].as_chunks::<4>().0.iter().map(|p| i64::from(p[0]) - i64::from(p[2])).sum();
                         let outside_diff = images[1].as_chunks::<4>().0.iter().zip(images[2].as_chunks::<4>().0.iter())
@@ -2014,7 +2052,9 @@ pub fn run() -> Result<(), String> {
     let uniform_bench = std::env::args().any(|a| a == "--uniform-bench");
     let cascade_bench = std::env::args().any(|a| a == "--cascade-bench");
     let shadow_buffer_bench = std::env::args().any(|a| a == "--shadow-buffer-bench");
-    let instance_bench = uniform_bench
+    let local_light_bench = std::env::args().any(|a| a == "--local-light-bench");
+    let instance_bench = local_light_bench
+        || uniform_bench
         || cascade_bench
         || shadow_buffer_bench
         || std::env::args().any(|a| a == "--instancing-bench");
@@ -2391,6 +2431,7 @@ pub fn run() -> Result<(), String> {
                 pbr_smoke,
                 environment_smoke,
                 point_smoke,
+                local_light_bench,
                 shadow_smoke,
                 cascade_smoke,
                 cascade_bench,
