@@ -63,7 +63,7 @@ Escape cancels an active field edit, transform drag, dock move or resize. Scenes
 
 Snapping uses 1 unit for movement, 15 degrees for rotation and 0.1 for scale. In command search, use the arrow keys to select a result and Enter to run it.
 
-Scene indents show parent and child objects. Parenting keeps the child's local transform, so its world position can change. Press Esc to cancel parent selection. Duplicate and Delete include the selected object's children and can be undone.
+Scene indents show parent and child objects. Set parent and Clear parent preserve the world pose. Search Set parent keep local or Clear parent keep local to keep local transforms instead. A world-preserving operation is rejected if the transform cannot be represented accurately. Press Esc to cancel parent selection. Duplicate and Delete include the selected object's children and can be undone.
 
 The inspector shows local transforms for children. The move tool uses world axes. Scenes saved by the earlier editor are upgraded when opened and saved in the new format.
 

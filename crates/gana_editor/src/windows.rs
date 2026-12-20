@@ -240,6 +240,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleSnap => e.toggle_snap(),
         Command::SetParent => e.begin_parent(),
         Command::ClearParent => e.apply_parent(None),
+        Command::SetParentLocal => e.begin_parent_local(),
+        Command::ClearParentLocal => e.clear_parent_local(),
         Command::ImportMesh => import_mesh(hwnd, e),
         Command::SceneLighting => e.show_lighting(),
         Command::DockLeft => {

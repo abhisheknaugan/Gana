@@ -86,6 +86,49 @@ impl Scene {
         }
         Ok(())
     }
+    /// Reparent while retaining the child's world pose, including its subtree.
+    /// Reject transforms that require shear or a singular parent without changing the scene.
+    pub fn reparent_preserving_world(
+        &mut self,
+        child: u64,
+        parent: Option<u64>,
+    ) -> Result<(), String> {
+        let ids = self.indices()?;
+        let &index = ids.get(&child).ok_or("Child object does not exist")?;
+        let old_parent = self.objects[index].parent;
+        let old_transform = self.objects[index].transform.clone();
+        let before = self.world_transforms()?;
+        if old_parent == parent {
+            return Ok(());
+        }
+        let parent_world = match parent {
+            Some(id) => {
+                let &p = ids.get(&id).ok_or("Parent object does not exist")?;
+                before[p]
+                    .inverse()
+                    .ok_or("Parent transform is not invertible")?
+            }
+            None => Affine::default(),
+        };
+        let local = parent_world.compose(before[index]).to_transform()?;
+        self.objects[index].transform = local;
+        if let Err(error) = self.reparent(child, parent) {
+            self.objects[index].transform = old_transform;
+            return Err(error);
+        }
+        let valid = self.world_transforms().is_ok_and(|after| {
+            before
+                .iter()
+                .zip(after)
+                .all(|(a, b)| a.approximately_equals(b))
+        });
+        if !valid {
+            self.objects[index].parent = old_parent;
+            self.objects[index].transform = old_transform;
+            return Err("Cannot preserve world transforms accurately under this parent".into());
+        }
+        Ok(())
+    }
     pub fn subtree(&self, root: u64) -> Result<Vec<usize>, String> {
         let order = self.hierarchy_order()?;
         let mut included = std::collections::HashSet::new();
@@ -139,6 +182,57 @@ mod tests {
             scene.world_transforms().unwrap()[0].translation,
             [2., 0., 0.]
         );
+    }
+    #[test]
+    fn reparent_preserves_world_and_descendants() {
+        let mut scene = Scene {
+            objects: vec![
+                object(1, None, 3.),
+                object(2, None, 8.),
+                object(3, Some(1), 2.),
+                object(4, Some(3), 1.),
+            ],
+            ..Scene::default()
+        };
+        scene.objects[0].transform.rotation = [15., 35., 10.];
+        scene.objects[0].transform.scale = [2.; 3];
+        scene.objects[1].transform.rotation = [5., -20., 30.];
+        scene.objects[1].transform.scale = [3.; 3];
+        let before = scene.world_transforms().unwrap();
+        scene.reparent_preserving_world(3, Some(2)).unwrap();
+        assert_eq!(scene.objects[2].parent, Some(2));
+        for (a, b) in before.iter().zip(scene.world_transforms().unwrap()) {
+            assert!(a.approximately_equals(b));
+        }
+        scene.reparent_preserving_world(3, None).unwrap();
+        for (a, b) in before.iter().zip(scene.world_transforms().unwrap()) {
+            assert!(a.approximately_equals(b));
+        }
+    }
+
+    #[test]
+    fn reparent_world_rejects_invalid_or_sheared_results_atomically() {
+        let mut scene = Scene {
+            objects: vec![
+                object(1, None, 0.),
+                object(2, None, 0.),
+                object(3, Some(2), 0.),
+            ],
+            ..Scene::default()
+        };
+        scene.objects[0].transform.scale = [2., 1., 1.];
+        scene.objects[1].transform.rotation = [0., 0., 45.];
+        let original = scene.clone();
+        assert!(scene.reparent_preserving_world(2, Some(1)).is_err());
+        assert_eq!(scene, original);
+        assert!(scene.reparent_preserving_world(2, Some(3)).is_err());
+        assert_eq!(scene, original);
+        assert!(scene.reparent_preserving_world(2, Some(99)).is_err());
+        assert_eq!(scene, original);
+        scene.objects[0].transform.scale[0] = 0.;
+        let original = scene.clone();
+        assert!(scene.reparent_preserving_world(2, Some(1)).is_err());
+        assert_eq!(scene, original);
     }
     #[test]
     fn detects_missing_duplicate_and_cyclic_ids() {

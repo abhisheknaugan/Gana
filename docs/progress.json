@@ -280,7 +280,8 @@
           },
           {
             "name": "World-preserving reparenting",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_core/src/hierarchy.rs#reparent_preserves_world_and_descendants"
           }
         ]
       },
@@ -438,7 +439,8 @@
         "checks": [
           {
             "name": "Implement, test and document World-preserving reparenting",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#parenting_preserves_pose_and_undo_restores_scene"
           }
         ]
       }

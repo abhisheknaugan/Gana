@@ -1,6 +1,7 @@
 //! Shared scene data for the Gana editor and runtime.
 
 mod affine;
+mod decomposition;
 mod hierarchy;
 mod lighting;
 mod material;

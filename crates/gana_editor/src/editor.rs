@@ -27,6 +27,8 @@ pub enum Command {
     ToggleSnap,
     SetParent,
     ClearParent,
+    SetParentLocal,
+    ClearParentLocal,
     ImportMesh,
     SceneLighting,
     DockLeft,
@@ -42,7 +44,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 29] = [
+pub const COMMANDS: [(Command, &str, &str); 31] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -59,6 +61,8 @@ pub const COMMANDS: [(Command, &str, &str); 29] = [
     (Command::ToggleSnap, "Toggle snapping", "G"),
     (Command::SetParent, "Set parent", "P"),
     (Command::ClearParent, "Clear parent", ""),
+    (Command::SetParentLocal, "Set parent keep local", ""),
+    (Command::ClearParentLocal, "Clear parent keep local", ""),
     (Command::ImportMesh, "Import mesh", "Ctrl+I"),
     (Command::SceneLighting, "Scene lighting", ""),
     (Command::DockLeft, "Dock panels left", ""),
@@ -189,6 +193,7 @@ pub struct Editor {
     pub snap: bool,
     pub palette: Option<Palette>,
     pub parenting: Option<u64>,
+    parent_keep_local: bool,
     pub asset_view: bool,
     pub asset_scroll: usize,
     pub material_view: bool,
@@ -215,6 +220,7 @@ impl Default for Editor {
             snap: false,
             palette: None,
             parenting: None,
+            parent_keep_local: false,
             asset_view: false,
             asset_scroll: 0,
             material_view: false,
@@ -464,6 +470,7 @@ impl Editor {
         }
     }
     pub fn begin_parent(&mut self) {
+        self.parent_keep_local = false;
         self.dock.visible = true;
         self.dock.scene_visible = true;
         if let Some(id) = self
@@ -475,8 +482,20 @@ impl Editor {
             self.asset_view = false;
             self.reveal_selection();
             self.status =
+                "Click parent in Scene -- world pose stays the same -- Esc to cancel".into();
+        }
+    }
+    pub fn begin_parent_local(&mut self) {
+        self.begin_parent();
+        if self.parenting.is_some() {
+            self.parent_keep_local = true;
+            self.status =
                 "Click parent in Scene -- local transform stays the same -- Esc to cancel".into();
         }
+    }
+    pub fn clear_parent_local(&mut self) {
+        self.parent_keep_local = true;
+        self.apply_parent(None);
     }
     pub fn apply_parent(&mut self, parent: Option<u64>) {
         let Some(child) = self.parenting.take().or_else(|| {
@@ -487,7 +506,13 @@ impl Editor {
             return;
         };
         let mut next = self.scene.clone();
-        match next.reparent(child, parent) {
+        let keep_local = std::mem::take(&mut self.parent_keep_local);
+        let result = if keep_local {
+            next.reparent(child, parent)
+        } else {
+            next.reparent_preserving_world(child, parent)
+        };
+        match result {
             Ok(()) if next != self.scene => {
                 self.checkpoint();
                 self.scene = next;
@@ -897,6 +922,49 @@ fn snap_value(value: f32, step: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keep_local_parenting_is_available_after_world_pose_rejection() {
+        let mut e = Editor::default();
+        e.scene.objects[0].transform.scale = [2., 1., 1.];
+        e.add_cube();
+        e.scene.objects[1].transform.rotation = [0., 0., 45.];
+        let before = e.scene.clone();
+        e.begin_parent();
+        e.apply_parent(Some(1));
+        assert_eq!(e.scene, before);
+        e.begin_parent_local();
+        e.apply_parent(Some(1));
+        assert_eq!(e.scene.objects[1].parent, Some(1));
+        assert_eq!(e.scene.objects[1].transform, before.objects[1].transform);
+        e.clear_parent_local();
+        assert_eq!(e.scene.objects[1].parent, None);
+        assert_eq!(e.scene.objects[1].transform, before.objects[1].transform);
+    }
+
+    #[test]
+    fn parenting_preserves_pose_and_undo_restores_scene() {
+        let mut e = Editor::default();
+        e.scene.objects[0].transform.position = [5., 2., -1.];
+        e.scene.objects[0].transform.rotation = [0., 35., 0.];
+        e.add_cube();
+        let before = e.scene.clone();
+        let world = e.scene.world_transforms().unwrap();
+        e.begin_parent();
+        e.apply_parent(Some(1));
+        assert_eq!(e.scene.objects[1].parent, Some(1));
+        for (a, b) in world.iter().zip(e.scene.world_transforms().unwrap()) {
+            assert!(a
+                .matrix()
+                .iter()
+                .zip(b.matrix())
+                .all(|(x, y)| (x - y).abs() < 0.0001));
+        }
+        e.undo();
+        assert_eq!(e.scene, before);
+        e.redo();
+        assert_eq!(e.scene.objects[1].parent, Some(1));
+    }
+
     #[test]
     fn import_place_and_undo_mesh_instances() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

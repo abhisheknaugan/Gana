@@ -42,7 +42,7 @@ The editor owns a dock layout separate from scene data. A shared geometry calcul
 
 Objects have nonzero, scene-local IDs and an optional parent ID. The core validates missing parents, duplicate IDs and cycles. Parent-first traversal composes affine transforms, preserving shear from rotated, nonuniformly scaled parents. Rendering and picking use the same world transforms.
 
-Reparenting currently keeps the local transform. The scene format reads version 1 with IDs assigned in file order. World-space preservation during reparenting remains a future editor option because some composed transforms cannot be represented exactly as local position, rotation and scale.
+Reparenting in the editor preserves the world pose by default. The core computes the new local transform from the inverse parent world transform. It rejects singular parents, shear and transforms that cannot be represented accurately as local position, Euler rotation and scale. Failed operations leave the scene unchanged. Explicit keep-local commands remain available. The scene format reads version 1 with IDs assigned in file order.
 
 ## Static assets
 
