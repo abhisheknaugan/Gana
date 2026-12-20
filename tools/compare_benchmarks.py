@@ -1,0 +1,63 @@
+"""Compare measured benchmark JSON files. Exit 1 on regression, 2 on invalid input."""
+import argparse
+import json
+import math
+from pathlib import Path
+
+
+def read_metrics(path):
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("metrics"), dict) or not data["metrics"]:
+        raise ValueError("Expected a nonempty metrics object")
+    result = {}
+    for name, metric in data["metrics"].items():
+        if not isinstance(metric, dict):
+            raise ValueError(f"Invalid metric: {name}")
+        value = metric.get("value")
+        unit = metric.get("unit")
+        direction = metric.get("direction")
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value < 0
+                or not isinstance(unit, str) or not unit
+                or direction not in ("lower", "higher")):
+            raise ValueError(f"Invalid metric: {name}")
+        result[name] = (value, unit, direction)
+    return result
+
+
+def compare(baseline, candidate, relative=0.05, absolute=0.0):
+    if not math.isfinite(relative) or not math.isfinite(absolute) or min(relative, absolute) < 0:
+        raise ValueError("Tolerances must be finite and nonnegative")
+    if baseline.keys() != candidate.keys():
+        raise ValueError("Benchmark metric names differ")
+    rows = []
+    for name in sorted(baseline):
+        old, unit, direction = baseline[name]
+        new, new_unit, new_direction = candidate[name]
+        if (unit, direction) != (new_unit, new_direction):
+            raise ValueError(f"Metric metadata differs: {name}")
+        delta = new - old if direction == "lower" else old - new
+        tolerance = max(absolute, old * relative)
+        rows.append((name, old, new, unit, delta > tolerance))
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("baseline")
+    parser.add_argument("candidate")
+    parser.add_argument("--relative", type=float, default=0.05)
+    parser.add_argument("--absolute", type=float, default=0.0)
+    args = parser.parse_args()
+    try:
+        rows = compare(read_metrics(args.baseline), read_metrics(args.candidate),
+                       args.relative, args.absolute)
+    except (OSError, ValueError, TypeError) as error:
+        parser.exit(2, f"Error: {error}\n")
+    for name, old, new, unit, failed in rows:
+        print(f"{'regression' if failed else 'ok'} {name}: {old:g} -> {new:g} {unit}")
+    return int(any(row[-1] for row in rows))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -2856,6 +2856,11 @@
         "name": "Virtual texturing",
         "checks": [
           {
+            "name": "Tiled page residency and fallback",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/virtual_texture.rs#VirtualTextureCache"
+          },
+          {
             "name": "Implement, test and document Virtual texturing",
             "status": "todo"
           }
@@ -2902,6 +2907,11 @@
         "name": "Memory profiling",
         "checks": [
           {
+            "name": "Scoped resource accounting and budget snapshots",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/memory.rs#MemoryTracker"
+          },
+          {
             "name": "Implement, test and document Memory profiling",
             "status": "todo"
           }
@@ -2911,6 +2921,11 @@
         "name": "Hardware presets",
         "checks": [
           {
+            "name": "Quality tier budget defaults",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/quality.rs#QualityTier"
+          },
+          {
             "name": "Implement, test and document Hardware presets",
             "status": "todo"
           }
@@ -2919,6 +2934,11 @@
       {
         "name": "Performance regression tests",
         "checks": [
+          {
+            "name": "Metric comparison command and tests",
+            "status": "done",
+            "evidence": "tools/compare_benchmarks.py#compare"
+          },
           {
             "name": "Implement, test and document Performance regression tests",
             "status": "todo"

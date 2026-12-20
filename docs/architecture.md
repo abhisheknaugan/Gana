@@ -570,3 +570,19 @@ The runtime offers a bounded worker pool for independent tasks. Jobs return type
 ## Shader program cache
 
 The Windows viewport can reuse OpenGL program binaries when the driver supports them. The cache key includes driver identity, shader source and binding layout. Invalid or rejected entries fall back to compilation. Set GANA_SHADER_CACHE to override the cache directory.
+
+## Memory accounting
+
+Resource owners can reserve tracked bytes by category and release them automatically. Snapshots expose current usage, peaks and active reservations. A shared limit rejects growth without changing the existing reservation. These are explicit subsystem estimates, not a process-wide allocator measurement.
+
+## Quality tiers
+
+Low, medium and high runtime presets provide starting shadow, texture, world streaming and resolution budgets. Each setting can be overridden by a project. The editor does not yet expose a global preset selector.
+
+## Benchmark comparisons
+
+Use `python tools/compare_benchmarks.py baseline.json candidate.json` to compare measured metrics. Each metric specifies value, unit and direction (lower or higher). The command rejects mismatched metrics and exits with status 1 for regressions beyond the configured tolerance. Compare runs from the same hardware and build configuration.
+
+## Virtual texture residency
+
+The runtime tracks tiled texture requests, coarse mip fallback and physical slots with pinned roots and least recently used eviction. The caller owns GPU page uploads and page table updates. Sparse GPU texture sampling remains to be implemented.

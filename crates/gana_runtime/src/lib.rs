@@ -20,6 +20,7 @@ mod input;
 mod interpolation;
 mod jobs;
 mod localization;
+mod memory;
 mod morph;
 mod navigation;
 mod network_debug;
@@ -29,6 +30,7 @@ mod network_session;
 mod particles;
 mod perception;
 mod prediction;
+mod quality;
 mod replication;
 mod retarget;
 mod root_motion;
@@ -39,6 +41,7 @@ mod terrain_collision;
 mod timeline;
 mod transport;
 mod ui;
+mod virtual_texture;
 mod waypoints;
 mod world_loader;
 mod world_runtime;
@@ -72,6 +75,7 @@ pub use input::{Action, InputFrame, InputMap};
 pub use interpolation::{PoseInterpolator, RemotePose};
 pub use jobs::{CancelToken, Job, JobError, JobPool};
 pub use localization::{format_message, LocalizationCatalog, PluralForm, PluralRule};
+pub use memory::{MemoryKind, MemoryReservation, MemorySnapshot, MemoryTracker, MemoryUsage};
 pub use morph::morph_vertices;
 pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
@@ -82,6 +86,7 @@ pub use network_session::{ConnectionKey, PlayerId, SessionEvent, SessionHost, Se
 pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, ParticleStep};
 pub use perception::{hear, Noise, SeenTarget, SenseTarget, SightSensor, SightSettings};
 pub use prediction::PredictionBuffer;
+pub use quality::{QualitySettings, QualityTier};
 pub use replication::{
     ComponentChange, ComponentId, EntityId, ReplicaStore, ReplicationDelta, ReplicationSender,
     ReplicationWorld,
@@ -95,6 +100,7 @@ pub use terrain_collision::TerrainCollision;
 pub use timeline::{CinematicTimeline, TimelineEvent, TimelinePlayer};
 pub use transport::{DatagramPeer, DatagramSocket, Delivery};
 pub use ui::{UiContent, UiDraw, UiEvent, UiLayout, UiLength, UiNode, UiRect, UiTree};
+pub use virtual_texture::{PageInstall, TexturePage, VirtualTextureCache, VirtualTextureInfo};
 pub use waypoints::{RouteGoal, RouteMode, Waypoint, WaypointRoute};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
 pub use world_runtime::{StreamedWorld, WorldUpdate};
