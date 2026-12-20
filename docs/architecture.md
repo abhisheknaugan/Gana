@@ -238,3 +238,7 @@ The core provides a deterministic horizontal cell index using double-precision w
 ## World streaming requests
 
 WorldStreamer plans load and unload requests for nearby occupied cells. Separate load and unload distances reduce boundary churn. The resident and in-flight limits are bounded, requests carry unique tickets and stale completions are rejected. The caller owns IO, payload installation and cancellation. The planner does not yet load scene files or render streamed cells.
+
+## Background cell worker
+
+WorldLoader runs caller-provided cell loading on a worker thread. Capacity includes queued, running and completed results until polled. Cancellation discards results cooperatively. Drop does not wait for blocked IO; explicit shutdown waits for the worker. Payloads must be installed by the caller after checking the stream ticket.

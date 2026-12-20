@@ -1,0 +1,217 @@
+use crate::{StreamAction, StreamRequest};
+use std::collections::BTreeMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::thread::{self, JoinHandle};
+
+#[derive(Debug, PartialEq)]
+pub enum LoadOutcome<T> {
+    Loaded(T),
+    Failed(String),
+    Cancelled,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct LoadResult<T> {
+    pub request: StreamRequest,
+    pub outcome: LoadOutcome<T>,
+}
+
+struct Job {
+    request: StreamRequest,
+    cancelled: Arc<AtomicBool>,
+}
+
+/// A bounded background worker for loading cell payloads. The caller installs results.
+pub struct WorldLoader<T> {
+    sender: Option<mpsc::SyncSender<Job>>,
+    results: mpsc::Receiver<LoadResult<T>>,
+    pending: BTreeMap<u64, Arc<AtomicBool>>,
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+    capacity: usize,
+}
+
+impl<T: Send + 'static> WorldLoader<T> {
+    pub fn new(
+        capacity: usize,
+        mut load: impl FnMut(StreamRequest) -> Result<T, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        if !(1..=4096).contains(&capacity) {
+            return Err("Invalid world loader capacity".into());
+        }
+        let (sender, jobs) = mpsc::sync_channel::<Job>(capacity);
+        let (completed, results) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let worker = thread::Builder::new()
+            .name("gana-world-loader".into())
+            .spawn(move || {
+                while let Ok(job) = jobs.recv() {
+                    let cancelled =
+                        || stopped.load(Ordering::Acquire) || job.cancelled.load(Ordering::Acquire);
+                    let outcome = if cancelled() {
+                        LoadOutcome::Cancelled
+                    } else {
+                        let result = catch_unwind(AssertUnwindSafe(|| load(job.request)));
+                        if cancelled() {
+                            LoadOutcome::Cancelled
+                        } else {
+                            match result {
+                                Ok(Ok(payload)) => LoadOutcome::Loaded(payload),
+                                Ok(Err(error)) => LoadOutcome::Failed(error),
+                                Err(_) => LoadOutcome::Failed("World loader panicked".into()),
+                            }
+                        }
+                    };
+                    if completed
+                        .send(LoadResult {
+                            request: job.request,
+                            outcome,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            sender: Some(sender),
+            results,
+            pending: BTreeMap::new(),
+            stop,
+            worker: Some(worker),
+            capacity,
+        })
+    }
+
+    /// Capacity includes completed results until they are polled.
+    pub fn submit(&mut self, request: StreamRequest) -> Result<(), String> {
+        if request.action != StreamAction::Load
+            || request.ticket == 0
+            || self.pending.contains_key(&request.ticket)
+        {
+            return Err("Invalid or duplicate world load request".into());
+        }
+        if self.pending.len() >= self.capacity {
+            return Err("World loader is full".into());
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.sender
+            .as_ref()
+            .ok_or("World loader is closed")?
+            .try_send(Job {
+                request,
+                cancelled: Arc::clone(&cancelled),
+            })
+            .map_err(|e| e.to_string())?;
+        self.pending.insert(request.ticket, cancelled);
+        Ok(())
+    }
+
+    /// Cancellation is cooperative. A running IO call may finish before its payload is discarded.
+    pub fn cancel(&mut self, ticket: u64) -> bool {
+        if let Some(flag) = self.pending.get(&ticket) {
+            flag.store(true, Ordering::Release);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn poll(&mut self) -> Option<LoadResult<T>> {
+        let mut result = self.results.try_recv().ok()?;
+        if let Some(flag) = self.pending.remove(&result.request.ticket) {
+            if flag.load(Ordering::Acquire) {
+                result.outcome = LoadOutcome::Cancelled;
+            }
+        }
+        Some(result)
+    }
+
+    /// Wait for the current IO call to finish. Do not call on a latency-sensitive thread.
+    pub fn shutdown(mut self) -> Result<(), String> {
+        self.stop.store(true, Ordering::Release);
+        self.sender.take();
+        self.worker.take().map_or(Ok(()), |worker| {
+            worker
+                .join()
+                .map_err(|_| "World worker stopped unexpectedly".into())
+        })
+    }
+}
+
+impl<T> Drop for WorldLoader<T> {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.sender.take();
+        // Dropping the handle detaches a potentially blocked IO call.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::CellCoord;
+    use std::time::{Duration, Instant};
+
+    fn request(ticket: u64) -> StreamRequest {
+        StreamRequest {
+            cell: CellCoord {
+                x: ticket as i32,
+                z: 0,
+            },
+            ticket,
+            action: StreamAction::Load,
+        }
+    }
+
+    #[test]
+    fn background_loader_bounds_work_and_discards_cancelled_results() {
+        let (started, wait_start) = mpsc::channel();
+        let (release, wait_release) = mpsc::channel();
+        let mut loader = WorldLoader::new(1, move |r| {
+            started.send(()).unwrap();
+            wait_release.recv().unwrap();
+            Ok(r.ticket)
+        })
+        .unwrap();
+        loader.submit(request(1)).unwrap();
+        wait_start.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(loader.submit(request(2)).is_err());
+        assert!(loader.cancel(1));
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let result = loop {
+            if let Some(result) = loader.poll() {
+                break result;
+            }
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        };
+        assert_eq!(result.outcome, LoadOutcome::Cancelled);
+        loader.shutdown().unwrap();
+    }
+
+    #[test]
+    fn loader_rejects_unloads_and_survives_loader_errors() {
+        let mut loader =
+            WorldLoader::<u64>::new(2, |r| Err(format!("missing {}", r.ticket))).unwrap();
+        let mut invalid = request(1);
+        invalid.action = StreamAction::Unload;
+        assert!(loader.submit(invalid).is_err());
+        loader.submit(request(2)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(result) = loader.poll() {
+                assert_eq!(result.outcome, LoadOutcome::Failed("missing 2".into()));
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        loader.shutdown().unwrap();
+    }
+}

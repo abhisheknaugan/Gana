@@ -1864,6 +1864,11 @@
         "name": "Background streaming",
         "checks": [
           {
+            "name": "Load cell payloads on a bounded worker",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_loader.rs#background_loader_bounds_work_and_discards_cancelled_results"
+          },
+          {
             "name": "Plan bounded cell requests with cancellation and retry",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_stream.rs#streaming_limits_hysteresis_and_stale_tickets"
