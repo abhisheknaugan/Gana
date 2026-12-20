@@ -107,6 +107,20 @@ fn multiply(a: [f32; 16], b: [f32; 16]) -> [f32; 16] {
     })
 }
 
+/// Project an affine-transformed local box onto the light axes.
+fn projected_bounds(transform: Affine, [lo, hi]: [[f32; 3]; 2], axes: [V3; 3]) -> [[f32; 3]; 2] {
+    let center = std::array::from_fn(|i| lo[i] * 0.5 + hi[i] * 0.5);
+    let half: [f32; 3] = std::array::from_fn(|i| hi[i] * 0.5 - lo[i] * 0.5);
+    let center = V3::from(transform.point(center));
+    let basis = transform.basis.map(V3::from);
+    let projected = axes.map(|axis| {
+        let midpoint = axis.dot(center);
+        let radius: f32 = (0..3).map(|i| axis.dot(basis[i]).abs() * half[i]).sum();
+        [midpoint - radius, midpoint + radius]
+    });
+    [projected.map(|v| v[0]), projected.map(|v| v[1])]
+}
+
 fn fit(scene: &Scene, transforms: &[Affine]) -> Option<[f32; 16]> {
     let direction = V3::from(scene.lighting.direction).unit();
     if direction.length() < 0.5 {
@@ -128,23 +142,14 @@ fn fit(scene: &Scene, transforms: &[Affine]) -> Option<[f32; 16]> {
         .map(|a| (a.id, a.mesh.bounds()))
         .collect();
     for (object, transform) in scene.objects.iter().zip(transforms) {
-        let [lo, hi] = object
+        let bounds = object
             .mesh
             .and_then(|id| assets.get(&id).copied())
             .unwrap_or([[-0.5; 3], [0.5; 3]]);
-        for corner in 0..8 {
-            let p = V3::from(transform.point(std::array::from_fn(|i| {
-                if corner & (1 << i) == 0 {
-                    lo[i]
-                } else {
-                    hi[i]
-                }
-            })));
-            for i in 0..3 {
-                let d = axes[i].dot(p);
-                min[i] = min[i].min(d);
-                max[i] = max[i].max(d);
-            }
+        let [lo, hi] = projected_bounds(*transform, bounds, axes);
+        for i in 0..3 {
+            min[i] = min[i].min(lo[i]);
+            max[i] = max[i].max(hi[i]);
         }
     }
     if !min.iter().chain(&max).all(|v| v.is_finite()) {
@@ -331,6 +336,37 @@ mod tests {
             }
             let d = V3::from(direction).unit();
             assert!(point(clip, d).2 < point(clip, V3::default()).2);
+        }
+    }
+
+    #[test]
+    fn projected_bounds_match_all_transformed_corners() {
+        let axes = [V3(0.6, 0., 0.8), V3(0., 1., 0.), V3(-0.8, 0., 0.6)];
+        let bounds = [[-2., -0.5, 1.], [0.7, 3., 4.]];
+        for i in 0..100 {
+            let t = i as f32 * 0.17;
+            // Include shear and reflections as can occur in parented transforms.
+            let transform = Affine {
+                basis: [[t.cos(), 0.2, 0.3], [0.4, -1.5, t.sin()], [0.1, 0.3, 2.]],
+                translation: [t, -t, 3.],
+            };
+            let [lo, hi] = projected_bounds(transform, bounds, axes);
+            let mut reference_lo = [f32::INFINITY; 3];
+            let mut reference_hi = [f32::NEG_INFINITY; 3];
+            for corner in 0..8 {
+                let p = V3::from(
+                    transform.point(std::array::from_fn(|j| bounds[(corner >> j) & 1][j])),
+                );
+                for j in 0..3 {
+                    let d = axes[j].dot(p);
+                    reference_lo[j] = reference_lo[j].min(d);
+                    reference_hi[j] = reference_hi[j].max(d);
+                }
+            }
+            for j in 0..3 {
+                assert!((lo[j] - reference_lo[j]).abs() < 0.0001);
+                assert!((hi[j] - reference_hi[j]).abs() < 0.0001);
+            }
         }
     }
 

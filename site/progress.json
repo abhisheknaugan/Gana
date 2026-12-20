@@ -802,6 +802,11 @@
             "evidence": "crates/gana_editor/src/windows.rs#shadow_buffer_bench"
           },
           {
+            "name": "Project transformed shadow bounds without enumerating corners",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/shadows.rs#projected_bounds_match_all_transformed_corners"
+          },
+          {
             "name": "Cascaded production shadows",
             "status": "todo"
           }
