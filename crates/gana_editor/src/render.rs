@@ -2,7 +2,7 @@ use crate::{
     editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, TOP},
     math::{Frustum, V3},
     native::*,
-    normal_preview, shadows, tooltip,
+    normal_preview, shadows, tooltip, visibility,
 };
 use gana_core::{Material, SceneLighting};
 use std::{cell::RefCell, collections::HashMap};
@@ -521,10 +521,10 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     }
     let transforms = e.scene.world_transforms().unwrap_or_default();
     let frustum = Frustum::new(e.camera, vw as f32 / vh as f32);
-    let visible: Vec<_> = transforms
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &world)| {
+    let visible: Vec<_> = visibility::candidates(&e.scene, &transforms, &frustum)
+        .into_iter()
+        .filter_map(|i| {
+            let world = transforms[i];
             let asset = e.preview_asset(i, world);
             let bounds = asset.map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
             frustum.intersects(bounds, world).then_some((i, asset))

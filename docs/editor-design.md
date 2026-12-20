@@ -44,3 +44,5 @@ The Scene and Inspector share a dock. Drag the :: grip beside Assets to the left
 Select an imported mesh and search Generate mesh LOD to create a reduced mesh and a 20-unit switch distance. Increase LOD distance and Decrease LOD distance multiply the thresholds by 1.5 or its inverse. Remove LOD chain removes the switch and leaves the generated asset in the browser. All three actions support undo. The preview switches without a fade. Shadow maps and picking use the original mesh.
 
 The viewport label shows visible and total object counts. Objects outside the camera frustum are skipped in the main preview. Off-screen objects can still cast shadows.
+
+The preview caches a bounds hierarchy across camera movement. Small object moves refit the affected nodes. Large edits rebuild the hierarchy.

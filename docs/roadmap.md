@@ -155,3 +155,5 @@ Level 4 has an editable world-space directional light, ambient brightness and ca
 Tests, profiling, documentation and license tracking begin at level 1 and continue throughout development. Evaluate upstream components as described in the [architecture](architecture.md).
 
 The Windows preview has CPU frustum culling for transformed bounds. Hierarchical and occlusion culling remain open.
+
+The viewport now caches and refits a bounds hierarchy. Occlusion culling and GPU-driven visibility remain open.

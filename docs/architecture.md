@@ -111,3 +111,5 @@ Scene format 13 stores up to eight distance thresholds per base mesh. The Window
 ## Viewport visibility
 
 The Windows preview tests transformed mesh bounds against six camera planes before drawing. The test uses projected box extents and retains uncertain results. The selected LOD supplies the bounds. Shadow rendering still considers all scene objects, including off-screen shadow casters. The viewport label shows the number of visible objects. Occlusion and GPU-driven culling remain open.
+
+The viewport caches a world-space bounds hierarchy. Each leaf includes bounds for every LOD of the object. Small transform changes refit affected bounds and ancestors. Mesh or chain changes, large edits and every 64 refits rebuild the hierarchy. A failed build falls back to linear testing. The cache compares scene transforms each frame and remains an editor prototype.

@@ -16,6 +16,8 @@ mod render;
 mod shadows;
 #[cfg(any(windows, test))]
 mod tooltip;
+#[cfg(any(windows, test))]
+mod visibility;
 #[cfg(windows)]
 mod windows;
 
