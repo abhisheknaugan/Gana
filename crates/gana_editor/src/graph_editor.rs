@@ -52,6 +52,13 @@ pub fn title(kind: NodeKind) -> String {
     }
 }
 
+#[derive(Clone)]
+struct Snapshot {
+    graph: Graph,
+    positions: BTreeMap<u32, [f32; 2]>,
+    selected: Option<u32>,
+}
+
 pub struct GraphEditor {
     pub active: bool,
     pub dirty: bool,
@@ -63,6 +70,9 @@ pub struct GraphEditor {
     pub pending: Option<(u32, Port)>,
     pub pan: [f32; 2],
     drag: Option<(u32, [f32; 2], [f32; 2])>,
+    drag_recorded: bool,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
 }
 
 impl Default for GraphEditor {
@@ -96,6 +106,9 @@ impl Default for GraphEditor {
             pending: None,
             pan: [0.; 2],
             drag: None,
+            drag_recorded: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
         }
     }
 }
@@ -162,7 +175,71 @@ impl GraphEditor {
             pending: None,
             pan: [0.; 2],
             drag: None,
+            drag_recorded: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
         })
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            graph: self.graph.clone(),
+            positions: self.positions.clone(),
+            selected: self.selected,
+        }
+    }
+
+    fn checkpoint(&mut self) {
+        self.undo.push(self.snapshot());
+        if self.undo.len() > 32 {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.graph = snapshot.graph;
+        self.positions = snapshot.positions;
+        self.selected = snapshot.selected;
+        self.pending = None;
+        self.drag = None;
+        self.dirty = true;
+        self.reset_preview();
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(snapshot) = self.undo.pop() else {
+            return false;
+        };
+        self.redo.push(self.snapshot());
+        self.restore(snapshot);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(snapshot) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push(self.snapshot());
+        self.restore(snapshot);
+        true
+    }
+
+    pub fn disconnect_selected(&mut self) -> bool {
+        let Some(id) = self.selected else {
+            return false;
+        };
+        if !self.graph.exec.iter().any(|l| l.from == id || l.to == id)
+            && !self.graph.data.iter().any(|l| l.from == id || l.to == id)
+        {
+            return false;
+        }
+        self.checkpoint();
+        self.graph.exec.retain(|l| l.from != id && l.to != id);
+        self.graph.data.retain(|l| l.from != id && l.to != id);
+        self.dirty = true;
+        self.reset_preview();
+        true
     }
 
     pub fn add(&mut self, kind: NodeKind) -> Result<u32, String> {
@@ -174,6 +251,7 @@ impl GraphEditor {
             .ok_or("No node IDs")?;
         let n = self.graph.nodes.len();
         let position = [32. + (n % 3) as f32 * 210., 54. + (n / 3) as f32 * 140.];
+        self.checkpoint();
         self.graph.nodes.push(GraphNode { id, kind });
         self.dirty = true;
         self.trace.clear();
@@ -185,9 +263,11 @@ impl GraphEditor {
     }
 
     pub fn delete_selected(&mut self) {
-        let Some(id) = self.selected.take() else {
+        let Some(id) = self.selected else {
             return;
         };
+        self.checkpoint();
+        self.selected = None;
         self.graph.nodes.retain(|n| n.id != id);
         self.graph.exec.retain(|l| l.from != id && l.to != id);
         self.graph.data.retain(|l| l.from != id && l.to != id);
@@ -198,15 +278,16 @@ impl GraphEditor {
     }
 
     pub fn adjust_selected(&mut self, delta: i32) {
-        let Some(node) = self
+        let Some(index) = self
             .graph
             .nodes
-            .iter_mut()
-            .find(|n| Some(n.id) == self.selected)
+            .iter()
+            .position(|n| Some(n.id) == self.selected)
         else {
             return;
         };
-        node.kind = match node.kind {
+        let kind = self.graph.nodes[index].kind;
+        let next = match kind {
             NodeKind::Number(v) => NodeKind::Number((v + delta as f32).clamp(-1e6, 1e6)),
             NodeKind::Bool(v) => NodeKind::Bool(!v),
             NodeKind::GetNumber(v) => NodeKind::GetNumber((v as i32 + delta).clamp(0, 63) as u16),
@@ -216,6 +297,11 @@ impl GraphEditor {
             }
             other => other,
         };
+        if next == kind {
+            return;
+        }
+        self.checkpoint();
+        self.graph.nodes[index].kind = next;
         self.dirty = true;
         self.trace.clear();
     }
@@ -238,6 +324,7 @@ impl GraphEditor {
                 self.selected = Some(node.id);
                 if local[1] <= 24. {
                     self.drag = Some((node.id, p, pos));
+                    self.drag_recorded = false;
                 }
                 return title(node.kind);
             }
@@ -263,6 +350,7 @@ impl GraphEditor {
                 };
                 match (source, port) {
                     (Port::ExecOut(port), Port::ExecIn) if from != id && b.accepts_exec() => {
+                        self.checkpoint();
                         self.graph.exec.retain(|l| l.from != from || l.port != port);
                         self.graph.exec.push(ExecLink { from, port, to: id });
                     }
@@ -271,6 +359,7 @@ impl GraphEditor {
                             && a.output().is_some()
                             && a.output() == b.inputs().get(input as usize).copied() =>
                     {
+                        self.checkpoint();
                         self.graph.data.retain(|l| l.to != id || l.input != input);
                         self.graph.data.push(DataLink {
                             from,
@@ -311,6 +400,10 @@ impl GraphEditor {
                 (pos[1] + p[1] - start[1]).clamp(-10000., 10000.),
             ];
             if self.positions.get(&id) != Some(&next) {
+                if !self.drag_recorded {
+                    self.checkpoint();
+                    self.drag_recorded = true;
+                }
                 self.positions.insert(id, next);
                 self.dirty = true;
             }
@@ -324,6 +417,30 @@ impl GraphEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_history_restores_connections_and_groups_drag_moves() {
+        let mut editor = GraphEditor {
+            selected: Some(2),
+            ..Default::default()
+        };
+        assert!(editor.disconnect_selected());
+        assert!(editor.graph.exec.is_empty());
+        assert!(editor.undo());
+        assert_eq!(editor.graph.exec.len(), 1);
+        assert!(editor.redo());
+        assert!(editor.graph.exec.is_empty());
+        editor.click([40., 60.]);
+        editor.move_pointer([50., 70.]);
+        editor.move_pointer([60., 80.]);
+        editor.end_drag();
+        assert!(editor.undo());
+        assert_eq!(editor.positions[&1], [32., 54.]);
+        assert!(editor.redo());
+        assert_eq!(editor.positions[&1], [52., 74.]);
+        editor.add(NodeKind::Tick).unwrap();
+        assert!(!editor.redo());
+    }
 
     #[test]
     fn preview_highlights_executed_nodes_and_resets_after_edits() {

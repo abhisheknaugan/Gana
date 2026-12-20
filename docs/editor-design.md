@@ -88,3 +88,5 @@ Open Ctrl+P and search for Toggle graph editor to show the canvas. Search for Ad
 Use Ctrl+P to validate, open or save a graph. Graph files use the .gana-graph extension. Use Bind graph to scene to save the current graph and its layout with the scene. Use Edit scene graph to restore it, or Remove scene graph to unbind it. Bind again after editing to update the scene copy. Start and tick events run in the play snapshot. The latest signal appears in the status bar.
 
 Run graph start or Run graph tick highlights the execution nodes from the latest preview. Select Reset graph preview to clear the trace and numeric variables. Data nodes are not included in the execution trace.
+
+The graph canvas has its own undo history. Use Ctrl+Z to undo and Ctrl+Y or Ctrl+Shift+Z to redo. A node drag counts as one edit. Disconnect graph node removes the selected node connections and can be undone.

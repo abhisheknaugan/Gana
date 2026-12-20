@@ -782,6 +782,24 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
             e.graph.reset_preview();
             "Graph preview reset".into()
         }
+        Command::GraphUndo => if e.graph.undo() {
+            "Graph edit undone"
+        } else {
+            "No graph edits to undo"
+        }
+        .into(),
+        Command::GraphRedo => if e.graph.redo() {
+            "Graph edit redone"
+        } else {
+            "No graph edits to redo"
+        }
+        .into(),
+        Command::GraphDisconnect => if e.graph.disconnect_selected() {
+            "Node disconnected"
+        } else {
+            "No connected node selected"
+        }
+        .into(),
         Command::GraphDelete => {
             e.graph.delete_selected();
             "Selected node deleted".into()
@@ -878,6 +896,9 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphEditScene
         | Command::GraphUnbind
         | Command::GraphReset
+        | Command::GraphUndo
+        | Command::GraphRedo
+        | Command::GraphDisconnect
         | Command::GraphDelete
         | Command::GraphIncrease
         | Command::GraphDecrease => graph_command(hwnd, e, command),
@@ -2672,6 +2693,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 } else if ctrl && wp == 80 {
                     e.commit_edit();
                     e.palette = Some(Palette::default());
+                } else if e.graph.active && ctrl && (wp == 90 || wp == 89) {
+                    if wp == 89 || shift {
+                        e.graph.redo();
+                    } else {
+                        e.graph.undo();
+                    }
                 } else if e.graph.active && !ctrl {
                     match wp {
                         27 if e.graph.pending.is_some() => {
