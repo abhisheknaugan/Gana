@@ -190,6 +190,9 @@ pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine], clip: [f32;
     instancing::begin_shadow_pass();
     let assets: HashMap<_, _> = e.scene.assets.iter().map(|a| (a.id, a)).collect();
     let groups = instancing::groups(e.scene.objects.iter().enumerate().filter_map(|(i, o)| {
+        if e.hidden_objects.contains(&o.id) {
+            return None;
+        }
         let asset = *assets.get(&o.mesh?)?;
         shadows::intersects(clip, asset.mesh.bounds(), transforms[i]).then_some((i, asset))
     }));
@@ -226,7 +229,7 @@ pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine], clip: [f32;
         }
     }
     for (i, (object, transform)) in e.scene.objects.iter().zip(transforms).enumerate() {
-        if drawn[i] {
+        if drawn[i] || e.hidden_objects.contains(&object.id) {
             continue;
         }
         let asset = object.mesh.and_then(|id| assets.get(&id));
@@ -1096,6 +1099,9 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             .filter_map(|i| {
                 let world = transforms[i];
                 let object = &e.scene.objects[i];
+                if e.hidden_objects.contains(&object.id) {
+                    return None;
+                }
                 let previous = history[i].and_then(|(id, base, selected)| {
                     (id == object.id && Some(base) == object.mesh).then_some(selected)
                 });

@@ -466,6 +466,7 @@ pub struct Drag {
 
 pub struct Editor {
     pub world_preview: Option<Box<crate::world_preview::WorldPreview>>,
+    pub hidden_objects: HashSet<u64>,
     pub world_cell_size: f64,
     pub graph: crate::graph_editor::GraphEditor,
     pub physics_debug: bool,
@@ -524,6 +525,7 @@ impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
             world_preview: None,
+            hidden_objects: HashSet::new(),
             world_cell_size: 128.,
             graph: Default::default(),
             physics_debug: false,

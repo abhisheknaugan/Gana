@@ -1,10 +1,22 @@
 use crate::editor::Editor;
 use crate::math::Camera;
+use gana_core::{Affine, HeightField, Scene, SceneObject, TerrainRenderCache, Transform};
 use gana_runtime::{StreamConfig, StreamedWorld, WorldBundle};
+use std::collections::HashSet;
+
+struct TerrainInstance {
+    object: u64,
+    material: Option<gana_core::Material>,
+    inverse: Affine,
+    field: HeightField,
+    cache: TerrainRenderCache,
+}
 
 /// A separate, read-only editor view of a streamed bundle.
 pub struct WorldPreview {
     world: StreamedWorld,
+    source: Scene,
+    terrain: Vec<TerrainInstance>,
     pub view: Editor,
     pub saved_camera: Camera,
 }
@@ -20,17 +32,77 @@ impl WorldPreview {
                 max_in_flight: 4,
             },
         )?;
+        let source = world.snapshot()?;
         let mut view = Editor::default();
-        view.scene = world.snapshot()?;
+        view.scene = source.clone();
         view.camera = camera;
         view.selected = None;
         view.dock.toggle();
         view.status = "World preview | right drag to fly | Esc to close".into();
         Ok(Self {
             world,
+            source,
+            terrain: Vec::new(),
             view,
             saved_camera: camera,
         })
+    }
+
+    fn set_source(&mut self, source: Scene) -> Result<(), String> {
+        let transforms = source.world_transforms()?;
+        let mut terrain = Vec::new();
+        for (object, transform) in source.objects.iter().zip(transforms) {
+            let Some(field) = object.mesh.and_then(|mesh| source.terrain(mesh)) else {
+                continue;
+            };
+            let Some(inverse) = transform.inverse() else {
+                continue;
+            };
+            terrain.push(TerrainInstance {
+                object: object.id,
+                material: object.material,
+                inverse,
+                field: field.clone(),
+                cache: TerrainRenderCache::new(field, 16)?,
+            });
+        }
+        self.source = source;
+        self.terrain = terrain;
+        Ok(())
+    }
+
+    fn rebuild_view(&mut self) -> Result<(), String> {
+        let mut scene = self.source.clone();
+        let mut ids: HashSet<_> = scene.assets.iter().map(|asset| asset.id).collect();
+        let mut next = scene
+            .objects
+            .iter()
+            .map(|object| object.id)
+            .max()
+            .unwrap_or(0);
+        let mut hidden = HashSet::new();
+        for terrain in &self.terrain {
+            hidden.insert(terrain.object);
+            for (coordinate, asset) in terrain.cache.assets() {
+                if ids.insert(asset.id) {
+                    scene.assets.push(asset.clone());
+                }
+                next = next
+                    .checked_add(1)
+                    .ok_or("Preview object ID limit reached")?;
+                scene.objects.push(SceneObject {
+                    id: next,
+                    parent: Some(terrain.object),
+                    mesh: Some(asset.id),
+                    material: terrain.material,
+                    name: format!("Terrain chunk {}, {}", coordinate[0], coordinate[1]),
+                    transform: Transform::default(),
+                });
+            }
+        }
+        self.view.scene = scene;
+        self.view.hidden_objects = hidden;
+        Ok(())
     }
 
     /// Update the preview only when the resident set changes.
@@ -39,9 +111,27 @@ impl WorldPreview {
         let update = self
             .world
             .update([f64::from(camera.position.0), f64::from(camera.position.2)])?;
-        let changed = !update.loaded.is_empty() || !update.unloaded.is_empty();
+        let mut changed = !update.loaded.is_empty() || !update.unloaded.is_empty();
         if changed {
-            self.view.scene = self.world.snapshot()?;
+            self.set_source(self.world.snapshot()?)?;
+        }
+        for terrain in &mut self.terrain {
+            let local = terrain.inverse.point(camera.position.array());
+            // Bound the world-space radius in the local horizontal plane.
+            let scale = terrain
+                .inverse
+                .basis
+                .iter()
+                .map(|axis| axis[0] * axis[0] + axis[2] * axis[2])
+                .sum::<f32>()
+                .sqrt();
+            let update = terrain
+                .cache
+                .update(&terrain.field, local, 256. * scale, None, false)?;
+            changed |= update.built != 0 || update.removed != 0;
+        }
+        if changed {
+            self.rebuild_view()?;
         }
         let status = if let Some((cell, error)) = update.failed.last() {
             format!("World cell {}, {}: {error} | Esc to close", cell.x, cell.z)
@@ -63,6 +153,59 @@ mod tests {
     use crate::math::V3;
     use gana_core::{Scene, SceneObject, Transform};
     use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn preview_replaces_terrain_draws_with_transformed_chunks() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-preview-terrain-{nonce}"));
+        let field = HeightField::flat(33, 33, 1., 0.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(
+                gana_core::MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap(),
+            )
+            .unwrap();
+        scene.terrains.push(gana_core::TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Terrain".into(),
+            transform: Transform {
+                position: [10., 3., 5.],
+                rotation: [0., 30., 0.],
+                scale: [2., 1., 2.],
+            },
+        });
+        let bundle = WorldBundle::export_new(&root, &scene, 128.).unwrap();
+        let camera = Camera::default();
+        let mut preview = WorldPreview::new(bundle, camera).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while preview.view.scene.objects.len() <= 1 {
+            preview.update(camera).unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(preview.view.hidden_objects.contains(&1));
+        let transforms = preview.view.scene.world_transforms().unwrap();
+        assert_eq!(preview.view.scene.objects.len(), 5);
+        for (object, transform) in preview.view.scene.objects.iter().zip(&transforms).skip(1) {
+            assert_eq!(object.parent, Some(1));
+            assert_eq!(*transform, transforms[0]);
+        }
+        let far = Camera {
+            position: V3(1000., 0., 1000.),
+            ..camera
+        };
+        preview.update(far).unwrap();
+        assert!(preview.view.scene.objects.is_empty());
+        drop(preview);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn preview_streams_without_modifying_the_source_scene() {

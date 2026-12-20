@@ -302,3 +302,7 @@ Terrain chunks can attach the full heightfield surface using matching global UVs
 ## Terrain render cache
 
 TerrainRenderCache retains CPU meshes across camera updates. Height edits rebuild affected chunks and surface changes refresh the shared surface and chunk UVs. A renderer can consume its meshes without regenerating unchanged geometry.
+
+## Terrain in world previews
+
+The read-only world preview replaces invertible terrain instances with cached, distance-based chunk meshes. Chunks inherit the terrain transform and share surface pixels. The original terrain remains available to the source scene.

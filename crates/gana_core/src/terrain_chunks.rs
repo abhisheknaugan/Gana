@@ -1,8 +1,7 @@
 //! CPU-side terrain tiles for a future streaming renderer.
 use super::HeightField;
-use crate::{Material, Mesh, Texture};
+use crate::{Material, Mesh, MeshAsset, Texture};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerrainChunkGrid {
@@ -40,7 +39,7 @@ pub struct TerrainSurface {
 pub struct TerrainRenderCache {
     chunks: TerrainChunkCache,
     surface: TerrainSurface,
-    meshes: BTreeMap<[usize; 2], (u32, Arc<Mesh>)>,
+    meshes: BTreeMap<[usize; 2], (u32, MeshAsset)>,
 }
 
 impl TerrainRenderCache {
@@ -55,7 +54,13 @@ impl TerrainRenderCache {
     pub fn meshes(&self) -> impl Iterator<Item = ([usize; 2], &Mesh)> {
         self.meshes
             .iter()
-            .map(|(&coord, (_, mesh))| (coord, mesh.as_ref()))
+            .map(|(&coord, (_, asset))| (coord, asset.mesh.as_ref()))
+    }
+
+    pub fn assets(&self) -> impl Iterator<Item = ([usize; 2], &MeshAsset)> {
+        self.meshes
+            .iter()
+            .map(|(&coord, (_, asset))| (coord, asset))
     }
 
     /// Set surface_changed after painting or changing layer textures.
@@ -93,10 +98,14 @@ impl TerrainRenderCache {
                     .get(&chunk.coordinate)
                     .is_none_or(|(lod, _)| *lod != chunk.lod)
             {
-                rebuilt.push((
-                    chunk.coordinate,
-                    (chunk.lod, Arc::new(chunk.render_mesh(surface)?)),
-                ));
+                let asset = MeshAsset::new(
+                    format!(
+                        "Terrain chunk {}, {}",
+                        chunk.coordinate[0], chunk.coordinate[1]
+                    ),
+                    chunk.render_mesh(surface)?,
+                )?;
+                rebuilt.push((chunk.coordinate, (chunk.lod, asset)));
             }
         }
         let old_count = self.meshes.len();

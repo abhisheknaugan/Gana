@@ -1928,6 +1928,11 @@
         "name": "Terrain streaming",
         "checks": [
           {
+            "name": "Render streamed terrain as distance-based chunks",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/world_preview.rs#preview_replaces_terrain_draws_with_transformed_chunks"
+          },
+          {
             "name": "Cache renderable terrain chunk meshes",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain_chunks.rs#render_cache_retains_meshes_and_refreshes_changed_surfaces"
