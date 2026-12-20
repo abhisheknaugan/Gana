@@ -1,0 +1,235 @@
+use crate::{blend_poses, AnimationPlayer, PlaybackMode};
+use gana_core::{AnimationClip, JointPose, Skeleton};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Debug)]
+pub struct AnimationState {
+    pub name: String,
+    pub clip: usize,
+    pub speed: f64,
+    pub mode: PlaybackMode,
+}
+
+#[derive(Clone, Debug)]
+pub enum Condition {
+    Flag { name: String, value: bool },
+    Greater { name: String, value: f32 },
+    Less { name: String, value: f32 },
+    Trigger(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Transition {
+    pub from: usize,
+    pub to: usize,
+    pub conditions: Vec<Condition>,
+    pub fade_seconds: f64,
+}
+
+#[derive(Clone, Debug)]
+struct Fade {
+    from: usize,
+    player: AnimationPlayer,
+    elapsed: f64,
+    duration: f64,
+}
+
+/// Deterministic state machine. Transitions are checked in declaration order.
+/// A fade completes before another transition can begin.
+pub struct AnimationMachine {
+    clips: Vec<AnimationClip>,
+    states: Vec<AnimationState>,
+    transitions: Vec<Transition>,
+    current: usize,
+    player: AnimationPlayer,
+    fade: Option<Fade>,
+    flags: HashMap<String, bool>,
+    numbers: HashMap<String, f32>,
+    triggers: HashSet<String>,
+}
+
+impl AnimationMachine {
+    pub fn new(
+        clips: Vec<AnimationClip>,
+        states: Vec<AnimationState>,
+        transitions: Vec<Transition>,
+        initial: usize,
+    ) -> Result<Self, String> {
+        if states.is_empty()
+            || initial >= states.len()
+            || states
+                .iter()
+                .any(|s| s.name.is_empty() || s.clip >= clips.len() || !s.speed.is_finite())
+        {
+            return Err("Invalid animation states".into());
+        }
+        let mut names = HashSet::new();
+        if states.iter().any(|s| !names.insert(s.name.as_str())) {
+            return Err("Duplicate animation state name".into());
+        }
+        for t in &transitions {
+            if t.from >= states.len()
+                || t.to >= states.len()
+                || t.from == t.to
+                || !t.fade_seconds.is_finite()
+                || t.fade_seconds < 0.
+            {
+                return Err("Invalid animation transition".into());
+            }
+            for c in &t.conditions {
+                let (name, value) = match c {
+                    Condition::Flag { name, .. } | Condition::Trigger(name) => (name, None),
+                    Condition::Greater { name, value } | Condition::Less { name, value } => {
+                        (name, Some(*value))
+                    }
+                };
+                if name.is_empty() || value.is_some_and(|v| !v.is_finite()) {
+                    return Err("Invalid transition condition".into());
+                }
+            }
+        }
+        let player = Self::player_for(&states[initial])?;
+        Ok(Self {
+            clips,
+            states,
+            transitions,
+            current: initial,
+            player,
+            fade: None,
+            flags: HashMap::new(),
+            numbers: HashMap::new(),
+            triggers: HashSet::new(),
+        })
+    }
+    fn player_for(state: &AnimationState) -> Result<AnimationPlayer, String> {
+        let mut player = AnimationPlayer::default();
+        player.set_mode(state.mode);
+        player.set_speed(state.speed)?;
+        Ok(player)
+    }
+    pub fn current_state(&self) -> &str {
+        &self.states[self.current].name
+    }
+    pub fn set_flag(&mut self, name: String, value: bool) {
+        self.flags.insert(name, value);
+    }
+    pub fn set_number(&mut self, name: String, value: f32) -> Result<(), String> {
+        if !value.is_finite() {
+            return Err("Invalid animation parameter".into());
+        }
+        self.numbers.insert(name, value);
+        Ok(())
+    }
+    pub fn trigger(&mut self, name: String) {
+        self.triggers.insert(name);
+    }
+    fn matches(&self, c: &Condition) -> bool {
+        match c {
+            Condition::Flag { name, value } => self.flags.get(name).is_some_and(|v| v == value),
+            Condition::Greater { name, value } => self.numbers.get(name).is_some_and(|v| v > value),
+            Condition::Less { name, value } => self.numbers.get(name).is_some_and(|v| v < value),
+            Condition::Trigger(name) => self.triggers.contains(name),
+        }
+    }
+    pub fn advance(&mut self, dt: f64) -> Result<(), String> {
+        if !dt.is_finite() || dt < 0. {
+            return Err("Invalid animation delta".into());
+        }
+        if self.fade.is_none() {
+            if let Some(t) = self
+                .transitions
+                .iter()
+                .find(|t| t.from == self.current && t.conditions.iter().all(|c| self.matches(c)))
+            {
+                let next = t.to;
+                let duration = t.fade_seconds;
+                let player = Self::player_for(&self.states[next])?;
+                if duration > 0. {
+                    self.fade = Some(Fade {
+                        from: self.current,
+                        player: self.player.clone(),
+                        elapsed: 0.,
+                        duration,
+                    });
+                }
+                self.current = next;
+                self.player = player;
+            }
+        }
+        self.triggers.clear();
+        self.player
+            .advance(dt, &self.clips[self.states[self.current].clip])?;
+        if let Some(fade) = &mut self.fade {
+            fade.player
+                .advance(dt, &self.clips[self.states[fade.from].clip])?;
+            fade.elapsed = (fade.elapsed + dt).min(fade.duration);
+            if fade.elapsed >= fade.duration {
+                self.fade = None;
+            }
+        }
+        Ok(())
+    }
+    pub fn sample(&self, skeleton: &Skeleton) -> Result<Vec<JointPose>, String> {
+        let pose = self
+            .player
+            .sample(&self.clips[self.states[self.current].clip], skeleton)?;
+        if let Some(fade) = &self.fade {
+            let source = fade
+                .player
+                .sample(&self.clips[self.states[fade.from].clip], skeleton)?;
+            blend_poses(&source, &pose, (fade.elapsed / fade.duration) as f32, None)
+        } else {
+            Ok(pose)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::{AnimationTrack, Interpolation, Joint, Keyframe, TrackProperty};
+    fn clip(x: f32) -> AnimationClip {
+        AnimationClip::new(
+            "clip".into(),
+            1,
+            vec![AnimationTrack::new(
+                0,
+                TrackProperty::Translation,
+                Interpolation::Step,
+                vec![Keyframe::new(0., [x, 0., 0., 0.])],
+            )
+            .unwrap()],
+        )
+        .unwrap()
+    }
+    #[test]
+    fn trigger_crossfades_and_consumes_once() {
+        let states = (0..2)
+            .map(|i| AnimationState {
+                name: i.to_string(),
+                clip: i,
+                speed: 1.,
+                mode: PlaybackMode::Loop,
+            })
+            .collect();
+        let t = Transition {
+            from: 0,
+            to: 1,
+            conditions: vec![Condition::Trigger("go".into())],
+            fade_seconds: 1.,
+        };
+        let mut m = AnimationMachine::new(vec![clip(0.), clip(4.)], states, vec![t], 0).unwrap();
+        let s = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        m.trigger("go".into());
+        m.advance(0.5).unwrap();
+        assert_eq!(m.current_state(), "1");
+        assert_eq!(m.sample(&s).unwrap()[0].translation[0], 2.);
+        m.advance(0.5).unwrap();
+        assert_eq!(m.sample(&s).unwrap()[0].translation[0], 4.);
+    }
+}

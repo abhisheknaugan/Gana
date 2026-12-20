@@ -374,3 +374,7 @@ Animation clips validate channel uniqueness, key ordering and finite values. Loc
 ## Pose blending
 
 Local poses can be blended with per-joint masks. Invalid weights and incompatible pose lengths are rejected.
+
+## Animation state machines
+
+The runtime state machine evaluates ordered transitions using flags, numbers and one-tick triggers. Crossfades advance both clips and complete before another transition is accepted.
