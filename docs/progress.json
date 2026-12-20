@@ -1928,6 +1928,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Save and load individual scene cells",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_store.rs#cell_scene_round_trips_through_background_loader"
+          },
+          {
             "name": "Implement, test and document Persistent world changes",
             "status": "todo"
           }

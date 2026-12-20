@@ -242,3 +242,7 @@ WorldStreamer plans load and unload requests for nearby occupied cells. Separate
 ## Background cell worker
 
 WorldLoader runs caller-provided cell loading on a worker thread. Capacity includes queued, running and completed results until polled. Cancellation discards results cooperatively. Drop does not wait for blocked IO; explicit shutdown waits for the worker. Payloads must be installed by the caller after checking the stream ticket.
+
+## World cell scene storage
+
+WorldCellStore saves one validated versioned scene per cell and loads it through WorldLoader. Filenames derive from signed cell coordinates. The caller must acknowledge the current stream ticket before installing a loaded scene. Cross-cell object references, automatic scene partitioning and renderer integration remain open.
