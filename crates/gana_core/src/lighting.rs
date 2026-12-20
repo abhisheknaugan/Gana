@@ -138,3 +138,74 @@ impl PointLight {
         Ok(())
     }
 }
+
+/// A local cone light. Direction points out of the light in world space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpotLight {
+    pub point: PointLight,
+    pub direction: [f32; 3],
+    /// Half angles in degrees.
+    pub inner_angle: f32,
+    pub outer_angle: f32,
+}
+
+pub const MAX_SPOT_LIGHTS: usize = 4;
+
+impl Default for SpotLight {
+    fn default() -> Self {
+        Self {
+            point: PointLight::default(),
+            direction: [0., -1., 0.],
+            inner_angle: 20.,
+            outer_angle: 30.,
+        }
+    }
+}
+
+impl SpotLight {
+    pub fn values(self) -> [f32; 13] {
+        let p = self.point.values();
+        [
+            p[0],
+            p[1],
+            p[2],
+            p[3],
+            p[4],
+            p[5],
+            p[6],
+            p[7],
+            self.direction[0],
+            self.direction[1],
+            self.direction[2],
+            self.inner_angle,
+            self.outer_angle,
+        ]
+    }
+
+    pub fn from_values(v: [f32; 13]) -> Result<Self, String> {
+        let light = Self {
+            point: PointLight::from_values(v[..8].try_into().unwrap())?,
+            direction: [v[8], v[9], v[10]],
+            inner_angle: v[11],
+            outer_angle: v[12],
+        };
+        light.validate()?;
+        Ok(light)
+    }
+
+    pub fn validate(self) -> Result<(), String> {
+        self.point.validate()?;
+        if !self
+            .direction
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= 1.)
+            || self.direction.iter().map(|v| v * v).sum::<f32>() < 1e-8
+            || !(0.0..89.0).contains(&self.inner_angle)
+            || !(0.01..=89.0).contains(&self.outer_angle)
+            || self.inner_angle >= self.outer_angle
+        {
+            return Err("Spot direction must be nonzero and within -1 to 1; cone angles must satisfy 0 <= inner < outer <= 89".into());
+        }
+        Ok(())
+    }
+}

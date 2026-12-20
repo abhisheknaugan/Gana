@@ -51,6 +51,11 @@ pub enum Command {
     EditPointLights,
     NextPointLight,
     DeletePointLight,
+    AddSpotLight,
+    EditSpotLights,
+    NextSpotLight,
+    DeleteSpotLight,
+    AimSpotLight,
     DockLeft,
     DockRight,
     TogglePanels,
@@ -64,7 +69,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 51] = [
+pub const COMMANDS: [(Command, &str, &str); 56] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -109,6 +114,11 @@ pub const COMMANDS: [(Command, &str, &str); 51] = [
     (Command::EditPointLights, "Edit point lights", ""),
     (Command::NextPointLight, "Next point light", ""),
     (Command::DeletePointLight, "Delete point light", ""),
+    (Command::AddSpotLight, "Add spot light", ""),
+    (Command::EditSpotLights, "Edit spot lights", ""),
+    (Command::NextSpotLight, "Next spot light", ""),
+    (Command::DeleteSpotLight, "Delete spot light", ""),
+    (Command::AimSpotLight, "Aim spot light at selection", ""),
     (Command::DockLeft, "Dock panels left", ""),
     (Command::DockRight, "Dock panels right", ""),
     (Command::TogglePanels, "Toggle panels", "Ctrl+Shift+D"),
@@ -203,6 +213,7 @@ pub enum Field {
     Material(usize),
     Lighting(usize),
     PointLight(usize),
+    SpotLight(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -214,6 +225,7 @@ pub struct Edit {
 #[derive(Clone, Debug)]
 pub struct Drag {
     pub point_light: Option<usize>,
+    pub is_spot: bool,
     pub radius_per_pixel: Option<f32>,
     pub height_per_pixel: Option<f32>,
     pub plane_move: Option<(V3, V3, f32)>,
@@ -251,6 +263,8 @@ pub struct Editor {
     pub material_view: bool,
     pub lighting_view: bool,
     pub point_light_index: Option<usize>,
+    pub spot_light_index: Option<usize>,
+    pub spot_cone_page: bool,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
 }
@@ -282,6 +296,8 @@ impl Default for Editor {
             material_view: false,
             lighting_view: false,
             point_light_index: None,
+            spot_light_index: None,
+            spot_cone_page: false,
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -769,6 +785,8 @@ impl Editor {
         self.scene = scene;
         self.path = path;
         self.selected = None;
+        self.point_light_index = None;
+        self.spot_light_index = None;
         self.edit = None;
         self.drag = None;
         self.parenting = None;
@@ -780,6 +798,20 @@ impl Editor {
         self.asset_view = false;
     }
     pub fn begin_edit(&mut self, field: Field) {
+        if let Field::SpotLight(channel) = field {
+            if let Some(value) = self
+                .spot_light_index
+                .and_then(|i| self.scene.spot_lights.get(i))
+                .and_then(|light| light.values().get(channel).copied())
+            {
+                self.edit = Some(Edit {
+                    field,
+                    text: format!("{value:.3}"),
+                    replace: true,
+                });
+            }
+            return;
+        }
         if let Field::PointLight(channel) = field {
             if let Some(value) = self
                 .point_light_index
@@ -820,7 +852,7 @@ impl Editor {
                 Field::Material(channel) => {
                     format!("{:.3}", self.object_material(o).factors()[channel])
                 }
-                Field::Lighting(_) | Field::PointLight(_) => unreachable!(),
+                Field::Lighting(_) | Field::PointLight(_) | Field::SpotLight(_) => unreachable!(),
             };
             self.edit = Some(Edit {
                 field,
@@ -853,6 +885,7 @@ impl Editor {
     pub fn show_lighting(&mut self) {
         self.lighting_view = true;
         self.point_light_index = None;
+        self.spot_light_index = None;
         self.material_view = false;
         self.edit = None;
         self.status = "Scene lighting".into();
@@ -874,6 +907,7 @@ impl Editor {
         self.scene.point_lights.push(light);
         self.lighting_view = true;
         self.material_view = false;
+        self.spot_light_index = None;
         self.point_light_index = Some(self.scene.point_lights.len() - 1);
         self.status = "Point light added".into();
     }
@@ -885,6 +919,7 @@ impl Editor {
         }
         self.lighting_view = true;
         self.material_view = false;
+        self.spot_light_index = None;
         self.point_light_index =
             Some(self.point_light_index.unwrap_or(0) % self.scene.point_lights.len());
         self.edit = None;
@@ -914,6 +949,98 @@ impl Editor {
             self.edit = None;
             self.status = "Point light removed".into();
         }
+    }
+
+    pub fn add_spot_light(&mut self) {
+        if self.scene.spot_lights.len() >= gana_core::MAX_SPOT_LIGHTS {
+            self.status = "Preview supports four spot lights".into();
+            return;
+        }
+        let mut light = gana_core::SpotLight::default();
+        if let Some(world) = self
+            .selected
+            .and_then(|i| self.scene.world_transforms().ok()?.get(i).copied())
+        {
+            light.point.position = world.translation;
+            light.point.position[1] += 2.;
+        }
+        self.checkpoint();
+        self.scene.spot_lights.push(light);
+        self.spot_light_index = Some(self.scene.spot_lights.len() - 1);
+        self.point_light_index = None;
+        self.spot_cone_page = false;
+        self.lighting_view = true;
+        self.material_view = false;
+        self.edit = None;
+        self.status = "Spot light added".into();
+    }
+
+    pub fn show_spot_lights(&mut self) {
+        if self.scene.spot_lights.is_empty() {
+            self.status = "Add a spot light first".into();
+            return;
+        }
+        self.spot_light_index =
+            Some(self.spot_light_index.unwrap_or(0) % self.scene.spot_lights.len());
+        self.point_light_index = None;
+        self.lighting_view = true;
+        self.material_view = false;
+        self.edit = None;
+        self.status = "Spot lights".into();
+    }
+
+    pub fn next_spot_light(&mut self) {
+        if !self.scene.spot_lights.is_empty() {
+            self.spot_light_index =
+                Some((self.spot_light_index.map_or(0, |i| i + 1)) % self.scene.spot_lights.len());
+            self.show_spot_lights();
+        }
+    }
+
+    pub fn delete_spot_light(&mut self) {
+        if let Some(i) = self
+            .spot_light_index
+            .filter(|&i| i < self.scene.spot_lights.len())
+        {
+            self.checkpoint();
+            self.scene.spot_lights.remove(i);
+            self.spot_light_index = if self.scene.spot_lights.is_empty() {
+                None
+            } else {
+                Some(i.min(self.scene.spot_lights.len() - 1))
+            };
+            self.edit = None;
+            self.status = "Spot light removed".into();
+        }
+    }
+
+    pub fn aim_spot_at_selection(&mut self) {
+        let Some(index) = self
+            .spot_light_index
+            .filter(|&i| i < self.scene.spot_lights.len())
+        else {
+            self.status = "Select a spot light first".into();
+            return;
+        };
+        let Some(world) = self
+            .selected
+            .and_then(|i| self.scene.world_transforms().ok()?.get(i).copied())
+        else {
+            self.status = "Select an object to aim at".into();
+            return;
+        };
+        let light = self.scene.spot_lights[index];
+        let delta = V3::from(world.translation) - V3::from(light.point.position);
+        if delta.length() < 0.0001 {
+            self.status = "Light and target are at the same position".into();
+            return;
+        }
+        let direction = delta.unit().array().map(|v| v.clamp(-1., 1.));
+        if direction != light.direction {
+            self.checkpoint();
+            self.scene.spot_lights[index].direction = direction;
+        }
+        self.status = "Spot light aimed at selection".into();
     }
 
     pub fn reset_lighting(&mut self) {
@@ -963,6 +1090,33 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if let Field::SpotLight(channel) = edit.field {
+            let Some(i) = self
+                .spot_light_index
+                .filter(|&i| i < self.scene.spot_lights.len())
+            else {
+                return;
+            };
+            let mut values = self.scene.spot_lights[i].values();
+            let result = edit
+                .text
+                .parse::<f32>()
+                .map_err(|_| "Invalid spot light value".to_string())
+                .and_then(|value| {
+                    *values.get_mut(channel).ok_or("Invalid spot light field")? = value;
+                    gana_core::SpotLight::from_values(values)
+                });
+            match result {
+                Ok(light) if light != self.scene.spot_lights[i] => {
+                    self.checkpoint();
+                    self.scene.spot_lights[i] = light;
+                    self.status = "Spot light updated".into();
+                }
+                Ok(_) => {}
+                Err(error) => self.status = error,
+            }
+            return;
+        }
         if let Field::PointLight(channel) = edit.field {
             let Some(i) = self
                 .point_light_index
@@ -1074,12 +1228,27 @@ impl Editor {
             _ => self.status = "Name cannot be empty".into(),
         }
     }
+    fn selected_local_light(&self) -> Option<(usize, bool, gana_core::PointLight)> {
+        if !self.lighting_view {
+            return None;
+        }
+        if let Some(i) = self.spot_light_index {
+            return self
+                .scene
+                .spot_lights
+                .get(i)
+                .map(|light| (i, true, light.point));
+        }
+        let i = self.point_light_index?;
+        self.scene
+            .point_lights
+            .get(i)
+            .map(|light| (i, false, *light))
+    }
+
     pub fn gizmo(&self, w: f32, h: f32) -> Option<Gizmo> {
         if self.lighting_view {
-            if let Some(light) = self
-                .point_light_index
-                .and_then(|i| self.scene.point_lights.get(i))
-            {
+            if let Some((_, _, light)) = self.selected_local_light() {
                 return self.gizmo_at(
                     Affine {
                         translation: light.position,
@@ -1113,7 +1282,7 @@ impl Editor {
         if !self.lighting_view {
             return None;
         }
-        let light = self.scene.point_lights.get(self.point_light_index?)?;
+        let (_, _, light) = self.selected_local_light()?;
         let center = V3::from(light.position);
         let (right, _, _) = self.camera.basis();
         let origin = self.camera.project(center, w, h)?;
@@ -1138,7 +1307,7 @@ impl Editor {
         if !self.lighting_view || w < 150. || h < 50. {
             return None;
         }
-        let light = self.scene.point_lights.get(self.point_light_index?)?;
+        let (_, _, light) = self.selected_local_light()?;
         let (x, y) = self.camera.project(V3::from(light.position), w, h)?;
         if !(0. ..w).contains(&x) || !(0. ..h).contains(&y) {
             return None;
@@ -1156,8 +1325,8 @@ impl Editor {
     pub fn start_gizmo(&mut self, p: (f32, f32), w: f32, h: f32) -> bool {
         if let Some((x, y)) = self.point_move_handle(w, h) {
             if (x..x + 56.).contains(&p.0) && (y..y + 22.).contains(&p.1) {
-                let index = self.point_light_index.unwrap();
-                let position = V3::from(self.scene.point_lights[index].position);
+                let (index, is_spot, light) = self.selected_local_light().unwrap();
+                let position = V3::from(light.position);
                 let forward = self.camera.forward();
                 let horizontal = V3(forward.0, 0., forward.2).unit();
                 let right = horizontal.cross(AXES[1]).unit();
@@ -1165,6 +1334,7 @@ impl Editor {
                 let scale = 2. * depth * (45.0_f32.to_radians() * 0.5).tan() / h;
                 self.drag = Some(Drag {
                     point_light: Some(index),
+                    is_spot,
                     radius_per_pixel: None,
                     height_per_pixel: None,
                     plane_move: Some((right, horizontal, scale)),
@@ -1181,13 +1351,13 @@ impl Editor {
         }
         if let Some((x, y)) = self.point_height_handle(w, h) {
             if (x..x + 56.).contains(&p.0) && (y..y + 22.).contains(&p.1) {
-                let index = self.point_light_index.unwrap();
-                let light = self.scene.point_lights[index];
+                let (index, is_spot, light) = self.selected_local_light().unwrap();
                 let position = V3::from(light.position);
                 let depth = (position - self.camera.position).dot(self.camera.forward());
                 let scale = 2. * depth * (45.0_f32.to_radians() * 0.5).tan() / h;
                 self.drag = Some(Drag {
                     point_light: Some(index),
+                    is_spot,
                     radius_per_pixel: None,
                     height_per_pixel: Some(scale),
                     plane_move: None,
@@ -1209,10 +1379,10 @@ impl Editor {
             let distance = ((p.0 - end.0).powi(2) + (p.1 - end.1).powi(2)).sqrt();
             // Small radii overlap the move handles; use the numeric field in that case.
             if length > 18. && distance <= 9. {
-                let index = self.point_light_index.unwrap();
-                let light = self.scene.point_lights[index];
+                let (index, is_spot, light) = self.selected_local_light().unwrap();
                 self.drag = Some(Drag {
                     point_light: Some(index),
+                    is_spot,
                     radius_per_pixel: Some(light.radius / length),
                     height_per_pixel: None,
                     plane_move: None,
@@ -1248,14 +1418,12 @@ impl Editor {
             return false;
         }
         if self.lighting_view {
-            let Some((index, light)) = self
-                .point_light_index
-                .and_then(|i| self.scene.point_lights.get(i).map(|light| (i, light)))
-            else {
+            let Some((index, is_spot, light)) = self.selected_local_light() else {
                 return false;
             };
             self.drag = Some(Drag {
                 point_light: Some(index),
+                is_spot,
                 radius_per_pixel: None,
                 height_per_pixel: None,
                 plane_move: None,
@@ -1295,6 +1463,7 @@ impl Editor {
         };
         self.drag = Some(Drag {
             point_light: None,
+            is_spot: false,
             radius_per_pixel: None,
             height_per_pixel: None,
             plane_move: None,
@@ -1313,7 +1482,15 @@ impl Editor {
         let delta = (p.0 - d.start.0) * d.direction.0 + (p.1 - d.start.1) * d.direction.1;
         let factor = (d.world_position - self.camera.position).length() * 0.0018;
         if let Some(index) = d.point_light {
-            if let Some(light) = self.scene.point_lights.get_mut(index) {
+            let light = if d.is_spot {
+                self.scene
+                    .spot_lights
+                    .get_mut(index)
+                    .map(|light| &mut light.point)
+            } else {
+                self.scene.point_lights.get_mut(index)
+            };
+            if let Some(light) = light {
                 if let Some((right, forward, scale)) = d.plane_move {
                     let offset =
                         right * ((p.0 - d.start.0) * scale) + forward * ((d.start.1 - p.1) * scale);
@@ -1344,7 +1521,11 @@ impl Editor {
                     return;
                 }
                 if let Some(scale) = d.radius_per_pixel {
-                    let original = d.original.point_lights[index].radius;
+                    let original = if d.is_spot {
+                        d.original.spot_lights[index].point.radius
+                    } else {
+                        d.original.point_lights[index].radius
+                    };
                     let value = (original + delta * scale).clamp(0.01, 10_000.);
                     light.radius = if self.snap {
                         snap_value(value, 1.).clamp(0.01, 10_000.)
@@ -1427,6 +1608,9 @@ impl Editor {
                     "Transform updated"
                 }
                 .into();
+                if d.is_spot {
+                    self.status = self.status.replace("Point light", "Spot light");
+                }
             }
         }
     }
@@ -1434,6 +1618,17 @@ impl Editor {
         if !self.lighting_view {
             return false;
         }
+        let spot_hit = self
+            .scene
+            .spot_lights
+            .iter()
+            .enumerate()
+            .filter_map(|(i, light)| {
+                let center = self.camera.project(V3::from(light.point.position), w, h)?;
+                let distance = ((p.0 - center.0).powi(2) + (p.1 - center.1).powi(2)).sqrt();
+                (distance <= 12.).then_some((i, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
         let hit = self
             .scene
             .point_lights
@@ -1445,7 +1640,17 @@ impl Editor {
                 (distance <= 12.).then_some((i, distance))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((index, _)) =
+            spot_hit.filter(|(_, distance)| hit.is_none_or(|(_, d)| *distance < d))
+        {
+            self.spot_light_index = Some(index);
+            self.point_light_index = None;
+            self.edit = None;
+            self.status = "Spot light selected".into();
+            return true;
+        }
         if let Some((index, _)) = hit {
+            self.spot_light_index = None;
             self.point_light_index = Some(index);
             self.edit = None;
             self.status = "Point light selected".into();
@@ -1721,6 +1926,7 @@ mod tests {
         let before = V3::from(world[1].translation);
         e.drag = Some(Drag {
             point_light: None,
+            is_spot: false,
             radius_per_pixel: None,
             height_per_pixel: None,
             plane_move: None,
@@ -1793,6 +1999,69 @@ mod tests {
         assert_eq!(editor.scene.objects, original.objects);
         editor.undo();
         assert_eq!(editor.scene, original);
+    }
+
+    #[test]
+    fn spot_light_aims_at_world_selection_and_undoes() {
+        let mut editor = Editor::default();
+        editor.add_spot_light();
+        editor.scene.spot_lights[0].point.position = [2., 3., 1.];
+        let original = editor.scene.clone();
+        editor.aim_spot_at_selection();
+        let light = editor.scene.spot_lights[0];
+        let target = editor.scene.world_transforms().unwrap()[0].translation;
+        let expected = (V3::from(target) - V3::from(light.point.position)).unit();
+        assert!((V3::from(light.direction) - expected).length() < 0.0001);
+        editor.undo();
+        assert_eq!(editor.scene, original);
+        editor.selected = None;
+        editor.aim_spot_at_selection();
+        assert_eq!(editor.scene, original);
+    }
+
+    #[test]
+    fn spot_light_handles_preserve_cone_and_undo() {
+        let mut editor = Editor::default();
+        editor.add_spot_light();
+        let original = editor.scene.clone();
+        let (x, y) = editor.point_height_handle(800., 600.).unwrap();
+        assert!(editor.start_gizmo((x + 20., y + 10.), 800., 600.));
+        editor.drag_gizmo((x + 20., y - 30.));
+        editor.finish_gizmo(false);
+        assert!(
+            editor.scene.spot_lights[0].point.position[1]
+                > original.spot_lights[0].point.position[1]
+        );
+        assert_eq!(
+            editor.scene.spot_lights[0].direction,
+            original.spot_lights[0].direction
+        );
+        editor.undo();
+        assert_eq!(editor.scene, original);
+    }
+
+    #[test]
+    fn spot_light_edits_validate_and_undo() {
+        let mut editor = Editor::default();
+        editor.add_spot_light();
+        let original = editor.scene.clone();
+        editor.begin_edit(Field::SpotLight(12));
+        editor.edit.as_mut().unwrap().text = "10".into();
+        editor.commit_edit();
+        assert_eq!(editor.scene, original);
+        editor.begin_edit(Field::SpotLight(11));
+        editor.edit.as_mut().unwrap().text = "10".into();
+        editor.commit_edit();
+        assert_eq!(editor.scene.spot_lights[0].inner_angle, 10.);
+        editor.undo();
+        assert_eq!(editor.scene, original);
+        editor.delete_spot_light();
+        assert!(editor.scene.spot_lights.is_empty());
+        editor.undo();
+        assert_eq!(editor.scene, original);
+        editor.show_spot_lights();
+        assert_eq!(editor.spot_light_index, Some(0));
+        assert!(editor.point_light_index.is_none());
     }
 
     #[test]
@@ -1962,6 +2231,7 @@ mod tests {
         let original = e.scene.clone();
         e.drag = Some(Drag {
             point_light: None,
+            is_spot: false,
             radius_per_pixel: None,
             height_per_pixel: None,
             plane_move: None,

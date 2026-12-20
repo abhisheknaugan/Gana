@@ -148,3 +148,5 @@ The preview includes world-oriented sky and ground ambient lighting. Use `--envi
 Use Light > Point lights to edit up to four local lights. Run `--point-light-smoke-test` to check color and radius falloff on Windows.
 
 Selected point lights show their radius in the viewport. With the Light panel open, click a light center to select it. Drag Move to position it across the ground plane, Height to raise or lower it, or the axis handles for individual directions. Drag Radius to change its range. Escape cancels the drag. Snapping and undo work for both edits. Run `--local-light-bench` in a release build to measure the preview.
+
+Use Light > Spot lights or search for Add spot light. Edit the position, color, intensity and radius in the inspector. Show cone settings to edit direction and inner and outer half angles in degrees. Select a light center in the viewport to use Move, Height and Radius. The selected spot displays its outer cone. Use Aim at selection in cone settings to point it at the selected object. Run `cargo run -p gana_editor -- --spot-light-smoke-test` on Windows to check the preview.

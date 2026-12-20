@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 15";
+const HEADER: &str = "gana-scene 16";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -58,6 +58,12 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     for light in &scene.point_lights {
         light.validate()?;
     }
+    if scene.spot_lights.len() > crate::MAX_SPOT_LIGHTS {
+        return Err("Too many spot lights".into());
+    }
+    for light in &scene.spot_lights {
+        light.validate()?;
+    }
     let mut out = format!("{HEADER}\n");
     let [x, y, z, intensity, ambient] = scene.lighting.values();
     let quality = match scene.lighting.shadow_quality {
@@ -79,6 +85,13 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
             "point-light {x} {y} {z} {r} {g} {b} {intensity} {radius}"
         )
         .map_err(|e| e.to_string())?;
+    }
+    for light in &scene.spot_lights {
+        out.push_str("spot-light");
+        for value in light.values() {
+            write!(&mut out, " {value}").map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
     }
     for asset in &scene.assets {
         mesh_io::encode(asset, &mut out)?;
@@ -166,7 +179,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 15,
+        Some(HEADER) => 16,
+        Some("gana-scene 15") => 15,
         Some("gana-scene 14") => 14,
         Some("gana-scene 13") => 13,
         Some("gana-scene 12") => 12,
@@ -239,6 +253,23 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             scene
                 .point_lights
                 .push(crate::PointLight::from_values(values)?);
+            continue;
+        }
+        if version >= 16 && line.starts_with("spot-light ") {
+            if scene.spot_lights.len() >= crate::MAX_SPOT_LIGHTS {
+                return Err("Too many spot lights".into());
+            }
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            if parts.len() != 13 {
+                return Err("Invalid spot light".into());
+            }
+            let mut values = [0.; 13];
+            for (value, part) in values.iter_mut().zip(parts) {
+                *value = part.parse().map_err(|_| "Invalid spot light")?;
+            }
+            scene
+                .spot_lights
+                .push(crate::SpotLight::from_values(values)?);
             continue;
         }
         if version >= 3 && line.starts_with("mesh ") {
@@ -451,6 +482,37 @@ fn validate_transform(transform: &Transform) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spot_lights_round_trip_and_validate() {
+        let mut scene = Scene::default();
+        scene.spot_lights.push(crate::SpotLight {
+            direction: [0.2, -1., 0.1],
+            inner_angle: 12.,
+            outer_angle: 40.,
+            ..Default::default()
+        });
+        let encoded = encode(&scene).unwrap();
+        assert_eq!(decode(&encoded).unwrap(), scene);
+        assert!(decode(&encoded.replace("spot-light ", "spot-light invalid ")).is_err());
+        scene.spot_lights[0].inner_angle = 45.;
+        assert!(encode(&scene).is_err());
+        scene.spot_lights[0] = Default::default();
+        scene.spot_lights[0].direction = [0.; 3];
+        assert!(encode(&scene).is_err());
+        scene
+            .spot_lights
+            .resize(crate::MAX_SPOT_LIGHTS + 1, Default::default());
+        assert!(encode(&scene).is_err());
+        assert!(decode(
+            &encode(&Scene::default())
+                .unwrap()
+                .replace("gana-scene 16", "gana-scene 15")
+        )
+        .unwrap()
+        .spot_lights
+        .is_empty());
+    }
 
     #[test]
     fn point_lights_round_trip_and_validate() {

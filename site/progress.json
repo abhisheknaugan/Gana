@@ -929,10 +929,35 @@
       {
         "name": "Spot lights",
         "checks": [
-          {
-            "name": "Implement, test and document Spot lights",
-            "status": "todo"
-          }
+            {
+              "name": "Render directional cones with soft edges",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/windows.rs#spot_smoke"
+            },
+            {
+              "name": "Edit spot light properties with undo",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#spot_light_edits_validate_and_undo"
+            },
+            {
+              "name": "Aim spot lights at scene objects",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#spot_light_aims_at_world_selection_and_undoes"
+            },
+            {
+              "name": "Move and resize spot lights in the viewport",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#spot_light_handles_preserve_cone_and_undo"
+            },
+            {
+              "name": "Save and validate spot lights and cone angles",
+              "status": "done",
+              "evidence": "crates/gana_core/src/scene_io.rs#spot_lights_round_trip_and_validate"
+            },
+            {
+              "name": "Add production spot shadows and runtime lighting",
+              "status": "todo"
+            }
         ]
       },
       {

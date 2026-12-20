@@ -463,6 +463,7 @@ fn world(
     let (right, up, forward) = e.camera.basis();
     normal_preview::set_view_up([right.1, up.1, -forward.1]);
     normal_preview::set_point_lights(&e.scene.point_lights, e.camera.view_matrix());
+    normal_preview::set_spot_lights(&e.scene.spot_lights, e.camera.view_matrix());
     let direction = V3::from(e.scene.lighting.direction).unit();
     let light = SceneLighting {
         direction: [
@@ -665,8 +666,54 @@ fn world(
                 vertex((center + V3::from(offset)).array());
             }
         }
+        for (index, light) in e.scene.spot_lights.iter().enumerate() {
+            if e.spot_light_index == Some(index) {
+                continue;
+            }
+            let center = V3::from(light.point.position);
+            let size = ((center - e.camera.position).length() * 0.012).clamp(0.08, 0.5);
+            for axis in 0..3 {
+                let mut offset = [0.; 3];
+                offset[axis] = size;
+                vertex((center - V3::from(offset)).array());
+                vertex((center + V3::from(offset)).array());
+            }
+        }
         unsafe {
             glEnd();
+        }
+        if let Some(light) = e.spot_light_index.and_then(|i| e.scene.spot_lights.get(i)) {
+            let center = V3::from(light.point.position);
+            let direction = V3::from(light.direction).unit();
+            let reference = if direction.1.abs() < 0.9 {
+                V3(0., 1., 0.)
+            } else {
+                V3(1., 0., 0.)
+            };
+            let right = direction.cross(reference).unit();
+            let up = direction.cross(right).unit();
+            let (s, c) = light.outer_angle.to_radians().sin_cos();
+            let end = center + direction * (light.point.radius * c);
+            let radius = light.point.radius * s;
+            let ring = |step: usize| {
+                let (a, b) = (step as f32 * std::f32::consts::TAU / 48.).sin_cos();
+                (end + (right * b + up * a) * radius).array()
+            };
+            unsafe {
+                glBegin(LINES);
+            }
+            color(0.7);
+            for step in 0..48 {
+                vertex(ring(step));
+                vertex(ring(step + 1));
+                if step % 12 == 0 {
+                    vertex(center.array());
+                    vertex(ring(step));
+                }
+            }
+            unsafe {
+                glEnd();
+            }
         }
         if let Some(light) = e
             .point_light_index
@@ -1129,7 +1176,12 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             base,
             x + 12.,
             272.,
-            if e.point_light_index
+            if e.spot_light_index
+                .is_some_and(|i| i < e.scene.spot_lights.len())
+            {
+                "Spot light"
+            } else if e
+                .point_light_index
                 .is_some_and(|i| i < e.scene.point_lights.len())
             {
                 "Point light"
@@ -1143,8 +1195,9 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             base,
             x + 194.,
             272.,
-            if e.point_light_index
-                .is_some_and(|i| i < e.scene.point_lights.len())
+            if e.spot_light_index.is_some()
+                || e.point_light_index
+                    .is_some_and(|i| i < e.scene.point_lights.len())
             {
                 "Lights"
             } else {
@@ -1183,7 +1236,68 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
         let clipped: String = text.chars().take((fw / 8.) as usize).collect();
         label(base, fx + 5., fy + 5., &clipped, 0.95);
     };
-    if e.lighting_view
+    if let Some(i) = e
+        .spot_light_index
+        .filter(|&i| e.lighting_view && i < e.scene.spot_lights.len())
+    {
+        label(
+            base,
+            x + 12.,
+            300.,
+            &format!("Spot {} of {}", i + 1, e.scene.spot_lights.len()),
+            0.65,
+        );
+        let names = [
+            "X",
+            "Y",
+            "Z",
+            "Red",
+            "Green",
+            "Blue",
+            "Intensity",
+            "Radius",
+            "Direction X",
+            "Direction Y",
+            "Direction Z",
+            "Inner angle",
+            "Outer angle",
+        ];
+        let values = e.scene.spot_lights[i].values();
+        let channels = if e.spot_cone_page { 8..13 } else { 0..8 };
+        for (row, channel) in channels.enumerate() {
+            let y = 326. + row as f32 * 34.;
+            label(base, x + 12., y + 5., names[channel], 0.75);
+            field(
+                x + 136.,
+                y,
+                (geometry.panel_width - 148) as f32,
+                format!("{:.3}", values[channel]),
+                Field::SpotLight(channel),
+            );
+        }
+        if e.spot_cone_page {
+            rect(x + 12., 510., (geometry.panel_width - 24) as f32, 26., 0.06);
+            border(x + 12., 510., (geometry.panel_width - 24) as f32, 26., 0.25);
+            label(base, x + 18., 515., "Aim at selection", 0.9);
+        }
+        label(
+            base,
+            x + 12.,
+            590.,
+            if e.spot_cone_page {
+                "Show properties"
+            } else {
+                "Show cone settings"
+            },
+            0.7,
+        );
+        for (i, name) in ["Next", "Add", "Remove"].into_iter().enumerate() {
+            let left = x + 12. + i as f32 * 78.;
+            rect(left, 609., 72., 26., 0.06);
+            border(left, 609., 72., 26., 0.25);
+            label(base, left + 6., 614., name, 0.95);
+        }
+    } else if e.lighting_view
         && e.point_light_index
             .is_some_and(|i| i < e.scene.point_lights.len())
     {
@@ -1281,6 +1395,32 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             (geometry.panel_width - 148) as f32,
             format!("{:.3}", e.scene.lighting.exposure),
             Field::Lighting(5),
+        );
+        label(base, x + 12., 652., "Spot lights", 0.75);
+        rect(
+            x + 136.,
+            647.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.06,
+        );
+        border(
+            x + 136.,
+            647.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.25,
+        );
+        label(
+            base,
+            x + 141.,
+            652.,
+            if e.scene.spot_lights.is_empty() {
+                "Add"
+            } else {
+                "Edit"
+            },
+            0.95,
         );
         label(base, x + 12., 616., "Point lights", 0.75);
         rect(

@@ -80,6 +80,11 @@ uniform vec3 view_up;
 uniform int point_count;
 uniform vec4 point_position[4];
 uniform vec4 point_color[4];
+uniform int spot_count;
+uniform vec4 spot_position[4];
+uniform vec4 spot_color[4];
+uniform vec4 spot_direction[4];
+uniform float spot_inner[4];
 uniform sampler2D shadow_map;
 uniform sampler2D shadow_map1;
 uniform sampler2D shadow_map2;
@@ -230,6 +235,23 @@ void main() {
                 * point_color[i].rgb * point_color[i].a * attenuation;
         }
     }
+    for (int i = 0; i < 4; ++i) {
+        if (i >= spot_count) break;
+        vec3 delta = spot_position[i].xyz - eye_pos;
+        float distance2 = dot(delta, delta);
+        float radius = spot_position[i].w;
+        if (distance2 > 0.000001 && distance2 < radius * radius) {
+            vec3 l = delta * inversesqrt(distance2);
+            float cone = dot(-l, spot_direction[i].xyz);
+            float t = clamp((cone - spot_direction[i].w) / max(spot_inner[i] - spot_direction[i].w, 0.000001), 0.0, 1.0);
+            float edge = t * t * (3.0 - 2.0 * t);
+            float ratio2 = distance2 / (radius * radius);
+            float falloff = 1.0 - ratio2 * ratio2;
+            float attenuation = falloff * falloff / max(distance2, 0.01);
+            direct += direct_brdf(n, view, l, color, f0, r, m)
+                * spot_color[i].rgb * spot_color[i].a * attenuation * edge;
+        }
+    }
     // A neutral sky and ground approximation in world space.
     vec3 up = normalize(view_up);
     vec3 ground = vec3(0.42, 0.39, 0.36);
@@ -299,6 +321,12 @@ struct Api {
     point_position: [i32; 4],
     point_color: [i32; 4],
     last_points: Option<PointBindings>,
+    spot_count: i32,
+    spot_position: [i32; 4],
+    spot_color: [i32; 4],
+    spot_direction: [i32; 4],
+    spot_inner: [i32; 4],
+    last_spots: Option<SpotBindings>,
     last_view_up: Option<[f32; 3]>,
     uniform_matrix: UniformMatrix,
     shadow_map: i32,
@@ -451,6 +479,12 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         point_position: std::array::from_fn(|i| loc(&format!("point_position[{i}]"))),
         point_color: std::array::from_fn(|i| loc(&format!("point_color[{i}]"))),
         last_points: None,
+        spot_count: loc("spot_count"),
+        spot_position: std::array::from_fn(|i| loc(&format!("spot_position[{i}]"))),
+        spot_color: std::array::from_fn(|i| loc(&format!("spot_color[{i}]"))),
+        spot_direction: std::array::from_fn(|i| loc(&format!("spot_direction[{i}]"))),
+        spot_inner: std::array::from_fn(|i| loc(&format!("spot_inner[{i}]"))),
+        last_spots: None,
         last_view_up: None,
         uniform_matrix,
         shadow_map: loc("shadow_map"),
@@ -481,6 +515,7 @@ unsafe fn log_error(get_log: GetInfoLog, id: u32, label: &str) {
 }
 
 thread_local! {
+    static SPOTS: Cell<SpotBindings> = const { Cell::new(SpotBindings { count: 0, positions: [[0.; 4]; 4], colors: [[0.; 4]; 4], directions: [[0.; 4]; 4], inner: [0.; 4] }) };
     static POINTS: Cell<PointBindings> = const { Cell::new(PointBindings { count: 0, positions: [[0.; 4]; 4], colors: [[0.; 4]; 4] }) };
     static VIEW_UP: Cell<[f32; 3]> = const { Cell::new([0., 1., 0.]) };
     static BOUND_SHADOWS: Cell<Option<[u32; 3]>> = const { Cell::new(None) };
@@ -495,6 +530,53 @@ struct PointBindings {
     count: usize,
     positions: [[f32; 4]; 4],
     colors: [[f32; 4]; 4],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct SpotBindings {
+    count: usize,
+    positions: [[f32; 4]; 4],
+    colors: [[f32; 4]; 4],
+    directions: [[f32; 4]; 4],
+    inner: [f32; 4],
+}
+
+pub fn set_spot_lights(lights: &[gana_core::SpotLight], view: [f32; 16]) {
+    let mut spots = SpotBindings {
+        count: lights.len().min(4),
+        positions: [[0.; 4]; 4],
+        colors: [[0.; 4]; 4],
+        directions: [[0.; 4]; 4],
+        inner: [0.; 4],
+    };
+    for (i, light) in lights.iter().take(spots.count).enumerate() {
+        let [x, y, z] = light.point.position;
+        spots.positions[i] = [
+            view[0] * x + view[4] * y + view[8] * z + view[12],
+            view[1] * x + view[5] * y + view[9] * z + view[13],
+            view[2] * x + view[6] * y + view[10] * z + view[14],
+            light.point.radius,
+        ];
+        let [r, g, b] = light.point.color;
+        spots.colors[i] = [r, g, b, light.point.intensity];
+        let [x, y, z] = light.direction;
+        let d = [
+            view[0] * x + view[4] * y + view[8] * z,
+            view[1] * x + view[5] * y + view[9] * z,
+            view[2] * x + view[6] * y + view[10] * z,
+        ];
+        let length = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if length > 1e-8 {
+            spots.directions[i] = [
+                d[0] / length,
+                d[1] / length,
+                d[2] / length,
+                light.outer_angle.to_radians().cos(),
+            ];
+            spots.inner[i] = light.inner_angle.to_radians().cos();
+        }
+    }
+    SPOTS.set(spots);
 }
 
 pub fn set_point_lights(lights: &[gana_core::PointLight], view: [f32; 16]) {
@@ -611,6 +693,20 @@ pub fn enable_mode(
                     (api.uniform4f)(api.point_color[i], r, g, b, intensity);
                 }
                 api.last_points = Some(points);
+            }
+            let spots = SPOTS.get();
+            if FORCE_UPLOAD.get() || api.last_spots != Some(spots) {
+                (api.uniform1i)(api.spot_count, spots.count as i32);
+                for i in 0..spots.count {
+                    let [x, y, z, radius] = spots.positions[i];
+                    (api.uniform4f)(api.spot_position[i], x, y, z, radius);
+                    let [r, g, b, intensity] = spots.colors[i];
+                    (api.uniform4f)(api.spot_color[i], r, g, b, intensity);
+                    let [x, y, z, outer] = spots.directions[i];
+                    (api.uniform4f)(api.spot_direction[i], x, y, z, outer);
+                    (api.uniform1f)(api.spot_inner[i], spots.inner[i]);
+                }
+                api.last_spots = Some(spots);
             }
             let up = VIEW_UP.get();
             if FORCE_UPLOAD.get() || api.last_view_up != Some(up) {
