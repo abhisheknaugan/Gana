@@ -23,6 +23,10 @@ mod normal_preview;
 #[cfg(windows)]
 mod render;
 #[cfg(windows)]
+mod shader_binary;
+#[cfg(any(windows, test))]
+mod shader_cache;
+#[cfg(windows)]
 mod shadows;
 #[cfg(any(windows, test))]
 mod terrain_toolbar;

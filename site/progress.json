@@ -2874,6 +2874,11 @@
         "name": "Shader caching",
         "checks": [
           {
+            "name": "Driver-specific OpenGL program binaries",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/shader_binary.rs#BinaryCache"
+          },
+          {
             "name": "Implement, test and document Shader caching",
             "status": "todo"
           }

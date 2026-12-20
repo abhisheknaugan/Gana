@@ -566,3 +566,7 @@ The runtime provides a frame-time controller with a smoothed timing history, hys
 ## CPU jobs
 
 The runtime offers a bounded worker pool for independent tasks. Jobs return typed results, support cooperative cancellation and isolate panics so workers can continue. A full queue returns an error to the caller.
+
+## Shader program cache
+
+The Windows viewport can reuse OpenGL program binaries when the driver supports them. The cache key includes driver identity, shader source and binding layout. Invalid or rejected entries fall back to compilation. Set GANA_SHADER_CACHE to override the cache directory.

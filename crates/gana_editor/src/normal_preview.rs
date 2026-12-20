@@ -379,72 +379,88 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
     let uniform3f = load!("glUniform3f", Uniform3f);
     let uniform_matrix = load!("glUniformMatrix4fv", UniformMatrix);
     let active_texture = load!("glActiveTexture", ActiveTexture);
-    let mut shaders = Vec::new();
-    for (kind, text) in [
-        (
-            0x8b31,
-            if depth_only {
-                DEPTH_INSTANCE_VERTEX
-            } else if instanced {
-                INSTANCE_VERTEX
-            } else {
-                VERTEX
-            },
-        ),
-        (0x8b30, if depth_only { DEPTH_FRAGMENT } else { FRAGMENT }),
-    ] {
-        let shader = create(kind);
-        let ptr = text.as_ptr();
-        let len = text.len() as i32;
-        source(shader, 1, &ptr, &len);
-        compile(shader);
-        let mut ok = 0;
-        shader_iv(shader, 0x8b81, &mut ok);
-        if ok == 0 {
-            log_error(shader_log, shader, "Normal preview shader");
-            delete_shader(shader);
-            for s in shaders {
-                delete_shader(s);
-            }
+    let vertex = if depth_only {
+        DEPTH_INSTANCE_VERTEX
+    } else if instanced {
+        INSTANCE_VERTEX
+    } else {
+        VERTEX
+    };
+    let fragment = if depth_only { DEPTH_FRAGMENT } else { FRAGMENT };
+    let cache = crate::shader_binary::BinaryCache::new(vertex, fragment, instanced);
+    let mut program = create_program();
+    if program == 0 {
+        return None;
+    }
+    let loaded = cache.as_ref().is_some_and(|c| c.load(program, program_iv));
+    if !loaded {
+        // A rejected binary may leave the program in an invalid state.
+        delete_program(program);
+        program = create_program();
+        if program == 0 {
             return None;
         }
-        shaders.push(shader);
-    }
-    let program = create_program();
-    for &s in &shaders {
-        attach(program, s);
-    }
-    if let Some(bind) = bind_attrib {
-        for (index, name) in [
-            "vertex_position",
-            "vertex_normal",
-            "vertex_uv",
-            "model0",
-            "model1",
-            "model2",
-            "model3",
-            "normal0",
-            "normal1",
-            "normal2",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let mut bytes = name.as_bytes().to_vec();
-            bytes.push(0);
-            bind(program, index as u32, bytes.as_ptr());
+        if let Some(cache) = &cache {
+            cache.hint(program);
         }
-    }
-    link(program);
-    for s in shaders {
-        delete_shader(s);
-    }
-    let mut ok = 0;
-    program_iv(program, 0x8b82, &mut ok);
-    if ok == 0 {
-        log_error(program_log, program, "Normal preview program");
-        delete_program(program);
-        return None;
+        let mut shaders = Vec::new();
+        for (kind, text) in [(0x8b31, vertex), (0x8b30, fragment)] {
+            let shader = create(kind);
+            let ptr = text.as_ptr();
+            let len = text.len() as i32;
+            source(shader, 1, &ptr, &len);
+            compile(shader);
+            let mut ok = 0;
+            shader_iv(shader, 0x8b81, &mut ok);
+            if ok == 0 {
+                log_error(shader_log, shader, "Normal preview shader");
+                delete_shader(shader);
+                for s in shaders {
+                    delete_shader(s);
+                }
+                delete_program(program);
+                return None;
+            }
+            shaders.push(shader);
+        }
+        for &s in &shaders {
+            attach(program, s);
+        }
+        if let Some(bind) = bind_attrib {
+            for (index, name) in [
+                "vertex_position",
+                "vertex_normal",
+                "vertex_uv",
+                "model0",
+                "model1",
+                "model2",
+                "model3",
+                "normal0",
+                "normal1",
+                "normal2",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let mut bytes = name.as_bytes().to_vec();
+                bytes.push(0);
+                bind(program, index as u32, bytes.as_ptr());
+            }
+        }
+        link(program);
+        for s in shaders {
+            delete_shader(s);
+        }
+        let mut ok = 0;
+        program_iv(program, 0x8b82, &mut ok);
+        if ok == 0 {
+            log_error(program_log, program, "Normal preview program");
+            delete_program(program);
+            return None;
+        }
+        if let Some(cache) = &cache {
+            cache.save(program, program_iv);
+        }
     }
     let loc = |name: &str| {
         let mut bytes = name.as_bytes().to_vec();
