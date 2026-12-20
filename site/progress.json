@@ -1600,6 +1600,11 @@
         "name": "Raycasts and shape casts",
         "checks": [
           {
+            "name": "Static triangle mesh ray queries",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/mesh_collision.rs#MeshCollision"
+          },
+          {
             "name": "Raycast transformed box colliders",
             "status": "done",
             "evidence": "crates/gana_runtime/src/collision.rs#box_rays_and_trigger_transitions_follow_transforms"

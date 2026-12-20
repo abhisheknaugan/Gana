@@ -21,6 +21,7 @@ mod interpolation;
 mod jobs;
 mod localization;
 mod memory;
+mod mesh_collision;
 mod morph;
 mod navigation;
 mod network_debug;
@@ -76,6 +77,7 @@ pub use interpolation::{PoseInterpolator, RemotePose};
 pub use jobs::{CancelToken, Job, JobError, JobPool};
 pub use localization::{format_message, LocalizationCatalog, PluralForm, PluralRule};
 pub use memory::{MemoryKind, MemoryReservation, MemorySnapshot, MemoryTracker, MemoryUsage};
+pub use mesh_collision::MeshCollision;
 pub use morph::morph_vertices;
 pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,

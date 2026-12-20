@@ -594,3 +594,7 @@ The core projects weighted linear radiance samples into second-order spherical h
 ## Asset search
 
 The asset panel filters scene asset names or project paths by case-insensitive search terms. Click the search field, type and press Enter. Clear the field to show all assets. Selecting a filtered row still places the corresponding asset.
+
+## Static mesh collision
+
+MeshCollision builds shared local-space bounds trees for explicitly selected static mesh objects. Ray queries handle transformed instances and return the nearest two-sided triangle hit. Swept mesh collision and automatic scene integration remain open.

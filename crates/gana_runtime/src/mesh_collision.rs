@@ -1,0 +1,345 @@
+//! Static triangle mesh ray queries with shared local-space bounds hierarchies.
+use crate::ColliderHit;
+use gana_core::{Affine, Scene};
+use std::{collections::HashMap, sync::Arc};
+
+type V = [f32; 3];
+type Bounds = [V; 2];
+
+fn sub(a: V, b: V) -> V {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn dot(a: V, b: V) -> f32 {
+    (0..3).map(|i| a[i] * b[i]).sum()
+}
+fn cross(a: V, b: V) -> V {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn union(a: Bounds, b: Bounds) -> Bounds {
+    [
+        std::array::from_fn(|i| a[0][i].min(b[0][i])),
+        std::array::from_fn(|i| a[1][i].max(b[1][i])),
+    ]
+}
+fn ray_box(bounds: Bounds, origin: V, direction: V, max: f32) -> bool {
+    let (mut near, mut far) = (0.0_f32, max);
+    for i in 0..3 {
+        if direction[i] == 0.0 {
+            if origin[i] < bounds[0][i] || origin[i] > bounds[1][i] {
+                return false;
+            }
+        } else {
+            let a = (bounds[0][i] - origin[i]) / direction[i];
+            let b = (bounds[1][i] - origin[i]) / direction[i];
+            near = near.max(a.min(b));
+            far = far.min(a.max(b));
+            if near > far {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[derive(Clone)]
+struct Triangle {
+    points: [V; 3],
+    bounds: Bounds,
+}
+struct Node {
+    bounds: Bounds,
+    range: std::ops::Range<usize>,
+    children: Option<[usize; 2]>,
+}
+struct Tree {
+    triangles: Vec<Triangle>,
+    nodes: Vec<Node>,
+}
+
+impl Tree {
+    fn new(mesh: &gana_core::Mesh) -> Option<Self> {
+        let mut triangles = Vec::new();
+        for face in mesh.triangles() {
+            let points = face.map(|i| mesh.vertices()[i as usize]);
+            let normal = cross(sub(points[1], points[0]), sub(points[2], points[0]));
+            if dot(normal, normal) <= 1e-20 {
+                continue;
+            }
+            let bounds = points
+                .iter()
+                .skip(1)
+                .fold([points[0]; 2], |b, &p| union(b, [p; 2]));
+            triangles.push(Triangle { points, bounds });
+        }
+        if triangles.is_empty() {
+            return None;
+        }
+        let mut tree = Self {
+            triangles,
+            nodes: Vec::new(),
+        };
+        tree.split(0, tree.triangles.len());
+        Some(tree)
+    }
+    fn split(&mut self, start: usize, end: usize) -> usize {
+        let bounds = self.triangles[start + 1..end]
+            .iter()
+            .fold(self.triangles[start].bounds, |b, t| union(b, t.bounds));
+        let index = self.nodes.len();
+        self.nodes.push(Node {
+            bounds,
+            range: start..end,
+            children: None,
+        });
+        if end - start > 8 {
+            let axis = (0..3)
+                .max_by(|&a, &b| {
+                    (bounds[1][a] - bounds[0][a]).total_cmp(&(bounds[1][b] - bounds[0][b]))
+                })
+                .unwrap();
+            self.triangles[start..end].sort_unstable_by(|a, b| {
+                let center = |t: &Triangle| t.bounds[0][axis] * 0.5 + t.bounds[1][axis] * 0.5;
+                center(a).total_cmp(&center(b))
+            });
+            let mid = start + (end - start) / 2;
+            let children = [self.split(start, mid), self.split(mid, end)];
+            self.nodes[index].children = Some(children);
+        }
+        index
+    }
+    fn ray(&self, origin: V, direction: V, max: f32) -> Option<(f32, V)> {
+        let mut best: Option<(f32, V)> = None;
+        let mut stack = vec![0];
+        while let Some(i) = stack.pop() {
+            let node = &self.nodes[i];
+            let limit = best.map_or(max, |h| h.0);
+            if !ray_box(node.bounds, origin, direction, limit) {
+                continue;
+            }
+            if let Some([left, right]) = node.children {
+                stack.push(right);
+                stack.push(left);
+            } else {
+                for triangle in &self.triangles[node.range.clone()] {
+                    let [a, b, c] = triangle.points;
+                    let edge1 = sub(b, a);
+                    let edge2 = sub(c, a);
+                    let p = cross(direction, edge2);
+                    let det = dot(edge1, p);
+                    if det.abs() < 1e-10 {
+                        continue;
+                    }
+                    let inv = 1.0 / det;
+                    let t = sub(origin, a);
+                    let u = dot(t, p) * inv;
+                    if !(0.0..=1.0).contains(&u) {
+                        continue;
+                    }
+                    let q = cross(t, edge1);
+                    let v = dot(direction, q) * inv;
+                    if v < 0.0 || u + v > 1.0 {
+                        continue;
+                    }
+                    let distance = dot(edge2, q) * inv;
+                    if distance >= 0.0 && distance <= best.map_or(max, |h| h.0) {
+                        best = Some((distance, cross(edge1, edge2)));
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
+struct Instance {
+    object: u64,
+    inverse: Affine,
+    normal: Affine,
+    tree: Arc<Tree>,
+}
+
+#[derive(Default)]
+pub struct MeshCollision {
+    instances: Vec<Instance>,
+}
+
+impl MeshCollision {
+    /// Build collision only for explicitly selected static mesh objects.
+    pub fn from_scene(scene: &Scene, objects: &[u64]) -> Result<Self, String> {
+        let transforms = scene.world_transforms()?;
+        let mut trees = HashMap::<u64, Arc<Tree>>::new();
+        let mut instances = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for &id in objects {
+            if !seen.insert(id) {
+                return Err("Duplicate mesh collider".into());
+            }
+            let index = scene
+                .objects
+                .iter()
+                .position(|o| o.id == id)
+                .ok_or("Missing mesh collider object")?;
+            let mesh = scene.objects[index]
+                .mesh
+                .and_then(|m| scene.asset(m))
+                .ok_or("Missing collider mesh")?;
+            let world = transforms[index];
+            let inverse = world.inverse().ok_or("Invalid collider transform")?;
+            let normal = world
+                .normal_transform()
+                .ok_or("Invalid collider normal transform")?;
+            let tree = if let Some(tree) = trees.get(&mesh.id) {
+                Arc::clone(tree)
+            } else {
+                let tree =
+                    Arc::new(Tree::new(&mesh.mesh).ok_or("Collider mesh has no usable triangles")?);
+                trees.insert(mesh.id, Arc::clone(&tree));
+                tree
+            };
+            instances.push(Instance {
+                object: id,
+                inverse,
+                normal,
+                tree,
+            });
+        }
+        Ok(Self { instances })
+    }
+
+    /// Two-sided raycast. The returned normal faces against the ray.
+    pub fn raycast(
+        &self,
+        origin: V,
+        direction: V,
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Option<ColliderHit>, String> {
+        let length = dot(direction, direction).sqrt();
+        if !origin.iter().chain(&direction).all(|v| v.is_finite())
+            || !length.is_finite()
+            || length < 1e-8
+            || !max.is_finite()
+            || max < 0.0
+        {
+            return Err("Invalid mesh ray".into());
+        }
+        let direction = direction.map(|v| v / length);
+        let mut best: Option<ColliderHit> = None;
+        for instance in &self.instances {
+            if exclude == Some(instance.object) {
+                continue;
+            }
+            let o = instance.inverse.point(origin);
+            let d = instance.inverse.vector(direction);
+            let Some((distance, local_normal)) =
+                instance.tree.ray(o, d, best.map_or(max, |h| h.distance))
+            else {
+                continue;
+            };
+            if best.is_some_and(|h| distance == h.distance && instance.object >= h.object) {
+                continue;
+            }
+            let n = instance.normal.vector(local_normal);
+            let len = dot(n, n).sqrt();
+            if !len.is_finite() || len < 1e-10 {
+                continue;
+            }
+            let mut normal = n.map(|v| v / len);
+            if dot(normal, direction) > 0.0 {
+                normal = normal.map(|v| -v);
+            }
+            best = Some(ColliderHit {
+                object: instance.object,
+                distance,
+                normal,
+                position: std::array::from_fn(|i| origin[i] + direction[i] * distance),
+            });
+        }
+        Ok(best)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+
+    fn scene() -> Scene {
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let mut scene = Scene::default();
+        let id = scene
+            .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        for (object, z) in [(1, 2.), (2, 5.)] {
+            scene.objects.push(SceneObject {
+                id: object,
+                parent: None,
+                mesh: Some(id),
+                material: None,
+                name: "Triangle".into(),
+                transform: Transform {
+                    position: [0., 0., z],
+                    scale: [2., 3., 1.],
+                    ..Default::default()
+                },
+            });
+        }
+        scene
+    }
+
+    #[test]
+    fn nearest_hit_respects_scale_exclusion_and_distance() {
+        let world = MeshCollision::from_scene(&scene(), &[1, 2]).unwrap();
+        let hit = world
+            .raycast([0.5, 0.5, 0.], [0., 0., 2.], 10., None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.object, 1);
+        assert_eq!(hit.distance, 2.);
+        assert_eq!(hit.normal, [0., 0., -1.]);
+        assert_eq!(
+            world
+                .raycast([0.5, 0.5, 0.], [0., 0., 1.], 10., Some(1))
+                .unwrap()
+                .unwrap()
+                .object,
+            2
+        );
+        assert!(world
+            .raycast([0.5, 0.5, 0.], [0., 0., 1.], 1., None)
+            .unwrap()
+            .is_none());
+        assert!(world.raycast([0., 0., 0.], [0.; 3], 1., None).is_err());
+    }
+
+    #[test]
+    fn rejects_missing_and_duplicate_objects() {
+        assert!(MeshCollision::from_scene(&scene(), &[3]).is_err());
+        assert!(MeshCollision::from_scene(&scene(), &[1, 1]).is_err());
+    }
+
+    #[test]
+    fn play_session_installs_mesh_queries_atomically() {
+        let mut session = crate::PlaySession::new(&scene(), [0.; 3]).unwrap();
+        session.set_mesh_colliders(&[1]).unwrap();
+        assert!(session.set_mesh_colliders(&[3]).is_err());
+        let hit = session
+            .raycast_colliders([0.5, 0.5, 0.], [0., 0., 1.], 10., false, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.object, 1);
+        session.set_mesh_colliders(&[]).unwrap();
+        assert!(session
+            .raycast_colliders([0.5, 0.5, 0.], [0., 0., 1.], 10., false, None)
+            .unwrap()
+            .is_none());
+    }
+}

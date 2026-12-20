@@ -25,6 +25,7 @@ pub struct PlaySession {
     dynamic_overlaps: HashSet<(u64, u64)>,
     trigger_events: Vec<TriggerEvent>,
     terrain: TerrainCollision,
+    mesh_collision: crate::MeshCollision,
     graph: Option<(Program, GraphState)>,
     graph_signals: Vec<u32>,
 }
@@ -47,6 +48,7 @@ impl PlaySession {
             dynamic_overlaps: HashSet::new(),
             trigger_events: Vec::new(),
             terrain: TerrainCollision::new(scene)?,
+            mesh_collision: crate::MeshCollision::default(),
             graph: None,
             graph_signals: Vec::new(),
         };
@@ -136,6 +138,48 @@ impl PlaySession {
     /// The simulation snapshot, including the current positions of dynamic boxes.
     pub fn scene(&self) -> &Scene {
         &self.scene
+    }
+
+    /// Replace static mesh ray colliders after validating all selected objects.
+    pub fn set_mesh_colliders(&mut self, objects: &[u64]) -> Result<(), String> {
+        if objects
+            .iter()
+            .any(|id| self.body_objects.iter().any(|(_, body)| body == id))
+        {
+            return Err("Dynamic bodies cannot use static mesh colliders".into());
+        }
+        let collision = crate::MeshCollision::from_scene(&self.scene, objects)?;
+        self.mesh_collision = collision;
+        Ok(())
+    }
+
+    /// Query box bodies and explicitly registered static meshes. Terrain uses its own surface queries.
+    pub fn raycast_colliders(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Option<crate::ColliderHit>, String> {
+        let mut best = self
+            .mesh_collision
+            .raycast(origin, direction, distance, exclude)?;
+        let mut consider = |hit: Option<crate::ColliderHit>| {
+            if let Some(hit) = hit {
+                if best.is_none_or(|old| (hit.distance, hit.object) < (old.distance, old.object)) {
+                    best = Some(hit);
+                }
+            }
+        };
+        if let Some(world) = &self.colliders {
+            consider(world.raycast(origin, direction, distance, include_triggers, exclude)?);
+        }
+        if let Some(bodies) = &self.dynamics {
+            let world = CollisionWorld::dynamic_queries(bodies);
+            consider(world.raycast(origin, direction, distance, include_triggers, exclude)?);
+        }
+        Ok(best)
     }
 
     /// Events are ordered by simulation tick, then by trigger and object ID.
