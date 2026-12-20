@@ -19,10 +19,16 @@ def safe_name(name: str) -> str:
     return path.as_posix()
 
 
-def package(executable: Path, assets: Path | None, output: Path, platform: str) -> None:
+def package(executable: Path, assets: Path | None, output: Path, platform: str,
+            scene: Path | None = None) -> None:
     if not executable.is_file() or executable.is_symlink() or not platform:
         raise ValueError("A regular executable and platform are required")
-    files = [(safe_name("bin/" + executable.name), executable, True)]
+    if scene is not None and (not scene.is_file() or scene.is_symlink()):
+        raise ValueError("Scene must be a regular file")
+    binary_name = ("gana_player" + executable.suffix) if scene else executable.name
+    files = [(safe_name("bin/" + binary_name), executable, True)]
+    if scene:
+        files.append(("assets/main.gana-scene", scene, False))
     if assets is not None:
         if not assets.is_dir() or assets.is_symlink():
             raise ValueError("Assets must be a regular directory")
@@ -39,6 +45,9 @@ def package(executable: Path, assets: Path | None, output: Path, platform: str) 
     if any(size > MAX_FILE for size in sizes) or sum(sizes) > MAX_TOTAL:
         raise ValueError("Package exceeds size limit")
     manifest = {"format": 1, "platform": platform, "files": {}}
+    if scene:
+        manifest["entrypoint"] = "bin/" + binary_name
+        manifest["scene"] = "assets/main.gana-scene"
     # Exclusive creation protects existing packages from accidental replacement.
     stream = output.open("xb")
     try:
@@ -83,6 +92,11 @@ def verify(path: Path) -> None:
         manifest = json.loads(archive.read("manifest.json"))
         if manifest.get("format") != 1 or set(manifest.get("files", {})) != set(names) - {"manifest.json"}:
             raise ValueError("Invalid package manifest")
+        if "entrypoint" in manifest or "scene" in manifest:
+            if (manifest.get("entrypoint") not in manifest["files"]
+                    or manifest.get("scene") != "assets/main.gana-scene"
+                    or manifest["scene"] not in manifest["files"]):
+                raise ValueError("Invalid player entrypoint")
         for name, entry in manifest["files"].items():
             digest, size = hashlib.sha256(), 0
             with archive.open(name) as source:
@@ -100,13 +114,14 @@ def main() -> None:
     build.add_argument("executable", type=Path)
     build.add_argument("output", type=Path)
     build.add_argument("--assets", type=Path)
+    build.add_argument("--scene", type=Path)
     build.add_argument("--platform", required=True)
     check = commands.add_parser("verify")
     check.add_argument("package", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "build":
-            package(args.executable, args.assets, args.output, args.platform)
+            package(args.executable, args.assets, args.output, args.platform, args.scene)
         else:
             verify(args.package)
     except (ValueError, OSError, KeyError, zipfile.BadZipFile) as error:

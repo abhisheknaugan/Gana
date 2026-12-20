@@ -598,3 +598,7 @@ The asset panel filters scene asset names or project paths by case-insensitive s
 ## Static mesh collision
 
 MeshCollision builds shared local-space bounds trees for explicitly selected static mesh objects. Ray queries handle transformed instances and return the nearest two-sided triangle hit. Swept mesh collision and automatic scene integration remain open.
+
+## Playable game folder export
+
+The editor can export a scene and a copy of the Windows executable into a new game folder. The player loads its scene without editor panels. Existing folders are preserved. Use a release build for distribution. The command line packager also accepts a scene.

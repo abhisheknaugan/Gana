@@ -12,6 +12,7 @@ pub type Gizmo = (ScreenPoint, [ScreenPoint; 3]);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     PlayScene,
+    ExportPlayer,
     PausePlay,
     StopPlay,
     StepPlay,
@@ -171,7 +172,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 158] = [
+pub const COMMANDS: [(Command, &str, &str); 159] = [
     (
         Command::SaveNavigationPreview,
         "Save terrain navigation",
@@ -199,6 +200,7 @@ pub const COMMANDS: [(Command, &str, &str); 158] = [
     (Command::WorldLargerCells, "Increase world cell size", ""),
     (Command::WorldSmallerCells, "Decrease world cell size", ""),
     (Command::PlayScene, "Play scene", ""),
+    (Command::ExportPlayer, "Export playable game", ""),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
     (Command::StepPlay, "Step play", "."),
@@ -492,6 +494,7 @@ pub struct Drag {
 }
 
 pub struct Editor {
+    pub player_mode: bool,
     pub character_preview: Option<Box<crate::character_preview::CharacterPreview>>,
     pub navigation_preview: Option<NavigationPreview>,
     pub world_preview: Option<Box<crate::world_preview::WorldPreview>>,
@@ -560,6 +563,7 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            player_mode: false,
             character_preview: None,
             navigation_preview: None,
             world_preview: None,

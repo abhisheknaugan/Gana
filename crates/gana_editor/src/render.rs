@@ -663,29 +663,35 @@ fn world(
     } else {
         None
     };
-    unsafe {
-        glBegin(LINES);
-    }
-    for i in -50..=50 {
-        let c = if i == 0 {
-            0.40
-        } else if i % 5 == 0 {
-            0.23
-        } else {
-            0.13
-        };
-        color(c);
-        let n = i as f32;
-        vertex([n, 0., -50.]);
-        vertex([n, 0., 50.]);
-        vertex([-50., 0., n]);
-        vertex([50., 0., n]);
-    }
-    unsafe {
-        glEnd();
+    if !e.player_mode {
+        unsafe {
+            glBegin(LINES);
+        }
+        for i in -50..=50 {
+            let c = if i == 0 {
+                0.40
+            } else if i % 5 == 0 {
+                0.23
+            } else {
+                0.13
+            };
+            color(c);
+            let n = i as f32;
+            vertex([n, 0., -50.]);
+            vertex([n, 0., 50.]);
+            vertex([-50., 0., n]);
+            vertex([50., 0., n]);
+        }
+        unsafe {
+            glEnd();
+        }
     }
     // Draw over the grid before scene objects so shadows remain visible on its lines.
-    if shadow.is_some() && e.scene.lighting.direction[1] > 0.001 && light.intensity > 0. {
+    if !e.player_mode
+        && shadow.is_some()
+        && e.scene.lighting.direction[1] > 0.001
+        && light.intensity > 0.
+    {
         let shader = normal_preview::enable(
             normal_preview::PreviewTextures::default(),
             Material::default(),
@@ -1266,15 +1272,20 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     let geometry = e.dock.geometry_in(w, h);
     let vx = geometry.viewport_x;
     let vw = geometry.viewport_width;
-    let vh = (h - TOP - BOTTOM).max(1);
+    let viewport_bottom = if e.player_mode { 0 } else { BOTTOM };
+    let vh = if e.player_mode {
+        h
+    } else {
+        (h - TOP - BOTTOM).max(1)
+    };
     unsafe {
         glDisable(SCISSOR);
         glViewport(0, 0, w, h);
         glClearColor(0.025, 0.025, 0.025, 1.);
         glClear(COLOR | DEPTH);
-        glViewport(vx, BOTTOM, vw, vh);
+        glViewport(vx, viewport_bottom, vw, vh);
         glEnable(SCISSOR);
-        glScissor(vx, BOTTOM, vw, vh);
+        glScissor(vx, viewport_bottom, vw, vh);
         glClearColor(0.045, 0.045, 0.045, 1.);
         glClear(COLOR | DEPTH);
         glDisable(SCISSOR);
@@ -1336,9 +1347,12 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         );
     }
     unsafe {
-        glViewport(vx, BOTTOM, vw, vh);
+        glViewport(vx, viewport_bottom, vw, vh);
     }
     world(e, &transforms, &visible, &frustum);
+    if e.player_mode {
+        return;
+    }
     draw_navigation(e, &transforms);
     unsafe {
         glDisable(DEPTH_TEST);

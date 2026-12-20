@@ -20,6 +20,8 @@ mod mesh_buffer;
 mod native;
 #[cfg(windows)]
 mod normal_preview;
+#[cfg(any(windows, test))]
+mod player_export;
 #[cfg(windows)]
 mod render;
 #[cfg(windows)]

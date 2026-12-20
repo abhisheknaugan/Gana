@@ -2633,6 +2633,11 @@
         "name": "Standalone packaging",
         "checks": [
           {
+            "name": "Playable game folder export",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/player_export.rs#export"
+          },
+          {
             "name": "Build and verify Windows editor packages in CI",
             "status": "done",
             "evidence": ".github/workflows/release.yml#actions/upload-artifact"

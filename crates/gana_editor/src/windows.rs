@@ -1075,6 +1075,20 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 }
             }
         }
+        Command::ExportPlayer => {
+            if let Some(parent) = choose_folder(hwnd, "Choose a parent folder for the game") {
+                let result = std::env::current_exe()
+                    .map_err(|e| e.to_string())
+                    .and_then(|exe| crate::player_export::export(&parent, &exe, &e.scene));
+                match result {
+                    Ok(path) => e.status = format!("Game exported to {}", path.display()),
+                    Err(error) => {
+                        e.status = error.clone();
+                        alert(hwnd, &error);
+                    }
+                }
+            }
+        }
         Command::PausePlay => e.toggle_play_pause(),
         Command::StopPlay => {
             e.stop_play();
@@ -2460,7 +2474,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
         }
         if e.play.is_some() {
-            if msg == DOWN {
+            if msg == DOWN && !e.player_mode {
                 let (x, y) = xy(lp);
                 if tooltip::hit(x, y)
                     .is_some_and(|i| tooltip::TOOLS[i].command == Some(Command::PlayScene))
@@ -2480,6 +2494,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 if lp & (1 << 30) == 0 {
                     match wp {
                         27 => {
+                            if e.player_mode {
+                                PostMessageW(hwnd, CLOSE, 0, 0);
+                                return true;
+                            }
                             e.stop_play();
                             KillTimer(hwnd, 3);
                             if e.right_drag.take().is_some() {
@@ -3261,6 +3279,55 @@ pub fn run() -> Result<(), String> {
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
+    let player_smoke = std::env::args().any(|a| a == "--player-smoke-test");
+    let mut args = std::env::args_os().skip(1);
+    let mut player_path = None;
+    while let Some(arg) = args.next() {
+        if arg == "--play-scene" {
+            player_path = Some(std::path::PathBuf::from(
+                args.next()
+                    .ok_or("Expected a scene path after --play-scene")?,
+            ));
+            break;
+        }
+    }
+    if player_path.is_none()
+        && std::env::current_exe()
+            .ok()
+            .is_some_and(|p| p.file_stem().is_some_and(|name| name == "gana_player"))
+    {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        player_path = Some(
+            exe.parent()
+                .and_then(|p| p.parent())
+                .ok_or("Invalid player location")?
+                .join("assets")
+                .join("main.gana-scene"),
+        );
+    }
+    let player_mode = player_path.is_some() || player_smoke;
+    if player_mode {
+        if let Some(path) = player_path {
+            let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+            let mut text = String::new();
+            use std::io::Read;
+            file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
+                .read_to_string(&mut text)
+                .map_err(|e| e.to_string())?;
+            if text.len() > scene_io::MAX_SCENE_BYTES {
+                return Err("Scene exceeds the size limit".into());
+            }
+            let scene = scene_io::decode(&text)?;
+            editor.replace_scene(scene, Some(path));
+        }
+        editor.player_mode = true;
+        editor.dock.visible = false;
+        editor.selected = None;
+        editor.start_play();
+        if editor.play.is_none() {
+            return Err(editor.status.clone());
+        }
+    }
     if character_smoke {
         let source = gana_assets::import_first_gltf_character(std::path::Path::new(
             "examples/assets/animated-character.gltf",
@@ -3329,7 +3396,7 @@ pub fn run() -> Result<(), String> {
     let detached_smoke = std::env::args().any(|a| a == "--detached-inspector-smoke-test");
     let float_smoke = std::env::args().any(|a| a == "--floating-inspector-smoke-test");
     let scene_smoke = std::env::args().any(|a| a == "--scene-only-smoke-test");
-    let interactive = !std::env::args().skip(1).any(|a| a.starts_with("--"));
+    let interactive = !editor.player_mode && !std::env::args().skip(1).any(|a| a.starts_with("--"));
     let layout_path = if interactive {
         dock::layout_path()
     } else {
@@ -3639,7 +3706,12 @@ pub fn run() -> Result<(), String> {
         let hwnd = CreateWindowExW(
             0,
             class_name.as_ptr(),
-            wide("gana -- Untitled").as_ptr(),
+            wide(if editor.player_mode {
+                "Gana Player"
+            } else {
+                "gana - Untitled"
+            })
+            .as_ptr(),
             0x00cf0000,
             i32::MIN,
             i32::MIN,
@@ -3693,6 +3765,7 @@ pub fn run() -> Result<(), String> {
             || world_preview_smoke
             || world_terrain_smoke
             || navigation_smoke
+            || player_smoke
             || std::env::args().any(|a| a == "--smoke-test");
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
@@ -3741,6 +3814,9 @@ pub fn run() -> Result<(), String> {
         });
         PostMessageW(hwnd, PANEL_SYNC, 0, 0);
         ShowWindow(hwnd, 1);
+        if player_mode {
+            SetTimer(hwnd, 3, 16, 0);
+        }
         UpdateWindow(hwnd);
         let mut msg = Msg::default();
         loop {
