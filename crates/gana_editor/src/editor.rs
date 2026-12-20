@@ -15,6 +15,11 @@ pub enum Command {
     PausePlay,
     StopPlay,
     StepPlay,
+    AddBoxCollider,
+    ToggleColliderTrigger,
+    RemoveBoxCollider,
+    GrowBoxCollider,
+    ShrinkBoxCollider,
     New,
     Open,
     Save,
@@ -115,11 +120,16 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 102] = [
+pub const COMMANDS: [(Command, &str, &str); 107] = [
     (Command::PlayScene, "Play scene", ""),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
     (Command::StepPlay, "Step play", "."),
+    (Command::AddBoxCollider, "Add box collider", ""),
+    (Command::ToggleColliderTrigger, "Toggle box trigger", ""),
+    (Command::RemoveBoxCollider, "Remove box collider", ""),
+    (Command::GrowBoxCollider, "Increase box collider size", ""),
+    (Command::ShrinkBoxCollider, "Decrease box collider size", ""),
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -495,7 +505,11 @@ impl Editor {
             let height = field.surface_at(0., 0.).ok_or("Invalid terrain center")?.0;
             let mut spawn = world[index].point([0., height, 0.]);
             spawn[1] += 0.05;
-            let mut play = gana_runtime::PlaySession::new(&self.scene, spawn)?;
+            let mut play = gana_runtime::PlaySession::new_with_colliders(
+                &self.scene,
+                spawn,
+                &self.scene.box_colliders,
+            )?;
             use gana_runtime::Action;
             for (key, action) in [
                 (65, Action::Left),
@@ -573,6 +587,64 @@ impl Editor {
                 self.camera = camera;
             }
             self.status = "Play stopped".into();
+        }
+    }
+
+    /// Edit the selected object's local box collider.
+    pub fn edit_box_collider(&mut self, action: u8) {
+        let result = (|| -> Result<Option<Vec<gana_core::BoxCollider>>, String> {
+            let object = self
+                .selected
+                .and_then(|i| self.scene.objects.get(i))
+                .ok_or("Select an object first")?;
+            let mut boxes = self.scene.box_colliders.clone();
+            let index = boxes.iter().position(|c| c.object == object.id);
+            if action == 0 {
+                if index.is_some() {
+                    return Ok(None);
+                }
+                if boxes.len() >= 4096 {
+                    return Err("Box collider limit reached".into());
+                }
+                let bounds = object
+                    .mesh
+                    .and_then(|id| self.scene.asset(id))
+                    .map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
+                let half_extents =
+                    std::array::from_fn(|i| bounds[0][i].abs().max(bounds[1][i].abs()).max(0.001));
+                let collider = gana_core::BoxCollider {
+                    object: object.id,
+                    half_extents,
+                    trigger: false,
+                };
+                collider.validate()?;
+                boxes.push(collider);
+            } else {
+                let i = index.ok_or("Add a box collider first")?;
+                match action {
+                    1 => boxes[i].trigger = !boxes[i].trigger,
+                    2 => {
+                        boxes.remove(i);
+                    }
+                    3 | 4 => {
+                        let factor = if action == 3 { 1.25 } else { 0.8 };
+                        boxes[i].half_extents = boxes[i]
+                            .half_extents
+                            .map(|v| (v * factor).clamp(0.001, 1000.));
+                    }
+                    _ => return Err("Invalid collider action".into()),
+                }
+            }
+            Ok(Some(boxes))
+        })();
+        match result {
+            Ok(Some(boxes)) => {
+                self.checkpoint();
+                self.scene.box_colliders = boxes;
+                self.status = "Box collider updated".into();
+            }
+            Ok(None) => self.status = "Object already has a box collider".into(),
+            Err(error) => self.status = error,
         }
     }
 
@@ -1285,7 +1357,29 @@ impl Editor {
         match result {
             Ok(copies) if !copies.is_empty() => {
                 let count = copies.len();
+                let source = self
+                    .selected
+                    .and_then(|i| self.scene.objects.get(i))
+                    .map(|o| o.id);
+                let collider = self
+                    .scene
+                    .box_colliders
+                    .iter()
+                    .find(|c| Some(c.object) == source)
+                    .copied();
+                if collider.is_some() && self.scene.box_colliders.len() + count > 4096 {
+                    self.status = "Box collider limit reached".into();
+                    return;
+                }
                 self.checkpoint();
+                if let Some(collider) = collider {
+                    self.scene.box_colliders.extend(copies.iter().map(|o| {
+                        gana_core::BoxCollider {
+                            object: o.id,
+                            ..collider
+                        }
+                    }));
+                }
                 self.scene.objects.extend(copies);
                 self.status = format!("Scattered {count} objects on terrain");
             }
@@ -1643,6 +1737,20 @@ impl Editor {
             .enumerate()
             .map(|(n, &i)| (self.scene.objects[i].id, first + n as u64))
             .collect();
+        let colliders: Vec<_> = self
+            .scene
+            .box_colliders
+            .iter()
+            .filter_map(|c| {
+                remap
+                    .get(&c.object)
+                    .map(|&object| gana_core::BoxCollider { object, ..*c })
+            })
+            .collect();
+        if self.scene.box_colliders.len() + colliders.len() > 4096 {
+            self.status = "Box collider limit reached".into();
+            return;
+        }
         let mut copies = Vec::with_capacity(indices.len());
         for i in indices {
             let mut object = self.scene.objects[i].clone();
@@ -1672,6 +1780,7 @@ impl Editor {
             .collect();
         self.selected = Some(self.scene.objects.len());
         self.scene.objects.extend(copies);
+        self.scene.box_colliders.extend(colliders);
         self.scene.prefab_links.extend(links);
         self.reveal_selection();
         self.status = "Hierarchy duplicated".into();
@@ -1687,6 +1796,9 @@ impl Editor {
                 .collect();
             self.checkpoint();
             self.scene.objects.retain(|o| !ids.contains(&o.id));
+            self.scene
+                .box_colliders
+                .retain(|c| !ids.contains(&c.object));
             self.scene.prune_prefab_links();
             self.selected = None;
             self.edit = None;
@@ -2782,6 +2894,25 @@ mod tests {
         let count = editor.scene.objects.len();
         editor.scatter_on_terrain();
         assert_eq!(editor.scene.objects.len(), count + 1);
+    }
+
+    #[test]
+    fn box_colliders_follow_editor_edits_and_duplicates() {
+        let mut editor = Editor::default();
+        let id = editor.scene.objects[0].id;
+        editor.edit_box_collider(0);
+        assert_eq!(editor.scene.box_colliders[0].object, id);
+        editor.edit_box_collider(1);
+        assert!(editor.scene.box_colliders[0].trigger);
+        editor.edit_box_collider(3);
+        assert!(editor.scene.box_colliders[0].half_extents[0] > 0.5);
+        let before = editor.scene.clone();
+        editor.duplicate();
+        assert_eq!(editor.scene.box_colliders.len(), 2);
+        editor.delete();
+        assert_eq!(editor.scene, before);
+        editor.undo();
+        assert_eq!(editor.scene.box_colliders.len(), 2);
     }
 
     #[test]

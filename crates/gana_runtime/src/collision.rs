@@ -1,3 +1,4 @@
+pub use gana_core::BoxCollider;
 use gana_core::{Affine, Scene};
 use std::collections::{HashMap, HashSet};
 
@@ -17,16 +18,18 @@ fn cross(a: V, b: V) -> V {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BoxCollider {
-    pub object: u64,
-    pub half_extents: V,
-    pub trigger: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColliderHit {
     pub object: u64,
     pub position: V,
+    pub normal: V,
+    pub distance: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxCastHit {
+    pub object: u64,
+    /// World-space center of the moving box at impact.
+    pub center: V,
     pub normal: V,
     pub distance: f32,
 }
@@ -179,6 +182,109 @@ impl CollisionWorld {
         self.shapes = shapes;
         self.overlaps = overlaps;
         Ok(events)
+    }
+
+    /// Sweep a world-axis-aligned box against the transformed static boxes.
+    pub fn cast_box(
+        &self,
+        center: V,
+        half_extents: V,
+        direction: V,
+        max_distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Option<BoxCastHit>, String> {
+        let length = dot(direction, direction).sqrt();
+        if !center.iter().chain(&direction).all(|v| v.is_finite())
+            || !length.is_finite()
+            || length < 1e-8
+            || half_extents.iter().any(|v| !(0.001..=1000.).contains(v))
+            || !max_distance.is_finite()
+            || max_distance < 0.
+        {
+            return Err("Invalid box cast".into());
+        }
+        let direction = direction.map(|v| v / length);
+        let unit = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        let mut best: Option<BoxCastHit> = None;
+        for shape in &self.shapes {
+            if (!include_triggers && shape.spec.trigger) || exclude == Some(shape.spec.object) {
+                continue;
+            }
+            let e = shape.edges;
+            let faces = [cross(e[1], e[2]), cross(e[2], e[0]), cross(e[0], e[1])];
+            let axes = unit
+                .into_iter()
+                .chain(faces)
+                .chain(unit.into_iter().flat_map(|a| e.map(|b| cross(a, b))));
+            let delta = sub(center, shape.world.translation);
+            let mut enter = 0f32;
+            let mut exit = best.map_or(max_distance, |h| h.distance);
+            let mut normal = direction.map(|v| -v);
+            let mut contact_normal = normal;
+            let mut penetration = f32::INFINITY;
+            let mut valid = true;
+            for axis in axes {
+                let norm = dot(axis, axis).sqrt();
+                if norm < 1e-8 {
+                    continue;
+                }
+                let radius = (0..3).map(|i| half_extents[i] * axis[i].abs()).sum::<f32>()
+                    + e.into_iter().map(|v| dot(v, axis).abs()).sum::<f32>();
+                let d = dot(direction, axis);
+                let offset = dot(delta, axis);
+                let depth = (radius - offset.abs()) / norm;
+                if depth < penetration {
+                    penetration = depth;
+                    let sign = if offset > 0. {
+                        1.
+                    } else if offset < 0. || d > 0. {
+                        -1.
+                    } else {
+                        1.
+                    };
+                    contact_normal = axis.map(|v| v * sign / norm);
+                }
+                if d.abs() < 1e-8 * norm {
+                    if offset.abs() > radius {
+                        valid = false;
+                        break;
+                    }
+                    continue;
+                }
+                let a = (-radius - offset) / d;
+                let b = (radius - offset) / d;
+                let near = a.min(b);
+                if near > enter {
+                    enter = near;
+                    normal = axis.map(|v| v * if d > 0. { -1. / norm } else { 1. / norm });
+                }
+                exit = exit.min(a.max(b));
+                if enter > exit {
+                    valid = false;
+                    break;
+                }
+            }
+            if enter == 0. && dot(direction, contact_normal) >= -1e-6 {
+                continue;
+            }
+            if enter == 0. {
+                normal = contact_normal;
+            }
+            if valid
+                && best.is_none_or(|h| {
+                    enter < h.distance || (enter == h.distance && shape.spec.object < h.object)
+                })
+            {
+                best = Some(BoxCastHit {
+                    object: shape.spec.object,
+                    distance: enter,
+                    normal,
+                    center: std::array::from_fn(|i| center[i] + direction[i] * enter),
+                });
+            }
+        }
+        Ok(best)
     }
 
     pub fn raycast(
@@ -338,6 +444,41 @@ mod tests {
         );
         assert!(world.sync(&scene, &[specs[0], specs[0]]).is_err());
         assert!(world.raycast([0.; 3], [0.; 3], 1., true, None).is_err());
+    }
+
+    #[test]
+    fn swept_boxes_hit_at_the_first_contact() {
+        let scene = scene();
+        let mut world = CollisionWorld::default();
+        world
+            .sync(
+                &scene,
+                &[BoxCollider {
+                    object: 3,
+                    half_extents: [0.5; 3],
+                    trigger: false,
+                }],
+            )
+            .unwrap();
+        let hit = world
+            .cast_box([4., 0., 0.], [0.5; 3], [2., 0., 0.], 10., false, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.object, 3);
+        assert!((hit.distance - 3.).abs() < 0.001);
+        assert_eq!(hit.center, [7., 0., 0.]);
+        assert_eq!(hit.normal, [-1., 0., 0.]);
+        assert!(world
+            .cast_box([4., 2., 0.], [0.5; 3], [1., 0., 0.], 10., false, None)
+            .unwrap()
+            .is_none());
+        assert!(world
+            .cast_box([4., 0., 0.], [0.; 3], [1., 0., 0.], 10., false, None)
+            .is_err());
+        assert!(world
+            .cast_box([4., 0., 0.], [0.5; 3], [1., 0., 0.], 10., false, Some(3))
+            .unwrap()
+            .is_none());
     }
 
     #[test]

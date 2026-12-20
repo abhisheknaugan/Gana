@@ -724,6 +724,11 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             }
         }
         Command::StepPlay => e.step_play(),
+        Command::AddBoxCollider => e.edit_box_collider(0),
+        Command::ToggleColliderTrigger => e.edit_box_collider(1),
+        Command::RemoveBoxCollider => e.edit_box_collider(2),
+        Command::GrowBoxCollider => e.edit_box_collider(3),
+        Command::ShrinkBoxCollider => e.edit_box_collider(4),
         Command::New => new_scene(hwnd, e),
         Command::Open => open(hwnd, e),
         Command::Save => {

@@ -1,4 +1,4 @@
-use crate::{Character, FixedClock, InputMap, StepPlan};
+use crate::{BoxCollider, Character, CollisionWorld, FixedClock, InputMap, StepPlan};
 use gana_core::Scene;
 
 /// A play session owns a scene snapshot and never changes the editor scene.
@@ -11,6 +11,7 @@ pub struct PlaySession {
     paused: bool,
     alpha: f32,
     view_yaw: Option<f32>,
+    colliders: Option<CollisionWorld>,
 }
 
 impl PlaySession {
@@ -25,7 +26,32 @@ impl PlaySession {
             paused: false,
             alpha: 1.,
             view_yaw: None,
+            colliders: None,
         })
+    }
+
+    pub fn new_with_colliders(
+        scene: &Scene,
+        spawn: [f32; 3],
+        boxes: &[BoxCollider],
+    ) -> Result<Self, String> {
+        let mut session = Self::new(scene, spawn)?;
+        let mut world = CollisionWorld::default();
+        world.sync(scene, boxes)?;
+        session.colliders = Some(world);
+        Ok(session)
+    }
+
+    fn step_character(
+        &self,
+        character: &mut Character,
+        input: crate::InputFrame,
+        dt: f32,
+    ) -> Result<(), String> {
+        match &self.colliders {
+            Some(world) => character.step_with_colliders(&self.scene, world, input, dt),
+            None => character.step(&self.scene, input, dt),
+        }
     }
 
     pub fn input(&mut self) -> &mut InputMap {
@@ -97,8 +123,8 @@ impl PlaySession {
         let mut previous = self.previous;
         for _ in 0..plan.steps {
             previous = character.position;
-            character.step(
-                &self.scene,
+            self.step_character(
+                &mut character,
                 Self::input_frame(&mut input, self.view_yaw),
                 plan.step_seconds as f32,
             )?;
@@ -117,8 +143,8 @@ impl PlaySession {
         }
         let mut character = self.character.clone();
         let mut input = self.input.clone();
-        character.step(
-            &self.scene,
+        self.step_character(
+            &mut character,
             Self::input_frame(&mut input, self.view_yaw),
             1. / 60.,
         )?;
@@ -165,5 +191,38 @@ mod tests {
         assert!(play.character().position[0] > 0.08);
         assert!(play.character().position[2].abs() < 0.001);
         assert!(play.set_view_yaw(f32::NAN).is_err());
+    }
+
+    #[test]
+    fn play_session_uses_supplied_box_colliders() {
+        use gana_core::{SceneObject, Transform};
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Wall".into(),
+            transform: Transform {
+                position: [2., 1., 0.],
+                ..Default::default()
+            },
+        });
+        let mut play = PlaySession::new_with_colliders(
+            &scene,
+            [0., 0., 0.],
+            &[BoxCollider {
+                object: 1,
+                half_extents: [0.5, 2., 2.],
+                trigger: false,
+            }],
+        )
+        .unwrap();
+        play.input().bind(1, Action::Right);
+        play.input().set_key(1, true);
+        for _ in 0..30 {
+            play.advance(1. / 60.).unwrap();
+        }
+        assert!(play.character().position[0] <= 1.251);
     }
 }

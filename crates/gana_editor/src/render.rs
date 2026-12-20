@@ -682,6 +682,44 @@ fn world(
             glPopMatrix();
         }
     }
+    if let Some(index) = e.selected.filter(|_| e.play.is_none()) {
+        if let Some(collider) = e
+            .scene
+            .objects
+            .get(index)
+            .and_then(|o| e.scene.box_colliders.iter().find(|c| c.object == o.id))
+        {
+            if let Some(world) = transforms.get(index) {
+                unsafe {
+                    glPushMatrix();
+                    glMultMatrixf(world.matrix().as_ptr());
+                    glBegin(LINES);
+                }
+                color(0.9);
+                let corner = |bits: usize| {
+                    std::array::from_fn(|i| {
+                        if bits & (1 << i) == 0 {
+                            -collider.half_extents[i]
+                        } else {
+                            collider.half_extents[i]
+                        }
+                    })
+                };
+                for bits in 0..8 {
+                    for axis in 0..3 {
+                        if bits & (1 << axis) == 0 {
+                            vertex(corner(bits));
+                            vertex(corner(bits | (1 << axis)));
+                        }
+                    }
+                }
+                unsafe {
+                    glEnd();
+                    glPopMatrix();
+                }
+            }
+        }
+    }
     if let Some(play) = &e.play {
         if e.play_rig.mode == gana_runtime::CameraMode::ThirdPerson {
             let [x, y, z] = play.render_position();

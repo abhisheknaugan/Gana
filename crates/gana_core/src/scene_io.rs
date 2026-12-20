@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 19";
+const HEADER: &str = "gana-scene 20";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -51,6 +51,7 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     scene.world_transforms()?;
     scene.validate_assets()?;
     scene.validate_terrains()?;
+    scene.validate_box_colliders()?;
     scene.validate_prefab_links()?;
     scene.lighting.validate()?;
     if scene.point_lights.len() > crate::MAX_POINT_LIGHTS {
@@ -97,6 +98,16 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     for terrain in &scene.terrains {
         terrain.encode(&mut out)?;
     }
+    for collider in &scene.box_colliders {
+        let [x, y, z] = collider.half_extents;
+        writeln!(
+            &mut out,
+            "box-collider {} {x} {y} {z} {}",
+            collider.object,
+            u8::from(collider.trigger)
+        )
+        .map_err(|e| e.to_string())?;
+    }
     for asset in &scene.assets {
         mesh_io::encode(asset, &mut out)?;
         if out.len() > MAX_SCENE_BYTES {
@@ -127,10 +138,10 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         }
         out.push('\n');
         for member in &link.members {
-            let [name, transform, mesh, material] = member.baseline;
+            let [name, transform, mesh, material, collider] = member.baseline;
             writeln!(
                 &mut out,
-                "prefab-member {} {} {} {} {name} {transform} {mesh} {material}",
+                "prefab-member {} {} {} {} {name} {transform} {mesh} {material} {collider}",
                 link.root,
                 member.template,
                 member.object,
@@ -183,7 +194,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 19,
+        Some(HEADER) => 20,
+        Some("gana-scene 19") => 19,
         Some("gana-scene 18") => 18,
         Some("gana-scene 17") => 17,
         Some("gana-scene 16") => 16,
@@ -277,6 +289,28 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             scene
                 .spot_lights
                 .push(crate::SpotLight::from_values(values)?);
+            continue;
+        }
+        if version >= 20 && line.starts_with("box-collider ") {
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            if parts.len() != 5 || scene.box_colliders.len() >= 4096 {
+                return Err("Invalid box collider".into());
+            }
+            let mut half_extents = [0.; 3];
+            for (value, part) in half_extents.iter_mut().zip(&parts[1..4]) {
+                *value = part.parse().map_err(|_| "Invalid box collider")?;
+            }
+            let collider = crate::BoxCollider {
+                object: parts[0].parse().map_err(|_| "Invalid box collider")?,
+                half_extents,
+                trigger: match parts[4] {
+                    "0" => false,
+                    "1" => true,
+                    _ => return Err("Invalid box collider".into()),
+                },
+            };
+            collider.validate()?;
+            scene.box_colliders.push(collider);
             continue;
         }
         if version >= 17 && line.starts_with("terrain ") {
@@ -378,7 +412,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
         }
         if version >= 12 && line.starts_with("prefab-member ") {
             let parts: Vec<_> = line.split_whitespace().collect();
-            if parts.len() != 9 {
+            if parts.len() != if version >= 20 { 10 } else { 9 } {
                 return Err("Invalid prefab member".into());
             }
             let number = |i: usize| {
@@ -395,7 +429,17 @@ pub fn decode(text: &str) -> Result<Scene, String> {
                 template: number(2)?,
                 object: number(3)?,
                 parent: (parent != 0).then_some(parent),
-                baseline: [number(5)?, number(6)?, number(7)?, number(8)?],
+                baseline: [
+                    number(5)?,
+                    number(6)?,
+                    number(7)?,
+                    number(8)?,
+                    if version >= 20 {
+                        number(9)?
+                    } else {
+                        crate::prefab::collider_hash(None)
+                    },
+                ],
             });
             continue;
         }
@@ -476,6 +520,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     scene.world_transforms()?;
     scene.validate_assets()?;
     scene.validate_terrains()?;
+    scene.validate_box_colliders()?;
     scene.validate_prefab_links()?;
     Ok(scene)
 }
@@ -534,7 +579,7 @@ mod tests {
         assert!(decode(
             &encode(&Scene::default())
                 .unwrap()
-                .replace("gana-scene 19", "gana-scene 15")
+                .replace("gana-scene 20", "gana-scene 15")
         )
         .unwrap()
         .spot_lights

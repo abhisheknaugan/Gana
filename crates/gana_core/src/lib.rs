@@ -1,6 +1,7 @@
 //! Shared scene data for the Gana editor and runtime.
 
 mod affine;
+mod collider;
 mod decomposition;
 mod hierarchy;
 mod lighting;
@@ -16,6 +17,7 @@ mod terrain;
 mod texture;
 mod water;
 pub use affine::Affine;
+pub use collider::BoxCollider;
 pub use lighting::{
     PointLight, SceneLighting, ShadowQuality, SpotLight, MAX_POINT_LIGHTS, MAX_SPOT_LIGHTS,
 };
@@ -73,6 +75,7 @@ pub struct Scene {
     pub point_lights: Vec<PointLight>,
     pub spot_lights: Vec<SpotLight>,
     pub terrains: Vec<TerrainAsset>,
+    pub box_colliders: Vec<BoxCollider>,
 }
 
 #[cfg(test)]

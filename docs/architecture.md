@@ -46,7 +46,7 @@ Reparenting in the editor preserves the world pose by default. The core computes
 
 ## Static assets
 
-Prefabs store one hierarchy in a separate file using the scene serializer. Capture resets the root transform and retains child local transforms. Linked instances store template IDs, scene IDs and hashes of the last applied name, transform, mesh and material. Scene format version 12 persists these links. Sync updates unchanged properties and preserves local overrides. Root transforms always control placement. Applying overrides retains template IDs and rejects stale source files. Structural changes and reparented members require a new instance. Nested prefab links remain unsupported.
+Prefabs store one hierarchy in a separate file using the scene serializer. Capture resets the root transform and retains child local transforms. Linked instances store template IDs, scene IDs and hashes of the last applied name, transform, mesh, material and box collider. Scene format version 20 persists colliders and these links. Older scenes remain readable. Sync updates unchanged properties and preserves local overrides. Root transforms always control placement. Applying overrides retains template IDs and rejects stale source files. Structural changes and reparented members require a new instance. Nested prefab links remain unsupported.
 
 The Windows editor checks linked file modification times and sizes every two seconds while idle. Updates for each file are applied together with scene undo. Missing or invalid files leave existing instances intact. Automatic sync can be disabled for the session. File writes require explicit confirmation and cannot be undone through scene undo.
 
@@ -191,7 +191,7 @@ The core provides a unit water plane with a one-unit local volume below it. Its 
 
 ## Runtime foundation
 
-The separate gana_runtime crate depends on core scene data and has no editor dependency. It provides a bounded fixed-step clock, action mapping with queued jump edges and a terrain-only character controller. The controller uses world-space terrain queries and supports gravity, jumping, slope limits and small steps. Rigid bodies, mesh collisions and platform input adapters remain open. Run cargo run -p gana_runtime --example walk for a headless simulation.
+The separate gana_runtime crate depends on core scene data and has no editor dependency. It provides a bounded fixed-step clock, action mapping with queued jump edges and a character controller for terrain and box colliders. The controller uses world-space terrain queries and supports gravity, jumping, slope limits and small steps. Rigid bodies and mesh collisions remain open. Run cargo run -p gana_runtime --example walk for a headless simulation.
 
 PlaySession owns a snapshot of the scene, a fixed clock and a terrain character. It interpolates the camera position between simulation ticks. Pausing resets accumulated time and clears held input. A paused session can advance one tick. The Windows editor uses the session for terrain walking and restores its camera on stop.
 
@@ -199,6 +199,6 @@ The runtime camera rig supports first-person and third-person poses. Third-perso
 
 ## Runtime box queries
 
-CollisionWorld syncs object-local boxes to scene transforms. A sorted X sweep filters candidate trigger pairs, followed by separating-axis tests for transformed boxes, including sheared hierarchies. Sync returns deterministic enter and exit events. Ray queries use local slabs and transform normals back to world space. Invalid syncs leave the previous world intact. Boxes are supplied by the caller. Contact resolution, rigid bodies, shape casts and editor collider authoring remain open.
+CollisionWorld syncs object-local boxes to scene transforms. A sorted X sweep filters candidate trigger pairs, followed by separating-axis tests for transformed boxes, including sheared hierarchies. Sync returns deterministic enter and exit events. Ray queries use local slabs and transform normals back to world space. Invalid syncs leave the previous world intact. Scene boxes can be authored in the editor and saved with prefabs. Swept axis-aligned boxes query transformed colliders, and the character slides against box walls and lands on box surfaces. General shape casts, rigid bodies and contact solving remain open.
 
 Run cargo test --release -p gana_runtime collision_broadphase_benchmark -- --ignored --nocapture for a synthetic benchmark. One local run averaged 1.30 ms per sync of 4096 separated box triggers over 20 iterations. Dense overlaps and moving hierarchies have different costs.

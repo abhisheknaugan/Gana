@@ -1531,6 +1531,16 @@
             "evidence": "crates/gana_runtime/src/collision.rs#box_rays_and_trigger_transitions_follow_transforms"
           },
           {
+            "name": "Author scene box colliders and triggers with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#box_colliders_follow_editor_edits_and_duplicates"
+          },
+          {
+            "name": "Save and sync collider prefab overrides",
+            "status": "done",
+            "evidence": "crates/gana_core/src/collider.rs#collider_scene_and_linked_prefab_round_trip"
+          },
+          {
             "name": "Support general collision shapes and contact resolution",
             "status": "todo"
           }
@@ -1545,7 +1555,12 @@
             "evidence": "crates/gana_runtime/src/collision.rs#box_rays_and_trigger_transitions_follow_transforms"
           },
           {
-            "name": "Implement shape casts",
+            "name": "Sweep axis-aligned boxes against transformed colliders",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/collision.rs#swept_boxes_hit_at_the_first_contact"
+          },
+          {
+            "name": "Implement additional shape casts",
             "status": "todo"
           }
         ]
@@ -1566,6 +1581,11 @@
             "name": "Walk, jump and land on heightfield terrain",
             "status": "done",
             "evidence": "crates/gana_runtime/src/character.rs#character_walks_jumps_and_lands_on_terrain"
+          },
+          {
+            "name": "Slide against boxes and land on box surfaces",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/character.rs#character_stands_on_boxes_and_stops_at_walls"
           },
           {
             "name": "Add rigid body and mesh collision to character movement",

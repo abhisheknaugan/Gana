@@ -13,7 +13,7 @@ pub struct PrefabMember {
     pub template: u64,
     pub object: u64,
     pub parent: Option<u64>,
-    pub baseline: [u64; 4],
+    pub baseline: [u64; 5],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,12 +24,26 @@ pub struct PrefabLink {
     pub members: Vec<PrefabMember>,
 }
 
-fn property_hashes(object: &crate::SceneObject) -> [u64; 4] {
-    fn hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
-        bytes.into_iter().fold(0xcbf29ce484222325, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-        })
+fn hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(0xcbf29ce484222325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+    })
+}
+
+pub(crate) fn collider_hash(collider: Option<&crate::BoxCollider>) -> u64 {
+    match collider {
+        None => hash([0]),
+        Some(c) => hash(
+            std::iter::once(1).chain([u8::from(c.trigger)]).chain(
+                c.half_extents
+                    .iter()
+                    .flat_map(|v| v.to_bits().to_le_bytes()),
+            ),
+        ),
     }
+}
+
+fn property_hashes(object: &crate::SceneObject, collider: Option<&crate::BoxCollider>) -> [u64; 5] {
     let transform = object
         .transform
         .position
@@ -55,7 +69,15 @@ fn property_hashes(object: &crate::SceneObject) -> [u64; 4] {
         hash(transform),
         hash(mesh),
         hash(material),
+        collider_hash(collider),
     ]
+}
+
+fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 5] {
+    property_hashes(
+        object,
+        scene.box_colliders.iter().find(|c| c.object == object.id),
+    )
 }
 
 impl Scene {
@@ -109,9 +131,11 @@ impl Scene {
         let objects: HashMap<_, _> = self.objects.iter().map(|o| (o.id, o)).collect();
         let mut count = 0;
         for member in &link.members {
-            let hashes =
-                property_hashes(objects.get(&member.object).ok_or("Missing prefab object")?);
-            count += (0..4)
+            let hashes = scene_hashes(
+                objects.get(&member.object).ok_or("Missing prefab object")?,
+                self,
+            );
+            count += (0..5)
                 .filter(|&i| !(member.object == root && i == 1) && hashes[i] != member.baseline[i])
                 .count();
         }
@@ -131,6 +155,7 @@ impl Prefab {
         }
         self.scene.hierarchy_order()?;
         self.scene.validate_assets()?;
+        self.scene.validate_box_colliders()?;
         if self
             .scene
             .objects
@@ -150,6 +175,9 @@ impl Prefab {
         let mut meshes = HashSet::new();
         for i in indices {
             let mut object = scene.objects[i].clone();
+            if let Some(collider) = scene.box_colliders.iter().find(|c| c.object == object.id) {
+                result.box_colliders.push(*collider);
+            }
             if object.id == root {
                 object.parent = None;
                 object.transform = Transform::default();
@@ -229,6 +257,12 @@ impl Prefab {
         for source in &self.scene.asset_sources {
             next.register_source(source.mesh, source.path.clone())?;
         }
+        for collider in &self.scene.box_colliders {
+            next.box_colliders.push(crate::BoxCollider {
+                object: remap[&collider.object],
+                ..*collider
+            });
+        }
         let mut root_id = None;
         for object in &self.scene.objects {
             let mut copy = object.clone();
@@ -242,6 +276,7 @@ impl Prefab {
         }
         next.world_transforms()?;
         next.validate_assets()?;
+        next.validate_box_colliders()?;
         *scene = next;
         root_id.ok_or_else(|| "Missing prefab root".into())
     }
@@ -264,7 +299,7 @@ impl Prefab {
                     template: object.id,
                     object: first + i as u64,
                     parent: object.parent,
-                    baseline: property_hashes(object),
+                    baseline: scene_hashes(object, &self.scene),
                 }
             })
             .collect();
@@ -334,8 +369,13 @@ impl Prefab {
         let mut preserved = 0;
         for member in &mut next.prefab_links[link_index].members {
             let template = templates[&member.template];
+            let collider = next
+                .box_colliders
+                .iter()
+                .find(|c| c.object == member.object)
+                .copied();
             let object = &mut next.objects[indices[&member.object]];
-            let current = property_hashes(object);
+            let current = property_hashes(object, collider.as_ref());
             let keep = |i: usize| !revert && current[i] != member.baseline[i];
             if keep(0) {
                 preserved += 1;
@@ -359,7 +399,23 @@ impl Prefab {
             } else {
                 object.material = template.material;
             }
-            member.baseline = property_hashes(template);
+            if keep(4) {
+                preserved += 1;
+            } else {
+                next.box_colliders.retain(|c| c.object != member.object);
+                if let Some(collider) = self
+                    .scene
+                    .box_colliders
+                    .iter()
+                    .find(|c| c.object == member.template)
+                {
+                    next.box_colliders.push(crate::BoxCollider {
+                        object: member.object,
+                        ..*collider
+                    });
+                }
+            }
+            member.baseline = scene_hashes(template, &self.scene);
         }
         next.world_transforms()?;
         next.validate_assets()?;
@@ -380,9 +436,9 @@ impl Prefab {
         let templates: HashMap<_, _> = self.scene.objects.iter().map(|o| (o.id, o)).collect();
         if templates.len() != link.members.len()
             || link.members.iter().any(|m| {
-                templates
-                    .get(&m.template)
-                    .is_none_or(|o| o.parent != m.parent || property_hashes(o) != m.baseline)
+                templates.get(&m.template).is_none_or(|o| {
+                    o.parent != m.parent || scene_hashes(o, &self.scene) != m.baseline
+                })
             })
         {
             return Err("Prefab source changed -- sync before applying overrides".into());
@@ -396,6 +452,7 @@ impl Prefab {
         let mut captured = scene.clone();
         captured.prefab_links.clear();
         captured.objects.clear();
+        captured.box_colliders.clear();
         for member in &link.members {
             let mut object = (*objects.get(&member.object).ok_or("Missing prefab object")?).clone();
             if member
@@ -407,6 +464,16 @@ impl Prefab {
                 );
             }
             object.id = member.template;
+            if let Some(collider) = scene
+                .box_colliders
+                .iter()
+                .find(|c| c.object == member.object)
+            {
+                captured.box_colliders.push(crate::BoxCollider {
+                    object: member.template,
+                    ..*collider
+                });
+            }
             object.parent = member.parent;
             if member.object == root {
                 object.transform = templates[&member.template].transform.clone();

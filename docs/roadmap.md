@@ -190,7 +190,7 @@ The Windows editor can create heightfields, import and export binary PGM heightm
 
 The Windows viewport exposes sculpt modes, paint layers and brush radius through a contextual toolbar when terrain is selected.
 
-The core supports world-space terrain ray hits and surface normals. The editor can drop a selected hierarchy onto terrain with undo. Rigid body and character collision remain open.
+The core supports world-space terrain ray hits and surface normals. The editor can drop a selected hierarchy onto terrain with undo. Rigid body collision remains open.
 
 The core can generate terrain tiles with multiple detail levels and skirts. The preview still uses the full mesh. Renderer integration and streaming remain open.
 
@@ -208,8 +208,8 @@ Select terrain and search Draw terrain path in Ctrl+P. Click the terrain to add 
 
 Search Add water surface in Ctrl+P to create a finite plane. Use Move, Rotate and Scale to position it and adjust its bounds and depth. Water supports scene saving and undo. The preview is currently opaque and has no animated waves or reflections.
 
-The separate runtime crate now has fixed-step timing, action mapping and a terrain-only walking controller. Run cargo run -p gana_runtime --example walk for a headless example. Editor play mode, platform input and general collision remain open.
+The separate runtime crate now has fixed-step timing, action mapping and a terrain-only walking controller. Run cargo run -p gana_runtime --example walk for a headless example. Editor play mode uses the same runtime. General collision remains open.
 
 Click Play or search Play scene in Ctrl+P to start walking on terrain. Use WASD, Space and right-drag to look. P pauses or resumes, period steps while paused and Esc stops. The scene remains unchanged when play stops. General physics and mesh collision remain open.
 
-The runtime can query transformed box colliders and report trigger enter and exit events. Collider definitions currently come from runtime code. Editor authoring, contact resolution and shape casts remain open.
+The runtime can query transformed box colliders and report trigger enter and exit events. The editor can add and resize box colliders, toggle triggers and save them with scenes and prefabs. Play mode supports swept box queries and character movement against boxes. General shape casts and rigid body contact resolution remain open.

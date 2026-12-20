@@ -1,4 +1,4 @@
-use crate::InputFrame;
+use crate::{CollisionWorld, InputFrame};
 use gana_core::{Scene, TerrainHit};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -9,6 +9,8 @@ pub struct CharacterConfig {
     pub step_height: f32,
     pub ground_snap: f32,
     pub max_slope_degrees: f32,
+    pub radius: f32,
+    pub height: f32,
 }
 
 impl Default for CharacterConfig {
@@ -20,6 +22,8 @@ impl Default for CharacterConfig {
             step_height: 0.35,
             ground_snap: 0.1,
             max_slope_degrees: 45.,
+            radius: 0.25,
+            height: 1.6,
         }
     }
 }
@@ -67,6 +71,26 @@ impl Character {
     }
 
     pub fn step(&mut self, scene: &Scene, input: InputFrame, dt: f32) -> Result<(), String> {
+        self.step_internal(scene, None, input, dt)
+    }
+
+    pub fn step_with_colliders(
+        &mut self,
+        scene: &Scene,
+        colliders: &CollisionWorld,
+        input: InputFrame,
+        dt: f32,
+    ) -> Result<(), String> {
+        self.step_internal(scene, Some(colliders), input, dt)
+    }
+
+    fn step_internal(
+        &mut self,
+        scene: &Scene,
+        colliders: Option<&CollisionWorld>,
+        input: InputFrame,
+        dt: f32,
+    ) -> Result<(), String> {
         let c = self.config;
         if !(0.00001..=0.1).contains(&dt)
             || !self
@@ -81,6 +105,8 @@ impl Character {
             || !(0. ..=100.).contains(&c.step_height)
             || !(0. ..=100.).contains(&c.ground_snap)
             || !(0. ..=89.).contains(&c.max_slope_degrees)
+            || !(0.01..=10.).contains(&c.radius)
+            || !(2. * c.radius..=20.).contains(&c.height)
         {
             return Err("Invalid character state or step".into());
         }
@@ -90,6 +116,37 @@ impl Character {
             x + input.movement[0] / length * c.speed * dt,
             z + input.movement[1] / length * c.speed * dt,
         );
+        let half = [c.radius, c.height * 0.5, c.radius];
+        if let Some(world) = colliders {
+            let mut center = [x, y + half[1], z];
+            let mut movement = [nx - x, 0., nz - z];
+            for _ in 0..2 {
+                let distance = movement[0].hypot(movement[2]);
+                if distance < 1e-6 {
+                    break;
+                }
+                let direction = movement.map(|v| v / distance);
+                let Some(hit) = world.cast_box(center, half, direction, distance, false, None)?
+                else {
+                    center[0] += movement[0];
+                    center[2] += movement[2];
+                    break;
+                };
+                let travel = (hit.distance - 0.001).max(0.);
+                center[0] += direction[0] * travel;
+                center[2] += direction[2] * travel;
+                let left = (distance - travel) / distance;
+                movement = movement.map(|v| v * left);
+                let dot = (0..3)
+                    .map(|i| movement[i] * hit.normal[i])
+                    .sum::<f32>()
+                    .min(0.);
+                movement = std::array::from_fn(|i| movement[i] - dot * hit.normal[i]);
+                movement[1] = 0.;
+            }
+            nx = center[0];
+            nz = center[2];
+        }
         let slope_limit = c.max_slope_degrees.to_radians().cos();
         let mut hit = ground(scene, nx, nz)?;
         if self.grounded
@@ -119,6 +176,23 @@ impl Character {
                 ny = floor;
                 velocity = 0.;
                 grounded = true;
+            }
+        }
+        if let Some(world) = colliders {
+            let dy = ny - y;
+            if dy.abs() > 1e-6 {
+                if let Some(hit) = world.cast_box(
+                    [nx, y + half[1], nz],
+                    half,
+                    [0., dy.signum(), 0.],
+                    dy.abs(),
+                    false,
+                    None,
+                )? {
+                    ny = y + dy.signum() * (hit.distance - 0.001).max(0.);
+                    velocity = 0.;
+                    grounded = dy < 0. && hit.normal[1] >= slope_limit;
+                }
             }
         }
         if ![nx, ny, nz, velocity].iter().all(|v| v.is_finite()) {
@@ -189,5 +263,73 @@ mod tests {
         let before = c.clone();
         assert!(c.step(&scene, InputFrame::default(), f32::NAN).is_err());
         assert_eq!(c, before);
+    }
+
+    #[test]
+    fn character_stands_on_boxes_and_stops_at_walls() {
+        use crate::BoxCollider;
+        let mut scene = terrain();
+        for (id, position) in [(2, [0., 0.5, 0.]), (3, [1.5, 2., 0.])] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Box {id}"),
+                transform: Transform {
+                    position,
+                    ..Default::default()
+                },
+            });
+        }
+        let mut world = CollisionWorld::default();
+        world
+            .sync(
+                &scene,
+                &[
+                    BoxCollider {
+                        object: 2,
+                        half_extents: [2., 0.5, 2.],
+                        trigger: false,
+                    },
+                    BoxCollider {
+                        object: 3,
+                        half_extents: [0.25, 1., 2.],
+                        trigger: false,
+                    },
+                ],
+            )
+            .unwrap();
+        let mut c = Character::new([0., 1.01, 0.]).unwrap();
+        for _ in 0..10 {
+            c.step_with_colliders(&scene, &world, InputFrame::default(), 1. / 60.)
+                .unwrap();
+        }
+        assert!(c.grounded && (c.position[1] - 1.).abs() < 0.002);
+        for _ in 0..30 {
+            c.step_with_colliders(
+                &scene,
+                &world,
+                InputFrame {
+                    movement: [1., 0.],
+                    jump_pressed: false,
+                },
+                1. / 60.,
+            )
+            .unwrap();
+        }
+        assert!(c.position[0] <= 1.001 && c.position[0] > 0.9);
+        assert!(c.grounded);
+        c.step_with_colliders(
+            &scene,
+            &world,
+            InputFrame {
+                movement: [0.; 2],
+                jump_pressed: true,
+            },
+            1. / 60.,
+        )
+        .unwrap();
+        assert!(!c.grounded && c.position[1] > 1.);
     }
 }
