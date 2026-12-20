@@ -938,6 +938,98 @@ fn world(
         }
     }
 }
+fn graph_canvas(e: &Editor, x: f32, y: f32, width: f32, height: f32, base: u32) {
+    use crate::graph_editor::{ports, title, Port, HEIGHT, WIDTH};
+    let graph = &e.graph;
+    rect(x, y, width, height, 0.025);
+    let point = |id: u32, offset: [f32; 2]| {
+        graph.positions.get(&id).map(|p| {
+            [
+                x + p[0] - graph.pan[0] + offset[0],
+                y + p[1] - graph.pan[1] + offset[1],
+            ]
+        })
+    };
+    let port_point = |id: u32, port: Port| {
+        let kind = graph.graph.nodes.iter().find(|n| n.id == id)?.kind;
+        let offset = ports(kind).into_iter().find(|(p, _)| *p == port)?.1;
+        point(id, offset)
+    };
+    for link in &graph.graph.exec {
+        if let (Some(a), Some(b)) = (
+            port_point(link.from, Port::ExecOut(link.port)),
+            port_point(link.to, Port::ExecIn),
+        ) {
+            line(a[0], a[1], b[0], b[1], 0.85);
+        }
+    }
+    for link in &graph.graph.data {
+        if let (Some(a), Some(b)) = (
+            port_point(link.from, Port::DataOut),
+            port_point(link.to, Port::DataIn(link.input)),
+        ) {
+            line(a[0], a[1], b[0], b[1], 0.5);
+        }
+    }
+    for node in &graph.graph.nodes {
+        let Some([nx, ny]) = point(node.id, [0.; 2]) else {
+            continue;
+        };
+        rect(nx, ny, WIDTH, HEIGHT, 0.055);
+        border(
+            nx,
+            ny,
+            WIDTH,
+            HEIGHT,
+            if graph.selected == Some(node.id) {
+                1.
+            } else {
+                0.32
+            },
+        );
+        rect(nx + 1., ny + 1., WIDTH - 2., 23., 0.11);
+        let name: String = title(node.kind).chars().take(21).collect();
+        label(base, nx + 8., ny + 5., &name, 0.95);
+        for (port, at) in ports(node.kind) {
+            let px = nx + at[0];
+            let py = ny + at[1];
+            let text = match port {
+                Port::ExecIn => "In".into(),
+                Port::ExecOut(gana_runtime::ExecPort::Next) => "Next".into(),
+                Port::ExecOut(gana_runtime::ExecPort::True) => "True".into(),
+                Port::ExecOut(gana_runtime::ExecPort::False) => "False".into(),
+                Port::DataIn(i) => format!("Input {}", i + 1),
+                Port::DataOut => "Value".into(),
+            };
+            rect(
+                px - 4.,
+                py - 4.,
+                8.,
+                8.,
+                if graph.pending == Some((node.id, port)) {
+                    1.
+                } else {
+                    0.65
+                },
+            );
+            label(
+                base,
+                if at[0] == 0. { px + 9. } else { px - 48. },
+                py - 7.,
+                &text,
+                0.8,
+            );
+        }
+    }
+    label(
+        base,
+        x + 14.,
+        y + 10.,
+        "Graph editor  /  Ctrl+P to add nodes  /  Drag headers  /  Click ports to connect",
+        0.8,
+    );
+}
+
 pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     if w < 1 || h < 1 {
         return;
@@ -1234,6 +1326,16 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         rect(rx - 5., ry - 5., 10., 10., 0.15);
         border(rx - 5., ry - 5., 10., 10., 0.95);
         label(base, rx + 8., ry - 8., "Radius", 0.9);
+    }
+    if e.graph.active {
+        unsafe {
+            glEnable(SCISSOR);
+            glScissor(vx, BOTTOM, vw, vh);
+        }
+        graph_canvas(e, vx as f32, TOP as f32, vw as f32, vh as f32, base);
+        unsafe {
+            glDisable(SCISSOR);
+        }
     }
     if geometry.panel_x.is_some() || geometry.floating.is_some() {
         unsafe {

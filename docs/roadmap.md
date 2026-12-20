@@ -220,4 +220,4 @@ Dynamic boxes now land on heightfield terrain using sampled contacts. Runtime ch
 
 The runtime supports fixed-distance constraints between dynamic box centers. The editor can show all collider bounds with Toggle physics debug. Joint authoring, angular constraints and contact diagnostics remain open.
 
-The visual graph runtime supports typed connections, start and tick events, numeric variables, arithmetic, branches and signals. Graph files are versioned and validated. Node editing, scene binding, loops and debugging remain open.
+The visual graph runtime supports typed connections, start and tick events, numeric variables, arithmetic, branches and signals. Graph files are versioned and validated. The editor supports node placement, connections and graph files, and can run a graph during play. Persistent scene binding, loops and debugging remain open.

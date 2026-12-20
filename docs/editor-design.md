@@ -82,3 +82,7 @@ To simulate an object, add a box collider through Ctrl+P, then choose Toggle dyn
 During Play, box trigger transitions appear in the status bar. Trigger events are generated for dynamic boxes crossing static trigger volumes.
 
 Search Toggle physics debug in Ctrl+P to show all box collider bounds. Trigger bounds are dimmer. Toggle it again to return to showing only the selected collider.
+
+Open Ctrl+P and search for Toggle graph editor to show the canvas. Search for Add graph to place nodes. Drag a node by its header and click an output followed by a compatible input to connect them. Scroll to pan vertically or hold Shift while scrolling to pan horizontally. Select a node and use plus or minus to adjust its value, or Delete to remove it.
+
+Use Ctrl+P to validate, open or save a graph. Graph files use the .gana-graph extension. Toggle graph in play enables the current graph for the next play session. Start and tick events run in the play snapshot. The latest signal appears in the status bar. This setting is local to the editor session and is not saved with the scene.

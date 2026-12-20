@@ -16,7 +16,7 @@ pub fn save(path: &Path, scene: &Scene) -> Result<(), String> {
     save_text(path, &data)
 }
 
-pub(crate) fn save_text(path: &Path, data: &str) -> Result<(), String> {
+pub fn save_text(path: &Path, data: &str) -> Result<(), String> {
     let name = path.file_name().ok_or("Scene path has no file name")?;
     for attempt in 0..100 {
         let mut temp_name = name.to_os_string();
@@ -41,7 +41,7 @@ pub(crate) fn save_text(path: &Path, data: &str) -> Result<(), String> {
         }
         return result.map_err(|e| e.to_string());
     }
-    Err("Could not create a temporary scene file".into())
+    Err("Could not create a temporary file".into())
 }
 
 pub fn encode(scene: &Scene) -> Result<String, String> {

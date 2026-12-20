@@ -3,6 +3,7 @@ use crate::TriggerEvent;
 use crate::{
     BoxCollider, BoxDynamics, Character, CollisionWorld, DynamicBox, FixedClock, InputMap, StepPlan,
 };
+use crate::{Graph, GraphEvent, GraphState, Program};
 use gana_core::Scene;
 use std::collections::HashSet;
 
@@ -24,6 +25,8 @@ pub struct PlaySession {
     dynamic_overlaps: HashSet<(u64, u64)>,
     trigger_events: Vec<TriggerEvent>,
     terrain: TerrainCollision,
+    graph: Option<(Program, GraphState)>,
+    graph_signals: Vec<u32>,
 }
 
 impl PlaySession {
@@ -44,6 +47,8 @@ impl PlaySession {
             dynamic_overlaps: HashSet::new(),
             trigger_events: Vec::new(),
             terrain: TerrainCollision::new(scene)?,
+            graph: None,
+            graph_signals: Vec::new(),
         })
     }
 
@@ -132,6 +137,41 @@ impl PlaySession {
     /// Events are ordered by simulation tick, then by trigger and object ID.
     pub fn drain_trigger_events(&mut self) -> Vec<TriggerEvent> {
         std::mem::take(&mut self.trigger_events)
+    }
+
+    /// Compile and start a graph before replacing the active graph.
+    pub fn attach_graph(&mut self, graph: &Graph) -> Result<(), String> {
+        let program = graph.compile()?;
+        let mut state = GraphState::default();
+        let signals = program.run(GraphEvent::Start, &mut state)?;
+        self.graph = Some((program, state));
+        self.graph_signals = signals;
+        Ok(())
+    }
+
+    pub fn graph_state(&self) -> Option<&GraphState> {
+        self.graph.as_ref().map(|(_, state)| state)
+    }
+
+    pub fn drain_graph_signals(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.graph_signals)
+    }
+
+    fn tick_graph(
+        &self,
+        state: &mut Option<GraphState>,
+        signals: &mut Vec<u32>,
+    ) -> Result<(), String> {
+        if let (Some((program, _)), Some(state)) = (&self.graph, state) {
+            let emitted = program.run(GraphEvent::Tick, state)?;
+            if signals.len() + emitted.len() > MAX_PENDING_TRIGGERS {
+                return Err(
+                    "Too many pending graph signals; drain signals before advancing".into(),
+                );
+            }
+            signals.extend(emitted);
+        }
+        Ok(())
     }
 
     fn collect_triggers(
@@ -283,8 +323,11 @@ impl PlaySession {
         let mut dynamics = self.dynamics.clone();
         let mut overlaps = self.dynamic_overlaps.clone();
         let mut events = self.trigger_events.clone();
+        let mut graph_state = self.graph_state().cloned();
+        let mut graph_signals = self.graph_signals.clone();
         let mut previous = self.previous;
         for _ in 0..plan.steps {
+            self.tick_graph(&mut graph_state, &mut graph_signals)?;
             if let Some(bodies) = &mut dynamics {
                 self.step_dynamics(bodies, plan.step_seconds as f32)?;
             }
@@ -313,6 +356,10 @@ impl PlaySession {
         self.dynamics = dynamics;
         self.dynamic_overlaps = overlaps;
         self.trigger_events = events;
+        if let (Some((_, state)), Some(next)) = (&mut self.graph, graph_state) {
+            *state = next;
+        }
+        self.graph_signals = graph_signals;
         self.apply_bodies();
         self.previous = previous;
         self.alpha = plan.alpha as f32;
@@ -328,6 +375,9 @@ impl PlaySession {
         let mut dynamics = self.dynamics.clone();
         let mut overlaps = self.dynamic_overlaps.clone();
         let mut events = self.trigger_events.clone();
+        let mut graph_state = self.graph_state().cloned();
+        let mut graph_signals = self.graph_signals.clone();
+        self.tick_graph(&mut graph_state, &mut graph_signals)?;
         if let Some(bodies) = &mut dynamics {
             self.step_dynamics(bodies, 1. / 60.)?;
         }
@@ -354,6 +404,10 @@ impl PlaySession {
         self.dynamics = dynamics;
         self.dynamic_overlaps = overlaps;
         self.trigger_events = events;
+        if let (Some((_, state)), Some(next)) = (&mut self.graph, graph_state) {
+            *state = next;
+        }
+        self.graph_signals = graph_signals;
         self.apply_bodies();
         self.alpha = 1.;
         Ok(())
@@ -364,6 +418,65 @@ impl PlaySession {
 mod tests {
     use super::*;
     use crate::Action;
+
+    #[test]
+    fn play_graph_runs_on_fixed_ticks_and_rejects_invalid_replacement() {
+        use crate::{DataLink, ExecLink, ExecPort, GraphNode, NodeKind};
+        let graph = Graph {
+            nodes: [
+                (1, NodeKind::Tick),
+                (2, NodeKind::GetNumber(0)),
+                (3, NodeKind::Number(1.)),
+                (4, NodeKind::Add),
+                (5, NodeKind::SetNumber(0)),
+                (6, NodeKind::Emit(7)),
+            ]
+            .into_iter()
+            .map(|(id, kind)| GraphNode { id, kind })
+            .collect(),
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 5,
+                },
+                ExecLink {
+                    from: 5,
+                    port: ExecPort::Next,
+                    to: 6,
+                },
+            ],
+            data: vec![
+                DataLink {
+                    from: 2,
+                    to: 4,
+                    input: 0,
+                },
+                DataLink {
+                    from: 3,
+                    to: 4,
+                    input: 1,
+                },
+                DataLink {
+                    from: 4,
+                    to: 5,
+                    input: 0,
+                },
+            ],
+        };
+        let mut play = PlaySession::new(&Scene::default(), [0., 2., 0.]).unwrap();
+        play.attach_graph(&graph).unwrap();
+        let mut invalid = graph.clone();
+        invalid.data.pop();
+        assert!(play.attach_graph(&invalid).is_err());
+        play.advance(2. / 60.).unwrap();
+        assert_eq!(play.graph_state().unwrap().number(0), Some(2.));
+        assert_eq!(play.drain_graph_signals(), vec![7, 7]);
+        play.set_paused(true);
+        play.step_once().unwrap();
+        assert_eq!(play.graph_state().unwrap().number(0), Some(3.));
+        assert_eq!(play.drain_graph_signals(), vec![7]);
+    }
 
     #[test]
     fn session_pauses_steps_and_isolates_scene() {

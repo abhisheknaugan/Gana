@@ -919,31 +919,31 @@
             "status": "done",
             "evidence": "crates/gana_editor/src/render.rs#point_light_index"
           },
-            {
-              "name": "Move and snap point lights in the viewport",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/editor.rs#point_light_gizmo_moves_snaps_and_undoes"
-            },
-            {
-              "name": "Move point lights across the ground plane",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/editor.rs#point_light_move_handle_preserves_height_and_undoes"
-            },
-            {
-              "name": "Adjust point light height with vertical dragging",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/editor.rs#point_light_height_handle_moves_vertically_and_undoes"
-            },
-            {
-              "name": "Resize point light ranges in the viewport",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/editor.rs#point_light_radius_handle_is_undoable"
-            },
-            {
-              "name": "Select lights and cancel viewport edits",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/editor.rs#point_light_selection_and_cancel_preserve_scene"
-            },
+          {
+            "name": "Move and snap point lights in the viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#point_light_gizmo_moves_snaps_and_undoes"
+          },
+          {
+            "name": "Move point lights across the ground plane",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#point_light_move_handle_preserves_height_and_undoes"
+          },
+          {
+            "name": "Adjust point light height with vertical dragging",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#point_light_height_handle_moves_vertically_and_undoes"
+          },
+          {
+            "name": "Resize point light ranges in the viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#point_light_radius_handle_is_undoable"
+          },
+          {
+            "name": "Select lights and cancel viewport edits",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#point_light_selection_and_cancel_preserve_scene"
+          },
           {
             "name": "Benchmark local light counts",
             "status": "done",
@@ -958,35 +958,35 @@
       {
         "name": "Spot lights",
         "checks": [
-            {
-              "name": "Render directional cones with soft edges",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/windows.rs#spot_smoke"
-            },
-            {
-              "name": "Edit spot light properties with undo",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/editor.rs#spot_light_edits_validate_and_undo"
-            },
-            {
-              "name": "Aim spot lights at scene objects",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/editor.rs#spot_light_aims_at_world_selection_and_undoes"
-            },
-            {
-              "name": "Move and resize spot lights in the viewport",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/editor.rs#spot_light_handles_preserve_cone_and_undo"
-            },
-            {
-              "name": "Save and validate spot lights and cone angles",
-              "status": "done",
-              "evidence": "crates/gana_core/src/scene_io.rs#spot_lights_round_trip_and_validate"
-            },
-            {
-              "name": "Add production spot shadows and runtime lighting",
-              "status": "todo"
-            }
+          {
+            "name": "Render directional cones with soft edges",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#spot_smoke"
+          },
+          {
+            "name": "Edit spot light properties with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#spot_light_edits_validate_and_undo"
+          },
+          {
+            "name": "Aim spot lights at scene objects",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#spot_light_aims_at_world_selection_and_undoes"
+          },
+          {
+            "name": "Move and resize spot lights in the viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#spot_light_handles_preserve_cone_and_undo"
+          },
+          {
+            "name": "Save and validate spot lights and cone angles",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#spot_lights_round_trip_and_validate"
+          },
+          {
+            "name": "Add production spot shadows and runtime lighting",
+            "status": "todo"
+          }
         ]
       },
       {
@@ -1254,44 +1254,44 @@
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#Terrain paint smoke test"
           },
-            {
-              "name": "Import and validate PNG layer images",
-              "status": "done",
-              "evidence": "crates/gana_assets/src/png.rs#terrain_png_import_checks_layer_dimensions"
-            },
-            {
-              "name": "Tile and blend layer images in the terrain preview",
-              "status": "done",
-              "evidence": "crates/gana_core/src/terrain.rs#layer_images_tile_and_survive_scene_round_trip"
-            },
-            {
-              "name": "Embed layer images in scene files",
-              "status": "done",
-              "evidence": "crates/gana_core/src/terrain.rs#layer_images_tile_and_survive_scene_round_trip"
-            },
-            {
-              "name": "Edit layer images per instance with undo",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/editor.rs#terrain_layer_images_are_instance_local_and_undoable"
-            },
-            {
-              "name": "Render layer images in the Windows viewport",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/windows.rs#Terrain layer image smoke test"
-            },
-            {
-              "name": "Support normal and roughness maps for terrain layers",
-              "status": "todo"
-            },
-            {
-              "name": "Adjust shared layer image tiling",
+          {
+            "name": "Import and validate PNG layer images",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/png.rs#terrain_png_import_checks_layer_dimensions"
+          },
+          {
+            "name": "Tile and blend layer images in the terrain preview",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#layer_images_tile_and_survive_scene_round_trip"
+          },
+          {
+            "name": "Embed layer images in scene files",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#layer_images_tile_and_survive_scene_round_trip"
+          },
+          {
+            "name": "Edit layer images per instance with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#terrain_layer_images_are_instance_local_and_undoable"
+          },
+          {
+            "name": "Render layer images in the Windows viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#Terrain layer image smoke test"
+          },
+          {
+            "name": "Support normal and roughness maps for terrain layers",
+            "status": "todo"
+          },
+          {
+            "name": "Adjust shared layer image tiling",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain.rs#layer_images_tile_and_survive_scene_round_trip"
           },
           {
             "name": "Support full-resolution GPU layer blending",
-              "status": "todo"
-            }
+            "status": "todo"
+          }
         ]
       },
       {
@@ -1412,35 +1412,35 @@
       {
         "name": "Terrain collision",
         "checks": [
-            {
-              "name": "Query exact terrain triangles and surface normals",
-              "status": "done",
-              "evidence": "crates/gana_core/src/terrain.rs#terrain_world_hits_follow_triangles_and_transforms"
-            },
-            {
-              "name": "Raycast transformed terrain in world space",
-              "status": "done",
-              "evidence": "crates/gana_core/src/terrain.rs#terrain_world_hits_follow_triangles_and_transforms"
-            },
-            {
-              "name": "Drop object hierarchies onto terrain with undo",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/editor.rs#dropping_to_terrain_preserves_parent_and_supports_undo"
-            },
-            {
-              "name": "Land dynamic boxes on heightfield terrain",
-              "status": "done",
-              "evidence": "crates/gana_runtime/src/session.rs#dynamic_boxes_land_on_heightfield_terrain"
-            },
-            {
-              "name": "Cache transformed terrain queries for runtime movement",
-              "status": "done",
-              "evidence": "crates/gana_runtime/src/terrain_collision.rs#cached_surface_matches_world_raycast_on_transformed_terrain"
-            },
-            {
-              "name": "Support general rigid body terrain contacts",
-              "status": "todo"
-            }
+          {
+            "name": "Query exact terrain triangles and surface normals",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#terrain_world_hits_follow_triangles_and_transforms"
+          },
+          {
+            "name": "Raycast transformed terrain in world space",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#terrain_world_hits_follow_triangles_and_transforms"
+          },
+          {
+            "name": "Drop object hierarchies onto terrain with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#dropping_to_terrain_preserves_parent_and_supports_undo"
+          },
+          {
+            "name": "Land dynamic boxes on heightfield terrain",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#dynamic_boxes_land_on_heightfield_terrain"
+          },
+          {
+            "name": "Cache transformed terrain queries for runtime movement",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#cached_surface_matches_world_raycast_on_transformed_terrain"
+          },
+          {
+            "name": "Support general rigid body terrain contacts",
+            "status": "todo"
+          }
         ]
       },
       {
@@ -1668,6 +1668,16 @@
         "name": "Graph editor",
         "checks": [
           {
+            "name": "Move nodes and reject invalid layouts",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/graph_editor.rs#dragging_and_invalid_layout_are_handled"
+          },
+          {
+            "name": "Place, connect and move nodes on the graph canvas",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/graph_editor.rs#graph_canvas_connects_typed_ports_and_round_trips_layout"
+          },
+          {
             "name": "Implement, test and document Graph editor",
             "status": "todo"
           }
@@ -1755,6 +1765,11 @@
       {
         "name": "Runtime execution",
         "checks": [
+          {
+            "name": "Run graphs on fixed play ticks and preserve the previous graph on failure",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_graph_runs_on_fixed_ticks_and_rejects_invalid_replacement"
+          },
           {
             "name": "Execute branches, arithmetic and emitted signals",
             "status": "done",

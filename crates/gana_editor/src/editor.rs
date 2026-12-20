@@ -25,6 +25,26 @@ pub enum Command {
     DecreaseBoxMass,
     ToggleBoxBounce,
     TogglePhysicsDebug,
+    GraphEditor,
+    GraphOpen,
+    GraphSave,
+    GraphValidate,
+    GraphStart,
+    GraphTick,
+    GraphAddStart,
+    GraphAddTick,
+    GraphAddNumber,
+    GraphAddBool,
+    GraphAddGet,
+    GraphAddSet,
+    GraphAddAdd,
+    GraphAddGreater,
+    GraphAddBranch,
+    GraphAddEmit,
+    GraphDelete,
+    GraphIncrease,
+    GraphDecrease,
+    GraphPlay,
     New,
     Open,
     Save,
@@ -125,7 +145,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 112] = [
+pub const COMMANDS: [(Command, &str, &str); 132] = [
     (Command::PlayScene, "Play scene", ""),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
@@ -140,6 +160,26 @@ pub const COMMANDS: [(Command, &str, &str); 112] = [
     (Command::DecreaseBoxMass, "Decrease box mass", ""),
     (Command::ToggleBoxBounce, "Toggle box bounce", ""),
     (Command::TogglePhysicsDebug, "Toggle physics debug", ""),
+    (Command::GraphEditor, "Toggle graph editor", ""),
+    (Command::GraphOpen, "Open graph", ""),
+    (Command::GraphSave, "Save graph", ""),
+    (Command::GraphValidate, "Validate graph", ""),
+    (Command::GraphStart, "Run graph start", ""),
+    (Command::GraphTick, "Run graph tick", ""),
+    (Command::GraphAddStart, "Add graph start node", ""),
+    (Command::GraphAddTick, "Add graph tick node", ""),
+    (Command::GraphAddNumber, "Add graph number node", ""),
+    (Command::GraphAddBool, "Add graph boolean node", ""),
+    (Command::GraphAddGet, "Add graph get variable", ""),
+    (Command::GraphAddSet, "Add graph set variable", ""),
+    (Command::GraphAddAdd, "Add graph addition", ""),
+    (Command::GraphAddGreater, "Add graph comparison", ""),
+    (Command::GraphAddBranch, "Add graph branch", ""),
+    (Command::GraphAddEmit, "Add graph signal", ""),
+    (Command::GraphDelete, "Delete graph node", ""),
+    (Command::GraphIncrease, "Increase graph value", ""),
+    (Command::GraphDecrease, "Decrease graph value", ""),
+    (Command::GraphPlay, "Toggle graph in play", ""),
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -383,6 +423,8 @@ pub struct Drag {
 }
 
 pub struct Editor {
+    pub graph: crate::graph_editor::GraphEditor,
+    pub graph_in_play: bool,
     pub physics_debug: bool,
     pub play: Option<gana_runtime::PlaySession>,
     pub play_rig: gana_runtime::CameraRig,
@@ -438,6 +480,8 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            graph: Default::default(),
+            graph_in_play: false,
             physics_debug: false,
             play: None,
             play_rig: Default::default(),
@@ -539,6 +583,9 @@ impl Editor {
                 spawn,
                 &self.scene.box_colliders,
             )?;
+            if self.graph_in_play {
+                play.attach_graph(&self.graph.graph)?;
+            }
             use gana_runtime::Action;
             for (key, action) in [
                 (65, Action::Left),
@@ -554,6 +601,7 @@ impl Editor {
         })();
         match result {
             Ok(play) => {
+                self.graph.active = false;
                 self.saved_camera = Some(self.camera);
                 self.play = Some(play);
                 self.play_tick = Some(std::time::Instant::now());
@@ -604,6 +652,7 @@ impl Editor {
                 Ok(()) => {
                     self.status = "Play stepped".into();
                     let events = play.drain_trigger_events();
+                    let signals = play.drain_graph_signals();
                     if let Some(event) = events.last() {
                         self.status = format!(
                             "Trigger {}: {} object {}",
@@ -615,6 +664,8 @@ impl Editor {
                             },
                             event.other
                         );
+                    } else if let Some(signal) = signals.last() {
+                        self.status = format!("Graph signal {signal}");
                     }
                 }
                 Err(error) => self.status = error,

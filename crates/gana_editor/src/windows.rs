@@ -65,6 +65,7 @@ struct Window {
     spot_smoke: bool,
     terrain_smoke: bool,
     play_smoke: bool,
+    graph_smoke: bool,
     local_light_bench: bool,
     shadow_smoke: bool,
     cascade_smoke: bool,
@@ -684,6 +685,130 @@ fn title(hwnd: Handle, e: &Editor) {
         );
     }
 }
+fn graph_file(hwnd: Handle, e: &mut Editor, save: bool) {
+    if !save && e.graph.dirty {
+        let answer = unsafe {
+            MessageBoxW(
+                hwnd,
+                wide("Discard unsaved graph changes?").as_ptr(),
+                wide("gana").as_ptr(),
+                0x24,
+            )
+        };
+        if answer != 6 {
+            return;
+        }
+    }
+    let Some(path) = choose_dialog(
+        hwnd,
+        save,
+        wide("Gana graph (*.gana-graph)\0*.gana-graph\0All files (*.*)\0*.*\0"),
+        wide(if save { "Save graph" } else { "Open graph" }),
+        "gana-graph",
+    ) else {
+        return;
+    };
+    let result = if save {
+        e.graph
+            .encode()
+            .and_then(|text| scene_io::save_text(&path, &text))
+    } else {
+        (|| {
+            if std::fs::metadata(&path)
+                .map_err(|err| err.to_string())?
+                .len()
+                > 65536
+            {
+                return Err("Graph file is too large".into());
+            }
+            let text = std::fs::read_to_string(&path).map_err(|err| err.to_string())?;
+            e.graph = crate::graph_editor::GraphEditor::decode(&text)?;
+            Ok(())
+        })()
+    };
+    match result {
+        Ok(()) => {
+            e.graph.dirty = false;
+            e.graph.active = true;
+            e.status = if save { "Graph saved" } else { "Graph opened" }.into();
+        }
+        Err(error) => {
+            e.status = error.clone();
+            alert(hwnd, &error);
+        }
+    }
+}
+
+fn graph_command(e: &mut Editor, command: Command) {
+    use gana_runtime::{GraphEvent, NodeKind};
+    e.graph.active = true;
+    let kind = match command {
+        Command::GraphAddStart => Some(NodeKind::Start),
+        Command::GraphAddTick => Some(NodeKind::Tick),
+        Command::GraphAddNumber => Some(NodeKind::Number(1.)),
+        Command::GraphAddBool => Some(NodeKind::Bool(true)),
+        Command::GraphAddGet => Some(NodeKind::GetNumber(0)),
+        Command::GraphAddSet => Some(NodeKind::SetNumber(0)),
+        Command::GraphAddAdd => Some(NodeKind::Add),
+        Command::GraphAddGreater => Some(NodeKind::Greater),
+        Command::GraphAddBranch => Some(NodeKind::Branch),
+        Command::GraphAddEmit => Some(NodeKind::Emit(1)),
+        _ => None,
+    };
+    if let Some(kind) = kind {
+        e.status = match e.graph.add(kind) {
+            Ok(_) => "Node added".into(),
+            Err(error) => error,
+        };
+        return;
+    }
+    e.status = match command {
+        Command::GraphValidate => match e.graph.graph.compile() {
+            Ok(_) => "Graph is valid".into(),
+            Err(error) => error,
+        },
+        Command::GraphStart | Command::GraphTick => {
+            let event = if command == Command::GraphStart {
+                GraphEvent::Start
+            } else {
+                GraphEvent::Tick
+            };
+            match e
+                .graph
+                .graph
+                .compile()
+                .and_then(|program| program.run(event, &mut e.graph.state))
+            {
+                Ok(signals) => format!("Graph ran, signals: {signals:?}"),
+                Err(error) => error,
+            }
+        }
+        Command::GraphDelete => {
+            e.graph.delete_selected();
+            "Selected node deleted".into()
+        }
+        Command::GraphPlay => {
+            e.graph_in_play = !e.graph_in_play;
+            if e.graph_in_play {
+                "Graph enabled for next play session"
+            } else {
+                "Graph disabled for play"
+            }
+            .into()
+        }
+        Command::GraphIncrease | Command::GraphDecrease => {
+            e.graph
+                .adjust_selected(if command == Command::GraphIncrease {
+                    1
+                } else {
+                    -1
+                });
+            "Graph value adjusted".into()
+        }
+        _ => "Graph editor".into(),
+    };
+}
+
 fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
     if !matches!(
         command,
@@ -708,6 +833,36 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         e.terrain_hover = None;
     }
     match command {
+        Command::GraphEditor => {
+            e.graph.active = !e.graph.active;
+            e.graph.pending = None;
+            e.graph.end_drag();
+            e.status = if e.graph.active {
+                "Graph editor"
+            } else {
+                "Viewport"
+            }
+            .into();
+        }
+        Command::GraphOpen => graph_file(hwnd, e, false),
+        Command::GraphSave => graph_file(hwnd, e, true),
+        Command::GraphValidate
+        | Command::GraphStart
+        | Command::GraphTick
+        | Command::GraphAddStart
+        | Command::GraphAddTick
+        | Command::GraphAddNumber
+        | Command::GraphAddBool
+        | Command::GraphAddGet
+        | Command::GraphAddSet
+        | Command::GraphAddAdd
+        | Command::GraphAddGreater
+        | Command::GraphAddBranch
+        | Command::GraphAddEmit
+        | Command::GraphPlay
+        | Command::GraphDelete
+        | Command::GraphIncrease
+        | Command::GraphDecrease => graph_command(e, command),
         Command::PlayScene => {
             e.start_play();
             if e.play.is_some() {
@@ -1553,6 +1708,25 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some("Metallic-roughness map did not change the rendered image".into());
                         }
                     }
+                    if win.graph_smoke && !win.painted {
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let width = geometry.viewport_width;
+                        let height = (h - TOP - BOTTOM).max(1);
+                        let mut canvas = vec![0u8; width as usize * height as usize * 4];
+                        let mut scene = vec![0u8; canvas.len()];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, canvas.as_mut_ptr().cast());
+                        win.editor.graph.active = false;
+                        render::draw(&win.editor, w, h, win.font);
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, scene.as_mut_ptr().cast());
+                        win.editor.graph.active = true;
+                        let different = canvas.as_chunks::<4>().0.iter().zip(scene.as_chunks::<4>().0)
+                            .filter(|(a,b)| a != b).count();
+                        println!("Graph canvas smoke test: {different} differing pixels");
+                        if different < 100 || win.editor.graph.graph.compile().is_err() {
+                            win.smoke_error = Some("Graph canvas did not render or compile".into());
+                        }
+                        render::draw(&win.editor, w, h, win.font);
+                    }
                     if win.play_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
@@ -2036,6 +2210,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     win.dock_drag = Some(e.dock.side);
                     e.status = "Drag the dock to either side".into();
                     SetCapture(hwnd);
+                } else if e.graph.active
+                    && e.palette.is_none()
+                    && e.parenting.is_none()
+                    && (geometry.viewport_x..geometry.viewport_x + geometry.viewport_width)
+                        .contains(&x)
+                    && (TOP..h - BOTTOM).contains(&y)
+                {
+                    e.status = e
+                        .graph
+                        .click([(x - geometry.viewport_x) as f32, (y - TOP) as f32]);
+                    if e.graph.dragging() {
+                        SetCapture(hwnd);
+                    }
                 } else if let Some(item) = crate::terrain_toolbar::hit(
                     &crate::terrain_toolbar::layout(
                         geometry.viewport_x,
@@ -2102,6 +2289,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             UP => {
+                if e.graph.dragging() {
+                    e.graph.end_drag();
+                    ReleaseCapture();
+                }
                 if win.terrain_stroke.take().is_some() {
                     ReleaseCapture();
                 }
@@ -2126,6 +2317,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             RIGHT_DOWN => {
+                if e.graph.active {
+                    return true;
+                }
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
                 if e.dock
@@ -2153,6 +2347,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             MOVE => {
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
+                if e.graph.dragging() {
+                    let geometry = e.dock.geometry_in(w, h);
+                    e.graph
+                        .move_pointer([(x - geometry.viewport_x) as f32, (y - TOP) as f32]);
+                    invalidate(hwnd);
+                    return true;
+                }
                 if let Some((_, dx, dy)) = win.float_drag {
                     e.dock.move_float(x - dx, y - dy, w, h);
                     invalidate(hwnd);
@@ -2280,6 +2481,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             CAPTURE_CHANGED | KILL_FOCUS => {
+                e.graph.end_drag();
                 win.terrain_stroke = None;
                 if let Some((original, _, _)) = win.float_drag.take() {
                     e.dock.floating = Some(original);
@@ -2319,6 +2521,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     e.status = error;
                 } else {
                     let events = play.drain_trigger_events();
+                    let signals = play.drain_graph_signals();
                     if let Some(event) = events.last() {
                         e.status = format!(
                             "Trigger {}: {} object {}",
@@ -2330,6 +2533,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             },
                             event.other
                         );
+                    } else if let Some(signal) = signals.last() {
+                        e.status = format!("Graph signal {signal}");
                     }
                 }
                 e.update_play_camera();
@@ -2389,7 +2594,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 } else if (geometry.viewport_x..geometry.viewport_x + geometry.viewport_width)
                     .contains(&point.x)
                 {
-                    e.camera.position = e.camera.position + e.camera.forward() * delta * 1.5;
+                    if e.graph.active {
+                        let axis = if key_down(0x10) { 0 } else { 1 };
+                        e.graph.pan[axis] =
+                            (e.graph.pan[axis] - delta * 64.).clamp(-10000., 10000.);
+                    } else {
+                        e.camera.position = e.camera.position + e.camera.forward() * delta * 1.5;
+                    }
                 }
             }
             KEY => {
@@ -2443,6 +2654,22 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 } else if ctrl && wp == 80 {
                     e.commit_edit();
                     e.palette = Some(Palette::default());
+                } else if e.graph.active && !ctrl {
+                    match wp {
+                        27 if e.graph.pending.is_some() => {
+                            e.graph.pending = None;
+                        }
+                        27 => {
+                            e.graph.active = false;
+                            e.graph.end_drag();
+                        }
+                        46 => {
+                            e.graph.delete_selected();
+                            e.status = "Selected node deleted".into();
+                        }
+                        187 | 189 => e.graph.adjust_selected(if wp == 187 { 1 } else { -1 }),
+                        _ => return false,
+                    }
                 } else if e.terrain_path.is_some() && wp == 13 {
                     e.finish_terrain_path();
                 } else if e.terrain_path.is_some() && wp == 27 {
@@ -2613,6 +2840,7 @@ pub fn run() -> Result<(), String> {
     let spot_smoke = std::env::args().any(|a| a == "--spot-light-smoke-test");
     let terrain_smoke = std::env::args().any(|a| a == "--terrain-smoke-test");
     let play_smoke = std::env::args().any(|a| a == "--play-smoke-test");
+    let graph_smoke = std::env::args().any(|a| a == "--graph-smoke-test");
     let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
     let pbr_smoke = std::env::args().any(|a| a == "--pbr-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
@@ -2621,6 +2849,9 @@ pub fn run() -> Result<(), String> {
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
+    if graph_smoke {
+        editor.graph.active = true;
+    }
     if terrain_smoke {
         editor.add_terrain();
     }
@@ -2970,6 +3201,7 @@ pub fn run() -> Result<(), String> {
             || spot_smoke
             || terrain_smoke
             || play_smoke
+            || graph_smoke
             || point_smoke
             || environment_smoke
             || pbr_smoke
@@ -3004,6 +3236,7 @@ pub fn run() -> Result<(), String> {
                 spot_smoke,
                 terrain_smoke,
                 play_smoke,
+                graph_smoke,
                 local_light_bench,
                 shadow_smoke,
                 cascade_smoke,
