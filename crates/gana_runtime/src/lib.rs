@@ -5,6 +5,7 @@ mod audio;
 mod behavior;
 mod camera;
 mod character;
+mod cinematic;
 mod clock;
 mod collision;
 mod dynamics;
@@ -15,6 +16,7 @@ mod graph_io;
 mod ik;
 mod input;
 mod interpolation;
+mod localization;
 mod morph;
 mod navigation;
 mod network_debug;
@@ -27,10 +29,12 @@ mod prediction;
 mod replication;
 mod retarget;
 mod root_motion;
+mod save_game;
 mod session;
 mod skinning;
 mod terrain_collision;
 mod transport;
+mod ui;
 mod waypoints;
 mod world_loader;
 mod world_runtime;
@@ -45,6 +49,7 @@ pub use audio::{
 pub use behavior::{BehaviorContext, BehaviorNode, BehaviorStatus, BehaviorTree};
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
+pub use cinematic::{CameraInterpolation, CameraKey, CameraSequence, CinematicPose};
 pub use clock::{FixedClock, StepPlan};
 pub use collision::{BoxCastHit, BoxCollider, ColliderHit, CollisionWorld, TriggerEvent};
 pub use dynamics::{BoxDynamics, DistanceJoint, DynamicBox};
@@ -59,6 +64,7 @@ pub use graph::{
 pub use ik::{solve_two_bone, IkResult};
 pub use input::{Action, InputFrame, InputMap};
 pub use interpolation::{PoseInterpolator, RemotePose};
+pub use localization::{format_message, LocalizationCatalog, PluralForm, PluralRule};
 pub use morph::morph_vertices;
 pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
@@ -75,10 +81,12 @@ pub use replication::{
 };
 pub use retarget::Retargeter;
 pub use root_motion::{root_motion, RootMotion};
+pub use save_game::{migrate_save, SaveStore};
 pub use session::PlaySession;
 pub use skinning::{skin_vertices, SkinnedVertices};
 pub use terrain_collision::TerrainCollision;
 pub use transport::{DatagramPeer, DatagramSocket, Delivery};
+pub use ui::{UiContent, UiDraw, UiEvent, UiLayout, UiLength, UiNode, UiRect, UiTree};
 pub use waypoints::{RouteGoal, RouteMode, Waypoint, WaypointRoute};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
 pub use world_runtime::{StreamedWorld, WorldUpdate};

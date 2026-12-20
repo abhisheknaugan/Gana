@@ -506,3 +506,27 @@ Peer statistics expose traffic, duplicate packets, retransmissions, pending mess
 ## Network integration tests
 
 An integration test sends fragmented snapshots through the reliable channel with simulated loss and reordering, then acknowledges the applied snapshot.
+
+## Retained UI
+
+The runtime UI tree supports anchored, row and column layouts, clipping, pointer capture and keyboard focus. It emits draw commands for a renderer.
+
+## UI input
+
+Buttons expose focus and click events. Disabled and hidden subtrees are excluded from interaction.
+
+## Camera sequences
+
+Camera sequences sample position, quaternion rotation and vertical field of view from validated keyframes.
+
+## Cinematic cameras
+
+Camera sequence sampling clamps outside the key range and supports smooth or linear interpolation.
+
+## Save slots
+
+Local save slots use a versioned header, checksum and atomic replacement. Explicit migrations run sequentially.
+
+## Localization
+
+The catalog supports language fallback, explicit integer plural rules and named message placeholders.
