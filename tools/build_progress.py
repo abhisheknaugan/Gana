@@ -81,7 +81,7 @@ def render(groups):
 <h1>Progress</h1>
 <div class="badges">{graphics.badges(groups)}</div>
 <div class="map">{graphics.feature_map(groups)}</div>
-<p class="hint">Green means verified. Gray means open. Select a colored region for its check and evidence.</p>
+<p class="hint">Each square is one check. Green means verified and gray means open. Select a square for its details and evidence. Status badges use green at 80% or more, yellow at 40–79%, and red below 40%.</p>
 <details class="all-checks"><summary>Check details</summary>
 <div class="filters"><label>Search <input id="search" type="search" placeholder="Find a system or check"></label>
 <label>Status <select id="status"><option value="all">All statuses</option><option value="done">Verified</option>

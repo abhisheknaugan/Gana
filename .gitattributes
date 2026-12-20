@@ -3,3 +3,9 @@
 *.toml text eol=lf
 *.yml text eol=lf
 *.md text eol=lf
+
+# Generated progress output
+/site/index.html linguist-generated=true
+/site/progress.html linguist-generated=true
+/site/progress.json linguist-generated=true
+/docs/status-*.svg linguist-generated=true
