@@ -209,3 +209,5 @@ Select terrain and search Draw terrain path in Ctrl+P. Click the terrain to add 
 Search Add water surface in Ctrl+P to create a finite plane. Use Move, Rotate and Scale to position it and adjust its bounds and depth. Water supports scene saving and undo. The preview is currently opaque and has no animated waves or reflections.
 
 The separate runtime crate now has fixed-step timing, action mapping and a terrain-only walking controller. Run cargo run -p gana_runtime --example walk for a headless example. Editor play mode, platform input and general collision remain open.
+
+Click Play or search Play scene in Ctrl+P to start walking on terrain. Use WASD, Space and right-drag to look. P pauses or resumes, period steps while paused and Esc stops. The scene remains unchanged when play stops. General physics and mesh collision remain open.

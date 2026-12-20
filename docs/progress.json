@@ -1453,8 +1453,14 @@
         "name": "Play, pause and stop",
         "checks": [
           {
-            "name": "Implement, test and document Play, pause and stop",
-            "status": "todo"
+            "name": "Run isolated play sessions with pause and single stepping",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#session_pauses_steps_and_isolates_scene"
+          },
+          {
+            "name": "Play terrain in the editor and restore the camera on stop",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#play_restores_camera_and_keeps_editor_scene_unchanged"
           }
         ]
       },
@@ -1467,8 +1473,9 @@
             "evidence": "crates/gana_runtime/src/input.rs#input_queues_edges_and_normalizes_diagonals"
           },
           {
-            "name": "Connect platform input to runtime actions",
-            "status": "todo"
+            "name": "Connect Windows input to runtime actions in play mode",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#view_relative_input_follows_camera_heading"
           }
         ]
       },
@@ -1490,8 +1497,9 @@
             "evidence": "crates/gana_runtime/src/clock.rs#fixed_clock_is_frame_rate_independent_and_bounds_catchup"
           },
           {
-            "name": "Integrate the clock with a running game loop",
-            "status": "todo"
+            "name": "Drive the runtime clock from an isolated play session",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#session_pauses_steps_and_isolates_scene"
           }
         ]
       },

@@ -994,16 +994,31 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 e.terrain_brush.is_none() && e.mode == Mode::Scale
             }
             Some(crate::editor::Command::ToggleSnap) => e.snap,
+            Some(crate::editor::Command::PlayScene) => e.play.is_some(),
             None => e.palette.is_some(),
             _ => false,
         };
-        button(base, tool.x as f32, tool.width as f32, tool.label, active);
+        let label = if e.play.is_some() && tool.command == Some(crate::editor::Command::PlayScene) {
+            "Stop"
+        } else {
+            tool.label
+        };
+        button(base, tool.x as f32, tool.width as f32, label, active);
     }
     label(
         base,
         vx as f32 + 14.,
         57.,
-        &format!("Viewport  {}/{} visible", visible.len(), transforms.len()),
+        &if let Some(play) = &e.play {
+            if play.paused() {
+                "Play paused  /  P resume  /  Esc stop".into()
+            } else {
+                "Play  /  WASD move  /  Space jump  /  Right-drag look  /  P pause  /  Esc stop"
+                    .into()
+            }
+        } else {
+            format!("Viewport  {}/{} visible", visible.len(), transforms.len())
+        },
         0.65,
     );
     if crate::terrain_toolbar::visible(e) {

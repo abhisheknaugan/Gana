@@ -30,4 +30,4 @@ In two local synthetic runs with 1,024 repeated meshes, instanced rendering meas
 
 [Getting started and documentation](https://abhisheknaugan.github.io/Gana/guide.html)
 
-We're working toward streamed open worlds, visual scripting, physics, animation, navigation and standalone game exports. The [roadmap](docs/roadmap.md) tracks what is planned and what is ready today.
+The editor now supports terrain walking in an isolated play session. We're working toward general physics, visual scripting, streamed worlds, animation, navigation and standalone game exports. The [roadmap](docs/roadmap.md) tracks what is planned and what is ready today.

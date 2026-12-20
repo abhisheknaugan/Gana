@@ -707,6 +707,22 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         e.terrain_hover = None;
     }
     match command {
+        Command::PlayScene => {
+            e.start_play();
+            if e.play.is_some() {
+                unsafe {
+                    SetTimer(hwnd, 3, 16, 0);
+                }
+            }
+        }
+        Command::PausePlay => e.toggle_play_pause(),
+        Command::StopPlay => {
+            e.stop_play();
+            unsafe {
+                KillTimer(hwnd, 3);
+            }
+        }
+        Command::StepPlay => e.step_play(),
         Command::New => new_scene(hwnd, e),
         Command::Open => open(hwnd, e),
         Command::Save => {
@@ -1893,6 +1909,45 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             return false;
         };
         let e = &mut win.editor;
+        if e.play.is_some() {
+            if msg == DOWN {
+                let (x, y) = xy(lp);
+                if tooltip::hit(x, y)
+                    .is_some_and(|i| tooltip::TOOLS[i].command == Some(Command::PlayScene))
+                {
+                    e.stop_play();
+                    KillTimer(hwnd, 3);
+                    if e.right_drag.take().is_some() {
+                        ReleaseCapture();
+                    }
+                    invalidate(hwnd);
+                }
+            }
+            if msg == DOWN || msg == WHEEL || msg == CHAR {
+                return true;
+            }
+            if msg == KEY {
+                if lp & (1 << 30) == 0 {
+                    match wp {
+                        27 => {
+                            e.stop_play();
+                            KillTimer(hwnd, 3);
+                            if e.right_drag.take().is_some() {
+                                ReleaseCapture();
+                            }
+                        }
+                        80 => e.toggle_play_pause(),
+                        190 => e.step_play(),
+                        _ => {}
+                    }
+                }
+                invalidate(hwnd);
+                return true;
+            }
+            if msg == KILL_FOCUS && e.play.as_ref().is_some_and(|p| !p.paused()) {
+                e.toggle_play_pause();
+            }
+        }
         match msg {
             PANEL_SYNC => {}
             PANEL_CLOSE => {
@@ -2056,7 +2111,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.right_drag = Some(xy(lp));
                 win.tick = Instant::now();
                 SetCapture(hwnd);
-                SetTimer(hwnd, 1, 16, 0);
+                if e.play.is_none() {
+                    SetTimer(hwnd, 1, 16, 0);
+                }
             }
             RIGHT_UP => {
                 e.right_drag = None;
@@ -2203,6 +2260,31 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.finish_gizmo(true);
                 e.right_drag = None;
                 KillTimer(hwnd, 1);
+            }
+            TIMER if wp == 3 => {
+                let now = Instant::now();
+                let elapsed = e
+                    .play_tick
+                    .replace(now)
+                    .map_or(0., |last| now.duration_since(last).as_secs_f64());
+                let Some(play) = &mut e.play else {
+                    KillTimer(hwnd, 3);
+                    return true;
+                };
+                if play.paused() {
+                    return true;
+                }
+                for key in [65, 68, 87, 83, 32] {
+                    play.input().set_key(key, GetAsyncKeyState(key as i32) < 0);
+                }
+                let result = play
+                    .set_view_yaw(e.camera.yaw)
+                    .and_then(|()| play.advance(elapsed).map(|_| ()));
+                if let Err(error) = result {
+                    e.toggle_play_pause();
+                    e.status = error;
+                }
+                e.update_play_camera();
             }
             TIMER if wp == 1 => {
                 poll_prefabs(e, &mut win.prefab_files, &mut win.prefab_checked);

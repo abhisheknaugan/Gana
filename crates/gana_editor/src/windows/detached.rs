@@ -121,7 +121,8 @@ pub(super) unsafe fn sync(win: &mut Window) {
         close(win);
         return;
     }
-    let show = win.editor.dock.visible && win.editor.dock.inspector_visible;
+    let show =
+        win.editor.play.is_none() && win.editor.dock.visible && win.editor.dock.inspector_visible;
     if show && win.native_panel.is_none() {
         match create(win) {
             Ok(panel) => win.native_panel = Some(panel),
@@ -228,6 +229,9 @@ unsafe extern "system" fn panel_proc(hwnd: Handle, msg: u32, wp: usize, lp: isiz
         WINDOW.with(|cell| {
             if let Ok(mut slot) = cell.try_borrow_mut() {
                 if let Some(win) = slot.as_mut() {
+                    if win.editor.play.is_some() {
+                        return;
+                    }
                     let width = w.clamp(260, 480);
                     if (0..width).contains(&x) && (0..330).contains(&y) {
                         let saved = win.editor.dock;

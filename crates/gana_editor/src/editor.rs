@@ -11,6 +11,10 @@ pub type Gizmo = (ScreenPoint, [ScreenPoint; 3]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    PlayScene,
+    PausePlay,
+    StopPlay,
+    StepPlay,
     New,
     Open,
     Save,
@@ -111,7 +115,11 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 98] = [
+pub const COMMANDS: [(Command, &str, &str); 102] = [
+    (Command::PlayScene, "Play scene", ""),
+    (Command::PausePlay, "Pause or resume play", ""),
+    (Command::StopPlay, "Stop play", "Esc"),
+    (Command::StepPlay, "Step play", "."),
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -355,6 +363,9 @@ pub struct Drag {
 }
 
 pub struct Editor {
+    pub play: Option<gana_runtime::PlaySession>,
+    pub play_tick: Option<std::time::Instant>,
+    saved_camera: Option<Camera>,
     pub dock: crate::dock::Dock,
     pub scene: Scene,
     pub selected: Option<usize>,
@@ -405,6 +416,9 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            play: None,
+            play_tick: None,
+            saved_camera: None,
             dock: crate::dock::Dock::default(),
             scene: Scene::default(),
             selected: None,
@@ -463,6 +477,91 @@ impl Default for Editor {
 }
 
 impl Editor {
+    pub fn start_play(&mut self) {
+        if self.play.is_some() {
+            return;
+        }
+        let result = (|| -> Result<gana_runtime::PlaySession, String> {
+            let world = self.scene.world_transforms()?;
+            let (index, field) = self
+                .scene
+                .objects
+                .iter()
+                .enumerate()
+                .find_map(|(i, o)| o.mesh.and_then(|id| self.scene.terrain(id)).map(|f| (i, f)))
+                .ok_or("Add terrain before playing")?;
+            let height = field.surface_at(0., 0.).ok_or("Invalid terrain center")?.0;
+            let mut spawn = world[index].point([0., height, 0.]);
+            spawn[1] += 0.05;
+            let mut play = gana_runtime::PlaySession::new(&self.scene, spawn)?;
+            use gana_runtime::Action;
+            for (key, action) in [
+                (65, Action::Left),
+                (68, Action::Right),
+                (87, Action::Forward),
+                (83, Action::Back),
+                (32, Action::Jump),
+            ] {
+                play.input().bind(key, action);
+            }
+            play.set_view_yaw(self.camera.yaw)?;
+            Ok(play)
+        })();
+        match result {
+            Ok(play) => {
+                self.saved_camera = Some(self.camera);
+                self.play = Some(play);
+                self.play_tick = Some(std::time::Instant::now());
+                self.update_play_camera();
+                self.status =
+                    "Playing. WASD move, Space jump, right-drag look, P pause, Esc stop".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn update_play_camera(&mut self) {
+        if let Some(play) = &self.play {
+            let [x, y, z] = play.render_position();
+            self.camera.position = V3(x, y + 1.6, z);
+        }
+    }
+
+    pub fn toggle_play_pause(&mut self) {
+        if let Some(play) = &mut self.play {
+            let paused = !play.paused();
+            play.set_paused(paused);
+            self.play_tick = Some(std::time::Instant::now());
+            self.status = if paused {
+                "Play paused. Press P to resume or Esc to stop"
+            } else {
+                "Playing. Press P to pause or Esc to stop"
+            }
+            .into();
+            self.update_play_camera();
+        }
+    }
+
+    pub fn step_play(&mut self) {
+        if let Some(play) = &mut self.play {
+            match play.step_once() {
+                Ok(()) => self.status = "Play stepped".into(),
+                Err(error) => self.status = error,
+            }
+            self.update_play_camera();
+        }
+    }
+
+    pub fn stop_play(&mut self) {
+        if self.play.take().is_some() {
+            self.play_tick = None;
+            if let Some(camera) = self.saved_camera.take() {
+                self.camera = camera;
+            }
+            self.status = "Play stopped".into();
+        }
+    }
+
     pub fn checkpoint(&mut self) {
         self.undo.push(self.scene.clone());
         if self.undo.len() > 100 {
@@ -2669,6 +2768,26 @@ mod tests {
         let count = editor.scene.objects.len();
         editor.scatter_on_terrain();
         assert_eq!(editor.scene.objects.len(), count + 1);
+    }
+
+    #[test]
+    fn play_restores_camera_and_keeps_editor_scene_unchanged() {
+        let mut editor = Editor::default();
+        editor.add_terrain();
+        let before = editor.scene.clone();
+        let camera = editor.camera;
+        editor.start_play();
+        let play = editor.play.as_mut().unwrap();
+        play.input().set_key(87, true);
+        play.advance(1. / 60.).unwrap();
+        editor.update_play_camera();
+        editor.toggle_play_pause();
+        assert!(editor.play.as_ref().unwrap().paused());
+        editor.step_play();
+        editor.stop_play();
+        assert!(editor.play.is_none());
+        assert_eq!(editor.camera.position, camera.position);
+        assert_eq!(editor.scene, before);
     }
 
     #[test]

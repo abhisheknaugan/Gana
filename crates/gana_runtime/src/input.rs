@@ -17,7 +17,7 @@ pub struct InputFrame {
 }
 
 /// Platform adapters supply key IDs. Multiple keys may bind to the same action.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct InputMap {
     bindings: HashMap<u32, Action>,
     held: HashSet<u32>,

@@ -8,7 +8,7 @@ pub struct Tool {
     pub command: Option<Command>,
 }
 
-pub const TOOLS: [Tool; 10] = [
+pub const TOOLS: [Tool; 11] = [
     Tool {
         x: 100,
         width: 48,
@@ -79,6 +79,13 @@ pub const TOOLS: [Tool; 10] = [
         hint: "Find a command  --  Ctrl+P",
         command: None,
     },
+    Tool {
+        x: 793,
+        width: 56,
+        label: "Play",
+        hint: "Play the scene on terrain",
+        command: Some(Command::PlayScene),
+    },
 ];
 
 pub fn hit(x: i32, y: i32) -> Option<usize> {
@@ -106,7 +113,11 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         return Some(Hint {
             x: tool.x,
             y: 10,
-            text: tool.hint,
+            text: if editor.play.is_some() && tool.command == Some(Command::PlayScene) {
+                "Stop play"
+            } else {
+                tool.hint
+            },
         });
     }
     let geometry = editor.dock.geometry_in(w, h);

@@ -192,3 +192,5 @@ The core provides a unit water plane with a one-unit local volume below it. Its 
 ## Runtime foundation
 
 The separate gana_runtime crate depends on core scene data and has no editor dependency. It provides a bounded fixed-step clock, action mapping with queued jump edges and a terrain-only character controller. The controller uses world-space terrain queries and supports gravity, jumping, slope limits and small steps. Rigid bodies, mesh collisions and platform input adapters remain open. Run cargo run -p gana_runtime --example walk for a headless simulation.
+
+PlaySession owns a snapshot of the scene, a fixed clock and a terrain character. It interpolates the camera position between simulation ticks. Pausing resets accumulated time and clears held input. A paused session can advance one tick. The Windows editor uses the session for terrain walking and restores its camera on stop.

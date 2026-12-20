@@ -14,7 +14,8 @@ pub struct Item {
 pub const HEIGHT: i32 = 28;
 
 pub fn visible(editor: &Editor) -> bool {
-    !editor.lighting_view
+    editor.play.is_none()
+        && !editor.lighting_view
         && !editor.material_view
         && editor
             .selected
