@@ -90,6 +90,62 @@ impl Default for JointPose {
 }
 
 impl JointPose {
+    /// Decompose an affine transform into TRS, rejecting shear and singular axes.
+    pub fn from_affine(m: Affine) -> Result<Self, String> {
+        if !m.matrix().iter().all(|v| v.is_finite()) {
+            return Err("Non-finite joint matrix".into());
+        }
+        let dot = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+        let mut scale = m.basis.map(|v| dot(v, v).sqrt());
+        if scale.iter().any(|v| !v.is_finite() || *v < 1e-8) {
+            return Err("Singular joint matrix".into());
+        }
+        let mut b: [[f32; 3]; 3] = std::array::from_fn(|i| m.basis[i].map(|v| v / scale[i]));
+        let cross = [
+            b[1][1] * b[2][2] - b[1][2] * b[2][1],
+            b[1][2] * b[2][0] - b[1][0] * b[2][2],
+            b[1][0] * b[2][1] - b[1][1] * b[2][0],
+        ];
+        let det = dot(b[0], cross);
+        if dot(b[0], b[1]).abs() > 1e-4
+            || dot(b[0], b[2]).abs() > 1e-4
+            || dot(b[1], b[2]).abs() > 1e-4
+            || (det.abs() - 1.).abs() > 1e-4
+        {
+            return Err("Joint matrix contains shear".into());
+        }
+        if det < 0. {
+            scale[0] = -scale[0];
+            b[0] = b[0].map(|v| -v);
+        }
+        let trace = b[0][0] + b[1][1] + b[2][2];
+        let q = if trace > 0. {
+            let s = (trace + 1.).sqrt() * 2.;
+            [
+                (b[1][2] - b[2][1]) / s,
+                (b[2][0] - b[0][2]) / s,
+                (b[0][1] - b[1][0]) / s,
+                s / 4.,
+            ]
+        } else {
+            let i = (0..3).max_by(|&a, &c| b[a][a].total_cmp(&b[c][c])).unwrap();
+            let j = (i + 1) % 3;
+            let k = (i + 2) % 3;
+            let s = (1. + b[i][i] - b[j][j] - b[k][k]).sqrt() * 2.;
+            let mut q = [0.; 4];
+            q[i] = s / 4.;
+            q[j] = (b[i][j] + b[j][i]) / s;
+            q[k] = (b[i][k] + b[k][i]) / s;
+            q[3] = (b[j][k] - b[k][j]) / s;
+            q
+        };
+        Ok(Self {
+            translation: m.translation,
+            scale,
+            rotation: Rotation::from_xyzw(q)?,
+        })
+    }
+
     pub fn validate(self) -> Result<(), String> {
         if !self
             .translation
@@ -183,6 +239,22 @@ impl Skeleton {
         })
     }
 
+    /// Override bind inverses from an imported skin. These map mesh coordinates
+    /// into each joint's bind space.
+    pub fn with_inverse_bind(mut self, inverse_bind: Vec<Affine>) -> Result<Self, String> {
+        if inverse_bind.len() != self.joints.len()
+            || inverse_bind.iter().any(|m| m.inverse().is_none())
+        {
+            return Err("Invalid inverse bind transforms".into());
+        }
+        self.inverse_bind = inverse_bind;
+        Ok(self)
+    }
+
+    pub fn inverse_bind(&self) -> &[Affine] {
+        &self.inverse_bind
+    }
+
     pub fn joints(&self) -> &[Joint] {
         &self.joints
     }
@@ -250,6 +322,28 @@ impl SkinWeights {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn decomposes_rotated_and_reflected_joint_matrices() {
+        for q in [
+            [0.2, 0.3, 0.4, 0.8],
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 1., 0.],
+        ] {
+            let pose = JointPose {
+                translation: [3., 2., 1.],
+                scale: [-2., 3., 4.],
+                rotation: Rotation::from_xyzw(q).unwrap(),
+            };
+            let matrix = pose.affine();
+            let recovered = JointPose::from_affine(matrix).unwrap().affine();
+            assert!(matrix
+                .matrix()
+                .iter()
+                .zip(recovered.matrix())
+                .all(|(a, b)| (a - b).abs() < 1e-4));
+        }
+    }
     fn joint(name: &str, parent: Option<usize>, x: f32) -> Joint {
         Joint {
             name: name.into(),

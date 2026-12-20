@@ -378,3 +378,7 @@ Local poses can be blended with per-joint masks. Invalid weights and incompatibl
 ## Animation state machines
 
 The runtime state machine evaluates ordered transitions using flags, numbers and one-tick triggers. Crossfades advance both clips and complete before another transition is accepted.
+
+## glTF rig import
+
+The rig importer reads skin joints, ancestor transforms, inverse bind matrices and translation, rotation and scale animation channels. It supports step, linear and cubic tracks. Sparse and compressed accessors are rejected. The static mesh import path remains separate.

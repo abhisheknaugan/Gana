@@ -2076,6 +2076,11 @@
         "name": "Animation import",
         "checks": [
           {
+            "name": "Import glTF skin hierarchies and animation channels",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/rig.rs#imports_linear_animation_channels"
+          },
+          {
             "name": "Implement, test and document Animation import",
             "status": "todo"
           }
