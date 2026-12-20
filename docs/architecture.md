@@ -346,3 +346,15 @@ The heightfield builder checks triangle slopes and conservatively erodes walkabl
 ## Navigation preview
 
 Select a terrain and run Build terrain navigation preview from command search. The read-only overlay follows the terrain transform and is hidden when the source mesh changes. Clear navigation preview removes it.
+
+## Navigation agents
+
+Agents follow smoothed paths at a horizontal speed and sample surface height between waypoints. Obstacle revisions trigger replanning, including recovery when a blocked route opens.
+
+## Navigation agent movement
+
+Agents follow surface heights along a corridor and replan when their obstacle set changes. Multiple-agent avoidance remains separate.
+
+## Navigation mesh files
+
+The versioned Gana navigation format preserves vertex bits and polygon indices. Editor previews can save and load terrain-local navigation files.

@@ -68,6 +68,8 @@ pub enum Command {
     WorldSmallerCells,
     BuildTerrainNavigation,
     ClearNavigationPreview,
+    SaveNavigationPreview,
+    LoadNavigationPreview,
     New,
     Open,
     Save,
@@ -168,7 +170,17 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 155] = [
+pub const COMMANDS: [(Command, &str, &str); 157] = [
+    (
+        Command::SaveNavigationPreview,
+        "Save terrain navigation",
+        "",
+    ),
+    (
+        Command::LoadNavigationPreview,
+        "Load terrain navigation",
+        "",
+    ),
     (
         Command::BuildTerrainNavigation,
         "Build terrain navigation preview",
@@ -611,6 +623,24 @@ impl Default for Editor {
 }
 
 impl Editor {
+    pub fn attach_navigation(&mut self, navigation: gana_runtime::NavMesh) -> Result<(), String> {
+        let object = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .ok_or("Select a terrain object")?;
+        let mesh = object
+            .mesh
+            .filter(|&id| self.scene.terrain(id).is_some())
+            .ok_or("Select a terrain object")?;
+        self.navigation_preview = Some(NavigationPreview {
+            object: object.id,
+            mesh,
+            navigation,
+        });
+        self.status = "Navigation preview loaded".into();
+        Ok(())
+    }
+
     pub fn build_terrain_navigation(&mut self) {
         let result = (|| -> Result<NavigationPreview, String> {
             let object = self
@@ -3141,8 +3171,12 @@ mod tests {
             preview.object,
             editor.scene.objects[editor.selected.unwrap()].id
         );
+        let navigation =
+            gana_runtime::NavMesh::decode(&preview.navigation.encode().unwrap()).unwrap();
         editor.clear_navigation_preview();
         assert!(editor.navigation_preview.is_none());
+        editor.attach_navigation(navigation).unwrap();
+        assert!(editor.navigation_preview.is_some());
     }
 
     #[test]

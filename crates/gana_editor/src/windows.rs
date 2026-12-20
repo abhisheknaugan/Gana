@@ -928,6 +928,52 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
     match command {
         Command::BuildTerrainNavigation => e.build_terrain_navigation(),
         Command::ClearNavigationPreview => e.clear_navigation_preview(),
+        Command::SaveNavigationPreview | Command::LoadNavigationPreview => {
+            let save = command == Command::SaveNavigationPreview;
+            if save
+                && e.navigation_preview.as_ref().is_none_or(|preview| {
+                    !e.scene.objects.iter().any(|object| {
+                        object.id == preview.object && object.mesh == Some(preview.mesh)
+                    })
+                })
+            {
+                e.status = "Build a current navigation preview first".into();
+            } else if let Some(path) = choose_dialog(
+                hwnd,
+                save,
+                wide("Gana navigation (*.gana-nav)\0*.gana-nav\0All files (*.*)\0*.*\0"),
+                wide(if save {
+                    "Save terrain navigation"
+                } else {
+                    "Load terrain navigation"
+                }),
+                "gana-nav",
+            ) {
+                let result = if save {
+                    e.navigation_preview
+                        .as_ref()
+                        .unwrap()
+                        .navigation
+                        .save(&path)
+                } else {
+                    gana_runtime::NavMesh::load(&path).and_then(|nav| e.attach_navigation(nav))
+                };
+                match result {
+                    Ok(()) => {
+                        e.status = if save {
+                            "Navigation saved"
+                        } else {
+                            "Navigation preview loaded"
+                        }
+                        .into()
+                    }
+                    Err(error) => {
+                        e.status = error.clone();
+                        alert(hwnd, &error);
+                    }
+                }
+            }
+        }
         Command::WorldPreview => {
             if e.play.is_some() || e.world_preview.is_some() {
                 e.status = "Stop the current session first".into();

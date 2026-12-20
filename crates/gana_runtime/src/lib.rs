@@ -25,7 +25,10 @@ pub use graph::{
     Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
 };
 pub use input::{Action, InputFrame, InputMap};
-pub use navigation::{NavBuildSettings, NavMesh, NavObstacle, NavObstacles, NavPath, NavPoint};
+pub use navigation::{
+    NavAgent, NavAgentState, NavBuildSettings, NavMesh, NavObstacle, NavObstacles, NavPath,
+    NavPoint,
+};
 pub use session::PlaySession;
 pub use terrain_collision::TerrainCollision;
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};

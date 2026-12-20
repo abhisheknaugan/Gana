@@ -1,6 +1,13 @@
 use gana_core::{HeightField, PartitionBounds, WorldPartition};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::sync::Arc;
+
+#[path = "navigation_agent.rs"]
+mod agent;
+pub use agent::{NavAgent, NavAgentState};
+#[path = "navigation_io.rs"]
+mod io;
 
 type Point = [f32; 3];
 
@@ -49,6 +56,7 @@ impl NavObstacle {
 /// Dynamic polygon exclusions owned by one navigation mesh.
 pub struct NavObstacles<'a> {
     mesh: &'a NavMesh,
+    identity: Arc<()>,
     obstacles: BTreeMap<u64, BTreeSet<usize>>,
     counts: BTreeMap<usize, usize>,
     blocked: BTreeSet<usize>,
@@ -59,6 +67,7 @@ impl<'a> NavObstacles<'a> {
     pub fn new(mesh: &'a NavMesh) -> Self {
         Self {
             mesh,
+            identity: Arc::new(()),
             obstacles: BTreeMap::new(),
             counts: BTreeMap::new(),
             blocked: BTreeSet::new(),

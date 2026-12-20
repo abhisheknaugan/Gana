@@ -2159,6 +2159,11 @@
         "name": "Navigation meshes",
         "checks": [
           {
+            "name": "Save and load versioned navigation meshes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation_io.rs#navigation_files_round_trip_and_reject_partial_data"
+          },
+          {
             "name": "Preview terrain navigation in the editor",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#terrain_navigation_preview_requires_a_selected_terrain"
@@ -2188,6 +2193,11 @@
         "name": "Pathfinding",
         "checks": [
           {
+            "name": "Advance surface-following agents with replanning",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation_agent.rs#agents_replan_when_obstacles_block_and_release_a_route"
+          },
+          {
             "name": "String-pull polygon corridors",
             "status": "done",
             "evidence": "crates/gana_runtime/src/navigation.rs#funnel_segments_stay_inside_the_selected_corridor"
@@ -2215,6 +2225,11 @@
       {
         "name": "Crowd movement",
         "checks": [
+          {
+            "name": "Advance agents and replan on obstacle changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation_agent.rs#agents_replan_when_obstacles_block_and_release_a_route"
+          },
           {
             "name": "Implement, test and document Crowd movement",
             "status": "todo"
