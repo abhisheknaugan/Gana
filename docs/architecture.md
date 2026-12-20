@@ -554,3 +554,7 @@ A cinematic timeline combines a camera sequence with named markers. The player s
 ## Release workflow
 
 The Windows editor package workflow builds, tests, packages and verifies the editor. It uploads the resulting archive as a workflow artifact.
+
+## Hierarchical depth
+
+The core can build a conservative max-depth pyramid from a forward-depth buffer. Bounds are only rejected when every covered sample is nearer, including clear pixels and odd-sized edges. Queries require the same view and frame; the editor currently uses its bounds hierarchy and frustum culling, without a GPU depth pass.

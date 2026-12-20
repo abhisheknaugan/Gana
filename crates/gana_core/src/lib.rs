@@ -6,6 +6,7 @@ mod audio;
 mod collider;
 mod decal;
 mod decomposition;
+mod depth_pyramid;
 mod hierarchy;
 mod lighting;
 mod lod_chain;
@@ -34,6 +35,7 @@ pub use animation::{
 pub use audio::AudioClip;
 pub use collider::{BoxBody, BoxCollider};
 pub use decal::{project_decal, DecalGeometry};
+pub use depth_pyramid::{DepthPyramid, ScreenBounds};
 pub use lighting::{
     PointLight, SceneLighting, ShadowQuality, SpotLight, MAX_POINT_LIGHTS, MAX_SPOT_LIGHTS,
 };

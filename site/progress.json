@@ -2819,6 +2819,11 @@
         "name": "Advanced visibility",
         "checks": [
           {
+            "name": "Conservative max-depth hierarchy",
+            "status": "done",
+            "evidence": "crates/gana_core/src/depth_pyramid.rs#DepthPyramid"
+          },
+          {
             "name": "Implement, test and document Advanced visibility",
             "status": "todo"
           }
