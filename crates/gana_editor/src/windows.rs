@@ -788,6 +788,13 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
             e.graph.reset_preview();
             "Graph preview reset".into()
         }
+        Command::GraphSetValue => match e.graph.begin_value_edit() {
+            Ok(()) => format!(
+                "Value: {} (type to replace, Enter to apply)",
+                e.graph.value_edit.as_ref().map_or("", |v| v.text.as_str())
+            ),
+            Err(error) => error,
+        },
         Command::GraphUndo => if e.graph.undo() {
             "Graph edit undone"
         } else {
@@ -911,6 +918,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphUndo
         | Command::GraphRedo
         | Command::GraphDisconnect
+        | Command::GraphSetValue
         | Command::GraphDelete
         | Command::GraphIncrease
         | Command::GraphDecrease => graph_command(hwnd, e, command),
@@ -2702,6 +2710,27 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         _ => return false,
                     }
+                } else if e.graph.value_edit.is_some() && e.graph.active {
+                    match wp {
+                        27 => {
+                            e.graph.value_edit = None;
+                            e.status = "Value edit cancelled".into();
+                        }
+                        13 => {
+                            e.status = match e.graph.commit_value() {
+                                Ok(()) => "Graph value updated".into(),
+                                Err(error) => error,
+                            };
+                        }
+                        8 => {
+                            e.graph.value_backspace();
+                            e.status = format!(
+                                "Value: {}",
+                                e.graph.value_edit.as_ref().map_or("", |v| v.text.as_str())
+                            );
+                        }
+                        _ => return false,
+                    }
                 } else if ctrl && wp == 80 {
                     e.commit_edit();
                     e.palette = Some(Palette::default());
@@ -2785,6 +2814,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 if let Some(ch) = char::from_u32(wp as u32) {
                     if let Some(palette) = &mut e.palette {
                         palette.input(ch);
+                    } else if e.graph.active && e.graph.value_edit.is_some() {
+                        e.graph.value_char(ch);
+                        e.status = format!(
+                            "Value: {}",
+                            e.graph.value_edit.as_ref().map_or("", |v| v.text.as_str())
+                        );
                     } else {
                         e.edit_char(ch);
                     }

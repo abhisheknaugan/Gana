@@ -1668,6 +1668,11 @@
         "name": "Graph editor",
         "checks": [
           {
+            "name": "Validate direct node value entry",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/graph_editor.rs#graph_value_entry_validates_and_undoes_changes"
+          },
+          {
             "name": "Undo and redo graph edits and grouped node moves",
             "status": "done",
             "evidence": "crates/gana_editor/src/graph_editor.rs#graph_history_restores_connections_and_groups_drag_moves"

@@ -65,6 +65,11 @@ struct Snapshot {
     selected: Option<u32>,
 }
 
+pub struct ValueEdit {
+    pub text: String,
+    replace: bool,
+}
+
 pub struct GraphEditor {
     pub active: bool,
     pub dirty: bool,
@@ -75,6 +80,7 @@ pub struct GraphEditor {
     pub selected: Option<u32>,
     pub pending: Option<(u32, Port)>,
     pub pan: [f32; 2],
+    pub value_edit: Option<ValueEdit>,
     drag: Option<(u32, [f32; 2], [f32; 2])>,
     drag_recorded: bool,
     undo: Vec<Snapshot>,
@@ -111,6 +117,7 @@ impl Default for GraphEditor {
             selected: None,
             pending: None,
             pan: [0.; 2],
+            value_edit: None,
             drag: None,
             drag_recorded: false,
             undo: Vec::new(),
@@ -180,6 +187,7 @@ impl GraphEditor {
             selected: None,
             pending: None,
             pan: [0.; 2],
+            value_edit: None,
             drag: None,
             drag_recorded: false,
             undo: Vec::new(),
@@ -248,6 +256,101 @@ impl GraphEditor {
         true
     }
 
+    pub fn begin_value_edit(&mut self) -> Result<(), String> {
+        let kind = self
+            .graph
+            .nodes
+            .iter()
+            .find(|n| Some(n.id) == self.selected)
+            .map(|n| n.kind)
+            .ok_or("Select a graph node first")?;
+        let text = match kind {
+            NodeKind::Number(v) => v.to_string(),
+            NodeKind::Bool(v) => v.to_string(),
+            NodeKind::GetNumber(v) | NodeKind::SetNumber(v) => v.to_string(),
+            NodeKind::Emit(v) => v.to_string(),
+            _ => return Err("This node has no editable value".into()),
+        };
+        self.value_edit = Some(ValueEdit {
+            text,
+            replace: true,
+        });
+        Ok(())
+    }
+
+    pub fn value_char(&mut self, ch: char) {
+        let Some(edit) = &mut self.value_edit else {
+            return;
+        };
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '+') {
+            if edit.replace {
+                edit.text.clear();
+                edit.replace = false;
+            }
+            if edit.text.len() < 32 {
+                edit.text.push(ch);
+            }
+        }
+    }
+
+    pub fn value_backspace(&mut self) {
+        if let Some(edit) = &mut self.value_edit {
+            if edit.replace {
+                edit.text.clear();
+                edit.replace = false;
+            } else {
+                edit.text.pop();
+            }
+        }
+    }
+
+    pub fn commit_value(&mut self) -> Result<(), String> {
+        let edit = self
+            .value_edit
+            .as_ref()
+            .ok_or("No graph value is being edited")?;
+        let index = self
+            .graph
+            .nodes
+            .iter()
+            .position(|n| Some(n.id) == self.selected)
+            .ok_or("Select a graph node first")?;
+        let text = edit.text.as_str();
+        let next = match self.graph.nodes[index].kind {
+            NodeKind::Number(_) => NodeKind::Number(
+                text.parse::<f32>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .ok_or("Enter a finite number")?,
+            ),
+            NodeKind::Bool(_) => NodeKind::Bool(text.parse().map_err(|_| "Enter true or false")?),
+            NodeKind::GetNumber(_) | NodeKind::SetNumber(_) => {
+                let slot = text
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|v| (*v as usize) < gana_runtime::GRAPH_VARIABLES)
+                    .ok_or("Enter a variable from 0 to 63")?;
+                if matches!(self.graph.nodes[index].kind, NodeKind::GetNumber(_)) {
+                    NodeKind::GetNumber(slot)
+                } else {
+                    NodeKind::SetNumber(slot)
+                }
+            }
+            NodeKind::Emit(_) => {
+                NodeKind::Emit(text.parse().map_err(|_| "Enter a nonnegative signal ID")?)
+            }
+            _ => return Err("This node has no editable value".into()),
+        };
+        if self.graph.nodes[index].kind != next {
+            self.checkpoint();
+            self.graph.nodes[index].kind = next;
+            self.dirty = true;
+            self.reset_preview();
+        }
+        self.value_edit = None;
+        Ok(())
+    }
+
     pub fn add(&mut self, kind: NodeKind) -> Result<u32, String> {
         if self.graph.nodes.len() >= MAX_GRAPH_NODES {
             return Err("Graph node limit reached".into());
@@ -313,6 +416,9 @@ impl GraphEditor {
     }
 
     pub fn click(&mut self, point: [f32; 2]) -> String {
+        if self.value_edit.is_some() {
+            return "Finish editing the value first".into();
+        }
         let p = [point[0] + self.pan[0], point[1] + self.pan[1]];
         for node in self.graph.nodes.iter().rev() {
             let Some(&pos) = self.positions.get(&node.id) else {
@@ -423,6 +529,46 @@ impl GraphEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_value_entry_validates_and_undoes_changes() {
+        let mut editor = GraphEditor::default();
+        let id = editor.add(NodeKind::Number(1.)).unwrap();
+        editor.begin_value_edit().unwrap();
+        for ch in "-12.5".chars() {
+            editor.value_char(ch);
+        }
+        editor.commit_value().unwrap();
+        assert_eq!(
+            editor.graph.nodes.iter().find(|n| n.id == id).unwrap().kind,
+            NodeKind::Number(-12.5)
+        );
+        assert!(editor.undo());
+        editor.selected = Some(id);
+        editor.begin_value_edit().unwrap();
+        editor.value_char('x');
+        assert!(editor.commit_value().is_err());
+        assert!(editor.value_edit.is_some());
+        editor.value_edit = None;
+        let slot = editor.add(NodeKind::GetNumber(0)).unwrap();
+        editor.begin_value_edit().unwrap();
+        for ch in "64".chars() {
+            editor.value_char(ch);
+        }
+        assert!(editor.commit_value().is_err());
+        editor.value_backspace();
+        editor.commit_value().unwrap();
+        assert_eq!(
+            editor
+                .graph
+                .nodes
+                .iter()
+                .find(|n| n.id == slot)
+                .unwrap()
+                .kind,
+            NodeKind::GetNumber(6)
+        );
+    }
 
     #[test]
     fn graph_history_restores_connections_and_groups_drag_moves() {

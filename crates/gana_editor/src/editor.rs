@@ -57,6 +57,7 @@ pub enum Command {
     GraphUndo,
     GraphRedo,
     GraphDisconnect,
+    GraphSetValue,
     New,
     Open,
     Save,
@@ -157,7 +158,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 144] = [
+pub const COMMANDS: [(Command, &str, &str); 145] = [
     (Command::PlayScene, "Play scene", ""),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
@@ -204,6 +205,7 @@ pub const COMMANDS: [(Command, &str, &str); 144] = [
     (Command::GraphUndo, "Undo graph edit", ""),
     (Command::GraphRedo, "Redo graph edit", ""),
     (Command::GraphDisconnect, "Disconnect graph node", ""),
+    (Command::GraphSetValue, "Set graph value", ""),
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
