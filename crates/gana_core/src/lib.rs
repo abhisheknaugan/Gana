@@ -32,7 +32,7 @@ pub use mesh_lod::MeshLodReport;
 pub use sources::AssetSource;
 pub use terrain::{
     Brush, BrushMode, HeightField, TerrainAsset, TerrainChunk, TerrainChunkCache, TerrainChunkGrid,
-    TerrainChunkUpdate, TerrainHit, TerrainNoise, TERRAIN_LAYER_COLORS,
+    TerrainChunkUpdate, TerrainHit, TerrainNoise, TerrainSurface, TERRAIN_LAYER_COLORS,
 };
 pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 pub use water::{water_mesh, WaterHit};

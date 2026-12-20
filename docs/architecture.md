@@ -294,3 +294,7 @@ An optional byte budget selects nearby cells using their serialized file sizes. 
 ## World origin frames
 
 WorldOrigin tracks a double-precision origin and converts between world coordinates and local f32 positions. Rebasing returns the shift to subtract from local state. Rendering and physics still need to adopt this frame.
+
+## Terrain chunk surfaces
+
+Terrain chunks can attach the full heightfield surface using matching global UVs. Texture clones share immutable pixel storage, so chunks do not duplicate the underlying texture pixels. The surface must be rebuilt after terrain paint or layer changes.

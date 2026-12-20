@@ -1928,6 +1928,11 @@
         "name": "Terrain streaming",
         "checks": [
           {
+            "name": "Build textured terrain chunk meshes with shared pixels",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#chunk_surfaces_share_pixels_and_keep_full_field_uvs"
+          },
+          {
             "name": "Implement, test and document Terrain streaming",
             "status": "todo"
           }

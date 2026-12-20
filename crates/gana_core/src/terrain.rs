@@ -10,7 +10,9 @@ mod generation;
 mod layers;
 #[path = "terrain_paths.rs"]
 mod paths;
-pub use chunks::{TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate};
+pub use chunks::{
+    TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate, TerrainSurface,
+};
 pub use generation::TerrainNoise;
 
 pub const MAX_TERRAIN_SIDE: usize = 257;

@@ -1,6 +1,6 @@
 //! CPU-side terrain tiles for a future streaming renderer.
 use super::HeightField;
-use crate::Mesh;
+use crate::{Material, Mesh, Texture};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +26,24 @@ pub struct TerrainChunkUpdate {
     pub built: usize,
     pub removed: usize,
     pub retained: usize,
+}
+
+/// Material data shared by chunks from one heightfield.
+pub struct TerrainSurface {
+    materials: Vec<Material>,
+    textures: Vec<Texture>,
+    material_textures: Vec<Option<u32>>,
+}
+
+impl TerrainSurface {
+    pub fn new(field: &HeightField) -> Result<Self, String> {
+        let mesh = field.to_mesh()?;
+        Ok(Self {
+            materials: mesh.materials().to_vec(),
+            textures: mesh.textures().to_vec(),
+            material_textures: mesh.material_textures().to_vec(),
+        })
+    }
 }
 
 /// Keeps nearby CPU tiles alive between camera updates.
@@ -118,6 +136,23 @@ impl TerrainChunk {
     pub fn geometry(&self) -> Result<Mesh, String> {
         Mesh::new(self.vertices.clone(), self.triangles.clone())?
             .with_vertex_normals(self.normals.clone())
+    }
+
+    /// Attach the shared heightfield surface using the chunk's global UVs.
+    pub fn render_mesh(&self, surface: &TerrainSurface) -> Result<Mesh, String> {
+        let mut mesh = self.geometry()?;
+        if !surface.materials.is_empty() {
+            let count = mesh.triangles().len();
+            mesh = mesh.with_materials(surface.materials.clone(), vec![0; count])?;
+        }
+        if !surface.textures.is_empty() {
+            mesh = mesh.with_textures(
+                self.uv.clone(),
+                surface.textures.clone(),
+                surface.material_textures.clone(),
+            )?;
+        }
+        Ok(mesh)
     }
 }
 
@@ -228,6 +263,7 @@ impl TerrainChunkGrid {
             uv: Vec::new(),
             triangles: Vec::new(),
         };
+        let layered = (0..4).any(|layer| field.layer_texture(layer).is_some());
         for &z in &zs {
             for &x in &xs {
                 chunk.vertices.push(field.grid_position(x, z));
@@ -240,10 +276,18 @@ impl TerrainChunkGrid {
                 chunk
                     .normals
                     .push([-dx / length, 1. / length, -dz / length]);
-                chunk.uv.push([
-                    (x as f32 * 255. / (width - 1) as f32 + 0.5) / 256.,
-                    (z as f32 * 255. / (depth - 1) as f32 + 0.5) / 256.,
-                ]);
+                let uv = if layered {
+                    [
+                        (x as f32 * 255. / (width - 1) as f32 + 0.5) / 256.,
+                        (z as f32 * 255. / (depth - 1) as f32 + 0.5) / 256.,
+                    ]
+                } else {
+                    [
+                        (x as f32 + 0.5) / width as f32,
+                        (z as f32 + 0.5) / depth as f32,
+                    ]
+                };
+                chunk.uv.push(uv);
             }
         }
         let (nx, nz) = (xs.len(), zs.len());
@@ -285,6 +329,36 @@ impl TerrainChunkGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunk_surfaces_share_pixels_and_keep_full_field_uvs() {
+        let mut field = HeightField::flat(33, 33, 1., 0.).unwrap();
+        field.paint([0., 0.], 5., 1., 1).unwrap();
+        for layered in [false, true] {
+            if layered {
+                field
+                    .set_layer_texture(1, Some(Texture::new(1, 1, vec![20, 80, 30, 255]).unwrap()))
+                    .unwrap();
+            }
+            let full = field.to_mesh().unwrap();
+            let surface = TerrainSurface::new(&field).unwrap();
+            let grid = TerrainChunkGrid::new(&field, 16).unwrap();
+            let chunk = grid.build(&field, [1, 0], 0).unwrap();
+            let mesh = chunk.render_mesh(&surface).unwrap();
+            assert_eq!(mesh.texcoords(), chunk.uv);
+            assert_eq!(mesh.materials(), full.materials());
+            assert_eq!(mesh.textures()[0].pixels(), full.textures()[0].pixels());
+            assert_eq!(
+                mesh.textures()[0].pixels().as_ptr(),
+                surface.textures[0].pixels().as_ptr()
+            );
+            for (position, uv) in chunk.vertices.iter().zip(&chunk.uv) {
+                let x = (position[0] + 16.) as usize;
+                let z = (position[2] + 16.) as usize;
+                assert_eq!(*uv, full.texcoords()[z * 33 + x]);
+            }
+        }
+    }
 
     #[test]
     fn terrain_cache_reuses_tiles_and_rebuilds_only_dirty_neighbors() {

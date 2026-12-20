@@ -1,9 +1,11 @@
+use std::sync::Arc;
+
 /// A decoded, tightly packed RGBA8 image. Rows start at the top.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Texture {
     width: u32,
     height: u32,
-    pixels: Vec<u8>,
+    pixels: Arc<[u8]>,
 }
 
 pub const MAX_TEXTURE_SIDE: u32 = 1024;
@@ -22,7 +24,7 @@ impl Texture {
         Ok(Self {
             width,
             height,
-            pixels,
+            pixels: pixels.into(),
         })
     }
     pub fn width(&self) -> u32 {
