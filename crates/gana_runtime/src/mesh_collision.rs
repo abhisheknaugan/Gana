@@ -327,6 +327,27 @@ mod tests {
     }
 
     #[test]
+    fn authored_mesh_ray_colliders_round_trip_and_load_into_play() {
+        let mut scene = scene();
+        scene.mesh_ray_colliders.push(1);
+        let text = gana_core::scene_io::encode(&scene).unwrap();
+        let restored = gana_core::scene_io::decode(&text).unwrap();
+        assert_eq!(restored, scene);
+        let play = crate::PlaySession::new(&restored, [0.; 3]).unwrap();
+        assert_eq!(
+            play.raycast_colliders([0.5, 0.5, 0.], [0., 0., 1.], 10., false, None)
+                .unwrap()
+                .unwrap()
+                .object,
+            1
+        );
+        scene.mesh_ray_colliders.push(1);
+        assert!(gana_core::scene_io::encode(&scene).is_err());
+        scene.mesh_ray_colliders = vec![99];
+        assert!(gana_core::scene_io::encode(&scene).is_err());
+    }
+
+    #[test]
     fn play_session_installs_mesh_queries_atomically() {
         let mut session = crate::PlaySession::new(&scene(), [0.; 3]).unwrap();
         session.set_mesh_colliders(&[1]).unwrap();

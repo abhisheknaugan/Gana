@@ -52,6 +52,8 @@ impl PlaySession {
             graph: None,
             graph_signals: Vec::new(),
         };
+        scene.validate_mesh_ray_colliders()?;
+        session.set_mesh_colliders(&scene.mesh_ray_colliders)?;
         if let Some(text) = &scene.visual_graph {
             session.attach_graph(&Graph::decode(text)?)?;
         }

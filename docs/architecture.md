@@ -618,3 +618,7 @@ A Set visibility node takes an object ID and a boolean. During play it changes t
 ## Player interaction
 
 The On interact node runs once when the player presses E. A press between simulation ticks is queued. Connect it to actions such as Set visibility. The event is global to the scene.
+
+## Authored mesh ray colliders
+
+Toggle mesh ray collider registers an imported static mesh for ray queries. The setting saves with the scene and loads into play. Mesh ray colliders do not provide character or rigid body collision. Use box colliders for those cases.

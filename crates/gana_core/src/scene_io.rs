@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 23";
+const HEADER: &str = "gana-scene 24";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
@@ -63,6 +63,7 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     scene.validate_assets()?;
     scene.validate_terrains()?;
     scene.validate_box_colliders()?;
+    scene.validate_mesh_ray_colliders()?;
     scene.validate_prefab_links()?;
     scene.lighting.validate()?;
     if scene.point_lights.len() > crate::MAX_POINT_LIGHTS {
@@ -126,6 +127,9 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     }
     for terrain in &scene.terrains {
         terrain.encode(&mut out)?;
+    }
+    for id in &scene.mesh_ray_colliders {
+        writeln!(&mut out, "mesh-ray-collider {id}").map_err(|e| e.to_string())?;
     }
     for collider in &scene.box_colliders {
         let [x, y, z] = collider.half_extents;
@@ -231,7 +235,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 23,
+        Some(HEADER) => 24,
+        Some("gana-scene 23") => 23,
         Some("gana-scene 22") => 22,
         Some("gana-scene 21") => 21,
         Some("gana-scene 20") => 20,
@@ -260,6 +265,16 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     let mut has_lighting = false;
     while let Some(line) = lines.next() {
         if line.trim().is_empty() {
+            continue;
+        }
+        if version >= 24 && line.starts_with("mesh-ray-collider ") {
+            if scene.mesh_ray_colliders.len() >= 4096 {
+                return Err("Too many mesh ray colliders".into());
+            }
+            let id = line["mesh-ray-collider ".len()..]
+                .parse()
+                .map_err(|_| "Invalid mesh ray collider")?;
+            scene.mesh_ray_colliders.push(id);
             continue;
         }
         if version >= 23 && line.starts_with("player-start ") {
@@ -626,6 +641,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     scene.validate_assets()?;
     scene.validate_terrains()?;
     scene.validate_box_colliders()?;
+    scene.validate_mesh_ray_colliders()?;
     scene.validate_prefab_links()?;
     Ok(scene)
 }
@@ -671,7 +687,7 @@ mod tests {
             .filter(|l| !l.starts_with("player-start "))
             .collect::<Vec<_>>()
             .join("\n")
-            .replace("gana-scene 23", "gana-scene 22");
+            .replace("gana-scene 24", "gana-scene 22");
         assert!(decode(&legacy).unwrap().player_start.is_none());
         let mut invalid = scene;
         invalid.player_start.as_mut().unwrap().pitch = 2.;
@@ -694,7 +710,7 @@ mod tests {
         assert!(decode(&text.replace(record, "visual-graph zz")).is_err());
         let legacy = encode(&Scene::default())
             .unwrap()
-            .replace("gana-scene 23", "gana-scene 21");
+            .replace("gana-scene 24", "gana-scene 21");
         assert!(decode(&legacy).unwrap().visual_graph.is_none());
     }
 
@@ -734,7 +750,7 @@ mod tests {
         assert!(decode(
             &encode(&Scene::default())
                 .unwrap()
-                .replace("gana-scene 23", "gana-scene 15")
+                .replace("gana-scene 24", "gana-scene 15")
         )
         .unwrap()
         .spot_lights

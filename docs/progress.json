@@ -1610,6 +1610,11 @@
         "name": "Raycasts and shape casts",
         "checks": [
           {
+            "name": "Authored static mesh ray colliders",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/mesh_collision.rs#authored_mesh_ray_colliders_round_trip_and_load_into_play"
+          },
+          {
             "name": "Static triangle mesh ray queries",
             "status": "done",
             "evidence": "crates/gana_runtime/src/mesh_collision.rs#MeshCollision"

@@ -130,9 +130,37 @@ pub struct Scene {
     pub spot_lights: Vec<SpotLight>,
     pub terrains: Vec<TerrainAsset>,
     pub box_colliders: Vec<BoxCollider>,
+    /// Static mesh objects used for ray queries.
+    pub mesh_ray_colliders: Vec<u64>,
     pub player_start: Option<PlayerStart>,
     /// Optional versioned visual graph and editor layout, validated by the runtime.
     pub visual_graph: Option<String>,
+}
+
+impl Scene {
+    pub fn validate_mesh_ray_colliders(&self) -> Result<(), String> {
+        use std::collections::{HashMap, HashSet};
+        if self.mesh_ray_colliders.len() > 4096 {
+            return Err("Too many mesh ray colliders".into());
+        }
+        let objects: HashMap<_, _> = self.objects.iter().map(|o| (o.id, o)).collect();
+        let boxes: HashSet<_> = self.box_colliders.iter().map(|c| c.object).collect();
+        let mut seen = HashSet::new();
+        for &id in &self.mesh_ray_colliders {
+            let object = objects.get(&id).ok_or("Missing mesh ray collider object")?;
+            let mesh = object
+                .mesh
+                .ok_or("Mesh ray colliders require an imported mesh")?;
+            if !seen.insert(id)
+                || boxes.contains(&id)
+                || self.terrain(mesh).is_some()
+                || self.asset(mesh).is_none()
+            {
+                return Err("Invalid or duplicate mesh ray collider".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

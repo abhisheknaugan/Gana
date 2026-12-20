@@ -19,6 +19,7 @@ pub enum Command {
     StopPlay,
     StepPlay,
     AddBoxCollider,
+    ToggleMeshRayCollider,
     ToggleColliderTrigger,
     RemoveBoxCollider,
     GrowBoxCollider,
@@ -176,7 +177,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 163] = [
+pub const COMMANDS: [(Command, &str, &str); 164] = [
     (
         Command::SaveNavigationPreview,
         "Save terrain navigation",
@@ -211,6 +212,11 @@ pub const COMMANDS: [(Command, &str, &str); 163] = [
     (Command::StopPlay, "Stop play", "Esc"),
     (Command::StepPlay, "Step play", "."),
     (Command::AddBoxCollider, "Add box collider", ""),
+    (
+        Command::ToggleMeshRayCollider,
+        "Toggle mesh ray collider",
+        "",
+    ),
     (Command::ToggleColliderTrigger, "Toggle box trigger", ""),
     (Command::RemoveBoxCollider, "Remove box collider", ""),
     (Command::GrowBoxCollider, "Increase box collider size", ""),
@@ -907,6 +913,38 @@ impl Editor {
     }
 
     /// Edit the selected object's local box collider.
+    pub fn toggle_mesh_ray_collider(&mut self) {
+        let Some(object) = self.selected.and_then(|i| self.scene.objects.get(i)) else {
+            self.status = "Select an imported mesh first".into();
+            return;
+        };
+        let id = object.id;
+        if let Some(index) = self.scene.mesh_ray_colliders.iter().position(|&v| v == id) {
+            self.checkpoint();
+            self.scene.mesh_ray_colliders.remove(index);
+            self.status = "Mesh ray collider removed".into();
+            return;
+        }
+        if self.scene.mesh_ray_colliders.len() >= 4096 {
+            self.status = "Mesh ray collider limit reached".into();
+            return;
+        }
+        let Some(mesh) = object.mesh else {
+            self.status = "Select an imported mesh first".into();
+            return;
+        };
+        if self.scene.terrain(mesh).is_some()
+            || self.scene.box_colliders.iter().any(|c| c.object == id)
+            || self.scene.asset(mesh).is_none()
+        {
+            self.status = "Use a mesh without terrain or a box collider".into();
+            return;
+        }
+        self.checkpoint();
+        self.scene.mesh_ray_colliders.push(id);
+        self.status = "Mesh ray collider added".into();
+    }
+
     pub fn edit_box_collider(&mut self, action: u8) {
         let result = (|| -> Result<Option<Vec<gana_core::BoxCollider>>, String> {
             let object = self
@@ -916,6 +954,9 @@ impl Editor {
             let mut boxes = self.scene.box_colliders.clone();
             let index = boxes.iter().position(|c| c.object == object.id);
             if action == 0 {
+                if self.scene.mesh_ray_colliders.contains(&object.id) {
+                    return Err("Remove the mesh ray collider first".into());
+                }
                 if index.is_some() {
                     return Ok(None);
                 }
@@ -2131,6 +2172,16 @@ impl Editor {
             self.status = "Box collider limit reached".into();
             return;
         }
+        let mesh_colliders: Vec<_> = self
+            .scene
+            .mesh_ray_colliders
+            .iter()
+            .filter_map(|id| remap.get(id).copied())
+            .collect();
+        if self.scene.mesh_ray_colliders.len() + mesh_colliders.len() > 4096 {
+            self.status = "Mesh ray collider limit reached".into();
+            return;
+        }
         let mut copies = Vec::with_capacity(indices.len());
         for i in indices {
             let mut object = self.scene.objects[i].clone();
@@ -2161,6 +2212,7 @@ impl Editor {
         self.selected = Some(self.scene.objects.len());
         self.scene.objects.extend(copies);
         self.scene.box_colliders.extend(colliders);
+        self.scene.mesh_ray_colliders.extend(mesh_colliders);
         self.scene.prefab_links.extend(links);
         self.reveal_selection();
         self.status = "Hierarchy duplicated".into();
@@ -2179,6 +2231,7 @@ impl Editor {
             self.scene
                 .box_colliders
                 .retain(|c| !ids.contains(&c.object));
+            self.scene.mesh_ray_colliders.retain(|id| !ids.contains(id));
             self.scene.prune_prefab_links();
             self.selected = None;
             self.edit = None;
@@ -3474,6 +3527,23 @@ mod tests {
         assert!(editor.play.is_none());
         assert_eq!(editor.camera.position, camera.position);
         assert_eq!(editor.scene, before);
+    }
+
+    #[test]
+    fn mesh_ray_collider_can_be_toggled_and_undone() {
+        let mut editor = Editor::default();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/pyramid.gltf");
+        editor.import_asset(gana_assets::import_gltf(&path).unwrap());
+        let id = editor.scene.objects[editor.selected.unwrap()].id;
+        editor.toggle_mesh_ray_collider();
+        assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
+        editor.toggle_mesh_ray_collider();
+        assert!(editor.scene.mesh_ray_colliders.is_empty());
+        editor.undo();
+        assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
+        editor.delete();
+        assert!(editor.scene.mesh_ray_colliders.is_empty());
     }
 
     #[test]

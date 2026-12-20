@@ -1120,6 +1120,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             }
         }
         Command::StepPlay => e.step_play(),
+        Command::ToggleMeshRayCollider => e.toggle_mesh_ray_collider(),
         Command::AddBoxCollider => e.edit_box_collider(0),
         Command::ToggleColliderTrigger => e.edit_box_collider(1),
         Command::RemoveBoxCollider => e.edit_box_collider(2),
