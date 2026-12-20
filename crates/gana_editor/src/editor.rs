@@ -16,6 +16,16 @@ pub enum Command {
     Save,
     SaveAs,
     AddCube,
+    AddTerrain,
+    ImportHeightmap,
+    ExportHeightmap,
+    SculptRaise,
+    SculptLower,
+    SculptSmooth,
+    SculptFlatten,
+    SculptExit,
+    BrushLarger,
+    BrushSmaller,
     Duplicate,
     Delete,
     Undo,
@@ -69,12 +79,22 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 56] = [
+pub const COMMANDS: [(Command, &str, &str); 66] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
     (Command::SaveAs, "Save scene as", "Ctrl+Shift+S"),
     (Command::AddCube, "Add cube", ""),
+    (Command::AddTerrain, "Add terrain", ""),
+    (Command::ImportHeightmap, "Import heightmap", ""),
+    (Command::ExportHeightmap, "Export heightmap", ""),
+    (Command::SculptRaise, "Sculpt terrain raise", ""),
+    (Command::SculptLower, "Sculpt terrain lower", ""),
+    (Command::SculptSmooth, "Sculpt terrain smooth", ""),
+    (Command::SculptFlatten, "Sculpt terrain flatten", ""),
+    (Command::SculptExit, "Exit terrain sculpt", ""),
+    (Command::BrushLarger, "Increase terrain brush radius", ""),
+    (Command::BrushSmaller, "Decrease terrain brush radius", ""),
     (Command::Duplicate, "Duplicate hierarchy", "Ctrl+D"),
     (Command::Delete, "Delete hierarchy", "Delete"),
     (Command::Undo, "Undo", "Ctrl+Z"),
@@ -265,6 +285,8 @@ pub struct Editor {
     pub point_light_index: Option<usize>,
     pub spot_light_index: Option<usize>,
     pub spot_cone_page: bool,
+    pub terrain_brush: Option<gana_core::Brush>,
+    pub terrain_hover: Option<[f32; 3]>,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
 }
@@ -298,6 +320,8 @@ impl Default for Editor {
             point_light_index: None,
             spot_light_index: None,
             spot_cone_page: false,
+            terrain_brush: None,
+            terrain_hover: None,
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -421,6 +445,164 @@ impl Editor {
         self.selected = Some(self.scene.objects.len() - 1);
         self.reveal_selection();
         self.status = "Cube added".into();
+    }
+    pub fn add_terrain(&mut self) {
+        match gana_core::HeightField::flat(33, 33, 1., 0.) {
+            Ok(field) => self.add_terrain_field(field),
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn add_terrain_field(&mut self, field: gana_core::HeightField) {
+        let result = (|| -> Result<(Scene, usize), String> {
+            let id = self.scene.next_id().ok_or("No object IDs available")?;
+            if self.scene.objects.len() >= 100_000 {
+                return Err("Scene object limit reached".into());
+            }
+            let asset = MeshAsset::new("Terrain".into(), field.to_mesh()?)?;
+            let mut next = self.scene.clone();
+            let mesh = next.add_asset(asset)?;
+            if next.terrain(mesh).is_none() {
+                if next.terrains.len() >= 256 {
+                    return Err("Terrain asset limit reached".into());
+                }
+                next.terrains.push(gana_core::TerrainAsset { mesh, field });
+            }
+            let name = self.unique_name("Terrain");
+            next.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name,
+                transform: Transform::default(),
+            });
+            let index = next.objects.len() - 1;
+            Ok((next, index))
+        })();
+        match result {
+            Ok((scene, index)) => {
+                self.checkpoint();
+                self.scene = scene;
+                self.selected = Some(index);
+                self.reveal_selection();
+                self.status = "Terrain added".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn start_terrain_sculpt(&mut self, mode: gana_core::BrushMode) {
+        let terrain = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .and_then(|o| o.mesh)
+            .and_then(|id| self.scene.terrain(id));
+        if terrain.is_none() {
+            self.status = "Select a terrain first".into();
+            return;
+        }
+        let radius = self.terrain_brush.map_or(3., |b| b.radius);
+        self.terrain_brush = Some(gana_core::Brush {
+            mode,
+            radius,
+            strength: if matches!(
+                mode,
+                gana_core::BrushMode::Smooth | gana_core::BrushMode::Flatten
+            ) {
+                0.5
+            } else {
+                1.
+            },
+        });
+        self.lighting_view = false;
+        self.terrain_hover = None;
+        self.status = format!("Terrain {mode:?} -- click to sculpt, Esc to exit");
+    }
+
+    pub fn terrain_hit(&self, p: (f32, f32), w: f32, h: f32) -> Option<[f32; 3]> {
+        let index = self.selected?;
+        let mesh = self.scene.objects.get(index)?.mesh?;
+        let field = self.scene.terrain(mesh)?;
+        let world = *self.scene.world_transforms().ok()?.get(index)?;
+        let inverse = world.inverse()?;
+        field.raycast(
+            inverse.point(self.camera.position.array()),
+            inverse.vector(self.camera.ray(p.0, p.1, w, h).array()),
+        )
+    }
+
+    pub fn sculpt_terrain(&mut self, p: (f32, f32), w: f32, h: f32, checkpoint: bool) -> bool {
+        let result = (|| -> Result<Option<Scene>, String> {
+            let brush = self.terrain_brush.ok_or("Terrain sculpt is inactive")?;
+            let index = self.selected.ok_or("Select a terrain first")?;
+            let object = self
+                .scene
+                .objects
+                .get(index)
+                .ok_or("Select a terrain first")?;
+            let old = object.mesh.ok_or("Select a terrain first")?;
+            let mut field = self
+                .scene
+                .terrain(old)
+                .ok_or("Select a terrain first")?
+                .clone();
+            let Some(hit) = self.terrain_hit(p, w, h) else {
+                return Ok(None);
+            };
+            if field.sculpt([hit[0], hit[2]], brush)?.is_none() {
+                return Ok(None);
+            }
+            let asset = MeshAsset::new("Terrain".into(), field.to_mesh()?)?;
+            let mut next = self.scene.clone();
+            let mesh = next.add_asset(asset)?;
+            if mesh == old {
+                return Ok(None);
+            }
+            next.objects[index].mesh = Some(mesh);
+            // Keep shared assets and assets used by source links or LOD chains.
+            let used = next.objects.iter().any(|o| o.mesh == Some(old))
+                || next.asset_sources.iter().any(|s| s.mesh == old)
+                || next
+                    .lod_chains
+                    .iter()
+                    .any(|c| c.base == old || c.levels.iter().any(|l| l.mesh == old));
+            if !used {
+                next.terrains.retain(|t| t.mesh != old);
+                next.assets.retain(|a| a.id != old);
+            }
+            if next.terrain(mesh).is_none() {
+                if next.terrains.len() >= 256 {
+                    return Err("Terrain asset limit reached".into());
+                }
+                next.terrains.push(gana_core::TerrainAsset { mesh, field });
+            }
+            Ok(Some(next))
+        })();
+        match result {
+            Ok(Some(scene)) => {
+                if checkpoint {
+                    self.checkpoint();
+                }
+                self.scene = scene;
+                self.status = "Terrain sculpted -- drag to sculpt, Esc to exit".into();
+                true
+            }
+            Ok(None) => false,
+            Err(error) => {
+                self.status = error;
+                false
+            }
+        }
+    }
+
+    pub fn adjust_terrain_brush(&mut self, factor: f32) {
+        if let Some(brush) = &mut self.terrain_brush {
+            brush.radius = (brush.radius * factor).clamp(0.01, 10000.);
+            self.status = format!("Terrain brush radius {:.1}", brush.radius);
+        } else {
+            self.status = "Start terrain sculpt first".into();
+        }
     }
     pub fn import_asset(&mut self, asset: MeshAsset) {
         self.import_with_source(asset, None);
@@ -1729,6 +1911,39 @@ fn snap_value(value: f32, step: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_sculpt_is_selected_instance_only_and_undoable() {
+        let mut editor = Editor::default();
+        editor.add_terrain();
+        let terrain = editor.selected.unwrap();
+        let original = editor.scene.objects[terrain].mesh.unwrap();
+        editor.duplicate();
+        let duplicate = editor.selected.unwrap();
+        assert_ne!(terrain, duplicate);
+        editor.start_terrain_sculpt(gana_core::BrushMode::Raise);
+        let p = editor.camera.project(V3(3., 0., 3.), 800., 600.).unwrap();
+        assert!(editor.sculpt_terrain(p, 800., 600., true));
+        assert!(editor.sculpt_terrain(p, 800., 600., false));
+        let changed = editor.scene.objects[duplicate].mesh.unwrap();
+        assert_ne!(original, changed);
+        assert_eq!(editor.scene.objects[terrain].mesh, Some(original));
+        assert!(
+            editor
+                .scene
+                .terrain(changed)
+                .unwrap()
+                .sample(3., 3.)
+                .unwrap()
+                > 0.
+        );
+        let saved = gana_core::scene_io::encode(&editor.scene).unwrap();
+        assert_eq!(gana_core::scene_io::decode(&saved).unwrap(), editor.scene);
+        editor.undo();
+        assert_eq!(editor.scene.objects[duplicate].mesh, Some(original));
+        editor.redo();
+        assert_eq!(editor.scene.objects[duplicate].mesh, Some(changed));
+    }
     #[test]
     fn generated_lod_is_undoable_and_selected_by_camera_distance() {
         let mut editor = Editor::default();

@@ -185,3 +185,5 @@ Selected point lights show a radius guide. Lights can be selected and moved in t
 Spot lights support color, intensity, range and soft cone edges in the Windows preview. They can be edited, saved and moved with viewport handles. Spot shadows and production runtime integration remain open.
 
 Scenes can store up to 4096 point lights and 4096 spot lights. The Windows preview culls influence spheres outside the view and selects up to four of each type by estimated brightness. A small priority bonus reduces switching. Overlapping lights beyond the preview budget are omitted. Clustered lighting and local shadows remain open.
+
+The Windows editor can create heightfields, import and export binary PGM heightmaps, and sculpt with raise, lower, smooth and flatten brushes. Sculpting supports undo. Terrain painting, chunked LOD, collision and streaming remain open.

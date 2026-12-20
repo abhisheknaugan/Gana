@@ -12,6 +12,7 @@ mod mesh_lod;
 pub mod prefab;
 pub mod scene_io;
 mod sources;
+mod terrain;
 mod texture;
 pub use affine::Affine;
 pub use lighting::{
@@ -22,6 +23,7 @@ pub use material::{Material, NormalTexture};
 pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
 pub use mesh_lod::MeshLodReport;
 pub use sources::AssetSource;
+pub use terrain::{Brush, BrushMode, HeightField, TerrainAsset};
 pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +67,7 @@ pub struct Scene {
     pub lighting: SceneLighting,
     pub point_lights: Vec<PointLight>,
     pub spot_lights: Vec<SpotLight>,
+    pub terrains: Vec<TerrainAsset>,
 }
 
 #[cfg(test)]

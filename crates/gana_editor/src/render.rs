@@ -682,6 +682,39 @@ fn world(
             glPopMatrix();
         }
     }
+    if let (Some(brush), Some(hit), Some(index)) = (e.terrain_brush, e.terrain_hover, e.selected) {
+        if let (Some(world), Some(field)) = (
+            transforms.get(index),
+            e.scene
+                .objects
+                .get(index)
+                .and_then(|o| o.mesh)
+                .and_then(|id| e.scene.terrain(id)),
+        ) {
+            unsafe {
+                glPushMatrix();
+                glMultMatrixf(world.matrix().as_ptr());
+                glBegin(LINES);
+            }
+            color(1.);
+            for i in 0..64 {
+                let point = |step: usize| {
+                    let a = step as f32 * std::f32::consts::TAU / 64.;
+                    let x = hit[0] + a.cos() * brush.radius;
+                    let z = hit[2] + a.sin() * brush.radius;
+                    field.sample(x, z).map(|y| [x, y + 0.03, z])
+                };
+                if let (Some(a), Some(b)) = (point(i), point(i + 1)) {
+                    vertex(a);
+                    vertex(b);
+                }
+            }
+            unsafe {
+                glEnd();
+                glPopMatrix();
+            }
+        }
+    }
     if e.lighting_view {
         // Show every light center so another light can be selected in the viewport.
         unsafe {
@@ -960,6 +993,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     }
     if let Some(((cx, cy), ends)) = e
         .selected
+        .filter(|_| e.terrain_brush.is_none())
         .and_then(|i| transforms.get(i))
         .and_then(|&world| e.gizmo_at(world, vw as f32, vh as f32))
     {

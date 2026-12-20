@@ -160,3 +160,9 @@ Scene format 16 adds up to four validated spot lights alongside point lights. Di
 ## Preview local light selection
 
 Scenes store up to 4096 point lights and 4096 spot lights. Each frame the Windows preview conservatively tests influence spheres against the camera frustum and selects at most four lights of each type. Selection uses intensity, color, radius and camera distance, with a 10% priority bonus for previously selected indices. Spot cones use their enclosing sphere for this test. The focused light takes priority when its influence intersects the view and it has nonzero brightness. The selection uses fixed-size storage and linear scanning. The preview can omit overlapping lights beyond its uniform budget. Production clustered lighting and local shadows remain open. Run the release test `light_selection_benchmark` to measure selection on 4096 lights.
+
+## Editable heightfields
+
+Scene format 17 stores heightfield samples alongside the generated mesh content ID. Loading and saving validate that the mesh matches the heightfield. Older scenes load without terrain metadata. Heightfields use centered local XZ coordinates and Y heights. Meshes contain smooth finite-difference normals. Editing creates a new mesh for the selected instance, keeping shared instances unchanged. Undo snapshots share height data until modified.
+
+Ray picking clips to the XZ grid and traverses crossed cells. The preview currently rebuilds the full mesh per brush stamp. Chunked updates, terrain LOD, collision and runtime streaming remain open. Binary PGM import accepts 8-bit and 16-bit samples. Gana comments preserve spacing and height range on export, with 16-bit quantization.

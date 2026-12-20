@@ -53,6 +53,7 @@ struct Window {
     dock_drag: Option<Side>,
     dock_resize: Option<(i32, Side)>,
     float_drag: Option<((i32, i32), i32, i32)>,
+    terrain_stroke: Option<(i32, i32, Instant, bool)>,
     smoke: bool,
     painted: bool,
     normal_smoke: bool,
@@ -62,6 +63,7 @@ struct Window {
     environment_smoke: bool,
     point_smoke: bool,
     spot_smoke: bool,
+    terrain_smoke: bool,
     local_light_bench: bool,
     shadow_smoke: bool,
     cascade_smoke: bool,
@@ -127,6 +129,60 @@ fn choose_prefab(hwnd: Handle, save: bool) -> Option<PathBuf> {
         wide(if save { "Save prefab" } else { "Place prefab" }),
         "gana-prefab",
     )
+}
+fn heightmap_dialog(hwnd: Handle, save: bool) -> Option<PathBuf> {
+    choose_dialog(
+        hwnd,
+        save,
+        wide("Binary PGM heightmap (*.pgm)\0*.pgm\0All files (*.*)\0*.*\0"),
+        wide(if save {
+            "Export heightmap"
+        } else {
+            "Import heightmap"
+        }),
+        "pgm",
+    )
+}
+fn import_heightmap(hwnd: Handle, e: &mut Editor) {
+    let Some(path) = heightmap_dialog(hwnd, false) else {
+        return;
+    };
+    let result = (|| -> Result<gana_core::HeightField, String> {
+        let metadata = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        if metadata.len() > 1_000_000 {
+            return Err("Heightmap exceeds the size limit".into());
+        }
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        gana_core::HeightField::decode_pgm(&bytes)
+    })();
+    match result {
+        Ok(field) => e.add_terrain_field(field),
+        Err(error) => {
+            e.status = "Heightmap import failed".into();
+            alert(hwnd, &error);
+        }
+    }
+}
+fn export_heightmap(hwnd: Handle, e: &mut Editor) {
+    let field = e
+        .selected
+        .and_then(|i| e.scene.objects.get(i))
+        .and_then(|o| o.mesh)
+        .and_then(|id| e.scene.terrain(id));
+    let Some(field) = field else {
+        e.status = "Select a terrain first".into();
+        return;
+    };
+    let Some(path) = heightmap_dialog(hwnd, true) else {
+        return;
+    };
+    match std::fs::write(path, field.encode_pgm()) {
+        Ok(()) => e.status = "Heightmap exported".into(),
+        Err(error) => {
+            e.status = "Heightmap export failed".into();
+            alert(hwnd, &error.to_string());
+        }
+    }
 }
 fn choose_dialog(
     hwnd: Handle,
@@ -610,6 +666,18 @@ fn title(hwnd: Handle, e: &Editor) {
     }
 }
 fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
+    if !matches!(
+        command,
+        Command::SculptRaise
+            | Command::SculptLower
+            | Command::SculptSmooth
+            | Command::SculptFlatten
+            | Command::BrushLarger
+            | Command::BrushSmaller
+    ) {
+        e.terrain_brush = None;
+        e.terrain_hover = None;
+    }
     match command {
         Command::New => new_scene(hwnd, e),
         Command::Open => open(hwnd, e),
@@ -620,6 +688,20 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             save(hwnd, e, true);
         }
         Command::AddCube => e.add_cube(),
+        Command::AddTerrain => e.add_terrain(),
+        Command::ImportHeightmap => import_heightmap(hwnd, e),
+        Command::ExportHeightmap => export_heightmap(hwnd, e),
+        Command::SculptRaise => e.start_terrain_sculpt(gana_core::BrushMode::Raise),
+        Command::SculptLower => e.start_terrain_sculpt(gana_core::BrushMode::Lower),
+        Command::SculptSmooth => e.start_terrain_sculpt(gana_core::BrushMode::Smooth),
+        Command::SculptFlatten => e.start_terrain_sculpt(gana_core::BrushMode::Flatten),
+        Command::SculptExit => {
+            e.terrain_brush = None;
+            e.terrain_hover = None;
+            e.status = "Terrain sculpt ended".into();
+        }
+        Command::BrushLarger => e.adjust_terrain_brush(1.5),
+        Command::BrushSmaller => e.adjust_terrain_brush(1. / 1.5),
         Command::Duplicate => e.duplicate(),
         Command::Delete => e.delete(),
         Command::Undo => e.undo(),
@@ -1371,6 +1453,29 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some("Metallic-roughness map did not change the rendered image".into());
                         }
                     }
+                    if win.terrain_smoke && !win.painted {
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let width = geometry.viewport_width;
+                        let height = (h - TOP - BOTTOM).max(1);
+                        win.editor.selected = None;
+                        render::draw(&win.editor, w, h, win.font);
+                        let mut before = vec![0u8; width as usize * height as usize * 4];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, before.as_mut_ptr().cast());
+                        win.editor.selected = Some(win.editor.scene.objects.len() - 1);
+                        win.editor.start_terrain_sculpt(gana_core::BrushMode::Raise);
+                        let p = win.editor.camera.project(crate::math::V3(3., 0., 3.), width as f32, height as f32);
+                        let changed = p.is_some_and(|p| win.editor.sculpt_terrain(p, width as f32, height as f32, true));
+                        win.editor.terrain_brush = None;
+                        win.editor.selected = None;
+                        render::draw(&win.editor, w, h, win.font);
+                        let mut after = vec![0u8; before.len()];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, after.as_mut_ptr().cast());
+                        let different = before.as_chunks::<4>().0.iter().zip(after.as_chunks::<4>().0).filter(|(a,b)| a != b).count();
+                        println!("Terrain smoke test -- sculpted {changed}, {different} differing pixels");
+                        if !changed || different < 100 {
+                            win.smoke_error = Some("Terrain sculpt did not change the rendered viewport".into());
+                        }
+                    }
                     if win.spot_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
@@ -1740,11 +1845,30 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     win.dock_drag = Some(e.dock.side);
                     e.status = "Drag the dock to either side".into();
                     SetCapture(hwnd);
+                } else if e.terrain_brush.is_some()
+                    && e.palette.is_none()
+                    && e.parenting.is_none()
+                    && x >= geometry.viewport_x
+                    && x < geometry.viewport_x + geometry.viewport_width
+                    && y >= TOP
+                    && y < h - BOTTOM
+                {
+                    let changed = e.sculpt_terrain(
+                        ((x - geometry.viewport_x) as f32, (y - TOP) as f32),
+                        geometry.viewport_width as f32,
+                        (h - TOP - BOTTOM).max(1) as f32,
+                        true,
+                    );
+                    win.terrain_stroke = Some((x, y, Instant::now(), changed));
+                    SetCapture(hwnd);
                 } else {
                     click(hwnd, e, x, y, w, h);
                 }
             }
             UP => {
+                if win.terrain_stroke.take().is_some() {
+                    ReleaseCapture();
+                }
                 if win.float_drag.take().is_some() {
                     e.status = "Floating inspector moved".into();
                     ReleaseCapture();
@@ -1845,12 +1969,51 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     e.camera.pitch = (e.camera.pitch - (y - oy) as f32 * 0.005).clamp(-1.5, 1.5);
                     e.right_drag = Some((x, y));
                 }
+                if e.terrain_brush.is_some() {
+                    let mut track = TrackMouse {
+                        size: std::mem::size_of::<TrackMouse>() as u32,
+                        flags: 2,
+                        hwnd,
+                        hover_time: 0,
+                    };
+                    TrackMouseEvent(&mut track);
+                    let geometry = e.dock.geometry_in(w, h);
+                    let inside = x >= geometry.viewport_x
+                        && x < geometry.viewport_x + geometry.viewport_width
+                        && y >= TOP
+                        && y < h - BOTTOM;
+                    e.terrain_hover = if inside && e.right_drag.is_none() {
+                        e.terrain_hit(
+                            ((x - geometry.viewport_x) as f32, (y - TOP) as f32),
+                            geometry.viewport_width as f32,
+                            (h - TOP - BOTTOM).max(1) as f32,
+                        )
+                    } else {
+                        None
+                    };
+                    if let Some((lx, ly, time, changed)) = win.terrain_stroke {
+                        if inside
+                            && time.elapsed().as_millis() >= 50
+                            && (x - lx).abs() + (y - ly).abs() >= 3
+                        {
+                            let applied = e.sculpt_terrain(
+                                ((x - geometry.viewport_x) as f32, (y - TOP) as f32),
+                                geometry.viewport_width as f32,
+                                (h - TOP - BOTTOM).max(1) as f32,
+                                !changed,
+                            );
+                            win.terrain_stroke = Some((x, y, Instant::now(), changed || applied));
+                        }
+                    }
+                    invalidate(hwnd);
+                }
                 if e.drag.is_none() && e.right_drag.is_none() {
                     return true;
                 }
             }
             MOUSE_LEAVE => {
                 win.hover.clear();
+                e.terrain_hover = None;
                 KillTimer(hwnd, 2);
             }
             TIMER if wp == 2 => {
@@ -1865,6 +2028,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             CAPTURE_CHANGED | KILL_FOCUS => {
+                win.terrain_stroke = None;
                 if let Some((original, _, _)) = win.float_drag.take() {
                     e.dock.floating = Some(original);
                 }
@@ -2020,6 +2184,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         27 if e.parenting.take().is_some() => {
                             e.status = "Parenting cancelled".into()
                         }
+                        27 if e.terrain_brush.take().is_some() => {
+                            e.terrain_hover = None;
+                            e.status = "Terrain sculpt ended".into()
+                        }
                         27 => e.finish_gizmo(true),
                         _ => return false,
                     }
@@ -2139,6 +2307,7 @@ pub fn run() -> Result<(), String> {
     let smooth_smoke = std::env::args().any(|a| a == "--smooth-smoke-test");
     let point_smoke = std::env::args().any(|a| a == "--point-light-smoke-test");
     let spot_smoke = std::env::args().any(|a| a == "--spot-light-smoke-test");
+    let terrain_smoke = std::env::args().any(|a| a == "--terrain-smoke-test");
     let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
     let pbr_smoke = std::env::args().any(|a| a == "--pbr-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
@@ -2147,6 +2316,9 @@ pub fn run() -> Result<(), String> {
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
+    if terrain_smoke {
+        editor.add_terrain();
+    }
     if project_smoke {
         scan_project_assets(&mut editor, std::path::Path::new("examples/assets"));
         if !editor.project_view {
@@ -2484,6 +2656,7 @@ pub fn run() -> Result<(), String> {
             || project_smoke
             || smooth_smoke
             || spot_smoke
+            || terrain_smoke
             || point_smoke
             || environment_smoke
             || pbr_smoke
@@ -2506,6 +2679,7 @@ pub fn run() -> Result<(), String> {
                 dock_drag: None,
                 dock_resize: None,
                 float_drag: None,
+                terrain_stroke: None,
                 smoke,
                 painted: false,
                 normal_smoke: normal_smoke || smooth_smoke || metallic_roughness_smoke,
@@ -2515,6 +2689,7 @@ pub fn run() -> Result<(), String> {
                 environment_smoke,
                 point_smoke,
                 spot_smoke,
+                terrain_smoke,
                 local_light_bench,
                 shadow_smoke,
                 cascade_smoke,

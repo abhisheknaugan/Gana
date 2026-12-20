@@ -66,3 +66,5 @@ Spot lights use the same viewport Move, Height and Radius controls. Open Spot li
 When a scene contains more than four point or spot lights, the viewport shows the selected preview counts. The preview selects lights whose influence spheres intersect the view, then ranks them by estimated brightness. Use Next to inspect lights outside the current view.
 
 A focused light takes priority in the preview when its influence intersects the view. This lets you edit its lighting even when other lights fill the preview budget.
+
+Use Ctrl+P to add terrain or import a heightmap. Select a terrain and choose a sculpt command. The viewport shows a white brush ring on hover. Click or drag to stamp the brush. Strokes are grouped into one undo step. Resize the brush through command search and press Esc to exit. Terrain edits affect the selected instance.

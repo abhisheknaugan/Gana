@@ -1,0 +1,610 @@
+//! Regular, Y-up heightfields for editable terrain previews.
+use crate::{Mesh, Scene};
+use std::{collections::HashSet, fmt::Write, sync::Arc};
+
+pub const MAX_TERRAIN_SIDE: usize = 257;
+const MAX_TERRAINS: usize = 256;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeightField {
+    width: usize,
+    depth: usize,
+    spacing: f32,
+    heights: Arc<[f32]>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerrainAsset {
+    /// Content ID of the mesh generated from this heightfield.
+    pub mesh: u64,
+    pub field: HeightField,
+}
+
+impl TerrainAsset {
+    pub(crate) fn encode(&self, out: &mut String) -> Result<(), String> {
+        let (width, depth, spacing) = self.field.dimensions();
+        write!(out, "terrain {} {width} {depth} {spacing} ", self.mesh)
+            .map_err(|e| e.to_string())?;
+        for height in self.field.heights() {
+            write!(out, "{:08x}", height.to_bits()).map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
+        Ok(())
+    }
+
+    pub(crate) fn decode(line: &str) -> Result<Self, String> {
+        let fail = || "Invalid terrain record".to_string();
+        let mut parts = line.split_whitespace().skip(1);
+        let mesh = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?;
+        let width: usize = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?;
+        let depth: usize = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?;
+        let spacing = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?;
+        let data = parts.next().ok_or_else(fail)?;
+        if !(2..=MAX_TERRAIN_SIDE).contains(&width)
+            || !(2..=MAX_TERRAIN_SIDE).contains(&depth)
+            || data.len() != width * depth * 8
+            || !data.is_ascii()
+            || parts.next().is_some()
+        {
+            return Err(fail());
+        }
+        let heights = data
+            .as_bytes()
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|chunk| {
+                let s = std::str::from_utf8(chunk).map_err(|_| fail())?;
+                u32::from_str_radix(s, 16)
+                    .map(f32::from_bits)
+                    .map_err(|_| fail())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            mesh,
+            field: HeightField::new(width, depth, spacing, heights)?,
+        })
+    }
+}
+
+impl Scene {
+    pub fn terrain(&self, mesh: u64) -> Option<&HeightField> {
+        self.terrains
+            .iter()
+            .find(|t| t.mesh == mesh)
+            .map(|t| &t.field)
+    }
+
+    pub(crate) fn validate_terrains(&self) -> Result<(), String> {
+        if self.terrains.len() > MAX_TERRAINS {
+            return Err("Too many terrain assets".into());
+        }
+        let mut seen = HashSet::new();
+        for terrain in &self.terrains {
+            if !seen.insert(terrain.mesh) {
+                return Err("Duplicate terrain asset".into());
+            }
+            let asset = self.asset(terrain.mesh).ok_or("Missing terrain mesh")?;
+            if terrain.field.to_mesh()?.content_id() != asset.id {
+                return Err("Terrain heightfield does not match its mesh".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrushMode {
+    Raise,
+    Lower,
+    Smooth,
+    Flatten,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Brush {
+    pub mode: BrushMode,
+    pub radius: f32,
+    /// Height change per application, or blend strength for smooth/flatten.
+    pub strength: f32,
+}
+
+impl HeightField {
+    pub fn new(
+        width: usize,
+        depth: usize,
+        spacing: f32,
+        heights: Vec<f32>,
+    ) -> Result<Self, String> {
+        if !(2..=MAX_TERRAIN_SIDE).contains(&width)
+            || !(2..=MAX_TERRAIN_SIDE).contains(&depth)
+            || !(0.01..=1000.).contains(&spacing)
+            || heights.len() != width * depth
+            || heights.iter().any(|h| !h.is_finite() || h.abs() > 10000.)
+        {
+            return Err("Invalid heightfield dimensions, spacing or heights".into());
+        }
+        Ok(Self {
+            width,
+            depth,
+            spacing,
+            heights: heights.into(),
+        })
+    }
+
+    pub fn flat(width: usize, depth: usize, spacing: f32, height: f32) -> Result<Self, String> {
+        if !(2..=MAX_TERRAIN_SIDE).contains(&width) || !(2..=MAX_TERRAIN_SIDE).contains(&depth) {
+            return Err("Invalid heightfield dimensions".into());
+        }
+        Self::new(width, depth, spacing, vec![height; width * depth])
+    }
+
+    pub fn dimensions(&self) -> (usize, usize, f32) {
+        (self.width, self.depth, self.spacing)
+    }
+
+    pub fn heights(&self) -> &[f32] {
+        &self.heights
+    }
+
+    /// Export a 16-bit binary PGM. Comments preserve Gana spacing and height range.
+    pub fn encode_pgm(&self) -> Vec<u8> {
+        let min = self.heights.iter().copied().fold(f32::INFINITY, f32::min);
+        let max = self
+            .heights
+            .iter()
+            .copied()
+            .fold(f32::NEG_INFINITY, f32::max);
+        let max = if max == min { min + 1. } else { max };
+        let mut out = format!(
+            "P5\n# gana-spacing {}\n# gana-height-range {min} {max}\n{} {}\n65535\n",
+            self.spacing, self.width, self.depth
+        )
+        .into_bytes();
+        for &height in self.heights.iter() {
+            let value = (((height - min) / (max - min)).clamp(0., 1.) * 65535.).round() as u16;
+            out.extend_from_slice(&value.to_be_bytes());
+        }
+        out
+    }
+
+    /// Read binary PGM with 8-bit or 16-bit samples. Files without Gana
+    /// comments use one-unit spacing and a height range of 0 to 100.
+    pub fn decode_pgm(bytes: &[u8]) -> Result<Self, String> {
+        let fail = || "Invalid or unsupported binary PGM heightmap".to_string();
+        let mut pos = 0;
+        let mut spacing = 1.;
+        let mut range: [f32; 2] = [0., 100.];
+        let mut tokens = Vec::new();
+        while tokens.len() < 4 {
+            while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
+            if pos >= bytes.len() || pos > 4096 {
+                return Err(fail());
+            }
+            if bytes[pos] == b'#' {
+                let start = pos + 1;
+                while pos < bytes.len() && bytes[pos] != b'\n' && pos <= 4096 {
+                    pos += 1;
+                }
+                let comment = std::str::from_utf8(&bytes[start..pos]).map_err(|_| fail())?;
+                let mut parts = comment.split_whitespace();
+                match parts.next() {
+                    Some("gana-spacing") => {
+                        spacing = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?
+                    }
+                    Some("gana-height-range") => {
+                        range[0] = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?;
+                        range[1] = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            let start = pos;
+            while pos < bytes.len()
+                && !bytes[pos].is_ascii_whitespace()
+                && bytes[pos] != b'#'
+                && pos <= 4096
+            {
+                pos += 1;
+            }
+            if start == pos || pos > 4096 {
+                return Err(fail());
+            }
+            tokens.push(std::str::from_utf8(&bytes[start..pos]).map_err(|_| fail())?);
+        }
+        if tokens[0] != "P5"
+            || pos >= bytes.len()
+            || !bytes[pos].is_ascii_whitespace()
+            || !range.iter().all(|v| v.is_finite())
+            || range[0] >= range[1]
+        {
+            return Err(fail());
+        }
+        // Consume the separator only. Pixel bytes may themselves be whitespace.
+        if bytes[pos] == b'\r' && bytes.get(pos + 1) == Some(&b'\n') {
+            pos += 1;
+        }
+        pos += 1;
+        let width: usize = tokens[1].parse().map_err(|_| fail())?;
+        let depth: usize = tokens[2].parse().map_err(|_| fail())?;
+        let max: u32 = tokens[3].parse().map_err(|_| fail())?;
+        if !(2..=MAX_TERRAIN_SIDE).contains(&width)
+            || !(2..=MAX_TERRAIN_SIDE).contains(&depth)
+            || !(1..=65535).contains(&max)
+        {
+            return Err(fail());
+        }
+        let stride = if max < 256 { 1 } else { 2 };
+        if bytes.len() - pos != width * depth * stride {
+            return Err(fail());
+        }
+        let mut heights = Vec::with_capacity(width * depth);
+        for sample in bytes[pos..].chunks_exact(stride) {
+            let value = if stride == 1 {
+                u32::from(sample[0])
+            } else {
+                u32::from(u16::from_be_bytes([sample[0], sample[1]]))
+            };
+            if value > max {
+                return Err(fail());
+            }
+            heights.push(range[0] + (range[1] - range[0]) * (value as f32 / max as f32));
+        }
+        Self::new(width, depth, spacing, heights)
+    }
+
+    /// X and Z are centered on the local origin.
+    pub fn grid_position(&self, x: usize, z: usize) -> [f32; 3] {
+        [
+            (x as f32 - (self.width - 1) as f32 * 0.5) * self.spacing,
+            self.heights[z * self.width + x],
+            (z as f32 - (self.depth - 1) as f32 * 0.5) * self.spacing,
+        ]
+    }
+
+    pub fn sample(&self, x: f32, z: f32) -> Option<f32> {
+        let gx = x / self.spacing + (self.width - 1) as f32 * 0.5;
+        let gz = z / self.spacing + (self.depth - 1) as f32 * 0.5;
+        if !(0.0..=(self.width - 1) as f32).contains(&gx)
+            || !(0.0..=(self.depth - 1) as f32).contains(&gz)
+        {
+            return None;
+        }
+        let ix = (gx.floor() as usize).min(self.width - 2);
+        let iz = (gz.floor() as usize).min(self.depth - 2);
+        let tx = gx - ix as f32;
+        let tz = gz - iz as f32;
+        let h = |dx, dz| self.heights[(iz + dz) * self.width + ix + dx];
+        let a = h(0, 0) * (1. - tx) + h(1, 0) * tx;
+        let b = h(0, 1) * (1. - tx) + h(1, 1) * tx;
+        Some(a * (1. - tz) + b * tz)
+    }
+
+    /// Apply a radial brush in local coordinates. Returns the changed grid bounds.
+    pub fn sculpt(
+        &mut self,
+        center: [f32; 2],
+        brush: Brush,
+    ) -> Result<Option<[[usize; 2]; 2]>, String> {
+        if !center.iter().all(|v| v.is_finite())
+            || !(0.01..=10000.).contains(&brush.radius)
+            || !(0.0..=1000.).contains(&brush.strength)
+            || (matches!(brush.mode, BrushMode::Smooth | BrushMode::Flatten) && brush.strength > 1.)
+        {
+            return Err("Invalid terrain brush".into());
+        }
+        let target = if brush.mode == BrushMode::Flatten {
+            self.sample(center[0], center[1])
+                .ok_or("Flatten center is outside terrain")?
+        } else {
+            0.
+        };
+        let original = Arc::clone(&self.heights);
+        let mut bounds: Option<[[usize; 2]; 2]> = None;
+        let width = self.width;
+        let depth = self.depth;
+        let spacing = self.spacing;
+        let heights = Arc::make_mut(&mut self.heights);
+        for z in 0..depth {
+            for x in 0..width {
+                let px = (x as f32 - (width - 1) as f32 * 0.5) * spacing;
+                let pz = (z as f32 - (depth - 1) as f32 * 0.5) * spacing;
+                let distance = ((px - center[0]).powi(2) + (pz - center[1]).powi(2)).sqrt();
+                if distance >= brush.radius {
+                    continue;
+                }
+                let t = 1. - distance / brush.radius;
+                let weight = t * t * (3. - 2. * t) * brush.strength;
+                let index = z * width + x;
+                let old = original[index];
+                let value = match brush.mode {
+                    BrushMode::Raise => old + weight,
+                    BrushMode::Lower => old - weight,
+                    BrushMode::Flatten => old + (target - old) * weight,
+                    BrushMode::Smooth => {
+                        let mut sum = 0.;
+                        let mut count = 0.;
+                        for nz in z.saturating_sub(1)..=(z + 1).min(depth - 1) {
+                            for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                                sum += original[nz * width + nx];
+                                count += 1.;
+                            }
+                        }
+                        old + (sum / count - old) * weight
+                    }
+                }
+                .clamp(-10000., 10000.);
+                if value == old {
+                    continue;
+                }
+                heights[index] = value;
+                let b = bounds.get_or_insert([[x, z], [x, z]]);
+                b[0][0] = b[0][0].min(x);
+                b[0][1] = b[0][1].min(z);
+                b[1][0] = b[1][0].max(x);
+                b[1][1] = b[1][1].max(z);
+            }
+        }
+        Ok(bounds)
+    }
+
+    pub fn to_mesh(&self) -> Result<Mesh, String> {
+        let mut vertices = Vec::with_capacity(self.width * self.depth);
+        let mut normals = Vec::with_capacity(self.width * self.depth);
+        for z in 0..self.depth {
+            for x in 0..self.width {
+                vertices.push(self.grid_position(x, z));
+                let lx = x.saturating_sub(1);
+                let rx = (x + 1).min(self.width - 1);
+                let bz = z.saturating_sub(1);
+                let fz = (z + 1).min(self.depth - 1);
+                let dx = (self.heights[z * self.width + rx] - self.heights[z * self.width + lx])
+                    / ((rx - lx) as f32 * self.spacing);
+                let dz = (self.heights[fz * self.width + x] - self.heights[bz * self.width + x])
+                    / ((fz - bz) as f32 * self.spacing);
+                let length = (dx * dx + 1. + dz * dz).sqrt();
+                normals.push([-dx / length, 1. / length, -dz / length]);
+            }
+        }
+        let mut triangles = Vec::with_capacity((self.width - 1) * (self.depth - 1) * 2);
+        for z in 0..self.depth - 1 {
+            for x in 0..self.width - 1 {
+                let a = (z * self.width + x) as u32;
+                let c = a + self.width as u32;
+                triangles.extend([[a, c, a + 1], [a + 1, c, c + 1]]);
+            }
+        }
+        Mesh::new(vertices, triangles)?.with_vertex_normals(normals)
+    }
+
+    /// Intersect a local-space ray with the same triangles used for rendering.
+    pub fn raycast(&self, origin: [f32; 3], direction: [f32; 3]) -> Option<[f32; 3]> {
+        fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+            std::array::from_fn(|i| a[i] - b[i])
+        }
+        fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+            (0..3).map(|i| a[i] * b[i]).sum()
+        }
+        fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        }
+        if !origin.iter().chain(&direction).all(|v| v.is_finite()) {
+            return None;
+        }
+        // Clip the ray to the XZ grid, then visit only cells crossed by it.
+        let mins = [
+            -((self.width - 1) as f64) * f64::from(self.spacing) * 0.5,
+            -((self.depth - 1) as f64) * f64::from(self.spacing) * 0.5,
+        ];
+        let sizes = [self.width - 1, self.depth - 1];
+        let axes = [0, 2];
+        let mut enter = 0.0_f64;
+        let mut exit = f64::INFINITY;
+        for i in 0..2 {
+            let o = f64::from(origin[axes[i]]);
+            let d = f64::from(direction[axes[i]]);
+            let max = mins[i] + sizes[i] as f64 * f64::from(self.spacing);
+            if d == 0. {
+                if o < mins[i] || o > max {
+                    return None;
+                }
+            } else {
+                let a = (mins[i] - o) / d;
+                let b = (max - o) / d;
+                enter = enter.max(a.min(b));
+                exit = exit.min(a.max(b));
+            }
+        }
+        if enter > exit {
+            return None;
+        }
+        let spacing = f64::from(self.spacing);
+        let mut cell: [isize; 2] = std::array::from_fn(|i| {
+            let coordinate = (f64::from(origin[axes[i]]) + enter * f64::from(direction[axes[i]])
+                - mins[i])
+                / spacing;
+            (coordinate.floor() as isize).clamp(0, sizes[i] as isize - 1)
+        });
+        let step: [isize; 2] = std::array::from_fn(|i| {
+            let d = direction[axes[i]];
+            if d > 0. {
+                1
+            } else if d < 0. {
+                -1
+            } else {
+                0
+            }
+        });
+        let boundary_time = |i: usize, c: isize| {
+            if step[i] == 0 {
+                return f64::INFINITY;
+            }
+            let boundary = c + isize::from(step[i] > 0);
+            (mins[i] + boundary as f64 * spacing - f64::from(origin[axes[i]]))
+                / f64::from(direction[axes[i]])
+        };
+        let mut nearest = f32::INFINITY;
+        while (0..2).all(|i| cell[i] >= 0 && cell[i] < sizes[i] as isize) {
+            let x = cell[0] as usize;
+            let z = cell[1] as usize;
+            let a = self.grid_position(x, z);
+            let b = self.grid_position(x + 1, z);
+            let c = self.grid_position(x, z + 1);
+            let d = self.grid_position(x + 1, z + 1);
+            for [v0, v1, v2] in [[a, c, b], [b, c, d]] {
+                let e1 = sub(v1, v0);
+                let e2 = sub(v2, v0);
+                let p = cross(direction, e2);
+                let det = dot(e1, p);
+                if det.abs() < 1e-8 {
+                    continue;
+                }
+                let s = sub(origin, v0);
+                let u = dot(s, p) / det;
+                let q = cross(s, e1);
+                let v = dot(direction, q) / det;
+                let t = dot(e2, q) / det;
+                if u >= 0. && v >= 0. && u + v <= 1. && t >= 0. && t < nearest {
+                    nearest = t;
+                }
+            }
+            let times = [boundary_time(0, cell[0]), boundary_time(1, cell[1])];
+            let next = times[0].min(times[1]);
+            if f64::from(nearest) <= next || next > exit || !next.is_finite() {
+                break;
+            }
+            for i in 0..2 {
+                if times[i] <= next {
+                    cell[i] += step[i];
+                }
+            }
+        }
+        nearest
+            .is_finite()
+            .then(|| std::array::from_fn(|i| origin[i] + direction[i] * nearest))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn brush(mode: BrushMode, strength: f32) -> Brush {
+        Brush {
+            mode,
+            radius: 2.,
+            strength,
+        }
+    }
+
+    #[test]
+    fn samples_grid_and_builds_upward_mesh() {
+        let field = HeightField::new(2, 2, 2., vec![0., 2., 4., 6.]).unwrap();
+        assert_eq!(field.sample(0., 0.), Some(3.));
+        assert_eq!(field.sample(1., 1.), Some(6.));
+        assert_eq!(field.sample(1.01, 0.), None);
+        assert_eq!(field.sample(f32::NAN, 0.), None);
+        let mesh = field.to_mesh().unwrap();
+        assert_eq!(mesh.triangles(), &[[0, 2, 1], [1, 2, 3]]);
+        assert!(mesh.vertex_normals().iter().all(|n| n[1] > 0.));
+        assert_eq!(
+            field.raycast([0., 10., 0.], [0., -1., 0.]),
+            Some([0., 3., 0.])
+        );
+        assert!(field.raycast([5., 10., 0.], [0., -1., 0.]).is_none());
+        assert_eq!(
+            field.raycast([-3., 9., -3.], [1., -1., 1.]),
+            Some([0.75, 5.25, 0.75])
+        );
+        assert!(field.raycast([3., 10., 0.], [1., -1., 0.]).is_none());
+    }
+
+    #[test]
+    fn binary_heightmaps_round_trip_and_validate_pixels() {
+        let field = HeightField::new(2, 2, 2.5, vec![-4., 0., 3., 8.]).unwrap();
+        let decoded = HeightField::decode_pgm(&field.encode_pgm()).unwrap();
+        assert_eq!(decoded.dimensions(), field.dimensions());
+        for (a, b) in decoded.heights().iter().zip(field.heights()) {
+            assert!((a - b).abs() < 0.0002);
+        }
+        let mut external = b"P5\n2 2\n255\n".to_vec();
+        external.extend_from_slice(&[10, 32, 0, 255]);
+        assert_eq!(
+            HeightField::decode_pgm(&external).unwrap().heights()[3],
+            100.
+        );
+        external.pop();
+        assert!(HeightField::decode_pgm(&external).is_err());
+        assert!(HeightField::decode_pgm(b"P5\n999999999 2\n255\n").is_err());
+    }
+
+    #[test]
+    fn brushes_change_only_their_radius_and_preserve_snapshots() {
+        let original = HeightField::flat(7, 7, 1., 0.).unwrap();
+        let mut field = original.clone();
+        let bounds = field
+            .sculpt([0., 0.], brush(BrushMode::Raise, 2.))
+            .unwrap()
+            .unwrap();
+        assert_eq!(bounds, [[2, 2], [4, 4]]);
+        assert_eq!(field.sample(0., 0.), Some(2.));
+        assert_eq!(original.sample(0., 0.), Some(0.));
+        field.sculpt([0., 0.], brush(BrushMode::Lower, 2.)).unwrap();
+        assert_eq!(field.sample(0., 0.), Some(0.));
+        let before = field.clone();
+        assert!(field
+            .sculpt([0., 0.], brush(BrushMode::Smooth, 2.))
+            .is_err());
+        assert_eq!(field, before);
+    }
+
+    #[test]
+    fn smoothing_and_flattening_use_original_heights() {
+        let mut field = HeightField::flat(5, 5, 1., 0.).unwrap();
+        field.sculpt([0., 0.], brush(BrushMode::Raise, 9.)).unwrap();
+        field
+            .sculpt([0., 0.], brush(BrushMode::Smooth, 1.))
+            .unwrap();
+        assert!(field.sample(0., 0.).unwrap() < 9.);
+        let target = field.sample(1., 0.).unwrap();
+        field
+            .sculpt([1., 0.], brush(BrushMode::Flatten, 1.))
+            .unwrap();
+        assert_eq!(field.sample(1., 0.), Some(target));
+        assert!(field
+            .sculpt([99., 0.], brush(BrushMode::Flatten, 1.))
+            .is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_fields_and_records() {
+        assert!(HeightField::flat(usize::MAX, 2, 1., 0.).is_err());
+        assert!(HeightField::flat(2, 2, f32::NAN, 0.).is_err());
+        assert!(HeightField::flat(2, 2, 1., f32::INFINITY).is_err());
+        assert!(TerrainAsset::decode("terrain 1 999999999 2 1 00").is_err());
+        assert!(TerrainAsset::decode("terrain 1 2 2 1 7f800000000000000000000000000000").is_err());
+    }
+
+    #[test]
+    fn terrain_scene_round_trips_and_rejects_mismatched_meshes() {
+        let field = HeightField::flat(5, 5, 1., 0.).unwrap();
+        let asset = crate::MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene.add_asset(asset).unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        let encoded = crate::scene_io::encode(&scene).unwrap();
+        assert_eq!(crate::scene_io::decode(&encoded).unwrap(), scene);
+        scene.terrains[0]
+            .field
+            .sculpt([0., 0.], brush(BrushMode::Raise, 1.))
+            .unwrap();
+        assert!(crate::scene_io::encode(&scene).is_err());
+    }
+}

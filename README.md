@@ -152,3 +152,11 @@ Selected point lights show their radius in the viewport. With the Light panel op
 Use Light > Spot lights or search for Add spot light. Edit the position, color, intensity and radius in the inspector. Show cone settings to edit direction and inner and outer half angles in degrees. Select a light center in the viewport to use Move, Height and Radius. The selected spot displays its outer cone. Use Aim at selection in cone settings to point it at the selected object. Run `cargo run -p gana_editor -- --spot-light-smoke-test` on Windows to check the preview.
 
 Scenes can hold up to 4096 point lights and 4096 spot lights. The Windows preview selects up to four visible-influence lights of each type. When the scene exceeds that budget, the viewport shows the selected counts. Additional overlapping lights are omitted in the preview. Local shadows and clustered lighting remain pending. Run `cargo test --release -p gana_editor light_selection_benchmark -- --ignored --nocapture` to measure CPU selection.
+
+## Terrain tools
+
+Open command search with Ctrl+P and choose Add terrain. With the terrain selected, search Sculpt terrain raise, lower, smooth or flatten. Click or drag over the terrain to apply a brush. Search Increase terrain brush radius or Decrease terrain brush radius to resize it. Press Esc to leave sculpting. Each stroke supports undo and redo.
+
+Import heightmap creates terrain from a binary PGM file. Export heightmap writes the selected terrain as 16-bit PGM. Dimensions must be between 2 and 257 samples per side. External files without Gana comments use one-unit spacing and heights from 0 to 100.
+
+Run `cargo run -p gana_editor -- --terrain-smoke-test` on Windows to compare the viewport before and after sculpting.

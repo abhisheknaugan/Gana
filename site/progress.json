@@ -1180,8 +1180,19 @@
         "name": "Heightmap import and export",
         "checks": [
           {
-            "name": "Implement, test and document Heightmap import and export",
-            "status": "todo"
+            "name": "Read and write binary PGM heightmaps",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#binary_heightmaps_round_trip_and_validate_pixels"
+          },
+          {
+            "name": "Import and export heightmaps from the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#import_heightmap"
+          },
+          {
+            "name": "Persist editable terrain in scenes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#terrain_scene_round_trips_and_rejects_mismatched_meshes"
           }
         ]
       },
@@ -1189,8 +1200,24 @@
         "name": "Terrain sculpting",
         "checks": [
           {
-            "name": "Implement, test and document Terrain sculpting",
-            "status": "todo"
+            "name": "Raise and lower terrain with radial brushes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#brushes_change_only_their_radius_and_preserve_snapshots"
+          },
+          {
+            "name": "Smooth and flatten terrain",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#smoothing_and_flattening_use_original_heights"
+          },
+          {
+            "name": "Sculpt selected terrain with undo and redo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#terrain_sculpt_is_selected_instance_only_and_undoable"
+          },
+          {
+            "name": "Render sculpted terrain in the Windows viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#terrain_smoke"
           }
         ]
       },

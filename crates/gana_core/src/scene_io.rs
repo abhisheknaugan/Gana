@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 16";
+const HEADER: &str = "gana-scene 17";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -50,6 +50,7 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     }
     scene.world_transforms()?;
     scene.validate_assets()?;
+    scene.validate_terrains()?;
     scene.validate_prefab_links()?;
     scene.lighting.validate()?;
     if scene.point_lights.len() > crate::MAX_POINT_LIGHTS {
@@ -92,6 +93,9 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
             write!(&mut out, " {value}").map_err(|e| e.to_string())?;
         }
         out.push('\n');
+    }
+    for terrain in &scene.terrains {
+        terrain.encode(&mut out)?;
     }
     for asset in &scene.assets {
         mesh_io::encode(asset, &mut out)?;
@@ -179,7 +183,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 16,
+        Some(HEADER) => 17,
+        Some("gana-scene 16") => 16,
         Some("gana-scene 15") => 15,
         Some("gana-scene 14") => 14,
         Some("gana-scene 13") => 13,
@@ -270,6 +275,13 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             scene
                 .spot_lights
                 .push(crate::SpotLight::from_values(values)?);
+            continue;
+        }
+        if version >= 17 && line.starts_with("terrain ") {
+            if scene.terrains.len() >= 256 {
+                return Err("Too many terrain assets".into());
+            }
+            scene.terrains.push(crate::TerrainAsset::decode(line)?);
             continue;
         }
         if version >= 3 && line.starts_with("mesh ") {
@@ -461,6 +473,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     scene.world_transforms()?;
     scene.validate_assets()?;
+    scene.validate_terrains()?;
     scene.validate_prefab_links()?;
     Ok(scene)
 }
@@ -519,7 +532,7 @@ mod tests {
         assert!(decode(
             &encode(&Scene::default())
                 .unwrap()
-                .replace("gana-scene 16", "gana-scene 15")
+                .replace("gana-scene 17", "gana-scene 15")
         )
         .unwrap()
         .spot_lights
