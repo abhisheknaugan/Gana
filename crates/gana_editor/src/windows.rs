@@ -745,6 +745,9 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
     let kind = match command {
         Command::GraphAddStart => Some(NodeKind::Start),
         Command::GraphAddTick => Some(NodeKind::Tick),
+        Command::GraphAddTickCount => Some(NodeKind::TickCount),
+        Command::GraphAddEveryTicks => Some(NodeKind::EveryTicks(60)),
+        Command::GraphAddAfterTicks => Some(NodeKind::AfterTicks(60)),
         Command::GraphAddNumber => Some(NodeKind::Number(1.)),
         Command::GraphAddBool => Some(NodeKind::Bool(true)),
         Command::GraphAddGet => Some(NodeKind::GetNumber(0)),
@@ -897,6 +900,9 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphTick
         | Command::GraphAddStart
         | Command::GraphAddTick
+        | Command::GraphAddTickCount
+        | Command::GraphAddEveryTicks
+        | Command::GraphAddAfterTicks
         | Command::GraphAddNumber
         | Command::GraphAddBool
         | Command::GraphAddGet

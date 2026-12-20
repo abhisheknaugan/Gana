@@ -41,6 +41,9 @@ pub fn title(kind: NodeKind) -> String {
     match kind {
         NodeKind::Start => "Start".into(),
         NodeKind::Tick => "Tick".into(),
+        NodeKind::TickCount => "Tick count".into(),
+        NodeKind::EveryTicks(v) => format!("Every {v} ticks"),
+        NodeKind::AfterTicks(v) => format!("After {v} ticks"),
         NodeKind::Number(v) => format!("Number {v}"),
         NodeKind::Bool(v) => format!("Boolean {v}"),
         NodeKind::GetNumber(v) => format!("Get variable {v}"),
@@ -269,6 +272,7 @@ impl GraphEditor {
             NodeKind::Bool(v) => v.to_string(),
             NodeKind::GetNumber(v) | NodeKind::SetNumber(v) => v.to_string(),
             NodeKind::Emit(v) => v.to_string(),
+            NodeKind::EveryTicks(v) | NodeKind::AfterTicks(v) => v.to_string(),
             _ => return Err("This node has no editable value".into()),
         };
         self.value_edit = Some(ValueEdit {
@@ -339,6 +343,18 @@ impl GraphEditor {
             NodeKind::Emit(_) => {
                 NodeKind::Emit(text.parse().map_err(|_| "Enter a nonnegative signal ID")?)
             }
+            NodeKind::EveryTicks(_) | NodeKind::AfterTicks(_) => {
+                let ticks = text
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|v| *v > 0)
+                    .ok_or("Enter a positive tick count")?;
+                if matches!(self.graph.nodes[index].kind, NodeKind::EveryTicks(_)) {
+                    NodeKind::EveryTicks(ticks)
+                } else {
+                    NodeKind::AfterTicks(ticks)
+                }
+            }
             _ => return Err("This node has no editable value".into()),
         };
         if self.graph.nodes[index].kind != next {
@@ -404,6 +420,8 @@ impl GraphEditor {
             NodeKind::Emit(v) => {
                 NodeKind::Emit((v as i64 + delta as i64).clamp(0, u32::MAX as i64) as u32)
             }
+            NodeKind::EveryTicks(v) => NodeKind::EveryTicks(v.saturating_add_signed(delta).max(1)),
+            NodeKind::AfterTicks(v) => NodeKind::AfterTicks(v.saturating_add_signed(delta).max(1)),
             other => other,
         };
         if next == kind {

@@ -33,6 +33,9 @@ pub enum Command {
     GraphTick,
     GraphAddStart,
     GraphAddTick,
+    GraphAddTickCount,
+    GraphAddEveryTicks,
+    GraphAddAfterTicks,
     GraphAddNumber,
     GraphAddBool,
     GraphAddGet,
@@ -158,7 +161,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 145] = [
+pub const COMMANDS: [(Command, &str, &str); 148] = [
     (Command::PlayScene, "Play scene", ""),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
@@ -181,6 +184,9 @@ pub const COMMANDS: [(Command, &str, &str); 145] = [
     (Command::GraphTick, "Run graph tick", ""),
     (Command::GraphAddStart, "Add graph start node", ""),
     (Command::GraphAddTick, "Add graph tick node", ""),
+    (Command::GraphAddTickCount, "Add graph tick count", ""),
+    (Command::GraphAddEveryTicks, "Add graph every ticks", ""),
+    (Command::GraphAddAfterTicks, "Add graph after ticks", ""),
     (Command::GraphAddNumber, "Add graph number node", ""),
     (Command::GraphAddBool, "Add graph boolean node", ""),
     (Command::GraphAddGet, "Add graph get variable", ""),

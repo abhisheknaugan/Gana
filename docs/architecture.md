@@ -228,3 +228,5 @@ The editor can draw all box collider bounds in edit and play modes. Trigger boun
 ## Visual graph runtime
 
 The runtime compiles graphs with typed numeric and boolean inputs, explicit execution links and bounded node counts. Start and tick events run in stable ID order. Numeric variables are local to a GraphState. Branches select an execution port and Emit returns a numeric signal to the caller. Cycles and missing connections are rejected. Failed execution leaves state unchanged. Version 1 graph files are validated on load and save. The editor provides a canvas for adding, moving and connecting nodes. A play session can run a compiled graph on fixed ticks, with signals returned to the caller. Scene files store one graph and its layout. Per-object graphs remain open.
+
+Graph state tracks committed tick events. Every ticks and After ticks gate execution against this count. Failed execution does not advance the count. Tick count is exposed as a numeric node and loses integer precision at large counts.

@@ -94,3 +94,5 @@ The graph canvas has its own undo history. Use Ctrl+Z to undo and Ctrl+Y or Ctrl
 The graph command search includes subtraction, multiplication, division, Not, And and Or nodes. Division by zero stops the preview or play step without committing partial graph state. Boolean operations evaluate both inputs.
 
 Select a value node and search for Set graph value to enter a number, boolean, variable slot or signal ID directly. Press Enter to apply or Esc to cancel. Invalid entries remain open for correction.
+
+Tick count returns the number of graph ticks since the preview or play session began. Every ticks passes execution on each multiple of its positive interval. After ticks passes execution once the count reaches its interval and on subsequent ticks. Connect these gates after a Tick event for periodic or delayed signals. Edit the interval with Set graph value.

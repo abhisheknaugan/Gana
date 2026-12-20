@@ -19,6 +19,9 @@ pub enum ValueType {
 pub enum NodeKind {
     Start,
     Tick,
+    TickCount,
+    EveryTicks(u32),
+    AfterTicks(u32),
     Number(f32),
     Bool(bool),
     GetNumber(u16),
@@ -39,6 +42,7 @@ impl NodeKind {
     pub fn output(self) -> Option<ValueType> {
         match self {
             Self::Number(_)
+            | Self::TickCount
             | Self::GetNumber(_)
             | Self::Add
             | Self::Subtract
@@ -64,11 +68,23 @@ impl NodeKind {
         }
     }
     pub fn accepts_exec(self) -> bool {
-        matches!(self, Self::SetNumber(_) | Self::Branch | Self::Emit(_))
+        matches!(
+            self,
+            Self::SetNumber(_)
+                | Self::Branch
+                | Self::Emit(_)
+                | Self::EveryTicks(_)
+                | Self::AfterTicks(_)
+        )
     }
     pub fn has_port(self, port: ExecPort) -> bool {
         match self {
-            Self::Start | Self::Tick | Self::SetNumber(_) | Self::Emit(_) => port == ExecPort::Next,
+            Self::Start
+            | Self::Tick
+            | Self::SetNumber(_)
+            | Self::Emit(_)
+            | Self::EveryTicks(_)
+            | Self::AfterTicks(_) => port == ExecPort::Next,
             Self::Branch => matches!(port, ExecPort::True | ExecPort::False),
             _ => false,
         }
@@ -118,17 +134,22 @@ pub enum GraphEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraphState {
     numbers: [f32; GRAPH_VARIABLES],
+    ticks: u64,
 }
 
 impl Default for GraphState {
     fn default() -> Self {
         Self {
             numbers: [0.; GRAPH_VARIABLES],
+            ticks: 0,
         }
     }
 }
 
 impl GraphState {
+    pub fn ticks(&self) -> u64 {
+        self.ticks
+    }
     pub fn number(&self, slot: u16) -> Option<f32> {
         self.numbers.get(slot as usize).copied()
     }
@@ -196,6 +217,7 @@ impl Graph {
             if node.id == 0
                 || nodes.insert(node.id, node.kind).is_some()
                 || matches!(node.kind, NodeKind::Number(v) if !v.is_finite())
+                || matches!(node.kind, NodeKind::EveryTicks(0) | NodeKind::AfterTicks(0))
                 || matches!(node.kind, NodeKind::GetNumber(s) | NodeKind::SetNumber(s) if s as usize >= GRAPH_VARIABLES)
             {
                 return Err("Invalid graph node".into());
@@ -270,6 +292,7 @@ impl Program {
         };
         let value = match self.nodes.get(&id).ok_or("Missing node")? {
             NodeKind::Number(v) => Value::Number(*v),
+            NodeKind::TickCount => Value::Number(state.ticks as f32),
             NodeKind::Bool(v) => Value::Bool(*v),
             NodeKind::GetNumber(slot) => {
                 Value::Number(state.number(*slot).ok_or("Invalid variable")?)
@@ -329,6 +352,12 @@ impl Program {
         mut trace: Option<&mut Vec<u32>>,
     ) -> Result<Vec<u32>, String> {
         let mut next_state = state.clone();
+        if event == GraphEvent::Tick {
+            next_state.ticks = next_state
+                .ticks
+                .checked_add(1)
+                .ok_or("Graph tick count overflow")?;
+        }
         let mut signals = Vec::new();
         let mut budget = 1024usize;
         for (&root, &kind) in &self.nodes {
@@ -372,6 +401,13 @@ impl Program {
                         };
                     }
                     NodeKind::Emit(signal) => signals.push(signal),
+                    NodeKind::EveryTicks(period)
+                        if next_state.ticks == 0
+                            || !next_state.ticks.is_multiple_of(u64::from(period)) =>
+                    {
+                        break
+                    }
+                    NodeKind::AfterTicks(tick) if next_state.ticks < u64::from(tick) => break,
                     _ => {}
                 }
                 current = self.exec.get(&(id, port)).copied();
@@ -479,6 +515,86 @@ mod tests {
         let mut state = GraphState::default();
         assert!(program.run(GraphEvent::Start, &mut state).is_err());
         assert_eq!(state, GraphState::default());
+    }
+
+    #[test]
+    fn tick_gates_use_committed_ticks_and_validate_intervals() {
+        use NodeKind::*;
+        let graph = Graph {
+            nodes: [
+                Tick,
+                EveryTicks(2),
+                Emit(2),
+                Tick,
+                AfterTicks(3),
+                Emit(3),
+                TickCount,
+                SetNumber(0),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| GraphNode {
+                id: i as u32 + 1,
+                kind,
+            })
+            .collect(),
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 2,
+                },
+                ExecLink {
+                    from: 2,
+                    port: ExecPort::Next,
+                    to: 3,
+                },
+                ExecLink {
+                    from: 4,
+                    port: ExecPort::Next,
+                    to: 5,
+                },
+                ExecLink {
+                    from: 5,
+                    port: ExecPort::Next,
+                    to: 6,
+                },
+                ExecLink {
+                    from: 3,
+                    port: ExecPort::Next,
+                    to: 8,
+                },
+            ],
+            data: vec![DataLink {
+                from: 7,
+                to: 8,
+                input: 0,
+            }],
+        };
+        let program = Graph::decode(&graph.encode().unwrap())
+            .unwrap()
+            .compile()
+            .unwrap();
+        let mut state = GraphState::default();
+        assert!(program
+            .run(GraphEvent::Start, &mut state)
+            .unwrap()
+            .is_empty());
+        assert!(program
+            .run(GraphEvent::Tick, &mut state)
+            .unwrap()
+            .is_empty());
+        assert_eq!(program.run(GraphEvent::Tick, &mut state).unwrap(), vec![2]);
+        assert_eq!(state.number(0), Some(2.));
+        assert_eq!(program.run(GraphEvent::Tick, &mut state).unwrap(), vec![3]);
+        assert_eq!(
+            program.run(GraphEvent::Tick, &mut state).unwrap(),
+            vec![2, 3]
+        );
+        assert_eq!(state.ticks(), 4);
+        let mut invalid = graph;
+        invalid.nodes[1].kind = EveryTicks(0);
+        assert!(invalid.compile().is_err());
     }
 
     fn counter() -> Graph {

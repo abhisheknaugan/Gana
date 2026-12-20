@@ -1721,6 +1721,11 @@
         "name": "Events and variables",
         "checks": [
           {
+            "name": "Run periodic and delayed tick gates",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph.rs#tick_gates_use_committed_ticks_and_validate_intervals"
+          },
+          {
             "name": "Execute start and tick events with numeric variables",
             "status": "done",
             "evidence": "crates/gana_runtime/src/graph.rs#graph_executes_typed_values_and_reads_updated_variables"
