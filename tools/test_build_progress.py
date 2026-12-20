@@ -29,19 +29,15 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(len({a.attrib["href"] for a in links}), len(links))
         for link in links:
             self.assertIsNotNone(link.find("s:title", ns))
-            self.assertIsNotNone(link.find("s:rect", ns))
+            self.assertIsNotNone(link.find("s:path", ns))
         ET.fromstring(graphics.badges(groups))
 
-    def test_cells_fill_the_tile(self):
+    def test_square_cells_fill_each_tile(self):
         for count in range(1, 101):
-            cells = list(graphics.rectangles(count, 0, 0, 240, 130))
-            self.assertEqual(len(cells), count)
-            self.assertAlmostEqual(sum(w * h for _, _, _, w, h in cells), 240 * 130)
-            for _, x, y, w, h in cells:
-                self.assertGreater(w, 0)
-                self.assertGreater(h, 0)
-                self.assertLessEqual(x + w, 240.00001)
-                self.assertLessEqual(y + h, 130.00001)
+            side, owners = graphics.tile_cells(count)
+            self.assertEqual(len(owners), side)
+            self.assertTrue(all(len(row) == side for row in owners))
+            self.assertEqual({owner for row in owners for owner in row}, set(range(count)))
 
     def test_map_cell_colors_match_catalog(self):
         groups = progress.load_groups()
@@ -50,21 +46,10 @@ class ProgressTests(unittest.TestCase):
         links = {a.attrib["href"]: a for a in root.findall(".//s:a", ns)}
         for group in groups:
             for i, (_, check) in enumerate(graphics.checks(group)):
-                rect = links[f'#{group["id"]}-{i}'].find("s:rect", ns)
-                self.assertGreater(float(rect.attrib["width"]), 0)
-                self.assertGreater(float(rect.attrib["height"]), 0)
-                self.assertEqual(rect.attrib["fill"], graphics.COLORS[check["status"]])
+                path = links[f'#{group["id"]}-{i}'].find("s:path", ns)
+                self.assertTrue(path.attrib["d"])
+                self.assertEqual(path.attrib["fill"], graphics.COLORS[check["status"]])
 
-    def test_treemap_covers_panel(self):
-        weights = [56, 44, 32, 29]
-        tiles = list(graphics.treemap(weights, 0, 0, 495, 280))
-        self.assertEqual(len(tiles), len(weights))
-        self.assertAlmostEqual(sum(w * h for _, _, _, w, h in tiles), 495 * 280)
-        for _, x, y, w, h in tiles:
-            self.assertGreater(w, 0)
-            self.assertGreater(h, 0)
-            self.assertLessEqual(x + w, 495.00001)
-            self.assertLessEqual(y + h, 280.00001)
 
 
 if __name__ == "__main__":
