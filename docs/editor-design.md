@@ -46,3 +46,5 @@ Select an imported mesh and search Generate mesh LOD to create a reduced mesh an
 The viewport label shows visible and total object counts. Objects outside the camera frustum are skipped in the main preview. Off-screen objects can still cast shadows.
 
 The preview caches a bounds hierarchy across camera movement. Small object moves refit the affected nodes. Large edits rebuild the hierarchy.
+
+Repeated imported meshes share shadow draws when the driver supports instancing. Offscreen objects can still cast shadows.

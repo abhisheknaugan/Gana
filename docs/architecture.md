@@ -122,10 +122,17 @@ The Windows `--buffer-bench` mode compares full preview frames with indexed and 
 
 ## Instanced preview
 
-The Windows preview groups visible imported meshes by the selected LOD asset. Groups share material runs and submit model and inverse-transpose normal matrices as per-instance attributes. Selected objects, object material overrides and unsupported drivers use the individual path. Shadow maps still draw individual objects. Groups are limited to 65,535 instances per draw batch. The separate instanced shader uses the same fragment shading as the individual preview.
+The Windows preview groups visible imported meshes by the selected LOD asset. Groups share material runs and submit model and inverse-transpose normal matrices as per-instance attributes. Selected objects, object material overrides and unsupported drivers use the individual path. The shadow pass separately batches repeated base meshes, including selected and offscreen objects. It uses indexed drawing for remaining imported meshes and falls back to immediate drawing when needed. Groups are limited to 65,535 instances per draw batch. The separate instanced shader uses the same fragment shading as the individual preview.
 
 Run `cargo run -p gana_editor -- --instancing-smoke-test` to compare a textured, rotated and nonuniformly scaled scene against individual rendering. Run `cargo run --release -p gana_editor -- --instancing-bench` for a synthetic 1,024-object comparison. A short NVIDIA OpenGL 4.6 run measured 0.764 ms instanced and 2.760 ms individual median across 15 GPU-synchronized preview frames with shadows disabled. Results depend on hardware and scene content.
 
 Instance buffers are cached by mesh and batch number with a 32 MiB GPU budget. Unchanged transforms reuse the buffer. Small contiguous changes update only the affected ranges; larger changes replace the buffer contents. The cache also stores CPU transform copies. The smoke test checks both reuse and a moved instance against individual rendering, with and without shadows.
 
 Two release benchmark runs after caching measured 0.878 and 0.841 ms instanced versus 3.400 and 3.531 ms individual median. These short synthetic runs include preview overhead and GPU synchronization. They do not measure a production world.
+
+
+## Shadow submission
+
+The directional shadow map remains cached until its inputs change. When it rebuilds, repeated imported base meshes share a depth-only instanced draw. Shadow and viewport instance buffers have separate cache keys. Material overrides do not affect the current opaque depth pass. Shadow casters are not limited to the camera frustum, since offscreen objects can cast visible shadows.
+
+Run `cargo run -p gana_editor -- --shadow-buffer-smoke-test` on Windows to compare against immediate rendering. Run `cargo run --release -p gana_editor -- --shadow-buffer-bench` to measure synchronized shadow rebuilds on 1,024 repeated grid meshes. Two local NVIDIA OpenGL 4.6 runs measured 0.402 and 0.345 ms instanced versus 10.058 and 9.066 ms immediate median. These synthetic measurements exclude initial uploads from the sampled iterations and do not predict large-world performance. The preview still uses one shadow map and base mesh geometry.

@@ -162,6 +162,8 @@ Preview LOD selection uses a 10% hysteresis band. Cross-fading and standalone ru
 
 The Windows preview caches indexed static mesh buffers. GPU instancing remains open.
 
-The Windows preview instances repeated imported meshes with matching LOD assets. Selection, material overrides and shadow maps use the individual path. Standalone runtime instancing remains open.
+The Windows preview instances repeated imported meshes with matching LOD assets. Selection and material overrides use the individual viewport path. The shadow pass batches repeated base meshes separately. Standalone runtime instancing remains open.
 
 The preview caches instance transforms and updates small changes by range. Standalone renderer integration remains open.
+
+The Windows shadow pass uses indexed and instanced submission for imported meshes. Cascaded shadows and standalone runtime integration remain open.

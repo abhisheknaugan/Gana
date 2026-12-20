@@ -71,7 +71,7 @@ unsafe fn load() -> Option<Api> {
 #[derive(Default)]
 struct State {
     api: Option<Option<Api>>,
-    batches: HashMap<(u64, usize), Batch>,
+    batches: HashMap<(u64, usize, bool), Batch>,
     clock: u64,
 }
 struct Batch {
@@ -83,6 +83,7 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
     static OFF: Cell<bool> = const { Cell::new(false) };
     static DRAWS: Cell<usize> = const { Cell::new(0) };
+    static SHADOW_DRAWS: Cell<usize> = const { Cell::new(0) };
     static STATS: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
 }
 
@@ -94,6 +95,16 @@ pub fn draw_count() -> usize {
 }
 pub fn cache_stats() -> (usize, usize, usize) {
     STATS.get()
+}
+pub fn shadow_draw_count() -> usize {
+    SHADOW_DRAWS.get()
+}
+pub fn begin_shadow_pass() {
+    SHADOW_DRAWS.set(0);
+}
+pub fn draw_shadow(mesh: [u32; 2], instances: u32, run: Run, count: usize) {
+    draw(mesh, instances, run, count);
+    SHADOW_DRAWS.set(SHADOW_DRAWS.get() + 1);
 }
 
 fn changed_ranges(old: &[Affine], new: &[Affine]) -> Vec<std::ops::Range<usize>> {
@@ -148,7 +159,7 @@ pub fn groups<'a>(
 }
 
 /// Reuse unchanged instance data, or upload model and normal matrices.
-pub fn upload(key: (u64, usize), worlds: &[Affine]) -> Option<u32> {
+pub fn upload(key: (u64, usize, bool), worlds: &[Affine]) -> Option<u32> {
     if OFF.get() || worlds.len() < 2 || worlds.len() > MAX_INSTANCES {
         return None;
     }
@@ -300,6 +311,7 @@ pub fn shutdown() {
         }
         *state = State::default();
         DRAWS.set(0);
+        SHADOW_DRAWS.set(0);
         STATS.set((0, 0, 0));
         OFF.set(false);
     });

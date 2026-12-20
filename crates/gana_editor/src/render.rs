@@ -183,19 +183,77 @@ const EDGES: [[usize; 2]; 12] = [
     [2, 6],
     [3, 7],
 ];
-fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine]) {
-    for (object, transform) in e.scene.objects.iter().zip(transforms) {
+pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine]) {
+    instancing::begin_shadow_pass();
+    let assets: HashMap<_, _> = e.scene.assets.iter().map(|a| (a.id, a)).collect();
+    let groups = instancing::groups(
+        e.scene
+            .objects
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| Some((i, *assets.get(&o.mesh?)?))),
+    );
+    let mut drawn = vec![false; transforms.len()];
+    for (asset, indices) in groups {
+        for (number, chunk) in indices.chunks(instancing::MAX_INSTANCES).enumerate() {
+            if chunk.len() < 2 {
+                continue;
+            }
+            let Some((buffers, _)) = mesh_buffer::prepare(asset.id, &asset.mesh) else {
+                continue;
+            };
+            let worlds: Vec<_> = chunk.iter().map(|&i| transforms[i]).collect();
+            let Some(instances) = instancing::upload((asset.id, number, true), &worlds) else {
+                continue;
+            };
+            if !normal_preview::enable_depth_instances() {
+                continue;
+            }
+            instancing::draw_shadow(
+                buffers,
+                instances,
+                mesh_buffer::Run {
+                    slot: None,
+                    first: 0,
+                    count: (asset.mesh.triangles().len() * 3) as i32,
+                },
+                chunk.len(),
+            );
+            normal_preview::disable();
+            for &i in chunk {
+                drawn[i] = true;
+            }
+        }
+    }
+    for (i, (object, transform)) in e.scene.objects.iter().zip(transforms).enumerate() {
+        if drawn[i] {
+            continue;
+        }
         unsafe {
             glPushMatrix();
             glMultMatrixf(transform.matrix().as_ptr());
         }
-        if let Some(asset) = object.mesh.and_then(|id| e.scene.asset(id)) {
-            unsafe {
-                glBegin(0x0004);
-            }
-            for triangle in asset.mesh.triangles() {
-                for &index in triangle {
-                    vertex(asset.mesh.vertices()[index as usize]);
+        if let Some(asset) = object.mesh.and_then(|id| assets.get(&id)) {
+            if let Some((buffers, _)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
+                mesh_buffer::draw(
+                    buffers,
+                    mesh_buffer::Run {
+                        slot: None,
+                        first: 0,
+                        count: (asset.mesh.triangles().len() * 3) as i32,
+                    },
+                );
+            } else {
+                unsafe {
+                    glBegin(0x0004);
+                }
+                for triangle in asset.mesh.triangles() {
+                    for &index in triangle {
+                        vertex(asset.mesh.vertices()[index as usize]);
+                    }
+                }
+                unsafe {
+                    glEnd();
                 }
             }
         } else {
@@ -207,9 +265,11 @@ fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine]) {
                     vertex(P[index]);
                 }
             }
+            unsafe {
+                glEnd();
+            }
         }
         unsafe {
-            glEnd();
             glPopMatrix();
         }
     }
@@ -376,7 +436,7 @@ fn draw_instances(
         return false;
     };
     let worlds: Vec<_> = indices.iter().map(|&i| transforms[i]).collect();
-    let Some(instances) = instancing::upload((asset.id, chunk), &worlds) else {
+    let Some(instances) = instancing::upload((asset.id, chunk, false), &worlds) else {
         return false;
     };
     for &run in runs.iter() {

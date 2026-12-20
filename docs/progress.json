@@ -787,6 +787,21 @@
             "evidence": "crates/gana_editor/src/shadows.rs#fitted_bounds_contain_transformed_corners"
           },
           {
+            "name": "Instance repeated meshes in the shadow pass",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/render.rs#shadow_geometry"
+          },
+          {
+            "name": "Compare shadow buffers against immediate rendering",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#shadow_buffer_smoke"
+          },
+          {
+            "name": "Benchmark shadow map rebuilds",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#shadow_buffer_bench"
+          },
+          {
             "name": "Cascaded production shadows",
             "status": "todo"
           }

@@ -131,3 +131,5 @@ Run `cargo run --release -p gana_editor -- --buffer-bench` on Windows to compare
 The Windows preview automatically instances repeated imported meshes. Run `cargo run -p gana_editor -- --instancing-smoke-test` to compare rendering paths. Run `cargo run --release -p gana_editor -- --instancing-bench` to measure a synthetic scene.
 
 The preview reuses unchanged instance transforms. Use `--instancing-unshadowed-smoke-test` to check the unshadowed path on Windows.
+
+The Windows preview also batches repeated shadow casters. Use `--shadow-buffer-smoke-test` to compare the shadow path and `--shadow-buffer-bench` in a release build to measure rebuilds.

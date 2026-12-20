@@ -47,6 +47,22 @@ void main() {
     gl_Position = gl_ProjectionMatrix * p;
 }
 "#;
+const DEPTH_INSTANCE_VERTEX: &str = r#"
+#version 120
+attribute vec3 vertex_position;
+attribute vec4 model0;
+attribute vec4 model1;
+attribute vec4 model2;
+attribute vec4 model3;
+void main() {
+    mat4 model = mat4(model0, model1, model2, model3);
+    gl_Position = gl_ProjectionMatrix * gl_ModelViewMatrix * model * vec4(vertex_position, 1.0);
+}
+"#;
+const DEPTH_FRAGMENT: &str = r#"
+#version 120
+void main() { gl_FragColor = vec4(1.0); }
+"#;
 const FRAGMENT: &str = r#"
 #version 120
 uniform sampler2D base_map;
@@ -183,7 +199,7 @@ struct Api {
     world_shadow: i32,
 }
 
-unsafe fn initialize(instanced: bool) -> Option<Api> {
+unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
     macro_rules! load {
         ($name:literal, $ty:ty) => {{
             let p = wglGetProcAddress(concat!($name, "\0").as_ptr());
@@ -221,8 +237,17 @@ unsafe fn initialize(instanced: bool) -> Option<Api> {
     let active_texture = load!("glActiveTexture", ActiveTexture);
     let mut shaders = Vec::new();
     for (kind, text) in [
-        (0x8b31, if instanced { INSTANCE_VERTEX } else { VERTEX }),
-        (0x8b30, FRAGMENT),
+        (
+            0x8b31,
+            if depth_only {
+                DEPTH_INSTANCE_VERTEX
+            } else if instanced {
+                INSTANCE_VERTEX
+            } else {
+                VERTEX
+            },
+        ),
+        (0x8b30, if depth_only { DEPTH_FRAGMENT } else { FRAGMENT }),
     ] {
         let shader = create(kind);
         let ptr = text.as_ptr();
@@ -324,6 +349,7 @@ unsafe fn log_error(get_log: GetInfoLog, id: u32, label: &str) {
 thread_local! {
     static API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
     static INSTANCE_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
+    static DEPTH_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
 }
 
 #[derive(Default)]
@@ -355,7 +381,7 @@ pub fn enable_mode(
     let update = |cell: &RefCell<Option<Option<Api>>>| {
         let mut state = cell.borrow_mut();
         let api = state.get_or_insert_with(|| unsafe {
-            let api = initialize(instanced);
+            let api = initialize(instanced, false);
             if api.is_none() {
                 eprintln!("Normal map preview unavailable -- using the basic viewport preview");
             }
@@ -412,13 +438,30 @@ pub fn enable_mode(
     }
 }
 
+pub fn enable_depth_instances() -> bool {
+    DEPTH_API.with(|cell| {
+        let mut state = cell.borrow_mut();
+        let Some(api) = state.get_or_insert_with(|| unsafe { initialize(true, true) }) else {
+            return false;
+        };
+        unsafe {
+            (api.use_program)(api.program);
+        }
+        true
+    })
+}
+
 pub fn disable() {
     let get = |cell: &RefCell<Option<Option<Api>>>| {
         cell.borrow()
             .as_ref()
             .and_then(|api| api.as_ref().map(|api| api.use_program))
     };
-    if let Some(use_program) = API.with(get).or_else(|| INSTANCE_API.with(get)) {
+    if let Some(use_program) = API
+        .with(get)
+        .or_else(|| INSTANCE_API.with(get))
+        .or_else(|| DEPTH_API.with(get))
+    {
         unsafe {
             use_program(0);
         }
@@ -440,4 +483,5 @@ pub fn shutdown() {
     };
     API.with(close);
     INSTANCE_API.with(close);
+    DEPTH_API.with(close);
 }

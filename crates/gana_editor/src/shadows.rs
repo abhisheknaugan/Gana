@@ -6,7 +6,7 @@ use crate::{
 use gana_core::{Affine, Scene};
 use std::{
     cell::{Cell, RefCell},
-    collections::hash_map::DefaultHasher,
+    collections::{hash_map::DefaultHasher, HashMap},
     ffi::c_void,
     hash::{Hash, Hasher},
 };
@@ -122,11 +122,16 @@ fn fit(scene: &Scene, transforms: &[Affine]) -> Option<[f32; 16]> {
     let axes = [right, up, -direction];
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
+    let assets: HashMap<_, _> = scene
+        .assets
+        .iter()
+        .map(|a| (a.id, a.mesh.bounds()))
+        .collect();
     for (object, transform) in scene.objects.iter().zip(transforms) {
         let [lo, hi] = object
             .mesh
-            .and_then(|id| scene.asset(id))
-            .map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
+            .and_then(|id| assets.get(&id).copied())
+            .unwrap_or([[-0.5; 3], [0.5; 3]]);
         for corner in 0..8 {
             let p = V3::from(transform.point(std::array::from_fn(|i| {
                 if corner & (1 << i) == 0 {
@@ -257,6 +262,14 @@ pub fn binding(camera: Camera) -> Option<(u32, [f32; 16], f32)> {
             1. / map.size as f32,
         ))
     })
+}
+
+pub fn invalidate() {
+    MAP.with(|cell| {
+        if let Some(Some(map)) = cell.borrow_mut().as_mut() {
+            map.key = None;
+        }
+    });
 }
 
 pub fn shutdown() {
