@@ -1075,6 +1075,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 }
             }
         }
+        Command::SetPlayerStart => e.set_player_start(false),
+        Command::ClearPlayerStart => e.set_player_start(true),
         Command::ExportPlayer => {
             if let Some(parent) = choose_folder(hwnd, "Choose a parent folder for the game") {
                 let result = std::env::current_exe()

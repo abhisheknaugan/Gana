@@ -95,6 +95,29 @@ pub struct SceneObject {
     pub transform: Transform,
 }
 
+/// Feet position and view angles used when a play session starts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerStart {
+    pub position: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl PlayerStart {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self
+            .position
+            .iter()
+            .chain([&self.yaw, &self.pitch])
+            .all(|v| v.is_finite())
+            || self.pitch.abs() > std::f32::consts::FRAC_PI_2
+        {
+            return Err("Invalid player start".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Scene {
     pub objects: Vec<SceneObject>,
@@ -107,6 +130,7 @@ pub struct Scene {
     pub spot_lights: Vec<SpotLight>,
     pub terrains: Vec<TerrainAsset>,
     pub box_colliders: Vec<BoxCollider>,
+    pub player_start: Option<PlayerStart>,
     /// Optional versioned visual graph and editor layout, validated by the runtime.
     pub visual_graph: Option<String>,
 }

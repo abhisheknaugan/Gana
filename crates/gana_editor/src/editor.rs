@@ -13,6 +13,8 @@ pub type Gizmo = (ScreenPoint, [ScreenPoint; 3]);
 pub enum Command {
     PlayScene,
     ExportPlayer,
+    SetPlayerStart,
+    ClearPlayerStart,
     PausePlay,
     StopPlay,
     StepPlay,
@@ -172,7 +174,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 159] = [
+pub const COMMANDS: [(Command, &str, &str); 161] = [
     (
         Command::SaveNavigationPreview,
         "Save terrain navigation",
@@ -201,6 +203,8 @@ pub const COMMANDS: [(Command, &str, &str); 159] = [
     (Command::WorldSmallerCells, "Decrease world cell size", ""),
     (Command::PlayScene, "Play scene", ""),
     (Command::ExportPlayer, "Export playable game", ""),
+    (Command::SetPlayerStart, "Set player start from view", ""),
+    (Command::ClearPlayerStart, "Clear player start", ""),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
     (Command::StepPlay, "Step play", "."),
@@ -744,7 +748,10 @@ impl Editor {
                 self.scene.objects.iter().enumerate().find_map(|(i, o)| {
                     o.mesh.and_then(|id| self.scene.terrain(id)).map(|f| (i, f))
                 });
-            let spawn = if let Some((index, field)) = terrain {
+            let spawn = if let Some(start) = self.scene.player_start {
+                start.validate()?;
+                start.position
+            } else if let Some((index, field)) = terrain {
                 let height = field.surface_at(0., 0.).ok_or("Invalid terrain center")?.0;
                 let mut point = world[index].point([0., height, 0.]);
                 point[1] += 0.05;
@@ -772,13 +779,17 @@ impl Editor {
             ] {
                 play.input().bind(key, action);
             }
-            play.set_view_yaw(self.camera.yaw)?;
+            play.set_view_yaw(self.scene.player_start.map_or(self.camera.yaw, |s| s.yaw))?;
             Ok(play)
         })();
         match result {
             Ok(play) => {
                 self.graph.active = false;
                 self.saved_camera = Some(self.camera);
+                if let Some(start) = self.scene.player_start {
+                    self.camera.yaw = start.yaw;
+                    self.camera.pitch = start.pitch;
+                }
                 self.play = Some(play);
                 self.play_tick = Some(std::time::Instant::now());
                 self.update_play_camera();
@@ -787,6 +798,35 @@ impl Editor {
             }
             Err(error) => self.status = error,
         }
+    }
+
+    pub fn set_player_start(&mut self, clear: bool) {
+        let start = if clear {
+            None
+        } else {
+            let mut position = self.camera.position.array();
+            position[1] -= self.play_rig.eye_height;
+            let start = gana_core::PlayerStart {
+                position,
+                yaw: self.camera.yaw,
+                pitch: self.camera.pitch,
+            };
+            if let Err(error) = start.validate() {
+                self.status = error;
+                return;
+            }
+            Some(start)
+        };
+        if self.scene.player_start != start {
+            self.checkpoint();
+            self.scene.player_start = start;
+        }
+        self.status = if clear {
+            "Player start cleared"
+        } else {
+            "Player start set from view"
+        }
+        .into();
     }
 
     pub fn update_play_camera(&mut self) {
@@ -3429,6 +3469,27 @@ mod tests {
         assert!(editor.play.is_none());
         assert_eq!(editor.camera.position, camera.position);
         assert_eq!(editor.scene, before);
+    }
+
+    #[test]
+    fn player_start_is_undoable_and_used_by_play() {
+        let mut editor = Editor::default();
+        let camera = editor.camera;
+        editor.set_player_start(false);
+        let start = editor.scene.player_start.unwrap();
+        assert_eq!(start.yaw, camera.yaw);
+        assert_eq!(
+            start.position[1],
+            camera.position.1 - editor.play_rig.eye_height
+        );
+        editor.start_play();
+        assert!(editor.play.is_some());
+        assert_eq!(editor.camera.yaw, start.yaw);
+        editor.stop_play();
+        editor.set_player_start(true);
+        assert!(editor.scene.player_start.is_none());
+        editor.undo();
+        assert_eq!(editor.scene.player_start, Some(start));
     }
 
     #[test]

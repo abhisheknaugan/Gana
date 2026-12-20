@@ -1498,6 +1498,11 @@
         "name": "Game cameras",
         "checks": [
           {
+            "name": "Authored player start",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#player_start_round_trips_and_rejects_invalid_data"
+          },
+          {
             "name": "Avoid static and moving boxes in the follow camera",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#follow_camera_avoids_dynamic_boxes"

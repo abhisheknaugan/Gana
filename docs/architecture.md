@@ -602,3 +602,7 @@ MeshCollision builds shared local-space bounds trees for explicitly selected sta
 ## Playable game folder export
 
 The editor can export a scene and a copy of the Windows executable into a new game folder. The player loads its scene without editor panels. Existing folders are preserved. Use a release build for distribution. The command line packager also accepts a scene.
+
+## Player start
+
+Set player start from view stores the current camera direction and feet position in the scene. Play and exported games use this start. Clear player start restores the automatic spawn. Changes support undo and redo.
