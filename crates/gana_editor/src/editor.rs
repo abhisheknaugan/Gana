@@ -47,6 +47,10 @@ pub enum Command {
     ApplyPrefab,
     TogglePrefabAutoSync,
     SceneLighting,
+    AddPointLight,
+    EditPointLights,
+    NextPointLight,
+    DeletePointLight,
     DockLeft,
     DockRight,
     TogglePanels,
@@ -60,7 +64,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 47] = [
+pub const COMMANDS: [(Command, &str, &str); 51] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -101,6 +105,10 @@ pub const COMMANDS: [(Command, &str, &str); 47] = [
     (Command::ApplyPrefab, "Apply prefab overrides to file", ""),
     (Command::TogglePrefabAutoSync, "Toggle prefab auto sync", ""),
     (Command::SceneLighting, "Scene lighting", ""),
+    (Command::AddPointLight, "Add point light", ""),
+    (Command::EditPointLights, "Edit point lights", ""),
+    (Command::NextPointLight, "Next point light", ""),
+    (Command::DeletePointLight, "Delete point light", ""),
     (Command::DockLeft, "Dock panels left", ""),
     (Command::DockRight, "Dock panels right", ""),
     (Command::TogglePanels, "Toggle panels", "Ctrl+Shift+D"),
@@ -194,6 +202,7 @@ pub enum Field {
     Value(usize, usize),
     Material(usize),
     Lighting(usize),
+    PointLight(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -237,6 +246,7 @@ pub struct Editor {
     pub prefab_auto_sync: bool,
     pub material_view: bool,
     pub lighting_view: bool,
+    pub point_light_index: Option<usize>,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
 }
@@ -267,6 +277,7 @@ impl Default for Editor {
             prefab_auto_sync: true,
             material_view: false,
             lighting_view: false,
+            point_light_index: None,
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -765,6 +776,20 @@ impl Editor {
         self.asset_view = false;
     }
     pub fn begin_edit(&mut self, field: Field) {
+        if let Field::PointLight(channel) = field {
+            if let Some(value) = self
+                .point_light_index
+                .and_then(|i| self.scene.point_lights.get(i))
+                .and_then(|light| light.values().get(channel).copied())
+            {
+                self.edit = Some(Edit {
+                    field,
+                    text: format!("{value:.3}"),
+                    replace: true,
+                });
+            }
+            return;
+        }
         if let Field::Lighting(index) = field {
             let mut values = self.scene.lighting.values().to_vec();
             values.push(self.scene.lighting.exposure);
@@ -791,7 +816,7 @@ impl Editor {
                 Field::Material(channel) => {
                     format!("{:.3}", self.object_material(o).factors()[channel])
                 }
-                Field::Lighting(_) => unreachable!(),
+                Field::Lighting(_) | Field::PointLight(_) => unreachable!(),
             };
             self.edit = Some(Edit {
                 field,
@@ -823,10 +848,70 @@ impl Editor {
     }
     pub fn show_lighting(&mut self) {
         self.lighting_view = true;
+        self.point_light_index = None;
         self.material_view = false;
         self.edit = None;
         self.status = "Scene lighting".into();
     }
+    pub fn add_point_light(&mut self) {
+        if self.scene.point_lights.len() >= gana_core::MAX_POINT_LIGHTS {
+            self.status = "Preview supports four point lights".into();
+            return;
+        }
+        let mut light = gana_core::PointLight::default();
+        if let Some(world) = self
+            .selected
+            .and_then(|i| self.scene.world_transforms().ok()?.get(i).copied())
+        {
+            light.position = world.translation;
+            light.position[1] += 2.;
+        }
+        self.checkpoint();
+        self.scene.point_lights.push(light);
+        self.lighting_view = true;
+        self.material_view = false;
+        self.point_light_index = Some(self.scene.point_lights.len() - 1);
+        self.status = "Point light added".into();
+    }
+
+    pub fn show_point_lights(&mut self) {
+        if self.scene.point_lights.is_empty() {
+            self.status = "Add a point light first".into();
+            return;
+        }
+        self.lighting_view = true;
+        self.material_view = false;
+        self.point_light_index =
+            Some(self.point_light_index.unwrap_or(0) % self.scene.point_lights.len());
+        self.edit = None;
+        self.status = "Point lights".into();
+    }
+
+    pub fn next_point_light(&mut self) {
+        if !self.scene.point_lights.is_empty() {
+            self.point_light_index =
+                Some((self.point_light_index.map_or(0, |i| i + 1)) % self.scene.point_lights.len());
+            self.show_point_lights();
+        }
+    }
+
+    pub fn delete_point_light(&mut self) {
+        if let Some(i) = self
+            .point_light_index
+            .filter(|&i| i < self.scene.point_lights.len())
+        {
+            self.checkpoint();
+            self.scene.point_lights.remove(i);
+            self.point_light_index = if self.scene.point_lights.is_empty() {
+                None
+            } else {
+                Some(i.min(self.scene.point_lights.len() - 1))
+            };
+            self.edit = None;
+            self.status = "Point light removed".into();
+        }
+    }
+
     pub fn reset_lighting(&mut self) {
         if self.scene.lighting != gana_core::SceneLighting::default() {
             self.checkpoint();
@@ -874,6 +959,33 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if let Field::PointLight(channel) = edit.field {
+            let Some(i) = self
+                .point_light_index
+                .filter(|&i| i < self.scene.point_lights.len())
+            else {
+                return;
+            };
+            let mut values = self.scene.point_lights[i].values();
+            let result = edit
+                .text
+                .parse::<f32>()
+                .map_err(|_| "Invalid point light value".to_string())
+                .and_then(|value| {
+                    *values.get_mut(channel).ok_or("Invalid point light field")? = value;
+                    gana_core::PointLight::from_values(values)
+                });
+            match result {
+                Ok(light) if light != self.scene.point_lights[i] => {
+                    self.checkpoint();
+                    self.scene.point_lights[i] = light;
+                    self.status = "Point light updated".into();
+                }
+                Ok(_) => {}
+                Err(error) => self.status = error,
+            }
+            return;
+        }
         if let Field::Lighting(index) = edit.field {
             let mut values = self.scene.lighting.values();
             let result = edit
@@ -1401,6 +1513,24 @@ mod tests {
         e.commit_edit();
         assert_eq!(e.scene.lighting, original);
     }
+    #[test]
+    fn point_light_edits_and_removal_support_undo() {
+        let mut e = Editor::default();
+        e.add_point_light();
+        e.begin_edit(Field::PointLight(6));
+        e.edit.as_mut().unwrap().text = "20".into();
+        e.commit_edit();
+        assert_eq!(e.scene.point_lights[0].intensity, 20.);
+        e.begin_edit(Field::PointLight(7));
+        e.edit.as_mut().unwrap().text = "0".into();
+        e.commit_edit();
+        assert_eq!(e.scene.point_lights[0].radius, 10.);
+        e.delete_point_light();
+        assert!(e.scene.point_lights.is_empty());
+        e.undo();
+        assert_eq!(e.scene.point_lights[0].intensity, 20.);
+    }
+
     #[test]
     fn exposure_edits_validate_and_survive_light_changes_and_undo() {
         let mut e = Editor::default();

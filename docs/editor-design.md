@@ -56,3 +56,5 @@ Material roughness and metallic values affect direct lighting in the viewport. S
 The Light panel includes Exposure (EV). Edit it from -8 to 8 and press Enter. Exposure is saved with the scene and supports undo.
 
 The Ambient field controls the strength of the preview sky and ground lighting.
+
+Open Light and use Point lights to add or edit local lights. The panel exposes position, RGB, intensity and radius. Next, Add and Remove manage the lights. The same actions are available in command search. Point light edits support undo. The preview supports four lights and does not yet show viewport handles or point-light shadows.

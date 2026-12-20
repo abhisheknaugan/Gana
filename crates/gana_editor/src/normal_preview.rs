@@ -77,6 +77,9 @@ uniform float light_intensity;
 uniform float ambient;
 uniform float exposure;
 uniform vec3 view_up;
+uniform int point_count;
+uniform vec4 point_position[4];
+uniform vec4 point_color[4];
 uniform sampler2D shadow_map;
 uniform sampler2D shadow_map1;
 uniform sampler2D shadow_map2;
@@ -154,6 +157,21 @@ float smith_visibility(float nv, float nl, float alpha2) {
     float l = nv * sqrt(nl * nl * (1.0 - alpha2) + alpha2);
     return 0.5 / max(v + l, 0.000001);
 }
+vec3 direct_brdf(vec3 n, vec3 view, vec3 light, vec3 color, vec3 f0, float r, float m) {
+    float nl = max(dot(n, light), 0.0);
+    float nv = max(dot(n, view), 0.0);
+    vec3 half_sum = light + view;
+    if (nl <= 0.0 || nv <= 0.0 || dot(half_sum, half_sum) <= 0.000001) return vec3(0.0);
+    vec3 h = normalize(half_sum);
+    float nh = max(dot(n, h), 0.0);
+    float vh = max(dot(view, h), 0.0);
+    float alpha = r * r;
+    float alpha2 = alpha * alpha;
+    vec3 f = fresnel_schlick(vh, f0);
+    vec3 specular = ggx_distribution(nh, alpha2) * smith_visibility(nv, nl, alpha2) * f;
+    vec3 lambert = (1.0 - f) * (1.0 - m) * color / PI;
+    return (lambert + specular) * nl * PI;
+}
 void main() {
     vec3 n = normalize(eye_normal);
     if (has_normal != 0) {
@@ -197,20 +215,20 @@ void main() {
     r = clamp(r, 0.045, 1.0);
     m = clamp(m, 0.0, 1.0);
     vec3 f0 = mix(vec3(0.04), color, m);
-    vec3 direct = vec3(0.0);
     float nv = max(dot(n, view), 0.0);
-    vec3 half_sum = light + view;
-    if (diffuse > 0.0 && nv > 0.0 && dot(half_sum, half_sum) > 0.000001) {
-        vec3 h = normalize(half_sum);
-        float nh = max(dot(n, h), 0.0);
-        float vh = max(dot(view, h), 0.0);
-        float alpha = r * r;
-        float alpha2 = alpha * alpha;
-        vec3 f = fresnel_schlick(vh, f0);
-        vec3 specular = ggx_distribution(nh, alpha2) * smith_visibility(nv, diffuse, alpha2) * f;
-        vec3 lambert = (1.0 - f) * (1.0 - m) * color / PI;
-        // Preview intensity is normalized so a white diffuse surface has unit response.
-        direct = (lambert + specular) * diffuse * PI * light_intensity * shadow;
+    vec3 direct = direct_brdf(n, view, light, color, f0, r, m) * light_intensity * shadow;
+    for (int i = 0; i < 4; ++i) {
+        if (i >= point_count) break;
+        vec3 delta = point_position[i].xyz - eye_pos;
+        float distance2 = dot(delta, delta);
+        float radius = point_position[i].w;
+        if (distance2 > 0.000001 && distance2 < radius * radius) {
+            float ratio2 = distance2 / (radius * radius);
+            float falloff = 1.0 - ratio2 * ratio2;
+            float attenuation = falloff * falloff / max(distance2, 0.01);
+            direct += direct_brdf(n, view, delta * inversesqrt(distance2), color, f0, r, m)
+                * point_color[i].rgb * point_color[i].a * attenuation;
+        }
     }
     // A neutral sky and ground approximation in world space.
     vec3 up = normalize(view_up);
@@ -277,6 +295,10 @@ struct Api {
     ambient: i32,
     exposure: i32,
     view_up: i32,
+    point_count: i32,
+    point_position: [i32; 4],
+    point_color: [i32; 4],
+    last_points: Option<PointBindings>,
     last_view_up: Option<[f32; 3]>,
     uniform_matrix: UniformMatrix,
     shadow_map: i32,
@@ -425,6 +447,10 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         ambient: loc("ambient"),
         exposure: loc("exposure"),
         view_up: loc("view_up"),
+        point_count: loc("point_count"),
+        point_position: std::array::from_fn(|i| loc(&format!("point_position[{i}]"))),
+        point_color: std::array::from_fn(|i| loc(&format!("point_color[{i}]"))),
+        last_points: None,
         last_view_up: None,
         uniform_matrix,
         shadow_map: loc("shadow_map"),
@@ -455,12 +481,40 @@ unsafe fn log_error(get_log: GetInfoLog, id: u32, label: &str) {
 }
 
 thread_local! {
+    static POINTS: Cell<PointBindings> = const { Cell::new(PointBindings { count: 0, positions: [[0.; 4]; 4], colors: [[0.; 4]; 4] }) };
     static VIEW_UP: Cell<[f32; 3]> = const { Cell::new([0., 1., 0.]) };
     static BOUND_SHADOWS: Cell<Option<[u32; 3]>> = const { Cell::new(None) };
     static FORCE_UPLOAD: Cell<bool> = const { Cell::new(false) };
     static API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
     static INSTANCE_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
     static DEPTH_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct PointBindings {
+    count: usize,
+    positions: [[f32; 4]; 4],
+    colors: [[f32; 4]; 4],
+}
+
+pub fn set_point_lights(lights: &[gana_core::PointLight], view: [f32; 16]) {
+    let mut points = PointBindings {
+        count: lights.len().min(4),
+        positions: [[0.; 4]; 4],
+        colors: [[0.; 4]; 4],
+    };
+    for (i, light) in lights.iter().take(points.count).enumerate() {
+        let [x, y, z] = light.position;
+        points.positions[i] = [
+            view[0] * x + view[4] * y + view[8] * z + view[12],
+            view[1] * x + view[5] * y + view[9] * z + view[13],
+            view[2] * x + view[6] * y + view[10] * z + view[14],
+            light.radius,
+        ];
+        let [r, g, b] = light.color;
+        points.colors[i] = [r, g, b, light.intensity];
+    }
+    POINTS.set(points);
 }
 
 pub fn set_view_up(up: [f32; 3]) {
@@ -547,6 +601,17 @@ pub fn enable_mode(
                 api.last_material = Some(material);
             }
             (api.uniform1f)(api.normal_scale, textures.normal.map_or(1., |n| n.scale));
+            let points = POINTS.get();
+            if FORCE_UPLOAD.get() || api.last_points != Some(points) {
+                (api.uniform1i)(api.point_count, points.count as i32);
+                for i in 0..points.count {
+                    let [x, y, z, radius] = points.positions[i];
+                    (api.uniform4f)(api.point_position[i], x, y, z, radius);
+                    let [r, g, b, intensity] = points.colors[i];
+                    (api.uniform4f)(api.point_color[i], r, g, b, intensity);
+                }
+                api.last_points = Some(points);
+            }
             let up = VIEW_UP.get();
             if FORCE_UPLOAD.get() || api.last_view_up != Some(up) {
                 (api.uniform3f)(api.view_up, up[0], up[1], up[2]);

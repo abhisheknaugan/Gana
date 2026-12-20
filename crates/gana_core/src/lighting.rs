@@ -76,3 +76,65 @@ impl SceneLighting {
         Ok(())
     }
 }
+
+/// A local, unshadowed point light in world space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointLight {
+    pub position: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub radius: f32,
+}
+
+pub const MAX_POINT_LIGHTS: usize = 4;
+
+impl Default for PointLight {
+    fn default() -> Self {
+        Self {
+            position: [0., 2., 0.],
+            color: [1.; 3],
+            intensity: 8.,
+            radius: 10.,
+        }
+    }
+}
+
+impl PointLight {
+    pub fn values(self) -> [f32; 8] {
+        [
+            self.position[0],
+            self.position[1],
+            self.position[2],
+            self.color[0],
+            self.color[1],
+            self.color[2],
+            self.intensity,
+            self.radius,
+        ]
+    }
+
+    pub fn from_values(v: [f32; 8]) -> Result<Self, String> {
+        let light = Self {
+            position: [v[0], v[1], v[2]],
+            color: [v[3], v[4], v[5]],
+            intensity: v[6],
+            radius: v[7],
+        };
+        light.validate()?;
+        Ok(light)
+    }
+
+    pub fn validate(self) -> Result<(), String> {
+        if !self
+            .position
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= 1_000_000.)
+            || !self.color.iter().all(|v| (0.0..=1.0).contains(v))
+            || !(0.0..=100_000.).contains(&self.intensity)
+            || !(0.01..=10_000.).contains(&self.radius)
+        {
+            return Err("Point light requires finite position, RGB 0 to 1, intensity 0 to 100000 and radius 0.01 to 10000".into());
+        }
+        Ok(())
+    }
+}

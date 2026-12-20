@@ -14,7 +14,7 @@ pub mod scene_io;
 mod sources;
 mod texture;
 pub use affine::Affine;
-pub use lighting::{SceneLighting, ShadowQuality};
+pub use lighting::{PointLight, SceneLighting, ShadowQuality, MAX_POINT_LIGHTS};
 pub use lod_chain::{LodChain, LodLevel};
 pub use material::{Material, NormalTexture};
 pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
@@ -61,6 +61,7 @@ pub struct Scene {
     pub prefab_links: Vec<prefab::PrefabLink>,
     pub lod_chains: Vec<LodChain>,
     pub lighting: SceneLighting,
+    pub point_lights: Vec<PointLight>,
 }
 
 #[cfg(test)]

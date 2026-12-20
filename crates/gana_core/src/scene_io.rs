@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 14";
+const HEADER: &str = "gana-scene 15";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -52,6 +52,12 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     scene.validate_assets()?;
     scene.validate_prefab_links()?;
     scene.lighting.validate()?;
+    if scene.point_lights.len() > crate::MAX_POINT_LIGHTS {
+        return Err("Too many point lights".into());
+    }
+    for light in &scene.point_lights {
+        light.validate()?;
+    }
     let mut out = format!("{HEADER}\n");
     let [x, y, z, intensity, ambient] = scene.lighting.values();
     let quality = match scene.lighting.shadow_quality {
@@ -66,6 +72,14 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         scene.lighting.exposure
     )
     .map_err(|e| e.to_string())?;
+    for light in &scene.point_lights {
+        let [x, y, z, r, g, b, intensity, radius] = light.values();
+        writeln!(
+            &mut out,
+            "point-light {x} {y} {z} {r} {g} {b} {intensity} {radius}"
+        )
+        .map_err(|e| e.to_string())?;
+    }
     for asset in &scene.assets {
         mesh_io::encode(asset, &mut out)?;
         if out.len() > MAX_SCENE_BYTES {
@@ -152,7 +166,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 14,
+        Some(HEADER) => 15,
+        Some("gana-scene 14") => 14,
         Some("gana-scene 13") => 13,
         Some("gana-scene 12") => 12,
         Some("gana-scene 11") => 11,
@@ -207,6 +222,23 @@ pub fn decode(text: &str) -> Result<Scene, String> {
                 scene.lighting.validate()?;
             }
             has_lighting = true;
+            continue;
+        }
+        if version >= 15 && line.starts_with("point-light ") {
+            if scene.point_lights.len() >= crate::MAX_POINT_LIGHTS {
+                return Err("Too many point lights".into());
+            }
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            if parts.len() != 8 {
+                return Err("Invalid point light".into());
+            }
+            let mut values = [0.; 8];
+            for (value, part) in values.iter_mut().zip(parts) {
+                *value = part.parse().map_err(|_| "Invalid point light")?;
+            }
+            scene
+                .point_lights
+                .push(crate::PointLight::from_values(values)?);
             continue;
         }
         if version >= 3 && line.starts_with("mesh ") {
@@ -419,6 +451,24 @@ fn validate_transform(transform: &Transform) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn point_lights_round_trip_and_validate() {
+        let mut scene = Scene::default();
+        scene.point_lights.push(crate::PointLight {
+            color: [1., 0.5, 0.2],
+            ..Default::default()
+        });
+        assert_eq!(decode(&encode(&scene).unwrap()).unwrap(), scene);
+        assert!(decode(
+            "gana-scene 15\nlighting 0 1 0 1 0.2 1 medium 0\npoint-light 0 0 0 1 1 1 NaN 4\n"
+        )
+        .is_err());
+        scene
+            .point_lights
+            .resize(crate::MAX_POINT_LIGHTS + 1, Default::default());
+        assert!(encode(&scene).is_err());
+    }
 
     #[test]
     fn lighting_round_trips_and_legacy_scenes_use_defaults() {

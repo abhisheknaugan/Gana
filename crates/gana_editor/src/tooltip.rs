@@ -198,6 +198,13 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         return if editor.lighting_view {
             match local {
                 0..=185 => hint(266, "Back to the inspector"),
+                190..=239
+                    if editor
+                        .point_light_index
+                        .is_some_and(|i| i < editor.scene.point_lights.len()) =>
+                {
+                    hint(266, "Return to scene lighting")
+                }
                 190..=239 => hint(266, "Reset scene lighting"),
                 _ => None,
             }
@@ -216,6 +223,40 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         (dy >= 0 && dy / 34 < count && dy % 34 < 26).then_some((dy / 34) as usize)
     };
     if editor.lighting_view {
+        if editor
+            .point_light_index
+            .is_some_and(|i| i < editor.scene.point_lights.len())
+        {
+            if (136..geometry.panel_width - 12).contains(&local) {
+                if let Some(i) = field_index(326, 8) {
+                    return hint(
+                        326 + i as i32 * 34,
+                        [
+                            "Position X",
+                            "Position Y",
+                            "Position Z",
+                            "Red light channel",
+                            "Green light channel",
+                            "Blue light channel",
+                            "Light intensity",
+                            "Light radius",
+                        ][i],
+                    );
+                }
+            }
+            if (609..635).contains(&y) {
+                return match local {
+                    12..=83 => hint(609, "Edit the next point light"),
+                    90..=161 => hint(609, "Add a point light"),
+                    168..=239 => hint(609, "Remove this point light"),
+                    _ => None,
+                };
+            }
+            return None;
+        }
+        if (611..637).contains(&y) && local >= 136 {
+            return hint(611, "Add or edit point lights");
+        }
         if (136..geometry.panel_width - 12).contains(&local) {
             if let Some(i) = field_index(326, 5) {
                 return hint(

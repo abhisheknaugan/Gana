@@ -150,3 +150,5 @@ The preview caches material and light uniforms per shader program and shadow tex
 Scene format 14 stores exposure in EV from -8 to 8. Earlier scenes default to 0 EV. The preview applies exposure to linear lighting and compresses highlights above a fixed knee before sRGB output. This is a display approximation, with no HDR render target or automatic exposure yet.
 
 The hemisphere is an analytic preview approximation. Image-based lighting, reflection probes and authored environment maps remain open. Run `--environment-smoke-test` to check camera-orbit consistency.
+
+Scene format 15 adds up to four unshadowed point lights in world space. Each has RGB color, intensity and radius. The preview transforms positions to view space and evaluates the same metallic-roughness BRDF as the directional light, with smooth radius falloff and inverse-square attenuation. Earlier scenes have no point lights. Light positions are independent of scene objects. Clustered lighting and point-light shadows remain open.

@@ -145,3 +145,5 @@ Use `--uniform-smoke-test` and `--uniform-bench` to check and measure preview un
 Adjust Exposure (EV) in the Light panel to control preview brightness. Scene files preserve the setting.
 
 The preview includes world-oriented sky and ground ambient lighting. Use `--environment-smoke-test` to check it on Windows.
+
+Use Light > Point lights to edit up to four local lights. Run `--point-light-smoke-test` to check color and radius falloff on Windows.

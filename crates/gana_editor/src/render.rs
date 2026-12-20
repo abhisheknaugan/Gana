@@ -462,6 +462,7 @@ fn world(
 ) {
     let (right, up, forward) = e.camera.basis();
     normal_preview::set_view_up([right.1, up.1, -forward.1]);
+    normal_preview::set_point_lights(&e.scene.point_lights, e.camera.view_matrix());
     let direction = V3::from(e.scene.lighting.direction).unit();
     let light = SceneLighting {
         direction: [
@@ -1046,9 +1047,33 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
         "Inspector"
     };
     if e.lighting_view {
-        label(base, x + 12., 272., "Scene light", 1.);
+        label(
+            base,
+            x + 12.,
+            272.,
+            if e.point_light_index
+                .is_some_and(|i| i < e.scene.point_lights.len())
+            {
+                "Point light"
+            } else {
+                "Scene light"
+            },
+            1.,
+        );
         label(base, x + 120., 272., "Back", 0.6);
-        label(base, x + 194., 272., "Reset", 0.8);
+        label(
+            base,
+            x + 194.,
+            272.,
+            if e.point_light_index
+                .is_some_and(|i| i < e.scene.point_lights.len())
+            {
+                "Lights"
+            } else {
+                "Reset"
+            },
+            0.8,
+        );
     } else {
         label(
             base,
@@ -1080,7 +1105,40 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
         let clipped: String = text.chars().take((fw / 8.) as usize).collect();
         label(base, fx + 5., fy + 5., &clipped, 0.95);
     };
-    if e.lighting_view {
+    if e.lighting_view
+        && e.point_light_index
+            .is_some_and(|i| i < e.scene.point_lights.len())
+    {
+        let i = e.point_light_index.unwrap();
+        label(
+            base,
+            x + 12.,
+            300.,
+            &format!("Light {} of {}", i + 1, e.scene.point_lights.len()),
+            0.65,
+        );
+        for (index, (name, value)) in ["X", "Y", "Z", "Red", "Green", "Blue", "Intensity", "Radius"]
+            .into_iter()
+            .zip(e.scene.point_lights[i].values())
+            .enumerate()
+        {
+            let y = 326. + index as f32 * 34.;
+            label(base, x + 12., y + 5., name, 0.75);
+            field(
+                x + 136.,
+                y,
+                (geometry.panel_width - 148) as f32,
+                format!("{value:.3}"),
+                Field::PointLight(index),
+            );
+        }
+        for (i, name) in ["Next", "Add", "Remove"].into_iter().enumerate() {
+            let left = x + 12. + i as f32 * 78.;
+            rect(left, 609., 72., 26., 0.06);
+            border(left, 609., 72., 26., 0.25);
+            label(base, left + 6., 614., name, 0.95);
+        }
+    } else if e.lighting_view {
         label(base, x + 12., 300., "Direction toward light", 0.65);
         for (index, (name, value)) in ["X", "Y", "Z", "Intensity", "Ambient"]
             .into_iter()
@@ -1145,6 +1203,32 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             (geometry.panel_width - 148) as f32,
             format!("{:.3}", e.scene.lighting.exposure),
             Field::Lighting(5),
+        );
+        label(base, x + 12., 616., "Point lights", 0.75);
+        rect(
+            x + 136.,
+            611.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.06,
+        );
+        border(
+            x + 136.,
+            611.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.25,
+        );
+        label(
+            base,
+            x + 141.,
+            616.,
+            if e.scene.point_lights.is_empty() {
+                "Add"
+            } else {
+                "Edit"
+            },
+            0.95,
         );
     } else if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
         if e.material_view {

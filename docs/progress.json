@@ -871,6 +871,21 @@
         "name": "Point lights",
         "checks": [
           {
+            "name": "Save and validate local point lights",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#point_lights_round_trip_and_validate"
+          },
+          {
+            "name": "Edit and remove point lights with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#point_light_edits_and_removal_support_undo"
+          },
+          {
+            "name": "Render colored point lights with radius falloff",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#point_smoke"
+          },
+          {
             "name": "Implement, test and document Point lights",
             "status": "todo"
           }

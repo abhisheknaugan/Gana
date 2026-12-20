@@ -60,6 +60,7 @@ struct Window {
     lighting_smoke: bool,
     pbr_smoke: bool,
     environment_smoke: bool,
+    point_smoke: bool,
     shadow_smoke: bool,
     cascade_smoke: bool,
     cascade_bench: bool,
@@ -666,6 +667,10 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             }
         }
         Command::SceneLighting => e.show_lighting(),
+        Command::AddPointLight => e.add_point_light(),
+        Command::EditPointLights => e.show_point_lights(),
+        Command::NextPointLight => e.next_point_light(),
+        Command::DeletePointLight => e.delete_point_light(),
         Command::DockLeft => {
             e.dock.join_inspector();
             e.dock.move_to(Side::Left);
@@ -867,6 +872,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 if e.lighting_view {
                     match x - vw {
                         0..=185 => e.lighting_view = false,
+                        190..=239 if e.point_light_index.is_some() => e.show_lighting(),
                         190..=239 => e.reset_lighting(),
                         _ => {}
                     }
@@ -880,6 +886,34 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     }
                 }
             } else if e.lighting_view {
+                if let Some(i) = e
+                    .point_light_index
+                    .filter(|&i| i < e.scene.point_lights.len())
+                {
+                    for channel in 0..8 {
+                        let top = 326 + channel as i32 * 34;
+                        if (top..top + 26).contains(&y) && x >= vw + 136 {
+                            e.begin_edit(Field::PointLight(channel));
+                        }
+                    }
+                    if (609..635).contains(&y) {
+                        match x - vw {
+                            12..=83 => e.next_point_light(),
+                            90..=161 => e.add_point_light(),
+                            168..=239 => e.delete_point_light(),
+                            _ => {}
+                        }
+                    }
+                    let _ = i;
+                    return;
+                }
+                if (611..637).contains(&y) && x >= vw + 136 {
+                    if e.scene.point_lights.is_empty() {
+                        e.add_point_light();
+                    } else {
+                        e.show_point_lights();
+                    }
+                }
                 if (506..532).contains(&y) && (vw + 12..=vw + 248).contains(&x) {
                     e.toggle_shadows();
                 }
@@ -1267,6 +1301,30 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some(error);
                         } else if mapped.as_chunks::<4>().0.iter().zip(plain.as_chunks::<4>().0.iter()).filter(|(a,b)| a[..3] != b[..3]).count() < 100 {
                             win.smoke_error = Some("Metallic-roughness map did not change the rendered image".into());
+                        }
+                    }
+                    if win.point_smoke && !win.painted {
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let width = geometry.viewport_width;
+                        let height = (h - TOP - BOTTOM).max(1);
+                        let mut images = Vec::new();
+                        for step in 0..3 {
+                            match step {
+                                0 => {}
+                                1 => win.editor.scene.point_lights[0].position = [200., 300., 300.],
+                                _ => win.editor.scene.point_lights.clear(),
+                            }
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut pixels = vec![0u8; width as usize * height as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                            images.push(pixels);
+                        }
+                        let red: i64 = images[0].as_chunks::<4>().0.iter().map(|p| i64::from(p[0]) - i64::from(p[2])).sum();
+                        let outside_diff = images[1].as_chunks::<4>().0.iter().zip(images[2].as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 4)).count();
+                        println!("Point light smoke test -- red response {red}, outside differences {outside_diff}");
+                        if red < 1000 || outside_diff > 10 {
+                            win.smoke_error = Some("Point light color or radius did not render correctly".into());
                         }
                     }
                     if win.environment_smoke && !win.painted {
@@ -1975,6 +2033,7 @@ pub fn run() -> Result<(), String> {
     let metallic_roughness_smoke = std::env::args().any(|a| a == "--metallic-roughness-smoke-test");
     let project_smoke = std::env::args().any(|a| a == "--project-assets-smoke-test");
     let smooth_smoke = std::env::args().any(|a| a == "--smooth-smoke-test");
+    let point_smoke = std::env::args().any(|a| a == "--point-light-smoke-test");
     let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
     let pbr_smoke = std::env::args().any(|a| a == "--pbr-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
@@ -2069,6 +2128,18 @@ pub fn run() -> Result<(), String> {
     if shadow_smoke {
         editor.selected = None;
         editor.scene.lighting.direction = [1., 1., 0.];
+    }
+    if point_smoke {
+        editor.selected = None;
+        editor.scene.lighting.intensity = 0.;
+        editor.scene.lighting.ambient = 0.;
+        editor.scene.lighting.shadows = false;
+        editor.scene.point_lights.push(gana_core::PointLight {
+            position: [2., 3., 3.],
+            color: [1., 0.1, 0.05],
+            intensity: 20.,
+            radius: 10.,
+        });
     }
     if environment_smoke {
         editor.selected = None;
@@ -2290,6 +2361,7 @@ pub fn run() -> Result<(), String> {
             || metallic_roughness_smoke
             || project_smoke
             || smooth_smoke
+            || point_smoke
             || environment_smoke
             || pbr_smoke
             || lighting_smoke
@@ -2318,6 +2390,7 @@ pub fn run() -> Result<(), String> {
                 lighting_smoke,
                 pbr_smoke,
                 environment_smoke,
+                point_smoke,
                 shadow_smoke,
                 cascade_smoke,
                 cascade_bench,

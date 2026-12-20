@@ -177,3 +177,5 @@ Preview shader uniforms and shadow bindings are cached. Standalone renderer inte
 Preview exposure and fixed highlight compression are available. HDR render targets, automatic exposure and production tone mapping remain open.
 
 The preview approximates sky and ground ambient lighting. Authored environment maps and reflection probes remain open.
+
+The Windows preview supports four editable, unshadowed point lights. Spot lights and production local lighting remain open.
