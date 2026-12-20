@@ -23,7 +23,9 @@ mod world_cells;
 mod world_origin;
 mod world_partition;
 pub use affine::Affine;
-pub use animation::{AnimationClip, AnimationTrack, Interpolation, Keyframe, TrackProperty};
+pub use animation::{
+    AnimationClip, AnimationEvent, AnimationTrack, Interpolation, Keyframe, TrackProperty,
+};
 pub use collider::{BoxBody, BoxCollider};
 pub use lighting::{
     PointLight, SceneLighting, ShadowQuality, SpotLight, MAX_POINT_LIGHTS, MAX_SPOT_LIGHTS,

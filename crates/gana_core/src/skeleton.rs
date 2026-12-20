@@ -24,6 +24,24 @@ impl Rotation {
         self.0
     }
 
+    pub fn inverse(self) -> Self {
+        let [x, y, z, w] = self.0;
+        Self([-x, -y, -z, w])
+    }
+
+    /// Apply the child rotation, followed by this rotation.
+    pub fn compose(self, child: Self) -> Self {
+        let [x, y, z, w] = self.0;
+        let [a, b, c, d] = child.0;
+        Self::from_xyzw([
+            w * a + x * d + y * c - z * b,
+            w * b - x * c + y * d + z * a,
+            w * c + x * b - y * a + z * d,
+            w * d - x * a - y * b - z * c,
+        ])
+        .unwrap_or(self)
+    }
+
     /// Interpolate along the shortest arc. The weight is clamped to [0, 1].
     pub fn slerp(self, other: Self, weight: f32) -> Self {
         let t = if weight.is_finite() {

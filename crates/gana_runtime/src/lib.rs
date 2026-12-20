@@ -10,6 +10,7 @@ mod graph;
 mod graph_io;
 mod input;
 mod navigation;
+mod root_motion;
 mod session;
 mod skinning;
 mod terrain_collision;
@@ -34,6 +35,7 @@ pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
     NavObstacles, NavPath, NavPoint,
 };
+pub use root_motion::{root_motion, RootMotion};
 pub use session::PlaySession;
 pub use skinning::{skin_vertices, SkinnedVertices};
 pub use terrain_collision::TerrainCollision;

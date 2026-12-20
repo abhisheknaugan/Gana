@@ -2132,6 +2132,11 @@
         "name": "Animation events",
         "checks": [
           {
+            "name": "Loop-aware forward and reverse event delivery",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/animation.rs#events_follow_loops_and_reverse_without_duplicate_endpoints"
+          },
+          {
             "name": "Implement, test and document Animation events",
             "status": "todo"
           }
@@ -2149,6 +2154,11 @@
       {
         "name": "Root motion",
         "checks": [
+          {
+            "name": "Extract rigid displacement across clip loops",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/root_motion.rs#extracts_forward_reverse_and_wrapped_translation"
+          },
           {
             "name": "Implement, test and document Root motion",
             "status": "todo"

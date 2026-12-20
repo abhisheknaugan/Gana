@@ -1,4 +1,4 @@
-use gana_core::{AnimationClip, JointPose, Skeleton};
+use gana_core::{AnimationClip, AnimationEvent, JointPose, Skeleton};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaybackMode {
@@ -90,6 +90,85 @@ impl AnimationPlayer {
     ) -> Result<Vec<JointPose>, String> {
         clip.sample(skeleton, self.time as f32)
     }
+
+    /// Advance and return events crossed in playback order. The departure
+    /// endpoint is excluded and the arrival endpoint is included.
+    pub fn advance_with_events(
+        &mut self,
+        elapsed: f64,
+        clip: &AnimationClip,
+    ) -> Result<Vec<AnimationEvent>, String> {
+        if !elapsed.is_finite() || elapsed < 0. {
+            return Err("Invalid elapsed time".into());
+        }
+        let next = self.time + elapsed * self.speed;
+        if !next.is_finite() {
+            return Err("Playback time overflow".into());
+        }
+        let duration = f64::from(clip.duration());
+        if !self.playing || clip.events().is_empty() || duration <= 0. || next == self.time {
+            self.advance(elapsed, clip)?;
+            return Ok(Vec::new());
+        }
+        let end = if self.mode == PlaybackMode::Once {
+            next.clamp(0., duration)
+        } else {
+            next
+        };
+        let lo = self.time.min(end);
+        let hi = self.time.max(end);
+        let (first, last) = if self.mode == PlaybackMode::Loop {
+            let first = (lo / duration).floor() - 1.;
+            let last = (hi / duration).floor();
+            if last - first > 4096. || first.abs() > 1e12 || last.abs() > 1e12 {
+                return Err("Too many animation event cycles".into());
+            }
+            (first as i64, last as i64)
+        } else {
+            (0, 0)
+        };
+        let forward = end > self.time;
+        let mut hits = Vec::new();
+        for cycle in first..=last {
+            let base = cycle as f64 * duration;
+            let events = clip.events();
+            let start = events.partition_point(|e| {
+                let at = base + f64::from(e.time);
+                if forward {
+                    at <= self.time
+                } else {
+                    at < end
+                }
+            });
+            let stop = events.partition_point(|e| {
+                let at = base + f64::from(e.time);
+                if forward {
+                    at <= end
+                } else {
+                    at < self.time
+                }
+            });
+            for (index, event) in events.iter().enumerate().take(stop).skip(start) {
+                if hits.len() >= 65_536 {
+                    return Err("Too many animation events".into());
+                }
+                hits.push((base + f64::from(event.time), index));
+            }
+        }
+        hits.sort_by(|a, b| {
+            let order = a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+            if forward {
+                order
+            } else {
+                order.reverse()
+            }
+        });
+        self.advance(elapsed, clip)?;
+        Ok(hits
+            .into_iter()
+            .map(|(_, i)| clip.events()[i].clone())
+            .collect())
+    }
 }
 
 /// Blend local poses with an optional per-joint mask in [0, 1].
@@ -136,6 +215,35 @@ mod tests {
         )
         .unwrap();
         AnimationClip::new("test".into(), 1, vec![t]).unwrap()
+    }
+    #[test]
+    fn events_follow_loops_and_reverse_without_duplicate_endpoints() {
+        let c = clip()
+            .with_events(vec![
+                AnimationEvent {
+                    time: 0.,
+                    name: "start".into(),
+                },
+                AnimationEvent {
+                    time: 1.,
+                    name: "step".into(),
+                },
+            ])
+            .unwrap();
+        let mut p = AnimationPlayer::default();
+        let names =
+            |events: Vec<AnimationEvent>| events.into_iter().map(|e| e.name).collect::<Vec<_>>();
+        assert_eq!(
+            names(p.advance_with_events(3., &c).unwrap()),
+            ["step", "start", "step"]
+        );
+        p.set_speed(-1.).unwrap();
+        assert_eq!(
+            names(p.advance_with_events(2., &c).unwrap()),
+            ["start", "step"]
+        );
+        assert!(p.advance_with_events(100_000., &c).is_err());
+        assert_eq!(p.time(), 1.);
     }
     #[test]
     fn loops_reverse_and_clamps_once() {

@@ -382,3 +382,11 @@ The runtime state machine evaluates ordered transitions using flags, numbers and
 ## glTF rig import
 
 The rig importer reads skin joints, ancestor transforms, inverse bind matrices and translation, rotation and scale animation channels. It supports step, linear and cubic tracks. Sparse and compressed accessors are rejected. The static mesh import path remains separate.
+
+## Animation events
+
+Clips carry ordered event markers. Playback can deliver markers crossed in either direction, including loops, with bounded event output.
+
+## Root motion
+
+Root motion extraction computes rigid translation and rotation deltas across unwrapped clip times, including reverse playback and complete loops.

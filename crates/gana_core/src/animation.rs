@@ -144,6 +144,13 @@ pub struct AnimationClip {
     tracks: Vec<AnimationTrack>,
     duration: f32,
     joint_count: usize,
+    events: Vec<AnimationEvent>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimationEvent {
+    pub time: f32,
+    pub name: String,
 }
 
 impl AnimationClip {
@@ -172,7 +179,24 @@ impl AnimationClip {
             tracks,
             duration,
             joint_count,
+            events: Vec::new(),
         })
+    }
+    /// Events at the same time retain their supplied order.
+    pub fn with_events(mut self, mut events: Vec<AnimationEvent>) -> Result<Self, String> {
+        if events.len() > 65_536
+            || events.iter().any(|e| {
+                e.name.is_empty() || !e.time.is_finite() || e.time < 0. || e.time > self.duration
+            })
+        {
+            return Err("Invalid animation events".into());
+        }
+        events.sort_by(|a, b| a.time.total_cmp(&b.time));
+        self.events = events;
+        Ok(self)
+    }
+    pub fn events(&self) -> &[AnimationEvent] {
+        &self.events
     }
     pub fn duration(&self) -> f32 {
         self.duration
