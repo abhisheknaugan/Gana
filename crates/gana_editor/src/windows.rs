@@ -732,6 +732,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ClearLayerImage => e.set_terrain_layer_texture(None),
         Command::FewerTiles => e.adjust_terrain_tiles(false),
         Command::MoreTiles => e.adjust_terrain_tiles(true),
+        Command::DropToTerrain => e.drop_to_terrain(),
         Command::SculptExit => {
             e.terrain_brush = None;
             e.terrain_paint = None;

@@ -32,6 +32,15 @@ pub struct TerrainAsset {
     pub field: HeightField,
 }
 
+/// A hit against the rendered heightfield triangles, in world coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerrainHit {
+    pub object: u64,
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub distance: f32,
+}
+
 impl TerrainAsset {
     pub(crate) fn encode(&self, out: &mut String) -> Result<(), String> {
         let (width, depth, spacing) = self.field.dimensions();
@@ -135,6 +144,79 @@ impl TerrainAsset {
 }
 
 impl Scene {
+    /// Find the nearest terrain hit along a world-space ray. Distance is in world units.
+    pub fn terrain_raycast(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max_distance: f32,
+        exclude: Option<u64>,
+    ) -> Result<Option<TerrainHit>, String> {
+        let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if !origin.iter().chain(&direction).all(|v| v.is_finite())
+            || !length.is_finite()
+            || length < 1e-8
+            || !max_distance.is_finite()
+            || max_distance < 0.
+        {
+            return Err("Invalid terrain ray".into());
+        }
+        let direction = direction.map(|v| v / length);
+        let transforms = self.world_transforms()?;
+        let mut best: Option<TerrainHit> = None;
+        for (object, world) in self.objects.iter().zip(transforms) {
+            if exclude == Some(object.id) {
+                continue;
+            }
+            let Some(field) = object.mesh.and_then(|id| self.terrain(id)) else {
+                continue;
+            };
+            let (Some(inverse), Some(normal_transform)) =
+                (world.inverse(), world.normal_transform())
+            else {
+                continue;
+            };
+            let Some(local) = field.raycast(inverse.point(origin), inverse.vector(direction))
+            else {
+                continue;
+            };
+            let position = world.point(local);
+            let distance = (0..3)
+                .map(|i| (position[i] - origin[i]) * direction[i])
+                .sum::<f32>();
+            if distance < 0.
+                || distance > max_distance
+                || best.is_some_and(|hit| distance >= hit.distance)
+            {
+                continue;
+            }
+            let (width, depth, spacing) = field.dimensions();
+            let x = local[0].clamp(
+                -((width - 1) as f32) * spacing * 0.5,
+                (width - 1) as f32 * spacing * 0.5,
+            );
+            let z = local[2].clamp(
+                -((depth - 1) as f32) * spacing * 0.5,
+                (depth - 1) as f32 * spacing * 0.5,
+            );
+            let Some((_, normal)) = field.surface_at(x, z) else {
+                continue;
+            };
+            let normal = normal_transform.vector(normal);
+            let length = normal.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if !length.is_finite() || length < 1e-8 {
+                continue;
+            }
+            best = Some(TerrainHit {
+                object: object.id,
+                position,
+                normal: normal.map(|v| v / length),
+                distance,
+            });
+        }
+        Ok(best)
+    }
+
     pub fn terrain(&self, mesh: u64) -> Option<&HeightField> {
         self.terrains
             .iter()
@@ -460,6 +542,33 @@ impl HeightField {
         Some(a * (1. - tz) + b * tz)
     }
 
+    /// Sample the exact rendered triangle and its local-space face normal.
+    pub fn surface_at(&self, x: f32, z: f32) -> Option<(f32, [f32; 3])> {
+        let gx = x / self.spacing + (self.width - 1) as f32 * 0.5;
+        let gz = z / self.spacing + (self.depth - 1) as f32 * 0.5;
+        if !(0.0..=(self.width - 1) as f32).contains(&gx)
+            || !(0.0..=(self.depth - 1) as f32).contains(&gz)
+        {
+            return None;
+        }
+        let ix = (gx as usize).min(self.width - 2);
+        let iz = (gz as usize).min(self.depth - 2);
+        let tx = gx - ix as f32;
+        let tz = gz - iz as f32;
+        let a = self.heights[iz * self.width + ix];
+        let b = self.heights[iz * self.width + ix + 1];
+        let c = self.heights[(iz + 1) * self.width + ix];
+        let d = self.heights[(iz + 1) * self.width + ix + 1];
+        let (height, dx, dz) = if tx + tz <= 1. {
+            (a + (b - a) * tx + (c - a) * tz, b - a, c - a)
+        } else {
+            (d + (c - d) * (1. - tx) + (b - d) * (1. - tz), d - c, d - b)
+        };
+        let normal = [-dx / self.spacing, 1., -dz / self.spacing];
+        let length = normal.iter().map(|v| v * v).sum::<f32>().sqrt();
+        Some((height, normal.map(|v| v / length)))
+    }
+
     /// Apply a radial brush in local coordinates. Returns the changed grid bounds.
     pub fn sculpt(
         &mut self,
@@ -770,6 +879,51 @@ impl HeightField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_world_hits_follow_triangles_and_transforms() {
+        let field = HeightField::new(2, 2, 2., vec![0., 0., 0., 4.]).unwrap();
+        let (height, normal) = field.surface_at(0.5, 0.5).unwrap();
+        assert_eq!(height, 2.);
+        assert!(normal[1] > 0. && normal[0] < 0. && normal[2] < 0.);
+        assert_ne!(field.sample(0.5, 0.5).unwrap(), height);
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(crate::MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        for (id, y) in [(1, 0.), (2, 10.)] {
+            scene.objects.push(crate::SceneObject {
+                id,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name: "Terrain".into(),
+                transform: crate::Transform {
+                    position: [3., y, -2.],
+                    scale: [2., 3., 2.],
+                    ..Default::default()
+                },
+            });
+        }
+        let hit = scene
+            .terrain_raycast([4., 30., -1.], [0., -2., 0.], 50., None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.object, 2);
+        assert!((hit.position[1] - 16.).abs() < 0.0001);
+        assert!((hit.distance - 14.).abs() < 0.0001);
+        let lower = scene
+            .terrain_raycast([4., 30., -1.], [0., -1., 0.], 50., Some(2))
+            .unwrap()
+            .unwrap();
+        assert_eq!(lower.object, 1);
+        assert!(scene
+            .terrain_raycast([4., 30., -1.], [0., -1., 0.], 10., None)
+            .unwrap()
+            .is_none());
+        assert!(scene.terrain_raycast([0.; 3], [0.; 3], 1., None).is_err());
+    }
 
     fn brush(mode: BrushMode, strength: f32) -> Brush {
         Brush {

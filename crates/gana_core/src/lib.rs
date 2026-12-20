@@ -23,7 +23,7 @@ pub use material::{Material, NormalTexture};
 pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
 pub use mesh_lod::MeshLodReport;
 pub use sources::AssetSource;
-pub use terrain::{Brush, BrushMode, HeightField, TerrainAsset, TERRAIN_LAYER_COLORS};
+pub use terrain::{Brush, BrushMode, HeightField, TerrainAsset, TerrainHit, TERRAIN_LAYER_COLORS};
 pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 
 #[derive(Clone, Debug, PartialEq)]

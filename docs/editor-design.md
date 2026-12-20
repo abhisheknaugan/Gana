@@ -68,3 +68,5 @@ When a scene contains more than four point or spot lights, the viewport shows th
 A focused light takes priority in the preview when its influence intersects the view. This lets you edit its lighting even when other lights fill the preview budget.
 
 Use + Terrain to add terrain. Selecting a terrain shows the sculpt toolbar in the viewport. Choose Raise, Lower, Smooth or Flatten to sculpt. Choose Paint and then Base, Grass, Soil or Rock to blend colors. Use Layer image to import a PNG for the selected layer, or Clear image to restore its color. Tile - and Tile + change the repeat count for all layer images. The viewport shows a white brush ring on hover. Click or drag to stamp the brush. Strokes are grouped into one undo step. Use Radius - or Radius + to resize the brush. Click Done or press Esc to exit. Terrain edits affect the selected instance. Heightmap import and export remain available in command search.
+
+Select an object or hierarchy and search Drop selection to terrain in Ctrl+P. The command places the hierarchy's lowest bounds on the highest terrain under its root, preserving its parent and supporting undo.

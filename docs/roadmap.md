@@ -189,3 +189,5 @@ Scenes can store up to 4096 point lights and 4096 spot lights. The Windows previ
 The Windows editor can create heightfields, import and export binary PGM heightmaps, and sculpt with raise, lower, smooth and flatten brushes. Sculpting supports undo. Four color layers can be painted and saved with undo. PNG color layer previews are available. Normal and roughness layers, GPU layer blending, chunked LOD, collision and streaming remain open.
 
 The Windows viewport exposes sculpt modes, paint layers and brush radius through a contextual toolbar when terrain is selected.
+
+The core supports world-space terrain ray hits and surface normals. The editor can drop a selected hierarchy onto terrain with undo. Rigid body and character collision remain open.

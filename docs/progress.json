@@ -1333,10 +1333,25 @@
       {
         "name": "Terrain collision",
         "checks": [
-          {
-            "name": "Implement, test and document Terrain collision",
-            "status": "todo"
-          }
+            {
+              "name": "Query exact terrain triangles and surface normals",
+              "status": "done",
+              "evidence": "crates/gana_core/src/terrain.rs#terrain_world_hits_follow_triangles_and_transforms"
+            },
+            {
+              "name": "Raycast transformed terrain in world space",
+              "status": "done",
+              "evidence": "crates/gana_core/src/terrain.rs#terrain_world_hits_follow_triangles_and_transforms"
+            },
+            {
+              "name": "Drop object hierarchies onto terrain with undo",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#dropping_to_terrain_preserves_parent_and_supports_undo"
+            },
+            {
+              "name": "Integrate terrain with rigid body collision and character movement",
+              "status": "todo"
+            }
         ]
       },
       {
