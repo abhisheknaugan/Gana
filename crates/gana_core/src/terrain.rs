@@ -8,6 +8,8 @@ mod chunks;
 mod generation;
 #[path = "terrain_layers.rs"]
 mod layers;
+#[path = "terrain_paths.rs"]
+mod paths;
 pub use chunks::{TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate};
 pub use generation::TerrainNoise;
 

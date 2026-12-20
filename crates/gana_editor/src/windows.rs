@@ -751,6 +751,17 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::TerrainAmplitudeDown => e.adjust_terrain_noise(true, false),
         Command::TerrainWavelengthUp => e.adjust_terrain_noise(false, true),
         Command::TerrainWavelengthDown => e.adjust_terrain_noise(false, false),
+        Command::DrawTerrainPath => e.start_terrain_path(),
+        Command::FinishTerrainPath => e.finish_terrain_path(),
+        Command::CancelTerrainPath => e.cancel_terrain_path(),
+        Command::RemovePathPoint => {
+            if let Some(path) = &mut e.terrain_path {
+                path.points.pop();
+                e.status = format!("Path: {} points", path.points.len());
+            }
+        }
+        Command::WiderTerrainPath => e.adjust_path_width(true),
+        Command::NarrowerTerrainPath => e.adjust_path_width(false),
         Command::SculptExit => {
             e.terrain_brush = None;
             e.terrain_paint = None;
@@ -1971,6 +1982,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     )
                 {
                     // Toolbar headers and gaps do not receive viewport clicks.
+                } else if e.terrain_path.is_some()
+                    && e.palette.is_none()
+                    && e.parenting.is_none()
+                    && x >= geometry.viewport_x
+                    && x < geometry.viewport_x + geometry.viewport_width
+                    && y >= TOP
+                    && y < h - BOTTOM
+                {
+                    e.add_path_point(
+                        ((x - geometry.viewport_x) as f32, (y - TOP) as f32),
+                        geometry.viewport_width as f32,
+                        (h - TOP - BOTTOM).max(1) as f32,
+                    );
                 } else if e.terrain_brush.is_some()
                     && e.palette.is_none()
                     && e.parenting.is_none()
@@ -2288,6 +2312,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 } else if ctrl && wp == 80 {
                     e.commit_edit();
                     e.palette = Some(Palette::default());
+                } else if e.terrain_path.is_some() && wp == 13 {
+                    e.finish_terrain_path();
+                } else if e.terrain_path.is_some() && wp == 27 {
+                    e.cancel_terrain_path();
                 } else if e.edit.is_some() {
                     match wp {
                         13 => e.commit_edit(),

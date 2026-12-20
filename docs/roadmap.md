@@ -203,3 +203,5 @@ Select terrain and search Replace terrain with hills in Ctrl+P to generate a det
 Increase scatter maximum slope and Decrease scatter maximum slope set the allowed surface angle in five-degree steps. Increase scatter spacing and Decrease scatter spacing set the minimum horizontal distance between placements. These settings apply to subsequent scatter operations.
 
 Increase terrain hill height, Decrease terrain hill height, Increase terrain hill size and Decrease terrain hill size change the next noise generation. Use Replace terrain with hills to apply the settings.
+
+Select terrain and search Draw terrain path in Ctrl+P. Click the terrain to add points. Press Enter to grade the path or Esc to cancel. Remove last path point removes the latest point. Widen terrain path and Narrow terrain path adjust the corridor width. The path changes the heightfield and supports undo.

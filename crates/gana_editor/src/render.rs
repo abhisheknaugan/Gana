@@ -682,6 +682,37 @@ fn world(
             glPopMatrix();
         }
     }
+    if let (Some(path), Some(index)) = (&e.terrain_path, e.selected) {
+        if e.scene
+            .objects
+            .get(index)
+            .is_some_and(|o| o.id == path.object)
+        {
+            if let Some(world) = transforms.get(index) {
+                unsafe {
+                    glPushMatrix();
+                    glMultMatrixf(world.matrix().as_ptr());
+                    glBegin(LINES);
+                }
+                color(1.);
+                for pair in path.points.windows(2) {
+                    for p in pair {
+                        vertex([p[0], p[1] + 0.05, p[2]]);
+                    }
+                }
+                for p in &path.points {
+                    vertex([p[0] - 0.2, p[1] + 0.05, p[2]]);
+                    vertex([p[0] + 0.2, p[1] + 0.05, p[2]]);
+                    vertex([p[0], p[1] + 0.05, p[2] - 0.2]);
+                    vertex([p[0], p[1] + 0.05, p[2] + 0.2]);
+                }
+                unsafe {
+                    glEnd();
+                    glPopMatrix();
+                }
+            }
+        }
+    }
     if let (Some(brush), Some(hit), Some(index)) = (e.terrain_brush, e.terrain_hover, e.selected) {
         if let (Some(world), Some(field)) = (
             transforms.get(index),
@@ -976,31 +1007,39 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         0.65,
     );
     if crate::terrain_toolbar::visible(e) {
-        let title = e.terrain_brush.map_or_else(
-            || "Terrain sculpt".to_string(),
-            |brush| {
-                let tiles = e
-                    .selected
-                    .and_then(|i| e.scene.objects.get(i))
-                    .and_then(|o| o.mesh)
-                    .and_then(|id| e.scene.terrain(id))
-                    .filter(|field| (0..4).any(|i| field.layer_texture(i).is_some()))
-                    .filter(|_| e.terrain_paint.is_some())
-                    .map_or(String::new(), |field| {
-                        format!("  /  Tiles {}", field.layer_tiles())
-                    });
-                format!(
-                    "Terrain {}  /  Radius {:.1}{}",
-                    if e.terrain_paint.is_some() {
-                        "paint"
-                    } else {
-                        "sculpt"
-                    },
-                    brush.radius,
-                    tiles
-                )
-            },
-        );
+        let title = if let Some(path) = &e.terrain_path {
+            format!(
+                "Terrain path  /  {} points  /  Width {:.1}",
+                path.points.len(),
+                e.path_half_width * 2.
+            )
+        } else {
+            e.terrain_brush.map_or_else(
+                || "Terrain sculpt".to_string(),
+                |brush| {
+                    let tiles = e
+                        .selected
+                        .and_then(|i| e.scene.objects.get(i))
+                        .and_then(|o| o.mesh)
+                        .and_then(|id| e.scene.terrain(id))
+                        .filter(|field| (0..4).any(|i| field.layer_texture(i).is_some()))
+                        .filter(|_| e.terrain_paint.is_some())
+                        .map_or(String::new(), |field| {
+                            format!("  /  Tiles {}", field.layer_tiles())
+                        });
+                    format!(
+                        "Terrain {}  /  Radius {:.1}{}",
+                        if e.terrain_paint.is_some() {
+                            "paint"
+                        } else {
+                            "sculpt"
+                        },
+                        brush.radius,
+                        tiles
+                    )
+                },
+            )
+        };
         label(base, vx as f32 + 14., 96., &title, 0.85);
         for item in crate::terrain_toolbar::layout(
             vx,

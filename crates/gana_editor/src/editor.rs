@@ -48,6 +48,12 @@ pub enum Command {
     TerrainAmplitudeDown,
     TerrainWavelengthUp,
     TerrainWavelengthDown,
+    DrawTerrainPath,
+    FinishTerrainPath,
+    CancelTerrainPath,
+    RemovePathPoint,
+    WiderTerrainPath,
+    NarrowerTerrainPath,
     SculptExit,
     BrushLarger,
     BrushSmaller,
@@ -104,7 +110,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 91] = [
+pub const COMMANDS: [(Command, &str, &str); 97] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -174,6 +180,12 @@ pub const COMMANDS: [(Command, &str, &str); 91] = [
         "Decrease terrain hill size",
         "",
     ),
+    (Command::DrawTerrainPath, "Draw terrain path", ""),
+    (Command::FinishTerrainPath, "Finish terrain path", "Enter"),
+    (Command::CancelTerrainPath, "Cancel terrain path", "Esc"),
+    (Command::RemovePathPoint, "Remove last path point", ""),
+    (Command::WiderTerrainPath, "Widen terrain path", ""),
+    (Command::NarrowerTerrainPath, "Narrow terrain path", ""),
     (Command::SculptExit, "Exit terrain sculpt", ""),
     (Command::BrushLarger, "Increase terrain brush radius", ""),
     (Command::BrushSmaller, "Decrease terrain brush radius", ""),
@@ -377,8 +389,15 @@ pub struct Editor {
     pub terrain_seed: u64,
     pub terrain_amplitude: f32,
     pub terrain_wavelength: f32,
+    pub terrain_path: Option<TerrainPath>,
+    pub path_half_width: f32,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
+}
+
+pub struct TerrainPath {
+    pub object: u64,
+    pub points: Vec<[f32; 3]>,
 }
 
 impl Default for Editor {
@@ -420,6 +439,8 @@ impl Default for Editor {
             terrain_seed: 0,
             terrain_amplitude: 8.,
             terrain_wavelength: 32.,
+            terrain_path: None,
+            path_half_width: 2.,
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -605,6 +626,7 @@ impl Editor {
             self.status = "Select a terrain first".into();
             return;
         }
+        self.terrain_path = None;
         let radius = self.terrain_brush.map_or(3., |b| b.radius);
         self.terrain_brush = Some(gana_core::Brush {
             mode,
@@ -630,6 +652,7 @@ impl Editor {
             self.status = "Select a terrain first".into();
             return;
         }
+        self.terrain_path = None;
         let radius = self.terrain_brush.map_or(3., |b| b.radius);
         self.terrain_brush = Some(gana_core::Brush {
             mode: gana_core::BrushMode::Raise,
@@ -654,6 +677,122 @@ impl Editor {
             inverse.point(self.camera.position.array()),
             inverse.vector(self.camera.ray(p.0, p.1, w, h).array()),
         )
+    }
+
+    pub fn start_terrain_path(&mut self) {
+        let Some(object) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .filter(|o| o.mesh.is_some_and(|id| self.scene.terrain(id).is_some()))
+        else {
+            self.status = "Select a terrain first".into();
+            return;
+        };
+        self.terrain_path = Some(TerrainPath {
+            object: object.id,
+            points: Vec::new(),
+        });
+        self.terrain_brush = None;
+        self.terrain_paint = None;
+        self.terrain_hover = None;
+        self.status = "Click terrain to add path points, Enter to finish, Esc to cancel".into();
+    }
+
+    pub fn add_path_point(&mut self, p: (f32, f32), w: f32, h: f32) {
+        let Some(path) = &self.terrain_path else {
+            return;
+        };
+        if self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id)
+            != Some(path.object)
+        {
+            self.cancel_terrain_path();
+            return;
+        }
+        let Some(hit) = self.terrain_hit(p, w, h) else {
+            return;
+        };
+        let path = self.terrain_path.as_mut().unwrap();
+        if path.points.len() >= 64 {
+            self.status = "Path point limit reached".into();
+            return;
+        }
+        if path
+            .points
+            .last()
+            .is_some_and(|last| (last[0] - hit[0]).hypot(last[2] - hit[2]) < 0.01)
+        {
+            return;
+        }
+        path.points.push(hit);
+        self.status = format!(
+            "Path: {} points, Enter to finish, Esc to cancel",
+            path.points.len()
+        );
+    }
+
+    pub fn cancel_terrain_path(&mut self) {
+        self.terrain_path = None;
+        self.status = "Terrain path cancelled".into();
+    }
+
+    pub fn finish_terrain_path(&mut self) {
+        let result = (|| -> Result<Option<Scene>, String> {
+            let path = self
+                .terrain_path
+                .as_ref()
+                .ok_or("Start a terrain path first")?;
+            if path.points.len() < 2 {
+                return Err("Add at least two path points".into());
+            }
+            let index = self
+                .selected
+                .filter(|&i| {
+                    self.scene
+                        .objects
+                        .get(i)
+                        .is_some_and(|o| o.id == path.object)
+                })
+                .ok_or("Select the terrain used for this path")?;
+            let mesh = self.scene.objects[index]
+                .mesh
+                .ok_or("Select terrain first")?;
+            let mut field = self
+                .scene
+                .terrain(mesh)
+                .ok_or("Select terrain first")?
+                .clone();
+            if field
+                .grade_path(
+                    &path.points,
+                    self.path_half_width,
+                    self.path_half_width * 0.75,
+                )?
+                .is_none()
+            {
+                return Ok(None);
+            }
+            self.terrain_scene(index, field).map(Some)
+        })();
+        match result {
+            Ok(scene) => {
+                if let Some(scene) = scene {
+                    self.checkpoint();
+                    self.scene = scene;
+                }
+                self.terrain_path = None;
+                self.status = "Terrain path applied".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn adjust_path_width(&mut self, wider: bool) {
+        self.path_half_width =
+            (self.path_half_width * if wider { 1.5 } else { 1. / 1.5 }).clamp(0.1, 1000.);
+        self.status = format!("Path width {:.1}", self.path_half_width * 2.);
     }
 
     pub fn sculpt_terrain(&mut self, p: (f32, f32), w: f32, h: f32, checkpoint: bool) -> bool {
@@ -2487,6 +2626,31 @@ mod tests {
         let count = editor.scene.objects.len();
         editor.scatter_on_terrain();
         assert_eq!(editor.scene.objects.len(), count + 1);
+    }
+
+    #[test]
+    fn terrain_path_is_applied_once_and_undoable() {
+        let mut editor = Editor::default();
+        editor.add_terrain();
+        let index = editor.selected.unwrap();
+        let object = editor.scene.objects[index].id;
+        let before = editor.scene.clone();
+        editor.start_terrain_path();
+        editor.finish_terrain_path();
+        assert!(editor.terrain_path.is_some());
+        editor.terrain_path.as_mut().unwrap().points = vec![[-5., 2., 0.], [5., 4., 0.]];
+        editor.finish_terrain_path();
+        assert!(editor.terrain_path.is_none());
+        let after = editor.scene.clone();
+        assert_ne!(after, before);
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.redo();
+        assert_eq!(editor.scene, after);
+        editor.start_terrain_path();
+        assert_eq!(editor.terrain_path.as_ref().unwrap().object, object);
+        editor.cancel_terrain_path();
+        assert_eq!(editor.scene, after);
     }
 
     #[test]

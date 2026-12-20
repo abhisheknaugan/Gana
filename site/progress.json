@@ -1331,7 +1331,17 @@
         "name": "Roads and paths",
         "checks": [
           {
-            "name": "Implement, test and document Roads and paths",
+            "name": "Grade terrain corridors along a polyline with smooth shoulders",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_paths.rs#graded_paths_interpolate_height_and_blend_shoulders"
+          },
+          {
+            "name": "Draw and apply terrain paths with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#terrain_path_is_applied_once_and_undoable"
+          },
+          {
+            "name": "Generate road meshes and intersections",
             "status": "todo"
           }
         ]

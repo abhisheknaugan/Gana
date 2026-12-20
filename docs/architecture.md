@@ -180,3 +180,7 @@ The CPU tile cache retains nearby chunks, rebuilds changed LODs and invalidates 
 ## Procedural terrain
 
 Seeded fractal value noise replaces height samples while preserving paint and layer data. The core accepts amplitude, wavelength, octave count and persistence. The editor uses default settings and a session seed. Terrain generation creates a new mesh for the selected instance and supports undo.
+
+## Terrain paths
+
+The heightfield can grade a corridor along a local-space polyline. Heights interpolate between control points and blend into the surrounding terrain across a shoulder. The editor captures up to 64 points on the selected terrain and applies the result as one undoable edit. Road meshes and intersections remain open.
