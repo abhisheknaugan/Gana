@@ -5,7 +5,7 @@
 *.md text eol=lf
 
 # Generated progress output
-/site/index.html linguist-generated=true
-/site/progress.html linguist-generated=true
+/site/index.html linguist-generated -linguist-detectable
+/site/progress.html linguist-generated -linguist-detectable
 /site/progress.json linguist-generated=true
 /docs/status-*.svg linguist-generated=true
