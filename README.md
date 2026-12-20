@@ -16,10 +16,10 @@ Gana is being built for creators who want to build beautiful, massive worlds wit
 
 ## What makes it special?
 
-**Open-world focus** - terrain and scene tools are designed around realistic environments.
-**Performance first** - instancing, caching and visibility culling reduce rendering overhead in the Windows preview.
-**Visual editing** - sculpt terrain, paint texture layers, adjust lighting and edit scenes with undo.
-**Rust foundation** - memory safety and low-level control for engine development.
+**Open-world focus** - terrain and scene tools are designed around realistic environments.<br>
+**Performance first** - instancing, caching and visibility culling reduce rendering overhead in the Windows preview.<br>
+**Visual editing** - sculpt terrain, paint texture layers, adjust lighting and edit scenes with undo.<br>
+**Rust foundation** - memory safety and low-level control for engine development.<br>
 **Open source** - explore the engine, contribute tools and shape its direction.
 
 ## Performance

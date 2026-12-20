@@ -21,6 +21,6 @@ Read `docs/architecture.md`, `docs/roadmap.md` and `docs/editor-design.md` befor
 - Update the README, roadmap and relevant design notes as behavior changes. Keep descriptions accurate about what works today.
 - Keep the README's “Why Gana?” and “What makes it special?” sections stable unless the project direction changes or the user requests an edit. Update “Performance” when new measured results are available and “Where we're headed” as milestones land or priorities change. Keep detailed guides on the documentation site. Label synthetic benchmarks with their conditions and distinguish planned work from shipped features.
 - Use a single hyphen for prose separators. Preserve required command flags and code syntax.
-- Present the README's “What makes it special?” section as short paragraphs without bullets.
+- Present the README's "What makes it special?" section as one sentence per line, without bullets or blank lines between sentences. Use HTML line breaks to keep the spacing compact on GitHub.
 - Work in the local project checkout. Keep commits focused and publish updates to the connected Gana repository when access permits. Verify the remote result.
 - Record significant architecture changes and their reasons in `docs/architecture.md`. If evidence requires a change, explain its impact and preserve the project goals.
