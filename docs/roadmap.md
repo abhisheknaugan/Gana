@@ -173,3 +173,5 @@ Cascade cache diagnostics and a moving-camera benchmark are available in the Win
 The Windows preview supports GGX metallic-roughness direct lighting, bilinear shadow comparisons and resolution-scaled shadow bias. Environment lighting, HDR and standalone rendering remain open.
 
 Preview shader uniforms and shadow bindings are cached. Standalone renderer integration remains open.
+
+Preview exposure and fixed highlight compression are available. HDR render targets, automatic exposure and production tone mapping remain open.

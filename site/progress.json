@@ -837,6 +837,21 @@
             "evidence": "crates/gana_editor/src/normal_preview.rs#sample_shadow"
           },
           {
+            "name": "Save and validate preview exposure",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#lighting_round_trips_and_legacy_scenes_use_defaults"
+          },
+          {
+            "name": "Edit exposure with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#exposure_edits_validate_and_survive_light_changes_and_undo"
+          },
+          {
+            "name": "Apply exposure and highlight compression",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/normal_preview.rs#exp2(exposure)"
+          },
+          {
             "name": "Cascaded production shadows",
             "status": "todo"
           }

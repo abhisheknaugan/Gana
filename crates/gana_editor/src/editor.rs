@@ -766,7 +766,9 @@ impl Editor {
     }
     pub fn begin_edit(&mut self, field: Field) {
         if let Field::Lighting(index) = field {
-            if let Some(value) = self.scene.lighting.values().get(index) {
+            let mut values = self.scene.lighting.values().to_vec();
+            values.push(self.scene.lighting.exposure);
+            if let Some(value) = values.get(index) {
                 self.edit = Some(Edit {
                     field,
                     text: format!("{value:.3}"),
@@ -879,8 +881,17 @@ impl Editor {
                 .parse::<f32>()
                 .map_err(|_| "Invalid light value".to_string())
                 .and_then(|value| {
-                    *values.get_mut(index).ok_or("Invalid light field")? = value;
-                    let mut light = gana_core::SceneLighting::from_values(values)?;
+                    let mut light = if index == 5 {
+                        let mut light = self.scene.lighting;
+                        light.exposure = value;
+                        light.validate()?;
+                        light
+                    } else {
+                        *values.get_mut(index).ok_or("Invalid light field")? = value;
+                        let mut light = gana_core::SceneLighting::from_values(values)?;
+                        light.exposure = self.scene.lighting.exposure;
+                        light
+                    };
                     light.shadows = self.scene.lighting.shadows;
                     light.shadow_quality = self.scene.lighting.shadow_quality;
                     Ok(light)
@@ -1390,6 +1401,26 @@ mod tests {
         e.commit_edit();
         assert_eq!(e.scene.lighting, original);
     }
+    #[test]
+    fn exposure_edits_validate_and_survive_light_changes_and_undo() {
+        let mut e = Editor::default();
+        e.begin_edit(Field::Lighting(5));
+        e.edit.as_mut().unwrap().text = "2".into();
+        e.commit_edit();
+        assert_eq!(e.scene.lighting.exposure, 2.);
+        e.begin_edit(Field::Lighting(3));
+        e.edit.as_mut().unwrap().text = "3".into();
+        e.commit_edit();
+        assert_eq!(e.scene.lighting.exposure, 2.);
+        e.begin_edit(Field::Lighting(5));
+        e.edit.as_mut().unwrap().text = "99".into();
+        e.commit_edit();
+        assert_eq!(e.scene.lighting.exposure, 2.);
+        e.undo();
+        e.undo();
+        assert_eq!(e.scene.lighting.exposure, 0.);
+    }
+
     #[test]
     fn shadow_toggle_survives_light_edits_and_undo() {
         let mut e = Editor::default();

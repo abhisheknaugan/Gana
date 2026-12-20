@@ -62,6 +62,8 @@ fn version_ten_textured_scenes_still_load() {
     for line in encoded.lines().skip(1) {
         legacy.push_str(if line.starts_with("m ") {
             line.strip_suffix(" -1").unwrap()
+        } else if line.starts_with("lighting ") {
+            line.rsplit_once(' ').unwrap().0
         } else {
             line
         });
@@ -247,7 +249,7 @@ fn reads_version_four_material_scenes() {
     scene.add_asset(import_gltf(&path).unwrap()).unwrap();
     let encoded = scene_io::encode(&scene).unwrap();
     let mut lines = encoded.lines();
-    assert_eq!(lines.next(), Some("gana-scene 13"));
+    assert_eq!(lines.next(), Some("gana-scene 14"));
     let mut legacy = String::from("gana-scene 4\n");
     for line in lines {
         if line.starts_with("lighting ") {

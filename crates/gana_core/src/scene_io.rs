@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 13";
+const HEADER: &str = "gana-scene 14";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -61,8 +61,9 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     };
     writeln!(
         &mut out,
-        "lighting {x} {y} {z} {intensity} {ambient} {} {quality}",
-        u8::from(scene.lighting.shadows)
+        "lighting {x} {y} {z} {intensity} {ambient} {} {quality} {}",
+        u8::from(scene.lighting.shadows),
+        scene.lighting.exposure
     )
     .map_err(|e| e.to_string())?;
     for asset in &scene.assets {
@@ -151,7 +152,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 13,
+        Some(HEADER) => 14,
+        Some("gana-scene 13") => 13,
         Some("gana-scene 12") => 12,
         Some("gana-scene 11") => 11,
         Some("gana-scene 10") => 10,
@@ -178,7 +180,9 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             }
             let parts: Vec<_> = line.split_whitespace().skip(1).collect();
             let mut values = [0.; 5];
-            if parts.len() != values.len() + 2 * usize::from(version >= 9) {
+            if parts.len()
+                != values.len() + 2 * usize::from(version >= 9) + usize::from(version >= 14)
+            {
                 return Err("Invalid scene lighting".into());
             }
             for (value, part) in values.iter_mut().zip(&parts) {
@@ -197,6 +201,10 @@ pub fn decode(text: &str) -> Result<Scene, String> {
                     "high" => ShadowQuality::High,
                     _ => return Err("Invalid scene shadow quality".into()),
                 };
+            }
+            if version >= 14 {
+                scene.lighting.exposure = parts[7].parse().map_err(|_| "Invalid scene exposure")?;
+                scene.lighting.validate()?;
             }
             has_lighting = true;
             continue;
@@ -415,6 +423,7 @@ mod tests {
     #[test]
     fn lighting_round_trips_and_legacy_scenes_use_defaults() {
         let mut lighting = SceneLighting::from_values([1., -0.5, 0.25, 3., 0.4]).unwrap();
+        lighting.exposure = 2.5;
         lighting.shadows = false;
         lighting.shadow_quality = ShadowQuality::High;
         let scene = Scene {
@@ -434,6 +443,15 @@ mod tests {
         );
         assert!(decode("gana-scene 9\nlighting 1 0 0 1 0.2 2\n").is_err());
         assert!(decode("gana-scene 9\nlighting 1 0 0 1 0.2 1 ultra\n").is_err());
+        assert_eq!(
+            decode("gana-scene 13\nlighting 1 0 0 1 0.2 1 medium\n")
+                .unwrap()
+                .lighting
+                .exposure,
+            0.
+        );
+        assert!(decode("gana-scene 14\nlighting 1 0 0 1 0.2 1 medium NaN\n").is_err());
+        assert!(decode("gana-scene 14\nlighting 1 0 0 1 0.2 1 medium 9\n").is_err());
         assert!(decode("gana-scene 9\nlighting 1 0 0 1 0.2\n").is_err());
         assert!(decode("gana-scene 8\n").is_err());
         assert!(decode("gana-scene 8\nlighting 0 0 0 1 0.2\n").is_err());

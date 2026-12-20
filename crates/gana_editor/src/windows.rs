@@ -893,6 +893,9 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                         e.set_shadow_quality(quality);
                     }
                 }
+                if (577..603).contains(&y) && x >= vw + 136 {
+                    e.begin_edit(Field::Lighting(5));
+                }
                 for channel in 0..5 {
                     let top = 326 + channel as i32 * 34;
                     if (top..top + 26).contains(&y) && x >= vw + 136 {
@@ -1287,6 +1290,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 win.smoke_error = Some("PBR material changes were not visible".into());
                             }
                         }
+                        let mut brightness = Vec::new();
+                        for exposure in [-2., 0., 2.] {
+                            win.editor.scene.lighting.exposure = exposure;
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut pixels = vec![0u8; width as usize * height as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                            let sum: u64 = pixels.as_chunks::<4>().0.iter().map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2])).sum();
+                            brightness.push(sum);
+                        }
+                        if !brightness.windows(2).all(|pair| pair[0] < pair[1]) {
+                            win.smoke_error = Some(format!("Exposure did not increase brightness: {brightness:?}"));
+                        }
+                        win.editor.scene.lighting.exposure = 0.;
                     }
                     if win.lighting_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
@@ -1370,6 +1386,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             } else { gana_core::ShadowQuality::Medium };
                             win.editor.scene.lighting.shadows = step != 2;
                             win.editor.scene.lighting.intensity = 1. + step as f32 * 0.2;
+                            win.editor.scene.lighting.exposure = step as f32 - 1.;
                             normal_preview::force_uniform_upload(false);
                             render::draw(&win.editor, w, h, win.font);
                             glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, cached.as_mut_ptr().cast());

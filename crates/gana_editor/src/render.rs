@@ -1137,6 +1137,14 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             border(left, 543., 36., 26., if active { 0.8 } else { 0.25 });
             label(base, left + 4., 548., name, 0.95);
         }
+        label(base, x + 12., 582., "Exposure (EV)", 0.75);
+        field(
+            x + 136.,
+            577.,
+            (geometry.panel_width - 148) as f32,
+            format!("{:.3}", e.scene.lighting.exposure),
+            Field::Lighting(5),
+        );
     } else if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
         if e.material_view {
             let material = e.object_material(o);

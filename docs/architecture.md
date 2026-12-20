@@ -146,3 +146,5 @@ The cascade cache records input hits, projection fits and map rebuilds. Run `car
 Run `cargo run -p gana_editor -- --pbr-smoke-test` on Windows to compare roughness and metallic changes on a smooth mesh. The preview clamps roughness and output to the display range. It does not yet provide HDR tone mapping or image-based lighting.
 
 The preview caches material and light uniforms per shader program and shadow texture bindings per context. Shadow texture release invalidates the binding cache. Run `--uniform-smoke-test` to compare cached and forced uploads across camera and quality changes. Run `--uniform-bench` in release mode for a synthetic individual-draw comparison. One local run measured 2.739 ms cached and 3.113 ms forced median across 15 synchronized frames.
+
+Scene format 14 stores exposure in EV from -8 to 8. Earlier scenes default to 0 EV. The preview applies exposure to linear lighting and compresses highlights above a fixed knee before sRGB output. This is a display approximation, with no HDR render target or automatic exposure yet.

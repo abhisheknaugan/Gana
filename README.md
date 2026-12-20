@@ -141,3 +141,5 @@ Use `cargo run --release -p gana_editor -- --cascade-bench` to measure stationar
 The Windows preview now uses GGX metallic-roughness direct lighting and filtered shadow comparisons. Run `cargo run -p gana_editor -- --pbr-smoke-test` to check material changes.
 
 Use `--uniform-smoke-test` and `--uniform-bench` to check and measure preview uniform caching on Windows.
+
+Adjust Exposure (EV) in the Light panel to control preview brightness. Scene files preserve the setting.

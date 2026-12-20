@@ -75,6 +75,7 @@ uniform float normal_scale;
 uniform vec3 light_direction;
 uniform float light_intensity;
 uniform float ambient;
+uniform float exposure;
 uniform sampler2D shadow_map;
 uniform sampler2D shadow_map1;
 uniform sampler2D shadow_map2;
@@ -212,7 +213,14 @@ void main() {
     }
     // Constant ambient is a preview approximation until environment lighting is available.
     vec3 indirect = ambient * mix(color, f0 * (1.0 - 0.5 * r), m);
-    gl_FragColor = vec4(linear_to_srgb(clamp(direct + indirect, 0.0, 1.0)), 1.0);
+    vec3 hdr = max(direct + indirect, vec3(0.0)) * exp2(exposure);
+    // Compress highlights above the knee while preserving their color ratios.
+    float peak = max(hdr.r, max(hdr.g, hdr.b));
+    if (peak > 0.8) {
+        float mapped = 0.8 + 0.2 * (1.0 - exp(-(peak - 0.8) / 0.2));
+        hdr *= mapped / peak;
+    }
+    gl_FragColor = vec4(linear_to_srgb(clamp(hdr, 0.0, 1.0)), 1.0);
 }
 "#;
 
@@ -258,6 +266,7 @@ struct Api {
     light_direction: i32,
     light_intensity: i32,
     ambient: i32,
+    exposure: i32,
     uniform_matrix: UniformMatrix,
     shadow_map: i32,
     shadow_texel: i32,
@@ -403,6 +412,7 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         light_direction: loc("light_direction"),
         light_intensity: loc("light_intensity"),
         ambient: loc("ambient"),
+        exposure: loc("exposure"),
         uniform_matrix,
         shadow_map: loc("shadow_map"),
         shadow_texel: loc("shadow_texel"),
@@ -524,6 +534,7 @@ pub fn enable_mode(
                 (api.uniform3f)(api.light_direction, x, y, z);
                 (api.uniform1f)(api.light_intensity, light.intensity);
                 (api.uniform1f)(api.ambient, light.ambient);
+                (api.uniform1f)(api.exposure, light.exposure);
                 api.last_light = Some(light);
             }
             (api.uniform1i)(api.shadow_map, 2);
