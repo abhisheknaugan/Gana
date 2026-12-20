@@ -29,6 +29,7 @@ const DESTROY: u32 = 0x0002;
 const SIZE: u32 = 0x0005;
 const ERASE: u32 = 0x0014;
 const KEY: u32 = 0x0100;
+const KEY_UP: u32 = 0x0101;
 const CHAR: u32 = 0x0102;
 const TIMER: u32 = 0x0113;
 const DOWN: u32 = 0x0201;
@@ -801,6 +802,7 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
     let kind = match command {
         Command::GraphAddStart => Some(NodeKind::Start),
         Command::GraphAddTick => Some(NodeKind::Tick),
+        Command::GraphAddInteract => Some(NodeKind::Interact),
         Command::GraphAddTickCount => Some(NodeKind::TickCount),
         Command::GraphAddEveryTicks => Some(NodeKind::EveryTicks(60)),
         Command::GraphAddAfterTicks => Some(NodeKind::AfterTicks(60)),
@@ -1056,6 +1058,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphTick
         | Command::GraphAddStart
         | Command::GraphAddTick
+        | Command::GraphAddInteract
         | Command::GraphAddTickCount
         | Command::GraphAddEveryTicks
         | Command::GraphAddAfterTicks
@@ -2540,6 +2543,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             if msg == DOWN || msg == WHEEL || msg == CHAR {
+                return true;
+            }
+            if (msg == KEY || msg == KEY_UP) && wp == 69 {
+                if let Some(play) = e.play.as_mut() {
+                    if !play.paused() {
+                        play.input().set_key(69, msg == KEY);
+                    }
+                }
                 return true;
             }
             if msg == KEY {

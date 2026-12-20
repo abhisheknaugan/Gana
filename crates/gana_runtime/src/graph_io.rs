@@ -16,6 +16,7 @@ impl Graph {
             let kind = match node.kind {
                 NodeKind::Start => "start".into(),
                 NodeKind::Tick => "tick".into(),
+                NodeKind::Interact => "interact".into(),
                 NodeKind::TickCount => "tick-count".into(),
                 NodeKind::EveryTicks(v) => format!("every-ticks {v}"),
                 NodeKind::AfterTicks(v) => format!("after-ticks {v}"),
@@ -76,6 +77,7 @@ impl Graph {
                     let kind = match kind {
                         ["start"] => NodeKind::Start,
                         ["tick"] => NodeKind::Tick,
+                        ["interact"] => NodeKind::Interact,
                         ["tick-count"] => NodeKind::TickCount,
                         ["every-ticks", v] => NodeKind::EveryTicks(number(v)?),
                         ["after-ticks", v] => NodeKind::AfterTicks(number(v)?),

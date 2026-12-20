@@ -19,6 +19,7 @@ pub enum ValueType {
 pub enum NodeKind {
     Start,
     Tick,
+    Interact,
     TickCount,
     EveryTicks(u32),
     AfterTicks(u32),
@@ -83,6 +84,7 @@ impl NodeKind {
         match self {
             Self::Start
             | Self::Tick
+            | Self::Interact
             | Self::SetNumber(_)
             | Self::SetVisible(_)
             | Self::Emit(_)
@@ -132,6 +134,7 @@ pub struct Graph {
 pub enum GraphEvent {
     Start,
     Tick,
+    Interact,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -374,7 +377,9 @@ impl Program {
         for (&root, &kind) in &self.nodes {
             if !matches!(
                 (event, kind),
-                (GraphEvent::Start, NodeKind::Start) | (GraphEvent::Tick, NodeKind::Tick)
+                (GraphEvent::Start, NodeKind::Start)
+                    | (GraphEvent::Tick, NodeKind::Tick)
+                    | (GraphEvent::Interact, NodeKind::Interact)
             ) {
                 continue;
             }

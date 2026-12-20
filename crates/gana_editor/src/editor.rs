@@ -36,6 +36,7 @@ pub enum Command {
     GraphTick,
     GraphAddStart,
     GraphAddTick,
+    GraphAddInteract,
     GraphAddTickCount,
     GraphAddEveryTicks,
     GraphAddAfterTicks,
@@ -175,7 +176,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 162] = [
+pub const COMMANDS: [(Command, &str, &str); 163] = [
     (
         Command::SaveNavigationPreview,
         "Save terrain navigation",
@@ -227,6 +228,7 @@ pub const COMMANDS: [(Command, &str, &str); 162] = [
     (Command::GraphTick, "Run graph tick", ""),
     (Command::GraphAddStart, "Add graph start node", ""),
     (Command::GraphAddTick, "Add graph tick node", ""),
+    (Command::GraphAddInteract, "Add graph interact event", ""),
     (Command::GraphAddTickCount, "Add graph tick count", ""),
     (Command::GraphAddEveryTicks, "Add graph every ticks", ""),
     (Command::GraphAddAfterTicks, "Add graph after ticks", ""),
@@ -778,6 +780,7 @@ impl Editor {
                 (87, Action::Forward),
                 (83, Action::Back),
                 (32, Action::Jump),
+                (69, Action::Interact),
             ] {
                 play.input().bind(key, action);
             }

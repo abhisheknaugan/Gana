@@ -41,6 +41,7 @@ pub fn title(kind: NodeKind) -> String {
     match kind {
         NodeKind::Start => "Start".into(),
         NodeKind::Tick => "Tick".into(),
+        NodeKind::Interact => "On interact".into(),
         NodeKind::TickCount => "Tick count".into(),
         NodeKind::EveryTicks(v) => format!("Every {v} ticks"),
         NodeKind::AfterTicks(v) => format!("After {v} ticks"),

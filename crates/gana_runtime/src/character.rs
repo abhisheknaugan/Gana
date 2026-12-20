@@ -302,6 +302,7 @@ mod tests {
             InputFrame {
                 movement: [1., 0.],
                 jump_pressed: true,
+                interact_pressed: false,
             },
             1. / 60.,
         )
@@ -313,6 +314,7 @@ mod tests {
                 InputFrame {
                     movement: [1., 0.],
                     jump_pressed: false,
+                    interact_pressed: false,
                 },
                 1. / 60.,
             )
@@ -375,6 +377,7 @@ mod tests {
                 InputFrame {
                     movement: [1., 0.],
                     jump_pressed: false,
+                    interact_pressed: false,
                 },
                 1. / 60.,
             )
@@ -388,6 +391,7 @@ mod tests {
             InputFrame {
                 movement: [0.; 2],
                 jump_pressed: true,
+                interact_pressed: false,
             },
             1. / 60.,
         )

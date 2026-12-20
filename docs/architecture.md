@@ -614,3 +614,7 @@ The Windows player captures relative mouse movement after a click. Escape releas
 ## Graph visibility
 
 A Set visibility node takes an object ID and a boolean. During play it changes the object's rendering and shadow casting. Colliders remain active. Missing object IDs are rejected when the graph starts.
+
+## Player interaction
+
+The On interact node runs once when the player presses E. A press between simulation ticks is queued. Connect it to actions such as Set visibility. The event is global to the scene.

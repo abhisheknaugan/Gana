@@ -222,9 +222,13 @@ impl PlaySession {
         &self,
         state: &mut Option<GraphState>,
         signals: &mut Vec<u32>,
+        interact: bool,
     ) -> Result<(), String> {
         if let (Some((program, _)), Some(state)) = (&self.graph, state) {
-            let emitted = program.run(GraphEvent::Tick, state)?;
+            let mut emitted = program.run(GraphEvent::Tick, state)?;
+            if interact {
+                emitted.extend(program.run(GraphEvent::Interact, state)?);
+            }
             if signals.len() + emitted.len() > MAX_PENDING_TRIGGERS {
                 return Err(
                     "Too many pending graph signals; drain signals before advancing".into(),
@@ -388,7 +392,8 @@ impl PlaySession {
         let mut graph_signals = self.graph_signals.clone();
         let mut previous = self.previous;
         for _ in 0..plan.steps {
-            self.tick_graph(&mut graph_state, &mut graph_signals)?;
+            let frame = Self::input_frame(&mut input, self.view_yaw);
+            self.tick_graph(&mut graph_state, &mut graph_signals, frame.interact_pressed)?;
             if let Some(bodies) = &mut dynamics {
                 self.step_dynamics(bodies, plan.step_seconds as f32)?;
             }
@@ -407,7 +412,7 @@ impl PlaySession {
             self.step_character(
                 &mut character,
                 dynamic.as_ref(),
-                Self::input_frame(&mut input, self.view_yaw),
+                frame,
                 plan.step_seconds as f32,
             )?;
         }
@@ -438,7 +443,8 @@ impl PlaySession {
         let mut events = self.trigger_events.clone();
         let mut graph_state = self.graph_state().cloned();
         let mut graph_signals = self.graph_signals.clone();
-        self.tick_graph(&mut graph_state, &mut graph_signals)?;
+        let frame = Self::input_frame(&mut input, self.view_yaw);
+        self.tick_graph(&mut graph_state, &mut graph_signals, frame.interact_pressed)?;
         if let Some(bodies) = &mut dynamics {
             self.step_dynamics(bodies, 1. / 60.)?;
         }
@@ -453,12 +459,7 @@ impl PlaySession {
                 &mut events,
             )?;
         }
-        self.step_character(
-            &mut character,
-            dynamic.as_ref(),
-            Self::input_frame(&mut input, self.view_yaw),
-            1. / 60.,
-        )?;
+        self.step_character(&mut character, dynamic.as_ref(), frame, 1. / 60.)?;
         self.previous = self.character.position;
         self.character = character;
         self.input = input;
@@ -496,6 +497,42 @@ mod tests {
             ..Default::default()
         };
         assert!(PlaySession::new(&invalid, [0.; 3]).is_err());
+    }
+
+    #[test]
+    fn interact_event_runs_once_per_press_even_between_ticks() {
+        use crate::{ExecLink, ExecPort, GraphNode, NodeKind};
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::Interact,
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::Emit(17),
+                },
+            ],
+            exec: vec![ExecLink {
+                from: 1,
+                port: ExecPort::Next,
+                to: 2,
+            }],
+            data: vec![],
+        };
+        let graph = Graph::decode(&graph.encode().unwrap()).unwrap();
+        let mut play = PlaySession::new(&Scene::default(), [0., 2., 0.]).unwrap();
+        play.attach_graph(&graph).unwrap();
+        play.input().bind(69, Action::Interact);
+        play.input().set_key(69, true);
+        play.input().set_key(69, false);
+        play.advance(2. / 60.).unwrap();
+        assert_eq!(play.drain_graph_signals(), vec![17]);
+        play.advance(1. / 60.).unwrap();
+        assert!(play.drain_graph_signals().is_empty());
+        play.input().set_key(69, true);
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.drain_graph_signals(), vec![17]);
     }
 
     #[test]
