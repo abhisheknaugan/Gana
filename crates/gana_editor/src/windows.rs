@@ -2,6 +2,7 @@ use crate::{
     dock::{self, Side},
     editor::{Command, Editor, Field, Mode, Palette, PaletteLayout, BOTTOM, TOP},
     math::V3,
+    mesh_buffer,
     native::*,
     normal_preview, render, tooltip,
 };
@@ -58,6 +59,7 @@ struct Window {
     lighting_smoke: bool,
     shadow_smoke: bool,
     shadow_bench: bool,
+    buffer_smoke: bool,
     smoke_error: Option<String>,
     prefab_checked: Instant,
     prefab_files: HashMap<String, Option<(SystemTime, u64)>>,
@@ -1142,6 +1144,24 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     } else {
                         render::draw_tooltip(&win.hover, w, h, win.font);
                     }
+                    if win.buffer_smoke && !win.painted {
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let width = geometry.viewport_width;
+                        let height = (h - TOP - BOTTOM).max(1);
+                        let mut buffered = vec![0u8; width as usize * height as usize * 4];
+                        let mut immediate = vec![0u8; buffered.len()];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, buffered.as_mut_ptr().cast());
+                        mesh_buffer::force_immediate(true);
+                        render::draw(&win.editor, w, h, win.font);
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, immediate.as_mut_ptr().cast());
+                        mesh_buffer::force_immediate(false);
+                        let different = buffered.as_chunks::<4>().0.iter().zip(immediate.as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 4)).count();
+                        println!("Buffer smoke test -- {} draws, {different} differing pixels", mesh_buffer::draw_count());
+                        if mesh_buffer::draw_count() == 0 || different > (width as usize * height as usize / 200).max(10) {
+                            win.smoke_error = Some("Buffered rendering differs from the immediate preview or no buffer was drawn".into());
+                        }
+                    }
                     SwapBuffers(win.dc);
                     if win.smoke && !win.detached_smoke && !win.painted {
                         win.painted = true;
@@ -1613,6 +1633,7 @@ fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
     }
 }
 pub fn run() -> Result<(), String> {
+    let buffer_smoke = std::env::args().any(|a| a == "--buffer-smoke-test");
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let normal_smoke = std::env::args().any(|a| a == "--normal-smoke-test");
@@ -1710,6 +1731,15 @@ pub fn run() -> Result<(), String> {
         ))?;
         editor.import_asset(asset);
     }
+    if buffer_smoke {
+        editor.scene = Scene::default();
+        editor.selected = None;
+        let asset = gana_assets::import_gltf(std::path::Path::new(
+            "examples/assets/metallic-roughness-quad.gltf",
+        ))?;
+        editor.import_asset(asset);
+        editor.selected = None;
+    }
     if smooth_smoke {
         let asset =
             gana_assets::import_gltf(std::path::Path::new("examples/assets/smooth-sphere.gltf"))?;
@@ -1757,7 +1787,8 @@ pub fn run() -> Result<(), String> {
                 return Err(e);
             }
         };
-        let smoke = dock_smoke
+        let smoke = buffer_smoke
+            || dock_smoke
             || detached_smoke
             || float_smoke
             || split_smoke
@@ -1795,6 +1826,7 @@ pub fn run() -> Result<(), String> {
                 lighting_smoke,
                 shadow_smoke,
                 shadow_bench,
+                buffer_smoke,
                 smoke_error: None,
                 prefab_checked: Instant::now(),
                 prefab_files: HashMap::new(),

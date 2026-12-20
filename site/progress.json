@@ -884,6 +884,21 @@
         ]
       },
       {
+        "name": "Mesh buffer submission",
+        "checks": [
+          {
+            "name": "Cache and submit static mesh vertex buffers",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/mesh_buffer.rs#prepare"
+          },
+          {
+            "name": "Compare buffered and immediate rendering on Windows",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#buffer_smoke"
+          }
+        ]
+      },
+      {
         "name": "Visibility culling",
         "checks": [
           {

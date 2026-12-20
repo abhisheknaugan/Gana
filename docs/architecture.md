@@ -113,3 +113,7 @@ Scene format 13 stores up to eight distance thresholds per base mesh. The Window
 The Windows preview tests transformed mesh bounds against six camera planes before drawing. The test uses projected box extents and retains uncertain results. The selected LOD supplies the bounds. Shadow rendering still considers all scene objects, including off-screen shadow casters. The viewport label shows the number of visible objects. Occlusion and GPU-driven culling remain open.
 
 The viewport caches a world-space bounds hierarchy. Each leaf includes bounds for every LOD of the object. Small transform changes refit affected bounds and ancestors. Mesh or chain changes, large edits and every 64 refits rebuild the hierarchy. A failed build falls back to linear testing. The cache compares scene transforms each frame and remains an editor prototype.
+
+## Cached mesh submission
+
+The Windows preview uploads expanded static triangle streams to OpenGL vertex buffers and reuses them by mesh content ID. Material runs retain their original order. The cache has a 128 MiB buffer budget and evicts least recently used buffers. Unsupported drivers, allocation failures and unavailable shaders retain the immediate drawing path. Expanded streams duplicate vertices and are a prototype ahead of indexed geometry and GPU instancing. Shadow map submission still uses the original path.

@@ -1,6 +1,7 @@
 use crate::{
     editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, TOP},
     math::{Frustum, V3},
+    mesh_buffer,
     native::*,
     normal_preview, shadows, tooltip, visibility,
 };
@@ -52,6 +53,7 @@ fn bind_texture(id: Option<u32>) {
 }
 
 pub fn shutdown() {
+    mesh_buffer::shutdown();
     normal_preview::shutdown();
     shadows::shutdown();
     LOD_HISTORY.with(|history| history.borrow_mut().clear());
@@ -211,6 +213,151 @@ fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine]) {
     }
 }
 
+fn bind_mesh_material(
+    e: &Editor,
+    i: usize,
+    asset: &gana_core::MeshAsset,
+    slot: Option<u32>,
+    light: SceneLighting,
+    shadow: Option<(u32, [f32; 16], f32)>,
+) -> (Material, bool) {
+    let material = e.scene.objects[i]
+        .material
+        .or_else(|| slot.and_then(|s| asset.mesh.materials().get(s as usize).copied()))
+        .unwrap_or_default();
+    let texture = slot
+        .and_then(|s| {
+            asset
+                .mesh
+                .material_textures()
+                .get(s as usize)
+                .copied()
+                .flatten()
+        })
+        .map(|s| s as usize);
+    let normal = slot.and_then(|s| {
+        asset
+            .mesh
+            .normal_textures()
+            .get(s as usize)
+            .copied()
+            .flatten()
+    });
+    let normal_id = normal.and_then(|n| texture_id(asset, Some(n.texture as usize)));
+    let metallic_roughness_id = slot
+        .and_then(|s| {
+            asset
+                .mesh
+                .metallic_roughness_textures()
+                .get(s as usize)
+                .copied()
+                .flatten()
+        })
+        .and_then(|s| texture_id(asset, Some(s as usize)));
+    let base_id = texture_id(asset, texture);
+    bind_texture(base_id);
+    let shader = normal_preview::enable(
+        normal_preview::PreviewTextures {
+            normal,
+            normal_id,
+            metallic_roughness_id,
+            has_base: base_id.is_some(),
+        },
+        material,
+        light,
+        shadow,
+        false,
+    );
+    (material, shader)
+}
+
+fn draw_mesh(
+    e: &Editor,
+    i: usize,
+    asset: &gana_core::MeshAsset,
+    light: SceneLighting,
+    shadow: Option<(u32, [f32; 16], f32)>,
+) {
+    if let Some((name, runs)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
+        for &run in runs.iter() {
+            let (material, shader) = bind_mesh_material(e, i, asset, run.slot, light, shadow);
+            if shader {
+                mesh_buffer::draw(name, run);
+            } else {
+                unsafe {
+                    glBegin(0x0004);
+                }
+                for index in (run.first as usize / 3)..((run.first + run.count) as usize / 3) {
+                    surface(material, asset.mesh.shades()[index]);
+                    for &v in &asset.mesh.triangles()[index] {
+                        if let Some(uv) = asset.mesh.texcoords().get(v as usize) {
+                            unsafe {
+                                glTexCoord2f(uv[0], uv[1]);
+                            }
+                        }
+                        vertex(asset.mesh.vertices()[v as usize]);
+                    }
+                }
+                unsafe {
+                    glEnd();
+                }
+            }
+            normal_preview::disable();
+        }
+    } else {
+        // The compatibility path remains available if buffer allocation fails.
+        let mut current = None;
+        let mut shader = false;
+        let mut material = Material::default();
+        for (index, tri) in asset.mesh.triangles().iter().enumerate() {
+            let slot = asset.mesh.triangle_materials().get(index).copied();
+            if current != Some(slot) {
+                if current.is_some() {
+                    unsafe {
+                        glEnd();
+                    }
+                }
+                normal_preview::disable();
+                (material, shader) = bind_mesh_material(e, i, asset, slot, light, shadow);
+                unsafe {
+                    glBegin(0x0004);
+                }
+                current = Some(slot);
+            }
+            if !shader {
+                surface(material, asset.mesh.shades()[index]);
+            }
+            for &v in tri {
+                let v = v as usize;
+                if shader {
+                    let n = asset
+                        .mesh
+                        .vertex_normals()
+                        .get(v)
+                        .copied()
+                        .filter(|n| *n != [0.; 3])
+                        .unwrap_or_else(|| asset.mesh.face_normals()[index]);
+                    unsafe {
+                        glNormal3f(n[0], n[1], n[2]);
+                    }
+                }
+                if let Some(uv) = asset.mesh.texcoords().get(v) {
+                    unsafe {
+                        glTexCoord2f(uv[0], uv[1]);
+                    }
+                }
+                vertex(asset.mesh.vertices()[v]);
+            }
+        }
+        if current.is_some() {
+            unsafe {
+                glEnd();
+            }
+        }
+        normal_preview::disable();
+    }
+}
+
 fn world(
     e: &Editor,
     transforms: &[gana_core::Affine],
@@ -294,103 +441,7 @@ fn world(
             glMultMatrixf(transform.matrix().as_ptr());
         }
         if let Some(asset) = asset {
-            let mut current = None;
-            let mut shader = false;
-            let mut material = Material::default();
-            for (index, (triangle, &shade)) in asset
-                .mesh
-                .triangles()
-                .iter()
-                .zip(asset.mesh.shades())
-                .enumerate()
-            {
-                let slot = asset.mesh.triangle_materials().get(index).copied();
-                if current != Some(slot) {
-                    if current.is_some() {
-                        unsafe {
-                            glEnd();
-                        }
-                    }
-                    normal_preview::disable();
-                    material = e.scene.objects[i]
-                        .material
-                        .or_else(|| {
-                            slot.and_then(|s| asset.mesh.materials().get(s as usize).copied())
-                        })
-                        .unwrap_or_default();
-                    let texture = slot
-                        .and_then(|s| {
-                            asset
-                                .mesh
-                                .material_textures()
-                                .get(s as usize)
-                                .copied()
-                                .flatten()
-                        })
-                        .map(|s| s as usize);
-                    let normal = slot.and_then(|s| {
-                        asset
-                            .mesh
-                            .normal_textures()
-                            .get(s as usize)
-                            .copied()
-                            .flatten()
-                    });
-                    let normal_id =
-                        normal.and_then(|n| texture_id(asset, Some(n.texture as usize)));
-                    let metallic_roughness_id = slot
-                        .and_then(|s| {
-                            asset
-                                .mesh
-                                .metallic_roughness_textures()
-                                .get(s as usize)
-                                .copied()
-                                .flatten()
-                        })
-                        .and_then(|s| texture_id(asset, Some(s as usize)));
-                    let base_id = texture_id(asset, texture);
-                    bind_texture(base_id);
-                    shader = normal_preview::enable(
-                        normal_preview::PreviewTextures {
-                            normal,
-                            normal_id,
-                            metallic_roughness_id,
-                            has_base: base_id.is_some(),
-                        },
-                        material,
-                        light,
-                        shadow,
-                        false,
-                    );
-                    unsafe {
-                        glBegin(0x0004);
-                    }
-                    current = Some(slot);
-                }
-                if !shader {
-                    surface(material, shade);
-                }
-                for &vertex_index in triangle {
-                    if shader {
-                        let n = asset
-                            .mesh
-                            .vertex_normals()
-                            .get(vertex_index as usize)
-                            .copied()
-                            .filter(|n| *n != [0.; 3])
-                            .unwrap_or_else(|| asset.mesh.face_normals()[index]);
-                        unsafe {
-                            glNormal3f(n[0], n[1], n[2]);
-                        }
-                    }
-                    if let Some(uv) = asset.mesh.texcoords().get(vertex_index as usize) {
-                        unsafe {
-                            glTexCoord2f(uv[0], uv[1]);
-                        }
-                    }
-                    vertex(asset.mesh.vertices()[vertex_index as usize]);
-                }
-            }
+            draw_mesh(e, i, asset, light, shadow);
         } else {
             unsafe {
                 glDisable(TEXTURE_2D);
@@ -430,9 +481,11 @@ fn world(
                     vertex(P[v]);
                 }
             }
+            unsafe {
+                glEnd();
+            }
         }
         unsafe {
-            glEnd();
             glDisable(TEXTURE_2D);
         }
         normal_preview::disable();
@@ -489,6 +542,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             }
         })
     });
+    mesh_buffer::retain(&e.scene);
     let geometry = e.dock.geometry_in(w, h);
     let vx = geometry.viewport_x;
     let vw = geometry.viewport_width;

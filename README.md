@@ -123,3 +123,5 @@ Run `cargo test --release -p gana_editor visibility_benchmark -- --ignored --noc
 For a hierarchy benchmark, run `cargo test --release -p gana_editor hierarchy_benchmark -- --ignored --nocapture`. It measures build and query costs on a synthetic scene.
 
 LOD preview uses a 10% distance band to reduce flicker near a switch. The switch remains visible until fading is implemented.
+
+On Windows, run `cargo run -p gana_editor -- --buffer-smoke-test` to compare buffered and immediate rendering. The preview falls back to immediate drawing when buffers or shaders are unavailable.

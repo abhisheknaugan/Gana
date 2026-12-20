@@ -7,6 +7,8 @@ mod editor;
 #[cfg(any(windows, test))]
 mod math;
 #[cfg(windows)]
+mod mesh_buffer;
+#[cfg(windows)]
 mod native;
 #[cfg(windows)]
 mod normal_preview;

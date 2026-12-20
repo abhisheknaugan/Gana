@@ -159,3 +159,5 @@ The Windows preview has CPU frustum culling for transformed bounds. Hierarchical
 The viewport now caches and refits a bounds hierarchy. Occlusion culling and GPU-driven visibility remain open.
 
 Preview LOD selection uses a 10% hysteresis band. Cross-fading and standalone runtime integration remain open.
+
+The Windows preview caches static mesh vertex buffers. Indexed submission and GPU instancing remain open.
