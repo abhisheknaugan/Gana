@@ -202,3 +202,9 @@ The runtime camera rig supports first-person and third-person poses. Third-perso
 CollisionWorld syncs object-local boxes to scene transforms. A sorted X sweep filters candidate trigger pairs, followed by separating-axis tests for transformed boxes, including sheared hierarchies. Sync returns deterministic enter and exit events. Ray queries use local slabs and transform normals back to world space. Invalid syncs leave the previous world intact. Scene boxes can be authored in the editor and saved with prefabs. Swept axis-aligned boxes query transformed colliders, and the character slides against box walls and lands on box surfaces. General shape casts, rigid bodies and contact solving remain open.
 
 Run cargo test --release -p gana_runtime collision_broadphase_benchmark -- --ignored --nocapture for a synthetic benchmark. One local run averaged 1.30 ms per sync of 4096 separated box triggers over 20 iterations. Dense overlaps and moving hierarchies have different costs.
+
+## Translational box dynamics
+
+BoxDynamics advances world-axis-aligned translating boxes against a separate static CollisionWorld. It applies gravity, swept static contacts, restitution and friction. Dynamic pairs use a sorted X sweep and discrete contact correction in stable ID order. Dynamic boxes must not also be in the static world. Angular motion, general shapes, continuous dynamic contacts and scene authoring of dynamic bodies remain open. Dense overlaps can still be expensive.
+
+The release benchmark `cargo test --release -p gana_runtime separated_dynamic_boxes_benchmark -- --ignored --nocapture` measured 2.21 ms before the sweep and 49.5 us after it on one local run with 1024 separated stationary boxes over 50 steps. This synthetic case has no contacts or gravity and does not represent a crowded scene.

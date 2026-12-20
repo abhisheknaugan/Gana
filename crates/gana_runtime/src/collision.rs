@@ -85,6 +85,27 @@ pub struct CollisionWorld {
 }
 
 impl CollisionWorld {
+    // Shapes are sorted by their minimum X coordinate during sync.
+    fn candidates(&self, bounds: [V; 2]) -> impl Iterator<Item = &Shape> {
+        self.shapes
+            .iter()
+            .take_while(move |shape| shape.bounds[0][0] <= bounds[1][0])
+            .filter(move |shape| {
+                (0..3).all(|axis| {
+                    shape.bounds[1][axis] >= bounds[0][axis]
+                        && shape.bounds[0][axis] <= bounds[1][axis]
+                })
+            })
+    }
+
+    fn sweep_bounds(center: V, half: V, direction: V, distance: f32) -> [V; 2] {
+        let end: V = std::array::from_fn(|i| center[i] + direction[i] * distance);
+        [
+            std::array::from_fn(|i| center[i].min(end[i]) - half[i]),
+            std::array::from_fn(|i| center[i].max(end[i]) + half[i]),
+        ]
+    }
+
     pub fn sync(
         &mut self,
         scene: &Scene,
@@ -207,7 +228,8 @@ impl CollisionWorld {
         let direction = direction.map(|v| v / length);
         let unit = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
         let mut best: Option<BoxCastHit> = None;
-        for shape in &self.shapes {
+        let bounds = Self::sweep_bounds(center, half_extents, direction, max_distance);
+        for shape in self.candidates(bounds) {
             if (!include_triggers && shape.spec.trigger) || exclude == Some(shape.spec.object) {
                 continue;
             }
@@ -306,7 +328,8 @@ impl CollisionWorld {
         }
         let direction = direction.map(|v| v / length);
         let mut best: Option<ColliderHit> = None;
-        for shape in &self.shapes {
+        let bounds = Self::sweep_bounds(origin, [0.; 3], direction, max_distance);
+        for shape in self.candidates(bounds) {
             if (!include_triggers && shape.spec.trigger) || exclude == Some(shape.spec.object) {
                 continue;
             }
@@ -479,6 +502,41 @@ mod tests {
             .cast_box([4., 0., 0.], [0.5; 3], [1., 0., 0.], 10., false, Some(3))
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn query_bounds_include_touching_rotated_boxes_and_skip_distant_shapes() {
+        let mut scene = scene();
+        scene.objects[1].transform.rotation[1] = 45.;
+        let specs: Vec<_> = (1..=3)
+            .map(|object| BoxCollider {
+                object,
+                half_extents: [0.5; 3],
+                trigger: false,
+            })
+            .collect();
+        let mut world = CollisionWorld::default();
+        world.sync(&scene, &specs).unwrap();
+        let bounds = CollisionWorld::sweep_bounds([1.5, 0., -2.], [0.; 3], [0., 0., 1.], 4.);
+        let ids: Vec<_> = world
+            .candidates(bounds)
+            .map(|shape| shape.spec.object)
+            .collect();
+        assert_eq!(ids, vec![2]);
+        let hit = world
+            .raycast([1.5, 0., -2.], [0., 0., 1.], 4., false, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.object, 2);
+        assert!(hit.distance < 2.);
+        assert_eq!(
+            world
+                .cast_box([8., 0., -3.], [0.5; 3], [0., 0., 1.], 4., false, None)
+                .unwrap()
+                .unwrap()
+                .object,
+            3
+        );
     }
 
     #[test]

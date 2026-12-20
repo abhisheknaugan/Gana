@@ -1517,7 +1517,17 @@
         "name": "Rigid bodies",
         "checks": [
           {
-            "name": "Implement, test and document Rigid bodies",
+            "name": "Simulate translating boxes with gravity and static contacts",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#falling_box_lands_on_static_floor"
+          },
+          {
+            "name": "Resolve dynamic box contacts with restitution and friction",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#dynamic_contacts_transfer_momentum_and_validate_atomically"
+          },
+          {
+            "name": "Add angular motion and general rigid body shapes",
             "status": "todo"
           }
         ]
