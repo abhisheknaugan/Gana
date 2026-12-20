@@ -1946,6 +1946,11 @@
         "name": "Large-world coordinates",
         "checks": [
           {
+            "name": "Rebase local coordinates from a double-precision origin",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_origin.rs#rebasing_preserves_small_offsets_at_large_world_coordinates"
+          },
+          {
             "name": "Implement, test and document Large-world coordinates",
             "status": "todo"
           }

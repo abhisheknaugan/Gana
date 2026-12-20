@@ -18,6 +18,7 @@ mod texture;
 mod water;
 mod world_catalog;
 mod world_cells;
+mod world_origin;
 mod world_partition;
 pub use affine::Affine;
 pub use collider::{BoxBody, BoxCollider};
@@ -37,6 +38,7 @@ pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 pub use water::{water_mesh, WaterHit};
 pub use world_catalog::WorldCellCatalog;
 pub use world_cells::WorldSceneCells;
+pub use world_origin::WorldOrigin;
 pub use world_partition::{
     CellCoord, PartitionBounds, WorldPartition, MAX_CELLS_PER_ITEM, MAX_WORLD_INDEX_BYTES,
 };

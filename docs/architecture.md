@@ -290,3 +290,7 @@ The editor can open an exported world bundle in a separate read-only viewport. R
 ## World streaming byte budget
 
 An optional byte budget selects nearby cells using their serialized file sizes. Actual loaded byte counts are checked before installation. This limit excludes decoded heap allocations, global data and GPU resources. Move the observer to release cells and admit others.
+
+## World origin frames
+
+WorldOrigin tracks a double-precision origin and converts between world coordinates and local f32 positions. Rebasing returns the shift to subtract from local state. Rendering and physics still need to adopt this frame.
