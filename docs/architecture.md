@@ -46,6 +46,8 @@ Reparenting in the editor preserves the world pose by default. The core computes
 
 ## Static assets
 
+Version 1 prefabs store one hierarchy in a separate file using the scene serializer. Capture resets the root transform and retains child local transforms. Instantiation remaps object IDs, shares mesh assets and copies source links after validation. Instances are independent copies in this version. Live prefab synchronization and overrides remain future work.
+
 The project catalog scans a user-selected folder for glTF and GLB source files without importing them. It stores sorted relative paths and file sizes, skips symbolic links and limits traversal. Converted scene assets remain separate from this read-only index.
 
 Scene format version 11 adds per-material packed metallic-roughness texture bindings. The preview samples the linear green and blue channels respectively, multiplying the material factors. Older scenes retain their existing content IDs when no packed map is present. The conversion cache version changes with the mesh representation.

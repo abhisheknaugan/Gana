@@ -13,6 +13,10 @@ pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 /// Write beside the destination and replace it only after the new data is complete.
 pub fn save(path: &Path, scene: &Scene) -> Result<(), String> {
     let data = encode(scene)?;
+    save_text(path, &data)
+}
+
+pub(crate) fn save_text(path: &Path, data: &str) -> Result<(), String> {
     let name = path.file_name().ok_or("Scene path has no file name")?;
     for attempt in 0..100 {
         let mut temp_name = name.to_os_string();

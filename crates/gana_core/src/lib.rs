@@ -7,6 +7,7 @@ mod lighting;
 mod material;
 mod mesh;
 mod mesh_io;
+pub mod prefab;
 pub mod scene_io;
 mod sources;
 mod texture;

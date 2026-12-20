@@ -656,6 +656,16 @@
           {
             "name": "Implement, test and document Prefabs",
             "status": "todo"
+          },
+          {
+            "name": "Prefab hierarchies round-trip and remap object IDs",
+            "status": "done",
+            "evidence": "crates/gana_core/src/prefab.rs#prefab_round_trip_and_instances_remap_hierarchy"
+          },
+          {
+            "name": "Invalid prefabs leave the scene unchanged",
+            "status": "done",
+            "evidence": "crates/gana_core/src/prefab.rs#invalid_prefabs_and_transforms_leave_scene_unchanged"
           }
         ]
       },
