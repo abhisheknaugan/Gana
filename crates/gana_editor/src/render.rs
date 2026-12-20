@@ -332,11 +332,24 @@ const EDGES: [[usize; 2]; 12] = [
     [2, 6],
     [3, 7],
 ];
+fn object_visible(e: &Editor, id: u64) -> bool {
+    !e.hidden_objects.contains(&id) && e.play.as_ref().is_none_or(|p| p.object_visible(id))
+}
+
+pub fn visibility_key(e: &Editor) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    for object in &e.scene.objects {
+        object_visible(e, object.id).hash(&mut hash);
+    }
+    hash.finish()
+}
+
 pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine], clip: [f32; 16]) {
     instancing::begin_shadow_pass();
     let assets: HashMap<_, _> = e.scene.assets.iter().map(|a| (a.id, a)).collect();
     let groups = instancing::groups(e.scene.objects.iter().enumerate().filter_map(|(i, o)| {
-        if e.hidden_objects.contains(&o.id) {
+        if !object_visible(e, o.id) {
             return None;
         }
         let asset = *assets.get(&o.mesh?)?;
@@ -375,7 +388,7 @@ pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine], clip: [f32;
         }
     }
     for (i, (object, transform)) in e.scene.objects.iter().zip(transforms).enumerate() {
-        if drawn[i] || e.hidden_objects.contains(&object.id) {
+        if drawn[i] || !object_visible(e, object.id) {
             continue;
         }
         let asset = object.mesh.and_then(|id| assets.get(&id));
@@ -1321,7 +1334,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             .filter_map(|i| {
                 let world = transforms[i];
                 let object = &e.scene.objects[i];
-                if e.hidden_objects.contains(&object.id) {
+                if !object_visible(e, object.id) {
                     return None;
                 }
                 let previous = history[i].and_then(|(id, base, selected)| {
@@ -1343,6 +1356,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             &transforms,
             e.camera,
             vw as f32 / vh as f32,
+            visibility_key(e),
             |clip| shadow_geometry(e, &transforms, clip),
         );
     }

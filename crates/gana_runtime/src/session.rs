@@ -190,11 +190,24 @@ impl PlaySession {
     /// Compile and start a graph before replacing the active graph.
     pub fn attach_graph(&mut self, graph: &Graph) -> Result<(), String> {
         let program = graph.compile()?;
+        for node in &graph.nodes {
+            if let crate::NodeKind::SetVisible(id) = node.kind {
+                if !self.scene.objects.iter().any(|object| object.id == id) {
+                    return Err(format!("Graph references missing object {id}"));
+                }
+            }
+        }
         let mut state = GraphState::default();
         let signals = program.run(GraphEvent::Start, &mut state)?;
         self.graph = Some((program, state));
         self.graph_signals = signals;
         Ok(())
+    }
+
+    /// Visibility affects rendering only. Colliders remain active.
+    pub fn object_visible(&self, id: u64) -> bool {
+        self.graph_state()
+            .is_none_or(|state| state.object_visible(id))
     }
 
     pub fn graph_state(&self) -> Option<&GraphState> {
@@ -483,6 +496,70 @@ mod tests {
             ..Default::default()
         };
         assert!(PlaySession::new(&invalid, [0.; 3]).is_err());
+    }
+
+    #[test]
+    fn graph_visibility_changes_on_start_and_tick_without_changing_scene() {
+        use crate::{DataLink, ExecLink, ExecPort, GraphNode, NodeKind};
+        use gana_core::{SceneObject, Transform};
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 42,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Door".into(),
+            transform: Transform::default(),
+        });
+        let graph = Graph {
+            nodes: [
+                (1, NodeKind::Start),
+                (2, NodeKind::Bool(false)),
+                (3, NodeKind::SetVisible(42)),
+                (4, NodeKind::Tick),
+                (5, NodeKind::Bool(true)),
+                (6, NodeKind::SetVisible(42)),
+            ]
+            .into_iter()
+            .map(|(id, kind)| GraphNode { id, kind })
+            .collect(),
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 3,
+                },
+                ExecLink {
+                    from: 4,
+                    port: ExecPort::Next,
+                    to: 6,
+                },
+            ],
+            data: vec![
+                DataLink {
+                    from: 2,
+                    to: 3,
+                    input: 0,
+                },
+                DataLink {
+                    from: 5,
+                    to: 6,
+                    input: 0,
+                },
+            ],
+        };
+        let restored = Graph::decode(&graph.encode().unwrap()).unwrap();
+        let mut play = PlaySession::new(&scene, [0., 2., 0.]).unwrap();
+        play.attach_graph(&restored).unwrap();
+        assert!(!play.object_visible(42));
+        assert!(play.object_visible(7));
+        play.advance(1. / 60.).unwrap();
+        assert!(play.object_visible(42));
+        assert_eq!(play.scene(), &scene);
+        let mut invalid = restored;
+        invalid.nodes[2].kind = NodeKind::SetVisible(99);
+        assert!(play.attach_graph(&invalid).is_err());
+        assert!(play.object_visible(42));
     }
 
     #[test]

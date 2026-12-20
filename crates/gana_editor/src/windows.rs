@@ -818,6 +818,11 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::GraphAddGreater => Some(NodeKind::Greater),
         Command::GraphAddBranch => Some(NodeKind::Branch),
         Command::GraphAddEmit => Some(NodeKind::Emit(1)),
+        Command::GraphAddVisible => Some(NodeKind::SetVisible(
+            e.selected
+                .and_then(|i| e.scene.objects.get(i))
+                .map_or(1, |o| o.id),
+        )),
         _ => None,
     };
     if let Some(kind) = kind {
@@ -1067,6 +1072,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphAddOr
         | Command::GraphAddGreater
         | Command::GraphAddBranch
+        | Command::GraphAddVisible
         | Command::GraphAddEmit
         | Command::GraphBind
         | Command::GraphEditScene
@@ -1832,7 +1838,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 shadows::invalidate();
                                 glFinish();
                                 let start = Instant::now();
-                                shadows::update(&win.editor.scene, &transforms, win.editor.camera, 1.6, |clip| render::shadow_geometry(&win.editor, &transforms, clip));
+                                shadows::update(&win.editor.scene, &transforms, win.editor.camera, 1.6, render::visibility_key(&win.editor), |clip| render::shadow_geometry(&win.editor, &transforms, clip));
                                 glFinish();
                                 if iteration > 0 { samples.push(start.elapsed()); }
                             }

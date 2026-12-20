@@ -1816,6 +1816,11 @@
         "name": "Runtime execution",
         "checks": [
           {
+            "name": "Scene object visibility from graphs",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#graph_visibility_changes_on_start_and_tick_without_changing_scene"
+          },
+          {
             "name": "Start the saved scene graph and reject invalid programs",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#scene_graph_starts_from_saved_layout_and_rejects_invalid_programs"

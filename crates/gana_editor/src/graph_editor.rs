@@ -58,6 +58,7 @@ pub fn title(kind: NodeKind) -> String {
         NodeKind::Or => "Or".into(),
         NodeKind::Branch => "Branch".into(),
         NodeKind::Emit(v) => format!("Signal {v}"),
+        NodeKind::SetVisible(v) => format!("Set visible {v}"),
     }
 }
 
@@ -272,6 +273,7 @@ impl GraphEditor {
             NodeKind::Bool(v) => v.to_string(),
             NodeKind::GetNumber(v) | NodeKind::SetNumber(v) => v.to_string(),
             NodeKind::Emit(v) => v.to_string(),
+            NodeKind::SetVisible(v) => v.to_string(),
             NodeKind::EveryTicks(v) | NodeKind::AfterTicks(v) => v.to_string(),
             _ => return Err("This node has no editable value".into()),
         };
@@ -340,6 +342,12 @@ impl GraphEditor {
                     NodeKind::SetNumber(slot)
                 }
             }
+            NodeKind::SetVisible(_) => NodeKind::SetVisible(
+                text.parse::<u64>()
+                    .ok()
+                    .filter(|v| *v > 0)
+                    .ok_or("Enter a positive object ID")?,
+            ),
             NodeKind::Emit(_) => {
                 NodeKind::Emit(text.parse().map_err(|_| "Enter a nonnegative signal ID")?)
             }
@@ -417,6 +425,9 @@ impl GraphEditor {
             NodeKind::Bool(v) => NodeKind::Bool(!v),
             NodeKind::GetNumber(v) => NodeKind::GetNumber((v as i32 + delta).clamp(0, 63) as u16),
             NodeKind::SetNumber(v) => NodeKind::SetNumber((v as i32 + delta).clamp(0, 63) as u16),
+            NodeKind::SetVisible(v) => {
+                NodeKind::SetVisible(v.saturating_add_signed(i64::from(delta)).max(1))
+            }
             NodeKind::Emit(v) => {
                 NodeKind::Emit((v as i64 + delta as i64).clamp(0, u32::MAX as i64) as u32)
             }

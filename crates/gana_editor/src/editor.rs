@@ -53,6 +53,7 @@ pub enum Command {
     GraphAddGreater,
     GraphAddBranch,
     GraphAddEmit,
+    GraphAddVisible,
     GraphDelete,
     GraphIncrease,
     GraphDecrease,
@@ -174,7 +175,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 161] = [
+pub const COMMANDS: [(Command, &str, &str); 162] = [
     (
         Command::SaveNavigationPreview,
         "Save terrain navigation",
@@ -243,6 +244,7 @@ pub const COMMANDS: [(Command, &str, &str); 161] = [
     (Command::GraphAddGreater, "Add graph comparison", ""),
     (Command::GraphAddBranch, "Add graph branch", ""),
     (Command::GraphAddEmit, "Add graph signal", ""),
+    (Command::GraphAddVisible, "Add graph set visibility", ""),
     (Command::GraphDelete, "Delete graph node", ""),
     (Command::GraphIncrease, "Increase graph value", ""),
     (Command::GraphDecrease, "Decrease graph value", ""),

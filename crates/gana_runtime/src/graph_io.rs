@@ -31,6 +31,7 @@ impl Graph {
                 NodeKind::And => "and".into(),
                 NodeKind::Or => "or".into(),
                 NodeKind::SetNumber(v) => format!("set {v}"),
+                NodeKind::SetVisible(v) => format!("set-visible {v}"),
                 NodeKind::Branch => "branch".into(),
                 NodeKind::Emit(v) => format!("emit {v}"),
             };
@@ -83,6 +84,9 @@ impl Graph {
                         ["bool", "1"] => NodeKind::Bool(true),
                         ["get", v] => NodeKind::GetNumber(v.parse().map_err(|_| invalid())?),
                         ["set", v] => NodeKind::SetNumber(v.parse().map_err(|_| invalid())?),
+                        ["set-visible", v] => {
+                            NodeKind::SetVisible(v.parse().map_err(|_| invalid())?)
+                        }
                         ["add"] => NodeKind::Add,
                         ["subtract"] => NodeKind::Subtract,
                         ["multiply"] => NodeKind::Multiply,

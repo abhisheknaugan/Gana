@@ -610,3 +610,7 @@ Set player start from view stores the current camera direction and feet position
 ## Standalone mouse look
 
 The Windows player captures relative mouse movement after a click. Escape releases the mouse, and a second press closes the player. Focus loss and pause release capture. Right-drag remains available if raw input registration fails.
+
+## Graph visibility
+
+A Set visibility node takes an object ID and a boolean. During play it changes the object's rendering and shadow casting. Colliders remain active. Missing object IDs are rejected when the graph starts.

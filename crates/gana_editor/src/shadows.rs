@@ -354,6 +354,7 @@ pub fn update(
     transforms: &[Affine],
     camera: Camera,
     aspect: f32,
+    visibility_key: u64,
     mut draw: impl FnMut([f32; 16]),
 ) {
     MAPS.with(|cell| {
@@ -383,6 +384,7 @@ pub fn update(
         }
         let maps = state.as_mut().unwrap();
         let mut hash = DefaultHasher::new();
+        visibility_key.hash(&mut hash);
         for v in scene.lighting.direction { v.to_bits().hash(&mut hash); }
         for (object, transform) in scene.objects.iter().zip(transforms) {
             object.mesh.hash(&mut hash);

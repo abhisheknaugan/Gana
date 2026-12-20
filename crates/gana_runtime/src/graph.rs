@@ -34,6 +34,7 @@ pub enum NodeKind {
     And,
     Or,
     SetNumber(u16),
+    SetVisible(u64),
     Branch,
     Emit(u32),
 }
@@ -63,7 +64,7 @@ impl NodeKind {
             Self::Not => &[Bool],
             Self::And | Self::Or => &[Bool, Bool],
             Self::SetNumber(_) => &[Number],
-            Self::Branch => &[Bool],
+            Self::Branch | Self::SetVisible(_) => &[Bool],
             _ => &[],
         }
     }
@@ -71,6 +72,7 @@ impl NodeKind {
         matches!(
             self,
             Self::SetNumber(_)
+                | Self::SetVisible(_)
                 | Self::Branch
                 | Self::Emit(_)
                 | Self::EveryTicks(_)
@@ -82,6 +84,7 @@ impl NodeKind {
             Self::Start
             | Self::Tick
             | Self::SetNumber(_)
+            | Self::SetVisible(_)
             | Self::Emit(_)
             | Self::EveryTicks(_)
             | Self::AfterTicks(_) => port == ExecPort::Next,
@@ -135,6 +138,7 @@ pub enum GraphEvent {
 pub struct GraphState {
     numbers: [f32; GRAPH_VARIABLES],
     ticks: u64,
+    visibility: BTreeMap<u64, bool>,
 }
 
 impl Default for GraphState {
@@ -142,11 +146,15 @@ impl Default for GraphState {
         Self {
             numbers: [0.; GRAPH_VARIABLES],
             ticks: 0,
+            visibility: BTreeMap::new(),
         }
     }
 }
 
 impl GraphState {
+    pub fn object_visible(&self, id: u64) -> bool {
+        self.visibility.get(&id).copied().unwrap_or(true)
+    }
     pub fn ticks(&self) -> u64 {
         self.ticks
     }
@@ -217,7 +225,10 @@ impl Graph {
             if node.id == 0
                 || nodes.insert(node.id, node.kind).is_some()
                 || matches!(node.kind, NodeKind::Number(v) if !v.is_finite())
-                || matches!(node.kind, NodeKind::EveryTicks(0) | NodeKind::AfterTicks(0))
+                || matches!(
+                    node.kind,
+                    NodeKind::EveryTicks(0) | NodeKind::AfterTicks(0) | NodeKind::SetVisible(0)
+                )
                 || matches!(node.kind, NodeKind::GetNumber(s) | NodeKind::SetNumber(s) if s as usize >= GRAPH_VARIABLES)
             {
                 return Err("Invalid graph node".into());
@@ -387,6 +398,14 @@ impl Program {
                             return Err("Expected number".into());
                         };
                         next_state.set_number(slot, value)?;
+                    }
+                    NodeKind::SetVisible(object) => {
+                        let source = self.data[&(id, 0)];
+                        let Value::Bool(value) = self.evaluate(source, &next_state, &mut cache)?
+                        else {
+                            return Err("Expected boolean".into());
+                        };
+                        next_state.visibility.insert(object, value);
                     }
                     NodeKind::Branch => {
                         let source = self.data[&(id, 0)];
