@@ -13,6 +13,7 @@ mod ik;
 mod input;
 mod morph;
 mod navigation;
+mod particles;
 mod retarget;
 mod root_motion;
 mod session;
@@ -44,6 +45,7 @@ pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
     NavObstacles, NavPath, NavPoint,
 };
+pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, ParticleStep};
 pub use retarget::Retargeter;
 pub use root_motion::{root_motion, RootMotion};
 pub use session::PlaySession;

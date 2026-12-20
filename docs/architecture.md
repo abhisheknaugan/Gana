@@ -426,3 +426,7 @@ Spherical zones blend reverb settings by listener distance. The strongest overla
 ## Wave audio import
 
 The WAV importer supports mono and stereo PCM at 8, 16, 24 and 32 bits and 32-bit float. It validates RIFF chunks and sample layout.
+
+## Particle simulation
+
+Particle emitters use a fixed timestep, seeded randomness and a bounded pool. They expose position, size and color instances for rendering, with gravity, drag, cone emission and lifetime interpolation.

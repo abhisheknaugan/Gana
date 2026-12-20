@@ -1,0 +1,250 @@
+type V = [f32; 3];
+fn add(a: V, b: V) -> V {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+fn mul(a: V, s: f32) -> V {
+    a.map(|v| v * s)
+}
+fn cross(a: V, b: V) -> V {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn unit(a: V) -> Option<V> {
+    let n = a.iter().map(|v| v * v).sum::<f32>().sqrt();
+    (n.is_finite() && n > 1e-6).then(|| mul(a, 1. / n))
+}
+
+#[derive(Clone, Debug)]
+pub struct EmitterSettings {
+    pub capacity: usize,
+    pub rate: f32,
+    pub lifetime: [f32; 2],
+    pub speed: [f32; 2],
+    pub direction: V,
+    pub cone_radians: f32,
+    pub gravity: V,
+    pub drag: f32,
+    pub size: [f32; 2],
+    pub color_start: [f32; 4],
+    pub color_end: [f32; 4],
+}
+impl Default for EmitterSettings {
+    fn default() -> Self {
+        Self {
+            capacity: 4096,
+            rate: 40.,
+            lifetime: [0.5, 1.5],
+            speed: [1., 3.],
+            direction: [0., 1., 0.],
+            cone_radians: 0.4,
+            gravity: [0., -9.81, 0.],
+            drag: 0.,
+            size: [0.1, 0.01],
+            color_start: [1.; 4],
+            color_end: [1., 1., 1., 0.],
+        }
+    }
+}
+impl EmitterSettings {
+    fn validate(&self) -> Result<(), String> {
+        let range = |r: [f32; 2]| r.iter().all(|v| v.is_finite()) && r[0] >= 0. && r[1] >= r[0];
+        if !(1..=100_000).contains(&self.capacity)
+            || !self.rate.is_finite()
+            || !(0. ..=1e6).contains(&self.rate)
+            || !range(self.lifetime)
+            || self.lifetime[0] < 1e-4
+            || self.lifetime[1] > 3600.
+            || !range(self.speed)
+            || self.speed[1] > 1e5
+            || unit(self.direction).is_none()
+            || !self.cone_radians.is_finite()
+            || !(0. ..=std::f32::consts::PI).contains(&self.cone_radians)
+            || !self.gravity.iter().all(|v| v.is_finite() && v.abs() <= 1e5)
+            || !self.drag.is_finite()
+            || !(0. ..=100.).contains(&self.drag)
+            || !self
+                .size
+                .iter()
+                .all(|v| v.is_finite() && (0. ..=1e4).contains(v))
+            || !self
+                .color_start
+                .iter()
+                .chain(&self.color_end)
+                .all(|v| v.is_finite() && (0. ..=1.).contains(v))
+        {
+            return Err("Invalid particle emitter settings".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Particle {
+    position: V,
+    velocity: V,
+    age: f32,
+    lifetime: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParticleInstance {
+    pub position: V,
+    pub size: f32,
+    pub color: [f32; 4],
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ParticleStep {
+    pub steps: usize,
+    pub spawned: usize,
+    pub dropped_seconds: f64,
+}
+
+/// Deterministic fixed-step CPU particle simulation with a bounded pool.
+pub struct ParticleEmitter {
+    settings: EmitterSettings,
+    particles: Vec<Particle>,
+    random: u64,
+    emission: f64,
+    accumulator: f64,
+    pub emitting: bool,
+}
+impl ParticleEmitter {
+    pub fn new(settings: EmitterSettings, seed: u64) -> Result<Self, String> {
+        settings.validate()?;
+        let capacity = settings.capacity;
+        Ok(Self {
+            settings,
+            particles: Vec::with_capacity(capacity),
+            random: seed.max(1),
+            emission: 0.,
+            accumulator: 0.,
+            emitting: true,
+        })
+    }
+    fn random(&mut self) -> f32 {
+        let mut x = self.random;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.random = x;
+        (x >> 40) as f32 / 16_777_216.
+    }
+    fn spawn(&mut self, origin: V) {
+        let axis = unit(self.settings.direction).unwrap();
+        let helper = if axis[1].abs() < 0.9 {
+            [0., 1., 0.]
+        } else {
+            [1., 0., 0.]
+        };
+        let u = unit(cross(axis, helper)).unwrap();
+        let v = cross(axis, u);
+        let cos = 1. - self.random() * (1. - self.settings.cone_radians.cos());
+        let sin = (1. - cos * cos).max(0.).sqrt();
+        let angle = self.random() * std::f32::consts::TAU;
+        let dir = add(
+            mul(axis, cos),
+            add(mul(u, sin * angle.cos()), mul(v, sin * angle.sin())),
+        );
+        let speed = self.settings.speed[0]
+            + self.random() * (self.settings.speed[1] - self.settings.speed[0]);
+        let lifetime = self.settings.lifetime[0]
+            + self.random() * (self.settings.lifetime[1] - self.settings.lifetime[0]);
+        self.particles.push(Particle {
+            position: origin,
+            velocity: mul(dir, speed),
+            age: 0.,
+            lifetime,
+        });
+    }
+    pub fn burst(&mut self, count: usize, origin: V) -> Result<usize, String> {
+        if !origin.iter().all(|v| v.is_finite() && v.abs() <= 1e9) {
+            return Err("Invalid emitter position".into());
+        }
+        let count = count.min(self.settings.capacity - self.particles.len());
+        for _ in 0..count {
+            self.spawn(origin);
+        }
+        Ok(count)
+    }
+    pub fn advance(&mut self, elapsed: f64, origin: V) -> Result<ParticleStep, String> {
+        if !elapsed.is_finite()
+            || elapsed < 0.
+            || !origin.iter().all(|v| v.is_finite() && v.abs() <= 1e9)
+        {
+            return Err("Invalid particle step".into());
+        }
+        const DT: f64 = 1. / 120.;
+        let total = self.accumulator + elapsed;
+        let accepted = total.min(DT * 32.);
+        let mut result = ParticleStep {
+            dropped_seconds: total - accepted,
+            ..Default::default()
+        };
+        self.accumulator = accepted;
+        while self.accumulator + 1e-12 >= DT {
+            let dt = DT as f32;
+            let damping = (-self.settings.drag * dt).exp();
+            self.particles.retain_mut(|p| {
+                p.age += dt;
+                if p.age >= p.lifetime {
+                    return false;
+                }
+                p.velocity = mul(add(p.velocity, mul(self.settings.gravity, dt)), damping);
+                p.position = add(p.position, mul(p.velocity, dt));
+                p.position.iter().all(|v| v.is_finite())
+            });
+            if self.emitting {
+                self.emission += f64::from(self.settings.rate) * DT;
+                let requested = self.emission.floor() as usize;
+                self.emission -= requested as f64;
+                result.spawned += self.burst(requested, origin)?;
+            }
+            self.accumulator = (self.accumulator - DT).max(0.);
+            result.steps += 1;
+        }
+        Ok(result)
+    }
+    pub fn instances(&self, output: &mut Vec<ParticleInstance>) {
+        output.clear();
+        output.extend(self.particles.iter().map(|p| {
+            let t = (p.age / p.lifetime).clamp(0., 1.);
+            ParticleInstance {
+                position: p.position,
+                size: self.settings.size[0] * (1. - t) + self.settings.size[1] * t,
+                color: std::array::from_fn(|i| {
+                    self.settings.color_start[i] * (1. - t) + self.settings.color_end[i] * t
+                }),
+            }
+        }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn deterministic_fixed_steps_and_bounded_capacity() {
+        let config = EmitterSettings {
+            capacity: 4,
+            rate: 120.,
+            ..Default::default()
+        };
+        let mut a = ParticleEmitter::new(config.clone(), 42).unwrap();
+        let mut b = ParticleEmitter::new(config, 42).unwrap();
+        a.advance(1. / 30., [0.; 3]).unwrap();
+        for _ in 0..4 {
+            b.advance(1. / 120., [0.; 3]).unwrap();
+        }
+        let (mut x, mut y) = (Vec::new(), Vec::new());
+        a.instances(&mut x);
+        b.instances(&mut y);
+        assert_eq!(x, y);
+        assert_eq!(x.len(), 4);
+        assert_eq!(a.burst(20, [0.; 3]).unwrap(), 0);
+        assert!(a.advance(10., [0.; 3]).unwrap().dropped_seconds > 9.);
+    }
+}

@@ -2395,6 +2395,11 @@
         "name": "Particle systems",
         "checks": [
           {
+            "name": "Bounded deterministic CPU particle emitters",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/particles.rs#deterministic_fixed_steps_and_bounded_capacity"
+          },
+          {
             "name": "Implement, test and document Particle systems",
             "status": "todo"
           }
