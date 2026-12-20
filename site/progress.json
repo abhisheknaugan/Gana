@@ -1953,6 +1953,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Export new world bundles without overwriting existing directories",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_store.rs#world_bundle_exports_and_streams_overhanging_hierarchies"
+          },
+          {
             "name": "Save and load individual scene cells",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_store.rs#cell_scene_round_trips_through_background_loader"
