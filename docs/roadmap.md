@@ -163,3 +163,5 @@ Preview LOD selection uses a 10% hysteresis band. Cross-fading and standalone ru
 The Windows preview caches indexed static mesh buffers. GPU instancing remains open.
 
 The Windows preview instances repeated imported meshes with matching LOD assets. Selection, material overrides and shadow maps use the individual path. Standalone runtime instancing remains open.
+
+The preview caches instance transforms and updates small changes by range. Standalone renderer integration remains open.

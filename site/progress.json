@@ -946,6 +946,11 @@
             "evidence": "crates/gana_editor/src/windows.rs#instance_bench"
           },
           {
+            "name": "Reuse and partially update instance transforms",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/instancing.rs#changed_ranges_coalesce_adjacent_transforms"
+          },
+          {
             "name": "Integrate instancing into the standalone renderer",
             "status": "todo"
           }

@@ -368,6 +368,7 @@ fn draw_instances(
     transforms: &[gana_core::Affine],
     asset: &gana_core::MeshAsset,
     indices: &[usize],
+    chunk: usize,
     light: SceneLighting,
     shadow: Option<(u32, [f32; 16], f32)>,
 ) -> bool {
@@ -375,9 +376,9 @@ fn draw_instances(
         return false;
     };
     let worlds: Vec<_> = indices.iter().map(|&i| transforms[i]).collect();
-    if !instancing::upload(&worlds) {
+    let Some(instances) = instancing::upload((asset.id, chunk), &worlds) else {
         return false;
-    }
+    };
     for &run in runs.iter() {
         let (_, shader) = bind_mesh_material(e, indices[0], asset, run.slot, light, shadow, true);
         if !shader {
@@ -385,7 +386,7 @@ fn draw_instances(
             bind_texture(None);
             return false;
         }
-        instancing::draw(buffers, run, indices.len());
+        instancing::draw(buffers, instances, run, indices.len());
     }
     normal_preview::disable();
     bind_texture(None);
@@ -477,8 +478,10 @@ fn world(
     }));
     let mut drawn = vec![false; transforms.len()];
     for (asset, indices) in groups {
-        for chunk in indices.chunks(instancing::MAX_INSTANCES) {
-            if chunk.len() >= 2 && draw_instances(e, transforms, asset, chunk, light, shadow) {
+        for (number, chunk) in indices.chunks(instancing::MAX_INSTANCES).enumerate() {
+            if chunk.len() >= 2
+                && draw_instances(e, transforms, asset, chunk, number, light, shadow)
+            {
                 for &i in chunk {
                     drawn[i] = true;
                 }

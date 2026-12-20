@@ -1220,7 +1220,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         let height = (h - TOP - BOTTOM).max(1);
                         let mut batched = vec![0u8; width as usize * height as usize * 4];
                         let mut individual = vec![0u8; batched.len()];
+                        let before = instancing::cache_stats();
                         render::draw(&win.editor, w, h, win.font);
+                        let reused = instancing::cache_stats();
                         glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, batched.as_mut_ptr().cast());
                         instancing::force_off(true);
                         render::draw(&win.editor, w, h, win.font);
@@ -1231,6 +1233,20 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         println!("Instancing smoke test -- {} draws, {different} differing pixels", instancing::draw_count());
                         if instancing::draw_count() == 0 || different > (width as usize * height as usize / 2000).max(10) {
                             win.smoke_error = Some("Instanced rendering differs from individual rendering or no instanced draw occurred".into());
+                        }
+                        win.editor.scene.objects[0].transform.position[1] += 0.2;
+                        render::draw(&win.editor, w, h, win.font);
+                        let changed = instancing::cache_stats();
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, batched.as_mut_ptr().cast());
+                        instancing::force_off(true);
+                        render::draw(&win.editor, w, h, win.font);
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, individual.as_mut_ptr().cast());
+                        instancing::force_off(false);
+                        let moved_different = batched.as_chunks::<4>().0.iter().zip(individual.as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 4)).count();
+                        win.editor.scene.objects[0].transform.position[1] -= 0.2;
+                        if reused.1 <= before.1 || changed.2 <= reused.2 || moved_different > (width as usize * height as usize / 2000).max(10) {
+                            win.smoke_error = Some("Instance cache did not reuse or correctly update transforms".into());
                         }
                     }
                     SwapBuffers(win.dc);
@@ -1705,7 +1721,10 @@ fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
 }
 pub fn run() -> Result<(), String> {
     let instance_bench = std::env::args().any(|a| a == "--instancing-bench");
-    let instance_smoke = std::env::args().any(|a| a == "--instancing-smoke-test");
+    let unshadowed_instance_smoke =
+        std::env::args().any(|a| a == "--instancing-unshadowed-smoke-test");
+    let instance_smoke =
+        unshadowed_instance_smoke || std::env::args().any(|a| a == "--instancing-smoke-test");
     let buffer_smoke = std::env::args().any(|a| a == "--buffer-smoke-test");
     let buffer_bench = std::env::args().any(|a| a == "--buffer-bench");
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
@@ -1823,6 +1842,9 @@ pub fn run() -> Result<(), String> {
         editor.selected = None;
         editor.camera = Default::default();
         editor.camera.position = V3(7., 9., 9.);
+        if unshadowed_instance_smoke {
+            editor.scene.lighting.shadows = false;
+        }
     }
     if buffer_bench || instance_bench {
         use gana_core::{Mesh, MeshAsset, SceneObject, Transform};

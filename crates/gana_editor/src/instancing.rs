@@ -10,11 +10,13 @@ use std::{
 const ARRAY: u32 = 0x8892;
 const ELEMENT: u32 = 0x8893;
 const STRIDE: i32 = 100;
+const CACHE_BUDGET: usize = 32 * 1024 * 1024;
 pub const MAX_INSTANCES: usize = 65_535;
 type Gen = unsafe extern "system" fn(i32, *mut u32);
 type Delete = unsafe extern "system" fn(i32, *const u32);
 type Bind = unsafe extern "system" fn(u32, u32);
 type Data = unsafe extern "system" fn(u32, isize, *const c_void, u32);
+type SubData = unsafe extern "system" fn(u32, isize, isize, *const c_void);
 type Size = unsafe extern "system" fn(u32, u32, *mut i32);
 type Pointer = unsafe extern "system" fn(u32, i32, u32, u8, i32, *const c_void);
 type Enable = unsafe extern "system" fn(u32);
@@ -27,6 +29,7 @@ struct Api {
     delete: Delete,
     bind: Bind,
     data: Data,
+    sub_data: SubData,
     size: Size,
     pointer: Pointer,
     enable: Enable,
@@ -55,6 +58,7 @@ unsafe fn load() -> Option<Api> {
         delete: proc!("glDeleteBuffers", Delete),
         bind: proc!("glBindBuffer", Bind),
         data: proc!("glBufferData", Data),
+        sub_data: proc!("glBufferSubData", SubData),
         size: proc!("glGetBufferParameteriv", Size),
         pointer: proc!("glVertexAttribPointer", Pointer),
         enable: proc!("glEnableVertexAttribArray", Enable),
@@ -67,12 +71,19 @@ unsafe fn load() -> Option<Api> {
 #[derive(Default)]
 struct State {
     api: Option<Option<Api>>,
+    batches: HashMap<(u64, usize), Batch>,
+    clock: u64,
+}
+struct Batch {
     buffer: u32,
+    worlds: Vec<Affine>,
+    used: u64,
 }
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
     static OFF: Cell<bool> = const { Cell::new(false) };
     static DRAWS: Cell<usize> = const { Cell::new(0) };
+    static STATS: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
 }
 
 pub fn force_off(off: bool) {
@@ -80,6 +91,36 @@ pub fn force_off(off: bool) {
 }
 pub fn draw_count() -> usize {
     DRAWS.get()
+}
+pub fn cache_stats() -> (usize, usize, usize) {
+    STATS.get()
+}
+
+fn changed_ranges(old: &[Affine], new: &[Affine]) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    while i < old.len().min(new.len()) {
+        if old[i] == new[i] {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < old.len().min(new.len()) && old[i] != new[i] {
+            i += 1;
+        }
+        ranges.push(start..i);
+    }
+    ranges
+}
+
+fn pack(worlds: &[Affine]) -> Option<Vec<f32>> {
+    let mut data = Vec::with_capacity(worlds.len() * 25);
+    for &world in worlds {
+        let normal = world.normal_transform()?;
+        data.extend(world.matrix());
+        data.extend(normal.basis.into_iter().flatten());
+    }
+    Some(data)
 }
 
 /// Preserve first-seen order and allocate member lists only for repeated meshes.
@@ -106,44 +147,103 @@ pub fn groups<'a>(
         .collect()
 }
 
-/// Upload model and inverse-transpose normal matrices for one batch.
-pub fn upload(worlds: &[Affine]) -> bool {
+/// Reuse unchanged instance data, or upload model and normal matrices.
+pub fn upload(key: (u64, usize), worlds: &[Affine]) -> Option<u32> {
     if OFF.get() || worlds.len() < 2 || worlds.len() > MAX_INSTANCES {
-        return false;
+        return None;
     }
     STATE.with(|state| {
         let mut state = state.borrow_mut();
-        let Some(api) = *state.api.get_or_insert_with(|| unsafe { load() }) else {
-            return false;
-        };
-        let mut data = Vec::<f32>::with_capacity(worlds.len() * 25);
-        for &world in worlds {
-            let Some(normal) = world.normal_transform() else {
-                return false;
-            };
-            data.extend(world.matrix());
-            data.extend(normal.basis.into_iter().flatten());
+        let api = (*state.api.get_or_insert_with(|| unsafe { load() }))?;
+        state.clock = state.clock.wrapping_add(1);
+        let now = state.clock;
+        if let Some(batch) = state.batches.get_mut(&key) {
+            if batch.worlds == worlds {
+                batch.used = now;
+                let (uploads, hits, partial) = STATS.get();
+                STATS.set((uploads, hits + 1, partial));
+                return Some(batch.buffer);
+            }
+            if batch.worlds.len() == worlds.len() {
+                let ranges = changed_ranges(&batch.worlds, worlds);
+                let count: usize = ranges.iter().map(|r| r.len()).sum();
+                if ranges.len() <= 16 && count <= (worlds.len() / 4).max(1) {
+                    let updates: Option<Vec<_>> = ranges
+                        .iter()
+                        .map(|r| Some((r.start, pack(&worlds[r.clone()])?)))
+                        .collect();
+                    let updates = updates?;
+                    unsafe {
+                        (api.bind)(ARRAY, batch.buffer);
+                        for (start, data) in &updates {
+                            (api.sub_data)(
+                                ARRAY,
+                                (start * STRIDE as usize) as isize,
+                                std::mem::size_of_val(data.as_slice()) as isize,
+                                data.as_ptr().cast(),
+                            );
+                        }
+                        (api.bind)(ARRAY, 0);
+                    }
+                    batch.worlds.copy_from_slice(worlds);
+                    let (uploads, hits, partial) = STATS.get();
+                    STATS.set((uploads, hits, partial + 1));
+                    return Some(batch.buffer);
+                }
+            }
         }
+        let data = pack(worlds)?;
         let bytes = data.len() * std::mem::size_of::<f32>();
         let mut size = 0;
+        let mut buffer = state.batches.remove(&key).map_or(0, |batch| batch.buffer);
+        while state
+            .batches
+            .values()
+            .map(|b| b.worlds.len() * STRIDE as usize)
+            .sum::<usize>()
+            + bytes
+            > CACHE_BUDGET
+        {
+            let oldest = *state.batches.iter().min_by_key(|(_, b)| b.used)?.0;
+            let old = state.batches.remove(&oldest)?;
+            unsafe {
+                (api.delete)(1, &old.buffer);
+            }
+        }
         unsafe {
-            if state.buffer == 0 {
-                (api.gen)(1, &mut state.buffer);
+            if buffer == 0 {
+                (api.gen)(1, &mut buffer);
             }
-            if state.buffer == 0 {
-                return false;
+            if buffer == 0 {
+                return None;
             }
-            (api.bind)(ARRAY, state.buffer);
+            (api.bind)(ARRAY, buffer);
             (api.data)(ARRAY, bytes as isize, data.as_ptr().cast(), 0x88e8);
             (api.size)(ARRAY, 0x8764, &mut size);
             (api.bind)(ARRAY, 0);
         }
-        size == bytes as i32
+        if size != bytes as i32 {
+            unsafe {
+                (api.delete)(1, &buffer);
+            }
+            return None;
+        }
+        state.batches.insert(
+            key,
+            Batch {
+                buffer,
+                worlds: worlds.to_vec(),
+                used: now,
+            },
+        );
+        let (uploads, hits, partial) = STATS.get();
+        STATS.set((uploads + 1, hits, partial));
+        Some(buffer)
     })
 }
 
 /// The instanced preview shader must be bound before drawing.
-pub fn draw(mesh: [u32; 2], run: Run, count: usize) {
+pub fn draw(mesh: [u32; 2], instances: u32, run: Run, count: usize) {
     STATE.with(|state| {
         let state = state.borrow();
         let api = state.api.flatten().unwrap();
@@ -153,7 +253,7 @@ pub fn draw(mesh: [u32; 2], run: Run, count: usize) {
                 (api.enable)(index);
                 (api.pointer)(index, size, 0x1406, 0, 32, offset as *const c_void);
             }
-            (api.bind)(ARRAY, state.buffer);
+            (api.bind)(ARRAY, instances);
             for (index, size, offset) in [
                 (3, 4, 0usize),
                 (4, 4, 16),
@@ -192,14 +292,15 @@ pub fn shutdown() {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         if let Some(api) = state.api.flatten() {
-            if state.buffer != 0 {
+            for batch in state.batches.values() {
                 unsafe {
-                    (api.delete)(1, &state.buffer);
+                    (api.delete)(1, &batch.buffer);
                 }
             }
         }
         *state = State::default();
         DRAWS.set(0);
+        STATS.set((0, 0, 0));
         OFF.set(false);
     });
 }
@@ -208,6 +309,19 @@ pub fn shutdown() {
 mod tests {
     use super::*;
     use gana_core::Mesh;
+
+    #[test]
+    fn changed_ranges_coalesce_adjacent_transforms() {
+        let old = vec![Affine::default(); 8];
+        let mut new = old.clone();
+        for i in [1, 2, 5, 7] {
+            new[i].translation[0] = 1.;
+        }
+        assert_eq!(changed_ranges(&old, &new), vec![1..3, 5..6, 7..8]);
+        assert!(pack(&new).is_some());
+        new[0].basis[0] = [0.; 3];
+        assert!(pack(&new).is_none());
+    }
 
     #[test]
     fn groups_only_repeated_assets_in_first_seen_order() {

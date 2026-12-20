@@ -413,13 +413,16 @@ pub fn enable_mode(
 }
 
 pub fn disable() {
-    API.with(|cell| {
-        if let Some(Some(api)) = cell.borrow().as_ref() {
-            unsafe {
-                (api.use_program)(0);
-            }
+    let get = |cell: &RefCell<Option<Option<Api>>>| {
+        cell.borrow()
+            .as_ref()
+            .and_then(|api| api.as_ref().map(|api| api.use_program))
+    };
+    if let Some(use_program) = API.with(get).or_else(|| INSTANCE_API.with(get)) {
+        unsafe {
+            use_program(0);
         }
-    });
+    }
 }
 
 pub fn ready() -> bool {
