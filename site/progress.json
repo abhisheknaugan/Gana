@@ -896,6 +896,16 @@
               "evidence": "crates/gana_editor/src/editor.rs#point_light_gizmo_moves_snaps_and_undoes"
             },
             {
+              "name": "Move point lights across the ground plane",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#point_light_move_handle_preserves_height_and_undoes"
+            },
+            {
+              "name": "Adjust point light height with vertical dragging",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#point_light_height_handle_moves_vertically_and_undoes"
+            },
+            {
               "name": "Resize point light ranges in the viewport",
               "status": "done",
               "evidence": "crates/gana_editor/src/editor.rs#point_light_radius_handle_is_undoable"

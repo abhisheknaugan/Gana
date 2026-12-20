@@ -871,6 +871,20 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         }
         rect(cx - 3., cy + TOP as f32 - 3., 6., 6., 1.);
     }
+    if let Some((mx, my)) = e.point_move_handle(vw as f32, vh as f32) {
+        let x = mx + vx as f32;
+        let y = my + TOP as f32;
+        rect(x, y, 56., 22., 0.06);
+        border(x, y, 56., 22., 0.8);
+        label(base, x + 5., y + 4., "Move", 0.9);
+    }
+    if let Some((hx, hy)) = e.point_height_handle(vw as f32, vh as f32) {
+        let x = hx + vx as f32;
+        let y = hy + TOP as f32;
+        rect(x, y, 56., 22., 0.06);
+        border(x, y, 56., 22., 0.8);
+        label(base, x + 5., y + 4., "Height", 0.9);
+    }
     if let Some((_, (rx, ry))) = e.point_radius_handle(vw as f32, vh as f32) {
         let rx = rx + vx as f32;
         let ry = ry + TOP as f32;

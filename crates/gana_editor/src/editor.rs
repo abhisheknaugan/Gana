@@ -215,6 +215,8 @@ pub struct Edit {
 pub struct Drag {
     pub point_light: Option<usize>,
     pub radius_per_pixel: Option<f32>,
+    pub height_per_pixel: Option<f32>,
+    pub plane_move: Option<(V3, V3, f32)>,
     pub axis: usize,
     pub start: (f32, f32),
     pub direction: (f32, f32),
@@ -1131,7 +1133,75 @@ impl Editor {
         (length > 18.).then_some((origin, (origin.0 + sign * length, origin.1)))
     }
 
+    /// Screen-space control for world Y, usable even when looking straight down.
+    pub fn point_height_handle(&self, w: f32, h: f32) -> Option<(f32, f32)> {
+        if !self.lighting_view || w < 150. || h < 50. {
+            return None;
+        }
+        let light = self.scene.point_lights.get(self.point_light_index?)?;
+        let (x, y) = self.camera.project(V3::from(light.position), w, h)?;
+        if !(0. ..w).contains(&x) || !(0. ..h).contains(&y) {
+            return None;
+        }
+        Some((
+            (x - 58.).clamp(2., w - 114.) + 58.,
+            (y - 40.).clamp(2., h - 24.),
+        ))
+    }
+
+    pub fn point_move_handle(&self, w: f32, h: f32) -> Option<(f32, f32)> {
+        self.point_height_handle(w, h).map(|(x, y)| (x - 58., y))
+    }
+
     pub fn start_gizmo(&mut self, p: (f32, f32), w: f32, h: f32) -> bool {
+        if let Some((x, y)) = self.point_move_handle(w, h) {
+            if (x..x + 56.).contains(&p.0) && (y..y + 22.).contains(&p.1) {
+                let index = self.point_light_index.unwrap();
+                let position = V3::from(self.scene.point_lights[index].position);
+                let forward = self.camera.forward();
+                let horizontal = V3(forward.0, 0., forward.2).unit();
+                let right = horizontal.cross(AXES[1]).unit();
+                let depth = (position - self.camera.position).dot(forward);
+                let scale = 2. * depth * (45.0_f32.to_radians() * 0.5).tan() / h;
+                self.drag = Some(Drag {
+                    point_light: Some(index),
+                    radius_per_pixel: None,
+                    height_per_pixel: None,
+                    plane_move: Some((right, horizontal, scale)),
+                    axis: 0,
+                    start: p,
+                    direction: (0., 0.),
+                    original: self.scene.clone(),
+                    transform: Transform::default(),
+                    parent_inverse: Affine::default(),
+                    world_position: position,
+                });
+                return true;
+            }
+        }
+        if let Some((x, y)) = self.point_height_handle(w, h) {
+            if (x..x + 56.).contains(&p.0) && (y..y + 22.).contains(&p.1) {
+                let index = self.point_light_index.unwrap();
+                let light = self.scene.point_lights[index];
+                let position = V3::from(light.position);
+                let depth = (position - self.camera.position).dot(self.camera.forward());
+                let scale = 2. * depth * (45.0_f32.to_radians() * 0.5).tan() / h;
+                self.drag = Some(Drag {
+                    point_light: Some(index),
+                    radius_per_pixel: None,
+                    height_per_pixel: Some(scale),
+                    plane_move: None,
+                    axis: 1,
+                    start: p,
+                    direction: (0., -1.),
+                    original: self.scene.clone(),
+                    transform: Transform::default(),
+                    parent_inverse: Affine::default(),
+                    world_position: position,
+                });
+                return true;
+            }
+        }
         if let Some((center, end)) = self.point_radius_handle(w, h) {
             let dx = end.0 - center.0;
             let dy = end.1 - center.1;
@@ -1144,6 +1214,8 @@ impl Editor {
                 self.drag = Some(Drag {
                     point_light: Some(index),
                     radius_per_pixel: Some(light.radius / length),
+                    height_per_pixel: None,
+                    plane_move: None,
                     axis: 0,
                     start: p,
                     direction: (dx / length, dy / length),
@@ -1185,6 +1257,8 @@ impl Editor {
             self.drag = Some(Drag {
                 point_light: Some(index),
                 radius_per_pixel: None,
+                height_per_pixel: None,
+                plane_move: None,
                 axis,
                 start: p,
                 direction: (dx / len, dy / len),
@@ -1222,6 +1296,8 @@ impl Editor {
         self.drag = Some(Drag {
             point_light: None,
             radius_per_pixel: None,
+            height_per_pixel: None,
+            plane_move: None,
             axis,
             start: p,
             direction: (dx / len, dy / len),
@@ -1238,6 +1314,35 @@ impl Editor {
         let factor = (d.world_position - self.camera.position).length() * 0.0018;
         if let Some(index) = d.point_light {
             if let Some(light) = self.scene.point_lights.get_mut(index) {
+                if let Some((right, forward, scale)) = d.plane_move {
+                    let offset =
+                        right * ((p.0 - d.start.0) * scale) + forward * ((d.start.1 - p.1) * scale);
+                    let mut position = (d.world_position + offset).array();
+                    position[1] = d.world_position.1;
+                    if self.snap {
+                        position[0] = snap_value(position[0], 1.);
+                        position[2] = snap_value(position[2], 1.);
+                    }
+                    let candidate = gana_core::PointLight { position, ..*light };
+                    if candidate.validate().is_ok() {
+                        *light = candidate;
+                    }
+                    return;
+                }
+                if let Some(scale) = d.height_per_pixel {
+                    let mut position = d.world_position.array();
+                    let value = position[1] + delta * scale;
+                    position[1] = if self.snap {
+                        snap_value(value, 1.)
+                    } else {
+                        value
+                    };
+                    let candidate = gana_core::PointLight { position, ..*light };
+                    if candidate.validate().is_ok() {
+                        *light = candidate;
+                    }
+                    return;
+                }
                 if let Some(scale) = d.radius_per_pixel {
                     let original = d.original.point_lights[index].radius;
                     let value = (original + delta * scale).clamp(0.01, 10_000.);
@@ -1310,7 +1415,11 @@ impl Editor {
                 }
                 self.redo.clear();
                 self.dirty = true;
-                self.status = if d.radius_per_pixel.is_some() {
+                self.status = if d.plane_move.is_some() {
+                    "Point light moved"
+                } else if d.height_per_pixel.is_some() {
+                    "Point light height updated"
+                } else if d.radius_per_pixel.is_some() {
                     "Point light radius updated"
                 } else if d.point_light.is_some() {
                     "Point light moved"
@@ -1613,6 +1722,8 @@ mod tests {
         e.drag = Some(Drag {
             point_light: None,
             radius_per_pixel: None,
+            height_per_pixel: None,
+            plane_move: None,
             axis: 0,
             start: (0., 0.),
             direction: (1., 0.),
@@ -1681,6 +1792,56 @@ mod tests {
         assert_eq!(editor.scene.point_lights[0].position[0].fract(), 0.);
         assert_eq!(editor.scene.objects, original.objects);
         editor.undo();
+        assert_eq!(editor.scene, original);
+    }
+
+    #[test]
+    fn point_light_move_handle_preserves_height_and_undoes() {
+        let mut editor = Editor::default();
+        editor.add_point_light();
+        let original = editor.scene.clone();
+        editor.snap = true;
+        let (x, y) = editor.point_move_handle(800., 600.).unwrap();
+        assert!(editor.start_gizmo((x + 20., y + 10.), 800., 600.));
+        editor.drag_gizmo((x + 120., y - 70.));
+        editor.finish_gizmo(false);
+        let position = editor.scene.point_lights[0].position;
+        assert_ne!(position, original.point_lights[0].position);
+        assert_eq!(position[1], original.point_lights[0].position[1]);
+        assert_eq!(position[0].fract(), 0.);
+        assert_eq!(position[2].fract(), 0.);
+        editor.undo();
+        assert_eq!(editor.scene, original);
+    }
+
+    #[test]
+    fn point_light_height_handle_moves_vertically_and_undoes() {
+        let mut editor = Editor::default();
+        editor.add_point_light();
+        let original = editor.scene.clone();
+        let (x, y) = editor.point_height_handle(800., 600.).unwrap();
+        assert!(editor.start_gizmo((x + 20., y + 10.), 800., 600.));
+        editor.drag_gizmo((x + 20., y - 30.));
+        editor.finish_gizmo(false);
+        let position = editor.scene.point_lights[0].position;
+        assert!(position[1] > original.point_lights[0].position[1]);
+        assert_eq!(position[0], original.point_lights[0].position[0]);
+        assert_eq!(position[2], original.point_lights[0].position[2]);
+        editor.undo();
+        assert_eq!(editor.scene, original);
+    }
+
+    #[test]
+    fn point_light_height_handle_snaps_and_cancels() {
+        let mut editor = Editor::default();
+        editor.add_point_light();
+        let original = editor.scene.clone();
+        editor.snap = true;
+        let (x, y) = editor.point_height_handle(800., 600.).unwrap();
+        assert!(editor.start_gizmo((x + 20., y + 10.), 800., 600.));
+        editor.drag_gizmo((x + 20., y - 80.));
+        assert_eq!(editor.scene.point_lights[0].position[1].fract(), 0.);
+        editor.finish_gizmo(true);
         assert_eq!(editor.scene, original);
     }
 
@@ -1802,6 +1963,8 @@ mod tests {
         e.drag = Some(Drag {
             point_light: None,
             radius_per_pixel: None,
+            height_per_pixel: None,
+            plane_move: None,
             axis: 1,
             start: (0., 0.),
             direction: (1., 0.),
