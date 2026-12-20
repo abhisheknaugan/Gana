@@ -48,6 +48,7 @@ struct Window {
     smoke: bool,
     painted: bool,
     normal_smoke: bool,
+    metallic_roughness_smoke: bool,
     lighting_smoke: bool,
     shadow_smoke: bool,
     shadow_bench: bool,
@@ -704,6 +705,38 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 Some("Could not project the shadow test point".into());
                         }
                     }
+                    if win.metallic_roughness_smoke && !win.painted {
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let width = geometry.viewport_width;
+                        let height = (h - TOP - BOTTOM).max(1);
+                        let mut mapped = vec![0u8; width as usize * height as usize * 4];
+                        let mut plain = vec![0u8; mapped.len()];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, mapped.as_mut_ptr().cast());
+                        let original = win.editor.scene.clone();
+                        let result = (|| -> Result<(), String> {
+                            let mesh_id = win.editor.selected_source().map(|s| s.mesh)
+                                .or_else(|| win.editor.selected.and_then(|i| win.editor.scene.objects.get(i)?.mesh))
+                                .ok_or("Missing smoke test mesh")?;
+                            let index = win.editor.scene.assets.iter().position(|a| a.id == mesh_id).ok_or("Missing mesh asset")?;
+                            let asset = &win.editor.scene.assets[index];
+                            let mesh = (*asset.mesh).clone().with_metallic_roughness_textures(vec![None; asset.mesh.materials().len()])?;
+                            let plain_asset = gana_core::MeshAsset::new(asset.name.clone(), mesh)?;
+                            let plain_id = plain_asset.id;
+                            win.editor.scene.assets[index] = plain_asset;
+                            for object in &mut win.editor.scene.objects {
+                                if object.mesh == Some(mesh_id) { object.mesh = Some(plain_id); }
+                            }
+                            render::draw(&win.editor, w, h, win.font);
+                            glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, plain.as_mut_ptr().cast());
+                            Ok(())
+                        })();
+                        win.editor.scene = original;
+                        if let Err(error) = result {
+                            win.smoke_error = Some(error);
+                        } else if mapped.as_chunks::<4>().0.iter().zip(plain.as_chunks::<4>().0.iter()).filter(|(a,b)| a[..3] != b[..3]).count() < 100 {
+                            win.smoke_error = Some("Metallic-roughness map did not change the rendered image".into());
+                        }
+                    }
                     if win.lighting_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let vw = geometry.viewport_width;
@@ -1221,6 +1254,7 @@ pub fn run() -> Result<(), String> {
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let normal_smoke = std::env::args().any(|a| a == "--normal-smoke-test");
+    let metallic_roughness_smoke = std::env::args().any(|a| a == "--metallic-roughness-smoke-test");
     let smooth_smoke = std::env::args().any(|a| a == "--smooth-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
@@ -1299,6 +1333,14 @@ pub fn run() -> Result<(), String> {
             gana_assets::import_gltf(std::path::Path::new("examples/assets/normal-quad.gltf"))?;
         editor.import_asset(asset);
     }
+    if metallic_roughness_smoke {
+        editor.scene = gana_core::Scene::default();
+        editor.selected = None;
+        let asset = gana_assets::import_gltf(std::path::Path::new(
+            "examples/assets/metallic-roughness-quad.gltf",
+        ))?;
+        editor.import_asset(asset);
+    }
     if smooth_smoke {
         let asset =
             gana_assets::import_gltf(std::path::Path::new("examples/assets/smooth-sphere.gltf"))?;
@@ -1356,6 +1398,7 @@ pub fn run() -> Result<(), String> {
             || asset_smoke
             || texture_smoke
             || normal_smoke
+            || metallic_roughness_smoke
             || smooth_smoke
             || lighting_smoke
             || shadow_smoke
@@ -1377,7 +1420,8 @@ pub fn run() -> Result<(), String> {
                 float_drag: None,
                 smoke,
                 painted: false,
-                normal_smoke: normal_smoke || smooth_smoke,
+                normal_smoke: normal_smoke || smooth_smoke || metallic_roughness_smoke,
+                metallic_roughness_smoke,
                 lighting_smoke,
                 shadow_smoke,
                 shadow_bench,

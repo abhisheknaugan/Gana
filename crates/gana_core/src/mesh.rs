@@ -19,6 +19,7 @@ pub struct Mesh {
     textures: Vec<Texture>,
     material_textures: Vec<Option<u32>>,
     normal_textures: Vec<Option<NormalTexture>>,
+    metallic_roughness_textures: Vec<Option<u32>>,
 }
 
 impl Mesh {
@@ -81,6 +82,7 @@ impl Mesh {
             textures: Vec::new(),
             material_textures: Vec::new(),
             normal_textures: Vec::new(),
+            metallic_roughness_textures: Vec::new(),
         })
     }
     pub fn with_materials(
@@ -131,6 +133,28 @@ impl Mesh {
         self.textures = textures;
         self.material_textures = material_textures;
         self.normal_textures.clear();
+        self.metallic_roughness_textures.clear();
+        Ok(self)
+    }
+    /// glTF linear packed texture, with roughness in green and metallic in blue.
+    pub fn with_metallic_roughness_textures(
+        mut self,
+        slots: Vec<Option<u32>>,
+    ) -> Result<Self, String> {
+        if self.textures.is_empty()
+            || slots.len() != self.materials.len()
+            || slots
+                .iter()
+                .flatten()
+                .any(|&i| i as usize >= self.textures.len())
+        {
+            return Err("Invalid metallic-roughness texture data".into());
+        }
+        self.metallic_roughness_textures = if slots.iter().any(Option::is_some) {
+            slots
+        } else {
+            Vec::new()
+        };
         Ok(self)
     }
     pub fn with_normal_textures(
@@ -207,6 +231,9 @@ impl Mesh {
     }
     pub fn normal_textures(&self) -> &[Option<NormalTexture>] {
         &self.normal_textures
+    }
+    pub fn metallic_roughness_textures(&self) -> &[Option<u32>] {
+        &self.metallic_roughness_textures
     }
     pub fn texcoords(&self) -> &[[f32; 2]] {
         &self.texcoords
@@ -366,6 +393,14 @@ impl Mesh {
                     byte(b);
                 }
                 for b in normal.map_or(1.0, |n| n.scale).to_bits().to_le_bytes() {
+                    byte(b);
+                }
+            }
+        }
+        if !self.metallic_roughness_textures.is_empty() {
+            byte(0xfb);
+            for slot in &self.metallic_roughness_textures {
+                for b in slot.unwrap_or(u32::MAX).to_le_bytes() {
                     byte(b);
                 }
             }

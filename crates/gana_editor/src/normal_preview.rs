@@ -23,6 +23,8 @@ const FRAGMENT: &str = r#"
 #version 120
 uniform sampler2D base_map;
 uniform sampler2D normal_map;
+uniform sampler2D metallic_roughness_map;
+uniform int has_metallic_roughness;
 uniform int has_base;
 uniform int has_normal;
 uniform vec4 base_color;
@@ -89,9 +91,16 @@ void main() {
         gl_FragColor = vec4(0.0, 0.0, 0.0, (1.0 - shadow) * 0.8 * strength);
         return;
     }
-    float spec = diffuse > 0.0 ? pow(max(dot(n, half_dir), 0.0), mix(96.0, 4.0, roughness)) : 0.0;
-    vec3 lit = color * (ambient + (1.0 - ambient) * diffuse * light_intensity * shadow) * (1.0 - 0.65 * metallic);
-    lit += mix(vec3(0.04), color, metallic) * spec * light_intensity * shadow;
+    float r = roughness;
+    float m = metallic;
+    if (has_metallic_roughness != 0) {
+        vec2 mr_sample = texture2D(metallic_roughness_map, uv).gb;
+        r *= mr_sample.x;
+        m *= mr_sample.y;
+    }
+    float spec = diffuse > 0.0 ? pow(max(dot(n, half_dir), 0.0), mix(96.0, 4.0, r)) : 0.0;
+    vec3 lit = color * (ambient + (1.0 - ambient) * diffuse * light_intensity * shadow) * (1.0 - 0.65 * m);
+    lit += mix(vec3(0.04), color, m) * spec * light_intensity * shadow;
     gl_FragColor = vec4(pow(clamp(lit, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }
 "#;
@@ -127,6 +136,8 @@ struct Api {
     program: u32,
     base_map: i32,
     normal_map: i32,
+    metallic_roughness_map: i32,
+    has_metallic_roughness: i32,
     has_base: i32,
     has_normal: i32,
     base_color: i32,
@@ -224,6 +235,8 @@ unsafe fn initialize() -> Option<Api> {
         program,
         base_map: loc("base_map"),
         normal_map: loc("normal_map"),
+        metallic_roughness_map: loc("metallic_roughness_map"),
+        has_metallic_roughness: loc("has_metallic_roughness"),
         has_base: loc("has_base"),
         has_normal: loc("has_normal"),
         base_color: loc("base_color"),
@@ -254,10 +267,16 @@ thread_local! {
     static API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
 }
 
+#[derive(Default)]
+pub struct PreviewTextures {
+    pub normal: Option<NormalTexture>,
+    pub normal_id: Option<u32>,
+    pub metallic_roughness_id: Option<u32>,
+    pub has_base: bool,
+}
+
 pub fn enable(
-    normal: Option<NormalTexture>,
-    texture_id: Option<u32>,
-    has_base: bool,
+    textures: PreviewTextures,
     material: Material,
     light: SceneLighting,
     shadow: Option<(u32, [f32; 16], f32)>,
@@ -275,20 +294,30 @@ pub fn enable(
         let Some(api) = api else { return false };
         unsafe {
             (api.use_program)(api.program);
-            if let Some(id) = texture_id {
+            if let Some(id) = textures.normal_id {
                 (api.active_texture)(0x84c1);
                 glBindTexture(0x0de1, id);
                 (api.active_texture)(0x84c0);
             }
+            if let Some(id) = textures.metallic_roughness_id {
+                (api.active_texture)(0x84c3);
+                glBindTexture(0x0de1, id);
+                (api.active_texture)(0x84c0);
+            }
+            (api.uniform1i)(api.metallic_roughness_map, 3);
+            (api.uniform1i)(
+                api.has_metallic_roughness,
+                i32::from(textures.metallic_roughness_id.is_some()),
+            );
             (api.uniform1i)(api.base_map, 0);
             (api.uniform1i)(api.normal_map, 1);
-            (api.uniform1i)(api.has_base, i32::from(has_base));
-            (api.uniform1i)(api.has_normal, i32::from(texture_id.is_some()));
+            (api.uniform1i)(api.has_base, i32::from(textures.has_base));
+            (api.uniform1i)(api.has_normal, i32::from(textures.normal_id.is_some()));
             let [r, g, b, a] = material.base_color;
             (api.uniform4f)(api.base_color, r, g, b, a);
             (api.uniform1f)(api.roughness, material.roughness);
             (api.uniform1f)(api.metallic, material.metallic);
-            (api.uniform1f)(api.normal_scale, normal.map_or(1., |n| n.scale));
+            (api.uniform1f)(api.normal_scale, textures.normal.map_or(1., |n| n.scale));
             let [x, y, z] = light.direction;
             (api.uniform3f)(api.light_direction, x, y, z);
             (api.uniform1f)(api.light_intensity, light.intensity);

@@ -440,6 +440,7 @@ struct Geometry {
     image_indices: Vec<usize>,
     material_textures: Vec<Option<u32>>,
     normal_textures: Vec<Option<NormalTexture>>,
+    metallic_roughness_textures: Vec<Option<u32>>,
     vertex_normals: Vec<[f32; 3]>,
     has_vertex_normals: bool,
 }
@@ -612,6 +613,13 @@ fn append_mesh(
             geometry,
         )?;
         let normal_info = &source_material["normalTexture"];
+        let metallic_roughness = texture_info(
+            doc,
+            &source_material["pbrMetallicRoughness"]["metallicRoughnessTexture"],
+            buffers,
+            base_path,
+            geometry,
+        )?;
         let normal =
             if let Some(texture) = texture_info(doc, normal_info, buffers, base_path, geometry)? {
                 let scale = if normal_info["scale"].is_null() {
@@ -628,7 +636,7 @@ fn append_mesh(
             } else {
                 None
             };
-        let uv = if texture.is_some() || normal.is_some() {
+        let uv = if texture.is_some() || normal.is_some() || metallic_roughness.is_some() {
             let index = number(
                 &primitive["attributes"]["TEXCOORD_0"],
                 "TEXCOORD_0 accessor",
@@ -728,6 +736,7 @@ fn append_mesh(
             *m == mat
                 && geometry.material_textures[i] == texture
                 && geometry.normal_textures[i] == normal
+                && geometry.metallic_roughness_textures[i] == metallic_roughness
         }) {
             i
         } else {
@@ -737,6 +746,9 @@ fn append_mesh(
             geometry.materials.push(mat);
             geometry.material_textures.push(texture);
             geometry.normal_textures.push(normal);
+            geometry
+                .metallic_roughness_textures
+                .push(metallic_roughness);
             geometry.materials.len() - 1
         };
         for t in indices.as_chunks::<3>().0 {
@@ -831,6 +843,7 @@ fn convert(
             geometry.material_textures,
         )?;
         mesh = mesh.with_normal_textures(geometry.normal_textures)?;
+        mesh = mesh.with_metallic_roughness_textures(geometry.metallic_roughness_textures)?;
     }
     if geometry.has_vertex_normals {
         mesh = mesh.with_vertex_normals(geometry.vertex_normals)?;

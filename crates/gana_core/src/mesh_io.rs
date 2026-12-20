@@ -54,6 +54,18 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
                 normal.map_or(1.0, |n| n.scale).to_bits()
             )
             .map_err(|e| e.to_string())?;
+            write!(
+                out,
+                " {}",
+                asset
+                    .mesh
+                    .metallic_roughness_textures()
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .map_or(-1, i64::from)
+            )
+            .map_err(|e| e.to_string())?;
         }
         out.push('\n');
     }
@@ -108,6 +120,7 @@ pub fn decode<'a>(
     has_textures: bool,
     has_normals: bool,
     has_vertex_normals: bool,
+    has_metallic_roughness: bool,
 ) -> Result<MeshAsset, String> {
     let invalid = || "Invalid mesh data".to_string();
     let fields: Vec<_> = header.split_whitespace().collect();
@@ -173,6 +186,7 @@ pub fn decode<'a>(
     let mut materials = Vec::with_capacity(nm);
     let mut material_textures = Vec::with_capacity(nm);
     let mut normal_textures = Vec::with_capacity(nm);
+    let mut metallic_roughness = Vec::with_capacity(nm);
     for _ in 0..nm {
         let parts: Vec<_> = lines
             .next()
@@ -183,7 +197,15 @@ pub fn decode<'a>(
             return Err(invalid());
         }
         if nx > 0 {
-            if parts.len() != if has_normals { 10 } else { 8 } {
+            if parts.len()
+                != if has_metallic_roughness {
+                    11
+                } else if has_normals {
+                    10
+                } else {
+                    8
+                }
+            {
                 return Err(invalid());
             }
             materials.push(read_material(&parts[1..7])?);
@@ -206,6 +228,16 @@ pub fn decode<'a>(
                         texture: slot as u32,
                         scale,
                     })
+                } else {
+                    return Err(invalid());
+                });
+            }
+            if has_metallic_roughness {
+                let slot = parts[10].parse::<i64>().map_err(|_| invalid())?;
+                metallic_roughness.push(if slot == -1 {
+                    None
+                } else if slot >= 0 && slot < nx as i64 {
+                    Some(slot as u32)
                 } else {
                     return Err(invalid());
                 });
@@ -308,6 +340,9 @@ pub fn decode<'a>(
         mesh = mesh.with_textures(texcoords, textures, material_textures)?;
         if has_normals {
             mesh = mesh.with_normal_textures(normal_textures)?;
+        }
+        if has_metallic_roughness {
+            mesh = mesh.with_metallic_roughness_textures(metallic_roughness)?;
         }
     }
     if has_vertex_data {

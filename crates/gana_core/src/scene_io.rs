@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 10";
+const HEADER: &str = "gana-scene 11";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -117,7 +117,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 10,
+        Some(HEADER) => 11,
+        Some("gana-scene 10") => 10,
         Some("gana-scene 9") => 9,
         Some("gana-scene 8") => 8,
         Some("gana-scene 7") => 7,
@@ -172,6 +173,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
                 version >= 5,
                 version >= 6,
                 version >= 7,
+                version >= 11,
             )?);
             continue;
         }

@@ -46,6 +46,8 @@ Reparenting in the editor preserves the world pose by default. The core computes
 
 ## Static assets
 
+Scene format version 11 adds per-material packed metallic-roughness texture bindings. The preview samples the linear green and blue channels respectively, multiplying the material factors. Older scenes retain their existing content IDs when no packed map is present. The conversion cache version changes with the mesh representation.
+
 Scenes can store a scene-local source ID and path alongside an embedded mesh. The source ID stays stable when the mesh content ID changes. Reimport validates the replacement before updating all instances together. One source owns each mesh ID within a scene; identical content from a different path must use the existing asset. Source paths are optional provenance and may need relinking on another machine. The editor currently refreshes on request. File watching and a project-wide asset database remain future work.
 
 The asset importer converts glTF geometry into shared, validated triangle meshes. Scene objects reference a content ID, and scene files embed the mesh data once per asset. Material slots, UV coordinates and decoded textures are stored with the mesh. Normal maps reference texture slots with a per-material scale. Imported vertex normals are stored with the mesh and transformed by the inverse transpose when node transforms are baked. Face normals are generated for missing vertex normals. Objects can override material factors with a single material. The Windows preview caches uploaded textures by asset and texture slot and releases them when the asset leaves the scene. Older scene formats remain readable. This keeps early projects portable while an external asset database and conversion cache are developed.

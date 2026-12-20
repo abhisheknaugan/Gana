@@ -2,6 +2,75 @@ use super::*;
 use gana_core::{scene_io, Material, Scene, SceneObject, Transform};
 
 #[test]
+fn metallic_roughness_maps_round_trip_and_validate() {
+    let source = include_str!("../../../examples/assets/metallic-roughness-quad.gltf");
+    let mut doc = parse_json(source.as_bytes()).unwrap();
+    let buffers = load_buffers(&doc, None, SourceFiles::Live(Path::new("."))).unwrap();
+    let mut original_doc = doc.clone();
+    original_doc["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"] =
+        JsonValue::Null;
+    let original = convert(
+        &original_doc,
+        &buffers,
+        "Original".into(),
+        SourceFiles::Live(Path::new(".")),
+    )
+    .unwrap();
+    let asset = convert(
+        &doc,
+        &buffers,
+        "Packed".into(),
+        SourceFiles::Live(Path::new(".")),
+    )
+    .unwrap();
+    assert_eq!(asset.mesh.metallic_roughness_textures(), &[Some(1)]);
+    assert_eq!(asset.mesh.normal_textures()[0].unwrap().texture, 2);
+    assert_ne!(asset.id, original.id);
+    assert!((*asset.mesh)
+        .clone()
+        .with_metallic_roughness_textures(vec![Some(99)])
+        .is_err());
+    let key = "a".repeat(64);
+    let bytes = cache_product::encode(&asset, &key).unwrap();
+    assert_eq!(
+        cache_product::decode(&bytes, &key, "Packed").unwrap(),
+        asset
+    );
+    let mut scene = Scene::default();
+    scene.add_asset(asset).unwrap();
+    assert_eq!(
+        scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
+        scene
+    );
+    doc["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"]["texCoord"] = 1.into();
+    assert!(convert(
+        &doc,
+        &buffers,
+        "Invalid".into(),
+        SourceFiles::Live(Path::new("."))
+    )
+    .is_err());
+}
+
+#[test]
+fn version_ten_textured_scenes_still_load() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/normal-quad.gltf");
+    let mut scene = Scene::default();
+    scene.add_asset(import_gltf(&path).unwrap()).unwrap();
+    let encoded = scene_io::encode(&scene).unwrap();
+    let mut legacy = String::from("gana-scene 10\n");
+    for line in encoded.lines().skip(1) {
+        legacy.push_str(if line.starts_with("m ") {
+            line.strip_suffix(" -1").unwrap()
+        } else {
+            line
+        });
+        legacy.push('\n');
+    }
+    assert_eq!(scene_io::decode(&legacy).unwrap(), scene);
+}
+
+#[test]
 fn imports_smooth_normals_and_transforms_them_under_nonuniform_scale() {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/smooth-sphere.gltf");
@@ -130,7 +199,7 @@ fn reads_version_five_texture_scenes() {
             continue;
         }
         if line.starts_with("m ") {
-            legacy.push_str(line.rsplitn(3, ' ').last().unwrap());
+            legacy.push_str(line.rsplitn(4, ' ').last().unwrap());
         } else if line.starts_with("mesh ") {
             legacy.push_str(line.strip_suffix(" 0").unwrap());
         } else {
@@ -178,7 +247,7 @@ fn reads_version_four_material_scenes() {
     scene.add_asset(import_gltf(&path).unwrap()).unwrap();
     let encoded = scene_io::encode(&scene).unwrap();
     let mut lines = encoded.lines();
-    assert_eq!(lines.next(), Some("gana-scene 10"));
+    assert_eq!(lines.next(), Some("gana-scene 11"));
     let mut legacy = String::from("gana-scene 4\n");
     for line in lines {
         if line.starts_with("lighting ") {

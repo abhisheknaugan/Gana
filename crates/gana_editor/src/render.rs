@@ -248,8 +248,13 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
     }
     // Draw over the grid before scene objects so shadows remain visible on its lines.
     if shadow.is_some() && e.scene.lighting.direction[1] > 0.001 && light.intensity > 0. {
-        let shader =
-            normal_preview::enable(None, None, false, Material::default(), light, shadow, true);
+        let shader = normal_preview::enable(
+            normal_preview::PreviewTextures::default(),
+            Material::default(),
+            light,
+            shadow,
+            true,
+        );
         if shader {
             unsafe {
                 glEnable(0x0be2);
@@ -327,12 +332,25 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
                     });
                     let normal_id =
                         normal.and_then(|n| texture_id(asset, Some(n.texture as usize)));
+                    let metallic_roughness_id = slot
+                        .and_then(|s| {
+                            asset
+                                .mesh
+                                .metallic_roughness_textures()
+                                .get(s as usize)
+                                .copied()
+                                .flatten()
+                        })
+                        .and_then(|s| texture_id(asset, Some(s as usize)));
                     let base_id = texture_id(asset, texture);
                     bind_texture(base_id);
                     shader = normal_preview::enable(
-                        normal,
-                        normal_id,
-                        base_id.is_some(),
+                        normal_preview::PreviewTextures {
+                            normal,
+                            normal_id,
+                            metallic_roughness_id,
+                            has_base: base_id.is_some(),
+                        },
                         material,
                         light,
                         shadow,
@@ -372,7 +390,13 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
                 glDisable(TEXTURE_2D);
             }
             let material = e.scene.objects[i].material.unwrap_or_default();
-            let shader = normal_preview::enable(None, None, false, material, light, shadow, false);
+            let shader = normal_preview::enable(
+                normal_preview::PreviewTextures::default(),
+                material,
+                light,
+                shadow,
+                false,
+            );
             unsafe {
                 glBegin(QUADS);
             }

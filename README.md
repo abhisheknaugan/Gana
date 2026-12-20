@@ -4,7 +4,7 @@ Gana is an open-source game engine being built in Rust. The aim is to make reali
 
 The first Windows editor prototype is available. It opens a 3D viewport with a grid and editable cubes. You can select objects, change their transforms, and save or reopen scenes.
 
-Static glTF and GLB mesh import with a local conversion cache, PNG base-color and normal-map previews, smooth vertex normals, basic material editing and adjustable directional lighting with preview shadows are available in the editor. The production renderer, standalone runtime and visual scripting are still planned.
+Static glTF and GLB mesh import with a local conversion cache, PNG base-color, normal and metallic-roughness previews, smooth vertex normals, basic material editing and adjustable directional lighting with preview shadows are available in the editor. The production renderer, standalone runtime and visual scripting are still planned.
 
 ## Status
 
@@ -71,7 +71,7 @@ The inspector shows local transforms for children. The move tool uses world axes
 
 To try the importer, press Ctrl+I and select `examples/assets/pyramid.gltf` from the repository. Press F to focus the selected mesh. Imported geometry is stored in the scene file, so it can be reopened without the source file.
 
-Try `examples/assets/smooth-sphere.gltf` with Ctrl+I, then press F to preview smooth shading. The normal-map example is `examples/assets/normal-quad.gltf`. Select an object and open Material to edit its appearance. PNG base-color and normal textures are supported with limits. Other texture maps, animation and skinning are not imported. See [asset import](docs/asset-import.md) for limits, cache behavior and supported inputs.
+Try `examples/assets/smooth-sphere.gltf` with Ctrl+I, then press F to preview smooth shading. The normal-map example is `examples/assets/normal-quad.gltf`. Try `examples/assets/metallic-roughness-quad.gltf` for packed material maps. Select an object and open Material to edit its appearance. PNG base-color, normal and metallic-roughness textures are supported with limits. Animation and skinning are not imported. See [asset import](docs/asset-import.md) for limits, cache behavior and supported inputs.
 
 Scene lighting controls the direction toward the light, its intensity and ambient brightness. Changes can be undone and are saved with the scene. Use Reset in the Light panel to restore the defaults.
 

@@ -600,8 +600,19 @@
         "name": "Roughness and metallic maps",
         "checks": [
           {
-            "name": "Implement, test and document Roughness and metallic maps",
-            "status": "todo"
+            "name": "Packed maps import and round-trip through scenes and cache",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#metallic_roughness_maps_round_trip_and_validate"
+          },
+          {
+            "name": "Older textured scenes remain readable",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#version_ten_textured_scenes_still_load"
+          },
+          {
+            "name": "Windows preview renders packed material maps",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#metallic_roughness_smoke"
           }
         ]
       },

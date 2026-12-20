@@ -12,7 +12,7 @@ The example at `examples/assets/pyramid.gltf` includes its buffer in the file. I
 - Interleaved position buffers and accessor offsets
 - Node matrices and translation, rotation and scale
 - Per-primitive base color, roughness and metallic factors
-- PNG base-color and normal textures with TEXCOORD_0, including normalized 8/16-bit or float UVs
+- PNG base-color, normal and packed metallic-roughness textures with TEXCOORD_0, including normalized 8/16-bit or float UVs
 - PNG images from a local relative path, base64 data URI or GLB buffer view
 - External buffer files inside the model folder and base64 buffer data URIs
 
@@ -20,7 +20,9 @@ The default glTF scene is flattened into one mesh. Node transforms are baked int
 
 ## Current limits
 
-Only non-interlaced 8-bit PNG base-color and normal textures are supported. Normal scale is limited to -16 through 16. Each image is limited to 1024 by 1024 pixels and 8 MB of compressed input. Decoded textures are limited to 8 MB per mesh. Texture wrapping must use repeat. The preview uses linear filtering without mipmaps. JPEG, other texture maps, tangents, additional UV sets, cameras and animation are not imported. Normal transforms require a nonsingular node transform. Material alpha is stored but transparency is not rendered. Skinned meshes, morph targets, sparse accessors, compressed geometry and required extensions are rejected. Only triangle mode is supported.
+Only non-interlaced 8-bit PNG textures are supported. Normal scale is limited to -16 through 16. Each image is limited to 1024 by 1024 pixels and 8 MB of compressed input. Decoded textures are limited to 8 MB per mesh. Texture wrapping must use repeat. The preview uses linear filtering without mipmaps. JPEG, other texture maps, tangents, additional UV sets, cameras and animation are not imported. Normal transforms require a nonsingular node transform. Material alpha is stored but transparency is not rendered. Skinned meshes, morph targets, sparse accessors, compressed geometry and required extensions are rejected. Only triangle mode is supported.
+
+The packed metallic-roughness map uses green for roughness and blue for metallic. Both channels are linear and multiply the material factors. Import `examples/assets/metallic-roughness-quad.gltf` to preview the map. On Windows, `cargo run -p gana_editor -- --metallic-roughness-smoke-test` compares rendered pixels with and without the map.
 
 The prototype limits each mesh to 200,000 vertices and 300,000 triangles. Scene files are limited to 32 MB. Input files and buffers also have size limits. External buffer paths cannot leave the model folder.
 

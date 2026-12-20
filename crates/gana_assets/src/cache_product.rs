@@ -4,7 +4,7 @@ use gana_core::{
     MAX_VERTICES,
 };
 
-const MAGIC: &[u8; 8] = b"GANAIC03";
+const MAGIC: &[u8; 8] = b"GANAIC04";
 pub(super) const MAX_PRODUCT: usize = 64 * 1024 * 1024;
 
 fn word(out: &mut Vec<u8>, v: u32) {
@@ -64,6 +64,10 @@ pub(super) fn encode(asset: &MeshAsset, key: &str) -> Result<Vec<u8>, String> {
     count(&mut data, mesh.vertex_normals().len());
     for v in mesh.vertex_normals() {
         floats(&mut data, v);
+    }
+    count(&mut data, mesh.metallic_roughness_textures().len());
+    for v in mesh.metallic_roughness_textures() {
+        word(&mut data, v.unwrap_or(u32::MAX));
     }
     if data.len() + 88 > MAX_PRODUCT || key.len() != 64 {
         return Err("Invalid or oversized cache product".into());
@@ -160,6 +164,15 @@ pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
     }
     let n = r.count(MAX_VERTICES)?;
     let vertex_normals = (0..n).map(|_| r.floats()).collect::<Option<Vec<_>>>()?;
+    let n = r.count(4096)?;
+    let metallic_roughness = (0..n)
+        .map(|_| {
+            Some(match r.word()? {
+                u32::MAX => None,
+                v => Some(v),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
     if !r.0.is_empty() {
         return None;
     }
@@ -168,7 +181,16 @@ pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
         if !normals.is_empty() {
             mesh = mesh.with_normal_textures(normals).ok()?;
         }
-    } else if !uv.is_empty() || !slots.is_empty() || !normals.is_empty() {
+        if !metallic_roughness.is_empty() {
+            mesh = mesh
+                .with_metallic_roughness_textures(metallic_roughness)
+                .ok()?;
+        }
+    } else if !uv.is_empty()
+        || !slots.is_empty()
+        || !normals.is_empty()
+        || !metallic_roughness.is_empty()
+    {
         return None;
     }
     if !vertex_normals.is_empty() {
