@@ -76,6 +76,7 @@ uniform vec3 light_direction;
 uniform float light_intensity;
 uniform float ambient;
 uniform float exposure;
+uniform vec3 view_up;
 uniform sampler2D shadow_map;
 uniform sampler2D shadow_map1;
 uniform sampler2D shadow_map2;
@@ -211,8 +212,16 @@ void main() {
         // Preview intensity is normalized so a white diffuse surface has unit response.
         direct = (lambert + specular) * diffuse * PI * light_intensity * shadow;
     }
-    // Constant ambient is a preview approximation until environment lighting is available.
-    vec3 indirect = ambient * mix(color, f0 * (1.0 - 0.5 * r), m);
+    // A neutral sky and ground approximation in world space.
+    vec3 up = normalize(view_up);
+    vec3 ground = vec3(0.42, 0.39, 0.36);
+    vec3 sky = vec3(0.90, 0.96, 1.0);
+    vec3 irradiance = mix(ground, sky, clamp(dot(n, up) * 0.5 + 0.5, 0.0, 1.0));
+    vec3 reflection = reflect(-view, n);
+    vec3 reflected = mix(ground, sky, clamp(dot(reflection, up) * 0.5 + 0.5, 0.0, 1.0));
+    reflected = mix(reflected, (ground + sky) * 0.5, r * r);
+    vec3 indirect = ambient * (color * (1.0 - m) * irradiance
+        + fresnel_schlick(nv, f0) * reflected * mix(0.25, 1.0, m));
     vec3 hdr = max(direct + indirect, vec3(0.0)) * exp2(exposure);
     // Compress highlights above the knee while preserving their color ratios.
     float peak = max(hdr.r, max(hdr.g, hdr.b));
@@ -267,6 +276,8 @@ struct Api {
     light_intensity: i32,
     ambient: i32,
     exposure: i32,
+    view_up: i32,
+    last_view_up: Option<[f32; 3]>,
     uniform_matrix: UniformMatrix,
     shadow_map: i32,
     shadow_texel: i32,
@@ -413,6 +424,8 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         light_intensity: loc("light_intensity"),
         ambient: loc("ambient"),
         exposure: loc("exposure"),
+        view_up: loc("view_up"),
+        last_view_up: None,
         uniform_matrix,
         shadow_map: loc("shadow_map"),
         shadow_texel: loc("shadow_texel"),
@@ -442,11 +455,16 @@ unsafe fn log_error(get_log: GetInfoLog, id: u32, label: &str) {
 }
 
 thread_local! {
+    static VIEW_UP: Cell<[f32; 3]> = const { Cell::new([0., 1., 0.]) };
     static BOUND_SHADOWS: Cell<Option<[u32; 3]>> = const { Cell::new(None) };
     static FORCE_UPLOAD: Cell<bool> = const { Cell::new(false) };
     static API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
     static INSTANCE_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
     static DEPTH_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
+}
+
+pub fn set_view_up(up: [f32; 3]) {
+    VIEW_UP.set(up);
 }
 
 pub fn force_uniform_upload(force: bool) {
@@ -529,6 +547,11 @@ pub fn enable_mode(
                 api.last_material = Some(material);
             }
             (api.uniform1f)(api.normal_scale, textures.normal.map_or(1., |n| n.scale));
+            let up = VIEW_UP.get();
+            if FORCE_UPLOAD.get() || api.last_view_up != Some(up) {
+                (api.uniform3f)(api.view_up, up[0], up[1], up[2]);
+                api.last_view_up = Some(up);
+            }
             if FORCE_UPLOAD.get() || api.last_light != Some(light) {
                 let [x, y, z] = light.direction;
                 (api.uniform3f)(api.light_direction, x, y, z);

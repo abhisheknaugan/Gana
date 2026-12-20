@@ -59,6 +59,7 @@ struct Window {
     metallic_roughness_smoke: bool,
     lighting_smoke: bool,
     pbr_smoke: bool,
+    environment_smoke: bool,
     shadow_smoke: bool,
     cascade_smoke: bool,
     cascade_bench: bool,
@@ -1268,6 +1269,28 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some("Metallic-roughness map did not change the rendered image".into());
                         }
                     }
+                    if win.environment_smoke && !win.painted {
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let width = geometry.viewport_width;
+                        let height = (h - TOP - BOTTOM).max(1);
+                        let mut samples = Vec::new();
+                        for position in [V3(4., 4., 6.), V3(-6., 4., 4.)] {
+                            win.editor.camera.position = position;
+                            let d = (V3(0., 1., 0.) - position).unit();
+                            win.editor.camera.yaw = d.0.atan2(d.2);
+                            win.editor.camera.pitch = d.1.asin();
+                            render::draw(&win.editor, w, h, win.font);
+                            let (x, y) = win.editor.camera.project(V3(0., 1., 0.), width as f32, height as f32).unwrap();
+                            let mut pixel = [0u8; 4];
+                            glReadPixels(geometry.viewport_x + x as i32, BOTTOM + height - y as i32 - 1, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+                            samples.push(pixel);
+                        }
+                        let delta = (0..3).map(|c| samples[0][c].abs_diff(samples[1][c])).max().unwrap();
+                        println!("Environment smoke test -- {samples:?}, maximum difference {delta}");
+                        if delta > 4 || samples[0][0] == 0 {
+                            win.smoke_error = Some("Ambient lighting changed with camera orientation".into());
+                        }
+                    }
                     if win.pbr_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
@@ -1952,6 +1975,7 @@ pub fn run() -> Result<(), String> {
     let metallic_roughness_smoke = std::env::args().any(|a| a == "--metallic-roughness-smoke-test");
     let project_smoke = std::env::args().any(|a| a == "--project-assets-smoke-test");
     let smooth_smoke = std::env::args().any(|a| a == "--smooth-smoke-test");
+    let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
     let pbr_smoke = std::env::args().any(|a| a == "--pbr-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
     let cascade_bench = std::env::args().any(|a| a == "--cascade-bench");
@@ -2045,6 +2069,12 @@ pub fn run() -> Result<(), String> {
     if shadow_smoke {
         editor.selected = None;
         editor.scene.lighting.direction = [1., 1., 0.];
+    }
+    if environment_smoke {
+        editor.selected = None;
+        editor.scene.lighting.intensity = 0.;
+        editor.scene.lighting.ambient = 1.;
+        editor.scene.lighting.shadows = false;
     }
     if pbr_smoke {
         editor.scene = Scene::default();
@@ -2260,6 +2290,7 @@ pub fn run() -> Result<(), String> {
             || metallic_roughness_smoke
             || project_smoke
             || smooth_smoke
+            || environment_smoke
             || pbr_smoke
             || lighting_smoke
             || cascade_smoke
@@ -2286,6 +2317,7 @@ pub fn run() -> Result<(), String> {
                 metallic_roughness_smoke,
                 lighting_smoke,
                 pbr_smoke,
+                environment_smoke,
                 shadow_smoke,
                 cascade_smoke,
                 cascade_bench,

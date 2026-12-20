@@ -461,6 +461,7 @@ fn world(
     visible: &[(usize, Option<&gana_core::MeshAsset>)],
 ) {
     let (right, up, forward) = e.camera.basis();
+    normal_preview::set_view_up([right.1, up.1, -forward.1]);
     let direction = V3::from(e.scene.lighting.direction).unit();
     let light = SceneLighting {
         direction: [

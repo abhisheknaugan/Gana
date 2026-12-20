@@ -917,6 +917,16 @@
         "name": "Environment lighting",
         "checks": [
           {
+            "name": "Preview world-oriented sky and ground ambient lighting",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/normal_preview.rs#set_view_up"
+          },
+          {
+            "name": "Verify ambient lighting stays stable during camera orbit",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#environment_smoke"
+          },
+          {
             "name": "Implement, test and document Environment lighting",
             "status": "todo"
           }

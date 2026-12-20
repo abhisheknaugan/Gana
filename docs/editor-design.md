@@ -54,3 +54,5 @@ The preview automatically adjusts shadow cascades as the camera moves. The exist
 Material roughness and metallic values affect direct lighting in the viewport. Shadow filtering and bias adjust automatically with cascade resolution.
 
 The Light panel includes Exposure (EV). Edit it from -8 to 8 and press Enter. Exposure is saved with the scene and supports undo.
+
+The Ambient field controls the strength of the preview sky and ground lighting.
