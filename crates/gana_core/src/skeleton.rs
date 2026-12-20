@@ -12,6 +12,42 @@ impl Default for Rotation {
 }
 
 impl Rotation {
+    /// Shortest rotation between two nonzero directions.
+    pub fn between(a: [f32; 3], b: [f32; 3]) -> Result<Self, String> {
+        let unit = |v: [f32; 3]| -> Result<[f32; 3], String> {
+            let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            if !n.is_finite() || n < 1e-8 {
+                return Err("Invalid rotation direction".into());
+            }
+            Ok(v.map(|x| x / n))
+        };
+        let a = unit(a)?;
+        let b = unit(b)?;
+        let dot = a
+            .iter()
+            .zip(b)
+            .map(|(x, y)| x * y)
+            .sum::<f32>()
+            .clamp(-1., 1.);
+        let cross = |a: [f32; 3], b: [f32; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        if dot < -0.999999 {
+            let axis = (0..3)
+                .min_by(|&i, &j| a[i].abs().total_cmp(&a[j].abs()))
+                .unwrap();
+            let mut helper = [0.; 3];
+            helper[axis] = 1.;
+            let [x, y, z] = unit(cross(a, helper))?;
+            return Self::from_xyzw([x, y, z, 0.]);
+        }
+        let [x, y, z] = cross(a, b);
+        Self::from_xyzw([x, y, z, 1. + dot])
+    }
     pub fn from_xyzw(v: [f32; 4]) -> Result<Self, String> {
         let length = v.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
         if !length.is_finite() || length < 1e-12 {
@@ -280,23 +316,37 @@ impl Skeleton {
         self.joints.iter().map(|j| j.rest).collect()
     }
 
-    /// Skinning matrices map bind-space vertices into the posed skeleton space.
-    pub fn skin_matrices(&self, pose: &[JointPose]) -> Result<Vec<Affine>, String> {
+    pub fn global_pose(&self, pose: &[JointPose]) -> Result<Vec<Affine>, String> {
         if pose.len() != self.joints.len() {
             return Err("Pose joint count mismatch".into());
         }
         let mut global = vec![Affine::default(); pose.len()];
-        let mut skin = global.clone();
         for &i in &self.order {
             pose[i].validate()?;
             let local = pose[i].affine();
             global[i] = self.joints[i]
                 .parent
                 .map_or(local, |p| global[p].compose(local));
-            skin[i] = global[i].compose(self.inverse_bind[i]);
-            if !skin[i].matrix().iter().all(|v| v.is_finite()) {
+            if !global[i].matrix().iter().all(|v| v.is_finite()) {
                 return Err("Joint transform overflow".into());
             }
+        }
+        Ok(global)
+    }
+
+    /// Skinning matrices map bind-space vertices into the posed skeleton space.
+    pub fn skin_matrices(&self, pose: &[JointPose]) -> Result<Vec<Affine>, String> {
+        let global = self.global_pose(pose)?;
+        let skin: Vec<_> = global
+            .iter()
+            .zip(&self.inverse_bind)
+            .map(|(g, b)| g.compose(*b))
+            .collect();
+        if skin
+            .iter()
+            .any(|m| !m.matrix().iter().all(|v| v.is_finite()))
+        {
+            return Err("Skin transform overflow".into());
         }
         Ok(skin)
     }

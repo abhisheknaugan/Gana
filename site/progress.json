@@ -2146,6 +2146,11 @@
         "name": "Inverse kinematics",
         "checks": [
           {
+            "name": "Solve direct two bone chains with a pole target",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/ik.rs#reaches_target_with_pole_and_clamps_unreachable"
+          },
+          {
             "name": "Implement, test and document Inverse kinematics",
             "status": "todo"
           }

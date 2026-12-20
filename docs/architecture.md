@@ -390,3 +390,7 @@ Clips carry ordered event markers. Playback can deliver markers crossed in eithe
 ## Root motion
 
 Root motion extraction computes rigid translation and rotation deltas across unwrapped clip times, including reverse playback and complete loops.
+
+## Two bone inverse kinematics
+
+The runtime solves direct three-joint chains in skeleton space using a pole point. It clamps unreachable targets and rejects nonunit chain scales and degenerate bones.

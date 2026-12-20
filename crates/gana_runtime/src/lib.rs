@@ -8,6 +8,7 @@ mod collision;
 mod dynamics;
 mod graph;
 mod graph_io;
+mod ik;
 mod input;
 mod navigation;
 mod root_motion;
@@ -30,6 +31,7 @@ pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
     Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
 };
+pub use ik::{solve_two_bone, IkResult};
 pub use input::{Action, InputFrame, InputMap};
 pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
