@@ -1,0 +1,121 @@
+#[derive(Clone, Copy, Debug)]
+pub struct WaterWave {
+    pub direction: [f32; 2],
+    pub amplitude: f32,
+    pub wavelength: f32,
+    pub speed: f32,
+    pub phase: f32,
+}
+
+/// Sum of travelling waves on an XZ surface.
+pub struct WaterWaves {
+    waves: Vec<WaterWave>,
+}
+impl WaterWaves {
+    pub fn new(mut waves: Vec<WaterWave>) -> Result<Self, String> {
+        if waves.len() > 16 {
+            return Err("Too many water waves".into());
+        }
+        for wave in &mut waves {
+            let length = wave.direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if !length.is_finite()
+                || length < 1e-6
+                || !wave.amplitude.is_finite()
+                || wave.amplitude.abs() > 1e4
+                || !wave.wavelength.is_finite()
+                || !(0.01..=1e6).contains(&wave.wavelength)
+                || !wave.speed.is_finite()
+                || wave.speed.abs() > 1e4
+                || !wave.phase.is_finite()
+            {
+                return Err("Invalid water wave".into());
+            }
+            wave.direction = wave.direction.map(|v| v / length);
+        }
+        Ok(Self { waves })
+    }
+    /// Height and upward normal at a horizontal position and time in seconds.
+    pub fn sample(&self, x: f32, z: f32, time: f64) -> Result<(f32, [f32; 3]), String> {
+        if !x.is_finite() || !z.is_finite() || !time.is_finite() {
+            return Err("Invalid wave sample".into());
+        }
+        let (mut height, mut dx, mut dz) = (0., 0., 0.);
+        for wave in &self.waves {
+            let k = std::f64::consts::TAU / f64::from(wave.wavelength);
+            let phase = k
+                * (f64::from(x) * f64::from(wave.direction[0])
+                    + f64::from(z) * f64::from(wave.direction[1])
+                    - f64::from(wave.speed) * time)
+                + f64::from(wave.phase);
+            if !phase.is_finite() {
+                return Err("Water phase overflow".into());
+            }
+            let (s, c) = phase.sin_cos();
+            height += wave.amplitude * s as f32;
+            let slope = wave.amplitude * k as f32 * c as f32;
+            dx += slope * wave.direction[0];
+            dz += slope * wave.direction[1];
+        }
+        let length = (dx * dx + 1. + dz * dz).sqrt();
+        Ok((height, [-dx / length, 1. / length, -dz / length]))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct VegetationWind {
+    pub wind: [f32; 3],
+    pub gust: f32,
+}
+impl VegetationWind {
+    /// Bend vertices increasingly toward the canopy. The root remains fixed.
+    pub fn deform(
+        self,
+        position: [f32; 3],
+        height_fraction: f32,
+        time: f64,
+    ) -> Result<[f32; 3], String> {
+        if !position
+            .iter()
+            .chain(&self.wind)
+            .all(|v| v.is_finite() && v.abs() <= 1e6)
+            || !height_fraction.is_finite()
+            || !(0. ..=1.).contains(&height_fraction)
+            || !self.gust.is_finite()
+            || !(0. ..=1.).contains(&self.gust)
+            || !time.is_finite()
+        {
+            return Err("Invalid vegetation wind sample".into());
+        }
+        let phase = f64::from(position[0]) * 0.13 + f64::from(position[2]) * 0.17 + time * 1.7;
+        if !phase.is_finite() {
+            return Err("Wind phase overflow".into());
+        }
+        let gust = 1. + self.gust * phase.sin() as f32;
+        let bend = height_fraction * height_fraction * gust;
+        Ok(std::array::from_fn(|i| position[i] + self.wind[i] * bend))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn waves_have_analytic_normals_and_fixed_roots() {
+        let waves = WaterWaves::new(vec![WaterWave {
+            direction: [1., 0.],
+            amplitude: 1.,
+            wavelength: std::f32::consts::TAU,
+            speed: 1.,
+            phase: 0.,
+        }])
+        .unwrap();
+        let (h, n) = waves.sample(0., 0., 0.).unwrap();
+        assert_eq!(h, 0.);
+        assert!((n[0] + std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-5);
+        let wind = VegetationWind {
+            wind: [1., 0., 0.],
+            gust: 0.5,
+        };
+        assert_eq!(wind.deform([1., 2., 3.], 0., 1.).unwrap(), [1., 2., 3.]);
+    }
+}

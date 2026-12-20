@@ -2409,6 +2409,11 @@
         "name": "Decals",
         "checks": [
           {
+            "name": "Clip projected decals against mesh triangles",
+            "status": "done",
+            "evidence": "crates/gana_core/src/decal.rs#clips_projected_triangles_to_uv_bounds"
+          },
+          {
             "name": "Implement, test and document Decals",
             "status": "todo"
           }
@@ -2417,6 +2422,11 @@
       {
         "name": "Weather",
         "checks": [
+          {
+            "name": "Cyclic weather keyframes with smooth transitions",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/environment.rs#weather_wraps_across_midnight"
+          },
           {
             "name": "Implement, test and document Weather",
             "status": "todo"
@@ -2427,6 +2437,11 @@
         "name": "Sky and atmosphere",
         "checks": [
           {
+            "name": "Analytic sky radiance and solar direction",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/environment.rs#fog_is_symmetric_and_sun_is_above_at_noon"
+          },
+          {
             "name": "Implement, test and document Sky and atmosphere",
             "status": "todo"
           }
@@ -2436,6 +2451,11 @@
         "name": "Fog",
         "checks": [
           {
+            "name": "Analytic exponential height fog transmittance",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/environment.rs#fog_is_symmetric_and_sun_is_above_at_noon"
+          },
+          {
             "name": "Implement, test and document Fog",
             "status": "todo"
           }
@@ -2444,6 +2464,11 @@
       {
         "name": "Water and vegetation animation",
         "checks": [
+          {
+            "name": "Sample water waves and vegetation wind",
+            "status": "done",
+            "evidence": "crates/gana_core/src/surface_motion.rs#waves_have_analytic_normals_and_fixed_roots"
+          },
           {
             "name": "Implement, test and document Water and vegetation animation",
             "status": "todo"

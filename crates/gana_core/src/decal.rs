@@ -1,0 +1,162 @@
+use crate::{Affine, Mesh};
+
+#[derive(Clone, Debug)]
+pub struct DecalGeometry {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uv: Vec<[f32; 2]>,
+    pub triangles: Vec<[u32; 3]>,
+}
+
+#[derive(Clone, Copy)]
+struct Vertex {
+    local: [f32; 3],
+    world: [f32; 3],
+    normal: [f32; 3],
+}
+fn lerp(a: Vertex, b: Vertex, t: f32) -> Vertex {
+    let mix = |x: [f32; 3], y: [f32; 3]| std::array::from_fn(|i| x[i] * (1. - t) + y[i] * t);
+    Vertex {
+        local: mix(a.local, b.local),
+        world: mix(a.world, b.world),
+        normal: mix(a.normal, b.normal),
+    }
+}
+
+/// Clip mesh triangles against a projector box. The projection direction is local -Z.
+/// Output is in world space with UVs in [0, 1].
+pub fn project_decal(
+    mesh: &Mesh,
+    world: Affine,
+    projector: Affine,
+    half_size: [f32; 3],
+    min_facing: f32,
+    triangle_limit: usize,
+) -> Result<DecalGeometry, String> {
+    if half_size.iter().any(|v| !v.is_finite() || *v <= 0.)
+        || !min_facing.is_finite()
+        || !(-1. ..=1.).contains(&min_facing)
+        || triangle_limit == 0
+        || triangle_limit > 1_000_000
+    {
+        return Err("Invalid decal projector".into());
+    }
+    let inverse = projector.inverse().ok_or("Singular decal projector")?;
+    let normals = world.normal_transform().ok_or("Singular decal source")?;
+    let direction = projector.vector([0., 0., 1.]);
+    let unit = |v: [f32; 3]| -> Option<[f32; 3]> {
+        let length = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        (length.is_finite() && length > 1e-8).then(|| v.map(|x| x / length))
+    };
+    let facing = unit(direction).ok_or("Invalid projector direction")?;
+    let source_normals = mesh.smooth_normals();
+    let mut out = DecalGeometry {
+        positions: Vec::new(),
+        normals: Vec::new(),
+        uv: Vec::new(),
+        triangles: Vec::new(),
+    };
+    for triangle in mesh.triangles() {
+        let mut polygon = Vec::with_capacity(9);
+        for &index in triangle {
+            let index = index as usize;
+            let p = world.point(mesh.vertices()[index]);
+            let n = unit(normals.vector(source_normals[index])).ok_or("Invalid decal normal")?;
+            polygon.push(Vertex {
+                local: inverse.point(p),
+                world: p,
+                normal: n,
+            });
+        }
+        let average: [f32; 3] = std::array::from_fn(|i| polygon.iter().map(|v| v.normal[i]).sum());
+        let Some(average) = unit(average) else {
+            continue;
+        };
+        if average.iter().zip(facing).map(|(a, b)| a * b).sum::<f32>() < min_facing {
+            continue;
+        }
+        for axis in 0..3 {
+            for sign in [-1., 1.] {
+                if polygon.is_empty() {
+                    break;
+                }
+                let mut clipped = Vec::with_capacity(9);
+                let mut a = *polygon.last().unwrap();
+                let mut da = half_size[axis] - sign * a.local[axis];
+                for &b in &polygon {
+                    let db = half_size[axis] - sign * b.local[axis];
+                    if (da >= 0.) != (db >= 0.) {
+                        clipped.push(lerp(a, b, da / (da - db)));
+                    }
+                    if db >= 0. {
+                        clipped.push(b);
+                    }
+                    a = b;
+                    da = db;
+                }
+                polygon = clipped;
+            }
+        }
+        if polygon.len() < 3 {
+            continue;
+        }
+        if out.triangles.len() + polygon.len() - 2 > triangle_limit {
+            return Err("Decal triangle limit exceeded".into());
+        }
+        let first =
+            u32::try_from(out.positions.len()).map_err(|_| "Decal vertex limit exceeded")?;
+        for v in &polygon {
+            if !v.world.iter().chain(&v.local).all(|x| x.is_finite()) {
+                return Err("Decal transform overflow".into());
+            }
+            out.positions.push(v.world);
+            out.normals.push(unit(v.normal).unwrap_or([0., 0., 1.]));
+            out.uv.push([
+                v.local[0] / (2. * half_size[0]) + 0.5,
+                v.local[1] / (2. * half_size[1]) + 0.5,
+            ]);
+        }
+        for i in 1..polygon.len() - 1 {
+            out.triangles
+                .push([first, first + i as u32, first + i as u32 + 1]);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn clips_projected_triangles_to_uv_bounds() {
+        let mesh = Mesh::new(
+            vec![[-2., -2., 0.], [2., -2., 0.], [0., 2., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let decal = project_decal(
+            &mesh,
+            Affine::default(),
+            Affine::default(),
+            [0.5, 0.5, 1.],
+            0.5,
+            20,
+        )
+        .unwrap();
+        assert!(!decal.triangles.is_empty());
+        assert!(decal
+            .uv
+            .iter()
+            .flatten()
+            .all(|v| (-1e-5..=1.00001).contains(v)));
+        assert!(project_decal(
+            &mesh,
+            Affine::default(),
+            Affine::default(),
+            [0.5, 0.5, 1.],
+            0.5,
+            1
+        )
+        .is_err());
+    }
+}

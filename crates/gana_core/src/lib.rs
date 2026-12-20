@@ -4,6 +4,7 @@ mod affine;
 mod animation;
 mod audio;
 mod collider;
+mod decal;
 mod decomposition;
 mod hierarchy;
 mod lighting;
@@ -18,6 +19,7 @@ pub mod prefab;
 pub mod scene_io;
 mod skeleton;
 mod sources;
+mod surface_motion;
 mod terrain;
 mod texture;
 mod water;
@@ -31,6 +33,7 @@ pub use animation::{
 };
 pub use audio::AudioClip;
 pub use collider::{BoxBody, BoxCollider};
+pub use decal::{project_decal, DecalGeometry};
 pub use lighting::{
     PointLight, SceneLighting, ShadowQuality, SpotLight, MAX_POINT_LIGHTS, MAX_SPOT_LIGHTS,
 };
@@ -42,6 +45,7 @@ pub use morph::{MorphDelta, MorphTarget};
 pub use morph_animation::{MorphAnimation, MorphKey};
 pub use skeleton::{Joint, JointPose, Rotation, Skeleton, SkinWeights};
 pub use sources::AssetSource;
+pub use surface_motion::{VegetationWind, WaterWave, WaterWaves};
 pub use terrain::{
     Brush, BrushMode, HeightField, TerrainAsset, TerrainChunk, TerrainChunkCache, TerrainChunkGrid,
     TerrainChunkUpdate, TerrainHit, TerrainNoise, TerrainRenderCache, TerrainSurface,

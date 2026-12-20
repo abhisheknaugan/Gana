@@ -430,3 +430,23 @@ The WAV importer supports mono and stereo PCM at 8, 16, 24 and 32 bits and 32-bi
 ## Particle simulation
 
 Particle emitters use a fixed timestep, seeded randomness and a bounded pool. They expose position, size and color instances for rendering, with gravity, drag, cone emission and lifetime interpolation.
+
+## Projected decals
+
+The decal projector clips source triangles to an oriented box and emits world-space geometry, normals and UVs. A facing threshold and triangle limit bound the result.
+
+## Weather timeline
+
+Weather timelines blend wind, cloud, rain, snow, wetness and visibility across a repeating 24-hour clock.
+
+## Sky model
+
+A low-cost analytic sky approximation uses solar direction and cloud coverage. Solar direction is calculated from latitude, day and solar hour.
+
+## Height fog
+
+Height fog integrates an exponential density field along a segment to calculate transmittance.
+
+## Surface motion
+
+Water waves provide height and analytic normals. Vegetation wind bends vertices by height while keeping roots fixed. These helpers are available for renderer integration.

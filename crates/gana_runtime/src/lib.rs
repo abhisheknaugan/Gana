@@ -7,6 +7,7 @@ mod character;
 mod clock;
 mod collision;
 mod dynamics;
+mod environment;
 mod graph;
 mod graph_io;
 mod ik;
@@ -34,6 +35,9 @@ pub use character::{Character, CharacterConfig};
 pub use clock::{FixedClock, StepPlan};
 pub use collision::{BoxCastHit, BoxCollider, ColliderHit, CollisionWorld, TriggerEvent};
 pub use dynamics::{BoxDynamics, DistanceJoint, DynamicBox};
+pub use environment::{
+    sky_radiance, sun_direction, HeightFog, Weather, WeatherKey, WeatherTimeline,
+};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
     Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
