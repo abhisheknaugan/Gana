@@ -30,6 +30,8 @@ pub enum Command {
     SetParentLocal,
     ClearParentLocal,
     ImportMesh,
+    ReimportSource,
+    RelinkSource,
     SceneLighting,
     DockLeft,
     DockRight,
@@ -44,7 +46,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 31] = [
+pub const COMMANDS: [(Command, &str, &str); 33] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -64,6 +66,8 @@ pub const COMMANDS: [(Command, &str, &str); 31] = [
     (Command::SetParentLocal, "Set parent keep local", ""),
     (Command::ClearParentLocal, "Clear parent keep local", ""),
     (Command::ImportMesh, "Import mesh", "Ctrl+I"),
+    (Command::ReimportSource, "Reimport source", ""),
+    (Command::RelinkSource, "Relink source", ""),
     (Command::SceneLighting, "Scene lighting", ""),
     (Command::DockLeft, "Dock panels left", ""),
     (Command::DockRight, "Dock panels right", ""),
@@ -350,9 +354,18 @@ impl Editor {
         self.status = "Cube added".into();
     }
     pub fn import_asset(&mut self, asset: MeshAsset) {
+        self.import_with_source(asset, None);
+    }
+    pub fn import_with_source(&mut self, asset: MeshAsset, path: Option<String>) {
         let mut next = self.scene.clone();
         match next.add_asset(asset) {
             Ok(id) => {
+                if let Some(path) = path {
+                    if let Err(error) = next.register_source(id, path) {
+                        self.status = error;
+                        return;
+                    }
+                }
                 if self.place_in_scene(&mut next, id).is_err() {
                     self.status = "Cannot add another object".into();
                     return;
@@ -370,6 +383,25 @@ impl Editor {
                     .saturating_sub(6);
                 self.status = "Static mesh imported".into();
                 self.focus();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+    pub fn selected_source(&self) -> Option<gana_core::AssetSource> {
+        let mesh = self.scene.objects.get(self.selected?)?.mesh?;
+        self.scene
+            .asset_sources
+            .iter()
+            .find(|s| s.mesh == mesh)
+            .cloned()
+    }
+    pub fn reimport_asset(&mut self, source: u64, asset: MeshAsset, path: String) {
+        let mut next = self.scene.clone();
+        match next.reimport_source(source, asset, path) {
+            Ok(()) => {
+                self.checkpoint();
+                self.scene = next;
+                self.status = "Source reimported".into();
             }
             Err(error) => self.status = error,
         }
@@ -982,6 +1014,28 @@ mod tests {
         e.undo();
         assert!(e.scene.assets.is_empty());
         assert_eq!(e.scene.objects.len(), 1);
+    }
+    #[test]
+    fn reimport_source_can_be_undone() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/pyramid.gltf");
+        let asset = gana_assets::import_gltf(&path).unwrap();
+        let mut e = Editor::default();
+        e.import_with_source(asset, Some("pyramid.gltf".into()));
+        let before = e.scene.clone();
+        let source = e.selected_source().unwrap();
+        let other = gana_assets::import_gltf(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../examples/assets/smooth-sphere.gltf"),
+        )
+        .unwrap();
+        e.reimport_asset(source.id, other, "sphere.gltf".into());
+        assert_eq!(e.status, "Source reimported");
+        assert_ne!(e.scene, before);
+        e.undo();
+        assert_eq!(e.scene, before);
+        e.redo();
+        assert_eq!(e.selected_source().unwrap().path, "sphere.gltf");
     }
     #[test]
     fn parenting_duplicate_delete_and_undo() {

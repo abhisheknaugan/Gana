@@ -1,12 +1,12 @@
 //! Versioned scene text format. Object names are UTF-8 encoded as hex so each
 //! object occupies one unambiguous line.
 
-use crate::{mesh_io, Scene, SceneLighting, SceneObject, ShadowQuality, Transform};
+use crate::{mesh_io, AssetSource, Scene, SceneLighting, SceneObject, ShadowQuality, Transform};
 use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 9";
+const HEADER: &str = "gana-scene 10";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -66,6 +66,13 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
             return Err("Scene exceeds the 32 MB limit".into());
         }
     }
+    for source in &scene.asset_sources {
+        write!(&mut out, "source {} {} ", source.id, source.mesh).map_err(|e| e.to_string())?;
+        for byte in source.path.as_bytes() {
+            write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
+    }
     for object in &scene.objects {
         if object.name.is_empty() || object.name.len() > 1024 {
             return Err("Object name must contain 1 to 1024 bytes".into());
@@ -110,7 +117,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 9,
+        Some(HEADER) => 10,
+        Some("gana-scene 9") => 9,
         Some("gana-scene 8") => 8,
         Some("gana-scene 7") => 7,
         Some("gana-scene 6") => 6,
@@ -165,6 +173,32 @@ pub fn decode(text: &str) -> Result<Scene, String> {
                 version >= 6,
                 version >= 7,
             )?);
+            continue;
+        }
+        if version >= 10 && line.starts_with("source ") {
+            let parts: Vec<_> = line.split_whitespace().collect();
+            if parts.len() != 4
+                || parts[3].len() > 8192
+                || parts[3].len() % 2 != 0
+                || !parts[3].is_ascii()
+            {
+                return Err("Invalid asset source".into());
+            }
+            let bytes = parts[3]
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    let hex = std::str::from_utf8(pair).map_err(|_| "Invalid asset source")?;
+                    u8::from_str_radix(hex, 16).map_err(|_| "Invalid asset source")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            scene.asset_sources.push(AssetSource {
+                id: parts[1].parse().map_err(|_| "Invalid asset source")?,
+                mesh: parts[2].parse().map_err(|_| "Invalid asset source")?,
+                path: String::from_utf8(bytes).map_err(|_| "Invalid asset source")?,
+            });
             continue;
         }
         let fail = || "Invalid scene object data".to_string();

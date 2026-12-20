@@ -211,7 +211,11 @@ fn import_mesh(hwnd: Handle, e: &mut Editor) {
     };
     match result {
         Ok((asset, detail)) => {
-            e.import_asset(asset);
+            let Some(path) = path.to_str() else {
+                e.status = "Source path must be valid Unicode".into();
+                return;
+            };
+            e.import_with_source(asset, Some(path.to_owned()));
             if e.status == "Static mesh imported" {
                 if let Some(detail) = detail {
                     e.status = format!("Static mesh imported -- {detail}");
@@ -221,6 +225,44 @@ fn import_mesh(hwnd: Handle, e: &mut Editor) {
         Err(error) => {
             e.status = "Mesh import failed".into();
             alert(hwnd, &error);
+        }
+    }
+}
+fn refresh_source(hwnd: Handle, e: &mut Editor, relink: bool) {
+    let Some(source) = e.selected_source() else {
+        e.status = "Select an object with a source first".into();
+        return;
+    };
+    let path = if relink {
+        let Some(path) = choose_file(hwnd, false, true) else {
+            return;
+        };
+        let Some(path) = path.to_str() else {
+            e.status = "Source path must be valid Unicode".into();
+            return;
+        };
+        path.to_owned()
+    } else {
+        source.path.clone()
+    };
+    let path_ref = std::path::Path::new(&path);
+    let result = if let Some(root) = std::env::var_os("LOCALAPPDATA") {
+        let cache = PathBuf::from(root)
+            .join("Gana")
+            .join("cache")
+            .join("imports");
+        gana_assets::import_gltf_cached(path_ref, &cache).map(|result| result.asset)
+    } else {
+        gana_assets::import_gltf(path_ref)
+    };
+    match result {
+        Ok(asset) => e.reimport_asset(source.id, asset, path),
+        Err(error) => {
+            e.status = "Source reimport failed".into();
+            alert(
+                hwnd,
+                &format!("{error}\nUse Relink source if the file has moved."),
+            );
         }
     }
 }
@@ -273,6 +315,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::SetParentLocal => e.begin_parent_local(),
         Command::ClearParentLocal => e.clear_parent_local(),
         Command::ImportMesh => import_mesh(hwnd, e),
+        Command::ReimportSource => refresh_source(hwnd, e, false),
+        Command::RelinkSource => refresh_source(hwnd, e, true),
         Command::SceneLighting => e.show_lighting(),
         Command::DockLeft => {
             e.dock.join_inspector();

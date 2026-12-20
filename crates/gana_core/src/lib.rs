@@ -8,11 +8,13 @@ mod material;
 mod mesh;
 mod mesh_io;
 pub mod scene_io;
+mod sources;
 mod texture;
 pub use affine::Affine;
 pub use lighting::{SceneLighting, ShadowQuality};
 pub use material::{Material, NormalTexture};
 pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
+pub use sources::AssetSource;
 pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +52,7 @@ pub struct SceneObject {
 pub struct Scene {
     pub objects: Vec<SceneObject>,
     pub assets: Vec<MeshAsset>,
+    pub asset_sources: Vec<AssetSource>,
     pub lighting: SceneLighting,
 }
 

@@ -511,6 +511,21 @@
             "name": "Changed glTF sources invalidate products",
             "status": "done",
             "evidence": "crates/gana_assets/src/cache.rs#source_edits_invalidate_and_embedded_files_are_supported"
+          },
+          {
+            "name": "Scene source links survive saving and reimport updates instances",
+            "status": "done",
+            "evidence": "crates/gana_core/src/sources.rs#source_round_trip_and_reimport_updates_all_instances"
+          },
+          {
+            "name": "Invalid source replacements leave the scene unchanged",
+            "status": "done",
+            "evidence": "crates/gana_core/src/sources.rs#invalid_reimport_is_atomic_and_sources_are_unique"
+          },
+          {
+            "name": "Source reimport supports undo and redo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#reimport_source_can_be_undone"
           }
         ]
       },

@@ -48,7 +48,9 @@ To check texture upload on Windows, run `cargo run -p gana_editor -- --texture-s
 
 The Windows editor automatically uses a local cache under `%LOCALAPPDATA%\Gana\cache\imports`. The status bar reports whether a product was built, reused or bypassed. External buffer and image contents are fingerprinted along with the source. Changes invalidate the product. An unreadable or corrupt product is rebuilt; an unavailable cache does not prevent a valid import.
 
-The cache is disposable. Scenes still embed imported meshes and can be opened without the cache or original source. All declared local image and buffer URIs are tracked conservatively. An unavailable unused dependency can cause a cache bypass. The importer does not yet watch files or update existing scene instances automatically.
+The cache is disposable. Scenes still embed imported meshes and can be opened without the cache or original source. All declared local image and buffer URIs are tracked conservatively. An unavailable unused dependency can cause a cache bypass.
+
+Select an imported object and search for Reimport source with Ctrl+P to refresh all instances of its mesh. Use Relink source to choose a moved file and rebuild from it. Both operations support undo and redo. Scenes store the original source path, which can reveal local folder names if the scene is shared. The embedded mesh remains usable if the source is missing. Older scenes without source links remain readable but cannot use these commands. File watching and automatic refresh are planned.
 
 To compare direct and cached conversion in release mode, run
 
