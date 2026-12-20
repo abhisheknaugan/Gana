@@ -1850,6 +1850,11 @@
         "name": "World partitioning",
         "checks": [
           {
+            "name": "Split scene hierarchies into owned cells",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_cells.rs#split_keeps_hierarchies_and_records_overhangs"
+          },
+          {
             "name": "Export scene world indexes from the editor",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#world_index_export_uses_editor_cell_size"

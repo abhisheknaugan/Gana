@@ -258,3 +258,7 @@ WorldPartition::from_scene indexes object bounds after composing parent transfor
 ## Editor world index export
 
 The Windows editor exports a world index from the current scene using Export world index in command search. Cell size defaults to 128 units and can be doubled or halved between 16 and 4096 units. Export writes only the index and does not split the scene into cell files.
+
+## Scene cell ownership
+
+WorldSceneCells splits root hierarchies by root position, preserving object IDs, colliders, assets and complete prefab links. Children remain with their root across cell boundaries. Coverage bounds record overhangs. Global lighting and the scene graph remain in a separate scene. Cross-owner prefab links are rejected.
