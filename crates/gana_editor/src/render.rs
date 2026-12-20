@@ -647,6 +647,27 @@ fn world(
         }
     }
     if e.lighting_view {
+        // Show every light center so another light can be selected in the viewport.
+        unsafe {
+            glBegin(LINES);
+        }
+        color(0.65);
+        for (index, light) in e.scene.point_lights.iter().enumerate() {
+            if e.point_light_index == Some(index) {
+                continue;
+            }
+            let center = V3::from(light.position);
+            let size = ((center - e.camera.position).length() * 0.012).clamp(0.08, 0.5);
+            for axis in 0..3 {
+                let mut offset = [0.; 3];
+                offset[axis] = size;
+                vertex((center - V3::from(offset)).array());
+                vertex((center + V3::from(offset)).array());
+            }
+        }
+        unsafe {
+            glEnd();
+        }
         if let Some(light) = e
             .point_light_index
             .and_then(|i| e.scene.point_lights.get(i))
@@ -849,6 +870,13 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             );
         }
         rect(cx - 3., cy + TOP as f32 - 3., 6., 6., 1.);
+    }
+    if let Some((_, (rx, ry))) = e.point_radius_handle(vw as f32, vh as f32) {
+        let rx = rx + vx as f32;
+        let ry = ry + TOP as f32;
+        rect(rx - 5., ry - 5., 10., 10., 0.15);
+        border(rx - 5., ry - 5., 10., 10., 0.95);
+        label(base, rx + 8., ry - 8., "Radius", 0.9);
     }
     if geometry.panel_x.is_some() || geometry.floating.is_some() {
         unsafe {

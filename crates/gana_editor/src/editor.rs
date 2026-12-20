@@ -213,6 +213,8 @@ pub struct Edit {
 }
 #[derive(Clone, Debug)]
 pub struct Drag {
+    pub point_light: Option<usize>,
+    pub radius_per_pixel: Option<f32>,
     pub axis: usize,
     pub start: (f32, f32),
     pub direction: (f32, f32),
@@ -1071,6 +1073,22 @@ impl Editor {
         }
     }
     pub fn gizmo(&self, w: f32, h: f32) -> Option<Gizmo> {
+        if self.lighting_view {
+            if let Some(light) = self
+                .point_light_index
+                .and_then(|i| self.scene.point_lights.get(i))
+            {
+                return self.gizmo_at(
+                    Affine {
+                        translation: light.position,
+                        ..Affine::default()
+                    },
+                    w,
+                    h,
+                );
+            }
+            return None;
+        }
         let world = self.scene.world_transforms().ok()?;
         self.gizmo_at(*world.get(self.selected?)?, w, h)
     }
@@ -1080,7 +1098,7 @@ impl Editor {
         let size = ((p - self.camera.position).length() * 0.14).clamp(0.35, 1000.);
         let mut ends = [center; 3];
         for a in 0..3 {
-            let axis = if self.mode == Mode::Move {
+            let axis = if self.lighting_view || self.mode == Mode::Move {
                 AXES[a]
             } else {
                 V3::from(world.basis[a]).unit()
@@ -1089,7 +1107,54 @@ impl Editor {
         }
         Some((center, ends))
     }
+    pub fn point_radius_handle(&self, w: f32, h: f32) -> Option<((f32, f32), (f32, f32))> {
+        if !self.lighting_view {
+            return None;
+        }
+        let light = self.scene.point_lights.get(self.point_light_index?)?;
+        let center = V3::from(light.position);
+        let (right, _, _) = self.camera.basis();
+        let origin = self.camera.project(center, w, h)?;
+        let edge = self.camera.project(center + right * light.radius, w, h)?;
+        if !(0. ..w).contains(&origin.0) || !(0. ..h).contains(&origin.1) {
+            return None;
+        }
+        let right_space = w - origin.0 - 12.;
+        let left_space = origin.0 - 12.;
+        let (sign, space) = if right_space < edge.0 - origin.0 && left_space > right_space {
+            (-1., left_space)
+        } else {
+            (1., right_space)
+        };
+        // Keep the handle usable when the full light range extends offscreen.
+        let length = (edge.0 - origin.0).abs().min(w * 0.32).min(space);
+        (length > 18.).then_some((origin, (origin.0 + sign * length, origin.1)))
+    }
+
     pub fn start_gizmo(&mut self, p: (f32, f32), w: f32, h: f32) -> bool {
+        if let Some((center, end)) = self.point_radius_handle(w, h) {
+            let dx = end.0 - center.0;
+            let dy = end.1 - center.1;
+            let length = (dx * dx + dy * dy).sqrt();
+            let distance = ((p.0 - end.0).powi(2) + (p.1 - end.1).powi(2)).sqrt();
+            // Small radii overlap the move handles; use the numeric field in that case.
+            if length > 18. && distance <= 9. {
+                let index = self.point_light_index.unwrap();
+                let light = self.scene.point_lights[index];
+                self.drag = Some(Drag {
+                    point_light: Some(index),
+                    radius_per_pixel: Some(light.radius / length),
+                    axis: 0,
+                    start: p,
+                    direction: (dx / length, dy / length),
+                    original: self.scene.clone(),
+                    transform: Transform::default(),
+                    parent_inverse: Affine::default(),
+                    world_position: V3::from(light.position),
+                });
+                return true;
+            }
+        }
         let Some((center, ends)) = self.gizmo(w, h) else {
             return false;
         };
@@ -1107,6 +1172,29 @@ impl Editor {
         let dx = end.0 - center.0;
         let dy = end.1 - center.1;
         let len = (dx * dx + dy * dy).sqrt();
+        if len < 0.001 {
+            return false;
+        }
+        if self.lighting_view {
+            let Some((index, light)) = self
+                .point_light_index
+                .and_then(|i| self.scene.point_lights.get(i).map(|light| (i, light)))
+            else {
+                return false;
+            };
+            self.drag = Some(Drag {
+                point_light: Some(index),
+                radius_per_pixel: None,
+                axis,
+                start: p,
+                direction: (dx / len, dy / len),
+                original: self.scene.clone(),
+                transform: Transform::default(),
+                parent_inverse: Affine::default(),
+                world_position: V3::from(light.position),
+            });
+            return true;
+        }
         let Some(transform) = self
             .selected
             .and_then(|i| self.scene.objects.get(i))
@@ -1132,6 +1220,8 @@ impl Editor {
             Affine::default()
         };
         self.drag = Some(Drag {
+            point_light: None,
+            radius_per_pixel: None,
             axis,
             start: p,
             direction: (dx / len, dy / len),
@@ -1144,11 +1234,37 @@ impl Editor {
     }
     pub fn drag_gizmo(&mut self, p: (f32, f32)) {
         let Some(d) = &self.drag else { return };
+        let delta = (p.0 - d.start.0) * d.direction.0 + (p.1 - d.start.1) * d.direction.1;
+        let factor = (d.world_position - self.camera.position).length() * 0.0018;
+        if let Some(index) = d.point_light {
+            if let Some(light) = self.scene.point_lights.get_mut(index) {
+                if let Some(scale) = d.radius_per_pixel {
+                    let original = d.original.point_lights[index].radius;
+                    let value = (original + delta * scale).clamp(0.01, 10_000.);
+                    light.radius = if self.snap {
+                        snap_value(value, 1.).clamp(0.01, 10_000.)
+                    } else {
+                        value
+                    };
+                    return;
+                }
+                let mut position = d.world_position.array();
+                let value = position[d.axis] + delta * factor;
+                position[d.axis] = if self.snap {
+                    snap_value(value, 1.)
+                } else {
+                    value
+                };
+                let candidate = gana_core::PointLight { position, ..*light };
+                if candidate.validate().is_ok() {
+                    *light = candidate;
+                }
+            }
+            return;
+        }
         let Some(i) = self.selected.filter(|i| *i < self.scene.objects.len()) else {
             return;
         };
-        let delta = (p.0 - d.start.0) * d.direction.0 + (p.1 - d.start.1) * d.direction.1;
-        let factor = (d.world_position - self.camera.position).length() * 0.0018;
         let t = &mut self.scene.objects[i].transform;
         *t = d.transform.clone();
         match self.mode {
@@ -1194,10 +1310,42 @@ impl Editor {
                 }
                 self.redo.clear();
                 self.dirty = true;
-                self.status = "Transform updated".into();
+                self.status = if d.radius_per_pixel.is_some() {
+                    "Point light radius updated"
+                } else if d.point_light.is_some() {
+                    "Point light moved"
+                } else {
+                    "Transform updated"
+                }
+                .into();
             }
         }
     }
+    pub fn pick_point_light(&mut self, p: (f32, f32), w: f32, h: f32) -> bool {
+        if !self.lighting_view {
+            return false;
+        }
+        let hit = self
+            .scene
+            .point_lights
+            .iter()
+            .enumerate()
+            .filter_map(|(i, light)| {
+                let center = self.camera.project(V3::from(light.position), w, h)?;
+                let distance = ((p.0 - center.0).powi(2) + (p.1 - center.1).powi(2)).sqrt();
+                (distance <= 12.).then_some((i, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((index, _)) = hit {
+            self.point_light_index = Some(index);
+            self.edit = None;
+            self.status = "Point light selected".into();
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn pick(&mut self, p: (f32, f32), w: f32, h: f32) {
         let ray = self.camera.ray(p.0, p.1, w, h);
         self.selected = self
@@ -1463,6 +1611,8 @@ mod tests {
         let world = e.scene.world_transforms().unwrap();
         let before = V3::from(world[1].translation);
         e.drag = Some(Drag {
+            point_light: None,
+            radius_per_pixel: None,
             axis: 0,
             start: (0., 0.),
             direction: (1., 0.),
@@ -1513,6 +1663,67 @@ mod tests {
         e.commit_edit();
         assert_eq!(e.scene.lighting, original);
     }
+    #[test]
+    fn point_light_gizmo_moves_snaps_and_undoes() {
+        let mut editor = Editor::default();
+        editor.add_point_light();
+        let original = editor.scene.clone();
+        editor.snap = true;
+        let (center, ends) = editor.gizmo(800., 600.).unwrap();
+        let handle = ((center.0 + ends[0].0) * 0.5, (center.1 + ends[0].1) * 0.5);
+        assert!(editor.start_gizmo(handle, 800., 600.));
+        editor.drag_gizmo((handle.0 + 150., handle.1));
+        editor.finish_gizmo(false);
+        assert_ne!(
+            editor.scene.point_lights[0].position,
+            original.point_lights[0].position
+        );
+        assert_eq!(editor.scene.point_lights[0].position[0].fract(), 0.);
+        assert_eq!(editor.scene.objects, original.objects);
+        editor.undo();
+        assert_eq!(editor.scene, original);
+    }
+
+    #[test]
+    fn point_light_radius_handle_is_undoable() {
+        let mut editor = Editor::default();
+        editor.add_point_light();
+        let original = editor.scene.clone();
+        let (_, handle) = editor.point_radius_handle(800., 600.).unwrap();
+        assert!(editor.start_gizmo(handle, 800., 600.));
+        editor.drag_gizmo((handle.0 + 40., handle.1));
+        editor.finish_gizmo(false);
+        assert!(editor.scene.point_lights[0].radius > original.point_lights[0].radius);
+        assert_eq!(
+            editor.scene.point_lights[0].position,
+            original.point_lights[0].position
+        );
+        editor.undo();
+        assert_eq!(editor.scene, original);
+    }
+
+    #[test]
+    fn point_light_selection_and_cancel_preserve_scene() {
+        let mut editor = Editor::default();
+        editor.add_point_light();
+        editor.add_point_light();
+        editor.scene.point_lights[0].position = [-2., 2., 0.];
+        editor.scene.point_lights[1].position = [2., 2., 0.];
+        let original = editor.scene.clone();
+        let p = editor
+            .camera
+            .project(V3::from(original.point_lights[0].position), 800., 600.)
+            .unwrap();
+        assert!(editor.pick_point_light(p, 800., 600.));
+        assert_eq!(editor.point_light_index, Some(0));
+        let (center, ends) = editor.gizmo(800., 600.).unwrap();
+        let handle = ((center.0 + ends[0].0) * 0.5, (center.1 + ends[0].1) * 0.5);
+        assert!(editor.start_gizmo(handle, 800., 600.));
+        editor.drag_gizmo((handle.0 + 100., handle.1));
+        editor.finish_gizmo(true);
+        assert_eq!(editor.scene, original);
+    }
+
     #[test]
     fn point_light_edits_and_removal_support_undo() {
         let mut e = Editor::default();
@@ -1589,6 +1800,8 @@ mod tests {
         e.toggle_snap();
         let original = e.scene.clone();
         e.drag = Some(Drag {
+            point_light: None,
+            radius_per_pixel: None,
             axis: 1,
             start: (0., 0.),
             direction: (1., 0.),

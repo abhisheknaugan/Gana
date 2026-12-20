@@ -971,7 +971,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             unsafe {
                 SetCapture(hwnd);
             }
-        } else {
+        } else if !e.pick_point_light(p, geometry.viewport_width as f32, vh as f32) {
             e.pick(p, geometry.viewport_width as f32, vh as f32);
             e.lighting_view = false;
         }

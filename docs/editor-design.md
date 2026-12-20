@@ -58,3 +58,5 @@ The Light panel includes Exposure (EV). Edit it from -8 to 8 and press Enter. Ex
 The Ambient field controls the strength of the preview sky and ground lighting.
 
 Open Light and use Point lights to add or edit local lights. The panel exposes position, RGB, intensity and radius. Next, Add and Remove manage the lights. The same actions are available in command search. Point light edits support undo. The selected light shows a radius guide and center marker in the viewport. The preview supports four lights and does not yet show draggable handles or point-light shadows.
+
+With the Light panel open, click a point light center to select it. Drag its axis handles to move it or the Radius handle to resize its range. Escape cancels the edit. Snapping and undo apply to both. Small or offscreen ranges can still be edited in the numeric field.

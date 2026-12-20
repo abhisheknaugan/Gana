@@ -147,4 +147,4 @@ The preview includes world-oriented sky and ground ambient lighting. Use `--envi
 
 Use Light > Point lights to edit up to four local lights. Run `--point-light-smoke-test` to check color and radius falloff on Windows.
 
-Selected point lights show their radius in the viewport. Run `--local-light-bench` in a release build to measure the preview.
+Selected point lights show their radius in the viewport. With the Light panel open, click a light center to select it. Drag the axis handles to move it or the Radius handle to change its range. Escape cancels the drag. Snapping and undo work for both edits. Run `--local-light-bench` in a release build to measure the preview.

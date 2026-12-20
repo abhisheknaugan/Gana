@@ -180,4 +180,4 @@ The preview approximates sky and ground ambient lighting. Authored environment m
 
 The Windows preview supports four editable, unshadowed point lights. Spot lights and production local lighting remain open.
 
-Selected point lights show a radius guide. A local-light count benchmark is available.
+Selected point lights show a radius guide. Lights can be selected and moved in the viewport, and their ranges resized with a handle. A local-light count benchmark is available.

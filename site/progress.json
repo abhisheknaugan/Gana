@@ -890,6 +890,21 @@
             "status": "done",
             "evidence": "crates/gana_editor/src/render.rs#point_light_index"
           },
+            {
+              "name": "Move and snap point lights in the viewport",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#point_light_gizmo_moves_snaps_and_undoes"
+            },
+            {
+              "name": "Resize point light ranges in the viewport",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#point_light_radius_handle_is_undoable"
+            },
+            {
+              "name": "Select lights and cancel viewport edits",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#point_light_selection_and_cancel_preserve_scene"
+            },
           {
             "name": "Benchmark local light counts",
             "status": "done",
