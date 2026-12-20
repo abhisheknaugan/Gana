@@ -9,6 +9,7 @@ mod graph_io;
 mod input;
 mod navigation;
 mod session;
+mod skinning;
 mod terrain_collision;
 mod world_loader;
 mod world_runtime;
@@ -30,6 +31,7 @@ pub use navigation::{
     NavObstacles, NavPath, NavPoint,
 };
 pub use session::PlaySession;
+pub use skinning::{skin_vertices, SkinnedVertices};
 pub use terrain_collision::TerrainCollision;
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
 pub use world_runtime::{StreamedWorld, WorldUpdate};

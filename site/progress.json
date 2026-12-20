@@ -2062,6 +2062,11 @@
         "name": "Skeletal meshes",
         "checks": [
           {
+            "name": "Validated skeleton hierarchies and CPU reference skinning",
+            "status": "done",
+            "evidence": "crates/gana_core/src/skeleton.rs#unordered_hierarchy_and_bind_pose"
+          },
+          {
             "name": "Implement, test and document Skeletal meshes",
             "status": "todo"
           }

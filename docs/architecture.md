@@ -362,3 +362,7 @@ The versioned Gana navigation format preserves vertex bits and polygon indices. 
 ## Crowd steering
 
 Crowd movement samples candidate velocities against nearby agents and constrains motion to each navigation corridor. It uses up to 32 neighbors and short substeps. Dense crowds can still require additional handling.
+
+## Skeletons and skinning
+
+Skeletons validate parent links, bind transforms and normalized vertex influences. The runtime provides CPU reference skinning with inverse transpose normal transforms. Import and rendering integration remain separate work.

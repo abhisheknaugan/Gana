@@ -12,6 +12,7 @@ mod mesh_io;
 mod mesh_lod;
 pub mod prefab;
 pub mod scene_io;
+mod skeleton;
 mod sources;
 mod terrain;
 mod texture;
@@ -29,6 +30,7 @@ pub use lod_chain::{LodChain, LodLevel};
 pub use material::{Material, NormalTexture};
 pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
 pub use mesh_lod::MeshLodReport;
+pub use skeleton::{Joint, JointPose, Rotation, Skeleton, SkinWeights};
 pub use sources::AssetSource;
 pub use terrain::{
     Brush, BrushMode, HeightField, TerrainAsset, TerrainChunk, TerrainChunkCache, TerrainChunkGrid,
