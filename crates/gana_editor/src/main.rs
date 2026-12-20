@@ -7,6 +7,8 @@ mod editor;
 #[cfg(windows)]
 mod instancing;
 #[cfg(any(windows, test))]
+mod light_selection;
+#[cfg(any(windows, test))]
 mod math;
 #[cfg(windows)]
 mod mesh_buffer;

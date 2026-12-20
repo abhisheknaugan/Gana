@@ -167,6 +167,18 @@ impl Frustum {
         }
     }
 
+    /// Conservative sphere test. Plane normals need not have unit length.
+    pub fn intersects_sphere(&self, center: V3, radius: f32) -> bool {
+        let relative = center - self.origin;
+        self.planes.iter().all(|&(normal, offset)| {
+            let distance = normal.dot(relative) + offset;
+            let extent = normal.length() * radius;
+            !distance.is_finite()
+                || !extent.is_finite()
+                || distance + extent >= -0.001 * (1. + distance.abs() + extent.abs())
+        })
+    }
+
     /// Test a transformed local box using its support point on each plane.
     /// Invalid input stays visible so a numerical error cannot hide geometry.
     pub fn intersects(&self, bounds: [[f32; 3]; 2], world: Affine) -> bool {

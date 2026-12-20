@@ -868,6 +868,35 @@
         ]
       },
       {
+        "name": "Preview local light selection",
+        "checks": [
+          {
+            "name": "Cull local light influence outside the view",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/light_selection.rs#culls_outside_spheres_and_keeps_intersecting_lights"
+          },
+          {
+            "name": "Rank lights within the preview budget with switching resistance",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/light_selection.rs#selects_brightest_with_stable_ties_and_hysteresis"
+          },
+          {
+            "name": "Save scenes with more than four lights per type",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#scenes_round_trip_more_than_the_preview_light_budget"
+          },
+          {
+            "name": "Prioritize the focused light for editing",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/light_selection.rs#focused_light_is_previewed_when_it_intersects_the_view"
+          },
+          {
+            "name": "Render all overlapping lights with clustered production lighting",
+            "status": "todo"
+          }
+        ]
+      },
+      {
         "name": "Point lights",
         "checks": [
           {

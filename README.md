@@ -145,8 +145,10 @@ Adjust Exposure (EV) in the Light panel to control preview brightness. Scene fil
 
 The preview includes world-oriented sky and ground ambient lighting. Use `--environment-smoke-test` to check it on Windows.
 
-Use Light > Point lights to edit up to four local lights. Run `--point-light-smoke-test` to check color and radius falloff on Windows.
+Use Light > Point lights to edit local lights. Run `--point-light-smoke-test` to check color and radius falloff on Windows.
 
 Selected point lights show their radius in the viewport. With the Light panel open, click a light center to select it. Drag Move to position it across the ground plane, Height to raise or lower it, or the axis handles for individual directions. Drag Radius to change its range. Escape cancels the drag. Snapping and undo work for both edits. Run `--local-light-bench` in a release build to measure the preview.
 
 Use Light > Spot lights or search for Add spot light. Edit the position, color, intensity and radius in the inspector. Show cone settings to edit direction and inner and outer half angles in degrees. Select a light center in the viewport to use Move, Height and Radius. The selected spot displays its outer cone. Use Aim at selection in cone settings to point it at the selected object. Run `cargo run -p gana_editor -- --spot-light-smoke-test` on Windows to check the preview.
+
+Scenes can hold up to 4096 point lights and 4096 spot lights. The Windows preview selects up to four visible-influence lights of each type. When the scene exceeds that budget, the viewport shows the selected counts. Additional overlapping lights are omitted in the preview. Local shadows and clustered lighting remain pending. Run `cargo test --release -p gana_editor light_selection_benchmark -- --ignored --nocapture` to measure CPU selection.

@@ -178,8 +178,10 @@ Preview exposure and fixed highlight compression are available. HDR render targe
 
 The preview approximates sky and ground ambient lighting. Authored environment maps and reflection probes remain open.
 
-The Windows preview supports four editable, unshadowed point lights. Spot lights and production local lighting remain open.
+The Windows preview supports editable, unshadowed point lights. Production local lighting remains open.
 
 Selected point lights show a radius guide. Lights can be selected and moved in the viewport, with separate Move and Height controls for positioning and a Radius handle for range. A local-light count benchmark is available.
 
 Spot lights support color, intensity, range and soft cone edges in the Windows preview. They can be edited, saved and moved with viewport handles. Spot shadows and production runtime integration remain open.
+
+Scenes can store up to 4096 point lights and 4096 spot lights. The Windows preview culls influence spheres outside the view and selects up to four of each type by estimated brightness. A small priority bonus reduces switching. Overlapping lights beyond the preview budget are omitted. Clustered lighting and local shadows remain open.

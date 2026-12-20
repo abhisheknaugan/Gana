@@ -86,7 +86,8 @@ pub struct PointLight {
     pub radius: f32,
 }
 
-pub const MAX_POINT_LIGHTS: usize = 4;
+/// Scene storage limit. The preview selects a smaller set per camera frame.
+pub const MAX_POINT_LIGHTS: usize = 4096;
 
 impl Default for PointLight {
     fn default() -> Self {
@@ -149,7 +150,7 @@ pub struct SpotLight {
     pub outer_angle: f32,
 }
 
-pub const MAX_SPOT_LIGHTS: usize = 4;
+pub const MAX_SPOT_LIGHTS: usize = 4096;
 
 impl Default for SpotLight {
     fn default() -> Self {

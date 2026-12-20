@@ -484,6 +484,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scenes_round_trip_more_than_the_preview_light_budget() {
+        let mut scene = Scene {
+            point_lights: vec![Default::default(); 12],
+            spot_lights: vec![Default::default(); 12],
+            ..Default::default()
+        };
+        scene.point_lights[8].position = [4., 5., 6.];
+        scene.spot_lights[9].outer_angle = 45.;
+        assert_eq!(decode(&encode(&scene).unwrap()).unwrap(), scene);
+    }
+
+    #[test]
     fn spot_lights_round_trip_and_validate() {
         let mut scene = Scene::default();
         scene.spot_lights.push(crate::SpotLight {

@@ -892,7 +892,7 @@ impl Editor {
     }
     pub fn add_point_light(&mut self) {
         if self.scene.point_lights.len() >= gana_core::MAX_POINT_LIGHTS {
-            self.status = "Preview supports four point lights".into();
+            self.status = "Scene point light limit reached".into();
             return;
         }
         let mut light = gana_core::PointLight::default();
@@ -953,7 +953,7 @@ impl Editor {
 
     pub fn add_spot_light(&mut self) {
         if self.scene.spot_lights.len() >= gana_core::MAX_SPOT_LIGHTS {
-            self.status = "Preview supports four spot lights".into();
+            self.status = "Scene spot light limit reached".into();
             return;
         }
         let mut light = gana_core::SpotLight::default();

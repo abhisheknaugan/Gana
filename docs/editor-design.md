@@ -57,8 +57,12 @@ The Light panel includes Exposure (EV). Edit it from -8 to 8 and press Enter. Ex
 
 The Ambient field controls the strength of the preview sky and ground lighting.
 
-Open Light and use Point lights to add or edit local lights. The panel exposes position, RGB, intensity and radius. Next, Add and Remove manage the lights. The same actions are available in command search. Point light edits support undo. The selected light shows a radius guide and center marker in the viewport. The preview supports four lights and does not yet show draggable handles or point-light shadows.
+Open Light and use Point lights to add or edit local lights. The panel exposes position, RGB, intensity and radius. Next, Add and Remove manage the lights. The same actions are available in command search. Point light edits support undo. The selected light shows a radius guide and center marker in the viewport. Point-light shadows are not yet supported.
 
 With the Light panel open, click a point light center to select it. Drag Move across the ground plane, Height up or down, or the axis handles for individual directions. Drag Radius to resize its range. Escape cancels the edit. Snapping and undo apply to both. Small or offscreen ranges can still be edited in the numeric field.
 
 Spot lights use the same viewport Move, Height and Radius controls. Open Spot lights in scene lighting or use command search. Show cone settings exposes direction and the inner and outer half angles. The outer cone is drawn for the selected light. Numeric edits validate the cone and support undo. Aim at selection points the cone toward the selected object in world space.
+
+When a scene contains more than four point or spot lights, the viewport shows the selected preview counts. The preview selects lights whose influence spheres intersect the view, then ranks them by estimated brightness. Use Next to inspect lights outside the current view.
+
+A focused light takes priority in the preview when its influence intersects the view. This lets you edit its lighting even when other lights fill the preview budget.

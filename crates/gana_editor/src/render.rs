@@ -1,6 +1,7 @@
 use crate::{
     editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, TOP},
     instancing,
+    light_selection::{self, LightSelection},
     math::{Frustum, V3},
     mesh_buffer,
     native::*,
@@ -13,6 +14,7 @@ const TEXTURE_2D: u32 = 0x0de1;
 thread_local! {
     static TEXTURES: RefCell<HashMap<(u64, usize), u32>> = RefCell::new(HashMap::new());
     static LOD_HISTORY: RefCell<Vec<Option<(u64, u64, u64)>>> = const { RefCell::new(Vec::new()) };
+    static LIGHT_HISTORY: RefCell<(LightSelection, LightSelection)> = RefCell::new(Default::default());
 }
 
 fn texture_id(asset: &gana_core::MeshAsset, slot: Option<usize>) -> Option<u32> {
@@ -59,6 +61,7 @@ pub fn shutdown() {
     normal_preview::shutdown();
     shadows::shutdown();
     LOD_HISTORY.with(|history| history.borrow_mut().clear());
+    LIGHT_HISTORY.with(|history| *history.borrow_mut() = Default::default());
     TEXTURES.with(|cache| {
         for (_, id) in cache.borrow_mut().drain() {
             unsafe {
@@ -459,11 +462,43 @@ fn world(
     e: &Editor,
     transforms: &[gana_core::Affine],
     visible: &[(usize, Option<&gana_core::MeshAsset>)],
+    frustum: &Frustum,
 ) {
     let (right, up, forward) = e.camera.basis();
     normal_preview::set_view_up([right.1, up.1, -forward.1]);
-    normal_preview::set_point_lights(&e.scene.point_lights, e.camera.view_matrix());
-    normal_preview::set_spot_lights(&e.scene.spot_lights, e.camera.view_matrix());
+    LIGHT_HISTORY.with(|history| {
+        let mut history = history.borrow_mut();
+        history.0 = light_selection::select(
+            e.scene.point_lights.iter().copied(),
+            e.camera,
+            frustum,
+            history.0,
+            e.point_light_index,
+        );
+        history.1 = light_selection::select(
+            e.scene.spot_lights.iter().map(|light| light.point),
+            e.camera,
+            frustum,
+            history.1,
+            e.spot_light_index,
+        );
+        let mut points = [gana_core::PointLight::default(); light_selection::PREVIEW_LIGHTS];
+        let mut spots = [gana_core::SpotLight::default(); light_selection::PREVIEW_LIGHTS];
+        for (slot, &index) in points.iter_mut().zip(history.0.indices()) {
+            *slot = e.scene.point_lights[index];
+        }
+        for (slot, &index) in spots.iter_mut().zip(history.1.indices()) {
+            *slot = e.scene.spot_lights[index];
+        }
+        normal_preview::set_point_lights(
+            &points[..history.0.indices().len()],
+            e.camera.view_matrix(),
+        );
+        normal_preview::set_spot_lights(
+            &spots[..history.1.indices().len()],
+            e.camera.view_matrix(),
+        );
+    });
     let direction = V3::from(e.scene.lighting.direction).unit();
     let light = SceneLighting {
         direction: [
@@ -658,6 +693,9 @@ fn world(
                 continue;
             }
             let center = V3::from(light.position);
+            if !frustum.intersects_sphere(center, 0.5) {
+                continue;
+            }
             let size = ((center - e.camera.position).length() * 0.012).clamp(0.08, 0.5);
             for axis in 0..3 {
                 let mut offset = [0.; 3];
@@ -671,6 +709,9 @@ fn world(
                 continue;
             }
             let center = V3::from(light.point.position);
+            if !frustum.intersects_sphere(center, 0.5) {
+                continue;
+            }
             let size = ((center - e.camera.position).length() * 0.012).clamp(0.08, 0.5);
             for axis in 0..3 {
                 let mut offset = [0.; 3];
@@ -835,7 +876,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     unsafe {
         glViewport(vx, BOTTOM, vw, vh);
     }
-    world(e, &transforms, &visible);
+    world(e, &transforms, &visible, &frustum);
     unsafe {
         glDisable(DEPTH_TEST);
         glViewport(0, 0, w, h);
@@ -897,6 +938,26 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         &format!("Viewport  {}/{} visible", visible.len(), transforms.len()),
         0.65,
     );
+    if e.scene.point_lights.len() > light_selection::PREVIEW_LIGHTS
+        || e.scene.spot_lights.len() > light_selection::PREVIEW_LIGHTS
+    {
+        LIGHT_HISTORY.with(|history| {
+            let history = history.borrow();
+            label(
+                base,
+                vx as f32 + 14.,
+                73.,
+                &format!(
+                    "Preview lights  {} / {} point   {} / {} spot",
+                    history.0.indices().len(),
+                    e.scene.point_lights.len(),
+                    history.1.indices().len(),
+                    e.scene.spot_lights.len()
+                ),
+                0.65,
+            );
+        });
+    }
     if let Some(((cx, cy), ends)) = e
         .selected
         .and_then(|i| transforms.get(i))
