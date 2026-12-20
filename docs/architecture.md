@@ -278,3 +278,7 @@ The Windows editor can export a new world bundle through command search. The sel
 ## Streamed world runtime
 
 StreamedWorld coordinates the catalog, worker and ticket planner. Its update installs current results and unloads departed cells. Duplicate object IDs and cell-level global data are rejected. Failed cells are excluded until retry_failed is called. Cell scenes are exposed to the caller; renderer and physics integration remain open.
+
+## Resident world snapshots
+
+Resident cells can be combined with the global scene into a validated snapshot. Shared resources are deduplicated and conflicting identities are rejected. The snapshot is useful for editor previews and is rebuilt when residency changes.

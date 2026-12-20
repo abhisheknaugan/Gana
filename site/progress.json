@@ -1884,6 +1884,11 @@
         "name": "Background streaming",
         "checks": [
           {
+            "name": "Combine resident cells into a validated scene snapshot",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_cells.rs#combine_deduplicates_shared_assets_and_rejects_duplicate_objects"
+          },
+          {
             "name": "Install and unload validated cell scenes at runtime",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_runtime.rs#streamed_world_installs_unloads_and_retries_repaired_cells"

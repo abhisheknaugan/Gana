@@ -42,6 +42,11 @@ impl StreamedWorld {
         &self.cells
     }
 
+    /// Assemble a scene for consumers that need a single snapshot, such as the editor preview.
+    pub fn snapshot(&self) -> Result<Scene, String> {
+        gana_core::WorldSceneCells::combine(&self.global, self.cells.values())
+    }
+
     /// Retry cells whose files failed to load after the caller repairs them.
     pub fn retry_failed(&mut self) {
         self.failed.clear();
@@ -189,8 +194,10 @@ mod tests {
         world.retry_failed();
         wait_for(&mut world, false);
         assert_eq!(world.cells()[&cell].objects[0].id, 1);
+        assert_eq!(world.snapshot().unwrap().objects, scene.objects);
         assert_eq!(world.update([100., 100.]).unwrap().unloaded, vec![cell]);
         assert!(world.cells().is_empty());
+        assert!(world.snapshot().unwrap().objects.is_empty());
         world.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }

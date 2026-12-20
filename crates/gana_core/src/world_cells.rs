@@ -12,6 +12,84 @@ pub struct WorldSceneCells {
 }
 
 impl WorldSceneCells {
+    /// Combine resident cells with global data, deduplicating shared resources.
+    pub fn combine<'a>(
+        global: &Scene,
+        cells: impl IntoIterator<Item = &'a Scene>,
+    ) -> Result<Scene, String> {
+        if !global.objects.is_empty()
+            || !global.assets.is_empty()
+            || !global.box_colliders.is_empty()
+            || !global.prefab_links.is_empty()
+            || !global.terrains.is_empty()
+            || !global.lod_chains.is_empty()
+            || !global.asset_sources.is_empty()
+        {
+            return Err("World global scene contains cell data".into());
+        }
+        let mut result = global.clone();
+        let mut assets = BTreeMap::new();
+        let mut sources = BTreeMap::new();
+        let mut chains = BTreeMap::new();
+        let mut terrains = BTreeMap::new();
+        for cell in cells {
+            if !cell.point_lights.is_empty()
+                || !cell.spot_lights.is_empty()
+                || cell.visual_graph.is_some()
+            {
+                return Err("World cell contains global data".into());
+            }
+            result.objects.extend(cell.objects.iter().cloned());
+            result
+                .box_colliders
+                .extend(cell.box_colliders.iter().copied());
+            result
+                .prefab_links
+                .extend(cell.prefab_links.iter().cloned());
+            for asset in &cell.assets {
+                if let Some(previous) = assets.insert(asset.id, asset.clone()) {
+                    if previous != *asset {
+                        return Err("Conflicting world mesh assets".into());
+                    }
+                }
+            }
+            for source in &cell.asset_sources {
+                if let Some(previous) = sources.insert(source.mesh, source.clone()) {
+                    if previous != *source {
+                        return Err("Conflicting world asset sources".into());
+                    }
+                }
+            }
+            for chain in &cell.lod_chains {
+                if let Some(previous) = chains.insert(chain.base, chain.clone()) {
+                    if previous != *chain {
+                        return Err("Conflicting world LOD chains".into());
+                    }
+                }
+            }
+            for terrain in &cell.terrains {
+                if let Some(previous) = terrains.insert(terrain.mesh, terrain.clone()) {
+                    if previous != *terrain {
+                        return Err("Conflicting world terrain assets".into());
+                    }
+                }
+            }
+        }
+        result.assets = assets.into_values().collect();
+        result.asset_sources = sources.into_values().collect();
+        result.lod_chains = chains.into_values().collect();
+        result.terrains = terrains.into_values().collect();
+        result.objects.sort_by_key(|o| o.id);
+        result.box_colliders.sort_by_key(|c| c.object);
+        result.prefab_links.sort_by_key(|l| l.root);
+        result.world_transforms()?;
+        result.validate_assets()?;
+        result.validate_terrains()?;
+        result.validate_box_colliders()?;
+        result.validate_prefab_links()?;
+        Ok(result)
+    }
+
     pub fn catalog(&self) -> Result<crate::WorldCellCatalog, String> {
         crate::WorldCellCatalog::new(self.cell_size, self.coverage.clone())
     }
@@ -126,6 +204,40 @@ impl WorldSceneCells {
 mod tests {
     use super::*;
     use crate::{SceneObject, Transform};
+
+    #[test]
+    fn combine_deduplicates_shared_assets_and_rejects_duplicate_objects() {
+        use crate::{Mesh, MeshAsset};
+        let mut scene = Scene::default();
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let asset = scene
+            .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        for (id, x) in [(1, 1.), (2, 21.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: Some(asset),
+                material: None,
+                name: format!("Triangle {id}"),
+                transform: Transform {
+                    position: [x, 0., 1.],
+                    ..Default::default()
+                },
+            });
+        }
+        let split = WorldSceneCells::split(&scene, 10.).unwrap();
+        let combined = WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
+        assert_eq!(combined, scene);
+        assert!(
+            WorldSceneCells::combine(&split.global, [split.cells.values().next().unwrap(); 2])
+                .is_err()
+        );
+    }
 
     #[test]
     fn split_keeps_hierarchies_and_records_overhangs() {
