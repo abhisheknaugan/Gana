@@ -20,6 +20,7 @@ pub enum NodeKind {
     Start,
     Tick,
     Interact,
+    InteractObject(u64),
     TickCount,
     EveryTicks(u32),
     AfterTicks(u32),
@@ -85,6 +86,7 @@ impl NodeKind {
             Self::Start
             | Self::Tick
             | Self::Interact
+            | Self::InteractObject(_)
             | Self::SetNumber(_)
             | Self::SetVisible(_)
             | Self::Emit(_)
@@ -135,6 +137,7 @@ pub enum GraphEvent {
     Start,
     Tick,
     Interact,
+    InteractObject(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -230,7 +233,10 @@ impl Graph {
                 || matches!(node.kind, NodeKind::Number(v) if !v.is_finite())
                 || matches!(
                     node.kind,
-                    NodeKind::EveryTicks(0) | NodeKind::AfterTicks(0) | NodeKind::SetVisible(0)
+                    NodeKind::EveryTicks(0)
+                        | NodeKind::AfterTicks(0)
+                        | NodeKind::SetVisible(0)
+                        | NodeKind::InteractObject(0)
                 )
                 || matches!(node.kind, NodeKind::GetNumber(s) | NodeKind::SetNumber(s) if s as usize >= GRAPH_VARIABLES)
             {
@@ -375,12 +381,14 @@ impl Program {
         let mut signals = Vec::new();
         let mut budget = 1024usize;
         for (&root, &kind) in &self.nodes {
-            if !matches!(
-                (event, kind),
+            let matches_event = match (event, kind) {
                 (GraphEvent::Start, NodeKind::Start)
-                    | (GraphEvent::Tick, NodeKind::Tick)
-                    | (GraphEvent::Interact, NodeKind::Interact)
-            ) {
+                | (GraphEvent::Tick, NodeKind::Tick)
+                | (GraphEvent::Interact, NodeKind::Interact) => true,
+                (GraphEvent::InteractObject(a), NodeKind::InteractObject(b)) => a == b,
+                _ => false,
+            };
+            if !matches_event {
                 continue;
             }
             let mut current = Some(root);

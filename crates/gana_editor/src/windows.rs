@@ -803,6 +803,11 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::GraphAddStart => Some(NodeKind::Start),
         Command::GraphAddTick => Some(NodeKind::Tick),
         Command::GraphAddInteract => Some(NodeKind::Interact),
+        Command::GraphAddObjectInteract => Some(NodeKind::InteractObject(
+            e.selected
+                .and_then(|i| e.scene.objects.get(i))
+                .map_or(1, |o| o.id),
+        )),
         Command::GraphAddTickCount => Some(NodeKind::TickCount),
         Command::GraphAddEveryTicks => Some(NodeKind::EveryTicks(60)),
         Command::GraphAddAfterTicks => Some(NodeKind::AfterTicks(60)),
@@ -1059,6 +1064,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphAddStart
         | Command::GraphAddTick
         | Command::GraphAddInteract
+        | Command::GraphAddObjectInteract
         | Command::GraphAddTickCount
         | Command::GraphAddEveryTicks
         | Command::GraphAddAfterTicks
@@ -2984,7 +2990,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     play.input().set_key(key, GetAsyncKeyState(key as i32) < 0);
                 }
                 let result = play
-                    .set_view_yaw(e.camera.yaw)
+                    .set_view_direction(e.camera.yaw, e.camera.pitch)
                     .and_then(|()| play.advance(elapsed).map(|_| ()));
                 if let Err(error) = result {
                     play.drain_trigger_events();

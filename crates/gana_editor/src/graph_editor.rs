@@ -42,6 +42,7 @@ pub fn title(kind: NodeKind) -> String {
         NodeKind::Start => "Start".into(),
         NodeKind::Tick => "Tick".into(),
         NodeKind::Interact => "On interact".into(),
+        NodeKind::InteractObject(v) => format!("On interact with {v}"),
         NodeKind::TickCount => "Tick count".into(),
         NodeKind::EveryTicks(v) => format!("Every {v} ticks"),
         NodeKind::AfterTicks(v) => format!("After {v} ticks"),
@@ -274,7 +275,7 @@ impl GraphEditor {
             NodeKind::Bool(v) => v.to_string(),
             NodeKind::GetNumber(v) | NodeKind::SetNumber(v) => v.to_string(),
             NodeKind::Emit(v) => v.to_string(),
-            NodeKind::SetVisible(v) => v.to_string(),
+            NodeKind::SetVisible(v) | NodeKind::InteractObject(v) => v.to_string(),
             NodeKind::EveryTicks(v) | NodeKind::AfterTicks(v) => v.to_string(),
             _ => return Err("This node has no editable value".into()),
         };
@@ -343,6 +344,12 @@ impl GraphEditor {
                     NodeKind::SetNumber(slot)
                 }
             }
+            NodeKind::InteractObject(_) => NodeKind::InteractObject(
+                text.parse::<u64>()
+                    .ok()
+                    .filter(|v| *v > 0)
+                    .ok_or("Enter a positive object ID")?,
+            ),
             NodeKind::SetVisible(_) => NodeKind::SetVisible(
                 text.parse::<u64>()
                     .ok()

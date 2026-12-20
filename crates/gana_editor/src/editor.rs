@@ -38,6 +38,7 @@ pub enum Command {
     GraphAddStart,
     GraphAddTick,
     GraphAddInteract,
+    GraphAddObjectInteract,
     GraphAddTickCount,
     GraphAddEveryTicks,
     GraphAddAfterTicks,
@@ -177,7 +178,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 164] = [
+pub const COMMANDS: [(Command, &str, &str); 165] = [
     (
         Command::SaveNavigationPreview,
         "Save terrain navigation",
@@ -235,6 +236,11 @@ pub const COMMANDS: [(Command, &str, &str); 164] = [
     (Command::GraphAddStart, "Add graph start node", ""),
     (Command::GraphAddTick, "Add graph tick node", ""),
     (Command::GraphAddInteract, "Add graph interact event", ""),
+    (
+        Command::GraphAddObjectInteract,
+        "Add graph object interact event",
+        "",
+    ),
     (Command::GraphAddTickCount, "Add graph tick count", ""),
     (Command::GraphAddEveryTicks, "Add graph every ticks", ""),
     (Command::GraphAddAfterTicks, "Add graph after ticks", ""),
@@ -790,7 +796,11 @@ impl Editor {
             ] {
                 play.input().bind(key, action);
             }
-            play.set_view_yaw(self.scene.player_start.map_or(self.camera.yaw, |s| s.yaw))?;
+            let (yaw, pitch) = self
+                .scene
+                .player_start
+                .map_or((self.camera.yaw, self.camera.pitch), |s| (s.yaw, s.pitch));
+            play.set_view_direction(yaw, pitch)?;
             Ok(play)
         })();
         match result {

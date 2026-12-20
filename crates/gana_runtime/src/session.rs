@@ -19,6 +19,7 @@ pub struct PlaySession {
     paused: bool,
     alpha: f32,
     view_yaw: Option<f32>,
+    view_pitch: f32,
     colliders: Option<CollisionWorld>,
     dynamics: Option<BoxDynamics>,
     body_objects: Vec<(usize, u64)>,
@@ -42,6 +43,7 @@ impl PlaySession {
             paused: false,
             alpha: 1.,
             view_yaw: None,
+            view_pitch: 0.,
             colliders: None,
             dynamics: None,
             body_objects: Vec::new(),
@@ -193,7 +195,8 @@ impl PlaySession {
     pub fn attach_graph(&mut self, graph: &Graph) -> Result<(), String> {
         let program = graph.compile()?;
         for node in &graph.nodes {
-            if let crate::NodeKind::SetVisible(id) = node.kind {
+            if let crate::NodeKind::SetVisible(id) | crate::NodeKind::InteractObject(id) = node.kind
+            {
                 if !self.scene.objects.iter().any(|object| object.id == id) {
                     return Err(format!("Graph references missing object {id}"));
                 }
@@ -225,11 +228,15 @@ impl PlaySession {
         state: &mut Option<GraphState>,
         signals: &mut Vec<u32>,
         interact: bool,
+        feet: [f32; 3],
     ) -> Result<(), String> {
         if let (Some((program, _)), Some(state)) = (&self.graph, state) {
             let mut emitted = program.run(GraphEvent::Tick, state)?;
             if interact {
                 emitted.extend(program.run(GraphEvent::Interact, state)?);
+                if let Some(target) = self.interaction_target(feet)? {
+                    emitted.extend(program.run(GraphEvent::InteractObject(target), state)?);
+                }
             }
             if signals.len() + emitted.len() > MAX_PENDING_TRIGGERS {
                 return Err(
@@ -335,6 +342,30 @@ impl PlaySession {
             pitch,
         )
     }
+    /// The closest collider within reach along the first-person view.
+    pub fn interaction_target(&self, feet: [f32; 3]) -> Result<Option<u64>, String> {
+        let Some(yaw) = self.view_yaw else {
+            return Ok(None);
+        };
+        let (sy, cy) = yaw.sin_cos();
+        let (sp, cp) = self.view_pitch.sin_cos();
+        let direction = [sy * cp, sp, cy * cp];
+        let mut origin = feet;
+        origin[1] += crate::CameraRig::default().eye_height;
+        let reach = 3.;
+        let Some(hit) = self.raycast_colliders(origin, direction, reach, false, None)? else {
+            return Ok(None);
+        };
+        if self
+            .terrain
+            .ray_distance(origin, direction, hit.distance)
+            .is_some()
+        {
+            return Ok(None);
+        }
+        Ok(Some(hit.object))
+    }
+
     pub fn paused(&self) -> bool {
         self.paused
     }
@@ -345,6 +376,15 @@ impl PlaySession {
             return Err("Invalid view yaw".into());
         }
         self.view_yaw = Some(yaw);
+        Ok(())
+    }
+
+    pub fn set_view_direction(&mut self, yaw: f32, pitch: f32) -> Result<(), String> {
+        if !pitch.is_finite() || pitch.abs() > std::f32::consts::FRAC_PI_2 {
+            return Err("Invalid view pitch".into());
+        }
+        self.set_view_yaw(yaw)?;
+        self.view_pitch = pitch;
         Ok(())
     }
 
@@ -395,7 +435,12 @@ impl PlaySession {
         let mut previous = self.previous;
         for _ in 0..plan.steps {
             let frame = Self::input_frame(&mut input, self.view_yaw);
-            self.tick_graph(&mut graph_state, &mut graph_signals, frame.interact_pressed)?;
+            self.tick_graph(
+                &mut graph_state,
+                &mut graph_signals,
+                frame.interact_pressed,
+                character.position,
+            )?;
             if let Some(bodies) = &mut dynamics {
                 self.step_dynamics(bodies, plan.step_seconds as f32)?;
             }
@@ -446,7 +491,12 @@ impl PlaySession {
         let mut graph_state = self.graph_state().cloned();
         let mut graph_signals = self.graph_signals.clone();
         let frame = Self::input_frame(&mut input, self.view_yaw);
-        self.tick_graph(&mut graph_state, &mut graph_signals, frame.interact_pressed)?;
+        self.tick_graph(
+            &mut graph_state,
+            &mut graph_signals,
+            frame.interact_pressed,
+            character.position,
+        )?;
         if let Some(bodies) = &mut dynamics {
             self.step_dynamics(bodies, 1. / 60.)?;
         }
@@ -499,6 +549,64 @@ mod tests {
             ..Default::default()
         };
         assert!(PlaySession::new(&invalid, [0.; 3]).is_err());
+    }
+
+    #[test]
+    fn object_interaction_requires_a_visible_in_reach_collider() {
+        use crate::{ExecLink, ExecPort, GraphNode, NodeKind};
+        use gana_core::{BoxCollider, SceneObject, Transform};
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Switch".into(),
+            transform: Transform {
+                position: [0., 1.6, 2.],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: None,
+        });
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::InteractObject(1),
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::Emit(8),
+                },
+            ],
+            exec: vec![ExecLink {
+                from: 1,
+                port: ExecPort::Next,
+                to: 2,
+            }],
+            data: vec![],
+        };
+        let graph = Graph::decode(&graph.encode().unwrap()).unwrap();
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [0.; 3], &scene.box_colliders).unwrap();
+        play.attach_graph(&graph).unwrap();
+        play.set_view_direction(0., 0.).unwrap();
+        assert_eq!(play.interaction_target([0.; 3]).unwrap(), Some(1));
+        play.input().bind(69, Action::Interact);
+        play.input().set_key(69, true);
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.drain_graph_signals(), vec![8]);
+        play.input().set_key(69, false);
+        play.input().set_key(69, true);
+        play.set_view_direction(std::f32::consts::PI, 0.).unwrap();
+        play.advance(1. / 60.).unwrap();
+        assert!(play.drain_graph_signals().is_empty());
+        assert!(play.set_view_direction(0., f32::NAN).is_err());
     }
 
     #[test]

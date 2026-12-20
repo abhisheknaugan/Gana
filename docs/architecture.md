@@ -622,3 +622,7 @@ The On interact node runs once when the player presses E. A press between simula
 ## Authored mesh ray colliders
 
 Toggle mesh ray collider registers an imported static mesh for ray queries. The setting saves with the scene and loads into play. Mesh ray colliders do not provide character or rigid body collision. Use box colliders for those cases.
+
+## Object interaction
+
+On interact with object runs when the player presses E while looking at that object's box or mesh ray collider within three metres. Terrain can block the ray. Set the object ID in the graph node.

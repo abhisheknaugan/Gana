@@ -1746,6 +1746,11 @@
         "name": "Events and variables",
         "checks": [
           {
+            "name": "Object interaction by view ray",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#object_interaction_requires_a_visible_in_reach_collider"
+          },
+          {
             "name": "Player interact event",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#interact_event_runs_once_per_press_even_between_ticks"
