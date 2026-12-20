@@ -14,6 +14,7 @@ pub mod scene_io;
 mod sources;
 mod terrain;
 mod texture;
+mod water;
 pub use affine::Affine;
 pub use lighting::{
     PointLight, SceneLighting, ShadowQuality, SpotLight, MAX_POINT_LIGHTS, MAX_SPOT_LIGHTS,
@@ -28,6 +29,7 @@ pub use terrain::{
     TerrainChunkUpdate, TerrainHit, TerrainNoise, TERRAIN_LAYER_COLORS,
 };
 pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
+pub use water::{water_mesh, WaterHit};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transform {

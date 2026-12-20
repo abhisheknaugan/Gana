@@ -1350,7 +1350,17 @@
         "name": "Water surfaces",
         "checks": [
           {
-            "name": "Implement, test and document Water surfaces",
+            "name": "Create a finite water plane in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#water_surface_is_editable_and_undoable"
+          },
+          {
+            "name": "Query transformed water volumes and preserve them in scenes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/water.rs#water_volume_queries_respect_transforms_and_round_trip"
+          },
+          {
+            "name": "Add water reflections, refraction and waves",
             "status": "todo"
           }
         ]

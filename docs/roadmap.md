@@ -205,3 +205,5 @@ Increase scatter maximum slope and Decrease scatter maximum slope set the allowe
 Increase terrain hill height, Decrease terrain hill height, Increase terrain hill size and Decrease terrain hill size change the next noise generation. Use Replace terrain with hills to apply the settings.
 
 Select terrain and search Draw terrain path in Ctrl+P. Click the terrain to add points. Press Enter to grade the path or Esc to cancel. Remove last path point removes the latest point. Widen terrain path and Narrow terrain path adjust the corridor width. The path changes the heightfield and supports undo.
+
+Search Add water surface in Ctrl+P to create a finite plane. Use Move, Rotate and Scale to position it and adjust its bounds and depth. Water supports scene saving and undo. The preview is currently opaque and has no animated waves or reflections.

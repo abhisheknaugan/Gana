@@ -17,6 +17,7 @@ pub enum Command {
     SaveAs,
     AddCube,
     AddTerrain,
+    AddWater,
     ImportHeightmap,
     ExportHeightmap,
     SculptRaise,
@@ -110,13 +111,14 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 97] = [
+pub const COMMANDS: [(Command, &str, &str); 98] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
     (Command::SaveAs, "Save scene as", "Ctrl+Shift+S"),
     (Command::AddCube, "Add cube", ""),
     (Command::AddTerrain, "Add terrain", ""),
+    (Command::AddWater, "Add water surface", ""),
     (Command::ImportHeightmap, "Import heightmap", ""),
     (Command::ExportHeightmap, "Export heightmap", ""),
     (Command::SculptRaise, "Sculpt terrain raise", ""),
@@ -568,6 +570,47 @@ impl Editor {
     pub fn add_terrain(&mut self) {
         match gana_core::HeightField::flat(33, 33, 1., 0.) {
             Ok(field) => self.add_terrain_field(field),
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn add_water(&mut self) {
+        let result = (|| -> Result<Scene, String> {
+            if self.scene.objects.len() >= 100_000 {
+                return Err("Scene object limit reached".into());
+            }
+            let id = self.scene.next_id().ok_or("No object IDs available")?;
+            let asset = MeshAsset::new("Water".into(), gana_core::water_mesh()?)?;
+            let mut next = self.scene.clone();
+            let mesh = next.add_asset(asset)?;
+            next.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name: self.unique_name("Water"),
+                transform: Transform {
+                    position: [0., 0.5, 0.],
+                    scale: [16., 2., 16.],
+                    ..Default::default()
+                },
+            });
+            Ok(next)
+        })();
+        match result {
+            Ok(scene) => {
+                self.checkpoint();
+                self.scene = scene;
+                self.selected = Some(self.scene.objects.len() - 1);
+                self.terrain_path = None;
+                self.terrain_brush = None;
+                self.terrain_paint = None;
+                self.terrain_hover = None;
+                self.lighting_view = false;
+                self.material_view = false;
+                self.reveal_selection();
+                self.status = "Water surface added".into();
+            }
             Err(error) => self.status = error,
         }
     }
@@ -2626,6 +2669,21 @@ mod tests {
         let count = editor.scene.objects.len();
         editor.scatter_on_terrain();
         assert_eq!(editor.scene.objects.len(), count + 1);
+    }
+
+    #[test]
+    fn water_surface_is_editable_and_undoable() {
+        let mut editor = Editor::default();
+        let before = editor.scene.clone();
+        editor.add_water();
+        let index = editor.selected.unwrap();
+        assert_eq!(editor.scene.objects[index].name, "Water");
+        assert!(editor.scene.water_at([0., 0., 0.]).unwrap().is_some());
+        let after = editor.scene.clone();
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.redo();
+        assert_eq!(editor.scene, after);
     }
 
     #[test]

@@ -184,3 +184,7 @@ Seeded fractal value noise replaces height samples while preserving paint and la
 ## Terrain paths
 
 The heightfield can grade a corridor along a local-space polyline. Heights interpolate between control points and blend into the surrounding terrain across a shoulder. The editor captures up to 64 points on the selected terrain and applies the result as one undoable edit. Road meshes and intersections remain open.
+
+## Planar water
+
+The core provides a unit water plane with a one-unit local volume below it. Its mesh content ID identifies water instances, so ordinary scene and prefab transforms preserve the surface without a format change. Material overrides do not change this identity. World-space queries return the surface point, normal and perpendicular depth. The current preview uses an opaque blue material. Waves, refraction, reflections and water simulation remain open.

@@ -717,6 +717,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::AddCube => e.add_cube(),
         Command::AddTerrain => e.add_terrain(),
+        Command::AddWater => e.add_water(),
         Command::ImportHeightmap => import_heightmap(hwnd, e),
         Command::ExportHeightmap => export_heightmap(hwnd, e),
         Command::SculptRaise => e.start_terrain_sculpt(gana_core::BrushMode::Raise),
