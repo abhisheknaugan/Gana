@@ -26,8 +26,8 @@ pub use graph::{
 };
 pub use input::{Action, InputFrame, InputMap};
 pub use navigation::{
-    NavAgent, NavAgentState, NavBuildSettings, NavMesh, NavObstacle, NavObstacles, NavPath,
-    NavPoint,
+    CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
+    NavObstacles, NavPath, NavPoint,
 };
 pub use session::PlaySession;
 pub use terrain_collision::TerrainCollision;

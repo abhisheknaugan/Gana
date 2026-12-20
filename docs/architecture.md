@@ -358,3 +358,7 @@ Agents follow surface heights along a corridor and replan when their obstacle se
 ## Navigation mesh files
 
 The versioned Gana navigation format preserves vertex bits and polygon indices. Editor previews can save and load terrain-local navigation files.
+
+## Crowd steering
+
+Crowd movement samples candidate velocities against nearby agents and constrains motion to each navigation corridor. It uses up to 32 neighbors and short substeps. Dense crowds can still require additional handling.

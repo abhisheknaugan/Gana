@@ -1,4 +1,4 @@
-use super::{NavMesh, NavObstacles, NavPath, Point};
+use super::{cross, NavMesh, NavObstacles, NavPath, Point};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -64,7 +64,7 @@ impl<'a> NavAgent<'a> {
         self.path.as_ref()
     }
 
-    fn check_mesh(&self, obstacles: &NavObstacles<'_>) -> Result<(), String> {
+    pub(super) fn check_mesh(&self, obstacles: &NavObstacles<'_>) -> Result<(), String> {
         if !std::ptr::eq(self.mesh, obstacles.mesh)
             || !Arc::ptr_eq(&self.obstacles_id, &obstacles.identity)
         {
@@ -115,6 +115,111 @@ impl<'a> NavAgent<'a> {
         self.path = None;
         self.corridor.clear();
         self.state = NavAgentState::Idle;
+    }
+
+    pub(super) fn preferred_velocity(
+        &mut self,
+        seconds: f32,
+        obstacles: &NavObstacles<'_>,
+    ) -> Result<[f32; 2], String> {
+        self.check_mesh(obstacles)?;
+        if self.revision != obstacles.revision()
+            && self.target.is_some()
+            && self.state != NavAgentState::Arrived
+        {
+            self.replan(obstacles)?;
+        }
+        if self.state != NavAgentState::Moving || seconds <= 0. {
+            return Ok([0.; 2]);
+        }
+        let path = self.path.as_ref().ok_or("Navigation agent has no path")?;
+        while self.next < path.points.len() {
+            let target = path.points[self.next];
+            let delta = [target[0] - self.position[0], target[2] - self.position[2]];
+            let distance = delta[0].hypot(delta[1]);
+            if distance > 1e-5 {
+                let speed = self.speed.min(distance / seconds);
+                return Ok([delta[0] / distance * speed, delta[1] / distance * speed]);
+            }
+            self.next += 1;
+        }
+        self.state = NavAgentState::Arrived;
+        Ok([0.; 2])
+    }
+
+    pub(super) fn steer(&mut self, velocity: [f32; 2], seconds: f32) -> Result<bool, String> {
+        if self.state != NavAgentState::Moving {
+            return Ok(false);
+        }
+        let end = [
+            self.position[0] + velocity[0] * seconds,
+            self.position[1],
+            self.position[2] + velocity[1] * seconds,
+        ];
+        if !end.iter().all(|v| v.is_finite()) {
+            return Err("Navigation movement overflowed".into());
+        }
+        let min = [
+            f64::from(self.position[0].min(end[0])),
+            f64::from(self.position[2].min(end[2])),
+        ];
+        let max = [
+            f64::from(self.position[0].max(end[0])),
+            f64::from(self.position[2].max(end[2])),
+        ];
+        let mut intervals = Vec::new();
+        let mut surface = None;
+        let mut error = f32::INFINITY;
+        for polygon in self.mesh.candidates(min, max) {
+            if !self.corridor.contains(&polygon) {
+                continue;
+            }
+            let indices = &self.mesh.polygons[polygon];
+            let (mut low, mut high) = (0f32, 1f32);
+            for i in 0..indices.len() {
+                let a = self.mesh.vertices[indices[i] as usize];
+                let b = self.mesh.vertices[indices[(i + 1) % indices.len()] as usize];
+                let start = cross(a, b, self.position);
+                let delta = cross(a, b, end) - start;
+                if delta.abs() < 1e-8 {
+                    if start < -1e-5 {
+                        high = -1.;
+                        break;
+                    }
+                } else {
+                    let t = (-1e-5 - start) / delta;
+                    if delta > 0. {
+                        low = low.max(t);
+                    } else {
+                        high = high.min(t);
+                    }
+                }
+            }
+            if low <= high {
+                intervals.push((low, high));
+            }
+            let p = self.mesh.project(polygon, end);
+            if (p[0] - end[0]).hypot(p[2] - end[2]) <= 1e-4 {
+                let d = (p[1] - self.position[1]).abs();
+                if d < error {
+                    surface = Some(p);
+                    error = d;
+                }
+            }
+        }
+        intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut covered = 0f32;
+        for (low, high) in intervals {
+            if low > covered + 1e-4 {
+                break;
+            }
+            covered = covered.max(high);
+        }
+        if covered < 1. - 1e-4 || surface.is_none() {
+            return Ok(false);
+        }
+        self.position = surface.unwrap();
+        Ok(true)
     }
 
     /// Move at horizontal units per second and sample the corridor surface for height.

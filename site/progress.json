@@ -2226,6 +2226,11 @@
         "name": "Crowd movement",
         "checks": [
           {
+            "name": "Steer nearby agents with bounded neighbor queries",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation_crowd.rs#crowd_steering_is_deterministic_and_avoids_head_on_motion"
+          },
+          {
             "name": "Advance agents and replan on obstacle changes",
             "status": "done",
             "evidence": "crates/gana_runtime/src/navigation_agent.rs#agents_replan_when_obstacles_block_and_release_a_route"

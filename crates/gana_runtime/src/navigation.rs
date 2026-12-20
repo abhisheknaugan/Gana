@@ -6,8 +6,11 @@ use std::sync::Arc;
 #[path = "navigation_agent.rs"]
 mod agent;
 pub use agent::{NavAgent, NavAgentState};
+#[path = "navigation_crowd.rs"]
+mod crowd;
 #[path = "navigation_io.rs"]
 mod io;
+pub use crowd::{CrowdStep, NavCrowd};
 
 type Point = [f32; 3];
 
