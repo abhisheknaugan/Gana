@@ -1,7 +1,10 @@
 //! Optional compatibility-profile shader for the editor's normal map preview.
 use crate::{native::*, shadows::Binding};
 use gana_core::{Material, NormalTexture, SceneLighting};
-use std::{cell::RefCell, ffi::c_void};
+use std::{
+    cell::{Cell, RefCell},
+    ffi::c_void,
+};
 
 const VERTEX: &str = r#"
 #version 120
@@ -265,6 +268,9 @@ struct Api {
     shadow_splits: i32,
     shadow_bias_scales: i32,
     shadow_count: i32,
+    last_shadow: Option<Binding>,
+    last_light: Option<SceneLighting>,
+    last_material: Option<Material>,
 }
 
 unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
@@ -411,6 +417,9 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         shadow_splits: loc("shadow_splits"),
         shadow_bias_scales: loc("shadow_bias_scales"),
         shadow_count: loc("shadow_count"),
+        last_shadow: None,
+        last_light: None,
+        last_material: None,
     })
 }
 
@@ -423,9 +432,26 @@ unsafe fn log_error(get_log: GetInfoLog, id: u32, label: &str) {
 }
 
 thread_local! {
+    static BOUND_SHADOWS: Cell<Option<[u32; 3]>> = const { Cell::new(None) };
+    static FORCE_UPLOAD: Cell<bool> = const { Cell::new(false) };
     static API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
     static INSTANCE_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
     static DEPTH_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
+}
+
+pub fn force_uniform_upload(force: bool) {
+    FORCE_UPLOAD.set(force);
+}
+
+pub fn invalidate_shadow_bindings() {
+    BOUND_SHADOWS.set(None);
+    for cell in [&API, &INSTANCE_API] {
+        cell.with(|cell| {
+            if let Some(Some(api)) = cell.borrow_mut().as_mut() {
+                api.last_shadow = None;
+            }
+        });
+    }
 }
 
 #[derive(Default)]
@@ -485,33 +511,52 @@ pub fn enable_mode(
             (api.uniform1i)(api.normal_map, 1);
             (api.uniform1i)(api.has_base, i32::from(textures.has_base));
             (api.uniform1i)(api.has_normal, i32::from(textures.normal_id.is_some()));
-            let [r, g, b, a] = material.base_color;
-            (api.uniform4f)(api.base_color, r, g, b, a);
-            (api.uniform1f)(api.roughness, material.roughness);
-            (api.uniform1f)(api.metallic, material.metallic);
+            if FORCE_UPLOAD.get() || api.last_material != Some(material) {
+                let [r, g, b, a] = material.base_color;
+                (api.uniform4f)(api.base_color, r, g, b, a);
+                (api.uniform1f)(api.roughness, material.roughness);
+                (api.uniform1f)(api.metallic, material.metallic);
+                api.last_material = Some(material);
+            }
             (api.uniform1f)(api.normal_scale, textures.normal.map_or(1., |n| n.scale));
-            let [x, y, z] = light.direction;
-            (api.uniform3f)(api.light_direction, x, y, z);
-            (api.uniform1f)(api.light_intensity, light.intensity);
-            (api.uniform1f)(api.ambient, light.ambient);
+            if FORCE_UPLOAD.get() || api.last_light != Some(light) {
+                let [x, y, z] = light.direction;
+                (api.uniform3f)(api.light_direction, x, y, z);
+                (api.uniform1f)(api.light_intensity, light.intensity);
+                (api.uniform1f)(api.ambient, light.ambient);
+                api.last_light = Some(light);
+            }
             (api.uniform1i)(api.shadow_map, 2);
             (api.uniform1i)(api.has_shadow, i32::from(shadow.is_some()));
             (api.uniform1i)(api.shadow_only, i32::from(shadow_only));
             if let Some(shadow) = shadow {
-                for (i, unit) in [2u32, 4, 5].into_iter().enumerate() {
-                    (api.active_texture)(0x84c0 + unit);
-                    glBindTexture(0x0de1, shadow.textures[i]);
-                    (api.uniform_matrix)(api.world_shadow[i], 1, 0, shadow.matrices[i].as_ptr());
+                if FORCE_UPLOAD.get() || BOUND_SHADOWS.get() != Some(shadow.textures) {
+                    for (i, unit) in [2u32, 4, 5].into_iter().enumerate() {
+                        (api.active_texture)(0x84c0 + unit);
+                        glBindTexture(0x0de1, shadow.textures[i]);
+                    }
+                    (api.active_texture)(0x84c0);
+                    BOUND_SHADOWS.set(Some(shadow.textures));
                 }
-                (api.active_texture)(0x84c0);
-                (api.uniform1i)(api.extra_shadow_maps[0], 4);
-                (api.uniform1i)(api.extra_shadow_maps[1], 5);
-                (api.uniform1i)(api.shadow_count, shadow.count);
-                let [x, y, z] = shadow.bias_scales;
-                (api.uniform3f)(api.shadow_bias_scales, x, y, z);
-                let [a, b, c] = shadow.splits;
-                (api.uniform3f)(api.shadow_splits, a, b, c);
-                (api.uniform1f)(api.shadow_texel, shadow.texel);
+                if FORCE_UPLOAD.get() || api.last_shadow != Some(shadow) {
+                    for i in 0..3 {
+                        (api.uniform_matrix)(
+                            api.world_shadow[i],
+                            1,
+                            0,
+                            shadow.matrices[i].as_ptr(),
+                        );
+                    }
+                    (api.uniform1i)(api.extra_shadow_maps[0], 4);
+                    (api.uniform1i)(api.extra_shadow_maps[1], 5);
+                    (api.uniform1i)(api.shadow_count, shadow.count);
+                    let [x, y, z] = shadow.bias_scales;
+                    (api.uniform3f)(api.shadow_bias_scales, x, y, z);
+                    let [a, b, c] = shadow.splits;
+                    (api.uniform3f)(api.shadow_splits, a, b, c);
+                    (api.uniform1f)(api.shadow_texel, shadow.texel);
+                    api.last_shadow = Some(shadow);
+                }
             }
         }
         true
@@ -569,4 +614,6 @@ pub fn shutdown() {
     API.with(close);
     INSTANCE_API.with(close);
     DEPTH_API.with(close);
+    BOUND_SHADOWS.set(None);
+    FORCE_UPLOAD.set(false);
 }

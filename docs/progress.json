@@ -1011,6 +1011,21 @@
             "evidence": "crates/gana_editor/src/instancing.rs#changed_ranges_coalesce_adjacent_transforms"
           },
           {
+            "name": "Reuse preview lighting and shadow uniforms",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/normal_preview.rs#invalidate_shadow_bindings"
+          },
+          {
+            "name": "Compare cached and forced uniform uploads",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#uniform_smoke"
+          },
+          {
+            "name": "Benchmark cached uniform uploads",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#uniform_bench"
+          },
+          {
             "name": "Integrate instancing into the standalone renderer",
             "status": "todo"
           }

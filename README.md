@@ -139,3 +139,5 @@ The Windows preview uses three directional shadow cascades with distance blendin
 Use `cargo run --release -p gana_editor -- --cascade-bench` to measure stationary and moving shadow cache costs on Windows.
 
 The Windows preview now uses GGX metallic-roughness direct lighting and filtered shadow comparisons. Run `cargo run -p gana_editor -- --pbr-smoke-test` to check material changes.
+
+Use `--uniform-smoke-test` and `--uniform-bench` to check and measure preview uniform caching on Windows.

@@ -171,3 +171,5 @@ The Windows shadow pass uses indexed and instanced submission for imported meshe
 Cascade cache diagnostics and a moving-camera benchmark are available in the Windows preview.
 
 The Windows preview supports GGX metallic-roughness direct lighting, bilinear shadow comparisons and resolution-scaled shadow bias. Environment lighting, HDR and standalone rendering remain open.
+
+Preview shader uniforms and shadow bindings are cached. Standalone renderer integration remains open.

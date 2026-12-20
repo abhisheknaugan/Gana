@@ -222,7 +222,7 @@ pub fn intersects(clip: [f32; 16], bounds: [[f32; 3]; 2], transform: Affine) -> 
 /// Maximum shadow distances in camera space. The last cascade fades to unshadowed.
 const SPLITS: [f32; 3] = [12., 45., 180.];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Binding {
     pub textures: [u32; 3],
     pub matrices: [[f32; 16]; 3],
@@ -341,6 +341,7 @@ fn depth_per_texel(clip: [f32; 16], size: i32) -> f32 {
 }
 
 fn release(map: Map) {
+    crate::normal_preview::invalidate_shadow_bindings();
     unsafe {
         (map.delete)(1, &map.framebuffer);
         glDeleteTextures(1, &map.texture);
