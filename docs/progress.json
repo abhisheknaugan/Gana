@@ -1483,6 +1483,11 @@
         "name": "Runtime input mapping",
         "checks": [
           {
+            "name": "Standalone relative mouse look",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows/mouse_look.rs#MouseLook"
+          },
+          {
             "name": "Map multiple keys to actions and queue jump edges",
             "status": "done",
             "evidence": "crates/gana_runtime/src/input.rs#input_queues_edges_and_normalizes_diagonals"

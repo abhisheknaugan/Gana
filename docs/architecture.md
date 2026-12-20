@@ -606,3 +606,7 @@ The editor can export a scene and a copy of the Windows executable into a new ga
 ## Player start
 
 Set player start from view stores the current camera direction and feet position in the scene. Play and exported games use this start. Clear player start restores the automatic spawn. Changes support undo and redo.
+
+## Standalone mouse look
+
+The Windows player captures relative mouse movement after a click. Escape releases the mouse, and a second press closes the player. Focus loss and pause release capture. Right-drag remains available if raw input registration fails.

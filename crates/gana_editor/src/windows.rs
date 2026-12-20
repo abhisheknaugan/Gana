@@ -19,6 +19,7 @@ use std::{
 };
 
 mod detached;
+mod mouse_look;
 
 const PANEL_SYNC: u32 = 0x8002;
 const PANEL_CLOSE: u32 = 0x8003;
@@ -39,9 +40,11 @@ const MOUSE_LEAVE: u32 = 0x02a3;
 const WHEEL: u32 = 0x020a;
 const CAPTURE_CHANGED: u32 = 0x0215;
 const KILL_FOCUS: u32 = 0x0008;
+const RAW_INPUT: u32 = 0x00ff;
 
 struct Window {
     main_hwnd: Handle,
+    mouse_look: Option<mouse_look::MouseLook>,
     native_panel: Option<detached::Panel>,
     detached_smoke: bool,
     editor: Editor,
@@ -689,6 +692,15 @@ fn new_scene(hwnd: Handle, e: &mut Editor) {
     }
 }
 fn title(hwnd: Handle, e: &Editor) {
+    if e.player_mode {
+        unsafe {
+            SetWindowTextW(
+                hwnd,
+                wide("Gana Player | Click to look | Esc to release or exit").as_ptr(),
+            );
+        }
+        return;
+    }
     let name = e
         .path
         .as_ref()
@@ -1587,6 +1599,24 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
     }
 }
 unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize {
+    if msg == RAW_INPUT {
+        WINDOW.with(|cell| {
+            if let Ok(mut slot) = cell.try_borrow_mut() {
+                if let Some(win) = slot.as_mut() {
+                    if let Some([dx, dy]) = win.mouse_look.as_ref().and_then(|m| m.delta(lp)) {
+                        let camera = &mut win.editor.camera;
+                        camera.yaw -= dx * 0.0025;
+                        camera.pitch = (camera.pitch - dy * 0.0025).clamp(-1.5, 1.5);
+                        win.editor.update_play_camera();
+                        invalidate(hwnd);
+                    }
+                }
+            }
+        });
+        // Windows must receive foreground raw-input messages for cleanup.
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+
     if msg == 0x8001 {
         let is_smoke = WINDOW.with(|cell| {
             cell.try_borrow()
@@ -2476,6 +2506,20 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
         }
         if e.play.is_some() {
+            if e.player_mode {
+                if let Some(mouse) = win.mouse_look.as_mut() {
+                    if msg == DOWN && e.play.as_ref().is_some_and(|p| !p.paused()) {
+                        mouse.capture(hwnd);
+                        return true;
+                    }
+                    if msg == RIGHT_DOWN && mouse.captured() {
+                        return true;
+                    }
+                    if msg == KILL_FOCUS || msg == CAPTURE_CHANGED {
+                        mouse.release();
+                    }
+                }
+            }
             if msg == DOWN && !e.player_mode {
                 let (x, y) = xy(lp);
                 if tooltip::hit(x, y)
@@ -2497,6 +2541,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     match wp {
                         27 => {
                             if e.player_mode {
+                                if let Some(mouse) = win.mouse_look.as_mut() {
+                                    if mouse.captured() {
+                                        mouse.release();
+                                        return true;
+                                    }
+                                }
                                 PostMessageW(hwnd, CLOSE, 0, 0);
                                 return true;
                             }
@@ -2506,7 +2556,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 ReleaseCapture();
                             }
                         }
-                        80 => e.toggle_play_pause(),
+                        80 => {
+                            if let Some(mouse) = win.mouse_look.as_mut() {
+                                mouse.release();
+                            }
+                            e.toggle_play_pause();
+                        }
                         190 => e.step_play(),
                         86 => e.toggle_play_camera(),
                         _ => {}
@@ -3772,6 +3827,7 @@ pub fn run() -> Result<(), String> {
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
                 main_hwnd: hwnd,
+                mouse_look: player_mode.then(|| mouse_look::MouseLook::new(hwnd)),
                 native_panel: None,
                 detached_smoke,
                 editor,
