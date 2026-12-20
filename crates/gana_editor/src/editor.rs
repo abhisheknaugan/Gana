@@ -63,6 +63,7 @@ pub enum Command {
     GraphSetValue,
     WorldExportIndex,
     WorldExportBundle,
+    WorldPreview,
     WorldLargerCells,
     WorldSmallerCells,
     New,
@@ -165,7 +166,8 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 152] = [
+pub const COMMANDS: [(Command, &str, &str); 153] = [
+    (Command::WorldPreview, "Preview world bundle", ""),
     (Command::WorldExportBundle, "Export world bundle", ""),
     (Command::WorldExportIndex, "Export world index", ""),
     (Command::WorldLargerCells, "Increase world cell size", ""),
@@ -463,6 +465,7 @@ pub struct Drag {
 }
 
 pub struct Editor {
+    pub world_preview: Option<Box<crate::world_preview::WorldPreview>>,
     pub world_cell_size: f64,
     pub graph: crate::graph_editor::GraphEditor,
     pub physics_debug: bool,
@@ -520,6 +523,7 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            world_preview: None,
             world_cell_size: 128.,
             graph: Default::default(),
             physics_debug: false,

@@ -926,6 +926,28 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         e.terrain_hover = None;
     }
     match command {
+        Command::WorldPreview => {
+            if e.play.is_some() || e.world_preview.is_some() {
+                e.status = "Stop the current session first".into();
+            } else if let Some(root) = choose_folder(hwnd, "Choose a Gana World bundle folder") {
+                let result = gana_runtime::WorldBundle::open(root)
+                    .and_then(|bundle| crate::world_preview::WorldPreview::new(bundle, e.camera));
+                match result {
+                    Ok(preview) => {
+                        e.commit_edit();
+                        e.finish_gizmo(true);
+                        e.world_preview = Some(Box::new(preview));
+                        unsafe {
+                            SetTimer(hwnd, 4, 100, 0);
+                        }
+                    }
+                    Err(error) => {
+                        alert(hwnd, &error);
+                        e.status = error;
+                    }
+                }
+            }
+        }
         Command::WorldExportIndex => export_world_index(hwnd, e),
         Command::WorldExportBundle => export_world_bundle(hwnd, e),
         Command::WorldLargerCells => e.resize_world_cells(true),
@@ -1511,6 +1533,21 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 if let Some(win) = slot.as_mut() {
                     wglMakeCurrent(win.dc, win.rc);
                     let (w, h) = dimensions(hwnd);
+                    if let Some(preview) = &mut win.editor.world_preview {
+                        preview.view.camera = win.editor.camera;
+                        render::draw(&preview.view, w, h, win.font);
+                        SwapBuffers(win.dc);
+                        if win.smoke && !win.painted {
+                            win.painted = true;
+                            let error = glGetError();
+                            println!("World preview smoke test -- OpenGL error {error}");
+                            if error != 0 || preview.view.scene.objects.is_empty() {
+                                win.smoke_error = Some("World preview did not render successfully".into());
+                            }
+                            PostMessageW(hwnd, 0x8001, 0, 0);
+                        }
+                        return;
+                    }
                     render::draw(&win.editor, w, h, win.font);
                     if win.instance_bench && !win.shadow_buffer_bench && !win.cascade_bench && !win.local_light_bench && !win.uniform_bench && !win.painted {
                         for individual in [false, true] {
@@ -2225,6 +2262,23 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             return false;
         };
         let e = &mut win.editor;
+        if e.world_preview.is_some() {
+            if msg == KEY && wp == 27 {
+                let preview = e.world_preview.take().unwrap();
+                e.camera = preview.saved_camera;
+                e.status = "World preview closed".into();
+                if e.right_drag.take().is_some() {
+                    ReleaseCapture();
+                    KillTimer(hwnd, 1);
+                }
+                KillTimer(hwnd, 4);
+                invalidate(hwnd);
+                return true;
+            }
+            if msg == KEY || msg == CHAR || msg == DOWN {
+                return true;
+            }
+        }
         if e.play.is_some() {
             if msg == DOWN {
                 let (x, y) = xy(lp);
@@ -2609,6 +2663,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.right_drag = None;
                 KillTimer(hwnd, 1);
             }
+            TIMER if wp == 4 => {
+                let Some(preview) = &mut e.world_preview else {
+                    KillTimer(hwnd, 4);
+                    return true;
+                };
+                match preview.update(e.camera) {
+                    Ok(false) => return true,
+                    Ok(true) => {}
+                    Err(error) => {
+                        preview.view.status = format!("World preview: {error} | Esc to close");
+                    }
+                }
+            }
             TIMER if wp == 3 => {
                 let now = Instant::now();
                 let elapsed = e
@@ -2987,6 +3054,7 @@ pub fn run() -> Result<(), String> {
     let terrain_smoke = std::env::args().any(|a| a == "--terrain-smoke-test");
     let play_smoke = std::env::args().any(|a| a == "--play-smoke-test");
     let graph_smoke = std::env::args().any(|a| a == "--graph-smoke-test");
+    let world_preview_smoke = std::env::args().any(|a| a == "--world-preview-smoke-test");
     let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
     let pbr_smoke = std::env::args().any(|a| a == "--pbr-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
@@ -2995,6 +3063,26 @@ pub fn run() -> Result<(), String> {
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
+    let mut preview_root = None;
+    if world_preview_smoke {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-preview-smoke-{nonce}"));
+        let bundle = gana_runtime::WorldBundle::export_new(&root, &editor.scene, 128.)?;
+        let mut preview = crate::world_preview::WorldPreview::new(bundle, editor.camera)?;
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while preview.view.scene.objects.is_empty() {
+            preview.update(editor.camera)?;
+            if Instant::now() >= deadline {
+                return Err("World preview loading timed out".into());
+            }
+            std::thread::yield_now();
+        }
+        editor.world_preview = Some(Box::new(preview));
+        preview_root = Some(root);
+    }
     if graph_smoke {
         editor.graph.active = true;
     }
@@ -3355,6 +3443,7 @@ pub fn run() -> Result<(), String> {
             || cascade_smoke
             || shadow_smoke
             || shadow_bench
+            || world_preview_smoke
             || std::env::args().any(|a| a == "--smoke-test");
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
@@ -3431,6 +3520,9 @@ pub fn run() -> Result<(), String> {
             }
             None
         });
+        if let Some(root) = preview_root {
+            let _ = std::fs::remove_dir_all(root);
+        }
         error.map_or(Ok(()), Err)
     }
 }

@@ -282,3 +282,7 @@ StreamedWorld coordinates the catalog, worker and ticket planner. Its update ins
 ## Resident world snapshots
 
 Resident cells can be combined with the global scene into a validated snapshot. Shared resources are deduplicated and conflicting identities are rejected. The snapshot is useful for editor previews and is rebuilt when residency changes.
+
+## World bundle preview
+
+The editor can open an exported world bundle in a separate read-only viewport. Right drag and use the usual flight controls to move through cells. Escape restores the original camera and leaves the source scene intact.

@@ -30,6 +30,8 @@ mod tooltip;
 mod visibility;
 #[cfg(windows)]
 mod windows;
+#[cfg(any(windows, test))]
+mod world_preview;
 
 fn main() {
     #[cfg(windows)]

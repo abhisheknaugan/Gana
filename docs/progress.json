@@ -1884,6 +1884,11 @@
         "name": "Background streaming",
         "checks": [
           {
+            "name": "Preview a streamed world bundle in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/world_preview.rs#preview_streams_without_modifying_the_source_scene"
+          },
+          {
             "name": "Combine resident cells into a validated scene snapshot",
             "status": "done",
             "evidence": "crates/gana_core/src/world_cells.rs#combine_deduplicates_shared_assets_and_rejects_duplicate_objects"
