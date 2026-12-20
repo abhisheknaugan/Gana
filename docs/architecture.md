@@ -450,3 +450,19 @@ Height fog integrates an exponential density field along a segment to calculate 
 ## Surface motion
 
 Water waves provide height and analytic normals. Vegetation wind bends vertices by height while keeping roots fixed. These helpers are available for renderer integration.
+
+## Behavior trees
+
+Memoryful sequences, selectors, decorators, waits and actions run under a per-tick operation budget. Running actions receive abort callbacks on reset.
+
+## Waypoint routes
+
+Routes support one-shot, looping and ping pong traversal with per-waypoint dwell times.
+
+## AI perception
+
+Sight queries filter by distance, angle and a caller-provided occlusion test. Bounded memory retains last-seen positions. Hearing queries sort audible noise by distance.
+
+## Behavior inspection
+
+Behavior trees expose the last status of each node for diagnostic views.

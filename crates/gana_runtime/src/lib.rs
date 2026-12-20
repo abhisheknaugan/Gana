@@ -2,6 +2,7 @@
 mod animation;
 mod animation_machine;
 mod audio;
+mod behavior;
 mod camera;
 mod character;
 mod clock;
@@ -15,11 +16,13 @@ mod input;
 mod morph;
 mod navigation;
 mod particles;
+mod perception;
 mod retarget;
 mod root_motion;
 mod session;
 mod skinning;
 mod terrain_collision;
+mod waypoints;
 mod world_loader;
 mod world_runtime;
 mod world_store;
@@ -30,6 +33,7 @@ pub use animation_machine::{AnimationMachine, AnimationState, Condition, Transit
 pub use audio::{
     AudioBus, AudioMixer, AudioZone, Listener, SpatialSource, VoiceHandle, VoiceSettings,
 };
+pub use behavior::{BehaviorContext, BehaviorNode, BehaviorStatus, BehaviorTree};
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
 pub use clock::{FixedClock, StepPlan};
@@ -50,11 +54,13 @@ pub use navigation::{
     NavObstacles, NavPath, NavPoint,
 };
 pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, ParticleStep};
+pub use perception::{hear, Noise, SeenTarget, SenseTarget, SightSensor, SightSettings};
 pub use retarget::Retargeter;
 pub use root_motion::{root_motion, RootMotion};
 pub use session::PlaySession;
 pub use skinning::{skin_vertices, SkinnedVertices};
 pub use terrain_collision::TerrainCollision;
+pub use waypoints::{RouteGoal, RouteMode, Waypoint, WaypointRoute};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
 pub use world_runtime::{StreamedWorld, WorldUpdate};
 pub use world_store::{WorldBundle, WorldCellStore};

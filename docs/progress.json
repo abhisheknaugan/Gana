@@ -2305,6 +2305,11 @@
         "name": "Waypoints",
         "checks": [
           {
+            "name": "Looping and ping pong waypoint routes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/waypoints.rs#ping_pong_waits_and_reverses"
+          },
+          {
             "name": "Implement, test and document Waypoints",
             "status": "todo"
           }
@@ -2313,6 +2318,11 @@
       {
         "name": "Perception",
         "checks": [
+          {
+            "name": "Sight cones, occlusion and hearing queries",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/perception.rs#sight_respects_cone_occlusion_and_memory"
+          },
           {
             "name": "Implement, test and document Perception",
             "status": "todo"
@@ -2323,6 +2333,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Validated bounded behavior tree execution",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior.rs#sequence_waits_and_aborts_running_action"
+          },
+          {
             "name": "Implement, test and document Behavior trees",
             "status": "todo"
           }
@@ -2331,6 +2346,11 @@
       {
         "name": "AI debugging",
         "checks": [
+          {
+            "name": "Inspect behavior node status",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior.rs#sequence_waits_and_aborts_running_action"
+          },
           {
             "name": "Implement, test and document AI debugging",
             "status": "todo"

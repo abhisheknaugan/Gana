@@ -1,0 +1,253 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BehaviorStatus {
+    Running,
+    Success,
+    Failure,
+}
+
+#[derive(Clone, Debug)]
+pub enum BehaviorNode {
+    Sequence(Vec<usize>),
+    Selector(Vec<usize>),
+    Invert(usize),
+    Repeat { child: usize, count: u32 },
+    Wait(f64),
+    Condition(String),
+    Action(String),
+}
+
+pub trait BehaviorContext {
+    fn condition(&mut self, name: &str) -> bool;
+    fn action(&mut self, name: &str, elapsed: f64) -> BehaviorStatus;
+    fn abort(&mut self, _name: &str) {}
+}
+
+#[derive(Clone, Copy, Default)]
+struct State {
+    cursor: usize,
+    repeats: u32,
+    waited: f64,
+    active: bool,
+    last: Option<BehaviorStatus>,
+}
+
+/// A validated, memoryful behavior tree. Node zero is the root.
+pub struct BehaviorTree {
+    nodes: Vec<BehaviorNode>,
+    states: Vec<State>,
+}
+
+impl BehaviorTree {
+    pub fn new(nodes: Vec<BehaviorNode>) -> Result<Self, String> {
+        if nodes.is_empty() || nodes.len() > 4096 {
+            return Err("Invalid behavior tree size".into());
+        }
+        let mut seen = vec![false; nodes.len()];
+        let mut stack = vec![(0, 0)];
+        while let Some((i, depth)) = stack.pop() {
+            if i >= nodes.len() || seen[i] || depth > 64 {
+                return Err("Invalid behavior tree hierarchy".into());
+            }
+            seen[i] = true;
+            match &nodes[i] {
+                BehaviorNode::Sequence(c) | BehaviorNode::Selector(c) => {
+                    if c.is_empty() {
+                        return Err("Empty behavior branch".into());
+                    }
+                    stack.extend(c.iter().map(|&n| (n, depth + 1)));
+                }
+                BehaviorNode::Invert(c) | BehaviorNode::Repeat { child: c, .. } => {
+                    stack.push((*c, depth + 1))
+                }
+                BehaviorNode::Wait(t) if !t.is_finite() || *t < 0. => {
+                    return Err("Invalid wait duration".into())
+                }
+                BehaviorNode::Condition(n) | BehaviorNode::Action(n) if n.is_empty() => {
+                    return Err("Empty behavior name".into())
+                }
+                _ => {}
+            }
+        }
+        if seen.iter().any(|v| !v) {
+            return Err("Unreachable behavior node".into());
+        }
+        let states = vec![State::default(); nodes.len()];
+        Ok(Self { nodes, states })
+    }
+    pub fn status(&self, node: usize) -> Option<BehaviorStatus> {
+        self.states.get(node).and_then(|s| s.last)
+    }
+    pub fn reset(&mut self, context: &mut impl BehaviorContext) {
+        for (i, state) in self.states.iter_mut().enumerate() {
+            if state.active {
+                if let BehaviorNode::Action(name) = &self.nodes[i] {
+                    context.abort(name);
+                }
+            }
+            *state = State::default();
+        }
+    }
+    fn clear_subtree(&mut self, root: usize, context: &mut impl BehaviorContext) {
+        let mut stack = vec![root];
+        while let Some(i) = stack.pop() {
+            match &self.nodes[i] {
+                BehaviorNode::Sequence(c) | BehaviorNode::Selector(c) => stack.extend(c),
+                BehaviorNode::Invert(c) | BehaviorNode::Repeat { child: c, .. } => stack.push(*c),
+                BehaviorNode::Action(name) if self.states[i].active => context.abort(name),
+                _ => {}
+            }
+            self.states[i] = State::default();
+        }
+    }
+    fn tick_node(
+        &mut self,
+        i: usize,
+        dt: f64,
+        remaining: &mut f64,
+        budget: &mut usize,
+        context: &mut impl BehaviorContext,
+    ) -> BehaviorStatus {
+        use BehaviorStatus::*;
+        if *budget == 0 {
+            return Running;
+        }
+        *budget -= 1;
+        let status = match self.nodes[i].clone() {
+            BehaviorNode::Condition(name) => {
+                if context.condition(&name) {
+                    Success
+                } else {
+                    Failure
+                }
+            }
+            BehaviorNode::Action(name) => {
+                let s = context.action(&name, dt.min(*remaining));
+                self.states[i].active = s == Running;
+                s
+            }
+            BehaviorNode::Wait(duration) => {
+                let consume = (duration - self.states[i].waited).max(0.).min(*remaining);
+                self.states[i].waited += consume;
+                *remaining -= consume;
+                if self.states[i].waited >= duration {
+                    Success
+                } else {
+                    Running
+                }
+            }
+            BehaviorNode::Invert(child) => {
+                match self.tick_node(child, dt, remaining, budget, context) {
+                    Success => Failure,
+                    Failure => Success,
+                    Running => Running,
+                }
+            }
+            BehaviorNode::Sequence(children) | BehaviorNode::Selector(children) => {
+                let sequence = matches!(self.nodes[i], BehaviorNode::Sequence(_));
+                let mut result = if sequence { Success } else { Failure };
+                while self.states[i].cursor < children.len() {
+                    let child = children[self.states[i].cursor];
+                    let s = self.tick_node(child, dt, remaining, budget, context);
+                    if s == Running || (sequence && s == Failure) || (!sequence && s == Success) {
+                        result = s;
+                        break;
+                    }
+                    self.states[i].cursor += 1;
+                }
+                result
+            }
+            BehaviorNode::Repeat { child, count } => {
+                let mut result = Success;
+                while self.states[i].repeats < count {
+                    let s = self.tick_node(child, dt, remaining, budget, context);
+                    if s != Success {
+                        result = s;
+                        break;
+                    }
+                    self.states[i].repeats += 1;
+                    if self.states[i].repeats < count {
+                        self.clear_subtree(child, context);
+                    }
+                }
+                result
+            }
+        };
+        self.states[i].last = Some(status);
+        status
+    }
+    /// A terminal root restarts on the next tick. The operation budget bounds
+    /// immediate repeats and large trees to 4096 node visits per tick.
+    pub fn tick(
+        &mut self,
+        elapsed: f64,
+        context: &mut impl BehaviorContext,
+    ) -> Result<BehaviorStatus, String> {
+        if !elapsed.is_finite() || elapsed < 0. {
+            return Err("Invalid behavior delta".into());
+        }
+        if matches!(
+            self.states[0].last,
+            Some(BehaviorStatus::Success | BehaviorStatus::Failure)
+        ) {
+            self.reset(context);
+        }
+        let mut remaining = elapsed;
+        let mut budget = 4096;
+        Ok(self.tick_node(0, elapsed, &mut remaining, &mut budget, context))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[derive(Default)]
+    struct Context {
+        calls: usize,
+        aborted: usize,
+    }
+    impl BehaviorContext for Context {
+        fn condition(&mut self, name: &str) -> bool {
+            name == "yes"
+        }
+        fn action(&mut self, _: &str, _: f64) -> BehaviorStatus {
+            self.calls += 1;
+            BehaviorStatus::Running
+        }
+        fn abort(&mut self, _: &str) {
+            self.aborted += 1;
+        }
+    }
+    #[test]
+    fn sequence_waits_and_aborts_running_action() {
+        let mut tree = BehaviorTree::new(vec![
+            BehaviorNode::Sequence(vec![1, 2, 3]),
+            BehaviorNode::Condition("yes".into()),
+            BehaviorNode::Wait(1.),
+            BehaviorNode::Action("move".into()),
+        ])
+        .unwrap();
+        let mut ctx = Context::default();
+        assert_eq!(tree.tick(0.5, &mut ctx).unwrap(), BehaviorStatus::Running);
+        assert_eq!(ctx.calls, 0);
+        tree.tick(0.5, &mut ctx).unwrap();
+        assert_eq!(ctx.calls, 1);
+        tree.reset(&mut ctx);
+        assert_eq!(ctx.aborted, 1);
+    }
+    #[test]
+    fn rejects_cycles_and_bounds_repeats() {
+        assert!(BehaviorTree::new(vec![BehaviorNode::Invert(0)]).is_err());
+        let mut tree = BehaviorTree::new(vec![
+            BehaviorNode::Repeat {
+                child: 1,
+                count: u32::MAX,
+            },
+            BehaviorNode::Condition("yes".into()),
+        ])
+        .unwrap();
+        assert_eq!(
+            tree.tick(0., &mut Context::default()).unwrap(),
+            BehaviorStatus::Running
+        );
+    }
+}
