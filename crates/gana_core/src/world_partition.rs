@@ -1,6 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 
 pub const MAX_CELLS_PER_ITEM: u64 = 4096;
+const MAX_INDEX_ITEMS: usize = 100_000;
+const MAX_INDEX_REFERENCES: usize = 1_000_000;
+pub const MAX_WORLD_INDEX_BYTES: usize = 16 * 1024 * 1024;
 
 /// Horizontal world coordinates. Cells include their lower edge and exclude their upper edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -51,6 +55,64 @@ impl WorldPartition {
 
     pub fn cell_size(&self) -> f64 {
         self.cell_size
+    }
+
+    /// Serialize the source bounds. Cell membership is rebuilt on load.
+    pub fn encode(&self) -> Result<String, String> {
+        if self.items.len() > MAX_INDEX_ITEMS
+            || self.cells.values().map(BTreeSet::len).sum::<usize>() > MAX_INDEX_REFERENCES
+        {
+            return Err("World index exceeds limits".into());
+        }
+        let mut text = format!("gana-world-index 1\ncell-size {}\n", self.cell_size);
+        for (&id, bounds) in &self.items {
+            writeln!(
+                &mut text,
+                "item {id} {} {} {} {}",
+                bounds.min[0], bounds.min[1], bounds.max[0], bounds.max[1]
+            )
+            .map_err(|e| e.to_string())?;
+            if text.len() > MAX_WORLD_INDEX_BYTES {
+                return Err("World index exceeds limits".into());
+            }
+        }
+        Ok(text)
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        if text.len() > MAX_WORLD_INDEX_BYTES {
+            return Err("World index exceeds limits".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-world-index 1") {
+            return Err("Unsupported world index format".into());
+        }
+        let size = lines
+            .next()
+            .and_then(|s| s.strip_prefix("cell-size "))
+            .and_then(|s| s.parse::<f64>().ok())
+            .ok_or("Invalid world cell size")?;
+        let mut partition = Self::new(size)?;
+        let mut references = 0usize;
+        for line in lines {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let ["item", id, x0, z0, x1, z1] = fields.as_slice() else {
+                return Err("Invalid world index record".into());
+            };
+            let id = id.parse::<u64>().map_err(|_| "Invalid world item ID")?;
+            if partition.items.len() >= MAX_INDEX_ITEMS || partition.items.contains_key(&id) {
+                return Err("Duplicate world item or item limit reached".into());
+            }
+            let number = |v: &str| v.parse::<f64>().map_err(|_| "Invalid world bound");
+            let bounds =
+                PartitionBounds::new([number(x0)?, number(z0)?], [number(x1)?, number(z1)?])?;
+            references += partition.item_cells(bounds)?.len();
+            if references > MAX_INDEX_REFERENCES {
+                return Err("World index exceeds limits".into());
+            }
+            partition.insert(id, bounds)?;
+        }
+        Ok(partition)
     }
 
     pub fn cell_at(&self, point: [f64; 2]) -> Result<CellCoord, String> {
@@ -218,6 +280,27 @@ mod tests {
             vec![CellCoord { x: -1, z: -1 }]
         );
         assert!(p.cells_near([0., 0.], -1.).is_err());
+    }
+
+    #[test]
+    fn world_index_round_trips_and_rejects_invalid_records() {
+        let mut p = WorldPartition::new(32.5).unwrap();
+        p.insert(8, bounds([-100.25, 1.], [-20., 75.])).unwrap();
+        p.insert(2, bounds([0., 0.], [1., 1.])).unwrap();
+        let text = p.encode().unwrap();
+        assert_eq!(WorldPartition::decode(&text).unwrap(), p);
+        assert_eq!(
+            WorldPartition::decode(&text).unwrap().encode().unwrap(),
+            text
+        );
+        assert!(WorldPartition::decode(&(text + "item 2 0 0 1 1\n")).is_err());
+        assert!(
+            WorldPartition::decode("gana-world-index 1\ncell-size 1\nitem 1 NaN 0 1 1\n").is_err()
+        );
+        assert!(
+            WorldPartition::decode("gana-world-index 1\ncell-size 1\nitem 1 0 0 100000 1\n")
+                .is_err()
+        );
     }
 
     #[test]

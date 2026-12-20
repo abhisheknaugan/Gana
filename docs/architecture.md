@@ -246,3 +246,7 @@ WorldLoader runs caller-provided cell loading on a worker thread. Capacity inclu
 ## World cell scene storage
 
 WorldCellStore saves one validated versioned scene per cell and loads it through WorldLoader. Filenames derive from signed cell coordinates. The caller must acknowledge the current stream ticket before installing a loaded scene. Cross-cell object references, automatic scene partitioning and renderer integration remain open.
+
+## World index files
+
+The versioned world index stores cell size and item bounds, then rebuilds cell membership on load. Parsing rejects duplicate IDs, nonfinite bounds and oversized indexes. WorldCellStore reads and atomically writes world.gana-index. Index and cell files are separate writes and are not a transaction.

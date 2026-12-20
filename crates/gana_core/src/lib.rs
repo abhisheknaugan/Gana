@@ -33,7 +33,9 @@ pub use terrain::{
 };
 pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 pub use water::{water_mesh, WaterHit};
-pub use world_partition::{CellCoord, PartitionBounds, WorldPartition, MAX_CELLS_PER_ITEM};
+pub use world_partition::{
+    CellCoord, PartitionBounds, WorldPartition, MAX_CELLS_PER_ITEM, MAX_WORLD_INDEX_BYTES,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transform {

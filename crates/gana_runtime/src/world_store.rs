@@ -1,5 +1,5 @@
 use crate::WorldLoader;
-use gana_core::{scene_io, CellCoord, Scene};
+use gana_core::{scene_io, CellCoord, Scene, WorldPartition, MAX_WORLD_INDEX_BYTES};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -25,6 +25,23 @@ impl WorldCellStore {
 
     fn path(&self, cell: CellCoord) -> PathBuf {
         self.root.join(format!("cell_{}_{}.gana", cell.x, cell.z))
+    }
+
+    pub fn load_index(&self) -> Result<WorldPartition, String> {
+        let file =
+            std::fs::File::open(self.root.join("world.gana-index")).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        file.take(MAX_WORLD_INDEX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() > MAX_WORLD_INDEX_BYTES {
+            return Err("World index exceeds limits".into());
+        }
+        WorldPartition::decode(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)
+    }
+
+    pub fn save_index(&self, index: &WorldPartition) -> Result<(), String> {
+        scene_io::save_text(&self.root.join("world.gana-index"), &index.encode()?)
     }
 
     pub fn load(&self, cell: CellCoord) -> Result<Scene, String> {
@@ -78,6 +95,8 @@ mod tests {
         partition
             .insert(1, PartitionBounds::new([-29., 81.], [-28., 82.]).unwrap())
             .unwrap();
+        store.save_index(&partition).unwrap();
+        let partition = store.load_index().unwrap();
         let mut streamer = WorldStreamer::new(
             &partition,
             StreamConfig {
