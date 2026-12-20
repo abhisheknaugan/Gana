@@ -7,6 +7,7 @@ mod lighting;
 mod material;
 mod mesh;
 mod mesh_io;
+mod mesh_lod;
 pub mod prefab;
 pub mod scene_io;
 mod sources;
@@ -15,6 +16,7 @@ pub use affine::Affine;
 pub use lighting::{SceneLighting, ShadowQuality};
 pub use material::{Material, NormalTexture};
 pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
+pub use mesh_lod::MeshLodReport;
 pub use sources::AssetSource;
 pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 

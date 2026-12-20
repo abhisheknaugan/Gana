@@ -698,7 +698,12 @@
         "name": "Level-of-detail generation",
         "checks": [
           {
-            "name": "Implement, test and document Level-of-detail generation",
+            "name": "Generate conservative static mesh LODs",
+            "status": "done",
+            "evidence": "crates/gana_core/src/mesh_lod.rs#generate_lod"
+          },
+          {
+            "name": "Author and select mesh LOD chains in the editor and runtime",
             "status": "todo"
           }
         ]

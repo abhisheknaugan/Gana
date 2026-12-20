@@ -101,3 +101,7 @@ Jolt Physics is a physics candidate. Terrain3D provides terrain techniques and e
 ## Change control
 
 Keep the agreed goals and deliverables intact. Record decisions when a technical constraint or benchmark calls for a change in implementation. Describe the evidence, affected modules and migration work. Keep incomplete features and unresolved risks visible in the roadmap.
+
+## Static mesh simplification
+
+The core can generate a lower-detail static mesh using deterministic spatial vertex clustering. It retains boundary vertices, material boundaries and coincident split vertices, preserves material and texture bindings, and rejects flipped surviving faces. Grid resolution controls the tradeoff. It does not guarantee manifold topology, silhouette quality or a requested triangle count. Review generated geometry before shipping. Textures are copied into each mesh for now. Run the core's `lod_benchmark` example in release mode to measure generation cost.
