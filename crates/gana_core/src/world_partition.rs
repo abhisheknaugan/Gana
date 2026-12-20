@@ -140,6 +140,29 @@ impl WorldPartition {
         self.cells.keys().copied()
     }
 
+    /// Return occupied cells in a horizontal search square without scanning the whole world.
+    pub fn cells_near(&self, point: [f64; 2], distance: f64) -> Result<Vec<CellCoord>, String> {
+        if !point.iter().all(|v| v.is_finite()) || !distance.is_finite() || distance < 0. {
+            return Err("Invalid world cell search".into());
+        }
+        let low = point.map(|v| ((v - distance) / self.cell_size).floor() as i32);
+        let high = point.map(|v| ((v + distance) / self.cell_size).floor() as i32);
+        Ok(self
+            .cells
+            .range(
+                CellCoord {
+                    x: low[0],
+                    z: i32::MIN,
+                }..=CellCoord {
+                    x: high[0],
+                    z: i32::MAX,
+                },
+            )
+            .map(|(cell, _)| *cell)
+            .filter(|cell| cell.z >= low[1] && cell.z <= high[1])
+            .collect())
+    }
+
     /// Return intersecting IDs once each, in ascending order.
     pub fn query(&self, bounds: PartitionBounds) -> Result<Vec<u64>, String> {
         let (min, max) = self.span(bounds)?;
@@ -183,6 +206,18 @@ mod tests {
         );
         assert!(p.cell_at([f64::NAN, 0.]).is_err());
         assert!(WorldPartition::new(0.).is_err());
+    }
+
+    #[test]
+    fn nearby_cells_exclude_distant_cells_and_validate_radius() {
+        let mut p = WorldPartition::new(10.).unwrap();
+        p.insert(1, bounds([-9., -9.], [-8., -8.])).unwrap();
+        p.insert(2, bounds([1000., 1000.], [1001., 1001.])).unwrap();
+        assert_eq!(
+            p.cells_near([0., 0.], 9.).unwrap(),
+            vec![CellCoord { x: -1, z: -1 }]
+        );
+        assert!(p.cells_near([0., 0.], -1.).is_err());
     }
 
     #[test]

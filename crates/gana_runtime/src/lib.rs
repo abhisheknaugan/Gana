@@ -9,6 +9,7 @@ mod graph_io;
 mod input;
 mod session;
 mod terrain_collision;
+mod world_stream;
 
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
@@ -22,3 +23,4 @@ pub use graph::{
 pub use input::{Action, InputFrame, InputMap};
 pub use session::PlaySession;
 pub use terrain_collision::TerrainCollision;
+pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, WorldStreamer};

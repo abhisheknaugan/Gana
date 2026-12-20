@@ -1,0 +1,258 @@
+use gana_core::{CellCoord, WorldPartition};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StreamConfig {
+    pub load_distance: f64,
+    pub unload_distance: f64,
+    pub max_resident: usize,
+    pub max_in_flight: usize,
+}
+
+impl StreamConfig {
+    fn validate(self) -> Result<(), String> {
+        if !self.load_distance.is_finite()
+            || !self.unload_distance.is_finite()
+            || self.load_distance < 0.
+            || self.unload_distance < self.load_distance
+            || self.max_resident == 0
+            || self.max_in_flight == 0
+        {
+            return Err("Invalid world streaming limits".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamAction {
+    Load,
+    Unload,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamRequest {
+    pub cell: CellCoord,
+    pub ticket: u64,
+    pub action: StreamAction,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StreamPlan {
+    pub requests: Vec<StreamRequest>,
+    /// Work with these tickets is no longer wanted. Discard any completed payload.
+    pub cancelled: Vec<StreamRequest>,
+}
+
+/// Plans work for occupied cells. The caller performs IO and acknowledges each ticket.
+#[derive(Clone, Debug)]
+pub struct WorldStreamer {
+    config: StreamConfig,
+    cell_size: f64,
+    resident: BTreeSet<CellCoord>,
+    pending: BTreeMap<CellCoord, StreamRequest>,
+    next_ticket: u64,
+}
+
+impl WorldStreamer {
+    pub fn new(partition: &WorldPartition, config: StreamConfig) -> Result<Self, String> {
+        config.validate()?;
+        Ok(Self {
+            config,
+            cell_size: partition.cell_size(),
+            resident: BTreeSet::new(),
+            pending: BTreeMap::new(),
+            next_ticket: 1,
+        })
+    }
+
+    pub fn resident(&self) -> impl Iterator<Item = CellCoord> + '_ {
+        self.resident.iter().copied()
+    }
+
+    fn request(&mut self, cell: CellCoord, action: StreamAction) -> Result<StreamRequest, String> {
+        let ticket = self.next_ticket;
+        self.next_ticket = ticket.checked_add(1).ok_or("Stream ticket limit reached")?;
+        let request = StreamRequest {
+            cell,
+            ticket,
+            action,
+        };
+        self.pending.insert(cell, request);
+        Ok(request)
+    }
+
+    /// Plan deterministically. Unloads finish before their slots can be reused.
+    pub fn plan(
+        &mut self,
+        partition: &WorldPartition,
+        observer: [f64; 2],
+    ) -> Result<StreamPlan, String> {
+        if self.cell_size != partition.cell_size() {
+            return Err("Partition cell size changed".into());
+        }
+        partition.cell_at(observer)?;
+        let mut next = self.clone();
+        let result = next.plan_inner(partition, observer)?;
+        *self = next;
+        Ok(result)
+    }
+
+    fn plan_inner(
+        &mut self,
+        partition: &WorldPartition,
+        observer: [f64; 2],
+    ) -> Result<StreamPlan, String> {
+        let mut candidates = Vec::new();
+        for cell in partition.cells_near(observer, self.config.unload_distance)? {
+            let bounds = partition.cell_bounds(cell);
+            let dx = (bounds.min[0] - observer[0])
+                .max(0.)
+                .max(observer[0] - bounds.max[0]);
+            let dz = (bounds.min[1] - observer[1])
+                .max(0.)
+                .max(observer[1] - bounds.max[1]);
+            let distance = dx.hypot(dz);
+            let retained = self.resident.contains(&cell)
+                || self
+                    .pending
+                    .get(&cell)
+                    .is_some_and(|r| r.action == StreamAction::Load);
+            let limit = if retained {
+                self.config.unload_distance
+            } else {
+                self.config.load_distance
+            };
+            if distance <= limit {
+                candidates.push((distance, cell));
+            }
+        }
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let desired: BTreeSet<_> = candidates
+            .iter()
+            .take(self.config.max_resident)
+            .map(|c| c.1)
+            .collect();
+        let mut plan = StreamPlan::default();
+        self.pending.retain(|cell, request| {
+            let valid = match request.action {
+                StreamAction::Load => desired.contains(cell),
+                StreamAction::Unload => !desired.contains(cell),
+            };
+            if !valid {
+                plan.cancelled.push(*request);
+            }
+            valid
+        });
+        let unload: Vec<_> = self
+            .resident
+            .iter()
+            .copied()
+            .filter(|c| !desired.contains(c) && !self.pending.contains_key(c))
+            .collect();
+        for cell in unload {
+            if self.pending.len() >= self.config.max_in_flight {
+                break;
+            }
+            plan.requests
+                .push(self.request(cell, StreamAction::Unload)?);
+        }
+        for (_, cell) in candidates {
+            if self.pending.len() >= self.config.max_in_flight {
+                break;
+            }
+            if !desired.contains(&cell)
+                || self.resident.contains(&cell)
+                || self.pending.contains_key(&cell)
+            {
+                continue;
+            }
+            let loading = self
+                .pending
+                .values()
+                .filter(|r| r.action == StreamAction::Load)
+                .count();
+            if self.resident.len() + loading >= self.config.max_resident {
+                break;
+            }
+            plan.requests.push(self.request(cell, StreamAction::Load)?);
+        }
+        Ok(plan)
+    }
+
+    /// Returns false for cancelled, duplicate or stale tickets. Failed work can be retried.
+    pub fn complete(&mut self, request: StreamRequest, success: bool) -> bool {
+        if self.pending.get(&request.cell) != Some(&request) {
+            return false;
+        }
+        self.pending.remove(&request.cell);
+        if success {
+            match request.action {
+                StreamAction::Load => {
+                    self.resident.insert(request.cell);
+                }
+                StreamAction::Unload => {
+                    self.resident.remove(&request.cell);
+                }
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::PartitionBounds;
+
+    fn setup() -> (WorldPartition, WorldStreamer) {
+        let mut p = WorldPartition::new(10.).unwrap();
+        for i in 0..4 {
+            let x = i as f64 * 10. + 1.;
+            p.insert(i + 1, PartitionBounds::new([x, 1.], [x + 1., 2.]).unwrap())
+                .unwrap();
+        }
+        let s = WorldStreamer::new(
+            &p,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 8.,
+                max_resident: 2,
+                max_in_flight: 1,
+            },
+        )
+        .unwrap();
+        (p, s)
+    }
+
+    #[test]
+    fn streaming_limits_hysteresis_and_stale_tickets() {
+        let (p, mut s) = setup();
+        let first = s.plan(&p, [5., 5.]).unwrap().requests[0];
+        assert_eq!(first.action, StreamAction::Load);
+        assert!(s.complete(first, true));
+        assert!(!s.complete(first, true));
+        assert!(s.plan(&p, [15., 5.]).unwrap().requests.len() == 1);
+        let plan = s.plan(&p, [35., 5.]).unwrap();
+        assert_eq!(plan.cancelled.len(), 1);
+        assert!(!s.complete(plan.cancelled[0], true));
+        assert_eq!(plan.requests[0].action, StreamAction::Unload);
+        let back = s.plan(&p, [5., 5.]).unwrap();
+        assert_eq!(back.cancelled, plan.requests);
+        assert!(!s.complete(plan.requests[0], true));
+        assert_eq!(s.resident().count(), 1);
+    }
+
+    #[test]
+    fn failed_load_retries_and_invalid_plans_leave_state_unchanged() {
+        let (p, mut s) = setup();
+        let first = s.plan(&p, [1., 1.]).unwrap().requests[0];
+        assert!(s.complete(first, false));
+        let retry = s.plan(&p, [1., 1.]).unwrap().requests[0];
+        assert_ne!(first.ticket, retry.ticket);
+        let snapshot = s.clone();
+        assert!(s.plan(&p, [f64::NAN, 0.]).is_err());
+        assert_eq!(s.pending, snapshot.pending);
+        assert_eq!(s.next_ticket, snapshot.next_ticket);
+    }
+}

@@ -234,3 +234,7 @@ Graph state tracks committed tick events. Every ticks and After ticks gate execu
 ## World partition index
 
 The core provides a deterministic horizontal cell index using double-precision world coordinates. Closed bounds are indexed in every touched cell, and queries return exact intersecting IDs once in sorted order. Updates validate before replacing the old entry. Items spanning more than 4096 cells are rejected. This index does not yet load or render scene data.
+
+## World streaming requests
+
+WorldStreamer plans load and unload requests for nearby occupied cells. Separate load and unload distances reduce boundary churn. The resident and in-flight limits are bounded, requests carry unique tickets and stale completions are rejected. The caller owns IO, payload installation and cancellation. The planner does not yet load scene files or render streamed cells.
