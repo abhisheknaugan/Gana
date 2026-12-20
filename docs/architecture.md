@@ -398,3 +398,7 @@ The runtime solves direct three-joint chains in skeleton space using a pole poin
 ## Skinned mesh import
 
 The character importer combines a glTF mesh node with its rig and maps up to four vertex influences to skeleton indices. Mesh positions remain in bind space. Morph targets and additional influence sets are rejected.
+
+## Animation retargeting
+
+The retargeter maps local rotation changes between rest joint frames and preserves target bone translations. It requires unit rest scales and explicit joint pairs.

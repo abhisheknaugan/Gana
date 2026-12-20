@@ -11,6 +11,7 @@ mod graph_io;
 mod ik;
 mod input;
 mod navigation;
+mod retarget;
 mod root_motion;
 mod session;
 mod skinning;
@@ -37,6 +38,7 @@ pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
     NavObstacles, NavPath, NavPoint,
 };
+pub use retarget::Retargeter;
 pub use root_motion::{root_motion, RootMotion};
 pub use session::PlaySession;
 pub use skinning::{skin_vertices, SkinnedVertices};
