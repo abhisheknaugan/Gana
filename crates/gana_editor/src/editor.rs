@@ -36,6 +36,8 @@ pub enum Command {
     OpenAssetFolder,
     ShowProjectAssets,
     RefreshProjectAssets,
+    SavePrefab,
+    PlacePrefab,
     SceneLighting,
     DockLeft,
     DockRight,
@@ -50,7 +52,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 37] = [
+pub const COMMANDS: [(Command, &str, &str); 39] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -80,6 +82,8 @@ pub const COMMANDS: [(Command, &str, &str); 37] = [
     (Command::OpenAssetFolder, "Open asset folder", ""),
     (Command::ShowProjectAssets, "Show project assets", ""),
     (Command::RefreshProjectAssets, "Refresh project assets", ""),
+    (Command::SavePrefab, "Save selection as prefab", ""),
+    (Command::PlacePrefab, "Place prefab", ""),
     (Command::SceneLighting, "Scene lighting", ""),
     (Command::DockLeft, "Dock panels left", ""),
     (Command::DockRight, "Dock panels right", ""),
@@ -449,6 +453,20 @@ impl Editor {
                 self.asset_view = false;
                 self.reveal_selection();
                 self.status = "Mesh instance added".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+    pub fn place_prefab(&mut self, prefab: &gana_core::prefab::Prefab) {
+        let mut next = self.scene.clone();
+        match prefab.instantiate(&mut next, Transform::default()) {
+            Ok(root) => {
+                self.checkpoint();
+                self.scene = next;
+                self.selected = self.scene.objects.iter().position(|o| o.id == root);
+                self.asset_view = false;
+                self.reveal_selection();
+                self.status = "Prefab placed".into();
             }
             Err(error) => self.status = error,
         }
@@ -1053,6 +1071,28 @@ mod tests {
         assert_eq!(e.scene, before);
         e.redo();
         assert_eq!(e.selected_source().unwrap().path, "sphere.gltf");
+    }
+    #[test]
+    fn placing_prefab_can_be_undone() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        editor.begin_parent();
+        editor.apply_parent(Some(editor.scene.objects[0].id));
+        assert_eq!(
+            editor.scene.objects[1].parent,
+            Some(editor.scene.objects[0].id)
+        );
+        editor.selected = Some(0);
+        let root = editor.scene.objects[0].id;
+        let prefab = gana_core::prefab::Prefab::from_scene(&editor.scene, root).unwrap();
+        let before = editor.scene.clone();
+        editor.place_prefab(&prefab);
+        assert_eq!(editor.status, "Prefab placed");
+        assert_eq!(editor.scene.objects.len(), 4);
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.redo();
+        assert_eq!(editor.scene.objects.len(), 4);
     }
     #[test]
     fn parenting_duplicate_delete_and_undo() {

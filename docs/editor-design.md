@@ -21,6 +21,8 @@ The editor should be easy to understand and leave most of the screen for the vie
 
 Open asset folder scans a folder and switches the Scene panel to Project. Scroll through model paths and click one to import or place an existing scene asset. Show project assets returns to the folder list, and Refresh project assets rescans it. Click Assets to return to embedded scene assets.
 
+Save selection as prefab captures the selected object and its children. Place prefab inserts a copy at the origin and selects its root for moving. Both commands are available through Ctrl+P. Placement supports undo and redo. Editing a placed copy does not update other copies or the prefab file.
+
 The top bar contains scene actions and transform tools. The viewport occupies the remaining workspace beside a scene list and inspector. The bottom bar shows the current action and navigation shortcuts.
 
 The prototype uses grayscale controls and flat backgrounds. The text renderer currently displays characters outside printable ASCII as question marks, although scene names are stored as UTF-8. A broader text system is still needed.

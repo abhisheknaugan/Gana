@@ -92,7 +92,25 @@ fn choose_file(hwnd: Handle, save: bool, mesh: bool) -> Option<PathBuf> {
     } else {
         "Open scene"
     });
-    let ext = wide("gana");
+    choose_dialog(hwnd, save, filter, title, "gana")
+}
+fn choose_prefab(hwnd: Handle, save: bool) -> Option<PathBuf> {
+    choose_dialog(
+        hwnd,
+        save,
+        wide("Gana prefab (*.gana-prefab)\0*.gana-prefab\0All files (*.*)\0*.*\0"),
+        wide(if save { "Save prefab" } else { "Place prefab" }),
+        "gana-prefab",
+    )
+}
+fn choose_dialog(
+    hwnd: Handle,
+    save: bool,
+    filter: Vec<u16>,
+    title: Vec<u16>,
+    extension: &str,
+) -> Option<PathBuf> {
+    let ext = wide(extension);
     let mut buffer = vec![0u16; 32768];
     let mut data: OpenFileName = unsafe { std::mem::zeroed() };
     data.size = std::mem::size_of::<OpenFileName>() as u32;
@@ -116,6 +134,55 @@ fn choose_file(hwnd: Handle, save: bool, mesh: bool) -> Option<PathBuf> {
     }
     let end = buffer.iter().position(|v| *v == 0).unwrap_or(buffer.len());
     Some(PathBuf::from(OsString::from_wide(&buffer[..end])))
+}
+fn save_prefab(hwnd: Handle, e: &mut Editor) {
+    let Some(root) = e
+        .selected
+        .and_then(|i| e.scene.objects.get(i))
+        .map(|o| o.id)
+    else {
+        e.status = "Select a hierarchy first".into();
+        return;
+    };
+    let prefab = match gana_core::prefab::Prefab::from_scene(&e.scene, root) {
+        Ok(prefab) => prefab,
+        Err(error) => {
+            e.status = "Prefab capture failed".into();
+            alert(hwnd, &error);
+            return;
+        }
+    };
+    let Some(path) = choose_prefab(hwnd, true) else {
+        return;
+    };
+    match prefab.save(&path) {
+        Ok(()) => e.status = "Prefab saved".into(),
+        Err(error) => {
+            e.status = "Prefab save failed".into();
+            alert(hwnd, &error);
+        }
+    }
+}
+fn place_prefab(hwnd: Handle, e: &mut Editor) {
+    let Some(path) = choose_prefab(hwnd, false) else {
+        return;
+    };
+    let result = std::fs::metadata(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|metadata| {
+            if metadata.len() > (scene_io::MAX_SCENE_BYTES + 32) as u64 {
+                return Err("Prefab exceeds the size limit".into());
+            }
+            std::fs::read_to_string(path).map_err(|e| e.to_string())
+        })
+        .and_then(|text| gana_core::prefab::Prefab::decode(&text));
+    match result {
+        Ok(prefab) => e.place_prefab(&prefab),
+        Err(error) => {
+            e.status = "Prefab open failed".into();
+            alert(hwnd, &error);
+        }
+    }
 }
 fn save(hwnd: Handle, e: &mut Editor, save_as: bool) -> bool {
     let path = if save_as || e.path.is_none() {
@@ -432,6 +499,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ReimportSource => refresh_source(hwnd, e, false),
         Command::RelinkSource => refresh_source(hwnd, e, true),
         Command::InspectDependencies => inspect_dependencies(hwnd, e),
+        Command::SavePrefab => save_prefab(hwnd, e),
+        Command::PlacePrefab => place_prefab(hwnd, e),
         Command::OpenAssetFolder => {
             if let Some(root) = choose_asset_folder(hwnd) {
                 scan_project_assets(e, &root);

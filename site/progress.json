@@ -666,6 +666,11 @@
             "name": "Invalid prefabs leave the scene unchanged",
             "status": "done",
             "evidence": "crates/gana_core/src/prefab.rs#invalid_prefabs_and_transforms_leave_scene_unchanged"
+          },
+          {
+            "name": "Editor prefab placement supports undo and redo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#placing_prefab_can_be_undone"
           }
         ]
       },

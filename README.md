@@ -50,6 +50,8 @@ On Windows, the editor command opens the native editor window. On other platform
 | Browse project models | Ctrl+P, search Open asset folder, then choose a folder |
 | Return to project models | Ctrl+P, search Show project assets |
 | Rescan the folder | Ctrl+P, search Refresh project assets |
+| Save a prefab | Select a hierarchy root, then search Save selection as prefab |
+| Place a prefab | Ctrl+P, search Place prefab and choose a `.gana-prefab` file |
 | Place an imported mesh | Open Assets and click a mesh |
 | Set a parent | Select the child, press P, then click the parent in Scene |
 | Remove a parent | Search for Clear parent |
