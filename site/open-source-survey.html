@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open-source survey · Gana</title><link rel="stylesheet" href="guide.css"></head>
+<body><header><a class="brand" href="guide.html">Gana</a><nav aria-label="Project"><a href="guide.html">Documentation</a><a href="progress.html">Progress</a><a href="https://github.com/abhisheknaugan/Gana">GitHub</a></nav></header>
+<div class="layout"><aside><span class="eyebrow">Documentation</span><nav aria-label="Documentation"><a href="guide.html">Getting started</a><a href="windows-setup.html">Windows setup</a><a href="editor-design.html">Editor</a><a href="asset-import.html">Asset import</a><a href="architecture.html">Architecture</a><a href="roadmap.html">Roadmap</a><a href="open-source-survey.html" aria-current="page">Open-source survey</a></nav></aside>
+<main><h1 id="open-source-component-survey">Open-source component survey</h1>
+<p>Research date -- 19 December 2026</p>
+<p>This is a candidate list for Gana, not a list of dependencies already integrated. The survey covers reusable libraries, tools and reference engines. It is a broad search of relevant repositories, not an exhaustive inventory of GitHub. No performance claims below are based on Gana benchmarks yet.</p>
+<h2 id="how-to-read-the-list">How to read the list</h2>
+<ul>
+<li><strong>Evaluate early</strong> -- a good candidate for a small integration test when its milestone starts.</li>
+<li><strong>Evaluate later</strong> -- useful after the relevant system exists.</li>
+<li><strong>Reference</strong> -- study techniques or offline workflows before deciding whether to port or integrate.</li>
+<li><strong>Optional</strong> -- keep outside the default runtime until a game needs it.</li>
+</ul>
+<p>Licenses listed are the upstream project licenses found in repository metadata or license files. Check the exact revision, submodules, dependencies, assets and distribution terms before importing code. Preserve copyright and license notices. Dual licenses generally allow choosing one option for the covered code.</p>
+<h2 id="window-editor-and-core">Window, editor and core</h2>
+<div class="table-wrap"><table><thead><tr><th>Repository</th><th>License</th><th>Role and tradeoff</th><th>Direction</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/rust-windowing/winit">winit</a></td><td>Apache-2.0 / MIT</td><td>Native windows and input. Rust library, no renderer included.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/gfx-rs/wgpu">wgpu</a></td><td>Apache-2.0 / MIT</td><td>GPU API for the viewport and renderer. Rendering quality and costs remain our responsibility.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/emilk/egui">egui</a></td><td>Apache-2.0 / MIT</td><td>Rust editor panels and controls. Limit repainting when idle and test high-DPI usability.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/bitshifter/glam-rs">glam</a></td><td>Apache-2.0 / MIT</td><td>Vector, matrix and quaternion math. Use consistent coordinate conventions.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/Ralith/hecs">hecs</a></td><td>Apache-2.0 / MIT</td><td>Entity-component storage. Compare with a small scene store before committing to an ECS.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/orlp/slotmap">slotmap</a></td><td>Zlib</td><td>Generational handles for in-memory objects. Persistent asset IDs need a separate format.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/serde-rs/serde">Serde</a></td><td>Apache-2.0 / MIT</td><td>Serialization framework. Define and version Gana&#x27;s scene format ourselves.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/notify-rs/notify">notify</a></td><td>Apache-2.0 / MIT</td><td>File change notifications for asset reimport. Debounce repeated events.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/rayon-rs/rayon">Rayon</a></td><td>Apache-2.0 / MIT</td><td>CPU data parallelism for offline conversion and suitable jobs. Avoid competing thread pools.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/crossbeam-rs/crossbeam">Crossbeam</a></td><td>Apache-2.0 / MIT</td><td>Concurrent data structures and channels. Bound queues and test shutdown.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/tokio-rs/tracing">tracing</a></td><td>MIT</td><td>Structured diagnostics and timing spans. Control runtime overhead.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/wolfpld/tracy">Tracy</a></td><td>BSD-3-Clause</td><td>CPU/GPU profiling and frame analysis. Add instrumentation where supported; keep it optional in releases.</td><td>Evaluate early</td></tr>
+</tbody></table></div>
+<h2 id="assets-and-rendering">Assets and rendering</h2>
+<div class="table-wrap"><table><thead><tr><th>Repository</th><th>License</th><th>Role and tradeoff</th><th>Direction</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/gltf-rs/gltf">glTF Rust</a></td><td>Apache-2.0 / MIT</td><td>Read glTF and GLB scenes. Add Gana&#x27;s conversion and validation rules.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/KhronosGroup/glTF-Validator">glTF Validator</a></td><td>Apache-2.0</td><td>Offline validation of imported glTF assets. Dart tooling, not a runtime dependency.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/zeux/meshoptimizer">meshoptimizer</a></td><td>MIT</td><td>Mesh simplification, cache optimization and compression. C++ tools or bindings can reduce geometry work.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/yzsolt/meshopt-rs">meshopt-rs</a></td><td>MIT</td><td>Pure Rust port of many meshoptimizer operations. Compare feature coverage and performance with upstream.</td><td>Evaluate early</td></tr>
+<tr><td><a href="https://github.com/BinomialLLC/basis_universal">Basis Universal</a></td><td>Apache-2.0 for core encoder</td><td>Texture compression and transcoding. Encode offline where possible and measure texture quality and load time.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/KhronosGroup/KTX-Software">KTX Software</a></td><td>Apache-2.0 with file-specific notices</td><td>KTX2 texture containers and tools. Review bundled components separately.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/google/filament">Filament</a></td><td>Apache-2.0</td><td>C++ physically based renderer. Study material and lighting design; it is a renderer, not a drop-in wgpu module.</td><td>Reference</td></tr>
+<tr><td><a href="https://github.com/ebruneton/precomputed_atmospheric_scattering">Precomputed atmospheric scattering</a></td><td>BSD-3-Clause</td><td>Reference implementation for sky scattering. Adapt shaders and budget lookup tables.</td><td>Reference</td></tr>
+<tr><td><a href="https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK">FidelityFX SDK</a></td><td>Review per component</td><td>Optional upscaling and rendering techniques. Check API support, license and GPU cost for each effect.</td><td>Optional</td></tr>
+</tbody></table></div>
+<h2 id="landscape-and-world-building">Landscape and world building</h2>
+<div class="table-wrap"><table><thead><tr><th>Repository</th><th>License</th><th>Role and tradeoff</th><th>Direction</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/TokisanGames/Terrain3D">Terrain3D</a></td><td>MIT</td><td>Heightmap terrain, sculpting, painting and foliage for Godot. Port selected algorithms and tools; Godot integration does not transfer directly.</td><td>Reference</td></tr>
+<tr><td><a href="https://github.com/Auburn/FastNoiseLite">FastNoiseLite</a></td><td>MIT</td><td>Procedural noise for terrain and placement. Noise alone does not create convincing landscapes.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/Zylann/godot_voxel">Godot Voxel Tools</a></td><td>MIT</td><td>Editable volumes, chunking and smooth voxel LOD. Godot-specific code; consider for caves after heightfields.</td><td>Optional</td></tr>
+<tr><td><a href="https://github.com/AcademySoftwareFoundation/openvdb">OpenVDB</a></td><td>Apache-2.0</td><td>Sparse volumetric data and tools. Consider for offline processing; a full runtime integration can be substantial.</td><td>Optional</td></tr>
+<tr><td><a href="https://github.com/dgreenheck/ez-tree">ez-tree</a></td><td>MIT</td><td>Procedural tree generation in JavaScript and Three.js. Study generation or produce assets offline.</td><td>Reference</td></tr>
+<tr><td><a href="https://github.com/fintelia/terra">Terra</a></td><td>Apache-2.0</td><td>Large-scale Rust terrain rendering research. GitHub is archived and points to Codeberg. Its data streaming design is worth studying.</td><td>Reference</td></tr>
+</tbody></table></div>
+<p>Gana still needs its own world partitioning, asynchronous loading, asset residency, persistent changes and traversal budgets. Terrain libraries cover only part of that work.</p>
+<h2 id="physics-animation-and-navigation">Physics, animation and navigation</h2>
+<div class="table-wrap"><table><thead><tr><th>Repository</th><th>License</th><th>Role and tradeoff</th><th>Direction</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/dimforge/rapier">Rapier</a></td><td>Apache-2.0</td><td>Rust rigid-body physics and collision. First candidate for a small playable scene.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/dimforge/parry">Parry</a></td><td>Apache-2.0</td><td>Rust geometry and collision queries used by Rapier. Evaluate separately only if needed.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/jrouwe/JoltPhysics">Jolt Physics</a></td><td>MIT</td><td>Multithreaded C++ physics. Compare representative scenes with Rapier; bindings or a C interface add integration work.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/guillaumeblanc/ozz-animation">ozz-animation</a></td><td>MIT</td><td>C++ skeletal animation runtime and offline conversion tools. Renderer independent.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/SlimeYummy/ozz-animation-rs">ozz-animation-rs</a></td><td>MPL-2.0</td><td>Rust runtime based on ozz, with upstream toolchain for content. Review file-level license obligations and compatibility.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/recastnavigation/recastnavigation">Recast and Detour</a></td><td>Zlib</td><td>Navigation mesh generation and path queries, with crowd support. C++ integration or a tested port is needed.</td><td>Evaluate later</td></tr>
+</tbody></table></div>
+<h2 id="audio-effects-and-visual-authoring">Audio, effects and visual authoring</h2>
+<div class="table-wrap"><table><thead><tr><th>Repository</th><th>License</th><th>Role and tradeoff</th><th>Direction</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/tesselode/kira">Kira</a></td><td>Apache-2.0 / MIT</td><td>Game audio mixing, scheduling and spatial playback. Measure voice counts and CPU usage.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/RustAudio/cpal">CPAL</a></td><td>Apache-2.0 / MIT</td><td>Low-level audio device input and output. Check backend requirements with the chosen audio library.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/ValveSoftware/steam-audio">Steam Audio</a></td><td>Apache-2.0 for core</td><td>Spatial acoustics and propagation. CPU simulation also costs time; use budgets and optional integration.</td><td>Optional</td></tr>
+<tr><td><a href="https://github.com/effekseer/Effekseer">Effekseer</a></td><td>MIT for main project</td><td>Particle editor and runtime. Review separate tool and graphics runtime licenses and adapt the renderer interface.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/zakarumych/egui-snarl">egui-snarl</a></td><td>Apache-2.0 / MIT</td><td>Node graph widgets for egui. Supplies editing UI, not Gana&#x27;s graph execution or type system.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/petgraph/petgraph">petgraph</a></td><td>Apache-2.0 / MIT</td><td>Graph data structures and algorithms. Evaluate for validation; execution semantics remain ours.</td><td>Evaluate later</td></tr>
+<tr><td><a href="https://github.com/DioxusLabs/taffy">Taffy</a></td><td>MIT</td><td>Rust UI layout calculations. Rendering, text, input and widgets still need integration.</td><td>Evaluate later</td></tr>
+</tbody></table></div>
+<h2 id="multiplayer-and-reference-engines">Multiplayer and reference engines</h2>
+<div class="table-wrap"><table><thead><tr><th>Repository</th><th>License</th><th>Role and tradeoff</th><th>Direction</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/lucaspoffo/renet">Renet</a></td><td>Apache-2.0 / MIT</td><td>Rust client/server networking library. Gana still needs replication, authority and prediction policies.</td><td>Optional</td></tr>
+<tr><td><a href="https://github.com/godotengine/godot">Godot</a></td><td>MIT</td><td>Reference for editor workflows, scene management and platform integration. Avoid importing the entire engine.</td><td>Reference</td></tr>
+<tr><td><a href="https://github.com/bevyengine/bevy">Bevy</a></td><td>Apache-2.0 / MIT</td><td>Rust reference for ECS, scheduling, rendering and asset workflows. Evaluate individual crates independently.</td><td>Reference</td></tr>
+<tr><td><a href="https://github.com/o3de/o3de">Open 3D Engine</a></td><td>Apache-2.0 for engine</td><td>Reference for large-world tooling and production architecture. Review third-party notices separately.</td><td>Reference</td></tr>
+</tbody></table></div>
+<h2 id="recommended-order">Recommended order</h2>
+<p>1. Test winit, wgpu and egui together in a native window. Add glam, scene storage and tracing as needed. 2. Build a small editable scene with selection, transforms and save/load. Evaluate glTF import and mesh optimization next. 3. Compare Rapier and Jolt on the same physics scenes before selecting a default. 4. Prototype heightmap terrain and measure visibility, streaming and memory use before adding optional voxel terrain. 5. Build Gana&#x27;s typed visual graph runtime around a node editor widget. Add animation, navigation, audio and effects as their milestones arrive.</p>
+<h2 id="performance-and-integration-checks">Performance and integration checks</h2>
+<p>A library being written in Rust or described as optimized does not establish its cost in Gana. Realistic real-time 3D still uses the GPU. Favor offline asset processing, culling, level of detail, instancing and bounded streaming. Moving work to the CPU can create a different bottleneck.</p>
+<p>For each candidate, record the pinned revision, license, supported platforms, build cost and integration effort. Benchmark a fixed scene on target hardware with the feature enabled and disabled. Track CPU and GPU frame times, frame-time spikes, RAM, VRAM, loading latency and visual quality. Test shutdown, cancellation and repeated loading. Retain a fallback when a feature exceeds its budget.</p>
+<p>Use upstream code as a baseline for improvement. Explore Gana-specific changes where measurements or usability tests reveal a problem. Compare the change with the baseline, document the result and keep the simpler implementation when an experiment shows no benefit.</p>
+<p>No upstream code has been incorporated as part of this survey.</p></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"><a href="#how-to-read-the-list">How to read the list</a><a href="#window-editor-and-core">Window, editor and core</a><a href="#assets-and-rendering">Assets and rendering</a><a href="#landscape-and-world-building">Landscape and world building</a><a href="#physics-animation-and-navigation">Physics, animation and navigation</a><a href="#audio-effects-and-visual-authoring">Audio, effects and visual authoring</a><a href="#multiplayer-and-reference-engines">Multiplayer and reference engines</a><a href="#recommended-order">Recommended order</a><a href="#performance-and-integration-checks">Performance and integration checks</a></nav></aside></div>
+<footer>Gana · Open-source game engine</footer></body></html>

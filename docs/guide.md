@@ -1,0 +1,150 @@
+# Gana guide
+
+## Getting started
+
+Install the stable Rust toolchain using [rustup](https://rustup.rs/), then run these commands from the repository folder.
+
+```sh
+cargo test --workspace
+cargo run -p gana_editor
+```
+
+On Windows, the editor command opens the native editor window. On other platforms it prints a message explaining the current platform requirement. Core scene tests run on all supported CI hosts.
+
+## Editor controls
+
+| Action | Control |
+| --- | --- |
+| Select an object | Click it in the viewport or scene list |
+| Add a cube | Click + Cube |
+| Move, rotate or scale | Choose a tool or press 1, 2 or 3, then drag an axis handle |
+| Toggle snapping | Click Snap or press G |
+| Show a hint | Hover over a toolbar or panel control |
+| Move the panel dock | Drag the :: grip beside Assets |
+| Resize the dock | Drag the divider between the dock and viewport |
+| Show or hide panels | Ctrl+Shift+D |
+| Hide one panel | Click x in its header |
+| Restore one panel | Ctrl+P, then search Toggle scene panel or Toggle inspector panel |
+| Dock Inspector separately | Ctrl+P, then search Dock inspector left or Dock inspector right |
+| Float Inspector | Ctrl+P, then search Float inspector and drag its title |
+| Detach Inspector | Ctrl+P, then search Detach inspector window |
+| Find a command | Click Search or press Ctrl+P, then type |
+| Import a mesh | Click Import in the Scene panel or press Ctrl+I |
+| Refresh an imported mesh | Select an instance, then search Reimport source with Ctrl+P |
+| Find a moved source file | Select an instance, then search Relink source with Ctrl+P |
+| Inspect source files | Select an instance, then search Inspect source dependencies with Ctrl+P |
+| Generate a mesh LOD | Select an imported mesh, then search Generate mesh LOD |
+| Adjust the switch distance | Search Increase LOD distance or Decrease LOD distance |
+| Remove the LOD switch | Search Remove LOD chain |
+| Browse project models | Ctrl+P, search Open asset folder, then choose a folder |
+| Return to project models | Ctrl+P, search Show project assets |
+| Rescan the folder | Ctrl+P, search Refresh project assets |
+| Save a prefab | Select a hierarchy root, then search Save selection as prefab |
+| Place a prefab | Ctrl+P, search Place prefab and choose a `.gana-prefab` file |
+| Sync a linked prefab | Select a member, then search Sync prefab with Ctrl+P |
+| Revert local overrides | Search Revert prefab overrides |
+| Apply overrides to the file | Search Apply prefab overrides to file |
+| Place an imported mesh | Open Assets and click a mesh |
+| Set a parent | Select the child, press P, then click the parent in Scene |
+| Remove a parent | Search for Clear parent |
+| Edit properties | Click a name or transform field, type and press Enter |
+| Edit scene lighting | Click Light in the inspector header or search for Scene lighting |
+| Fly the camera | Hold the right mouse button and use WASD, Q and E |
+| Look or zoom | Drag with the right mouse button or use the mouse wheel |
+| Focus selection | F |
+| Duplicate or delete | Ctrl+D or Delete |
+| Undo or redo | Ctrl+Z or Ctrl+Y |
+| New, open or save | Ctrl+N, Ctrl+O or Ctrl+S |
+| Save as | Ctrl+Shift+S |
+
+Use Ctrl+P to search for Dock panels left, Dock panels right or Reset panel layout. The Scene and Inspector panels can be hidden independently. Search for Dock inspector left or Dock inspector right to place Inspector separately. Join inspector to scene restores the shared dock. Float inspector opens a movable panel inside the editor. Its position is saved on exit. Detach inspector window opens a separate Windows window. Close it to return Inspector to the dock. The editor remembers its bounds and detached state. Dock position, width and visibility are restored when you reopen the editor.
+
+Escape cancels an active field edit, transform drag, dock move or resize. Scenes use the versioned `.gana` format.
+
+Snapping uses 1 unit for movement, 15 degrees for rotation and 0.1 for scale. In command search, use the arrow keys to select a result and Enter to run it.
+
+Scene indents show parent and child objects. Set parent and Clear parent preserve the world pose. Search Set parent keep local or Clear parent keep local to keep local transforms instead. A world-preserving operation is rejected if the transform cannot be represented accurately. Press Esc to cancel parent selection. Duplicate and Delete include the selected object's children and can be undone.
+
+The inspector shows local transforms for children. The move tool uses world axes. Scenes saved by the earlier editor are upgraded when opened and saved in the new format.
+
+To try the importer, press Ctrl+I and select `examples/assets/pyramid.gltf` from the repository. Press F to focus the selected mesh. Imported geometry is stored in the scene file, so it can be reopened without the source file.
+
+Try `examples/assets/smooth-sphere.gltf` with Ctrl+I, then press F to preview smooth shading. The normal-map example is `examples/assets/normal-quad.gltf`. Try `examples/assets/metallic-roughness-quad.gltf` for packed material maps. Select an object and open Material to edit its appearance. PNG base-color, normal and metallic-roughness textures are supported with limits. Animation and skinning are not imported. See [asset import](asset-import.md) for limits, cache behavior and supported inputs.
+
+Scene lighting controls the direction toward the light, its intensity and ambient brightness. Changes can be undone and are saved with the scene. Use Reset in the Light panel to restore the defaults.
+
+Directional shadows appear automatically on objects and the editor grid. In the Light panel, switch Shadows on or off and choose Low, Med or High quality. Low uses less shadow memory. Add a second cube and move it near the first to try them. These settings are saved with the scene and support undo.
+
+Windows developers also need the Visual Studio C++ build tools and Windows SDK. See [Windows development](windows-setup.md) for setup and build commands.
+
+## Project layout
+
+| Folder | Purpose |
+| --- | --- |
+| `crates/gana_core` | Shared scene data and engine foundations |
+| `crates/gana_editor` | Editor application |
+| `crates/gana_assets` | Asset import and conversion |
+| `docs` | Development plans and design decisions |
+| `.github/workflows` | Automated Rust checks |
+
+## Current milestone
+
+The viewport prototype includes camera navigation, selection, transform controls, snapping, command search, basic undo and redo, and scene save and load. The production graphics backend and standalone runtime remain open.
+
+See the [architecture](architecture.md) for system boundaries and the full development sequence. The [roadmap](roadmap.md) tracks planned systems and the [editor design notes](editor-design.md) cover interface guidelines.
+
+The [open-source survey](open-source-survey.md) lists candidate libraries and references, their licenses and integration tradeoffs.
+
+## Contributing
+
+Run `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` before submitting a change. Keep changes focused and update the documentation when behavior changes.
+
+## License
+
+Gana is released under the [MIT license](../LICENSE).
+
+The viewport label shows visible and total objects. The preview skips drawing objects outside the camera frustum. Shadow maps still include off-screen casters.
+
+Run `cargo test --release -p gana_editor visibility_benchmark -- --ignored --nocapture` to compare CPU bounds tests on a synthetic scene.
+
+For a hierarchy benchmark, run `cargo test --release -p gana_editor hierarchy_benchmark -- --ignored --nocapture`. It measures build and query costs on a synthetic scene.
+
+LOD preview uses a 10% distance band to reduce flicker near a switch. The switch remains visible until fading is implemented.
+
+On Windows, run `cargo run -p gana_editor -- --buffer-smoke-test` to compare buffered and immediate rendering. The preview falls back to immediate drawing when buffers or shaders are unavailable.
+
+Run `cargo run --release -p gana_editor -- --buffer-bench` on Windows to compare indexed and immediate preview rendering on a synthetic scene.
+
+The Windows preview automatically instances repeated imported meshes. Run `cargo run -p gana_editor -- --instancing-smoke-test` to compare rendering paths. Run `cargo run --release -p gana_editor -- --instancing-bench` to measure a synthetic scene.
+
+The preview reuses unchanged instance transforms. Use `--instancing-unshadowed-smoke-test` to check the unshadowed path on Windows.
+
+The Windows preview also batches repeated shadow casters. Use `--shadow-buffer-smoke-test` to compare the shadow path and `--shadow-buffer-bench` in a release build to measure rebuilds.
+
+The Windows preview uses three directional shadow cascades with distance blending. Run `cargo run -p gana_editor -- --cascade-smoke-test` to check shadows at three distances.
+
+Use `cargo run --release -p gana_editor -- --cascade-bench` to measure stationary and moving shadow cache costs on Windows.
+
+The Windows preview now uses GGX metallic-roughness direct lighting and filtered shadow comparisons. Run `cargo run -p gana_editor -- --pbr-smoke-test` to check material changes.
+
+Use `--uniform-smoke-test` and `--uniform-bench` to check and measure preview uniform caching on Windows.
+
+Adjust Exposure (EV) in the Light panel to control preview brightness. Scene files preserve the setting.
+
+The preview includes world-oriented sky and ground ambient lighting. Use `--environment-smoke-test` to check it on Windows.
+
+Use Light > Point lights to edit local lights. Run `--point-light-smoke-test` to check color and radius falloff on Windows.
+
+Selected point lights show their radius in the viewport. With the Light panel open, click a light center to select it. Drag Move to position it across the ground plane, Height to raise or lower it, or the axis handles for individual directions. Drag Radius to change its range. Escape cancels the drag. Snapping and undo work for both edits. Run `--local-light-bench` in a release build to measure the preview.
+
+Use Light > Spot lights or search for Add spot light. Edit the position, color, intensity and radius in the inspector. Show cone settings to edit direction and inner and outer half angles in degrees. Select a light center in the viewport to use Move, Height and Radius. The selected spot displays its outer cone. Use Aim at selection in cone settings to point it at the selected object. Run `cargo run -p gana_editor -- --spot-light-smoke-test` on Windows to check the preview.
+
+Scenes can hold up to 4096 point lights and 4096 spot lights. The Windows preview selects up to four visible-influence lights of each type. When the scene exceeds that budget, the viewport shows the selected counts. Additional overlapping lights are omitted in the preview. Local shadows and clustered lighting remain pending. Run `cargo test --release -p gana_editor light_selection_benchmark -- --ignored --nocapture` to measure CPU selection.
+
+## Terrain tools
+
+Click + Terrain in the top bar. With a terrain selected, use Raise, Lower, Smooth or Flatten in the viewport toolbar. Click or drag over the terrain to apply a brush. Radius - and Radius + resize it while sculpting. Choose Paint to select Base, Grass, Soil or Rock color layers. Click or drag to blend colors. Select a layer, then use Layer image to import a PNG up to 256 by 256 pixels. Clear image restores its color. Images are embedded in the scene. Tile - and Tile + adjust the shared repeat count from 1 to 16. Click Done or press Esc to leave editing. Each stroke supports undo and redo.
+
+Import heightmap creates terrain from a binary PGM file. Export heightmap writes the selected terrain as 16-bit PGM. Dimensions must be between 2 and 257 samples per side. External files without Gana comments use one-unit spacing and heights from 0 to 100. PGM files contain heights only; scene files also save paint layers.
+
+Run `cargo run -p gana_editor -- --terrain-smoke-test` on Windows to compare the viewport before and after sculpting, painting and layer image changes.

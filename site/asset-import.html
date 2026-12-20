@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asset import · Gana</title><link rel="stylesheet" href="guide.css"></head>
+<body><header><a class="brand" href="guide.html">Gana</a><nav aria-label="Project"><a href="guide.html">Documentation</a><a href="progress.html">Progress</a><a href="https://github.com/abhisheknaugan/Gana">GitHub</a></nav></header>
+<div class="layout"><aside><span class="eyebrow">Documentation</span><nav aria-label="Documentation"><a href="guide.html">Getting started</a><a href="windows-setup.html">Windows setup</a><a href="editor-design.html">Editor</a><a href="asset-import.html" aria-current="page">Asset import</a><a href="architecture.html">Architecture</a><a href="roadmap.html">Roadmap</a><a href="open-source-survey.html">Open-source survey</a></nav></aside>
+<main><h1 id="asset-import">Asset import</h1>
+<p>Click Import in the Scene panel or press Ctrl+I. Choose a glTF or GLB file. The editor adds a static mesh instance and opens the Assets list. Click an asset to place another instance. Use F to focus the selection.</p>
+<p>The example at <code>examples/assets/pyramid.gltf</code> includes its buffer in the file. Imported meshes are stored once per content ID in the scene file. Instances share that geometry. Saving and reopening a scene does not require the original model files.</p>
+<h2 id="supported-geometry">Supported geometry</h2>
+<ul>
+<li>glTF 2.0 JSON and GLB 2.0</li>
+<li>Static triangle primitives, with or without indices</li>
+<li>Float32 positions and vertex normals, and unsigned 8, 16 or 32-bit indices</li>
+<li>Interleaved position buffers and accessor offsets</li>
+<li>Node matrices and translation, rotation and scale</li>
+<li>Per-primitive base color, roughness and metallic factors</li>
+<li>PNG base-color, normal and packed metallic-roughness textures with TEXCOORD_0, including normalized 8/16-bit or float UVs</li>
+<li>PNG images from a local relative path, base64 data URI or GLB buffer view</li>
+<li>External buffer files inside the model folder and base64 buffer data URIs</li>
+</ul>
+<p>The default glTF scene is flattened into one mesh. Node transforms are baked into its vertices. When no scene is declared, root nodes are used. Meshes without nodes are imported at the origin.</p>
+<h2 id="current-limits">Current limits</h2>
+<p>Only non-interlaced 8-bit PNG textures are supported. Normal scale is limited to -16 through 16. Each image is limited to 1024 by 1024 pixels and 8 MB of compressed input. Decoded textures are limited to 8 MB per mesh. Texture wrapping must use repeat. The preview uses linear filtering without mipmaps. JPEG, other texture maps, tangents, additional UV sets, cameras and animation are not imported. Normal transforms require a nonsingular node transform. Material alpha is stored but transparency is not rendered. Skinned meshes, morph targets, sparse accessors, compressed geometry and required extensions are rejected. Only triangle mode is supported.</p>
+<p>The packed metallic-roughness map uses green for roughness and blue for metallic. Both channels are linear and multiply the material factors. Import <code>examples/assets/metallic-roughness-quad.gltf</code> to preview the map. On Windows, <code>cargo run -p gana_editor -- --metallic-roughness-smoke-test</code> compares rendered pixels with and without the map.</p>
+<p>The prototype limits each mesh to 200,000 vertices and 300,000 triangles. Scene files are limited to 32 MB. Input files and buffers also have size limits. External buffer paths cannot leave the model folder.</p>
+<p>Select an object and open Material in the inspector to edit its color, roughness and metallic factors from 0 to 1. Editing creates an object override for all its material slots. Reset restores the imported materials. Changes support undo and redo.</p>
+<p>The viewport uses a lightweight per-pixel shader with a world-space directional light. Missing vertex normals use generated face normals. If the shader is unavailable, the editor logs the failure and uses the basic preview, which does not reflect scene lighting settings. Roughness and metallic appearance are approximate. A physically based GPU renderer, additional texture maps, mipmaps, an external asset cache and level-of-detail generation are planned. Color factors remain editable on textured objects.</p>
+<p>On Windows, <code>cargo run -p gana_editor -- --lighting-smoke-test</code> checks that changing the light changes a rendered pixel. To measure CPU mesh preparation, run <code>cargo run --release -p gana_core --example lighting_bench -- 50</code>. This measures mesh construction and normal assignment on a generated 80,000-triangle grid and excludes GPU rendering and input allocation.</p>
+<p>On the Windows development PC, 50 release runs measured 0.546 ms median for flat meshes and 0.624 ms for meshes with vertex normals. These figures cover CPU preparation only.</p>
+<p>On Windows, <code>cargo run -p gana_editor -- --shadow-smoke-test</code> checks a shadow pixel. Run <code>cargo run --release -p gana_editor -- --shadow-bench</code> to compare cached and rebuilt shadow maps across 100 cubes. The benchmark includes editor drawing and a GPU finish per frame.</p>
+<p>On the Windows development PC with NVIDIA OpenGL 4.6, 30 release frames measured 0.660 ms median with a cached map and 0.771 ms when rebuilding. The rebuild maximum was 20.448 ms. These small-scene timings include the full preview and do not establish large-world performance.</p>
+<p>The shadow benchmark also runs each quality level. One Windows run measured cached/rebuilt medians of 0.762/0.942 ms for Low, 0.802/0.871 ms for Medium and 0.760/0.960 ms for High. These short runs include timing noise and do not establish a reliable ranking. The shadow smoke test checks all three resolutions.</p>
+<p>Try <code>examples/assets/textured-quad.gltf</code> with Ctrl+I, then press F to focus. For a normal-map example, import <code>examples/assets/normal-quad.gltf</code>. On Windows, <code>cargo run -p gana_editor -- --normal-smoke-test</code> checks shader initialization and OpenGL errors.</p>
+<p>For smooth shading, import <code>examples/assets/smooth-sphere.gltf</code> and press F. Run <code>cargo run -p gana_editor -- --smooth-smoke-test</code> on Windows to check shader initialization.</p>
+<p>To check texture upload on Windows, run <code>cargo run -p gana_editor -- --texture-smoke-test</code> from the repository root.</p>
+<h2 id="local-conversion-cache">Local conversion cache</h2>
+<p>The Windows editor automatically uses a local cache under <code>%LOCALAPPDATA%\Gana\cache\imports</code>. The status bar reports whether a product was built, reused or bypassed. External buffer and image contents are fingerprinted along with the source. Changes invalidate the product. An unreadable or corrupt product is rebuilt; an unavailable cache does not prevent a valid import.</p>
+<p>The cache is disposable. Scenes still embed imported meshes and can be opened without the cache or original source. All declared local image and buffer URIs are tracked conservatively. An unavailable unused dependency can cause a cache bypass.</p>
+<p>Select an imported object and search for Reimport source with Ctrl+P to refresh all instances of its mesh. Use Relink source to choose a moved file and rebuild from it. Both operations support undo and redo. Scenes store the original source path, which can reveal local folder names if the scene is shared. The embedded mesh remains usable if the source is missing. Older scenes without source links remain readable but cannot use these commands. File watching and automatic refresh are planned.</p>
+<p>Inspect source dependencies lists the declared external buffers and images with their current fingerprints or read errors. It does not convert the mesh. Embedded data is omitted, and the dialog displays up to 50 entries. Paths outside the model folder are rejected.</p>
+<p>To compare direct and cached conversion in release mode, run</p>
+<pre><code>python tools/make_cache_benchmark.py target/cache-fixtures
+cargo run --release -p gana_assets --example cache_bench -- target/cache-fixtures/grid.gltf target/cache-bench 10
+cargo run --release -p gana_assets --example cache_bench -- target/cache-fixtures/texture.gltf target/cache-bench 5</code></pre>
+<p>On the Windows development PC, a short release run measured direct/cached medians of 2.778/2.910 ms for the generated grid and 29.048/9.649 ms for the generated 1024-pixel texture. The small smooth sphere measured 0.159/0.277 ms. Cache hits can be slower for simple meshes. These are local CPU and disk measurements, with no GPU upload or production-scale guarantee.</p>
+<h2 id="checks">Checks</h2>
+<p>Run <code>cargo test --workspace</code> for importer, scene round-trip and mesh picking tests. On Windows, run <code>cargo run -p gana_editor -- --asset-smoke-test</code> from the repository root to render the example and close the window automatically.</p>
+<p>To measure import time on a representative model, run</p>
+<pre><code>cargo run --release -p gana_assets --example import_bench -- examples/assets/pyramid.gltf 100</code></pre>
+<p>The sample is only a smoke test. Use production-sized models when comparing import performance.</p>
+<p>On the Windows development PC, 100 release imports of the five-vertex example measured 0.098 ms median and 0.340 ms maximum. This includes file reading and conversion. No large-model or GPU performance claim follows from this sample.</p>
+<p>The 8 by 8 textured quad measured 0.101 ms median and 0.234 ms maximum over 100 release imports on the same PC. This measures import and decoding, excluding GPU upload.</p>
+<p>The normal-mapped quad measured 0.114 ms median and 0.279 ms maximum over 100 release imports. Larger assets and GPU frame times still need separate measurements.</p>
+<p>The smooth sphere measured 0.152 ms median and 0.343 ms maximum over 100 release imports on the Windows development PC. This small sample excludes GPU rendering.</p>
+<h2 id="mesh-levels-of-detail">Mesh levels of detail</h2>
+<p>Select an imported mesh and use Generate mesh LOD in command search. The editor tries progressively coarser grids until it finds a valid reduction. Simple meshes or meshes with many locked boundaries may not reduce. The generated mesh retains material bindings and texture data. Review its appearance from beyond the switch distance. Increase LOD distance and Decrease LOD distance adjust the threshold. Remove LOD chain leaves the generated asset available in the browser. Reimporting a changed source removes its stale chain.</p>
+<p>Run <code>cargo run --release -p gana_core --example lod_benchmark</code> for a CPU-only synthetic grid measurement. One Windows development run reduced 125,000 triangles to 3,046 in 41 ms. This does not measure rendering or visual quality.</p></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"><a href="#supported-geometry">Supported geometry</a><a href="#current-limits">Current limits</a><a href="#local-conversion-cache">Local conversion cache</a><a href="#checks">Checks</a><a href="#mesh-levels-of-detail">Mesh levels of detail</a></nav></aside></div>
+<footer>Gana · Open-source game engine</footer></body></html>

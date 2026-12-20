@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roadmap · Gana</title><link rel="stylesheet" href="guide.css"></head>
+<body><header><a class="brand" href="guide.html">Gana</a><nav aria-label="Project"><a href="guide.html">Documentation</a><a href="progress.html">Progress</a><a href="https://github.com/abhisheknaugan/Gana">GitHub</a></nav></header>
+<div class="layout"><aside><span class="eyebrow">Documentation</span><nav aria-label="Documentation"><a href="guide.html">Getting started</a><a href="windows-setup.html">Windows setup</a><a href="editor-design.html">Editor</a><a href="asset-import.html">Asset import</a><a href="architecture.html">Architecture</a><a href="roadmap.html" aria-current="page">Roadmap</a><a href="open-source-survey.html">Open-source survey</a></nav></aside>
+<main><h1 id="development-roadmap">Development roadmap</h1>
+<p>The <a href="https://abhisheknaugan.github.io/Gana/progress.html">progress dashboard</a> tracks named checks within features. Update <code>docs/progress.json</code> when feature behavior changes, and add an evidence path and symbol for each verified check, then run <code>python tools/build_progress.py</code> and commit the generated files in <code>site</code> and the status SVGs in <code>docs</code>. Run <code>python tools/build_progress.py --check</code> to check for stale output. The Pages workflow validates and publishes the dashboard on pushes to main.</p>
+<p>The levels below define the intended scope and order. A feature is complete when its behavior is implemented, tested and documented. Work can cross levels when a dependency requires it. Record the reason and keep the original deliverables visible.</p>
+<h2 id="current-progress">Current progress</h2>
+<p>The Windows editor prototype has a native viewport, grid, camera, cube selection, transform tools with snapping, command search, an inspector, scene parenting, undo and redo, and versioned scene save and load. The graphics smoke test checks context initialization and one rendered frame.</p>
+<p>Toolbar and contextual panel tooltips are available. The Scene and Inspector dock can move between sides or be hidden. The shared dock supports resizing, independent panel visibility and layout restoration across sessions. Inspector can dock opposite Scene, with layout restoration across sessions. Inspector can float inside the editor and save its position. Inspector can open in a native window and return to the dock. Detailed profiling and the production renderer remain open. Parenting preserves world poses by default, with explicit keep-local commands. Unrepresentable transforms are rejected without changing the scene. The prototype draws simple geometry using the system OpenGL interface.</p>
+<p>Level 3 includes static glTF/GLB triangle import, an in-scene asset browser, material factors and PNG base-color, normal and packed metallic-roughness previews, and smooth vertex shading. The glTF importer fingerprints declared local dependencies and caches validated binary products. Scenes retain source links for manual reimport and relinking with undo. The editor can browse a model folder, inspect dependencies and place linked prefabs with property overrides and automatic or manual sync. A persistent project-wide asset database, automatic model reimport, other texture maps, nested prefabs, structural prefab sync and standalone runtime LOD selection remain open. The editor can generate, save and preview static mesh LOD chains.</p>
+<p>Level 4 has an editable world-space directional light, ambient brightness and cached directional shadow maps with an on/off switch and three quality levels in the Windows preview. The preview supports three shadow cascades. The Windows preview also supports unshadowed point and spot lights and physically based material shading. Production runtime lighting, local shadows and detailed GPU profiling remain open.</p>
+<h2 id="1-engine-foundation">1. Engine foundation</h2>
+<ul>
+<li>Rust workspace, modular structure, startup and shutdown</li>
+<li>Native window, graphics initialization and 3D viewport</li>
+<li>Editor camera, grid, axes and basic shapes</li>
+<li>Input handling, frame timing, logging and error reporting</li>
+<li>Automated tests and performance measurements</li>
+</ul>
+<h2 id="2-basic-editor">2. Basic editor</h2>
+<ul>
+<li>Selection, move, rotate and scale controls</li>
+<li>Hierarchy, inspector, parenting, duplication and deletion</li>
+<li>Snapping, undo and redo</li>
+<li>Scene saving and loading</li>
+<li>Dockable panels, shortcuts, tooltips and command search</li>
+</ul>
+<h2 id="3-assets-and-materials">3. Assets and materials</h2>
+<ul>
+<li>glTF and GLB models, textures and asset browser</li>
+<li>Asset identifiers, dependency tracking and conversion</li>
+<li>Material assignment and editing, normal, roughness and metallic maps</li>
+<li>Instancing, prefabs and level-of-detail generation</li>
+</ul>
+<h2 id="4-rendering">4. Rendering</h2>
+<ul>
+<li>Physically based materials, directional, point and spot lights</li>
+<li>Shadow maps, cached shadows and environment lighting</li>
+<li>Reflection probes, screen-space reflections and ambient occlusion</li>
+<li>Anti-aliasing, HDR, tone mapping, exposure and bloom</li>
+<li>Visibility and occlusion culling, GPU instancing and shader caching</li>
+<li>Scalable quality settings and CPU/GPU profiling</li>
+<li>Optional advanced lighting and ray tracing</li>
+</ul>
+<h2 id="5-landscape-creation">5. Landscape creation</h2>
+<ul>
+<li>Heightmap terrain, import and export</li>
+<li>Raise, lower, smooth and flatten brushes</li>
+<li>Terrain painting, material layers and terrain level of detail</li>
+<li>Vegetation painting and procedural placement</li>
+<li>Roads, paths, water surfaces and terrain collision</li>
+<li>Optional volumetric terrain for caves and overhangs</li>
+</ul>
+<h2 id="6-playable-runtime-and-physics">6. Playable runtime and physics</h2>
+<ul>
+<li>Play, pause and stop mode, input mapping and cameras</li>
+<li>Fixed-step physics, gravity and collision detection</li>
+<li>Rigid bodies, triggers, raycasts and shape casts</li>
+<li>Joints, constraints and character controllers</li>
+<li>Character movement and physics debugging</li>
+</ul>
+<h2 id="7-visual-scripting">7. Visual scripting</h2>
+<ul>
+<li>Node graph editor with typed connections</li>
+<li>Events, variables, conditions, loops, functions and timers</li>
+<li>Object references, reusable graphs and engine API nodes</li>
+<li>Validation, breakpoints and runtime debugging</li>
+<li>Visual gameplay, material, animation and UI graphs</li>
+<li>A small exported game made without writing code</li>
+</ul>
+<h2 id="8-massive-open-worlds">8. Massive open worlds</h2>
+<ul>
+<li>World partitioning, background loading and unloading</li>
+<li>Terrain and texture streaming, large-world coordinates</li>
+<li>Level of detail and hierarchical level of detail</li>
+<li>Memory budgets, streaming diagnostics and traversal benchmarks</li>
+<li>World layers, persistent changes and distance-based simulation</li>
+<li>Vegetation density and detail scaling</li>
+</ul>
+<h2 id="9-animation-and-characters">9. Animation and characters</h2>
+<ul>
+<li>Skeletal meshes, animation import and playback</li>
+<li>Blending, state machines and animation events</li>
+<li>Inverse kinematics, foot placement and root motion</li>
+<li>Retargeting, facial animation and visual animation editing</li>
+<li>Distance-based animation updates</li>
+</ul>
+<h2 id="10-ai-and-navigation">10. AI and navigation</h2>
+<ul>
+<li>Navigation meshes, pathfinding and dynamic obstacles</li>
+<li>Crowd movement, waypoints and perception</li>
+<li>Behavior trees, state machines and visual behavior editing</li>
+<li>AI debugging and distance-based updates</li>
+</ul>
+<h2 id="11-audio-effects-and-atmosphere">11. Audio, effects and atmosphere</h2>
+<ul>
+<li>2D and spatial audio, attenuation and mixing</li>
+<li>Environmental audio zones</li>
+<li>Particle systems, GPU particles and decals</li>
+<li>Rain, snow, dust, wind and weather transitions</li>
+<li>Sky, atmospheric scattering, clouds, fog and day/night cycles</li>
+<li>Water and vegetation animation</li>
+</ul>
+<h2 id="12-production-tools">12. Production tools</h2>
+<ul>
+<li>UI designer, menus and HUDs</li>
+<li>Cinematic timeline, sequencer and camera animation</li>
+<li>Save games, localization and debug overlays</li>
+<li>Project templates, plugin SDK and asset validation</li>
+<li>Standalone builds, packaging and crash reporting</li>
+</ul>
+<h2 id="13-multiplayer">13. Multiplayer</h2>
+<ul>
+<li>Separate client and server runtimes</li>
+<li>Transport, session management and dedicated server builds</li>
+<li>Server authority, replication, prediction and reconciliation</li>
+<li>Interpolation, connection recovery and network debugging</li>
+<li>Multiplayer integration tests</li>
+</ul>
+<h2 id="14-advanced-rendering-and-optimization">14. Advanced rendering and optimization</h2>
+<ul>
+<li>GPU-driven rendering and advanced visibility</li>
+<li>Temporal upscaling, dynamic resolution and virtual texturing where useful</li>
+<li>Advanced indirect lighting and water rendering</li>
+<li>Optional ray tracing</li>
+<li>Shader compilation caching, CPU job scheduling and memory profiling</li>
+<li>Hardware quality presets and automated performance regression tests</li>
+</ul>
+<h2 id="15-production-readiness">15. Production readiness</h2>
+<ul>
+<li>Windows, Linux and macOS validation</li>
+<li>Stable releases, versioned formats and project migrations</li>
+<li>Plugin compatibility and license compliance</li>
+<li>Integration, stress, shutdown and long-running stability tests</li>
+<li>Large-world benchmarks and performance budgets</li>
+<li>Documentation, examples, contribution guidance and release automation</li>
+</ul>
+<h2 id="completion-checks">Completion checks</h2>
+<div class="table-wrap"><table><thead><tr><th>Milestone</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>Editor</td><td>Open a scene, navigate, edit a cube, save and reopen it</td></tr>
+<tr><td>Rendering</td><td>Render a small realistic scene with measured frame times</td></tr>
+<tr><td>Landscape</td><td>Sculpt and paint terrain, place vegetation and water</td></tr>
+<tr><td>Runtime</td><td>Walk through the scene and interact with physical objects</td></tr>
+<tr><td>Visual scripting</td><td>Build and export a small game without writing code</td></tr>
+<tr><td>Open world</td><td>Traverse streamed regions within measured memory and frame-time budgets</td></tr>
+<tr><td>Production</td><td>Package a game and run automated checks on supported platforms</td></tr>
+</tbody></table></div>
+<p>Tests, profiling, documentation and license tracking begin at level 1 and continue throughout development. Evaluate upstream components as described in the <a href="architecture.html">architecture</a>.</p>
+<p>The Windows preview has CPU frustum culling for transformed bounds. Hierarchical and occlusion culling remain open.</p>
+<p>The viewport now caches and refits a bounds hierarchy. Occlusion culling and GPU-driven visibility remain open.</p>
+<p>Preview LOD selection uses a 10% hysteresis band. Cross-fading and standalone runtime integration remain open.</p>
+<p>The Windows preview caches indexed static mesh buffers. GPU instancing remains open.</p>
+<p>The Windows preview instances repeated imported meshes with matching LOD assets. Selection and material overrides use the individual viewport path. The shadow pass batches repeated base meshes separately. Standalone runtime instancing remains open.</p>
+<p>The preview caches instance transforms and updates small changes by range. Standalone renderer integration remains open.</p>
+<p>The Windows shadow pass uses indexed and instanced submission for imported meshes. Cascaded preview shadows are available. Standalone runtime integration remains open.</p>
+<p>Cascade cache diagnostics and a moving-camera benchmark are available in the Windows preview.</p>
+<p>The Windows preview supports GGX metallic-roughness direct lighting, bilinear shadow comparisons and resolution-scaled shadow bias. Environment lighting, HDR and standalone rendering remain open.</p>
+<p>Preview shader uniforms and shadow bindings are cached. Standalone renderer integration remains open.</p>
+<p>Preview exposure and fixed highlight compression are available. HDR render targets, automatic exposure and production tone mapping remain open.</p>
+<p>The preview approximates sky and ground ambient lighting. Authored environment maps and reflection probes remain open.</p>
+<p>The Windows preview supports editable, unshadowed point lights. Production local lighting remains open.</p>
+<p>Selected point lights show a radius guide. Lights can be selected and moved in the viewport, with separate Move and Height controls for positioning and a Radius handle for range. A local-light count benchmark is available.</p>
+<p>Spot lights support color, intensity, range and soft cone edges in the Windows preview. They can be edited, saved and moved with viewport handles. Spot shadows and production runtime integration remain open.</p>
+<p>Scenes can store up to 4096 point lights and 4096 spot lights. The Windows preview culls influence spheres outside the view and selects up to four of each type by estimated brightness. A small priority bonus reduces switching. Overlapping lights beyond the preview budget are omitted. Clustered lighting and local shadows remain open.</p>
+<p>The Windows editor can create heightfields, import and export binary PGM heightmaps, and sculpt with raise, lower, smooth and flatten brushes. Sculpting supports undo. Four color layers can be painted and saved with undo. PNG color layer previews are available. Normal and roughness layers, GPU layer blending, chunked LOD, collision and streaming remain open.</p>
+<p>The Windows viewport exposes sculpt modes, paint layers and brush radius through a contextual toolbar when terrain is selected.</p></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"><a href="#current-progress">Current progress</a><a href="#1-engine-foundation">1. Engine foundation</a><a href="#2-basic-editor">2. Basic editor</a><a href="#3-assets-and-materials">3. Assets and materials</a><a href="#4-rendering">4. Rendering</a><a href="#5-landscape-creation">5. Landscape creation</a><a href="#6-playable-runtime-and-physics">6. Playable runtime and physics</a><a href="#7-visual-scripting">7. Visual scripting</a><a href="#8-massive-open-worlds">8. Massive open worlds</a><a href="#9-animation-and-characters">9. Animation and characters</a><a href="#10-ai-and-navigation">10. AI and navigation</a><a href="#11-audio-effects-and-atmosphere">11. Audio, effects and atmosphere</a><a href="#12-production-tools">12. Production tools</a><a href="#13-multiplayer">13. Multiplayer</a><a href="#14-advanced-rendering-and-optimization">14. Advanced rendering and optimization</a><a href="#15-production-readiness">15. Production readiness</a><a href="#completion-checks">Completion checks</a></nav></aside></div>
+<footer>Gana · Open-source game engine</footer></body></html>

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows setup · Gana</title><link rel="stylesheet" href="guide.css"></head>
+<body><header><a class="brand" href="guide.html">Gana</a><nav aria-label="Project"><a href="guide.html">Documentation</a><a href="progress.html">Progress</a><a href="https://github.com/abhisheknaugan/Gana">GitHub</a></nav></header>
+<div class="layout"><aside><span class="eyebrow">Documentation</span><nav aria-label="Documentation"><a href="guide.html">Getting started</a><a href="windows-setup.html" aria-current="page">Windows setup</a><a href="editor-design.html">Editor</a><a href="asset-import.html">Asset import</a><a href="architecture.html">Architecture</a><a href="roadmap.html">Roadmap</a><a href="open-source-survey.html">Open-source survey</a></nav></aside>
+<main><h1 id="windows-development">Windows development</h1>
+<p>Gana builds with the stable Rust MSVC toolchain and the Visual Studio C++ build tools. Install the Windows SDK and the MSVC x64 compiler and linker with the C++ desktop development workload.</p>
+<p>Open an x64 Native Tools Command Prompt for Visual Studio, then run these commands from the repository folder.</p>
+<pre><code>cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo run -p gana_editor</code></pre>
+<p>If Rust is installed in a custom directory, add its <code>bin</code> folder to the current terminal&#x27;s PATH first. For example, a portable installation at <code>C:\workspace\tools\rust</code> can be used in PowerShell with</p>
+<pre><code>$env:PATH = &quot;C:\workspace\tools\rust\bin;$env:PATH&quot;</code></pre>
+<p>The Visual Studio developer prompt supplies the linker and Windows SDK environment. The editor opens a native Windows window. A working OpenGL driver is required.</p>
+<p>For a quick graphics initialization check, run</p>
+<pre><code>cargo run -p gana_editor -- --smoke-test</code></pre>
+<p>The window renders one frame, prints the OpenGL version and error code, then closes. Run without the flag to edit a scene.</p></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"></nav></aside></div>
+<footer>Gana · Open-source game engine</footer></body></html>

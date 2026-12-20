@@ -7,6 +7,9 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 main { max-width: 1032px; margin: 0 auto; padding: 16px; }
+.site-nav { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 20px; font-size: 14px; }
+.site-nav a { color: #fff; text-decoration: none; }
+.site-nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 4px; }
 h1 { font-size: 26px; margin: 0 0 10px; border-bottom: 1px solid #30363d; padding-bottom: 6px; }
 .badges { margin-bottom: 16px; }
 .badges svg { display: block; max-width: 100%; height: auto; }

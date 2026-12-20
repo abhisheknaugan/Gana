@@ -78,6 +78,7 @@ def render(groups):
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gana progress</title><link rel="stylesheet" href="progress.css"><script src="progress.js" defer></script></head>
 <body><main>
+<nav class="site-nav" aria-label="Project"><a href="guide.html">Documentation</a><a href="progress.html" aria-current="page">Progress</a><a href="{REPO}">GitHub</a></nav>
 <h1>Progress</h1>
 <div class="badges">{graphics.badges(groups)}</div>
 <div class="map">{graphics.feature_map(groups)}</div>
