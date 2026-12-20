@@ -900,6 +900,11 @@
             "name": "Reuse matching vertices with indexed buffers",
             "status": "done",
             "evidence": "crates/gana_editor/src/mesh_buffer.rs#stream_reuses_smooth_vertices"
+          },
+          {
+            "name": "Benchmark indexed and immediate submission",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#buffer_bench"
           }
         ]
       },

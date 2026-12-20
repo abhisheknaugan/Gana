@@ -60,6 +60,7 @@ struct Window {
     shadow_smoke: bool,
     shadow_bench: bool,
     buffer_smoke: bool,
+    buffer_bench: bool,
     smoke_error: Option<String>,
     prefab_checked: Instant,
     prefab_files: HashMap<String, Option<(SystemTime, u64)>>,
@@ -968,6 +969,29 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     wglMakeCurrent(win.dc, win.rc);
                     let (w, h) = dimensions(hwnd);
                     render::draw(&win.editor, w, h, win.font);
+                    if win.buffer_bench && !win.painted {
+                        for immediate in [false, true] {
+                            mesh_buffer::force_immediate(immediate);
+                            render::draw(&win.editor, w, h, win.font);
+                            glFinish();
+                            let mut samples = Vec::new();
+                            for _ in 0..15 {
+                                glFinish();
+                                let start = Instant::now();
+                                render::draw(&win.editor, w, h, win.font);
+                                glFinish();
+                                samples.push(start.elapsed());
+                            }
+                            samples.sort_unstable();
+                            println!("Mesh benchmark -- {} median {:.3} ms, max {:.3} ms",
+                                if immediate { "immediate" } else { "indexed" },
+                                samples[7].as_secs_f64() * 1000., samples[14].as_secs_f64() * 1000.);
+                        }
+                        mesh_buffer::force_immediate(false);
+                        if mesh_buffer::draw_count() == 0 {
+                            win.smoke_error = Some("Benchmark could not draw indexed buffers".into());
+                        }
+                    }
                     if win.shadow_bench && !win.painted {
                         for quality in [gana_core::ShadowQuality::Low, gana_core::ShadowQuality::Medium, gana_core::ShadowQuality::High] {
                         win.editor.scene.lighting.shadow_quality = quality;
@@ -1634,6 +1658,7 @@ fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
 }
 pub fn run() -> Result<(), String> {
     let buffer_smoke = std::env::args().any(|a| a == "--buffer-smoke-test");
+    let buffer_bench = std::env::args().any(|a| a == "--buffer-bench");
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let normal_smoke = std::env::args().any(|a| a == "--normal-smoke-test");
@@ -1731,6 +1756,58 @@ pub fn run() -> Result<(), String> {
         ))?;
         editor.import_asset(asset);
     }
+    if buffer_bench {
+        use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+        editor.scene = Scene::default();
+        editor.selected = None;
+        editor.scene.lighting.shadows = false;
+        let side = 24u32;
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
+        for z in 0..=side {
+            for x in 0..=side {
+                vertices.push([
+                    x as f32 / side as f32 * 1.6 - 0.8,
+                    0.,
+                    z as f32 / side as f32 * 1.6 - 0.8,
+                ]);
+            }
+        }
+        for z in 0..side {
+            for x in 0..side {
+                let a = z * (side + 1) + x;
+                triangles.extend([
+                    [a, a + side + 1, a + 1],
+                    [a + 1, a + side + 1, a + side + 2],
+                ]);
+            }
+        }
+        let mesh = Mesh::new(vertices, triangles)?.with_vertex_normals(vec![
+            [0., 1., 0.];
+            ((side + 1) * (side + 1))
+                as usize
+        ])?;
+        let asset = editor
+            .scene
+            .add_asset(MeshAsset::new("Grid".into(), mesh)?)?;
+        for i in 0..64 {
+            editor.scene.objects.push(SceneObject {
+                id: i + 1,
+                parent: None,
+                mesh: Some(asset),
+                material: None,
+                name: "Grid".into(),
+                transform: Transform {
+                    position: [(i % 8) as f32 * 2. - 7., 0., (i / 8) as f32 * 2. - 7.],
+                    ..Transform::default()
+                },
+            });
+        }
+        let direction = (V3::default() - V3(12., 18., 20.)).unit();
+        editor.camera.position = V3(12., 18., 20.);
+        editor.camera.yaw = direction.0.atan2(direction.2);
+        editor.camera.pitch = direction.1.asin();
+    }
     if buffer_smoke {
         editor.scene = Scene::default();
         editor.selected = None;
@@ -1787,7 +1864,8 @@ pub fn run() -> Result<(), String> {
                 return Err(e);
             }
         };
-        let smoke = buffer_smoke
+        let smoke = buffer_bench
+            || buffer_smoke
             || dock_smoke
             || detached_smoke
             || float_smoke
@@ -1827,6 +1905,7 @@ pub fn run() -> Result<(), String> {
                 shadow_smoke,
                 shadow_bench,
                 buffer_smoke,
+                buffer_bench,
                 smoke_error: None,
                 prefab_checked: Instant::now(),
                 prefab_files: HashMap::new(),
