@@ -2659,6 +2659,11 @@
         "name": "Prediction",
         "checks": [
           {
+            "name": "Replay unacknowledged input commands",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/prediction.rs#reconciliation_replays_only_unacknowledged_inputs"
+          },
+          {
             "name": "Implement, test and document Prediction",
             "status": "todo"
           }
@@ -2668,6 +2673,11 @@
         "name": "Reconciliation",
         "checks": [
           {
+            "name": "Atomic replay after authoritative correction",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/prediction.rs#reconciliation_replays_only_unacknowledged_inputs"
+          },
+          {
             "name": "Implement, test and document Reconciliation",
             "status": "todo"
           }
@@ -2676,6 +2686,11 @@
       {
         "name": "Interpolation",
         "checks": [
+          {
+            "name": "Ordered remote poses with limited extrapolation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/interpolation.rs#interpolates_reordered_samples_and_limits_extrapolation"
+          },
           {
             "name": "Implement, test and document Interpolation",
             "status": "todo"
@@ -2700,6 +2715,11 @@
         "name": "Network debugging",
         "checks": [
           {
+            "name": "Transport counters and smoothed round trip time",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/transport.rs#reliable_survives_loss_reordering_and_ack_loss"
+          },
+          {
             "name": "Implement, test and document Network debugging",
             "status": "todo"
           }
@@ -2708,6 +2728,11 @@
       {
         "name": "Multiplayer tests",
         "checks": [
+          {
+            "name": "Exercise fragmented replication under packet loss",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/network_integration.rs#fragmented_snapshot_survives_packet_loss_and_reordering"
+          },
           {
             "name": "Implement, test and document Multiplayer tests",
             "status": "todo"

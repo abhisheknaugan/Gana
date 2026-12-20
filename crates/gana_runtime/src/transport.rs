@@ -1,3 +1,4 @@
+use crate::NetworkStats;
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{SocketAddr, UdpSocket};
 
@@ -150,6 +151,7 @@ pub struct DatagramPeer {
     ack_dirty: bool,
     last_time: Option<f64>,
     failed: bool,
+    stats: NetworkStats,
 }
 impl DatagramPeer {
     pub fn new(session: u64) -> Result<Self, String> {
@@ -169,6 +171,7 @@ impl DatagramPeer {
             ack_dirty: false,
             last_time: None,
             failed: false,
+            stats: NetworkStats::default(),
         })
     }
     pub fn queue_reliable(&mut self, data: &[u8]) -> Result<(), String> {
@@ -223,6 +226,8 @@ impl DatagramPeer {
             out.extend(message.to_le_bytes());
         }
         out.extend(data);
+        self.stats.packets_sent = self.stats.packets_sent.saturating_add(1);
+        self.stats.bytes_sent = self.stats.bytes_sent.saturating_add(out.len() as u64);
         self.ack_dirty = false;
         (seq, out)
     }
@@ -243,6 +248,9 @@ impl DatagramPeer {
             }
             let p = &mut self.pending[index];
             p.last = Some(now);
+            if p.attempts > 0 {
+                self.stats.retransmissions = self.stats.retransmissions.saturating_add(1);
+            }
             p.attempts += 1;
             let id = p.id;
             let data = p.data.clone();
@@ -281,11 +289,27 @@ impl DatagramPeer {
             return Err("Reliable receive window exceeded".into());
         }
         self.time(now)?;
+        self.stats.packets_received = self.stats.packets_received.saturating_add(1);
+        self.stats.bytes_received = self.stats.bytes_received.saturating_add(bytes.len() as u64);
         if let Some((ack, bits)) = packet.ack {
             let acknowledged = |seq: u16| {
                 let d = ack.wrapping_sub(seq);
                 d == 0 || (d <= 32 && bits & (1 << (d - 1)) != 0)
             };
+            if let Some(sample) = self.sent.iter().find(|s| {
+                acknowledged(s.sequence)
+                    && self
+                        .pending
+                        .iter()
+                        .any(|p| p.id == s.message && p.attempts == 1)
+            }) {
+                let rtt = now - sample.time;
+                self.stats.smoothed_rtt = Some(
+                    self.stats
+                        .smoothed_rtt
+                        .map_or(rtt, |old| old * 0.875 + rtt * 0.125),
+                );
+            }
             let ids: Vec<_> = self
                 .sent
                 .iter()
@@ -296,6 +320,9 @@ impl DatagramPeer {
             self.sent.retain(|s| !ids.contains(&s.message));
         }
         let fresh = self.receive.observe(packet.sequence);
+        if !fresh {
+            self.stats.duplicate_packets = self.stats.duplicate_packets.saturating_add(1);
+        }
         if packet.kind != Kind::Ack {
             self.ack_dirty = true;
         }
@@ -329,6 +356,12 @@ impl DatagramPeer {
     }
     pub fn pending_reliable(&self) -> usize {
         self.pending.len()
+    }
+    pub fn stats(&self) -> NetworkStats {
+        NetworkStats {
+            pending_reliable: self.pending.len(),
+            ..self.stats
+        }
     }
 }
 

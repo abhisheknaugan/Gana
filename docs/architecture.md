@@ -486,3 +486,23 @@ The authoritative world produces component deltas against acknowledged baselines
 ## Message fragmentation
 
 Large messages can be split into transport-sized fragments and reassembled out of order under bounded memory and expiry limits.
+
+## Client prediction
+
+A bounded prediction buffer records ordered inputs and runs a caller-supplied deterministic simulation step.
+
+## Client reconciliation
+
+Reconciliation replaces the predicted state with the authoritative state and replays outstanding inputs. Failed replay leaves the buffer unchanged.
+
+## Remote interpolation
+
+Remote pose buffers accept reordered samples, interpolate translation and rotation, and bound extrapolation.
+
+## Network diagnostics
+
+Peer statistics expose traffic, duplicate packets, retransmissions, pending messages and smoothed round trip time.
+
+## Network integration tests
+
+An integration test sends fragmented snapshots through the reliable channel with simulated loss and reordering, then acknowledges the applied snapshot.

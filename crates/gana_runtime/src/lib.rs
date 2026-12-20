@@ -14,11 +14,16 @@ mod graph;
 mod graph_io;
 mod ik;
 mod input;
+mod interpolation;
 mod morph;
 mod navigation;
+mod network_debug;
+#[cfg(test)]
+mod network_integration;
 mod network_session;
 mod particles;
 mod perception;
+mod prediction;
 mod replication;
 mod retarget;
 mod root_motion;
@@ -53,14 +58,17 @@ pub use graph::{
 };
 pub use ik::{solve_two_bone, IkResult};
 pub use input::{Action, InputFrame, InputMap};
+pub use interpolation::{PoseInterpolator, RemotePose};
 pub use morph::morph_vertices;
 pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
     NavObstacles, NavPath, NavPoint,
 };
+pub use network_debug::NetworkStats;
 pub use network_session::{ConnectionKey, PlayerId, SessionEvent, SessionHost, SessionSettings};
 pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, ParticleStep};
 pub use perception::{hear, Noise, SeenTarget, SenseTarget, SightSensor, SightSettings};
+pub use prediction::PredictionBuffer;
 pub use replication::{
     ComponentChange, ComponentId, EntityId, ReplicaStore, ReplicationDelta, ReplicationSender,
     ReplicationWorld,
