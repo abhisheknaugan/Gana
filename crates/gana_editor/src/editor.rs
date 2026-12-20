@@ -66,6 +66,8 @@ pub enum Command {
     WorldPreview,
     WorldLargerCells,
     WorldSmallerCells,
+    BuildTerrainNavigation,
+    ClearNavigationPreview,
     New,
     Open,
     Save,
@@ -166,7 +168,17 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 153] = [
+pub const COMMANDS: [(Command, &str, &str); 155] = [
+    (
+        Command::BuildTerrainNavigation,
+        "Build terrain navigation preview",
+        "",
+    ),
+    (
+        Command::ClearNavigationPreview,
+        "Clear navigation preview",
+        "",
+    ),
     (Command::WorldPreview, "Preview world bundle", ""),
     (Command::WorldExportBundle, "Export world bundle", ""),
     (Command::WorldExportIndex, "Export world index", ""),
@@ -465,6 +477,7 @@ pub struct Drag {
 }
 
 pub struct Editor {
+    pub navigation_preview: Option<NavigationPreview>,
     pub world_preview: Option<Box<crate::world_preview::WorldPreview>>,
     pub hidden_objects: HashSet<u64>,
     pub world_cell_size: f64,
@@ -516,6 +529,12 @@ pub struct Editor {
     redo: Vec<Scene>,
 }
 
+pub struct NavigationPreview {
+    pub object: u64,
+    pub mesh: u64,
+    pub navigation: gana_runtime::NavMesh,
+}
+
 pub struct TerrainPath {
     pub object: u64,
     pub points: Vec<[f32; 3]>,
@@ -524,6 +543,7 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            navigation_preview: None,
             world_preview: None,
             hidden_objects: HashSet::new(),
             world_cell_size: 128.,
@@ -591,6 +611,42 @@ impl Default for Editor {
 }
 
 impl Editor {
+    pub fn build_terrain_navigation(&mut self) {
+        let result = (|| -> Result<NavigationPreview, String> {
+            let object = self
+                .selected
+                .and_then(|i| self.scene.objects.get(i))
+                .ok_or("Select a terrain object")?;
+            let mesh = object.mesh.ok_or("Select a terrain object")?;
+            let field = self.scene.terrain(mesh).ok_or("Select a terrain object")?;
+            let navigation = gana_runtime::NavMesh::from_heightfield(
+                field,
+                gana_runtime::NavBuildSettings::default(),
+                &Default::default(),
+            )?;
+            Ok(NavigationPreview {
+                object: object.id,
+                mesh,
+                navigation,
+            })
+        })();
+        match result {
+            Ok(preview) => {
+                self.status = format!(
+                    "Navigation preview | {} polygons",
+                    preview.navigation.polygons().count()
+                );
+                self.navigation_preview = Some(preview);
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn clear_navigation_preview(&mut self) {
+        self.navigation_preview = None;
+        self.status = "Navigation preview cleared".into();
+    }
+
     pub fn toggle_physics_debug(&mut self) {
         self.physics_debug = !self.physics_debug;
         self.status = if self.physics_debug {
@@ -3071,6 +3127,23 @@ fn snap_value(value: f32, step: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_navigation_preview_requires_a_selected_terrain() {
+        let mut editor = Editor::default();
+        editor.build_terrain_navigation();
+        assert!(editor.navigation_preview.is_none());
+        editor.add_terrain();
+        editor.build_terrain_navigation();
+        let preview = editor.navigation_preview.as_ref().unwrap();
+        assert_eq!(preview.navigation.polygons().count(), 32 * 32);
+        assert_eq!(
+            preview.object,
+            editor.scene.objects[editor.selected.unwrap()].id
+        );
+        editor.clear_navigation_preview();
+        assert!(editor.navigation_preview.is_none());
+    }
 
     #[test]
     fn world_index_export_uses_editor_cell_size() {

@@ -2159,6 +2159,16 @@
         "name": "Navigation meshes",
         "checks": [
           {
+            "name": "Preview terrain navigation in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#terrain_navigation_preview_requires_a_selected_terrain"
+          },
+          {
+            "name": "Build walkable polygons from heightfields",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation.rs#heightfield_build_respects_slope_clearance_and_blocked_cells"
+          },
+          {
             "name": "Index polygons for nearby surface queries",
             "status": "done",
             "evidence": "crates/gana_runtime/src/navigation.rs#indexed_nearest_matches_linear_queries"

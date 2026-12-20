@@ -1088,6 +1088,47 @@ fn world(
         }
     }
 }
+
+fn draw_navigation(e: &Editor, transforms: &[gana_core::Affine]) {
+    if e.play.is_some() {
+        return;
+    }
+    let Some(preview) = &e.navigation_preview else {
+        return;
+    };
+    let Some(index) = e
+        .scene
+        .objects
+        .iter()
+        .position(|object| object.id == preview.object && object.mesh == Some(preview.mesh))
+    else {
+        return;
+    };
+    let Some(transform) = transforms.get(index) else {
+        return;
+    };
+    unsafe {
+        glPushMatrix();
+        glMultMatrixf(transform.matrix().as_ptr());
+        glDisable(TEXTURE_2D);
+        glBegin(LINES);
+    }
+    color(0.85);
+    let vertices = preview.navigation.vertices();
+    for polygon in preview.navigation.polygons() {
+        for i in 0..polygon.len() {
+            for &index in &[polygon[i], polygon[(i + 1) % polygon.len()]] {
+                let mut p = vertices[index as usize];
+                p[1] += 0.03;
+                vertex(p);
+            }
+        }
+    }
+    unsafe {
+        glEnd();
+        glPopMatrix();
+    }
+}
 fn graph_canvas(e: &Editor, x: f32, y: f32, width: f32, height: f32, base: u32) {
     use crate::graph_editor::{ports, title, Port, HEIGHT, WIDTH};
     let graph = &e.graph;
@@ -1298,6 +1339,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glViewport(vx, BOTTOM, vw, vh);
     }
     world(e, &transforms, &visible, &frustum);
+    draw_navigation(e, &transforms);
     unsafe {
         glDisable(DEPTH_TEST);
         glViewport(0, 0, w, h);

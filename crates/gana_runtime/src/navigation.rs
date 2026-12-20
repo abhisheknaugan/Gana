@@ -1,4 +1,4 @@
-use gana_core::{PartitionBounds, WorldPartition};
+use gana_core::{HeightField, PartitionBounds, WorldPartition};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
@@ -20,6 +20,21 @@ pub struct NavPath {
 pub struct NavObstacle {
     min: Point,
     max: Point,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavBuildSettings {
+    pub max_slope_degrees: f32,
+    pub agent_radius: f32,
+}
+
+impl Default for NavBuildSettings {
+    fn default() -> Self {
+        Self {
+            max_slope_degrees: 45.,
+            agent_radius: 0.,
+        }
+    }
 }
 
 impl NavObstacle {
@@ -233,6 +248,89 @@ impl Ord for Open {
 }
 
 impl NavMesh {
+    pub fn polygons(&self) -> impl Iterator<Item = &[u32]> {
+        self.polygons.iter().map(Vec::as_slice)
+    }
+
+    pub fn vertices(&self) -> &[Point] {
+        &self.vertices
+    }
+
+    /// Build walkable polygons from a heightfield. Blocked cells use sample-grid coordinates.
+    pub fn from_heightfield(
+        field: &HeightField,
+        settings: NavBuildSettings,
+        blocked_cells: &BTreeSet<[usize; 2]>,
+    ) -> Result<Self, String> {
+        let (width, depth, spacing) = field.dimensions();
+        let (nx, nz) = (width - 1, depth - 1);
+        if !settings.max_slope_degrees.is_finite()
+            || !(0.0..90.0).contains(&settings.max_slope_degrees)
+            || !settings.agent_radius.is_finite()
+            || settings.agent_radius < 0.
+            || blocked_cells.iter().any(|&[x, z]| x >= nx || z >= nz)
+        {
+            return Err("Invalid navigation build settings or blocked cell".into());
+        }
+        let max_gradient = settings.max_slope_degrees.to_radians().tan();
+        let heights = field.heights();
+        let mut walkable = vec![true; nx * nz];
+        for z in 0..nz {
+            for x in 0..nx {
+                let a = z * width + x;
+                let (h00, h10, h01, h11) = (
+                    heights[a],
+                    heights[a + 1],
+                    heights[a + width],
+                    heights[a + width + 1],
+                );
+                let first = ((h10 - h00) / spacing).hypot((h01 - h00) / spacing);
+                let second = ((h11 - h01) / spacing).hypot((h11 - h10) / spacing);
+                walkable[z * nx + x] = first <= max_gradient
+                    && second <= max_gradient
+                    && !blocked_cells.contains(&[x, z]);
+            }
+        }
+        // A summed-area table makes conservative square clearance checks constant time.
+        let radius = (settings.agent_radius / spacing)
+            .ceil()
+            .min(nx.max(nz) as f32) as usize;
+        let stride = nx + 1;
+        let mut invalid = vec![0usize; stride * (nz + 1)];
+        for z in 0..nz {
+            for x in 0..nx {
+                invalid[(z + 1) * stride + x + 1] = usize::from(!walkable[z * nx + x])
+                    + invalid[z * stride + x + 1]
+                    + invalid[(z + 1) * stride + x]
+                    - invalid[z * stride + x];
+            }
+        }
+        let mut polygons = Vec::new();
+        for z in 0..nz {
+            for x in 0..nx {
+                if x < radius || z < radius || x + radius >= nx || z + radius >= nz {
+                    continue;
+                }
+                let (x0, z0, x1, z1) = (x - radius, z - radius, x + radius + 1, z + radius + 1);
+                let count = invalid[z1 * stride + x1] + invalid[z0 * stride + x0]
+                    - invalid[z0 * stride + x1]
+                    - invalid[z1 * stride + x0];
+                if count == 0 {
+                    let a = (z * width + x) as u32;
+                    // Match the heightfield's diagonal from the upper-right to lower-left sample.
+                    polygons.push(vec![a + 1, a + width as u32 + 1, a + width as u32, a]);
+                }
+            }
+        }
+        if polygons.is_empty() {
+            return Err("No walkable navigation cells".into());
+        }
+        let vertices = (0..depth)
+            .flat_map(|z| (0..width).map(move |x| field.grid_position(x, z)))
+            .collect();
+        Self::new(vertices, polygons)
+    }
+
     pub fn new(vertices: Vec<Point>, mut polygons: Vec<Vec<u32>>) -> Result<Self, String> {
         if vertices.is_empty()
             || vertices.len() > 1_000_000
@@ -564,6 +662,72 @@ mod tests {
             })
             .collect();
         NavMesh::new(vertices, polygons).unwrap()
+    }
+
+    #[test]
+    fn heightfield_build_respects_slope_clearance_and_blocked_cells() {
+        let field = HeightField::flat(9, 9, 1., 0.).unwrap();
+        let blocked = BTreeSet::from([[3, 3]]);
+        let full =
+            NavMesh::from_heightfield(&field, NavBuildSettings::default(), &blocked).unwrap();
+        assert_eq!(full.polygons.len(), 63);
+        let clear = NavMesh::from_heightfield(
+            &field,
+            NavBuildSettings {
+                agent_radius: 1.,
+                ..Default::default()
+            },
+            &blocked,
+        )
+        .unwrap();
+        assert_eq!(clear.polygons.len(), 36 - 9);
+        assert!(clear
+            .path([-3.5, 0., -3.5], [3.5, 0., 3.5], 0.01, &BTreeSet::new())
+            .unwrap()
+            .is_none());
+        let slope =
+            HeightField::new(3, 3, 1., (0..3).flat_map(|_| [0., 2., 4.]).collect()).unwrap();
+        assert!(
+            NavMesh::from_heightfield(&slope, NavBuildSettings::default(), &BTreeSet::new())
+                .is_err()
+        );
+        assert!(NavMesh::from_heightfield(
+            &slope,
+            NavBuildSettings {
+                max_slope_degrees: 70.,
+                agent_radius: 0.
+            },
+            &BTreeSet::new()
+        )
+        .is_ok());
+        assert!(NavMesh::from_heightfield(
+            &field,
+            NavBuildSettings::default(),
+            &BTreeSet::from([[8, 0]])
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn heightfield_projection_uses_the_rendered_triangle_diagonal() {
+        let field = HeightField::new(2, 2, 1., vec![0., 0., 0., 1.]).unwrap();
+        let nav = NavMesh::from_heightfield(
+            &field,
+            NavBuildSettings {
+                max_slope_degrees: 80.,
+                agent_radius: 0.,
+            },
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        for (x, z) in [(-0.25, -0.25), (0.25, 0.25), (0.1, -0.1)] {
+            let (y, _) = field.surface_at(x, z).unwrap();
+            let p = nav
+                .nearest([x, y, z], 0.001, &BTreeSet::new())
+                .unwrap()
+                .unwrap();
+            assert!((p.position[1] - y).abs() < 1e-5);
+        }
     }
 
     #[test]

@@ -338,3 +338,11 @@ Navigation meshes use a horizontal spatial index for endpoint queries, with a li
 ## Dynamic navigation exclusions
 
 World-space boxes exclude intersecting polygons using horizontal separating axes and vertical bounds. Overlapping obstacles retain their exclusions until all are removed.
+
+## Heightfield navigation builds
+
+The heightfield builder checks triangle slopes and conservatively erodes walkable cells for agent clearance. It preserves the terrain triangle diagonal and accepts blocked grid cells.
+
+## Navigation preview
+
+Select a terrain and run Build terrain navigation preview from command search. The read-only overlay follows the terrain transform and is hidden when the source mesh changes. Clear navigation preview removes it.

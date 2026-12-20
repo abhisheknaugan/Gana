@@ -926,6 +926,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         e.terrain_hover = None;
     }
     match command {
+        Command::BuildTerrainNavigation => e.build_terrain_navigation(),
+        Command::ClearNavigationPreview => e.clear_navigation_preview(),
         Command::WorldPreview => {
             if e.play.is_some() || e.world_preview.is_some() {
                 e.status = "Stop the current session first".into();
@@ -3084,6 +3086,7 @@ pub fn run() -> Result<(), String> {
     let graph_smoke = std::env::args().any(|a| a == "--graph-smoke-test");
     let world_preview_smoke = std::env::args().any(|a| a == "--world-preview-smoke-test");
     let world_terrain_smoke = std::env::args().any(|a| a == "--world-terrain-smoke-test");
+    let navigation_smoke = std::env::args().any(|a| a == "--navigation-smoke-test");
     let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
     let pbr_smoke = std::env::args().any(|a| a == "--pbr-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
@@ -3092,6 +3095,13 @@ pub fn run() -> Result<(), String> {
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
+    if navigation_smoke {
+        editor.add_terrain();
+        editor.build_terrain_navigation();
+        if editor.navigation_preview.is_none() {
+            return Err(editor.status.clone());
+        }
+    }
     let mut preview_root = None;
     if world_preview_smoke || world_terrain_smoke {
         if world_terrain_smoke {
@@ -3505,6 +3515,7 @@ pub fn run() -> Result<(), String> {
             || shadow_bench
             || world_preview_smoke
             || world_terrain_smoke
+            || navigation_smoke
             || std::env::args().any(|a| a == "--smoke-test");
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
