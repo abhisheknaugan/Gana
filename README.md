@@ -28,6 +28,6 @@ In two local synthetic runs with 1,024 repeated meshes, instanced rendering meas
 
 ## Where we're headed
 
-We're working toward streamed open worlds, visual scripting, physics, animation, navigation and standalone game exports. The [roadmap](docs/roadmap.md) tracks what is planned and what is ready today.
-
 [Getting started and documentation](https://abhisheknaugan.github.io/Gana/guide.html)
+
+We're working toward streamed open worlds, visual scripting, physics, animation, navigation and standalone game exports. The [roadmap](docs/roadmap.md) tracks what is planned and what is ready today.
