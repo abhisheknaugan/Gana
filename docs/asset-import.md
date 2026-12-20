@@ -44,6 +44,22 @@ For smooth shading, import `examples/assets/smooth-sphere.gltf` and press F. Run
 
 To check texture upload on Windows, run `cargo run -p gana_editor -- --texture-smoke-test` from the repository root.
 
+## Local conversion cache
+
+The Windows editor automatically uses a local cache under `%LOCALAPPDATA%\Gana\cache\imports`. The status bar reports whether a product was built, reused or bypassed. External buffer and image contents are fingerprinted along with the source. Changes invalidate the product. An unreadable or corrupt product is rebuilt; an unavailable cache does not prevent a valid import.
+
+The cache is disposable. Scenes still embed imported meshes and can be opened without the cache or original source. All declared local image and buffer URIs are tracked conservatively. An unavailable unused dependency can cause a cache bypass. The importer does not yet watch files or update existing scene instances automatically.
+
+To compare direct and cached conversion in release mode, run
+
+```sh
+python tools/make_cache_benchmark.py target/cache-fixtures
+cargo run --release -p gana_assets --example cache_bench -- target/cache-fixtures/grid.gltf target/cache-bench 10
+cargo run --release -p gana_assets --example cache_bench -- target/cache-fixtures/texture.gltf target/cache-bench 5
+```
+
+On the Windows development PC, a short release run measured direct/cached medians of 2.778/2.910 ms for the generated grid and 29.048/9.649 ms for the generated 1024-pixel texture. The small smooth sphere measured 0.159/0.277 ms. Cache hits can be slower for simple meshes. These are local CPU and disk measurements, with no GPU upload or production-scale guarantee.
+
 ## Checks
 
 Run `cargo test --workspace` for importer, scene round-trip and mesh picking tests. On Windows, run `cargo run -p gana_editor -- --asset-smoke-test` from the repository root to render the example and close the window automatically.

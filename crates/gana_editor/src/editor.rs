@@ -368,7 +368,7 @@ impl Editor {
                     .position(|a| a.id == id)
                     .unwrap_or(0)
                     .saturating_sub(6);
-                self.status = "Static mesh imported -- textures and animation omitted".into();
+                self.status = "Static mesh imported".into();
                 self.focus();
             }
             Err(error) => self.status = error,

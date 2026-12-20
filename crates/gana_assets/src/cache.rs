@@ -1,0 +1,294 @@
+use super::{
+    digest, load_buffers, optional_array, read_file, source_document, source_name, SourceFiles,
+    MAX_FILE,
+};
+use gana_core::MeshAsset;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+// Change this whenever conversion semantics or the cache envelope changes.
+const VERSION: &str = "gana-gltf-conversion-3";
+const MAX_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
+static TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceDependency {
+    /// URI as written in the glTF document.
+    pub uri: String,
+    pub fingerprint: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CacheState {
+    Hit,
+    Built,
+    /// Import succeeded, but a reusable cache product could not be stored.
+    Bypassed(String),
+}
+#[derive(Clone, Debug)]
+pub struct CachedImport {
+    pub asset: MeshAsset,
+    pub state: CacheState,
+    pub dependencies: Vec<SourceDependency>,
+}
+
+fn snapshot(doc: &json::JsonValue, base: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut files = BTreeMap::new();
+    let mut total = 0usize;
+    for collection in ["buffers", "images"] {
+        for entry in optional_array(&doc[collection], collection)? {
+            if let Some(uri) = entry["uri"].as_str() {
+                if uri.starts_with("data:") || files.contains_key(uri) {
+                    continue;
+                }
+                if files.len() >= 4096 {
+                    return Err("Too many external dependencies".into());
+                }
+                let bytes = super::external_buffer(base, uri)?;
+                total = total
+                    .checked_add(bytes.len())
+                    .ok_or("Dependency size overflow")?;
+                if total > MAX_SNAPSHOT_BYTES {
+                    return Err("Dependency snapshot exceeds 256 MB".into());
+                }
+                files.insert(uri.to_string(), bytes);
+            }
+        }
+    }
+    Ok(files)
+}
+
+fn key(
+    bytes: &[u8],
+    path: &Path,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> (String, Vec<SourceDependency>) {
+    let mut manifest = Vec::new();
+    fn field(out: &mut Vec<u8>, value: &[u8]) {
+        out.extend_from_slice(&(value.len() as u64).to_le_bytes());
+        out.extend_from_slice(value);
+    }
+    field(&mut manifest, VERSION.as_bytes());
+    field(&mut manifest, source_name(path).as_bytes());
+    field(
+        &mut manifest,
+        path.extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .as_bytes(),
+    );
+    field(&mut manifest, &digest::fingerprint(bytes));
+    let mut dependencies = Vec::with_capacity(files.len());
+    for (uri, data) in files {
+        let hash = digest::fingerprint(data);
+        field(&mut manifest, uri.as_bytes());
+        field(&mut manifest, &hash);
+        dependencies.push(SourceDependency {
+            uri: uri.clone(),
+            fingerprint: digest::hex(&hash),
+        });
+    }
+    (digest::hex(&digest::digest(&manifest)), dependencies)
+}
+
+fn read_product(path: &Path, key: &str, name: &str) -> Option<MeshAsset> {
+    let bytes = read_file(path, super::cache_product::MAX_PRODUCT).ok()?;
+    super::cache_product::decode(&bytes, key, name)
+}
+
+fn write_product(path: &Path, key: &str, asset: &MeshAsset) -> Result<(), String> {
+    let data = super::cache_product::encode(asset, key)?;
+    let parent = path.parent().ok_or("Invalid cache directory")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let temp = parent.join(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        TEMP_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(|e| e.to_string())?;
+    let result = (|| {
+        file.write_all(&data)
+            .and_then(|()| file.sync_all())
+            .map_err(|e| e.to_string())?;
+        drop(file);
+        fs::rename(&temp, path).map_err(|e| e.to_string())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+/// Convert from a snapshot of the source and its declared local dependencies.
+/// Cache errors never prevent an otherwise valid import.
+pub fn import_gltf_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, String> {
+    let bytes = read_file(path, MAX_FILE)?;
+    let (doc, bin) = source_document(&bytes, path)?;
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let files = match snapshot(&doc, base) {
+        Ok(files) => files,
+        Err(reason) => {
+            // An unused image can be absent. The normal importer only reads images it uses.
+            let asset = super::import_gltf(path)?;
+            return Ok(CachedImport {
+                asset,
+                state: CacheState::Bypassed(reason),
+                dependencies: Vec::new(),
+            });
+        }
+    };
+    let (key, dependencies) = key(&bytes, path, &files);
+    let product = cache_dir.join(&key[..2]).join(format!("{key}.gana-import"));
+    let name = source_name(path);
+    if let Some(asset) = read_product(&product, &key, &name) {
+        return Ok(CachedImport {
+            asset,
+            state: CacheState::Hit,
+            dependencies,
+        });
+    }
+    let source = SourceFiles::Snapshot(&files);
+    let buffers = load_buffers(&doc, bin, source)?;
+    let asset = super::convert(&doc, &buffers, name, source)?;
+    let state = match write_product(&product, &key, &asset) {
+        Ok(()) => CacheState::Built,
+        Err(error) => CacheState::Bypassed(error),
+    };
+    Ok(CachedImport {
+        asset,
+        state,
+        dependencies,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    struct TestDir(PathBuf);
+    impl TestDir {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "gana-cache-test-{}-{}",
+                std::process::id(),
+                TEMP_ID.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn external_fixture(dir: &Path) -> PathBuf {
+        let example = include_str!("../../../examples/assets/normal-quad.gltf");
+        let mut doc = json::parse(example).unwrap();
+        let uri = doc["buffers"][0]["uri"].as_str().unwrap();
+        let buffer = super::super::base64(uri.split_once(',').unwrap().1).unwrap();
+        fs::write(dir.join("mesh.bin"), buffer).unwrap();
+        doc["buffers"][0]["uri"] = "mesh.bin".into();
+        for i in 0..2 {
+            let uri = doc["images"][i]["uri"].as_str().unwrap();
+            let bytes = super::super::base64(uri.split_once(',').unwrap().1).unwrap();
+            let name = format!("image-{i}.png");
+            fs::write(dir.join(&name), bytes).unwrap();
+            doc["images"][i]["uri"] = name.into();
+        }
+        let path = dir.join("model.gltf");
+        fs::write(&path, doc.dump()).unwrap();
+        path
+    }
+    #[test]
+    fn cache_tracks_external_dependencies_and_rebuilds_after_changes() {
+        let dir = TestDir::new();
+        let source = external_fixture(&dir.0);
+        let cache = dir.0.join("cache");
+        let first = import_gltf_cached(&source, &cache).unwrap();
+        assert_eq!(first.state, CacheState::Built);
+        assert_eq!(first.dependencies.len(), 3);
+        let second = import_gltf_cached(&source, &cache).unwrap();
+        assert_eq!(second.state, CacheState::Hit);
+        assert_eq!(first.asset, second.asset);
+        let image = fs::read(dir.0.join("image-1.png")).unwrap();
+        fs::write(dir.0.join("image-0.png"), image).unwrap();
+        let changed = import_gltf_cached(&source, &cache).unwrap();
+        assert_eq!(changed.state, CacheState::Built);
+        assert_ne!(changed.dependencies, first.dependencies);
+        assert_ne!(changed.asset.id, first.asset.id);
+        assert_eq!(
+            import_gltf_cached(&source, &cache).unwrap().state,
+            CacheState::Hit
+        );
+    }
+    #[test]
+    fn corrupt_cache_is_rebuilt_and_unavailable_cache_does_not_block_import() {
+        let dir = TestDir::new();
+        let source = external_fixture(&dir.0);
+        let cache = dir.0.join("cache");
+        let first = import_gltf_cached(&source, &cache).unwrap();
+        let subdir = fs::read_dir(&cache)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let product = fs::read_dir(subdir)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        fs::write(product, b"corrupt").unwrap();
+        let rebuilt = import_gltf_cached(&source, &cache).unwrap();
+        assert_eq!(rebuilt.state, CacheState::Built);
+        assert_eq!(rebuilt.asset, first.asset);
+        let blocked = dir.0.join("not-a-directory");
+        fs::write(&blocked, b"x").unwrap();
+        let result = import_gltf_cached(&source, &blocked).unwrap();
+        assert!(matches!(result.state, CacheState::Bypassed(_)));
+        assert_eq!(result.asset, first.asset);
+    }
+    #[test]
+    fn missing_or_unsafe_dependencies_never_reuse_a_cached_product() {
+        let dir = TestDir::new();
+        let source = external_fixture(&dir.0);
+        let cache = dir.0.join("cache");
+        import_gltf_cached(&source, &cache).unwrap();
+        fs::remove_file(dir.0.join("mesh.bin")).unwrap();
+        assert!(import_gltf_cached(&source, &cache).is_err());
+        let text = fs::read_to_string(&source)
+            .unwrap()
+            .replace("mesh.bin", "../mesh.bin");
+        fs::write(&source, text).unwrap();
+        assert!(import_gltf_cached(&source, &cache).is_err());
+    }
+    #[test]
+    fn source_edits_invalidate_and_embedded_files_are_supported() {
+        let dir = TestDir::new();
+        let path = dir.0.join("pyramid.gltf");
+        let text = include_str!("../../../examples/assets/pyramid.gltf");
+        fs::write(&path, text).unwrap();
+        let cache = dir.0.join("cache");
+        let first = import_gltf_cached(&path, &cache).unwrap();
+        assert!(first.dependencies.is_empty());
+        assert_eq!(
+            import_gltf_cached(&path, &cache).unwrap().state,
+            CacheState::Hit
+        );
+        fs::write(&path, text.replace("0.72", "0.62")).unwrap();
+        let changed = import_gltf_cached(&path, &cache).unwrap();
+        assert_eq!(changed.state, CacheState::Built);
+        assert_ne!(changed.asset.id, first.asset.id);
+    }
+}

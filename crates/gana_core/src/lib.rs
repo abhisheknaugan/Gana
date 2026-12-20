@@ -12,7 +12,7 @@ mod texture;
 pub use affine::Affine;
 pub use lighting::{SceneLighting, ShadowQuality};
 pub use material::{Material, NormalTexture};
-pub use mesh::{Mesh, MeshAsset};
+pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
 pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 
 #[derive(Clone, Debug, PartialEq)]

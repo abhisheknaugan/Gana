@@ -186,8 +186,38 @@ fn import_mesh(hwnd: Handle, e: &mut Editor) {
     let Some(path) = choose_file(hwnd, false, true) else {
         return;
     };
-    match gana_assets::import_gltf(&path) {
-        Ok(asset) => e.import_asset(asset),
+    let cache = std::env::var_os("LOCALAPPDATA").map(|root| {
+        PathBuf::from(root)
+            .join("Gana")
+            .join("cache")
+            .join("imports")
+    });
+    let result = if let Some(cache) = cache {
+        gana_assets::import_gltf_cached(&path, &cache).map(|result| {
+            let detail = match result.state {
+                gana_assets::CacheState::Hit => {
+                    format!("cache hit -- {} external files", result.dependencies.len())
+                }
+                gana_assets::CacheState::Built => format!(
+                    "cache built -- {} external files",
+                    result.dependencies.len()
+                ),
+                gana_assets::CacheState::Bypassed(_) => "cache bypassed".into(),
+            };
+            (result.asset, Some(detail))
+        })
+    } else {
+        gana_assets::import_gltf(&path).map(|asset| (asset, None))
+    };
+    match result {
+        Ok((asset, detail)) => {
+            e.import_asset(asset);
+            if e.status == "Static mesh imported" {
+                if let Some(detail) = detail {
+                    e.status = format!("Static mesh imported -- {detail}");
+                }
+            }
+        }
         Err(error) => {
             e.status = "Mesh import failed".into();
             alert(hwnd, &error);

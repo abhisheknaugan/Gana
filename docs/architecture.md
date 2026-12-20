@@ -56,6 +56,12 @@ The Windows preview uses a single directional depth map fitted to transformed ob
 
 The JSON parser is vendored from [json-rust](https://github.com/maciejhirsz/json-rust) at commit `0775592d339002ab148185264970c2a6e30b5d37`. Its MIT and Apache license files are in `vendor/json`. The local manifest suppresses warnings from the unchanged upstream source. PNG decompression uses vendored [miniz_oxide](https://github.com/Frommi/miniz_oxide) 0.8.9 and [adler2](https://github.com/oyvindln/adler2) at commit `89a031a0f42eeff31c70dc598b398cbf31f1680f`. License files are included under `vendor`. Local manifests use path dependencies for offline builds. The importer follows the [Khronos glTF 2.0 specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html).
 
+## Local import cache
+
+The glTF conversion path snapshots declared external buffers and images inside the model folder. The cache key includes the importer version, source name and extension, source fingerprint and sorted dependency fingerprints. Products contain validated binary mesh data and a checksum. Cache failures fall back to conversion. The Windows editor stores products under the user's local Gana cache.
+
+Fingerprints use two seeded XXH64 passes for speed. They detect ordinary changes and corruption and are not an authentication boundary. The SHA-256 cache key hashes the manifest of fingerprints. Cached products are rebuilt when validation fails. Source files and scene-embedded meshes remain independent. Scene mesh IDs still describe content, so edits can change IDs. Persistent source IDs, a project asset registry and automatic reimport are future work.
+
 ## Development sequence
 
 | Level | Deliverable |

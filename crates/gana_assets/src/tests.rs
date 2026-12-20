@@ -7,14 +7,26 @@ fn imports_smooth_normals_and_transforms_them_under_nonuniform_scale() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/smooth-sphere.gltf");
     let source = std::fs::read_to_string(path).unwrap();
     let mut doc = parse_json(source.as_bytes()).unwrap();
-    let buffers = load_buffers(&doc, None, Path::new(".")).unwrap();
-    let original = convert(&doc, &buffers, "Sphere".into(), Path::new(".")).unwrap();
+    let buffers = load_buffers(&doc, None, SourceFiles::Live(Path::new("."))).unwrap();
+    let original = convert(
+        &doc,
+        &buffers,
+        "Sphere".into(),
+        SourceFiles::Live(Path::new(".")),
+    )
+    .unwrap();
     assert_eq!(
         original.mesh.vertex_normals().len(),
         original.mesh.vertices().len()
     );
     doc["nodes"][0]["scale"] = json::parse("[2,1,3]").unwrap();
-    let scaled = convert(&doc, &buffers, "Scaled".into(), Path::new(".")).unwrap();
+    let scaled = convert(
+        &doc,
+        &buffers,
+        "Scaled".into(),
+        SourceFiles::Live(Path::new(".")),
+    )
+    .unwrap();
     let n = original.mesh.vertex_normals()[26];
     let expected = [n[0] / 2., n[1], n[2] / 3.];
     let length = expected.iter().map(|v| v * v).sum::<f32>().sqrt();
@@ -29,7 +41,13 @@ fn imports_smooth_normals_and_transforms_them_under_nonuniform_scale() {
         scene
     );
     doc["nodes"][0]["scale"] = json::parse("[0,1,1]").unwrap();
-    assert!(convert(&doc, &buffers, "Singular".into(), Path::new(".")).is_err());
+    assert!(convert(
+        &doc,
+        &buffers,
+        "Singular".into(),
+        SourceFiles::Live(Path::new("."))
+    )
+    .is_err());
 }
 
 #[test]
@@ -38,14 +56,20 @@ fn mixed_primitives_keep_missing_normals_as_face_fallbacks() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/smooth-sphere.gltf");
     let source = std::fs::read_to_string(path).unwrap();
     let mut doc = parse_json(source.as_bytes()).unwrap();
-    let buffers = load_buffers(&doc, None, Path::new(".")).unwrap();
+    let buffers = load_buffers(&doc, None, SourceFiles::Live(Path::new("."))).unwrap();
     let mut flat = doc["meshes"][0]["primitives"][0].clone();
     flat["attributes"]["NORMAL"] = JsonValue::Null;
     let smooth = doc["meshes"][0]["primitives"][0].clone();
     doc["meshes"][0]["primitives"] = json::JsonValue::new_array();
     doc["meshes"][0]["primitives"].push(flat).unwrap();
     doc["meshes"][0]["primitives"].push(smooth).unwrap();
-    let asset = convert(&doc, &buffers, "Mixed".into(), Path::new(".")).unwrap();
+    let asset = convert(
+        &doc,
+        &buffers,
+        "Mixed".into(),
+        SourceFiles::Live(Path::new(".")),
+    )
+    .unwrap();
     let half = asset.mesh.vertices().len() / 2;
     assert!(asset.mesh.vertex_normals()[..half]
         .iter()
@@ -83,8 +107,14 @@ fn normal_maps_round_trip_and_validate_scale() {
         .unwrap()
         .replace("\"scale\": 1.0", "\"scale\": -17.0");
     let doc = parse_json(source.as_bytes()).unwrap();
-    let buffers = load_buffers(&doc, None, Path::new(".")).unwrap();
-    assert!(convert(&doc, &buffers, "Invalid normal".into(), Path::new(".")).is_err());
+    let buffers = load_buffers(&doc, None, SourceFiles::Live(Path::new("."))).unwrap();
+    assert!(convert(
+        &doc,
+        &buffers,
+        "Invalid normal".into(),
+        SourceFiles::Live(Path::new("."))
+    )
+    .is_err());
 }
 
 #[test]
@@ -131,8 +161,14 @@ fn textured_mesh_round_trips_and_requires_uvs() {
         .unwrap()
         .replace("TEXCOORD_0", "TEXCOORD_1");
     let doc = parse_json(source.as_bytes()).unwrap();
-    let buffers = load_buffers(&doc, None, Path::new(".")).unwrap();
-    assert!(convert(&doc, &buffers, "Missing UV".into(), Path::new(".")).is_err());
+    let buffers = load_buffers(&doc, None, SourceFiles::Live(Path::new("."))).unwrap();
+    assert!(convert(
+        &doc,
+        &buffers,
+        "Missing UV".into(),
+        SourceFiles::Live(Path::new("."))
+    )
+    .is_err());
 }
 
 #[test]
@@ -219,8 +255,14 @@ fn imports_glb_with_node_transforms_and_strided_positions() {
     glb.extend(bin);
     let (json, bin) = unpack_glb(&glb).unwrap();
     let doc = parse_json(json).unwrap();
-    let buffers = load_buffers(&doc, bin, Path::new(".")).unwrap();
-    let asset = convert(&doc, &buffers, "Triangle".into(), Path::new(".")).unwrap();
+    let buffers = load_buffers(&doc, bin, SourceFiles::Live(Path::new("."))).unwrap();
+    let asset = convert(
+        &doc,
+        &buffers,
+        "Triangle".into(),
+        SourceFiles::Live(Path::new(".")),
+    )
+    .unwrap();
     assert_eq!(
         asset.mesh.vertices(),
         &[[2., 0., 0.], [4., 0., 0.], [2., 2., 0.]]
@@ -239,5 +281,5 @@ fn rejects_bad_inputs() {
         br#"{"asset":{"version":"2.0"},"extensionsRequired":["KHR_draco_mesh_compression"]}"#,
     )
     .unwrap();
-    assert!(convert(&doc, &[], "Test".into(), Path::new(".")).is_err());
+    assert!(convert(&doc, &[], "Test".into(), SourceFiles::Live(Path::new("."))).is_err());
 }

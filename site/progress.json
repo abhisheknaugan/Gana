@@ -501,6 +501,16 @@
           {
             "name": "Implement, test and document Dependency tracking",
             "status": "todo"
+          },
+          {
+            "name": "glTF external files are fingerprinted",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/cache.rs#cache_tracks_external_dependencies_and_rebuilds_after_changes"
+          },
+          {
+            "name": "Changed glTF sources invalidate products",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/cache.rs#source_edits_invalidate_and_embedded_files_are_supported"
           }
         ]
       },
@@ -586,6 +596,16 @@
           {
             "name": "Implement, test and document External asset cache",
             "status": "todo"
+          },
+          {
+            "name": "Binary glTF products are reused",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/cache.rs#cache_tracks_external_dependencies_and_rebuilds_after_changes"
+          },
+          {
+            "name": "Corrupt or unavailable cache is handled",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/cache.rs#corrupt_cache_is_rebuilt_and_unavailable_cache_does_not_block_import"
           }
         ]
       },

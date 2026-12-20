@@ -1,6 +1,10 @@
 //! Static triangle import for glTF 2.0 and GLB 2.0.
 
+mod cache;
+mod cache_product;
+mod digest;
 mod png;
+pub use cache::{import_gltf_cached, CacheState, CachedImport, SourceDependency};
 #[cfg(test)]
 mod tests;
 use gana_core::{Affine, Material, Mesh, MeshAsset, NormalTexture, Texture, MAX_TEXTURE_BYTES};
@@ -189,6 +193,22 @@ fn external_buffer(base: &Path, uri: &str) -> Result<Vec<u8>, String> {
     }
     read_file(&path, MAX_FILE)
 }
+#[derive(Clone, Copy)]
+enum SourceFiles<'a> {
+    Live(&'a Path),
+    Snapshot(&'a std::collections::BTreeMap<String, Vec<u8>>),
+}
+impl SourceFiles<'_> {
+    fn read(self, uri: &str) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Live(base) => external_buffer(base, uri),
+            Self::Snapshot(files) => files
+                .get(uri)
+                .cloned()
+                .ok_or_else(|| "Missing source dependency".into()),
+        }
+    }
+}
 fn base64(data: &str) -> Result<Vec<u8>, String> {
     fn digit(b: u8) -> Option<u8> {
         match b {
@@ -239,7 +259,11 @@ fn base64(data: &str) -> Result<Vec<u8>, String> {
     }
     Ok(out)
 }
-fn load_buffers(doc: &JsonValue, bin: Option<&[u8]>, base: &Path) -> Result<Vec<Vec<u8>>, String> {
+fn load_buffers(
+    doc: &JsonValue,
+    bin: Option<&[u8]>,
+    base: SourceFiles<'_>,
+) -> Result<Vec<Vec<u8>>, String> {
     let mut result = Vec::new();
     let mut total = 0usize;
     for (i, buf) in optional_array(&doc["buffers"], "buffers")?
@@ -262,7 +286,7 @@ fn load_buffers(doc: &JsonValue, bin: Option<&[u8]>, base: &Path) -> Result<Vec<
                 }
                 base64(encoded)?
             } else {
-                external_buffer(base, uri)?
+                base.read(uri)?
             }
         } else if i == 0 {
             bin.ok_or("Missing GLB binary buffer")?.to_vec()
@@ -424,7 +448,7 @@ fn texture_info(
     doc: &JsonValue,
     info: &JsonValue,
     buffers: &[Vec<u8>],
-    base: &Path,
+    base: SourceFiles<'_>,
     geometry: &mut Geometry,
 ) -> Result<Option<u32>, String> {
     if info.is_null() {
@@ -468,7 +492,7 @@ fn texture_info(
         } else if uri.starts_with("data:") {
             return Err("Only PNG base64 image data is supported".into());
         } else {
-            external_buffer(base, uri)?
+            base.read(uri)?
         }
     } else {
         if image["mimeType"].as_str() != Some("image/png") {
@@ -538,7 +562,7 @@ fn append_mesh(
     index: usize,
     world: Affine,
     geometry: &mut Geometry,
-    base_path: &Path,
+    base_path: SourceFiles<'_>,
 ) -> Result<(), String> {
     let mesh = &doc["meshes"][index];
     if mesh.is_null() {
@@ -728,7 +752,7 @@ fn convert(
     doc: &JsonValue,
     buffers: &[Vec<u8>],
     name: String,
-    base: &Path,
+    base: SourceFiles<'_>,
 ) -> Result<MeshAsset, String> {
     if doc["asset"]["version"].as_str() != Some("2.0") {
         return Err("Only glTF 2.0 is supported".into());
@@ -814,29 +838,38 @@ fn convert(
     MeshAsset::new(name, mesh)
 }
 
-/// Import a static triangle scene, material factors and PNG base color textures.
-pub fn import_gltf(path: &Path) -> Result<MeshAsset, String> {
-    let bytes = read_file(path, MAX_FILE)?;
+fn source_document<'a>(
+    bytes: &'a [u8],
+    path: &Path,
+) -> Result<(JsonValue, Option<&'a [u8]>), String> {
     let extension = path
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
     let (json_bytes, bin) = match extension.as_str() {
-        "glb" => unpack_glb(&bytes)?,
-        "gltf" => (bytes.as_slice(), None),
+        "glb" => unpack_glb(bytes)?,
+        "gltf" => (bytes, None),
         _ => return Err("Choose a .gltf or .glb file".into()),
     };
     let doc = parse_json(json_bytes)?;
     if doc["asset"]["version"].as_str() != Some("2.0") {
         return Err("Only glTF 2.0 is supported".into());
     }
-    let base = path.parent().unwrap_or_else(|| Path::new("."));
-    let buffers = load_buffers(&doc, bin, base)?;
-    let name = path
-        .file_stem()
+    Ok((doc, bin))
+}
+fn source_name(path: &Path) -> String {
+    path.file_stem()
         .unwrap_or_default()
         .to_string_lossy()
-        .into_owned();
-    convert(&doc, &buffers, name, base)
+        .into_owned()
+}
+
+/// Import a static triangle scene, material factors and PNG textures.
+pub fn import_gltf(path: &Path) -> Result<MeshAsset, String> {
+    let bytes = read_file(path, MAX_FILE)?;
+    let (doc, bin) = source_document(&bytes, path)?;
+    let files = SourceFiles::Live(path.parent().unwrap_or_else(|| Path::new(".")));
+    let buffers = load_buffers(&doc, bin, files)?;
+    convert(&doc, &buffers, source_name(path), files)
 }
