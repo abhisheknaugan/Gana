@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 pub const MAX_CELLS_PER_ITEM: u64 = 4096;
 const MAX_INDEX_ITEMS: usize = 100_000;
-const MAX_INDEX_REFERENCES: usize = 1_000_000;
+pub(crate) const MAX_INDEX_REFERENCES: usize = 1_000_000;
 pub const MAX_WORLD_INDEX_BYTES: usize = 16 * 1024 * 1024;
 
 /// Horizontal world coordinates. Cells include their lower edge and exclude their upper edge.
@@ -209,6 +209,10 @@ impl WorldPartition {
             }
         }
         Ok(cells)
+    }
+
+    pub(crate) fn cell_reference_count(&self, bounds: PartitionBounds) -> Result<usize, String> {
+        Ok(self.item_cells(bounds)?.len())
     }
 
     /// Insert or move an item. Invalid updates leave the previous index intact.

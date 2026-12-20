@@ -1884,6 +1884,11 @@
         "name": "Background streaming",
         "checks": [
           {
+            "name": "Plan streaming from hierarchy coverage bounds",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_stream.rs#catalog_streams_owner_when_child_overhang_is_near"
+          },
+          {
             "name": "Load cell payloads on a bounded worker",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_loader.rs#background_loader_bounds_work_and_discards_cancelled_results"

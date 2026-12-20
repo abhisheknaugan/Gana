@@ -262,3 +262,7 @@ The Windows editor exports a world index from the current scene using Export wor
 ## Scene cell ownership
 
 WorldSceneCells splits root hierarchies by root position, preserving object IDs, colliders, assets and complete prefab links. Children remain with their root across cell boundaries. Coverage bounds record overhangs. Global lighting and the scene graph remain in a separate scene. Cross-owner prefab links are rejected.
+
+## World cell catalog
+
+WorldCellCatalog indexes actual content bounds for each owning cell and serializes the coverage. The streaming planner can request an owner cell when a child extends into the observer's range. Catalog searches use a spatial index and retain the existing ticket and residency limits.

@@ -12,6 +12,10 @@ pub struct WorldSceneCells {
 }
 
 impl WorldSceneCells {
+    pub fn catalog(&self) -> Result<crate::WorldCellCatalog, String> {
+        crate::WorldCellCatalog::new(self.cell_size, self.coverage.clone())
+    }
+
     pub fn split(scene: &Scene, cell_size: f64) -> Result<Self, String> {
         scene.validate_assets()?;
         scene.validate_box_colliders()?;

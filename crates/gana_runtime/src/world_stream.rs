@@ -1,4 +1,4 @@
-use gana_core::{CellCoord, WorldPartition};
+use gana_core::{CellCoord, PartitionBounds, WorldCellCatalog, WorldPartition};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,10 +56,18 @@ pub struct WorldStreamer {
 
 impl WorldStreamer {
     pub fn new(partition: &WorldPartition, config: StreamConfig) -> Result<Self, String> {
+        Self::with_cell_size(partition.cell_size(), config)
+    }
+
+    pub fn for_catalog(catalog: &WorldCellCatalog, config: StreamConfig) -> Result<Self, String> {
+        Self::with_cell_size(catalog.cell_size(), config)
+    }
+
+    fn with_cell_size(cell_size: f64, config: StreamConfig) -> Result<Self, String> {
         config.validate()?;
         Ok(Self {
             config,
-            cell_size: partition.cell_size(),
+            cell_size,
             resident: BTreeSet::new(),
             pending: BTreeMap::new(),
             next_ticket: 1,
@@ -92,20 +100,49 @@ impl WorldStreamer {
             return Err("Partition cell size changed".into());
         }
         partition.cell_at(observer)?;
+        let cells = partition
+            .cells_near(observer, self.config.unload_distance)?
+            .into_iter()
+            .map(|cell| (cell, partition.cell_bounds(cell)))
+            .collect();
+        self.plan_bounds(cells, observer)
+    }
+
+    /// Plan using actual content bounds, so a hierarchy can extend beyond its owner cell.
+    pub fn plan_catalog(
+        &mut self,
+        catalog: &WorldCellCatalog,
+        observer: [f64; 2],
+    ) -> Result<StreamPlan, String> {
+        if self.cell_size != catalog.cell_size() {
+            return Err("Partition cell size changed".into());
+        }
+        let cells = catalog
+            .near(observer, self.config.unload_distance)?
+            .into_iter()
+            .filter_map(|cell| catalog.coverage(cell).map(|bounds| (cell, bounds)))
+            .collect();
+        self.plan_bounds(cells, observer)
+    }
+
+    fn plan_bounds(
+        &mut self,
+        cells: Vec<(CellCoord, PartitionBounds)>,
+        observer: [f64; 2],
+    ) -> Result<StreamPlan, String> {
         let mut next = self.clone();
-        let result = next.plan_inner(partition, observer)?;
+        let result = next.plan_inner(cells, observer)?;
         *self = next;
         Ok(result)
     }
 
     fn plan_inner(
         &mut self,
-        partition: &WorldPartition,
+        cells: Vec<(CellCoord, PartitionBounds)>,
         observer: [f64; 2],
     ) -> Result<StreamPlan, String> {
         let mut candidates = Vec::new();
-        for cell in partition.cells_near(observer, self.config.unload_distance)? {
-            let bounds = partition.cell_bounds(cell);
+        for (cell, bounds) in cells {
             let dx = (bounds.min[0] - observer[0])
                 .max(0.)
                 .max(observer[0] - bounds.max[0]);
@@ -204,6 +241,35 @@ impl WorldStreamer {
 mod tests {
     use super::*;
     use gana_core::PartitionBounds;
+
+    #[test]
+    fn catalog_streams_owner_when_child_overhang_is_near() {
+        let owner = CellCoord { x: -3, z: 0 };
+        let coverage = PartitionBounds::new([-29., 1.], [15., 2.]).unwrap();
+        let catalog = WorldCellCatalog::new(10., [(owner, coverage)].into()).unwrap();
+        let mut streamer = WorldStreamer::for_catalog(
+            &catalog,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 5.,
+                max_resident: 1,
+                max_in_flight: 1,
+            },
+        )
+        .unwrap();
+        let plan = streamer.plan_catalog(&catalog, [14., 1.]).unwrap();
+        assert_eq!(plan.requests[0].cell, owner);
+        assert!(streamer.complete(plan.requests[0], true));
+        assert!(streamer
+            .plan_catalog(&catalog, [19., 1.])
+            .unwrap()
+            .requests
+            .is_empty());
+        assert_eq!(
+            streamer.plan_catalog(&catalog, [30., 1.]).unwrap().requests[0].action,
+            StreamAction::Unload
+        );
+    }
 
     fn setup() -> (WorldPartition, WorldStreamer) {
         let mut p = WorldPartition::new(10.).unwrap();

@@ -1,0 +1,137 @@
+use crate::world_partition::MAX_INDEX_REFERENCES;
+use crate::{CellCoord, PartitionBounds, WorldPartition, MAX_WORLD_INDEX_BYTES};
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+/// Maps each owning cell to its actual content bounds, including hierarchy overhangs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorldCellCatalog {
+    cell_size: f64,
+    coverage: BTreeMap<CellCoord, PartitionBounds>,
+    index: WorldPartition,
+    owners: Vec<CellCoord>,
+}
+
+impl WorldCellCatalog {
+    pub fn new(
+        cell_size: f64,
+        coverage: BTreeMap<CellCoord, PartitionBounds>,
+    ) -> Result<Self, String> {
+        if coverage.len() > 100_000 {
+            return Err("Too many world cells".into());
+        }
+        let mut index = WorldPartition::new(cell_size)?;
+        let mut owners = Vec::with_capacity(coverage.len());
+        let mut references = 0;
+        for (&cell, &bounds) in &coverage {
+            references += index.cell_reference_count(bounds)?;
+            if references > MAX_INDEX_REFERENCES {
+                return Err("World catalog exceeds reference limit".into());
+            }
+            owners.push(cell);
+            index.insert(owners.len() as u64, bounds)?;
+        }
+        Ok(Self {
+            cell_size,
+            coverage,
+            index,
+            owners,
+        })
+    }
+
+    pub fn cell_size(&self) -> f64 {
+        self.cell_size
+    }
+
+    pub fn coverage(&self, cell: CellCoord) -> Option<PartitionBounds> {
+        self.coverage.get(&cell).copied()
+    }
+
+    pub fn cells(&self) -> impl Iterator<Item = CellCoord> + '_ {
+        self.coverage.keys().copied()
+    }
+
+    /// Find owner cells whose content bounds intersect a horizontal search square.
+    pub fn near(&self, point: [f64; 2], distance: f64) -> Result<Vec<CellCoord>, String> {
+        if !point.iter().all(|v| v.is_finite()) || !distance.is_finite() || distance < 0. {
+            return Err("Invalid world catalog search".into());
+        }
+        let bounds =
+            PartitionBounds::new(point.map(|v| v - distance), point.map(|v| v + distance))?;
+        Ok(self
+            .index
+            .query(bounds)?
+            .into_iter()
+            .map(|id| self.owners[id as usize - 1])
+            .collect())
+    }
+
+    pub fn encode(&self) -> Result<String, String> {
+        let mut text = format!("gana-world-catalog 1\ncell-size {}\n", self.cell_size);
+        for (cell, b) in &self.coverage {
+            writeln!(
+                &mut text,
+                "cell {} {} {} {} {} {}",
+                cell.x, cell.z, b.min[0], b.min[1], b.max[0], b.max[1]
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        if text.len() > MAX_WORLD_INDEX_BYTES {
+            return Err("World catalog exceeds limits".into());
+        }
+        Ok(text)
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        if text.len() > MAX_WORLD_INDEX_BYTES {
+            return Err("World catalog exceeds limits".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-world-catalog 1") {
+            return Err("Unsupported world catalog format".into());
+        }
+        let size = lines
+            .next()
+            .and_then(|s| s.strip_prefix("cell-size "))
+            .and_then(|s| s.parse::<f64>().ok())
+            .ok_or("Invalid world cell size")?;
+        let mut coverage = BTreeMap::new();
+        for line in lines {
+            if coverage.len() >= 100_000 {
+                return Err("Too many world cells".into());
+            }
+            let parts: Vec<_> = line.split_whitespace().collect();
+            let ["cell", x, z, x0, z0, x1, z1] = parts.as_slice() else {
+                return Err("Invalid world catalog record".into());
+            };
+            let cell = CellCoord {
+                x: x.parse().map_err(|_| "Invalid cell coordinate")?,
+                z: z.parse().map_err(|_| "Invalid cell coordinate")?,
+            };
+            let number = |s: &str| s.parse::<f64>().map_err(|_| "Invalid world bound");
+            let bounds =
+                PartitionBounds::new([number(x0)?, number(z0)?], [number(x1)?, number(z1)?])?;
+            if coverage.insert(cell, bounds).is_some() {
+                return Err("Duplicate world cell".into());
+            }
+        }
+        Self::new(size, coverage)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_finds_overhanging_content_and_round_trips() {
+        let owner = CellCoord { x: -3, z: 0 };
+        let bounds = PartitionBounds::new([-29., 1.], [15., 2.]).unwrap();
+        let catalog = WorldCellCatalog::new(10., [(owner, bounds)].into()).unwrap();
+        assert_eq!(catalog.near([14., 1.], 1.).unwrap(), vec![owner]);
+        assert!(catalog.near([100., 0.], 1.).unwrap().is_empty());
+        let text = catalog.encode().unwrap();
+        assert_eq!(WorldCellCatalog::decode(&text).unwrap(), catalog);
+        assert!(WorldCellCatalog::decode(&(text + "cell -3 0 0 0 1 1\n")).is_err());
+    }
+}
