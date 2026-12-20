@@ -46,6 +46,7 @@ On Windows, the editor command opens the native editor window. On other platform
 | Import a mesh | Click Import in the Scene panel or press Ctrl+I |
 | Refresh an imported mesh | Select an instance, then search Reimport source with Ctrl+P |
 | Find a moved source file | Select an instance, then search Relink source with Ctrl+P |
+| Inspect source files | Select an instance, then search Inspect source dependencies with Ctrl+P |
 | Place an imported mesh | Open Assets and click a mesh |
 | Set a parent | Select the child, press P, then click the parent in Scene |
 | Remove a parent | Search for Clear parent |

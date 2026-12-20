@@ -32,6 +32,7 @@ pub enum Command {
     ImportMesh,
     ReimportSource,
     RelinkSource,
+    InspectDependencies,
     SceneLighting,
     DockLeft,
     DockRight,
@@ -46,7 +47,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 33] = [
+pub const COMMANDS: [(Command, &str, &str); 34] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -68,6 +69,11 @@ pub const COMMANDS: [(Command, &str, &str); 33] = [
     (Command::ImportMesh, "Import mesh", "Ctrl+I"),
     (Command::ReimportSource, "Reimport source", ""),
     (Command::RelinkSource, "Relink source", ""),
+    (
+        Command::InspectDependencies,
+        "Inspect source dependencies",
+        "",
+    ),
     (Command::SceneLighting, "Scene lighting", ""),
     (Command::DockLeft, "Dock panels left", ""),
     (Command::DockRight, "Dock panels right", ""),

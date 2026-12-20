@@ -4,7 +4,10 @@ mod cache;
 mod cache_product;
 mod digest;
 mod png;
-pub use cache::{import_gltf_cached, CacheState, CachedImport, SourceDependency};
+pub use cache::{
+    import_gltf_cached, inspect_gltf_dependencies, CacheState, CachedImport, DependencyInspection,
+    SourceDependency,
+};
 #[cfg(test)]
 mod tests;
 use gana_core::{Affine, Material, Mesh, MeshAsset, NormalTexture, Texture, MAX_TEXTURE_BYTES};

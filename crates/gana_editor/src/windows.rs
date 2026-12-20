@@ -267,6 +267,40 @@ fn refresh_source(hwnd: Handle, e: &mut Editor, relink: bool) {
         }
     }
 }
+fn inspect_dependencies(hwnd: Handle, e: &mut Editor) {
+    let Some(source) = e.selected_source() else {
+        e.status = "Select an object with a source first".into();
+        return;
+    };
+    match gana_assets::inspect_gltf_dependencies(std::path::Path::new(&source.path)) {
+        Ok(dependencies) => {
+            let mut message = format!("{}\n\n{} external files", source.path, dependencies.len());
+            for dependency in dependencies.iter().take(50) {
+                let uri: String = dependency.uri.chars().take(180).collect();
+                match &dependency.fingerprint {
+                    Ok(hash) => message.push_str(&format!("\n{uri} -- {hash}")),
+                    Err(error) => message.push_str(&format!("\n{uri} -- unavailable: {error}")),
+                }
+            }
+            if dependencies.len() > 50 {
+                message.push_str("\nAdditional files omitted from this view.");
+            }
+            unsafe {
+                MessageBoxW(
+                    hwnd,
+                    wide(&message).as_ptr(),
+                    wide("Source dependencies").as_ptr(),
+                    0x40,
+                );
+            }
+            e.status = format!("Inspected {} external files", dependencies.len());
+        }
+        Err(error) => {
+            e.status = "Dependency inspection failed".into();
+            alert(hwnd, &error);
+        }
+    }
+}
 fn new_scene(hwnd: Handle, e: &mut Editor) {
     if can_discard(hwnd, e) {
         e.replace_scene(Scene::default(), None);
@@ -318,6 +352,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ImportMesh => import_mesh(hwnd, e),
         Command::ReimportSource => refresh_source(hwnd, e, false),
         Command::RelinkSource => refresh_source(hwnd, e, true),
+        Command::InspectDependencies => inspect_dependencies(hwnd, e),
         Command::SceneLighting => e.show_lighting(),
         Command::DockLeft => {
             e.dock.join_inspector();

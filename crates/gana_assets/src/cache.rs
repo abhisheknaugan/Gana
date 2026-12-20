@@ -23,6 +23,52 @@ pub struct SourceDependency {
     pub fingerprint: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DependencyInspection {
+    pub uri: String,
+    /// Fingerprint of the current file when it can be read safely.
+    pub fingerprint: Result<String, String>,
+}
+
+/// Inspect declared external files without converting the mesh or writing a cache entry.
+pub fn inspect_gltf_dependencies(path: &Path) -> Result<Vec<DependencyInspection>, String> {
+    let bytes = read_file(path, MAX_FILE)?;
+    let (doc, _) = source_document(&bytes, path)?;
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut uris = std::collections::BTreeSet::new();
+    for collection in ["buffers", "images"] {
+        for entry in optional_array(&doc[collection], collection)? {
+            if let Some(uri) = entry["uri"].as_str() {
+                if !uri.starts_with("data:") {
+                    uris.insert(uri.to_owned());
+                }
+                if uris.len() > 4096 {
+                    return Err("Too many external dependencies".into());
+                }
+            }
+        }
+    }
+    let mut total = 0usize;
+    Ok(uris
+        .into_iter()
+        .map(|uri| {
+            let fingerprint = if total >= MAX_SNAPSHOT_BYTES {
+                Err("Dependency inspection exceeds 256 MB".into())
+            } else {
+                super::external_buffer(base, &uri).and_then(|bytes| {
+                    total = total
+                        .checked_add(bytes.len())
+                        .ok_or("Dependency size overflow")?;
+                    if total > MAX_SNAPSHOT_BYTES {
+                        return Err("Dependency inspection exceeds 256 MB".into());
+                    }
+                    Ok(digest::hex(&digest::fingerprint(&bytes)))
+                })
+            };
+            DependencyInspection { uri, fingerprint }
+        })
+        .collect())
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CacheState {
     Hit,
     Built,
@@ -208,6 +254,26 @@ mod tests {
         let path = dir.join("model.gltf");
         fs::write(&path, doc.dump()).unwrap();
         path
+    }
+    #[test]
+    fn inspection_reports_missing_and_unsafe_dependencies() {
+        let dir = TestDir::new();
+        let source = external_fixture(&dir.0);
+        let initial = inspect_gltf_dependencies(&source).unwrap();
+        assert_eq!(initial.len(), 3);
+        assert!(initial.iter().all(|d| d.fingerprint.is_ok()));
+        let mut doc = json::parse(&fs::read_to_string(&source).unwrap()).unwrap();
+        doc["images"][0]["uri"] = "missing.png".into();
+        doc["images"][1]["uri"] = "../outside.png".into();
+        fs::write(&source, doc.dump()).unwrap();
+        let inspected = inspect_gltf_dependencies(&source).unwrap();
+        assert_eq!(
+            inspected.iter().filter(|d| d.fingerprint.is_err()).count(),
+            2
+        );
+        assert!(inspected
+            .iter()
+            .any(|d| d.uri == "mesh.bin" && d.fingerprint.is_ok()));
     }
     #[test]
     fn cache_tracks_external_dependencies_and_rebuilds_after_changes() {

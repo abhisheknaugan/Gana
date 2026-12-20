@@ -54,6 +54,8 @@ The cache is disposable. Scenes still embed imported meshes and can be opened wi
 
 Select an imported object and search for Reimport source with Ctrl+P to refresh all instances of its mesh. Use Relink source to choose a moved file and rebuild from it. Both operations support undo and redo. Scenes store the original source path, which can reveal local folder names if the scene is shared. The embedded mesh remains usable if the source is missing. Older scenes without source links remain readable but cannot use these commands. File watching and automatic refresh are planned.
 
+Inspect source dependencies lists the declared external buffers and images with their current fingerprints or read errors. It does not convert the mesh. Embedded data is omitted, and the dialog displays up to 50 entries. Paths outside the model folder are rejected.
+
 To compare direct and cached conversion in release mode, run
 
 ```sh

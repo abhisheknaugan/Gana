@@ -526,6 +526,11 @@
             "name": "Source reimport supports undo and redo",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#reimport_source_can_be_undone"
+          },
+          {
+            "name": "Dependency inspection reports missing and unsafe files",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/cache.rs#inspection_reports_missing_and_unsafe_dependencies"
           }
         ]
       },
