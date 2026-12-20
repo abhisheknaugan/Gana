@@ -58,6 +58,7 @@ struct Window {
     normal_smoke: bool,
     metallic_roughness_smoke: bool,
     lighting_smoke: bool,
+    pbr_smoke: bool,
     shadow_smoke: bool,
     cascade_smoke: bool,
     cascade_bench: bool,
@@ -1240,6 +1241,29 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some("Metallic-roughness map did not change the rendered image".into());
                         }
                     }
+                    if win.pbr_smoke && !win.painted {
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let width = geometry.viewport_width;
+                        let height = (h - TOP - BOTTOM).max(1);
+                        let mut images = Vec::new();
+                        for (roughness, metallic) in [(0.12, 0.), (0.9, 0.), (0.12, 1.)] {
+                            let material = win.editor.scene.objects[0].material.as_mut().unwrap();
+                            material.roughness = roughness;
+                            material.metallic = metallic;
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut pixels = vec![0u8; width as usize * height as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                            images.push(pixels);
+                        }
+                        for other in &images[1..] {
+                            let different = images[0].as_chunks::<4>().0.iter().zip(other.as_chunks::<4>().0.iter())
+                                .filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 8)).count();
+                            println!("PBR smoke test -- {different} differing pixels");
+                            if different < 100 {
+                                win.smoke_error = Some("PBR material changes were not visible".into());
+                            }
+                        }
+                    }
                     if win.lighting_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let vw = geometry.viewport_width;
@@ -1849,6 +1873,7 @@ pub fn run() -> Result<(), String> {
     let metallic_roughness_smoke = std::env::args().any(|a| a == "--metallic-roughness-smoke-test");
     let project_smoke = std::env::args().any(|a| a == "--project-assets-smoke-test");
     let smooth_smoke = std::env::args().any(|a| a == "--smooth-smoke-test");
+    let pbr_smoke = std::env::args().any(|a| a == "--pbr-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
     let cascade_bench = std::env::args().any(|a| a == "--cascade-bench");
     let cascade_smoke = std::env::args().any(|a| a == "--cascade-smoke-test");
@@ -1941,6 +1966,20 @@ pub fn run() -> Result<(), String> {
     if shadow_smoke {
         editor.selected = None;
         editor.scene.lighting.direction = [1., 1., 0.];
+    }
+    if pbr_smoke {
+        editor.scene = Scene::default();
+        editor.selected = None;
+        editor.scene.lighting.shadows = false;
+        let asset =
+            gana_assets::import_gltf(std::path::Path::new("examples/assets/smooth-sphere.gltf"))?;
+        editor.import_asset(asset);
+        editor.selected = None;
+        editor.scene.objects[0].material = Some(gana_core::Material {
+            base_color: [0.7, 0.25, 0.08, 1.],
+            roughness: 0.12,
+            metallic: 0.,
+        });
     }
     if lighting_smoke {
         editor.selected = None;
@@ -2142,6 +2181,7 @@ pub fn run() -> Result<(), String> {
             || metallic_roughness_smoke
             || project_smoke
             || smooth_smoke
+            || pbr_smoke
             || lighting_smoke
             || cascade_smoke
             || shadow_smoke
@@ -2166,6 +2206,7 @@ pub fn run() -> Result<(), String> {
                 normal_smoke: normal_smoke || smooth_smoke || metallic_roughness_smoke,
                 metallic_roughness_smoke,
                 lighting_smoke,
+                pbr_smoke,
                 shadow_smoke,
                 cascade_smoke,
                 cascade_bench,

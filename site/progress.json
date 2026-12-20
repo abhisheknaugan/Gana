@@ -827,6 +827,16 @@
             "evidence": "crates/gana_editor/src/windows.rs#cascade_bench"
           },
           {
+            "name": "Scale shadow bias with map depth and resolution",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/shadows.rs#depth_bias_tracks_map_resolution_and_depth_range"
+          },
+          {
+            "name": "Interpolate shadow comparisons across texel boundaries",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/normal_preview.rs#sample_shadow"
+          },
+          {
             "name": "Cascaded production shadows",
             "status": "todo"
           }
@@ -863,6 +873,16 @@
       {
         "name": "Physically based materials",
         "checks": [
+          {
+            "name": "Preview GGX metallic-roughness direct lighting",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/normal_preview.rs#ggx_distribution"
+          },
+          {
+            "name": "Compare roughness and metallic changes on Windows",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#pbr_smoke"
+          },
           {
             "name": "Implement, test and document Physically based materials",
             "status": "todo"

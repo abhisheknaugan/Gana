@@ -29,6 +29,7 @@ struct Map {
     key: Option<u64>,
     input_key: Option<u64>,
     world_to_texture: [f32; 16],
+    bias_scale: f32,
 }
 thread_local! {
     static MAPS: RefCell<Option<Vec<Map>>> = const { RefCell::new(None) };
@@ -117,6 +118,7 @@ unsafe fn initialize(size: i32) -> Option<Map> {
         key: None,
         input_key: None,
         world_to_texture: [0.; 16],
+        bias_scale: 0.,
     })
 }
 
@@ -225,6 +227,7 @@ pub struct Binding {
     pub textures: [u32; 3],
     pub matrices: [[f32; 16]; 3],
     pub texel: f32,
+    pub bias_scales: [f32; 3],
     pub splits: [f32; 3],
     pub count: i32,
 }
@@ -326,6 +329,17 @@ fn cascade_clip(
     matrix.iter().all(|v| v.is_finite()).then_some(matrix)
 }
 
+/// Normalized depth change for one light-space texel.
+fn depth_per_texel(clip: [f32; 16], size: i32) -> f32 {
+    let row_length = |row: usize| V3(clip[row], clip[4 + row], clip[8 + row]).length();
+    let xy = row_length(0).max(row_length(1));
+    if xy > 0. && size > 0 {
+        (row_length(2) / (size as f32 * xy)).max(0.000001)
+    } else {
+        0.000001
+    }
+}
+
 fn release(map: Map) {
     unsafe {
         (map.delete)(1, &map.framebuffer);
@@ -411,6 +425,7 @@ pub fn update(
             let key = hash.finish();
             if map.key == Some(key) { continue; }
             map.world_to_texture = multiply(bias, clip);
+            map.bias_scale = depth_per_texel(clip, map.size);
             unsafe {
                 (map.bind)(FRAMEBUFFER, map.framebuffer);
                 glViewport(0, 0, map.size, map.size);
@@ -456,6 +471,7 @@ pub fn binding(camera: Camera) -> Option<Binding> {
                 multiply(maps[i.min(maps.len() - 1)].world_to_texture, eye_to_world)
             }),
             texel: 1. / maps[0].size as f32,
+            bias_scales: std::array::from_fn(|i| maps[i.min(maps.len() - 1)].bias_scale),
             splits: SPLITS,
             count: maps.len() as i32,
         })
@@ -608,6 +624,19 @@ mod tests {
             }
         }
         assert!(cascade_clip(&scene, &[Affine::default()], camera, 0., 0.05, 12., 1024).is_none());
+    }
+
+    #[test]
+    fn depth_bias_tracks_map_resolution_and_depth_range() {
+        let mut clip = [0.; 16];
+        clip[0] = 2.;
+        clip[5] = 2.;
+        clip[10] = 4.;
+        let bias = depth_per_texel(clip, 1024);
+        assert!((bias - 2. / 1024.).abs() < 0.000001);
+        assert!((depth_per_texel(clip, 2048) - bias * 0.5).abs() < 0.000001);
+        clip[10] *= 0.5;
+        assert!((depth_per_texel(clip, 1024) - bias * 0.5).abs() < 0.000001);
     }
 
     #[test]

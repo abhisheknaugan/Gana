@@ -79,6 +79,7 @@ uniform mat4 world_shadow;
 uniform mat4 world_shadow1;
 uniform mat4 world_shadow2;
 uniform vec3 shadow_splits;
+uniform vec3 shadow_bias_scales;
 uniform int shadow_count;
 uniform float shadow_texel;
 uniform int has_shadow;
@@ -86,41 +87,68 @@ uniform int shadow_only;
 varying vec3 eye_pos;
 varying vec3 eye_normal;
 varying vec2 uv;
-float sample_shadow(sampler2D map, mat4 matrix, float slope) {
+float sample_shadow(sampler2D map, mat4 matrix, float slope, float bias_scale) {
     vec3 p = (matrix * vec4(eye_pos, 1.0)).xyz;
     if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
-    float bias = max(0.0008, 0.003 * (1.0 - slope));
-    float lit = 0.0;
-    for (int y = 0; y < 2; ++y) {
-        for (int x = 0; x < 2; ++x) {
-            vec2 offset = (vec2(float(x), float(y)) - 0.5) * shadow_texel;
-            float depth = texture2D(map, p.xy + offset).r;
-            lit += (depth >= 0.99999 || p.z - bias <= depth) ? 1.0 : 0.0;
-        }
-    }
-    return lit * 0.25;
+    float bias = bias_scale * (0.5 + 1.5 * (1.0 - slope));
+    // Bilinear comparison filtering keeps the four taps continuous across texel edges.
+    vec2 texel_position = p.xy / shadow_texel - 0.5;
+    vec2 fraction = fract(texel_position);
+    vec2 origin = (floor(texel_position) + 0.5) * shadow_texel;
+    float d00 = texture2D(map, origin).r;
+    float d10 = texture2D(map, origin + vec2(shadow_texel, 0.0)).r;
+    float d01 = texture2D(map, origin + vec2(0.0, shadow_texel)).r;
+    float d11 = texture2D(map, origin + vec2(shadow_texel)).r;
+    float z = p.z - bias;
+    float a = (d00 >= 0.99999 || z <= d00) ? 1.0 : 0.0;
+    float b = (d10 >= 0.99999 || z <= d10) ? 1.0 : 0.0;
+    float c = (d01 >= 0.99999 || z <= d01) ? 1.0 : 0.0;
+    float d = (d11 >= 0.99999 || z <= d11) ? 1.0 : 0.0;
+    return mix(mix(a, b, fraction.x), mix(c, d, fraction.x), fraction.y);
 }
 float visibility(float slope) {
     if (has_shadow == 0) return 1.0;
     float depth = -eye_pos.z;
-    if (shadow_count < 2) return sample_shadow(shadow_map, world_shadow, slope);
-    if (depth < shadow_splits.x * 0.9) return sample_shadow(shadow_map, world_shadow, slope);
+    if (shadow_count < 2) return sample_shadow(shadow_map, world_shadow, slope, shadow_bias_scales.x);
+    if (depth < shadow_splits.x * 0.9) return sample_shadow(shadow_map, world_shadow, slope, shadow_bias_scales.x);
     if (depth < shadow_splits.x) {
-        return mix(sample_shadow(shadow_map, world_shadow, slope),
-                   sample_shadow(shadow_map1, world_shadow1, slope),
+        return mix(sample_shadow(shadow_map, world_shadow, slope, shadow_bias_scales.x),
+                   sample_shadow(shadow_map1, world_shadow1, slope, shadow_bias_scales.y),
                    smoothstep(shadow_splits.x * 0.9, shadow_splits.x, depth));
     }
-    if (depth < shadow_splits.y * 0.9) return sample_shadow(shadow_map1, world_shadow1, slope);
+    if (depth < shadow_splits.y * 0.9) return sample_shadow(shadow_map1, world_shadow1, slope, shadow_bias_scales.y);
     if (depth < shadow_splits.y) {
-        return mix(sample_shadow(shadow_map1, world_shadow1, slope),
-                   sample_shadow(shadow_map2, world_shadow2, slope),
+        return mix(sample_shadow(shadow_map1, world_shadow1, slope, shadow_bias_scales.y),
+                   sample_shadow(shadow_map2, world_shadow2, slope, shadow_bias_scales.z),
                    smoothstep(shadow_splits.y * 0.9, shadow_splits.y, depth));
     }
     if (depth >= shadow_splits.z) return 1.0;
-    return mix(sample_shadow(shadow_map2, world_shadow2, slope), 1.0,
+    return mix(sample_shadow(shadow_map2, world_shadow2, slope, shadow_bias_scales.z), 1.0,
                smoothstep(shadow_splits.z * 0.9, shadow_splits.z, depth));
 }
 
+// GGX distribution and height-correlated Smith visibility.
+const float PI = 3.14159265;
+vec3 srgb_to_linear(vec3 c) {
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+vec3 linear_to_srgb(vec3 c) {
+    c = max(c, vec3(0.0));
+    return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+}
+vec3 fresnel_schlick(float cosine, vec3 f0) {
+    float f = pow(1.0 - clamp(cosine, 0.0, 1.0), 5.0);
+    return f0 + (1.0 - f0) * f;
+}
+float ggx_distribution(float nh, float alpha2) {
+    float d = nh * nh * (alpha2 - 1.0) + 1.0;
+    return alpha2 / max(PI * d * d, 0.000000000001);
+}
+float smith_visibility(float nv, float nl, float alpha2) {
+    float v = nl * sqrt(nv * nv * (1.0 - alpha2) + alpha2);
+    float l = nv * sqrt(nl * nl * (1.0 - alpha2) + alpha2);
+    return 0.5 / max(v + l, 0.000001);
+}
 void main() {
     vec3 n = normalize(eye_normal);
     if (has_normal != 0) {
@@ -142,11 +170,8 @@ void main() {
         }
       }
     }
-    vec3 color = base_color.rgb;
-    if (has_base != 0) color *= pow(texture2D(base_map, uv).rgb, vec3(2.2));
     vec3 light = normalize(light_direction);
     vec3 view = normalize(-eye_pos);
-    vec3 half_dir = normalize(light + view);
     float diffuse = max(dot(n, light), 0.0);
     float shadow = visibility(diffuse);
     if (shadow_only != 0) {
@@ -155,6 +180,8 @@ void main() {
         gl_FragColor = vec4(0.0, 0.0, 0.0, (1.0 - shadow) * 0.8 * strength);
         return;
     }
+    vec3 color = base_color.rgb;
+    if (has_base != 0) color *= srgb_to_linear(texture2D(base_map, uv).rgb);
     float r = roughness;
     float m = metallic;
     if (has_metallic_roughness != 0) {
@@ -162,10 +189,27 @@ void main() {
         r *= mr_sample.x;
         m *= mr_sample.y;
     }
-    float spec = diffuse > 0.0 ? pow(max(dot(n, half_dir), 0.0), mix(96.0, 4.0, r)) : 0.0;
-    vec3 lit = color * (ambient + (1.0 - ambient) * diffuse * light_intensity * shadow) * (1.0 - 0.65 * m);
-    lit += mix(vec3(0.04), color, m) * spec * light_intensity * shadow;
-    gl_FragColor = vec4(pow(clamp(lit, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+    r = clamp(r, 0.045, 1.0);
+    m = clamp(m, 0.0, 1.0);
+    vec3 f0 = mix(vec3(0.04), color, m);
+    vec3 direct = vec3(0.0);
+    float nv = max(dot(n, view), 0.0);
+    vec3 half_sum = light + view;
+    if (diffuse > 0.0 && nv > 0.0 && dot(half_sum, half_sum) > 0.000001) {
+        vec3 h = normalize(half_sum);
+        float nh = max(dot(n, h), 0.0);
+        float vh = max(dot(view, h), 0.0);
+        float alpha = r * r;
+        float alpha2 = alpha * alpha;
+        vec3 f = fresnel_schlick(vh, f0);
+        vec3 specular = ggx_distribution(nh, alpha2) * smith_visibility(nv, diffuse, alpha2) * f;
+        vec3 lambert = (1.0 - f) * (1.0 - m) * color / PI;
+        // Preview intensity is normalized so a white diffuse surface has unit response.
+        direct = (lambert + specular) * diffuse * PI * light_intensity * shadow;
+    }
+    // Constant ambient is a preview approximation until environment lighting is available.
+    vec3 indirect = ambient * mix(color, f0 * (1.0 - 0.5 * r), m);
+    gl_FragColor = vec4(linear_to_srgb(clamp(direct + indirect, 0.0, 1.0)), 1.0);
 }
 "#;
 
@@ -219,6 +263,7 @@ struct Api {
     world_shadow: [i32; 3],
     extra_shadow_maps: [i32; 2],
     shadow_splits: i32,
+    shadow_bias_scales: i32,
     shadow_count: i32,
 }
 
@@ -364,6 +409,7 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         ],
         extra_shadow_maps: [loc("shadow_map1"), loc("shadow_map2")],
         shadow_splits: loc("shadow_splits"),
+        shadow_bias_scales: loc("shadow_bias_scales"),
         shadow_count: loc("shadow_count"),
     })
 }
@@ -461,6 +507,8 @@ pub fn enable_mode(
                 (api.uniform1i)(api.extra_shadow_maps[0], 4);
                 (api.uniform1i)(api.extra_shadow_maps[1], 5);
                 (api.uniform1i)(api.shadow_count, shadow.count);
+                let [x, y, z] = shadow.bias_scales;
+                (api.uniform3f)(api.shadow_bias_scales, x, y, z);
                 let [a, b, c] = shadow.splits;
                 (api.uniform3f)(api.shadow_splits, a, b, c);
                 (api.uniform1f)(api.shadow_texel, shadow.texel);

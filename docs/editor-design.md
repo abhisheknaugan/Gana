@@ -50,3 +50,5 @@ The preview caches a bounds hierarchy across camera movement. Small object moves
 Repeated imported meshes share shadow draws when the driver supports instancing. Offscreen objects can still cast shadows.
 
 The preview automatically adjusts shadow cascades as the camera moves. The existing light quality buttons set the resolution of each cascade.
+
+Material roughness and metallic values affect direct lighting in the viewport. Shadow filtering and bias adjust automatically with cascade resolution.
