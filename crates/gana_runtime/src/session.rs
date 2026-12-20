@@ -214,7 +214,19 @@ impl PlaySession {
         yaw: f32,
         pitch: f32,
     ) -> Result<crate::CameraPose, String> {
-        rig.pose(&self.scene, self.render_position(), yaw, pitch)
+        let dynamic = if rig.mode == crate::CameraMode::ThirdPerson {
+            self.dynamics.as_ref().map(CollisionWorld::dynamic_queries)
+        } else {
+            None
+        };
+        rig.pose_cached(
+            &self.scene,
+            &self.terrain,
+            [self.colliders.as_ref(), dynamic.as_ref()],
+            self.render_position(),
+            yaw,
+            pitch,
+        )
     }
     pub fn paused(&self) -> bool {
         self.paused
@@ -577,5 +589,35 @@ mod tests {
             play.advance(1. / 60.).unwrap();
         }
         assert!((play.scene().objects[1].transform.position[1] - 3.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn follow_camera_avoids_dynamic_boxes() {
+        use gana_core::{BoxBody, SceneObject, Transform};
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Box".into(),
+            transform: Transform {
+                position: [0., 1.6, -2.],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        });
+        let play = PlaySession::new_with_colliders(&scene, [0.; 3], &scene.box_colliders).unwrap();
+        let rig = crate::CameraRig {
+            mode: crate::CameraMode::ThirdPerson,
+            ..Default::default()
+        };
+        let pose = play.camera_pose(&rig, 0., 0.).unwrap();
+        assert!((pose.position[2] + 1.3).abs() < 0.001);
     }
 }

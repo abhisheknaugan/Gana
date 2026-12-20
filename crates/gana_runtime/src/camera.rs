@@ -1,3 +1,4 @@
+use crate::{CollisionWorld, TerrainCollision};
 use gana_core::Scene;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,10 +33,34 @@ pub struct CameraPose {
 }
 
 impl CameraRig {
-    /// Follow a feet position. Third-person obstruction tests currently use terrain only.
+    /// Follow a feet position using terrain obstruction.
     pub fn pose(
         &self,
         scene: &Scene,
+        feet: [f32; 3],
+        yaw: f32,
+        pitch: f32,
+    ) -> Result<CameraPose, String> {
+        self.pose_internal(scene, None, [None, None], feet, yaw, pitch)
+    }
+
+    pub(crate) fn pose_cached(
+        &self,
+        scene: &Scene,
+        terrain: &TerrainCollision,
+        colliders: [Option<&CollisionWorld>; 2],
+        feet: [f32; 3],
+        yaw: f32,
+        pitch: f32,
+    ) -> Result<CameraPose, String> {
+        self.pose_internal(scene, Some(terrain), colliders, feet, yaw, pitch)
+    }
+
+    fn pose_internal(
+        &self,
+        scene: &Scene,
+        terrain: Option<&TerrainCollision>,
+        colliders: [Option<&CollisionWorld>; 2],
         feet: [f32; 3],
         yaw: f32,
         pitch: f32,
@@ -54,11 +79,21 @@ impl CameraRig {
         let mut position = eye;
         if self.mode == CameraMode::ThirdPerson {
             let back = forward.map(|v| -v);
-            let distance = scene
-                .terrain_raycast(eye, back, self.follow_distance, None)?
-                .map_or(self.follow_distance, |hit| {
-                    (hit.distance - self.collision_padding).max(0.)
-                });
+            let terrain_hit = match terrain {
+                Some(cache) => cache.ray_distance(eye, back, self.follow_distance),
+                None => scene
+                    .terrain_raycast(eye, back, self.follow_distance, None)?
+                    .map(|h| h.distance),
+            };
+            let mut hit = terrain_hit;
+            for world in colliders.into_iter().flatten() {
+                if let Some(h) = world.raycast(eye, back, self.follow_distance, false, None)? {
+                    hit = Some(hit.map_or(h.distance, |d| d.min(h.distance)));
+                }
+            }
+            let distance = hit.map_or(self.follow_distance, |d| {
+                (d - self.collision_padding).max(0.)
+            });
             position = std::array::from_fn(|i| eye[i] + back[i] * distance);
         }
         Ok(CameraPose { position, forward })
@@ -96,5 +131,45 @@ mod tests {
         let first = CameraRig::default().pose(&scene, [0.; 3], 0., 1.).unwrap();
         assert_eq!(first.position, [0., 1.6, 0.]);
         assert!(rig.pose(&scene, [f32::NAN; 3], 0., 0.).is_err());
+    }
+
+    #[test]
+    fn follow_camera_avoids_static_boxes_and_ignores_triggers() {
+        use crate::BoxCollider;
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Wall".into(),
+            transform: Transform {
+                position: [0., 1.6, -2.],
+                ..Default::default()
+            },
+        });
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let rig = CameraRig {
+            mode: CameraMode::ThirdPerson,
+            ..Default::default()
+        };
+        let mut world = CollisionWorld::default();
+        let mut wall = BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: None,
+        };
+        world.sync(&scene, &[wall]).unwrap();
+        let pose = rig
+            .pose_cached(&scene, &terrain, [Some(&world), None], [0.; 3], 0., 0.)
+            .unwrap();
+        assert!((pose.position[2] + 1.3).abs() < 0.001);
+        wall.trigger = true;
+        world.sync(&scene, &[wall]).unwrap();
+        let pose = rig
+            .pose_cached(&scene, &terrain, [Some(&world), None], [0.; 3], 0., 0.)
+            .unwrap();
+        assert!((pose.position[2] + 4.).abs() < 0.001);
     }
 }

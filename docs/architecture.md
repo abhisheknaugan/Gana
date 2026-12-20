@@ -195,7 +195,7 @@ The separate gana_runtime crate depends on core scene data and has no editor dep
 
 PlaySession owns a snapshot of the scene, a fixed clock and a terrain character. It interpolates the camera position between simulation ticks. Pausing resets accumulated time and clears held input. A paused session can advance one tick. The Windows editor uses the session for terrain walking and restores its camera on stop.
 
-The runtime camera rig supports first-person and third-person poses. Third-person follow distance is shortened by terrain ray hits with configurable padding. Mesh obstruction and authored cinematic cameras remain open.
+The runtime camera rig supports first-person and third-person poses. Third-person follow distance is shortened by terrain and box ray hits with configurable padding. Triggers are ignored. Play sessions use cached terrain transforms and current dynamic box positions. Mesh obstruction and authored cinematic cameras remain open.
 
 ## Runtime box queries
 

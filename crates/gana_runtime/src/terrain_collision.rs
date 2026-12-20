@@ -63,6 +63,32 @@ impl TerrainCollision {
         self.surface(x, z, top + 1., bottom - 1.)
     }
 
+    /// Distance to the first terrain triangle along a world-space ray.
+    pub(crate) fn ray_distance(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max: f32,
+    ) -> Option<f32> {
+        let mut best = max;
+        let mut found = false;
+        for t in &self.terrain {
+            let Some(local) = t
+                .field
+                .raycast(t.inverse.point(origin), t.inverse.vector(direction))
+            else {
+                continue;
+            };
+            let p = t.world.point(local);
+            let distance: f32 = (0..3).map(|i| (p[i] - origin[i]) * direction[i]).sum();
+            if distance >= 0. && distance <= best {
+                best = distance;
+                found = true;
+            }
+        }
+        found.then_some(best)
+    }
+
     /// Highest upward-facing surface between the supplied world heights.
     pub fn surface(&self, x: f32, z: f32, ceiling: f32, floor: f32) -> Option<(f32, [f32; 3])> {
         if ![x, z, ceiling, floor].iter().all(|v| v.is_finite()) || ceiling < floor {

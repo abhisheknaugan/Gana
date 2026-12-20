@@ -73,7 +73,7 @@ Select an object or hierarchy and search Drop selection to terrain in Ctrl+P. Th
 
 Click Play or search Play scene in Ctrl+P to walk on the first terrain in the scene. Use WASD to move, Space to jump and right-drag to look. Press P to pause or resume, period to step while paused and Esc to stop. Losing window focus pauses play. Stopping restores the editor camera and leaves scene edits untouched. General mesh collisions are not yet available in play mode.
 
-During play, press V to switch between first-person and third-person views. Third person shows a wireframe character proxy. Camera obstruction currently checks terrain only.
+During play, press V to switch between first-person and third-person views. Third person shows a wireframe character proxy. The follow camera avoids terrain and solid boxes, including moving boxes.
 
 Select an object and use Ctrl+P to add a box collider, change its size, toggle its trigger setting or remove it. Collider bounds appear in the viewport and edits support undo. Play mode uses scene colliders for character movement.
 

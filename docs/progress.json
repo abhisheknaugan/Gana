@@ -1493,6 +1493,11 @@
         "name": "Game cameras",
         "checks": [
           {
+            "name": "Avoid static and moving boxes in the follow camera",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#follow_camera_avoids_dynamic_boxes"
+          },
+          {
             "name": "Provide first-person and terrain-aware third-person camera poses",
             "status": "done",
             "evidence": "crates/gana_runtime/src/camera.rs#camera_rig_shortens_follow_distance_at_terrain"
