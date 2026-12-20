@@ -322,3 +322,7 @@ Large texture mip chains are generated on a bounded background worker. The viewp
 ## GPU texture residency
 
 The preview tracks uploaded mip pixel bytes against a 256 MiB limit. It evicts least recently used textures outside the current frame before allocating more. When the visible working set cannot fit, refinement stops until the view changes. Driver overhead is excluded.
+
+## Navigation mesh queries
+
+The runtime validates convex polygon topology and finds paths through shared portals with A*. Queries project endpoints onto walkable surfaces and can exclude blocked polygons.

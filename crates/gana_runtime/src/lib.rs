@@ -7,6 +7,7 @@ mod dynamics;
 mod graph;
 mod graph_io;
 mod input;
+mod navigation;
 mod session;
 mod terrain_collision;
 mod world_loader;
@@ -24,6 +25,7 @@ pub use graph::{
     Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
 };
 pub use input::{Action, InputFrame, InputMap};
+pub use navigation::{NavMesh, NavPath, NavPoint};
 pub use session::PlaySession;
 pub use terrain_collision::TerrainCollision;
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};

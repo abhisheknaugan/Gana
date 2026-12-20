@@ -14,6 +14,8 @@ Level 3 includes static glTF/GLB triangle import, an in-scene asset browser, mat
 
 Level 4 has an editable world-space directional light, ambient brightness and cached directional shadow maps with an on/off switch and three quality levels in the Windows preview. The preview supports three shadow cascades. The Windows preview also supports unshadowed point and spot lights and physically based material shading. Production runtime lighting, local shadows and detailed GPU profiling remain open.
 
+World bundles can be exported and explored in a read-only streaming preview. The runtime loads cells in the background and supports serialized byte budgets. Preview terrain uses cached distance-based chunks, and textures refine through background mip generation and bounded uploads. Large-world origin frames and polygon navigation queries are available as foundations. Runtime-wide rebasing and production world rendering remain open.
+
 ## 1. Engine foundation
 
 - Rust workspace, modular structure, startup and shutdown

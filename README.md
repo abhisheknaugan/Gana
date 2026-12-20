@@ -30,4 +30,4 @@ In two local synthetic runs with 1,024 repeated meshes, instanced rendering meas
 
 [Getting started and documentation](https://abhisheknaugan.github.io/Gana/guide.html)
 
-The editor now supports terrain walking and dynamic boxes in an isolated play session. Visual graphs can run in play mode, and the core now indexes world cells. We're working toward streamed worlds, general physics, animation, navigation and standalone game exports. The [roadmap](docs/roadmap.md) tracks what is planned and what is ready today.
+The editor supports terrain walking, dynamic boxes and visual graphs in play mode. World bundles can be exported and explored in a read-only streaming preview with terrain chunks and incremental texture uploads. We're working toward broader navigation, animation, general physics and standalone game exports. The [roadmap](docs/roadmap.md) tracks what is planned and what is ready today.

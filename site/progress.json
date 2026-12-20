@@ -2159,6 +2159,11 @@
         "name": "Navigation meshes",
         "checks": [
           {
+            "name": "Validate convex navigation polygons and shared portals",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation.rs#projects_onto_sloped_polygons_and_rejects_invalid_topology"
+          },
+          {
             "name": "Implement, test and document Navigation meshes",
             "status": "todo"
           }
