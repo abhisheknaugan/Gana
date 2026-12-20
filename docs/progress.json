@@ -2192,6 +2192,11 @@
         "name": "Dynamic obstacles",
         "checks": [
           {
+            "name": "Track overlapping navigation obstacles",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation.rs#dynamic_obstacles_overlap_move_and_restore_paths"
+          },
+          {
             "name": "Implement, test and document Dynamic obstacles",
             "status": "todo"
           }

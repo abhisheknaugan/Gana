@@ -16,6 +16,103 @@ pub struct NavPath {
     pub points: Vec<Point>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavObstacle {
+    min: Point,
+    max: Point,
+}
+
+impl NavObstacle {
+    pub fn new(min: Point, max: Point) -> Result<Self, String> {
+        if !min.iter().chain(&max).all(|v| v.is_finite()) || (0..3).any(|i| min[i] > max[i]) {
+            return Err("Invalid navigation obstacle bounds".into());
+        }
+        Ok(Self { min, max })
+    }
+}
+
+/// Dynamic polygon exclusions owned by one navigation mesh.
+pub struct NavObstacles<'a> {
+    mesh: &'a NavMesh,
+    obstacles: BTreeMap<u64, BTreeSet<usize>>,
+    counts: BTreeMap<usize, usize>,
+    blocked: BTreeSet<usize>,
+    revision: u64,
+}
+
+impl<'a> NavObstacles<'a> {
+    pub fn new(mesh: &'a NavMesh) -> Self {
+        Self {
+            mesh,
+            obstacles: BTreeMap::new(),
+            counts: BTreeMap::new(),
+            blocked: BTreeSet::new(),
+            revision: 0,
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn blocked(&self) -> &BTreeSet<usize> {
+        &self.blocked
+    }
+
+    /// Replace an obstacle atomically. Overlapping obstacles retain their exclusions.
+    pub fn set_box(&mut self, id: u64, bounds: NavObstacle) -> Result<bool, String> {
+        if id == 0 {
+            return Err("Invalid navigation obstacle ID".into());
+        }
+        let polygons = self.mesh.overlapping(bounds);
+        if self.obstacles.get(&id) == Some(&polygons) {
+            return Ok(false);
+        }
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or("Navigation revision limit reached")?;
+        if let Some(old) = self.obstacles.remove(&id) {
+            self.release(old);
+        }
+        for &polygon in &polygons {
+            *self.counts.entry(polygon).or_default() += 1;
+            self.blocked.insert(polygon);
+        }
+        self.obstacles.insert(id, polygons);
+        self.revision = revision;
+        Ok(true)
+    }
+
+    fn release(&mut self, polygons: BTreeSet<usize>) {
+        for polygon in polygons {
+            let count = self.counts.get_mut(&polygon).unwrap();
+            *count -= 1;
+            if *count == 0 {
+                self.counts.remove(&polygon);
+                self.blocked.remove(&polygon);
+            }
+        }
+    }
+
+    pub fn remove(&mut self, id: u64) -> Result<bool, String> {
+        if !self.obstacles.contains_key(&id) {
+            return Ok(false);
+        }
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or("Navigation revision limit reached")?;
+        let polygons = self.obstacles.remove(&id).unwrap();
+        self.release(polygons);
+        self.revision = revision;
+        Ok(true)
+    }
+
+    pub fn path(&self, start: Point, end: Point, max_snap: f32) -> Result<Option<NavPath>, String> {
+        self.mesh.path(start, end, max_snap, &self.blocked)
+    }
+}
+
 /// A connected mesh of convex, Y-up walkable polygons.
 #[derive(Clone, Debug)]
 pub struct NavMesh {
@@ -247,6 +344,76 @@ impl NavMesh {
         Ok(index)
     }
 
+    fn candidates(&self, min: [f64; 2], max: [f64; 2]) -> Vec<usize> {
+        self.index
+            .as_ref()
+            .and_then(|index| {
+                let bounds = PartitionBounds::new(min, max).ok()?;
+                index
+                    .query(bounds)
+                    .ok()
+                    .map(|ids| ids.into_iter().map(|id| id as usize - 1).collect())
+            })
+            .unwrap_or_else(|| (0..self.polygons.len()).collect())
+    }
+
+    fn overlapping(&self, bounds: NavObstacle) -> BTreeSet<usize> {
+        let candidates = self.candidates(
+            [f64::from(bounds.min[0]), f64::from(bounds.min[2])],
+            [f64::from(bounds.max[0]), f64::from(bounds.max[2])],
+        );
+        let corners = [
+            [bounds.min[0], bounds.min[2]],
+            [bounds.max[0], bounds.min[2]],
+            [bounds.max[0], bounds.max[2]],
+            [bounds.min[0], bounds.max[2]],
+        ];
+        candidates
+            .into_iter()
+            .filter(|&index| {
+                let vertices: Vec<_> = self.polygons[index]
+                    .iter()
+                    .map(|&i| self.vertices[i as usize])
+                    .collect();
+                let min_y = vertices.iter().map(|v| v[1]).fold(f32::INFINITY, f32::min);
+                let max_y = vertices
+                    .iter()
+                    .map(|v| v[1])
+                    .fold(f32::NEG_INFINITY, f32::max);
+                if max_y < bounds.min[1] || min_y > bounds.max[1] {
+                    return false;
+                }
+                // Separating axes from the box and every polygon edge.
+                let axes = [[1., 0.], [0., 1.]]
+                    .into_iter()
+                    .chain((0..vertices.len()).map(|i| {
+                        let a = vertices[i];
+                        let b = vertices[(i + 1) % vertices.len()];
+                        [a[2] - b[2], b[0] - a[0]]
+                    }));
+                for axis in axes {
+                    let project = |p: [f32; 2]| p[0] * axis[0] + p[1] * axis[1];
+                    let (mut pmin, mut pmax) = (f32::INFINITY, f32::NEG_INFINITY);
+                    for v in &vertices {
+                        let d = project([v[0], v[2]]);
+                        pmin = pmin.min(d);
+                        pmax = pmax.max(d);
+                    }
+                    let (mut bmin, mut bmax) = (f32::INFINITY, f32::NEG_INFINITY);
+                    for corner in corners {
+                        let d = project(corner);
+                        bmin = bmin.min(d);
+                        bmax = bmax.max(d);
+                    }
+                    if pmax < bmin || bmax < pmin {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect()
+    }
+
     fn project(&self, polygon: usize, point: Point) -> Point {
         let indices = &self.polygons[polygon];
         let a = self.vertices[indices[0] as usize];
@@ -293,23 +460,10 @@ impl NavMesh {
         }
         let mut best = None;
         let mut best_distance = max_distance;
-        let candidates = self
-            .index
-            .as_ref()
-            .and_then(|index| {
-                let radius = f64::from(max_distance);
-                let x = f64::from(point[0]);
-                let z = f64::from(point[2]);
-                let bounds =
-                    PartitionBounds::new([x - radius, z - radius], [x + radius, z + radius])
-                        .ok()?;
-                index.query(bounds).ok().map(|ids| {
-                    ids.into_iter()
-                        .map(|id| id as usize - 1)
-                        .collect::<Vec<_>>()
-                })
-            })
-            .unwrap_or_else(|| (0..self.polygons.len()).collect());
+        let radius = f64::from(max_distance);
+        let x = f64::from(point[0]);
+        let z = f64::from(point[2]);
+        let candidates = self.candidates([x - radius, z - radius], [x + radius, z + radius]);
         for polygon in candidates {
             if blocked.contains(&polygon) {
                 continue;
@@ -513,6 +667,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn dynamic_obstacles_overlap_move_and_restore_paths() {
+        let mesh = grid();
+        let mut obstacles = NavObstacles::new(&mesh);
+        let center = NavObstacle::new([1.1, -0.1, 1.1], [1.9, 1., 1.9]).unwrap();
+        assert!(obstacles.set_box(1, center).unwrap());
+        assert_eq!(obstacles.blocked(), &BTreeSet::from([4]));
+        assert!(!obstacles.set_box(1, center).unwrap());
+        assert!(obstacles.set_box(2, center).unwrap());
+        assert!(obstacles.remove(1).unwrap());
+        assert_eq!(obstacles.blocked(), &BTreeSet::from([4]));
+        let path = obstacles
+            .path([0.5, 0., 1.5], [2.5, 0., 1.5], 0.01)
+            .unwrap()
+            .unwrap();
+        assert!(!path.polygons.contains(&4));
+        let above = NavObstacle::new([1.1, 5., 1.1], [1.9, 6., 1.9]).unwrap();
+        assert!(obstacles.set_box(2, above).unwrap());
+        assert!(obstacles.blocked().is_empty());
+        assert!(obstacles
+            .path([0.5, 0., 1.5], [2.5, 0., 1.5], 0.01)
+            .unwrap()
+            .unwrap()
+            .polygons
+            .contains(&4));
+        assert!(obstacles.set_box(0, center).is_err());
+        assert!(NavObstacle::new([1., 0., 0.], [0., 1., 1.]).is_err());
+        assert_eq!(obstacles.revision(), 4);
     }
 
     #[test]

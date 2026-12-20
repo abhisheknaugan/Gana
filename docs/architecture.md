@@ -334,3 +334,7 @@ A funnel removes unnecessary portal midpoints from paths in the XZ plane. Height
 ## Navigation spatial queries
 
 Navigation meshes use a horizontal spatial index for endpoint queries, with a linear fallback when indexing limits are exceeded.
+
+## Dynamic navigation exclusions
+
+World-space boxes exclude intersecting polygons using horizontal separating axes and vertical bounds. Overlapping obstacles retain their exclusions until all are removed.
