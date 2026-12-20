@@ -2603,6 +2603,11 @@
         "name": "Network transport",
         "checks": [
           {
+            "name": "Bounded reliable and best effort UDP channels",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/transport.rs#reliable_survives_loss_reordering_and_ack_loss"
+          },
+          {
             "name": "Implement, test and document Network transport",
             "status": "todo"
           }

@@ -466,3 +466,7 @@ Sight queries filter by distance, angle and a caller-provided occlusion test. Bo
 ## Behavior inspection
 
 Behavior trees expose the last status of each node for diagnostic views.
+
+## Datagram transport
+
+The runtime provides nonblocking UDP sockets and a bounded peer protocol with ordered reliable delivery, retransmission and best-effort messages. Session IDs distinguish sessions and do not authenticate peers. Payloads are limited to 1150 bytes.
