@@ -10,6 +10,7 @@ use std::{cell::RefCell, collections::HashMap};
 const TEXTURE_2D: u32 = 0x0de1;
 thread_local! {
     static TEXTURES: RefCell<HashMap<(u64, usize), u32>> = RefCell::new(HashMap::new());
+    static LOD_HISTORY: RefCell<Vec<Option<(u64, u64, u64)>>> = const { RefCell::new(Vec::new()) };
 }
 
 fn texture_id(asset: &gana_core::MeshAsset, slot: Option<usize>) -> Option<u32> {
@@ -53,6 +54,7 @@ fn bind_texture(id: Option<u32>) {
 pub fn shutdown() {
     normal_preview::shutdown();
     shadows::shutdown();
+    LOD_HISTORY.with(|history| history.borrow_mut().clear());
     TEXTURES.with(|cache| {
         for (_, id) in cache.borrow_mut().drain() {
             unsafe {
@@ -521,15 +523,27 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     }
     let transforms = e.scene.world_transforms().unwrap_or_default();
     let frustum = Frustum::new(e.camera, vw as f32 / vh as f32);
-    let visible: Vec<_> = visibility::candidates(&e.scene, &transforms, &frustum)
-        .into_iter()
-        .filter_map(|i| {
-            let world = transforms[i];
-            let asset = e.preview_asset(i, world);
-            let bounds = asset.map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
-            frustum.intersects(bounds, world).then_some((i, asset))
-        })
-        .collect();
+    let visible: Vec<_> = LOD_HISTORY.with(|history| {
+        let mut history = history.borrow_mut();
+        history.resize(e.scene.objects.len(), None);
+        visibility::candidates(&e.scene, &transforms, &frustum)
+            .into_iter()
+            .filter_map(|i| {
+                let world = transforms[i];
+                let object = &e.scene.objects[i];
+                let previous = history[i].and_then(|(id, base, selected)| {
+                    (id == object.id && Some(base) == object.mesh).then_some(selected)
+                });
+                let asset = e.preview_asset(i, world, previous);
+                history[i] = object
+                    .mesh
+                    .zip(asset.map(|a| a.id))
+                    .map(|(base, selected)| (object.id, base, selected));
+                let bounds = asset.map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
+                frustum.intersects(bounds, world).then_some((i, asset))
+            })
+            .collect()
+    });
     if e.scene.lighting.shadows {
         shadows::update(&e.scene, &transforms, || shadow_geometry(e, &transforms));
     }

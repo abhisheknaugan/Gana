@@ -708,6 +708,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#generate_lod"
           },
           {
+            "name": "Keep preview LOD selection stable near thresholds",
+            "status": "done",
+            "evidence": "crates/gana_core/src/lod_chain.rs#stable_selection_avoids_threshold_flicker_and_handles_jumps"
+          },
+          {
             "name": "Select mesh LOD chains in the standalone runtime",
             "status": "todo"
           }

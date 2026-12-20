@@ -121,3 +121,5 @@ The viewport label shows visible and total objects. The preview skips drawing ob
 Run `cargo test --release -p gana_editor visibility_benchmark -- --ignored --nocapture` to compare CPU bounds tests on a synthetic scene.
 
 For a hierarchy benchmark, run `cargo test --release -p gana_editor hierarchy_benchmark -- --ignored --nocapture`. It measures build and query costs on a synthetic scene.
+
+LOD preview uses a 10% distance band to reduce flicker near a switch. The switch remains visible until fading is implemented.

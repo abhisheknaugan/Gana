@@ -476,13 +476,19 @@ impl Editor {
             Err(error) => self.status = error,
         }
     }
-    pub fn preview_asset(&self, index: usize, transform: gana_core::Affine) -> Option<&MeshAsset> {
+    pub fn preview_asset(
+        &self,
+        index: usize,
+        transform: gana_core::Affine,
+        previous: Option<u64>,
+    ) -> Option<&MeshAsset> {
         let base = self.scene.objects.get(index)?.mesh?;
         let asset = self.scene.asset(base)?;
         let [lo, hi] = asset.mesh.bounds();
         let center = transform.point(std::array::from_fn(|i| lo[i] * 0.5 + hi[i] * 0.5));
         let distance = (V3::from(center) - self.camera.position).length();
-        self.scene.asset(self.scene.lod_mesh(base, distance))
+        self.scene
+            .asset(self.scene.lod_mesh_stable(base, distance, previous))
     }
     pub fn edit_lod_chain(&mut self, factor: Option<f32>) {
         let Some(base) = self
@@ -1162,9 +1168,9 @@ mod tests {
         let low = editor.scene.lod_chains[0].levels[0].mesh;
         let world = editor.scene.world_transforms().unwrap()[index];
         editor.camera.position = V3(10., 10., 0.);
-        assert_eq!(editor.preview_asset(index, world).unwrap().id, base);
+        assert_eq!(editor.preview_asset(index, world, None).unwrap().id, base);
         editor.camera.position = V3(10., 10., 30.);
-        assert_eq!(editor.preview_asset(index, world).unwrap().id, low);
+        assert_eq!(editor.preview_asset(index, world, None).unwrap().id, low);
         editor.undo();
         assert!(editor.scene.lod_chains.is_empty());
         editor.redo();

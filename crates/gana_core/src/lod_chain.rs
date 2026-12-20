@@ -72,6 +72,39 @@ impl Scene {
             .and_then(|c| c.levels.iter().rev().find(|l| distance >= l.min_distance))
             .map_or(base, |l| l.mesh)
     }
+
+    /// Keep the previous level within a 10% band around each switch distance.
+    /// A missing or stale previous level starts at the ordinary distance threshold.
+    pub fn lod_mesh_stable(&self, base: u64, distance: f32, previous: Option<u64>) -> u64 {
+        if !distance.is_finite() || distance < 0. {
+            return base;
+        }
+        let Some(chain) = self.lod_chains.iter().find(|c| c.base == base) else {
+            return base;
+        };
+        let mut level = match previous {
+            Some(id) if id == base => 0,
+            Some(id) => match chain.levels.iter().position(|l| l.mesh == id) {
+                Some(i) => i + 1,
+                None => return self.lod_mesh(base, distance),
+            },
+            None => return self.lod_mesh(base, distance),
+        };
+        let distance = f64::from(distance);
+        while level < chain.levels.len()
+            && distance >= f64::from(chain.levels[level].min_distance) * 1.1
+        {
+            level += 1;
+        }
+        while level > 0 && distance < f64::from(chain.levels[level - 1].min_distance) * 0.9 {
+            level -= 1;
+        }
+        if level == 0 {
+            base
+        } else {
+            chain.levels[level - 1].mesh
+        }
+    }
 }
 
 #[cfg(test)]
@@ -131,6 +164,37 @@ mod tests {
             })
             .is_err());
         assert_eq!(scene, before);
+    }
+
+    #[test]
+    fn stable_selection_avoids_threshold_flicker_and_handles_jumps() {
+        let mut scene = Scene::default();
+        let base = scene.add_asset(asset(1.)).unwrap();
+        let low = scene.add_asset(asset(2.)).unwrap();
+        let lowest = scene.add_asset(asset(3.)).unwrap();
+        scene
+            .add_lod_chain(LodChain {
+                base,
+                levels: vec![
+                    LodLevel {
+                        mesh: low,
+                        min_distance: 10.,
+                    },
+                    LodLevel {
+                        mesh: lowest,
+                        min_distance: 30.,
+                    },
+                ],
+            })
+            .unwrap();
+        assert_eq!(scene.lod_mesh_stable(base, 10.5, Some(base)), base);
+        assert_eq!(scene.lod_mesh_stable(base, 11.1, Some(base)), low);
+        assert_eq!(scene.lod_mesh_stable(base, 9.5, Some(low)), low);
+        assert_eq!(scene.lod_mesh_stable(base, 8.9, Some(low)), base);
+        assert_eq!(scene.lod_mesh_stable(base, 100., Some(base)), lowest);
+        assert_eq!(scene.lod_mesh_stable(base, 0., Some(lowest)), base);
+        assert_eq!(scene.lod_mesh_stable(base, 10., Some(999)), low);
+        assert_eq!(scene.lod_mesh_stable(base, f32::NAN, Some(low)), base);
     }
 
     #[test]

@@ -106,7 +106,7 @@ Keep the agreed goals and deliverables intact. Record decisions when a technical
 
 The core can generate a lower-detail static mesh using deterministic spatial vertex clustering. It retains boundary vertices, material boundaries and coincident split vertices, preserves material and texture bindings, and rejects flipped surviving faces. Grid resolution controls the tradeoff. It does not guarantee manifold topology, silhouette quality or a requested triangle count. Review generated geometry before shipping. Textures are copied into each mesh for now. Run the core's `lod_benchmark` example in release mode to measure generation cost.
 
-Scene format 13 stores up to eight distance thresholds per base mesh. The Windows preview selects an asset using camera distance to the transformed base bounds center. Picking and shadow maps retain the base geometry for stable editing and shadow cache reuse. Prefabs carry referenced LOD assets and chains. Reimporting a changed source removes chains referencing its old content ID so they can be regenerated. Standalone runtime selection, hysteresis and cross-fading remain open.
+Scene format 13 stores up to eight distance thresholds per base mesh. The Windows preview selects an asset using camera distance to the transformed base bounds center. Picking and shadow maps retain the base geometry for stable editing and shadow cache reuse. Prefabs carry referenced LOD assets and chains. Reimporting a changed source removes chains referencing its old content ID so they can be regenerated. The preview retains the previous level within a 10% distance band to reduce switching near a threshold. Standalone runtime integration and cross-fading remain open.
 
 ## Viewport visibility
 
