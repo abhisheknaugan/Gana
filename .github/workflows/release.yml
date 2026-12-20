@@ -1,0 +1,26 @@
+name: Windows editor package
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - run: cargo build --release -p gana_editor
+      - run: python tools/package_game.py build target/release/gana_editor.exe gana-editor-windows.zip --assets examples/assets --platform windows-x64
+      - run: python tools/package_game.py verify gana-editor-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gana-editor-windows
+          path: gana-editor-windows.zip
+          if-no-files-found: error

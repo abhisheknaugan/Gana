@@ -2534,6 +2534,11 @@
         "name": "Cinematic timeline",
         "checks": [
           {
+            "name": "Play named timeline markers with camera sequences",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/timeline.rs#timeline_fires_crossed_markers_across_loops"
+          },
+          {
             "name": "Sample camera keys with linear or smooth interpolation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"
@@ -2590,6 +2595,11 @@
         "name": "Project templates",
         "checks": [
           {
+            "name": "Generate standalone simulation and scene projects",
+            "status": "done",
+            "evidence": "tools/test_new_project.py#test_creates_standalone_project_without_overwriting"
+          },
+          {
             "name": "Implement, test and document Project templates",
             "status": "todo"
           }
@@ -2598,6 +2608,11 @@
       {
         "name": "Plugin SDK",
         "checks": [
+          {
+            "name": "Versioned native plugin ABI and loader",
+            "status": "done",
+            "evidence": "crates/gana_plugins/examples/inspect_plugin.rs#main"
+          },
           {
             "name": "Implement, test and document Plugin SDK",
             "status": "todo"
@@ -2608,6 +2623,16 @@
         "name": "Standalone packaging",
         "checks": [
           {
+            "name": "Build and verify Windows editor packages in CI",
+            "status": "done",
+            "evidence": ".github/workflows/release.yml#actions/upload-artifact"
+          },
+          {
+            "name": "Reproducible executable and asset archives",
+            "status": "done",
+            "evidence": "tools/test_package_game.py#test_reproducible_package_and_no_overwrite"
+          },
+          {
             "name": "Implement, test and document Standalone packaging",
             "status": "todo"
           }
@@ -2616,6 +2641,11 @@
       {
         "name": "Crash reporting",
         "checks": [
+          {
+            "name": "Write opt-in local crash reports",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/crash_report.rs#writes_local_report_without_control_characters"
+          },
           {
             "name": "Implement, test and document Crash reporting",
             "status": "todo"

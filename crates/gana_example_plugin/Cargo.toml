@@ -1,0 +1,11 @@
+[package]
+name = "gana_example_plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+gana_plugin_api = { path = "../gana_plugin_api" }

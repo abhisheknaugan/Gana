@@ -29,6 +29,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "gana_example_plugin"
+version = "0.1.0"
+dependencies = [
+ "gana_plugin_api",
+]
+
+[[package]]
+name = "gana_plugin_api"
+version = "0.1.0"
+
+[[package]]
+name = "gana_plugins"
+version = "0.1.0"
+dependencies = [
+ "gana_plugin_api",
+]
+
+[[package]]
 name = "gana_runtime"
 version = "0.1.0"
 dependencies = [

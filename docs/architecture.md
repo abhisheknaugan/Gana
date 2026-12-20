@@ -530,3 +530,27 @@ Local save slots use a versioned header, checksum and atomic replacement. Explic
 ## Localization
 
 The catalog supports language fallback, explicit integer plural rules and named message placeholders.
+
+## Native plugin SDK
+
+The plugin SDK provides a versioned C ABI, a trusted library loader and an example plugin. [Plugin guide](plugins.md) describes the lifetime and callback contracts.
+
+## Project templates
+
+The project generator creates standalone Rust projects using local Gana dependencies. It refuses to overwrite existing destinations.
+
+## Game packaging
+
+The packaging tool creates reproducible ZIP archives from a built executable and explicit assets. It verifies file hashes and refuses to overwrite existing output.
+
+## Local crash reports
+
+The runtime can write a bounded local crash report with build, platform and optional backtrace details. Reports are never uploaded automatically.
+
+## Timeline playback
+
+A cinematic timeline combines a camera sequence with named markers. The player supports seeking, looping and bounded marker delivery.
+
+## Release workflow
+
+The Windows editor package workflow builds, tests, packages and verifies the editor. It uploads the resulting archive as a workflow artifact.
