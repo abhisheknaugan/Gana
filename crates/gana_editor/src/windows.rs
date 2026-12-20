@@ -1538,7 +1538,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         render::draw(&preview.view, w, h, win.font);
                         SwapBuffers(win.dc);
                         if render::pending_texture_uploads() {
-                            invalidate(hwnd);
+                            SetTimer(hwnd, 5, 16, 0);
+                        } else {
+                            KillTimer(hwnd, 5);
                         }
                         if win.smoke && !win.painted {
                             win.painted = true;
@@ -1555,7 +1557,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if !win.painted && std::env::args().any(|arg| arg == "--mip-stream-smoke-test") {
                         let mut frames = 0;
                         let initial_pending = render::pending_texture_uploads();
-                        while render::pending_texture_uploads() && frames < 16 {
+                        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+                        while render::pending_texture_uploads() && Instant::now() < deadline {
+                            std::thread::sleep(std::time::Duration::from_millis(1));
                             render::draw(&win.editor, w, h, win.font);
                             frames += 1;
                         }
@@ -2238,7 +2242,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     }
                     SwapBuffers(win.dc);
                     if render::pending_texture_uploads() {
-                        invalidate(hwnd);
+                        SetTimer(hwnd, 5, 16, 0);
+                    } else {
+                        KillTimer(hwnd, 5);
                     }
                     if win.smoke && !win.detached_smoke && !win.painted {
                         win.painted = true;
@@ -2680,6 +2686,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.finish_gizmo(true);
                 e.right_drag = None;
                 KillTimer(hwnd, 1);
+            }
+            TIMER if wp == 5 => {
+                KillTimer(hwnd, 5);
             }
             TIMER if wp == 4 => {
                 let Some(preview) = &mut e.world_preview else {

@@ -6,7 +6,7 @@ use crate::{
     mesh_buffer,
     native::*,
     normal_preview, shadows,
-    texture_upload::{self, UploadBudget},
+    texture_upload::{self, MipWorker, UploadBudget},
     tooltip, visibility,
 };
 use gana_core::{Material, SceneLighting, TextureUsage};
@@ -26,8 +26,33 @@ struct GpuTexture {
 thread_local! {
     static TEXTURES: RefCell<HashMap<(u64, TextureUsage), GpuTexture>> = RefCell::new(HashMap::new());
     static UPLOAD: RefCell<UploadBudget> = RefCell::new(UploadBudget::new(8 * 1024 * 1024));
+    static MIPS: RefCell<Option<Result<MipWorker, String>>> = const { RefCell::new(None) };
     static LOD_HISTORY: RefCell<Vec<Option<(u64, u64, u64)>>> = const { RefCell::new(Vec::new()) };
     static LIGHT_HISTORY: RefCell<(LightSelection, LightSelection)> = RefCell::new(Default::default());
+}
+
+fn prepare_mips(
+    texture: &gana_core::Texture,
+    usage: TextureUsage,
+) -> Option<Vec<gana_core::Texture>> {
+    if texture.width() <= 64 && texture.height() <= 64 {
+        return Some(texture.mipmaps(usage));
+    }
+    MIPS.with(|worker| {
+        let mut worker = worker.borrow_mut();
+        match worker.get_or_insert_with(MipWorker::new) {
+            Ok(worker) => worker.request(texture, usage),
+            Err(_) => Some(texture.mipmaps(usage)),
+        }
+    })
+}
+
+fn forget_mips(key: (u64, TextureUsage)) {
+    MIPS.with(|worker| {
+        if let Some(Ok(worker)) = worker.borrow_mut().as_mut() {
+            worker.forget(key);
+        }
+    });
 }
 
 fn texture_id(
@@ -60,7 +85,10 @@ fn texture_id(
                 }
                 return Some(gpu.id);
             }
-            let levels = texture.mipmaps(usage);
+            let Some(levels) = prepare_mips(texture, usage) else {
+                budget.deferred = true;
+                return None;
+            };
             let dimensions: Vec<_> = levels.iter().map(|m| (m.width(), m.height())).collect();
             let base = texture_upload::first_resident_level(&dimensions);
             let bytes = levels[base..].iter().map(|m| m.pixels().len()).sum();
@@ -89,6 +117,7 @@ fn texture_id(
                     last_upload: budget.frame,
                 },
             );
+            forget_mips(key);
             Some(id)
         })
     })
@@ -133,6 +162,7 @@ fn bind_texture(id: Option<u32>) {
 }
 
 pub fn shutdown() {
+    drop(MIPS.with(|worker| worker.borrow_mut().take()));
     instancing::shutdown();
     mesh_buffer::shutdown();
     normal_preview::shutdown();
@@ -1118,6 +1148,11 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         return;
     }
     UPLOAD.with(|budget| budget.borrow_mut().begin_frame());
+    MIPS.with(|worker| {
+        if let Some(Ok(worker)) = worker.borrow_mut().as_mut() {
+            worker.poll();
+        }
+    });
     let active_textures: HashSet<_> = e
         .scene
         .assets
@@ -1130,6 +1165,11 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 .map(|texture| texture.content_id())
         })
         .collect();
+    MIPS.with(|worker| {
+        if let Some(Ok(worker)) = worker.borrow_mut().as_mut() {
+            worker.retain(&active_textures);
+        }
+    });
     TEXTURES.with(|cache| {
         cache.borrow_mut().retain(|(id, _), gpu| {
             if active_textures.contains(id) {

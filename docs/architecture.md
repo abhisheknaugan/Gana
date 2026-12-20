@@ -314,3 +314,7 @@ The preview uploads complete mip chains and uses trilinear filtering. Color aver
 ## Incremental texture uploads
 
 The Windows preview starts large textures with coarse mip levels and uploads finer levels over subsequent frames within an 8 MiB transfer budget. Visible pending textures request another frame. CPU mip generation remains synchronous.
+
+## Background texture processing
+
+Large texture mip chains are generated on a bounded background worker. The viewport polls completed results and retains its upload budget. Small textures are processed immediately.

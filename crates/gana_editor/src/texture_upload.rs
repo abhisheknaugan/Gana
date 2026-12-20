@@ -40,9 +40,115 @@ pub fn first_resident_level(levels: &[(u32, u32)]) -> usize {
         .unwrap_or(0)
 }
 
+use gana_core::{Texture, TextureUsage};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::thread::{self, JoinHandle};
+
+type Key = (u64, TextureUsage);
+
+/// Generates mip chains away from the viewport thread.
+pub struct MipWorker {
+    jobs: Option<mpsc::SyncSender<(Key, Texture)>>,
+    results: mpsc::Receiver<(Key, Vec<Texture>)>,
+    pending: HashSet<Key>,
+    ready: HashMap<Key, Vec<Texture>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl MipWorker {
+    pub fn new() -> Result<Self, String> {
+        let (jobs, incoming) = mpsc::sync_channel::<(Key, Texture)>(32);
+        let (completed, results) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let thread = thread::Builder::new()
+            .name("gana-texture-mips".into())
+            .spawn(move || {
+                while let Ok((key, texture)) = incoming.recv() {
+                    if stopped.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if completed.send((key, texture.mipmaps(key.1))).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            jobs: Some(jobs),
+            results,
+            pending: HashSet::new(),
+            ready: HashMap::new(),
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn poll(&mut self) {
+        while let Ok((key, levels)) = self.results.try_recv() {
+            self.pending.remove(&key);
+            self.ready.insert(key, levels);
+        }
+    }
+
+    pub fn request(&mut self, texture: &Texture, usage: TextureUsage) -> Option<Vec<Texture>> {
+        let key = (texture.content_id(), usage);
+        if let Some(levels) = self.ready.get(&key) {
+            return Some(levels.clone());
+        }
+        if !self.pending.contains(&key) && self.pending.len() < 64 {
+            if let Some(jobs) = &self.jobs {
+                if jobs.try_send((key, texture.clone())).is_ok() {
+                    self.pending.insert(key);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn forget(&mut self, key: Key) {
+        self.ready.remove(&key);
+    }
+
+    pub fn retain(&mut self, active: &HashSet<u64>) {
+        self.ready.retain(|(id, _), _| active.contains(id));
+    }
+}
+
+impl Drop for MipWorker {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.jobs.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mip_worker_returns_and_releases_shared_results() {
+        let texture = Texture::new(128, 128, vec![128; 128 * 128 * 4]).unwrap();
+        let mut worker = MipWorker::new().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let levels = loop {
+            worker.poll();
+            if let Some(levels) = worker.request(&texture, TextureUsage::Color) {
+                break levels;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        assert_eq!(levels.last().unwrap().width(), 1);
+        worker.forget((texture.content_id(), TextureUsage::Color));
+        assert!(worker.ready.is_empty());
+    }
 
     #[test]
     fn transfers_are_bounded_per_frame_and_allow_one_oversized_upload() {

@@ -1952,6 +1952,11 @@
         "name": "Texture streaming",
         "checks": [
           {
+            "name": "Generate large texture mip chains on a worker",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/texture_upload.rs#mip_worker_returns_and_releases_shared_results"
+          },
+          {
             "name": "Refine GPU mip residency within a frame budget",
             "status": "done",
             "evidence": "crates/gana_editor/src/texture_upload.rs#transfers_are_bounded_per_frame_and_allow_one_oversized_upload"
