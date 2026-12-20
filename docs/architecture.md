@@ -170,3 +170,7 @@ Ray picking clips to the XZ grid and traverses crossed cells. The preview curren
 ## Terrain surface queries
 
 World-space terrain rays use the heightfield triangle intersection and transform face normals with the inverse transpose. Directions are normalized in world space, so hit distances remain in world units under nonuniform scale. Singular terrain transforms are skipped. The editor uses these queries for placement. Rigid body collision and character movement remain open.
+
+## Terrain chunk geometry
+
+The core can partition a heightfield into power-of-two cell tiles and generate local geometry at multiple sampling levels. Tiles share edge sample positions at matching detail levels and include downward skirts for mixed detail boundaries. Edit bounds include a one-sample margin for neighboring normals. Distance selection has a 10% hysteresis band. The Windows preview still renders the full terrain mesh. Tile caching, GPU submission and world streaming remain to be integrated.

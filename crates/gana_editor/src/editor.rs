@@ -33,6 +33,7 @@ pub enum Command {
     FewerTiles,
     MoreTiles,
     DropToTerrain,
+    ScatterOnTerrain,
     SculptExit,
     BrushLarger,
     BrushSmaller,
@@ -89,7 +90,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 76] = [
+pub const COMMANDS: [(Command, &str, &str); 77] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -112,6 +113,11 @@ pub const COMMANDS: [(Command, &str, &str); 76] = [
     (Command::FewerTiles, "Decrease terrain image tiling", ""),
     (Command::MoreTiles, "Increase terrain image tiling", ""),
     (Command::DropToTerrain, "Drop selection to terrain", ""),
+    (
+        Command::ScatterOnTerrain,
+        "Scatter selection on terrain",
+        "",
+    ),
     (Command::SculptExit, "Exit terrain sculpt", ""),
     (Command::BrushLarger, "Increase terrain brush radius", ""),
     (Command::BrushSmaller, "Decrease terrain brush radius", ""),
@@ -722,6 +728,115 @@ impl Editor {
                 self.status = "Selection dropped to terrain".into();
             }
             Ok(None) => self.status = "Selection is already on terrain".into(),
+            Err(error) => self.status = error,
+        }
+    }
+
+    /// Place shared-mesh copies around a selected leaf object on the terrain.
+    pub fn scatter_on_terrain(&mut self) {
+        let result = (|| -> Result<Vec<SceneObject>, String> {
+            let index = self.selected.ok_or("Select an object first")?;
+            let root = self
+                .scene
+                .objects
+                .get(index)
+                .ok_or("Select an object first")?;
+            if self.scene.subtree(root.id)?.len() != 1
+                || self
+                    .scene
+                    .prefab_links
+                    .iter()
+                    .any(|l| l.members.iter().any(|m| m.object == root.id))
+                || root.mesh.is_some_and(|id| self.scene.terrain(id).is_some())
+            {
+                return Err("Select a standalone object without children".into());
+            }
+            let world = self.scene.world_transforms()?;
+            let bounds = root
+                .mesh
+                .and_then(|id| self.scene.asset(id))
+                .map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
+            let bottom = (0..8)
+                .map(|corner| {
+                    world[index].point(std::array::from_fn(|a| bounds[(corner >> a) & 1][a]))[1]
+                })
+                .fold(f32::INFINITY, f32::min);
+            let mut top = f32::NEG_INFINITY;
+            let mut low = f32::INFINITY;
+            for (i, object) in self.scene.objects.iter().enumerate() {
+                let Some(id) = object.mesh.filter(|id| self.scene.terrain(*id).is_some()) else {
+                    continue;
+                };
+                let bounds = self
+                    .scene
+                    .asset(id)
+                    .ok_or("Missing terrain mesh")?
+                    .mesh
+                    .bounds();
+                for corner in 0..8 {
+                    let y =
+                        world[i].point(std::array::from_fn(|a| bounds[(corner >> a) & 1][a]))[1];
+                    top = top.max(y);
+                    low = low.min(y);
+                }
+            }
+            if !top.is_finite() || !low.is_finite() {
+                return Err("Add terrain first".into());
+            }
+            let inverse = if let Some(parent) = root.parent {
+                let p = self
+                    .scene
+                    .objects
+                    .iter()
+                    .position(|o| o.id == parent)
+                    .ok_or("Missing parent")?;
+                world[p].inverse().ok_or("Parent transform is singular")?
+            } else {
+                Affine::default()
+            };
+            let first = self.scene.next_id().ok_or("No object IDs available")?;
+            if first.checked_add(23).is_none() || self.scene.objects.len() + 24 > 100_000 {
+                return Err("Scene object limit reached".into());
+            }
+            let center = world[index].translation;
+            let mut copies = Vec::new();
+            for n in 0..24 {
+                let radius = 8. * ((n as f32 + 0.5) / 24.).sqrt();
+                let angle = n as f32 * 2.3999632 + (root.id % 97) as f32;
+                let dx = radius * angle.cos();
+                let dz = radius * angle.sin();
+                let origin = [center[0] + dx, top + 1., center[2] + dz];
+                let Some(hit) = self.scene.terrain_raycast(
+                    origin,
+                    [0., -1., 0.],
+                    top - low + 2.,
+                    Some(root.id),
+                )?
+                else {
+                    continue;
+                };
+                let offset = inverse.vector([dx, hit.position[1] - bottom, dz]);
+                let mut copy = root.clone();
+                copy.id = first + copies.len() as u64;
+                copy.name = self.unique_name(&format!("{} scatter {:02}", root.name, n + 1));
+                for (p, d) in copy.transform.position.iter_mut().zip(offset) {
+                    *p += d;
+                }
+                if !copy.transform.position.iter().all(|v| v.is_finite()) {
+                    return Err("Position overflow".into());
+                }
+                copies.push(copy);
+            }
+            Ok(copies)
+        })();
+        match result {
+            Ok(copies) if !copies.is_empty() => {
+                let count = copies.len();
+                self.checkpoint();
+                self.scene.objects.extend(copies);
+                self.status = format!("Scattered {count} objects on terrain");
+            }
+            Ok(_) => self.status = "No terrain under scatter area".into(),
             Err(error) => self.status = error,
         }
     }
@@ -2171,6 +2286,27 @@ mod tests {
         assert!(
             (editor.scene.world_transforms().unwrap()[child].translation[1] - 0.5).abs() < 0.0001
         );
+    }
+
+    #[test]
+    fn terrain_scatter_shares_meshes_and_undoes_as_one_edit() {
+        let mut editor = Editor::default();
+        editor.add_terrain();
+        editor.add_cube();
+        let source = editor.selected.unwrap();
+        editor.scene.objects[source].transform.position = [0., 4., 0.];
+        let before = editor.scene.clone();
+        editor.scatter_on_terrain();
+        assert_eq!(editor.scene.objects.len(), before.objects.len() + 24);
+        let after = editor.scene.clone();
+        for copy in &after.objects[before.objects.len()..] {
+            assert_eq!(copy.mesh, before.objects[source].mesh);
+            assert!((copy.transform.position[1] - 0.5).abs() < 0.0001);
+        }
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.scatter_on_terrain();
+        assert_eq!(editor.scene, after);
     }
 
     #[test]

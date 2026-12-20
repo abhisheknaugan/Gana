@@ -191,3 +191,7 @@ The Windows editor can create heightfields, import and export binary PGM heightm
 The Windows viewport exposes sculpt modes, paint layers and brush radius through a contextual toolbar when terrain is selected.
 
 The core supports world-space terrain ray hits and surface normals. The editor can drop a selected hierarchy onto terrain with undo. Rigid body and character collision remain open.
+
+The core can generate terrain tiles with multiple detail levels and skirts. The preview still uses the full mesh. Renderer integration and streaming remain open.
+
+Select a standalone object and search Scatter selection on terrain in Ctrl+P to place up to 24 shared-mesh copies within eight units. The command skips points outside terrain and supports undo. Density and placement rules are not configurable yet.
