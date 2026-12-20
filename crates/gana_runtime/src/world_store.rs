@@ -61,6 +61,22 @@ impl WorldCellStore {
     }
 
     pub fn load(&self, cell: CellCoord) -> Result<Scene, String> {
+        self.load_with_size(cell).map(|(scene, _)| scene)
+    }
+
+    /// The size of the serialized file, not the decoded scene's heap usage.
+    pub fn serialized_size(&self, cell: CellCoord) -> Result<u64, String> {
+        let size = std::fs::metadata(self.path(cell))
+            .map_err(|e| e.to_string())?
+            .len();
+        if size > scene_io::MAX_SCENE_BYTES as u64 {
+            return Err("World cell exceeds scene size limit".into());
+        }
+        Ok(size)
+    }
+
+    /// Read the actual bytes so a changed file cannot bypass a caller's budget.
+    pub fn load_with_size(&self, cell: CellCoord) -> Result<(Scene, u64), String> {
         let file = std::fs::File::open(self.path(cell)).map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
         file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
@@ -70,7 +86,8 @@ impl WorldCellStore {
             return Err("World cell exceeds scene size limit".into());
         }
         let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
-        scene_io::decode(text)
+        let scene = scene_io::decode(text)?;
+        Ok((scene, bytes.len() as u64))
     }
 
     /// Replace the cell file atomically after validating the scene.

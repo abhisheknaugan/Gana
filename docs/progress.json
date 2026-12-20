@@ -1884,6 +1884,11 @@
         "name": "Background streaming",
         "checks": [
           {
+            "name": "Limit resident serialized cell bytes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_runtime.rs#byte_budget_prefers_near_cells_and_releases_space_on_move"
+          },
+          {
             "name": "Preview a streamed world bundle in the editor",
             "status": "done",
             "evidence": "crates/gana_editor/src/world_preview.rs#preview_streams_without_modifying_the_source_scene"

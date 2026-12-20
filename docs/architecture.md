@@ -286,3 +286,7 @@ Resident cells can be combined with the global scene into a validated snapshot. 
 ## World bundle preview
 
 The editor can open an exported world bundle in a separate read-only viewport. Right drag and use the usual flight controls to move through cells. Escape restores the original camera and leaves the source scene intact.
+
+## World streaming byte budget
+
+An optional byte budget selects nearby cells using their serialized file sizes. Actual loaded byte counts are checked before installation. This limit excludes decoded heap allocations, global data and GPU resources. Move the observer to release cells and admit others.

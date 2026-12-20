@@ -79,6 +79,14 @@ impl WorldStreamer {
         self.resident.iter().copied()
     }
 
+    pub(crate) fn retains(&self, cell: CellCoord) -> bool {
+        self.resident.contains(&cell)
+            || self
+                .pending
+                .get(&cell)
+                .is_some_and(|request| request.action == StreamAction::Load)
+    }
+
     fn request(&mut self, cell: CellCoord, action: StreamAction) -> Result<StreamRequest, String> {
         let ticket = self.next_ticket;
         self.next_ticket = ticket.checked_add(1).ok_or("Stream ticket limit reached")?;
@@ -161,11 +169,7 @@ impl WorldStreamer {
                 .max(0.)
                 .max(observer[1] - bounds.max[1]);
             let distance = dx.hypot(dz);
-            let retained = self.resident.contains(&cell)
-                || self
-                    .pending
-                    .get(&cell)
-                    .is_some_and(|r| r.action == StreamAction::Load);
+            let retained = self.retains(cell);
             let limit = if retained {
                 self.config.unload_distance
             } else {
