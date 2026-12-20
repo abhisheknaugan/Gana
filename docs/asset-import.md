@@ -85,3 +85,9 @@ The 8 by 8 textured quad measured 0.101 ms median and 0.234 ms maximum over 100 
 The normal-mapped quad measured 0.114 ms median and 0.279 ms maximum over 100 release imports. Larger assets and GPU frame times still need separate measurements.
 
 The smooth sphere measured 0.152 ms median and 0.343 ms maximum over 100 release imports on the Windows development PC. This small sample excludes GPU rendering.
+
+## Mesh levels of detail
+
+Select an imported mesh and use Generate mesh LOD in command search. The editor tries progressively coarser grids until it finds a valid reduction. Simple meshes or meshes with many locked boundaries may not reduce. The generated mesh retains material bindings and texture data. Review its appearance from beyond the switch distance. Increase LOD distance and Decrease LOD distance adjust the threshold. Remove LOD chain leaves the generated asset available in the browser. Reimporting a changed source removes its stale chain.
+
+Run `cargo run --release -p gana_core --example lod_benchmark` for a CPU-only synthetic grid measurement. One Windows development run reduced 125,000 triangles to 3,046 in 41 ms. This does not measure rendering or visual quality.

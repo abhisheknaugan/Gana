@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 12";
+const HEADER: &str = "gana-scene 13";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -78,6 +78,16 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         }
         out.push('\n');
     }
+    for chain in &scene.lod_chains {
+        for level in &chain.levels {
+            writeln!(
+                &mut out,
+                "lod-level {} {} {}",
+                chain.base, level.mesh, level.min_distance
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
     for link in &scene.prefab_links {
         write!(&mut out, "prefab-link {} ", link.root).map_err(|e| e.to_string())?;
         for byte in link.path.as_bytes() {
@@ -141,7 +151,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 12,
+        Some(HEADER) => 13,
+        Some("gana-scene 12") => 12,
         Some("gana-scene 11") => 11,
         Some("gana-scene 10") => 10,
         Some("gana-scene 9") => 9,
@@ -226,6 +237,29 @@ pub fn decode(text: &str) -> Result<Scene, String> {
                 mesh: parts[2].parse().map_err(|_| "Invalid asset source")?,
                 path: String::from_utf8(bytes).map_err(|_| "Invalid asset source")?,
             });
+            continue;
+        }
+        if version >= 13 && line.starts_with("lod-level ") {
+            let parts: Vec<_> = line.split_whitespace().collect();
+            if parts.len() != 4 {
+                return Err("Invalid LOD level".into());
+            }
+            let base = parts[1].parse().map_err(|_| "Invalid LOD base")?;
+            let level = crate::LodLevel {
+                mesh: parts[2].parse().map_err(|_| "Invalid LOD mesh")?,
+                min_distance: parts[3].parse().map_err(|_| "Invalid LOD distance")?,
+            };
+            if let Some(chain) = scene.lod_chains.iter_mut().find(|c| c.base == base) {
+                if chain.levels.len() >= 8 {
+                    return Err("Too many LOD levels".into());
+                }
+                chain.levels.push(level);
+            } else {
+                scene.lod_chains.push(crate::LodChain {
+                    base,
+                    levels: vec![level],
+                });
+            }
             continue;
         }
         if version >= 12 && line.starts_with("prefab-link ") {

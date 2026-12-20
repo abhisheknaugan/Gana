@@ -30,6 +30,10 @@ pub enum Command {
     SetParentLocal,
     ClearParentLocal,
     ImportMesh,
+    GenerateLod,
+    IncreaseLodDistance,
+    DecreaseLodDistance,
+    RemoveLodChain,
     ReimportSource,
     RelinkSource,
     InspectDependencies,
@@ -56,7 +60,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 43] = [
+pub const COMMANDS: [(Command, &str, &str); 47] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -76,6 +80,10 @@ pub const COMMANDS: [(Command, &str, &str); 43] = [
     (Command::SetParentLocal, "Set parent keep local", ""),
     (Command::ClearParentLocal, "Clear parent keep local", ""),
     (Command::ImportMesh, "Import mesh", "Ctrl+I"),
+    (Command::GenerateLod, "Generate mesh LOD", ""),
+    (Command::IncreaseLodDistance, "Increase LOD distance", ""),
+    (Command::DecreaseLodDistance, "Decrease LOD distance", ""),
+    (Command::RemoveLodChain, "Remove LOD chain", ""),
     (Command::ReimportSource, "Reimport source", ""),
     (Command::RelinkSource, "Relink source", ""),
     (
@@ -426,13 +434,109 @@ impl Editor {
             .find(|s| s.mesh == mesh)
             .cloned()
     }
+    pub fn generate_lod(&mut self) {
+        let result = (|| -> Result<(Scene, String), String> {
+            let base = self
+                .selected
+                .and_then(|i| self.scene.objects.get(i))
+                .and_then(|o| o.mesh)
+                .ok_or("Select an imported mesh first")?;
+            if self.scene.lod_chains.iter().any(|c| c.base == base) {
+                return Err("This mesh already has an LOD chain".into());
+            }
+            let source = self.scene.asset(base).ok_or("Missing mesh asset")?;
+            let (mesh, report) = [16, 8, 4, 2, 1]
+                .into_iter()
+                .find_map(|cells| source.mesh.generate_lod(cells).ok())
+                .ok_or("Could not reduce this mesh safely")?;
+            let asset = MeshAsset::new(format!("{} LOD 1", source.name), mesh)?;
+            let mut next = self.scene.clone();
+            let low = next.add_asset(asset)?;
+            next.add_lod_chain(gana_core::LodChain {
+                base,
+                levels: vec![gana_core::LodLevel {
+                    mesh: low,
+                    min_distance: 20.,
+                }],
+            })?;
+            Ok((
+                next,
+                format!(
+                    "LOD generated -- {} to {} triangles",
+                    report.source_triangles, report.result_triangles
+                ),
+            ))
+        })();
+        match result {
+            Ok((next, status)) => {
+                self.checkpoint();
+                self.scene = next;
+                self.status = status;
+            }
+            Err(error) => self.status = error,
+        }
+    }
+    pub fn preview_asset(&self, index: usize, transform: gana_core::Affine) -> Option<&MeshAsset> {
+        let base = self.scene.objects.get(index)?.mesh?;
+        let asset = self.scene.asset(base)?;
+        let [lo, hi] = asset.mesh.bounds();
+        let center = transform.point(std::array::from_fn(|i| lo[i] * 0.5 + hi[i] * 0.5));
+        let distance = (V3::from(center) - self.camera.position).length();
+        self.scene.asset(self.scene.lod_mesh(base, distance))
+    }
+    pub fn edit_lod_chain(&mut self, factor: Option<f32>) {
+        let Some(base) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .and_then(|o| o.mesh)
+        else {
+            self.status = "Select an imported mesh first".into();
+            return;
+        };
+        let Some(index) = self.scene.lod_chains.iter().position(|c| c.base == base) else {
+            self.status = "This mesh has no LOD chain".into();
+            return;
+        };
+        if let Some(factor) = factor {
+            let distances: Vec<_> = self.scene.lod_chains[index]
+                .levels
+                .iter()
+                .map(|l| l.min_distance * factor)
+                .collect();
+            if distances
+                .iter()
+                .any(|d| !d.is_finite() || !(0.1..=1_000_000.).contains(d))
+            {
+                self.status = "LOD distance limit reached".into();
+                return;
+            }
+            self.checkpoint();
+            for (level, distance) in self.scene.lod_chains[index]
+                .levels
+                .iter_mut()
+                .zip(distances)
+            {
+                level.min_distance = distance;
+            }
+            self.status = "LOD distances updated".into();
+        } else {
+            self.checkpoint();
+            self.scene.lod_chains.remove(index);
+            self.status = "LOD chain removed".into();
+        }
+    }
     pub fn reimport_asset(&mut self, source: u64, asset: MeshAsset, path: String) {
         let mut next = self.scene.clone();
         match next.reimport_source(source, asset, path) {
             Ok(()) => {
+                let removed_lods = self.scene.lod_chains.len() > next.lod_chains.len();
                 self.checkpoint();
                 self.scene = next;
-                self.status = "Source reimported".into();
+                self.status = if removed_lods {
+                    "Source reimported -- rebuild its LOD chain".into()
+                } else {
+                    "Source reimported".into()
+                };
             }
             Err(error) => self.status = error,
         }
@@ -1034,6 +1138,44 @@ fn snap_value(value: f32, step: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn generated_lod_is_undoable_and_selected_by_camera_distance() {
+        let mut editor = Editor::default();
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
+        for y in 0..=20 {
+            for x in 0..=20 {
+                vertices.push([x as f32, y as f32, 0.]);
+            }
+        }
+        for y in 0..20 {
+            for x in 0..20 {
+                let a = y * 21 + x;
+                triangles.extend([[a, a + 1, a + 21], [a + 1, a + 22, a + 21]]);
+            }
+        }
+        let mesh = gana_core::Mesh::new(vertices, triangles).unwrap();
+        editor.import_asset(MeshAsset::new("Grid".into(), mesh).unwrap());
+        let index = editor.selected.unwrap();
+        let base = editor.scene.objects[index].mesh.unwrap();
+        editor.generate_lod();
+        let low = editor.scene.lod_chains[0].levels[0].mesh;
+        let world = editor.scene.world_transforms().unwrap()[index];
+        editor.camera.position = V3(10., 10., 0.);
+        assert_eq!(editor.preview_asset(index, world).unwrap().id, base);
+        editor.camera.position = V3(10., 10., 30.);
+        assert_eq!(editor.preview_asset(index, world).unwrap().id, low);
+        editor.undo();
+        assert!(editor.scene.lod_chains.is_empty());
+        editor.redo();
+        assert_eq!(editor.scene.lod_chains[0].levels[0].mesh, low);
+        editor.edit_lod_chain(Some(1.5));
+        assert_eq!(editor.scene.lod_chains[0].levels[0].min_distance, 30.);
+        editor.edit_lod_chain(None);
+        assert!(editor.scene.lod_chains.is_empty());
+        editor.undo();
+        assert_eq!(editor.scene.lod_chains[0].levels[0].min_distance, 30.);
+    }
     #[test]
     fn keep_local_parenting_is_available_after_world_pose_rejection() {
         let mut e = Editor::default();

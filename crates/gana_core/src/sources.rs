@@ -93,6 +93,8 @@ impl Scene {
         next.asset_sources[index].mesh = new;
         next.asset_sources[index].path = path;
         if old != new {
+            next.lod_chains
+                .retain(|c| c.base != old && !c.levels.iter().any(|l| l.mesh == old));
             next.assets.retain(|a| a.id != old);
         }
         next.validate_assets()?;

@@ -47,6 +47,9 @@ On Windows, the editor command opens the native editor window. On other platform
 | Refresh an imported mesh | Select an instance, then search Reimport source with Ctrl+P |
 | Find a moved source file | Select an instance, then search Relink source with Ctrl+P |
 | Inspect source files | Select an instance, then search Inspect source dependencies with Ctrl+P |
+| Generate a mesh LOD | Select an imported mesh, then search Generate mesh LOD |
+| Adjust the switch distance | Search Increase LOD distance or Decrease LOD distance |
+| Remove the LOD switch | Search Remove LOD chain |
 | Browse project models | Ctrl+P, search Open asset folder, then choose a folder |
 | Return to project models | Ctrl+P, search Show project assets |
 | Rescan the folder | Ctrl+P, search Refresh project assets |

@@ -446,6 +446,7 @@ impl MeshAsset {
 impl Scene {
     pub fn validate_assets(&self) -> Result<(), String> {
         self.validate_sources()?;
+        self.validate_lod_chains()?;
         let mut ids = HashSet::new();
         for asset in &self.assets {
             if asset.id != asset.mesh.content_id()

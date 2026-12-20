@@ -282,7 +282,7 @@ fn world(e: &Editor, transforms: &[gana_core::Affine]) {
         normal_preview::disable();
     }
     for (i, transform) in transforms.iter().enumerate() {
-        let asset = e.scene.objects[i].mesh.and_then(|id| e.scene.asset(id));
+        let asset = e.preview_asset(i, *transform);
         unsafe {
             glPushMatrix();
             glMultMatrixf(transform.matrix().as_ptr());

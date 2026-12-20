@@ -703,7 +703,12 @@
             "evidence": "crates/gana_core/src/mesh_lod.rs#generate_lod"
           },
           {
-            "name": "Author and select mesh LOD chains in the editor and runtime",
+            "name": "Generate, save and preview mesh LOD chains in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#generate_lod"
+          },
+          {
+            "name": "Select mesh LOD chains in the standalone runtime",
             "status": "todo"
           }
         ]

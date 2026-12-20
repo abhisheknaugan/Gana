@@ -159,6 +159,15 @@ impl Prefab {
             }
             result.objects.push(object);
         }
+        let chains: Vec<_> = scene
+            .lod_chains
+            .iter()
+            .filter(|c| meshes.contains(&c.base))
+            .cloned()
+            .collect();
+        for chain in &chains {
+            meshes.extend(chain.levels.iter().map(|l| l.mesh));
+        }
         let mut meshes: Vec<_> = meshes.into_iter().collect();
         meshes.sort_unstable();
         for mesh in meshes {
@@ -166,6 +175,9 @@ impl Prefab {
             if let Some(source) = scene.asset_sources.iter().find(|s| s.mesh == mesh) {
                 result.register_source(mesh, source.path.clone())?;
             }
+        }
+        for chain in chains {
+            result.add_lod_chain(chain)?;
         }
         let prefab = Self { scene: result };
         prefab.validate()?;
@@ -210,6 +222,9 @@ impl Prefab {
         let mut next = scene.clone();
         for asset in &self.scene.assets {
             next.add_asset(asset.clone())?;
+        }
+        for chain in &self.scene.lod_chains {
+            next.add_lod_chain(chain.clone())?;
         }
         for source in &self.scene.asset_sources {
             next.register_source(source.mesh, source.path.clone())?;
@@ -309,6 +324,9 @@ impl Prefab {
         }
         for asset in &self.scene.assets {
             next.add_asset(asset.clone())?;
+        }
+        for chain in &self.scene.lod_chains {
+            next.add_lod_chain(chain.clone())?;
         }
         for source in &self.scene.asset_sources {
             next.register_source(source.mesh, source.path.clone())?;

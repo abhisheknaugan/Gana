@@ -4,6 +4,7 @@ mod affine;
 mod decomposition;
 mod hierarchy;
 mod lighting;
+mod lod_chain;
 mod material;
 mod mesh;
 mod mesh_io;
@@ -14,6 +15,7 @@ mod sources;
 mod texture;
 pub use affine::Affine;
 pub use lighting::{SceneLighting, ShadowQuality};
+pub use lod_chain::{LodChain, LodLevel};
 pub use material::{Material, NormalTexture};
 pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
 pub use mesh_lod::MeshLodReport;
@@ -57,6 +59,7 @@ pub struct Scene {
     pub assets: Vec<MeshAsset>,
     pub asset_sources: Vec<AssetSource>,
     pub prefab_links: Vec<prefab::PrefabLink>,
+    pub lod_chains: Vec<LodChain>,
     pub lighting: SceneLighting,
 }
 
