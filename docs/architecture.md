@@ -254,3 +254,7 @@ The versioned world index stores cell size and item bounds, then rebuilds cell m
 ## Scene partition construction
 
 WorldPartition::from_scene indexes object bounds after composing parent transforms and including referenced LOD bounds. Built-in cubes use their unit bounds. Lights and other non-object scene data are excluded. Existing scene transforms remain single precision.
+
+## Editor world index export
+
+The Windows editor exports a world index from the current scene using Export world index in command search. Cell size defaults to 128 units and can be doubled or halved between 16 and 4096 units. Export writes only the index and does not split the scene into cell files.

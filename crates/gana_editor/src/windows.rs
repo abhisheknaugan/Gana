@@ -685,6 +685,29 @@ fn title(hwnd: Handle, e: &Editor) {
         );
     }
 }
+fn export_world_index(hwnd: Handle, e: &mut Editor) {
+    let text = match e.build_world_index().and_then(|index| index.encode()) {
+        Ok(text) => text,
+        Err(error) => {
+            e.status = error;
+            return;
+        }
+    };
+    let Some(path) = choose_dialog(
+        hwnd,
+        true,
+        wide("Gana world index (*.gana-index)\0*.gana-index\0All files (*.*)\0*.*\0"),
+        wide("Export world index"),
+        "gana-index",
+    ) else {
+        return;
+    };
+    e.status = match scene_io::save_text(&path, &text) {
+        Ok(()) => "World index exported".into(),
+        Err(error) => error,
+    };
+}
+
 fn graph_file(hwnd: Handle, e: &mut Editor, save: bool) {
     if !save && e.graph.dirty {
         let answer = unsafe {
@@ -882,6 +905,9 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         e.terrain_hover = None;
     }
     match command {
+        Command::WorldExportIndex => export_world_index(hwnd, e),
+        Command::WorldLargerCells => e.resize_world_cells(true),
+        Command::WorldSmallerCells => e.resize_world_cells(false),
         Command::GraphEditor => {
             e.graph.active = !e.graph.active;
             e.graph.pending = None;

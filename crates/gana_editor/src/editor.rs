@@ -61,6 +61,9 @@ pub enum Command {
     GraphRedo,
     GraphDisconnect,
     GraphSetValue,
+    WorldExportIndex,
+    WorldLargerCells,
+    WorldSmallerCells,
     New,
     Open,
     Save,
@@ -161,7 +164,10 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 148] = [
+pub const COMMANDS: [(Command, &str, &str); 151] = [
+    (Command::WorldExportIndex, "Export world index", ""),
+    (Command::WorldLargerCells, "Increase world cell size", ""),
+    (Command::WorldSmallerCells, "Decrease world cell size", ""),
     (Command::PlayScene, "Play scene", ""),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
@@ -455,6 +461,7 @@ pub struct Drag {
 }
 
 pub struct Editor {
+    pub world_cell_size: f64,
     pub graph: crate::graph_editor::GraphEditor,
     pub physics_debug: bool,
     pub play: Option<gana_runtime::PlaySession>,
@@ -511,6 +518,7 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            world_cell_size: 128.,
             graph: Default::default(),
             physics_debug: false,
             play: None,
@@ -583,6 +591,16 @@ impl Editor {
             "Physics debug off"
         }
         .into();
+    }
+
+    pub fn build_world_index(&self) -> Result<gana_core::WorldPartition, String> {
+        gana_core::WorldPartition::from_scene(&self.scene, self.world_cell_size)
+    }
+
+    pub fn resize_world_cells(&mut self, larger: bool) {
+        let scale = if larger { 2. } else { 0.5 };
+        self.world_cell_size = (self.world_cell_size * scale).clamp(16., 4096.);
+        self.status = format!("World cell size: {} units", self.world_cell_size);
     }
 
     pub fn bind_graph(&mut self) -> Result<(), String> {
@@ -3045,6 +3063,21 @@ fn snap_value(value: f32, step: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn world_index_export_uses_editor_cell_size() {
+        let mut editor = Editor::default();
+        editor.resize_world_cells(false);
+        assert_eq!(editor.build_world_index().unwrap().cell_size(), 64.);
+        for _ in 0..10 {
+            editor.resize_world_cells(false);
+        }
+        assert_eq!(editor.world_cell_size, 16.);
+        for _ in 0..20 {
+            editor.resize_world_cells(true);
+        }
+        assert_eq!(editor.world_cell_size, 4096.);
+    }
 
     #[test]
     fn scene_graph_binding_is_undoable_and_restores_canvas() {
