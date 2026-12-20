@@ -326,3 +326,11 @@ The preview tracks uploaded mip pixel bytes against a 256 MiB limit. It evicts l
 ## Navigation mesh queries
 
 The runtime validates convex polygon topology and finds paths through shared portals with A*. Queries project endpoints onto walkable surfaces and can exclude blocked polygons.
+
+## Navigation corridor smoothing
+
+A funnel removes unnecessary portal midpoints from paths in the XZ plane. Height-aware movement should sample the surface along each segment.
+
+## Navigation spatial queries
+
+Navigation meshes use a horizontal spatial index for endpoint queries, with a linear fallback when indexing limits are exceeded.

@@ -2159,6 +2159,11 @@
         "name": "Navigation meshes",
         "checks": [
           {
+            "name": "Index polygons for nearby surface queries",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation.rs#indexed_nearest_matches_linear_queries"
+          },
+          {
             "name": "Validate convex navigation polygons and shared portals",
             "status": "done",
             "evidence": "crates/gana_runtime/src/navigation.rs#projects_onto_sloped_polygons_and_rejects_invalid_topology"
@@ -2172,6 +2177,11 @@
       {
         "name": "Pathfinding",
         "checks": [
+          {
+            "name": "String-pull polygon corridors",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation.rs#funnel_segments_stay_inside_the_selected_corridor"
+          },
           {
             "name": "Implement, test and document Pathfinding",
             "status": "todo"
