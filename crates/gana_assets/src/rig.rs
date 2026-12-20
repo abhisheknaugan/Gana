@@ -56,7 +56,7 @@ pub fn import_gltf_rig(path: &Path, skin_index: usize) -> Result<ImportedRig, St
     import_rig(&doc, &buffers, skin_index)
 }
 
-fn import_rig(
+pub(super) fn import_rig(
     doc: &JsonValue,
     buffers: &[Vec<u8>],
     skin_index: usize,

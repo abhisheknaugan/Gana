@@ -394,3 +394,7 @@ Root motion extraction computes rigid translation and rotation deltas across unw
 ## Two bone inverse kinematics
 
 The runtime solves direct three-joint chains in skeleton space using a pole point. It clamps unreachable targets and rejects nonunit chain scales and degenerate bones.
+
+## Skinned mesh import
+
+The character importer combines a glTF mesh node with its rig and maps up to four vertex influences to skeleton indices. Mesh positions remain in bind space. Morph targets and additional influence sets are rejected.
