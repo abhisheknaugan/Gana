@@ -1537,6 +1537,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         preview.view.camera = win.editor.camera;
                         render::draw(&preview.view, w, h, win.font);
                         SwapBuffers(win.dc);
+                        if render::pending_texture_uploads() {
+                            invalidate(hwnd);
+                        }
                         if win.smoke && !win.painted {
                             win.painted = true;
                             let error = glGetError();
@@ -1549,6 +1552,18 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         return;
                     }
                     render::draw(&win.editor, w, h, win.font);
+                    if !win.painted && std::env::args().any(|arg| arg == "--mip-stream-smoke-test") {
+                        let mut frames = 0;
+                        let initial_pending = render::pending_texture_uploads();
+                        while render::pending_texture_uploads() && frames < 16 {
+                            render::draw(&win.editor, w, h, win.font);
+                            frames += 1;
+                        }
+                        println!("Mip streaming smoke test -- {frames} refinement frames");
+                        if !initial_pending || render::pending_texture_uploads() {
+                            win.smoke_error = Some("Mip streaming did not converge".into());
+                        }
+                    }
                     if win.instance_bench && !win.shadow_buffer_bench && !win.cascade_bench && !win.local_light_bench && !win.uniform_bench && !win.painted {
                         for individual in [false, true] {
                             instancing::force_off(individual);
@@ -2222,6 +2237,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                     }
                     SwapBuffers(win.dc);
+                    if render::pending_texture_uploads() {
+                        invalidate(hwnd);
+                    }
                     if win.smoke && !win.detached_smoke && !win.painted {
                         win.painted = true;
                         let err = glGetError();
@@ -3045,6 +3063,7 @@ pub fn run() -> Result<(), String> {
     let buffer_bench = std::env::args().any(|a| a == "--buffer-bench");
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
+    let mip_smoke = std::env::args().any(|a| a == "--mip-stream-smoke-test");
     let normal_smoke = std::env::args().any(|a| a == "--normal-smoke-test");
     let metallic_roughness_smoke = std::env::args().any(|a| a == "--metallic-roughness-smoke-test");
     let project_smoke = std::env::args().any(|a| a == "--project-assets-smoke-test");
@@ -3248,10 +3267,35 @@ pub fn run() -> Result<(), String> {
         let asset = gana_assets::import_gltf(std::path::Path::new("examples/assets/pyramid.gltf"))?;
         editor.import_asset(asset);
     }
-    if texture_smoke {
+    if texture_smoke || mip_smoke {
         let asset =
             gana_assets::import_gltf(std::path::Path::new("examples/assets/textured-quad.gltf"))?;
         editor.import_asset(asset);
+        if mip_smoke {
+            let asset = &editor.scene.assets[0];
+            let old_id = asset.id;
+            let pixels: Vec<_> = (0..256 * 256)
+                .flat_map(|i| {
+                    if (i / 256 + i % 256) % 2 == 0 {
+                        [255, 255, 255, 255]
+                    } else {
+                        [0, 0, 0, 255]
+                    }
+                })
+                .collect();
+            let mesh = (*asset.mesh).clone().with_textures(
+                asset.mesh.texcoords().to_vec(),
+                vec![gana_core::Texture::new(256, 256, pixels)?],
+                vec![Some(0)],
+            )?;
+            let asset = gana_core::MeshAsset::new("Mip test".into(), mesh)?;
+            for object in &mut editor.scene.objects {
+                if object.mesh == Some(old_id) {
+                    object.mesh = Some(asset.id);
+                }
+            }
+            editor.scene.assets[0] = asset;
+        }
     }
     if normal_smoke {
         let asset =
@@ -3434,6 +3478,7 @@ pub fn run() -> Result<(), String> {
             || hidden_smoke
             || asset_smoke
             || texture_smoke
+            || mip_smoke
             || normal_smoke
             || metallic_roughness_smoke
             || project_smoke

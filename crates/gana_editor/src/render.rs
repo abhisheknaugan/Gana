@@ -5,7 +5,9 @@ use crate::{
     math::{Frustum, V3},
     mesh_buffer,
     native::*,
-    normal_preview, shadows, tooltip, visibility,
+    normal_preview, shadows,
+    texture_upload::{self, UploadBudget},
+    tooltip, visibility,
 };
 use gana_core::{Material, SceneLighting, TextureUsage};
 use std::{
@@ -14,8 +16,16 @@ use std::{
 };
 
 const TEXTURE_2D: u32 = 0x0de1;
+struct GpuTexture {
+    id: u32,
+    levels: Vec<gana_core::Texture>,
+    base: usize,
+    last_used: u64,
+    last_upload: u64,
+}
 thread_local! {
-    static TEXTURES: RefCell<HashMap<(u64, TextureUsage), u32>> = RefCell::new(HashMap::new());
+    static TEXTURES: RefCell<HashMap<(u64, TextureUsage), GpuTexture>> = RefCell::new(HashMap::new());
+    static UPLOAD: RefCell<UploadBudget> = RefCell::new(UploadBudget::new(8 * 1024 * 1024));
     static LOD_HISTORY: RefCell<Vec<Option<(u64, u64, u64)>>> = const { RefCell::new(Vec::new()) };
     static LIGHT_HISTORY: RefCell<(LightSelection, LightSelection)> = RefCell::new(Default::default());
 }
@@ -26,33 +36,89 @@ fn texture_id(
     usage: TextureUsage,
 ) -> Option<u32> {
     let texture = slot.and_then(|i| asset.mesh.textures().get(i))?;
-    let id = TEXTURES.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        *cache
-            .entry((texture.content_id(), usage))
-            .or_insert_with(|| unsafe {
-                let mut id = 0;
+    UPLOAD.with(|budget| {
+        let mut budget = budget.borrow_mut();
+        TEXTURES.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let key = (texture.content_id(), usage);
+            if let Some(gpu) = cache.get_mut(&key) {
+                gpu.last_used = budget.frame;
+                if gpu.base > 0 && gpu.last_upload != budget.frame {
+                    let next = gpu.base - 1;
+                    if budget.reserve(gpu.levels[next].pixels().len()) {
+                        unsafe {
+                            glBindTexture(TEXTURE_2D, gpu.id);
+                            upload_mip(next, &gpu.levels[next]);
+                            glTexParameteri(TEXTURE_2D, 0x813c, next as i32);
+                        }
+                        gpu.base = next;
+                        gpu.last_upload = budget.frame;
+                        if next == 0 {
+                            gpu.levels.clear();
+                        }
+                    }
+                }
+                return Some(gpu.id);
+            }
+            let levels = texture.mipmaps(usage);
+            let dimensions: Vec<_> = levels.iter().map(|m| (m.width(), m.height())).collect();
+            let base = texture_upload::first_resident_level(&dimensions);
+            let bytes = levels[base..].iter().map(|m| m.pixels().len()).sum();
+            if !budget.reserve(bytes) {
+                return None;
+            }
+            let mut id = 0;
+            unsafe {
                 glGenTextures(1, &mut id);
                 glBindTexture(TEXTURE_2D, id);
                 glTexParameteri(TEXTURE_2D, 0x2801, 0x2703);
                 glTexParameteri(TEXTURE_2D, 0x2800, 0x2601);
-                for (level, mip) in texture.mipmaps(usage).iter().enumerate() {
-                    glTexImage2D(
-                        TEXTURE_2D,
-                        level as i32,
-                        0x1908,
-                        mip.width() as i32,
-                        mip.height() as i32,
-                        0,
-                        0x1908,
-                        0x1401,
-                        mip.pixels().as_ptr().cast(),
-                    );
+                glTexParameteri(TEXTURE_2D, 0x813c, base as i32);
+                glTexParameteri(TEXTURE_2D, 0x813d, (levels.len() - 1) as i32);
+                for (level, mip) in levels.iter().enumerate().skip(base) {
+                    upload_mip(level, mip);
                 }
-                id
+            }
+            cache.insert(
+                key,
+                GpuTexture {
+                    id,
+                    levels: if base == 0 { Vec::new() } else { levels },
+                    base,
+                    last_used: budget.frame,
+                    last_upload: budget.frame,
+                },
+            );
+            Some(id)
+        })
+    })
+}
+
+unsafe fn upload_mip(level: usize, mip: &gana_core::Texture) {
+    glTexImage2D(
+        TEXTURE_2D,
+        level as i32,
+        0x1908,
+        mip.width() as i32,
+        mip.height() as i32,
+        0,
+        0x1908,
+        0x1401,
+        mip.pixels().as_ptr().cast(),
+    );
+}
+
+pub fn pending_texture_uploads() -> bool {
+    UPLOAD.with(|budget| {
+        let budget = budget.borrow();
+        budget.deferred
+            || TEXTURES.with(|cache| {
+                cache
+                    .borrow()
+                    .values()
+                    .any(|gpu| gpu.last_used == budget.frame && gpu.base > 0)
             })
-    });
-    Some(id)
+    })
 }
 
 fn bind_texture(id: Option<u32>) {
@@ -74,9 +140,9 @@ pub fn shutdown() {
     LOD_HISTORY.with(|history| history.borrow_mut().clear());
     LIGHT_HISTORY.with(|history| *history.borrow_mut() = Default::default());
     TEXTURES.with(|cache| {
-        for (_, id) in cache.borrow_mut().drain() {
+        for (_, gpu) in cache.borrow_mut().drain() {
             unsafe {
-                glDeleteTextures(1, &id);
+                glDeleteTextures(1, &gpu.id);
             }
         }
     });
@@ -1051,6 +1117,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     if w < 1 || h < 1 {
         return;
     }
+    UPLOAD.with(|budget| budget.borrow_mut().begin_frame());
     let active_textures: HashSet<_> = e
         .scene
         .assets
@@ -1064,12 +1131,12 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         })
         .collect();
     TEXTURES.with(|cache| {
-        cache.borrow_mut().retain(|(id, _), texture| {
+        cache.borrow_mut().retain(|(id, _), gpu| {
             if active_textures.contains(id) {
                 true
             } else {
                 unsafe {
-                    glDeleteTextures(1, texture);
+                    glDeleteTextures(1, &gpu.id);
                 }
                 false
             }

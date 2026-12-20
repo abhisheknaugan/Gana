@@ -310,3 +310,7 @@ The read-only world preview replaces invertible terrain instances with cached, d
 ## Texture mipmaps
 
 The preview uploads complete mip chains and uses trilinear filtering. Color averages in linear light, data averages directly and normal maps are renormalized. GPU textures are shared by content and usage.
+
+## Incremental texture uploads
+
+The Windows preview starts large textures with coarse mip levels and uploads finer levels over subsequent frames within an 8 MiB transfer budget. Visible pending textures request another frame. CPU mip generation remains synchronous.

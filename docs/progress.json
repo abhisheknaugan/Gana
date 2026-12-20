@@ -1952,6 +1952,11 @@
         "name": "Texture streaming",
         "checks": [
           {
+            "name": "Refine GPU mip residency within a frame budget",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/texture_upload.rs#transfers_are_bounded_per_frame_and_allow_one_oversized_upload"
+          },
+          {
             "name": "Generate usage-aware texture mipmaps",
             "status": "done",
             "evidence": "crates/gana_core/src/texture.rs#mipmaps_average_color_in_linear_light_and_include_odd_edges"

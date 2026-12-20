@@ -25,6 +25,8 @@ mod shadows;
 #[cfg(any(windows, test))]
 mod terrain_toolbar;
 #[cfg(any(windows, test))]
+mod texture_upload;
+#[cfg(any(windows, test))]
 mod tooltip;
 #[cfg(any(windows, test))]
 mod visibility;
