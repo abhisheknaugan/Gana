@@ -1,6 +1,7 @@
 use crate::{
     dock::{self, Side},
     editor::{Command, Editor, Field, Mode, Palette, PaletteLayout, BOTTOM, TOP},
+    instancing,
     math::V3,
     mesh_buffer,
     native::*,
@@ -61,6 +62,8 @@ struct Window {
     shadow_bench: bool,
     buffer_smoke: bool,
     buffer_bench: bool,
+    instance_smoke: bool,
+    instance_bench: bool,
     smoke_error: Option<String>,
     prefab_checked: Instant,
     prefab_files: HashMap<String, Option<(SystemTime, u64)>>,
@@ -969,7 +972,31 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     wglMakeCurrent(win.dc, win.rc);
                     let (w, h) = dimensions(hwnd);
                     render::draw(&win.editor, w, h, win.font);
+                    if win.instance_bench && !win.painted {
+                        for individual in [false, true] {
+                            instancing::force_off(individual);
+                            render::draw(&win.editor, w, h, win.font);
+                            glFinish();
+                            let mut samples = Vec::new();
+                            for _ in 0..15 {
+                                glFinish();
+                                let start = Instant::now();
+                                render::draw(&win.editor, w, h, win.font);
+                                glFinish();
+                                samples.push(start.elapsed());
+                            }
+                            samples.sort_unstable();
+                            println!("Instancing benchmark -- {} median {:.3} ms, max {:.3} ms",
+                                if individual { "individual" } else { "instanced" },
+                                samples[7].as_secs_f64() * 1000., samples[14].as_secs_f64() * 1000.);
+                        }
+                        instancing::force_off(false);
+                        if instancing::draw_count() == 0 {
+                            win.smoke_error = Some("Benchmark could not draw instances".into());
+                        }
+                    }
                     if win.buffer_bench && !win.painted {
+                        instancing::force_off(true);
                         for immediate in [false, true] {
                             mesh_buffer::force_immediate(immediate);
                             render::draw(&win.editor, w, h, win.font);
@@ -988,6 +1015,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 samples[7].as_secs_f64() * 1000., samples[14].as_secs_f64() * 1000.);
                         }
                         mesh_buffer::force_immediate(false);
+                        instancing::force_off(false);
                         if mesh_buffer::draw_count() == 0 {
                             win.smoke_error = Some("Benchmark could not draw indexed buffers".into());
                         }
@@ -1184,6 +1212,25 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         println!("Buffer smoke test -- {} draws, {different} differing pixels", mesh_buffer::draw_count());
                         if mesh_buffer::draw_count() == 0 || different > (width as usize * height as usize / 200).max(10) {
                             win.smoke_error = Some("Buffered rendering differs from the immediate preview or no buffer was drawn".into());
+                        }
+                    }
+                    if win.instance_smoke && !win.painted {
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let width = geometry.viewport_width;
+                        let height = (h - TOP - BOTTOM).max(1);
+                        let mut batched = vec![0u8; width as usize * height as usize * 4];
+                        let mut individual = vec![0u8; batched.len()];
+                        render::draw(&win.editor, w, h, win.font);
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, batched.as_mut_ptr().cast());
+                        instancing::force_off(true);
+                        render::draw(&win.editor, w, h, win.font);
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, individual.as_mut_ptr().cast());
+                        instancing::force_off(false);
+                        let different = batched.as_chunks::<4>().0.iter().zip(individual.as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 4)).count();
+                        println!("Instancing smoke test -- {} draws, {different} differing pixels", instancing::draw_count());
+                        if instancing::draw_count() == 0 || different > (width as usize * height as usize / 2000).max(10) {
+                            win.smoke_error = Some("Instanced rendering differs from individual rendering or no instanced draw occurred".into());
                         }
                     }
                     SwapBuffers(win.dc);
@@ -1657,6 +1704,8 @@ fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
     }
 }
 pub fn run() -> Result<(), String> {
+    let instance_bench = std::env::args().any(|a| a == "--instancing-bench");
+    let instance_smoke = std::env::args().any(|a| a == "--instancing-smoke-test");
     let buffer_smoke = std::env::args().any(|a| a == "--buffer-smoke-test");
     let buffer_bench = std::env::args().any(|a| a == "--buffer-bench");
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
@@ -1756,12 +1805,31 @@ pub fn run() -> Result<(), String> {
         ))?;
         editor.import_asset(asset);
     }
-    if buffer_bench {
+    if instance_smoke {
+        let asset =
+            gana_assets::import_gltf(std::path::Path::new("examples/assets/normal-quad.gltf"))?;
+        editor.scene = Scene::default();
+        editor.import_asset(asset);
+        let template = editor.scene.objects[0].clone();
+        editor.scene.objects.clear();
+        for i in 0..9 {
+            let mut object = template.clone();
+            object.id = i + 1;
+            object.transform.position = [(i % 3) as f32 * 2.5 - 2.5, 3. + (i / 3) as f32 * 2.5, 0.];
+            object.transform.rotation = [0., i as f32 * 12., 0.];
+            object.transform.scale = [1., 0.8, 1.3];
+            editor.scene.objects.push(object);
+        }
+        editor.selected = None;
+        editor.camera = Default::default();
+        editor.camera.position = V3(7., 9., 9.);
+    }
+    if buffer_bench || instance_bench {
         use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
         editor.scene = Scene::default();
         editor.selected = None;
         editor.scene.lighting.shadows = false;
-        let side = 24u32;
+        let side = if instance_bench { 8u32 } else { 24u32 };
         let mut vertices = Vec::new();
         let mut triangles = Vec::new();
         for z in 0..=side {
@@ -1790,7 +1858,8 @@ pub fn run() -> Result<(), String> {
         let asset = editor
             .scene
             .add_asset(MeshAsset::new("Grid".into(), mesh)?)?;
-        for i in 0..64 {
+        let width = if instance_bench { 32 } else { 8 };
+        for i in 0..width * width {
             editor.scene.objects.push(SceneObject {
                 id: i + 1,
                 parent: None,
@@ -1798,13 +1867,22 @@ pub fn run() -> Result<(), String> {
                 material: None,
                 name: "Grid".into(),
                 transform: Transform {
-                    position: [(i % 8) as f32 * 2. - 7., 0., (i / 8) as f32 * 2. - 7.],
+                    position: [
+                        (i % width) as f32 * 2. - (width - 1) as f32,
+                        0.,
+                        (i / width) as f32 * 2. - (width - 1) as f32,
+                    ],
                     ..Transform::default()
                 },
             });
         }
-        let direction = (V3::default() - V3(12., 18., 20.)).unit();
-        editor.camera.position = V3(12., 18., 20.);
+        let position = if instance_bench {
+            V3(40., 65., 75.)
+        } else {
+            V3(12., 18., 20.)
+        };
+        let direction = (V3::default() - position).unit();
+        editor.camera.position = position;
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
     }
@@ -1864,7 +1942,9 @@ pub fn run() -> Result<(), String> {
                 return Err(e);
             }
         };
-        let smoke = buffer_bench
+        let smoke = instance_bench
+            || instance_smoke
+            || buffer_bench
             || buffer_smoke
             || dock_smoke
             || detached_smoke
@@ -1906,6 +1986,8 @@ pub fn run() -> Result<(), String> {
                 shadow_bench,
                 buffer_smoke,
                 buffer_bench,
+                instance_smoke,
+                instance_bench,
                 smoke_error: None,
                 prefab_checked: Instant::now(),
                 prefab_files: HashMap::new(),

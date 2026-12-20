@@ -931,7 +931,22 @@
         "name": "GPU instancing",
         "checks": [
           {
-            "name": "Implement, test and document GPU instancing",
+            "name": "Group repeated static meshes for instanced preview draws",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/instancing.rs#groups_only_repeated_assets_in_first_seen_order"
+          },
+          {
+            "name": "Compare instanced and individual rendering on Windows",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#instance_smoke"
+          },
+          {
+            "name": "Benchmark repeated mesh submission",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#instance_bench"
+          },
+          {
+            "name": "Integrate instancing into the standalone renderer",
             "status": "todo"
           }
         ]

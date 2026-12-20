@@ -161,3 +161,5 @@ The viewport now caches and refits a bounds hierarchy. Occlusion culling and GPU
 Preview LOD selection uses a 10% hysteresis band. Cross-fading and standalone runtime integration remain open.
 
 The Windows preview caches indexed static mesh buffers. GPU instancing remains open.
+
+The Windows preview instances repeated imported meshes with matching LOD assets. Selection, material overrides and shadow maps use the individual path. Standalone runtime instancing remains open.

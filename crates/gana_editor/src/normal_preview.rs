@@ -19,6 +19,34 @@ void main() {
     gl_Position = gl_ProjectionMatrix * p;
 }
 "#;
+const INSTANCE_VERTEX: &str = r#"
+#version 120
+attribute vec3 vertex_position;
+attribute vec3 vertex_normal;
+attribute vec2 vertex_uv;
+attribute vec4 model0;
+attribute vec4 model1;
+attribute vec4 model2;
+attribute vec4 model3;
+attribute vec3 normal0;
+attribute vec3 normal1;
+attribute vec3 normal2;
+varying vec3 eye_pos;
+varying vec3 eye_normal;
+varying vec2 uv;
+varying vec4 shadow_position;
+uniform mat4 world_shadow;
+void main() {
+    mat4 model = mat4(model0, model1, model2, model3);
+    mat3 normal_model = mat3(normal0, normal1, normal2);
+    vec4 p = gl_ModelViewMatrix * model * vec4(vertex_position, 1.0);
+    eye_pos = p.xyz;
+    eye_normal = gl_NormalMatrix * normal_model * vertex_normal;
+    uv = vertex_uv;
+    shadow_position = world_shadow * p;
+    gl_Position = gl_ProjectionMatrix * p;
+}
+"#;
 const FRAGMENT: &str = r#"
 #version 120
 uniform sampler2D base_map;
@@ -155,7 +183,7 @@ struct Api {
     world_shadow: i32,
 }
 
-unsafe fn initialize() -> Option<Api> {
+unsafe fn initialize(instanced: bool) -> Option<Api> {
     macro_rules! load {
         ($name:literal, $ty:ty) => {{
             let p = wglGetProcAddress(concat!($name, "\0").as_ptr());
@@ -173,6 +201,12 @@ unsafe fn initialize() -> Option<Api> {
     let delete_shader = load!("glDeleteShader", DeleteShader);
     let create_program = load!("glCreateProgram", CreateProgram);
     let attach = load!("glAttachShader", AttachShader);
+    type BindAttrib = unsafe extern "system" fn(u32, u32, *const u8);
+    let bind_attrib = if instanced {
+        Some(load!("glBindAttribLocation", BindAttrib))
+    } else {
+        None
+    };
     let link = load!("glLinkProgram", LinkProgram);
     let program_iv = load!("glGetProgramiv", GetProgramiv);
     let program_log = load!("glGetProgramInfoLog", GetInfoLog);
@@ -186,7 +220,10 @@ unsafe fn initialize() -> Option<Api> {
     let uniform_matrix = load!("glUniformMatrix4fv", UniformMatrix);
     let active_texture = load!("glActiveTexture", ActiveTexture);
     let mut shaders = Vec::new();
-    for (kind, text) in [(0x8b31, VERTEX), (0x8b30, FRAGMENT)] {
+    for (kind, text) in [
+        (0x8b31, if instanced { INSTANCE_VERTEX } else { VERTEX }),
+        (0x8b30, FRAGMENT),
+    ] {
         let shader = create(kind);
         let ptr = text.as_ptr();
         let len = text.len() as i32;
@@ -207,6 +244,27 @@ unsafe fn initialize() -> Option<Api> {
     let program = create_program();
     for &s in &shaders {
         attach(program, s);
+    }
+    if let Some(bind) = bind_attrib {
+        for (index, name) in [
+            "vertex_position",
+            "vertex_normal",
+            "vertex_uv",
+            "model0",
+            "model1",
+            "model2",
+            "model3",
+            "normal0",
+            "normal1",
+            "normal2",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut bytes = name.as_bytes().to_vec();
+            bytes.push(0);
+            bind(program, index as u32, bytes.as_ptr());
+        }
     }
     link(program);
     for s in shaders {
@@ -265,6 +323,7 @@ unsafe fn log_error(get_log: GetInfoLog, id: u32, label: &str) {
 
 thread_local! {
     static API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
+    static INSTANCE_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
 }
 
 #[derive(Default)]
@@ -282,10 +341,21 @@ pub fn enable(
     shadow: Option<(u32, [f32; 16], f32)>,
     shadow_only: bool,
 ) -> bool {
-    API.with(|cell| {
+    enable_mode(textures, material, light, shadow, shadow_only, false)
+}
+
+pub fn enable_mode(
+    textures: PreviewTextures,
+    material: Material,
+    light: SceneLighting,
+    shadow: Option<(u32, [f32; 16], f32)>,
+    shadow_only: bool,
+    instanced: bool,
+) -> bool {
+    let update = |cell: &RefCell<Option<Option<Api>>>| {
         let mut state = cell.borrow_mut();
         let api = state.get_or_insert_with(|| unsafe {
-            let api = initialize();
+            let api = initialize(instanced);
             if api.is_none() {
                 eprintln!("Normal map preview unavailable -- using the basic viewport preview");
             }
@@ -334,7 +404,12 @@ pub fn enable(
             }
         }
         true
-    })
+    };
+    if instanced {
+        INSTANCE_API.with(update)
+    } else {
+        API.with(update)
+    }
 }
 
 pub fn disable() {
@@ -352,12 +427,14 @@ pub fn ready() -> bool {
 }
 
 pub fn shutdown() {
-    API.with(|cell| {
+    let close = |cell: &RefCell<Option<Option<Api>>>| {
         if let Some(Some(api)) = cell.borrow_mut().take() {
             unsafe {
                 (api.use_program)(0);
                 (api.delete_program)(api.program);
             }
         }
-    });
+    };
+    API.with(close);
+    INSTANCE_API.with(close);
 }

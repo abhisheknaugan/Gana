@@ -4,6 +4,8 @@
 mod dock;
 #[cfg(any(windows, test))]
 mod editor;
+#[cfg(windows)]
+mod instancing;
 #[cfg(any(windows, test))]
 mod math;
 #[cfg(windows)]

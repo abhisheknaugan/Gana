@@ -290,6 +290,7 @@ extern "system" {
     pub fn glListBase(base: u32);
     pub fn glCallLists(n: i32, kind: u32, lists: *const c_void);
     pub fn glGetError() -> u32;
+    pub fn glGetIntegerv(name: u32, value: *mut i32);
     pub fn glFinish();
     pub fn glReadPixels(
         x: i32,

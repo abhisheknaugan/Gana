@@ -127,3 +127,5 @@ LOD preview uses a 10% distance band to reduce flicker near a switch. The switch
 On Windows, run `cargo run -p gana_editor -- --buffer-smoke-test` to compare buffered and immediate rendering. The preview falls back to immediate drawing when buffers or shaders are unavailable.
 
 Run `cargo run --release -p gana_editor -- --buffer-bench` on Windows to compare indexed and immediate preview rendering on a synthetic scene.
+
+The Windows preview automatically instances repeated imported meshes. Run `cargo run -p gana_editor -- --instancing-smoke-test` to compare rendering paths. Run `cargo run --release -p gana_editor -- --instancing-bench` to measure a synthetic scene.

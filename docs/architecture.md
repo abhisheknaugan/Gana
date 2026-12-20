@@ -116,6 +116,12 @@ The viewport caches a world-space bounds hierarchy. Each leaf includes bounds fo
 
 ## Cached mesh submission
 
-The Windows preview uploads indexed static vertex and element buffers and reuses them by mesh content ID. Vertices with distinct face normals stay separate. Material runs retain their original order. The cache has a 128 MiB buffer budget and evicts least recently used buffers. Unsupported drivers, allocation failures and unavailable shaders retain the immediate drawing path. The prototype still submits each object separately and does not use GPU instancing. Shadow map submission still uses the original path.
+The Windows preview uploads indexed static vertex and element buffers and reuses them by mesh content ID. Vertices with distinct face normals stay separate. Material runs retain their original order. The cache has a 128 MiB buffer budget and evicts least recently used buffers. Unsupported drivers, allocation failures and unavailable shaders retain the immediate drawing path. The individual preview path submits each object separately. Shadow map submission still uses the original path.
 
 The Windows `--buffer-bench` mode compares full preview frames with indexed and immediate submission. It synchronizes the GPU before and after each sample. The synthetic scene has 64 instances of a 1,152-triangle grid, with shadows disabled. One release run on the development PC with NVIDIA OpenGL 4.6 measured 0.442 ms indexed and 7.284 ms immediate median over 15 frames per mode. This is a short, scene-specific measurement. It excludes initial buffer upload and does not predict production performance.
+
+## Instanced preview
+
+The Windows preview groups visible imported meshes by the selected LOD asset. Groups share material runs and submit model and inverse-transpose normal matrices as per-instance attributes. Selected objects, object material overrides and unsupported drivers use the individual path. Shadow maps still draw individual objects. Groups are limited to 65,535 instances per draw batch. The separate instanced shader uses the same fragment shading as the individual preview.
+
+Run `cargo run -p gana_editor -- --instancing-smoke-test` to compare a textured, rotated and nonuniformly scaled scene against individual rendering. Run `cargo run --release -p gana_editor -- --instancing-bench` for a synthetic 1,024-object comparison. A short NVIDIA OpenGL 4.6 run measured 0.764 ms instanced and 2.760 ms individual median across 15 GPU-synchronized preview frames with shadows disabled. Results depend on hardware and scene content.

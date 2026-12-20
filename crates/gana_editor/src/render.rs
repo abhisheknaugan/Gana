@@ -1,5 +1,6 @@
 use crate::{
     editor::{Editor, Field, Mode, PaletteLayout, BOTTOM, COMMANDS, TOP},
+    instancing,
     math::{Frustum, V3},
     mesh_buffer,
     native::*,
@@ -53,6 +54,7 @@ fn bind_texture(id: Option<u32>) {
 }
 
 pub fn shutdown() {
+    instancing::shutdown();
     mesh_buffer::shutdown();
     normal_preview::shutdown();
     shadows::shutdown();
@@ -220,6 +222,7 @@ fn bind_mesh_material(
     slot: Option<u32>,
     light: SceneLighting,
     shadow: Option<(u32, [f32; 16], f32)>,
+    instanced: bool,
 ) -> (Material, bool) {
     let material = e.scene.objects[i]
         .material
@@ -256,7 +259,7 @@ fn bind_mesh_material(
         .and_then(|s| texture_id(asset, Some(s as usize)));
     let base_id = texture_id(asset, texture);
     bind_texture(base_id);
-    let shader = normal_preview::enable(
+    let shader = normal_preview::enable_mode(
         normal_preview::PreviewTextures {
             normal,
             normal_id,
@@ -267,6 +270,7 @@ fn bind_mesh_material(
         light,
         shadow,
         false,
+        instanced,
     );
     (material, shader)
 }
@@ -280,7 +284,8 @@ fn draw_mesh(
 ) {
     if let Some((name, runs)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
         for &run in runs.iter() {
-            let (material, shader) = bind_mesh_material(e, i, asset, run.slot, light, shadow);
+            let (material, shader) =
+                bind_mesh_material(e, i, asset, run.slot, light, shadow, false);
             if shader {
                 mesh_buffer::draw(name, run);
             } else {
@@ -318,7 +323,7 @@ fn draw_mesh(
                     }
                 }
                 normal_preview::disable();
-                (material, shader) = bind_mesh_material(e, i, asset, slot, light, shadow);
+                (material, shader) = bind_mesh_material(e, i, asset, slot, light, shadow, false);
                 unsafe {
                     glBegin(0x0004);
                 }
@@ -356,6 +361,35 @@ fn draw_mesh(
         }
         normal_preview::disable();
     }
+}
+
+fn draw_instances(
+    e: &Editor,
+    transforms: &[gana_core::Affine],
+    asset: &gana_core::MeshAsset,
+    indices: &[usize],
+    light: SceneLighting,
+    shadow: Option<(u32, [f32; 16], f32)>,
+) -> bool {
+    let Some((buffers, runs)) = mesh_buffer::prepare(asset.id, &asset.mesh) else {
+        return false;
+    };
+    let worlds: Vec<_> = indices.iter().map(|&i| transforms[i]).collect();
+    if !instancing::upload(&worlds) {
+        return false;
+    }
+    for &run in runs.iter() {
+        let (_, shader) = bind_mesh_material(e, indices[0], asset, run.slot, light, shadow, true);
+        if !shader {
+            normal_preview::disable();
+            bind_texture(None);
+            return false;
+        }
+        instancing::draw(buffers, run, indices.len());
+    }
+    normal_preview::disable();
+    bind_texture(None);
+    true
 }
 
 fn world(
@@ -434,7 +468,27 @@ fn world(
         }
         normal_preview::disable();
     }
+    // Keep overrides and the selection outline on the individual drawing path.
+    let groups = instancing::groups(visible.iter().filter_map(|&(i, asset)| {
+        if e.selected == Some(i) || e.scene.objects[i].material.is_some() {
+            return None;
+        }
+        asset.map(|a| (i, a))
+    }));
+    let mut drawn = vec![false; transforms.len()];
+    for (asset, indices) in groups {
+        for chunk in indices.chunks(instancing::MAX_INSTANCES) {
+            if chunk.len() >= 2 && draw_instances(e, transforms, asset, chunk, light, shadow) {
+                for &i in chunk {
+                    drawn[i] = true;
+                }
+            }
+        }
+    }
     for &(i, asset) in visible {
+        if drawn[i] {
+            continue;
+        }
         let transform = &transforms[i];
         unsafe {
             glPushMatrix();
