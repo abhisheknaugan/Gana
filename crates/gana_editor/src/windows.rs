@@ -750,6 +750,12 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::GraphAddGet => Some(NodeKind::GetNumber(0)),
         Command::GraphAddSet => Some(NodeKind::SetNumber(0)),
         Command::GraphAddAdd => Some(NodeKind::Add),
+        Command::GraphAddSubtract => Some(NodeKind::Subtract),
+        Command::GraphAddMultiply => Some(NodeKind::Multiply),
+        Command::GraphAddDivide => Some(NodeKind::Divide),
+        Command::GraphAddNot => Some(NodeKind::Not),
+        Command::GraphAddAnd => Some(NodeKind::And),
+        Command::GraphAddOr => Some(NodeKind::Or),
         Command::GraphAddGreater => Some(NodeKind::Greater),
         Command::GraphAddBranch => Some(NodeKind::Branch),
         Command::GraphAddEmit => Some(NodeKind::Emit(1)),
@@ -889,6 +895,12 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphAddGet
         | Command::GraphAddSet
         | Command::GraphAddAdd
+        | Command::GraphAddSubtract
+        | Command::GraphAddMultiply
+        | Command::GraphAddDivide
+        | Command::GraphAddNot
+        | Command::GraphAddAnd
+        | Command::GraphAddOr
         | Command::GraphAddGreater
         | Command::GraphAddBranch
         | Command::GraphAddEmit

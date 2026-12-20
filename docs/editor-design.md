@@ -90,3 +90,5 @@ Use Ctrl+P to validate, open or save a graph. Graph files use the .gana-graph ex
 Run graph start or Run graph tick highlights the execution nodes from the latest preview. Select Reset graph preview to clear the trace and numeric variables. Data nodes are not included in the execution trace.
 
 The graph canvas has its own undo history. Use Ctrl+Z to undo and Ctrl+Y or Ctrl+Shift+Z to redo. A node drag counts as one edit. Disconnect graph node removes the selected node connections and can be undone.
+
+The graph command search includes subtraction, multiplication, division, Not, And and Or nodes. Division by zero stops the preview or play step without committing partial graph state. Boolean operations evaluate both inputs.

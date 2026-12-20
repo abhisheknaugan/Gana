@@ -1697,6 +1697,11 @@
         "name": "Typed connections",
         "checks": [
           {
+            "name": "Execute and save arithmetic and boolean nodes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph.rs#math_and_boolean_nodes_execute_and_round_trip"
+          },
+          {
             "name": "Validate numeric and boolean graph connections",
             "status": "done",
             "evidence": "crates/gana_runtime/src/graph.rs#graph_rejects_wrong_types_cycles_and_missing_inputs"

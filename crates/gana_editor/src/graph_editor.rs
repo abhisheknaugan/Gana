@@ -46,7 +46,13 @@ pub fn title(kind: NodeKind) -> String {
         NodeKind::GetNumber(v) => format!("Get variable {v}"),
         NodeKind::SetNumber(v) => format!("Set variable {v}"),
         NodeKind::Add => "Add".into(),
+        NodeKind::Subtract => "Subtract".into(),
+        NodeKind::Multiply => "Multiply".into(),
+        NodeKind::Divide => "Divide".into(),
         NodeKind::Greater => "Greater than".into(),
+        NodeKind::Not => "Not".into(),
+        NodeKind::And => "And".into(),
+        NodeKind::Or => "Or".into(),
         NodeKind::Branch => "Branch".into(),
         NodeKind::Emit(v) => format!("Signal {v}"),
     }

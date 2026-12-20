@@ -38,6 +38,12 @@ pub enum Command {
     GraphAddGet,
     GraphAddSet,
     GraphAddAdd,
+    GraphAddSubtract,
+    GraphAddMultiply,
+    GraphAddDivide,
+    GraphAddNot,
+    GraphAddAnd,
+    GraphAddOr,
     GraphAddGreater,
     GraphAddBranch,
     GraphAddEmit,
@@ -151,7 +157,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 138] = [
+pub const COMMANDS: [(Command, &str, &str); 144] = [
     (Command::PlayScene, "Play scene", ""),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
@@ -179,6 +185,12 @@ pub const COMMANDS: [(Command, &str, &str); 138] = [
     (Command::GraphAddGet, "Add graph get variable", ""),
     (Command::GraphAddSet, "Add graph set variable", ""),
     (Command::GraphAddAdd, "Add graph addition", ""),
+    (Command::GraphAddSubtract, "Add graph subtraction", ""),
+    (Command::GraphAddMultiply, "Add graph multiplication", ""),
+    (Command::GraphAddDivide, "Add graph division", ""),
+    (Command::GraphAddNot, "Add graph not", ""),
+    (Command::GraphAddAnd, "Add graph and", ""),
+    (Command::GraphAddOr, "Add graph or", ""),
     (Command::GraphAddGreater, "Add graph comparison", ""),
     (Command::GraphAddBranch, "Add graph branch", ""),
     (Command::GraphAddEmit, "Add graph signal", ""),

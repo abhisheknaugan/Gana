@@ -23,7 +23,13 @@ pub enum NodeKind {
     Bool(bool),
     GetNumber(u16),
     Add,
+    Subtract,
+    Multiply,
+    Divide,
     Greater,
+    Not,
+    And,
+    Or,
     SetNumber(u16),
     Branch,
     Emit(u32),
@@ -32,15 +38,26 @@ pub enum NodeKind {
 impl NodeKind {
     pub fn output(self) -> Option<ValueType> {
         match self {
-            Self::Number(_) | Self::GetNumber(_) | Self::Add => Some(ValueType::Number),
-            Self::Bool(_) | Self::Greater => Some(ValueType::Bool),
+            Self::Number(_)
+            | Self::GetNumber(_)
+            | Self::Add
+            | Self::Subtract
+            | Self::Multiply
+            | Self::Divide => Some(ValueType::Number),
+            Self::Bool(_) | Self::Greater | Self::Not | Self::And | Self::Or => {
+                Some(ValueType::Bool)
+            }
             _ => None,
         }
     }
     pub fn inputs(self) -> &'static [ValueType] {
         use ValueType::*;
         match self {
-            Self::Add | Self::Greater => &[Number, Number],
+            Self::Add | Self::Subtract | Self::Multiply | Self::Divide | Self::Greater => {
+                &[Number, Number]
+            }
+            Self::Not => &[Bool],
+            Self::And | Self::Or => &[Bool, Bool],
             Self::SetNumber(_) => &[Number],
             Self::Branch => &[Bool],
             _ => &[],
@@ -244,6 +261,13 @@ impl Program {
                 _ => Err("Expected number".into()),
             }
         };
+        let boolean = |n, cache: &mut BTreeMap<u32, Value>| -> Result<bool, String> {
+            let source = self.data.get(&(id, n)).ok_or("Missing boolean input")?;
+            match self.evaluate(*source, state, cache)? {
+                Value::Bool(v) => Ok(v),
+                _ => Err("Expected boolean".into()),
+            }
+        };
         let value = match self.nodes.get(&id).ok_or("Missing node")? {
             NodeKind::Number(v) => Value::Number(*v),
             NodeKind::Bool(v) => Value::Bool(*v),
@@ -251,7 +275,28 @@ impl Program {
                 Value::Number(state.number(*slot).ok_or("Invalid variable")?)
             }
             NodeKind::Add => Value::Number(input(0, cache)? + input(1, cache)?),
+            NodeKind::Subtract => Value::Number(input(0, cache)? - input(1, cache)?),
+            NodeKind::Multiply => Value::Number(input(0, cache)? * input(1, cache)?),
+            NodeKind::Divide => {
+                let numerator = input(0, cache)?;
+                let denominator = input(1, cache)?;
+                if denominator == 0. {
+                    return Err("Graph division by zero".into());
+                }
+                Value::Number(numerator / denominator)
+            }
             NodeKind::Greater => Value::Bool(input(0, cache)? > input(1, cache)?),
+            NodeKind::Not => Value::Bool(!boolean(0, cache)?),
+            NodeKind::And => {
+                let a = boolean(0, cache)?;
+                let b = boolean(1, cache)?;
+                Value::Bool(a && b)
+            }
+            NodeKind::Or => {
+                let a = boolean(0, cache)?;
+                let b = boolean(1, cache)?;
+                Value::Bool(a || b)
+            }
             _ => return Err("Node has no data output".into()),
         };
         if matches!(value, Value::Number(v) if !v.is_finite()) {
@@ -340,6 +385,101 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn binary_graph(a: NodeKind, b: NodeKind, operation: NodeKind, sink: NodeKind) -> Graph {
+        Graph {
+            nodes: [NodeKind::Start, a, b, operation, sink, NodeKind::Emit(5)]
+                .into_iter()
+                .enumerate()
+                .map(|(i, kind)| GraphNode {
+                    id: i as u32 + 1,
+                    kind,
+                })
+                .collect(),
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 5,
+                },
+                ExecLink {
+                    from: 5,
+                    port: if sink == NodeKind::Branch {
+                        ExecPort::True
+                    } else {
+                        ExecPort::Next
+                    },
+                    to: 6,
+                },
+            ],
+            data: vec![
+                DataLink {
+                    from: 2,
+                    to: 4,
+                    input: 0,
+                },
+                DataLink {
+                    from: 3,
+                    to: 4,
+                    input: 1,
+                },
+                DataLink {
+                    from: 4,
+                    to: 5,
+                    input: 0,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn math_and_boolean_nodes_execute_and_round_trip() {
+        use NodeKind::*;
+        for (op, expected) in [(Subtract, 4.), (Multiply, 12.), (Divide, 3.)] {
+            let graph = binary_graph(Number(6.), Number(2.), op, SetNumber(0));
+            let decoded = Graph::decode(&graph.encode().unwrap()).unwrap();
+            let mut state = GraphState::default();
+            assert_eq!(
+                decoded
+                    .compile()
+                    .unwrap()
+                    .run(GraphEvent::Start, &mut state)
+                    .unwrap(),
+                vec![5]
+            );
+            assert_eq!(state.number(0), Some(expected));
+        }
+        for (op, a, b, expected) in [
+            (And, true, false, false),
+            (And, true, true, true),
+            (Or, false, true, true),
+            (Or, false, false, false),
+        ] {
+            let graph = binary_graph(Bool(a), Bool(b), op, Branch);
+            let decoded = Graph::decode(&graph.encode().unwrap()).unwrap();
+            let signals = decoded
+                .compile()
+                .unwrap()
+                .run(GraphEvent::Start, &mut GraphState::default())
+                .unwrap();
+            assert_eq!(!signals.is_empty(), expected);
+        }
+        let mut graph = binary_graph(Bool(false), Bool(false), Not, Branch);
+        graph.data.retain(|l| l.to != 4 || l.input == 0);
+        let signals = Graph::decode(&graph.encode().unwrap())
+            .unwrap()
+            .compile()
+            .unwrap()
+            .run(GraphEvent::Start, &mut GraphState::default())
+            .unwrap();
+        assert_eq!(signals, vec![5]);
+        let program = binary_graph(Number(1.), Number(0.), Divide, SetNumber(0))
+            .compile()
+            .unwrap();
+        let mut state = GraphState::default();
+        assert!(program.run(GraphEvent::Start, &mut state).is_err());
+        assert_eq!(state, GraphState::default());
+    }
 
     fn counter() -> Graph {
         use NodeKind::*;
