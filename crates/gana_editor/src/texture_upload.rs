@@ -48,6 +48,35 @@ use std::thread::{self, JoinHandle};
 
 type Key = (u64, TextureUsage);
 
+/// Choose old, unused entries to free before allocating a texture.
+pub fn eviction_plan<K: Copy + Ord>(
+    entries: impl IntoIterator<Item = (K, usize, u64)>,
+    additional: usize,
+    limit: usize,
+    frame: u64,
+) -> Option<Vec<K>> {
+    let entries: Vec<_> = entries.into_iter().collect();
+    let used = entries.iter().map(|entry| entry.1).sum::<usize>();
+    let mut required = used.saturating_add(additional).saturating_sub(limit);
+    if required == 0 {
+        return Some(Vec::new());
+    }
+    let mut candidates: Vec<_> = entries
+        .into_iter()
+        .filter(|entry| entry.2 != frame)
+        .collect();
+    candidates.sort_by_key(|&(key, _, last_used)| (last_used, key));
+    let mut evict = Vec::new();
+    for (key, bytes, _) in candidates {
+        evict.push(key);
+        required = required.saturating_sub(bytes);
+        if required == 0 {
+            return Some(evict);
+        }
+    }
+    None
+}
+
 /// Generates mip chains away from the viewport thread.
 pub struct MipWorker {
     jobs: Option<mpsc::SyncSender<(Key, Texture)>>,
@@ -131,6 +160,14 @@ impl Drop for MipWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eviction_keeps_current_frame_textures_and_is_deterministic() {
+        let entries = [(3, 40, 5), (2, 30, 2), (1, 30, 2)];
+        assert_eq!(eviction_plan(entries, 40, 100, 5), Some(vec![1, 2]));
+        assert_eq!(eviction_plan(entries, 70, 100, 5), None);
+        assert_eq!(eviction_plan(entries, 0, 100, 5), Some(vec![]));
+    }
 
     #[test]
     fn mip_worker_returns_and_releases_shared_results() {

@@ -318,3 +318,7 @@ The Windows preview starts large textures with coarse mip levels and uploads fin
 ## Background texture processing
 
 Large texture mip chains are generated on a bounded background worker. The viewport polls completed results and retains its upload budget. Small textures are processed immediately.
+
+## GPU texture residency
+
+The preview tracks uploaded mip pixel bytes against a 256 MiB limit. It evicts least recently used textures outside the current frame before allocating more. When the visible working set cannot fit, refinement stops until the view changes. Driver overhead is excluded.

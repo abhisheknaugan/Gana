@@ -22,6 +22,8 @@ struct GpuTexture {
     base: usize,
     last_used: u64,
     last_upload: u64,
+    bytes: usize,
+    blocked: bool,
 }
 thread_local! {
     static TEXTURES: RefCell<HashMap<(u64, TextureUsage), GpuTexture>> = RefCell::new(HashMap::new());
@@ -55,6 +57,30 @@ fn forget_mips(key: (u64, TextureUsage)) {
     });
 }
 
+const GPU_TEXTURE_BUDGET: usize = 256 * 1024 * 1024;
+
+fn reserve_gpu_textures(
+    cache: &mut HashMap<(u64, TextureUsage), GpuTexture>,
+    bytes: usize,
+    frame: u64,
+) -> bool {
+    let entries = cache
+        .iter()
+        .map(|(&key, gpu)| (key, gpu.bytes, gpu.last_used));
+    let Some(evictions) = texture_upload::eviction_plan(entries, bytes, GPU_TEXTURE_BUDGET, frame)
+    else {
+        return false;
+    };
+    for key in evictions {
+        if let Some(gpu) = cache.remove(&key) {
+            unsafe {
+                glDeleteTextures(1, &gpu.id);
+            }
+        }
+    }
+    true
+}
+
 fn texture_id(
     asset: &gana_core::MeshAsset,
     slot: Option<usize>,
@@ -68,22 +94,33 @@ fn texture_id(
             let key = (texture.content_id(), usage);
             if let Some(gpu) = cache.get_mut(&key) {
                 gpu.last_used = budget.frame;
-                if gpu.base > 0 && gpu.last_upload != budget.frame {
-                    let next = gpu.base - 1;
-                    if budget.reserve(gpu.levels[next].pixels().len()) {
-                        unsafe {
-                            glBindTexture(TEXTURE_2D, gpu.id);
-                            upload_mip(next, &gpu.levels[next]);
-                            glTexParameteri(TEXTURE_2D, 0x813c, next as i32);
-                        }
-                        gpu.base = next;
-                        gpu.last_upload = budget.frame;
-                        if next == 0 {
-                            gpu.levels.clear();
-                        }
-                    }
+                gpu.blocked = false;
+                if gpu.base == 0 || gpu.last_upload == budget.frame {
+                    return Some(gpu.id);
                 }
-                return Some(gpu.id);
+                let next = gpu.base - 1;
+                let bytes = gpu.levels[next].pixels().len();
+                let id = gpu.id;
+                if !budget.reserve(bytes) {
+                    return Some(id);
+                }
+                if !reserve_gpu_textures(&mut cache, bytes, budget.frame) {
+                    cache.get_mut(&key).unwrap().blocked = true;
+                    return Some(id);
+                }
+                let gpu = cache.get_mut(&key).unwrap();
+                unsafe {
+                    glBindTexture(TEXTURE_2D, gpu.id);
+                    upload_mip(next, &gpu.levels[next]);
+                    glTexParameteri(TEXTURE_2D, 0x813c, next as i32);
+                }
+                gpu.base = next;
+                gpu.bytes += bytes;
+                gpu.last_upload = budget.frame;
+                if next == 0 {
+                    gpu.levels.clear();
+                }
+                return Some(id);
             }
             let Some(levels) = prepare_mips(texture, usage) else {
                 budget.deferred = true;
@@ -92,7 +129,7 @@ fn texture_id(
             let dimensions: Vec<_> = levels.iter().map(|m| (m.width(), m.height())).collect();
             let base = texture_upload::first_resident_level(&dimensions);
             let bytes = levels[base..].iter().map(|m| m.pixels().len()).sum();
-            if !budget.reserve(bytes) {
+            if !budget.reserve(bytes) || !reserve_gpu_textures(&mut cache, bytes, budget.frame) {
                 return None;
             }
             let mut id = 0;
@@ -115,6 +152,8 @@ fn texture_id(
                     base,
                     last_used: budget.frame,
                     last_upload: budget.frame,
+                    bytes,
+                    blocked: false,
                 },
             );
             forget_mips(key);
@@ -145,7 +184,7 @@ pub fn pending_texture_uploads() -> bool {
                 cache
                     .borrow()
                     .values()
-                    .any(|gpu| gpu.last_used == budget.frame && gpu.base > 0)
+                    .any(|gpu| gpu.last_used == budget.frame && gpu.base > 0 && !gpu.blocked)
             })
     })
 }

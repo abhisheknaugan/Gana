@@ -1952,6 +1952,11 @@
         "name": "Texture streaming",
         "checks": [
           {
+            "name": "Bound estimated GPU texture residency",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/texture_upload.rs#eviction_keeps_current_frame_textures_and_is_deterministic"
+          },
+          {
             "name": "Generate large texture mip chains on a worker",
             "status": "done",
             "evidence": "crates/gana_editor/src/texture_upload.rs#mip_worker_returns_and_releases_shared_results"
