@@ -250,3 +250,7 @@ WorldCellStore saves one validated versioned scene per cell and loads it through
 ## World index files
 
 The versioned world index stores cell size and item bounds, then rebuilds cell membership on load. Parsing rejects duplicate IDs, nonfinite bounds and oversized indexes. WorldCellStore reads and atomically writes world.gana-index. Index and cell files are separate writes and are not a transaction.
+
+## Scene partition construction
+
+WorldPartition::from_scene indexes object bounds after composing parent transforms and including referenced LOD bounds. Built-in cubes use their unit bounds. Lights and other non-object scene data are excluded. Existing scene transforms remain single precision.

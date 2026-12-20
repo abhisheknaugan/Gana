@@ -1,3 +1,4 @@
+use crate::Scene;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -55,6 +56,51 @@ impl WorldPartition {
 
     pub fn cell_size(&self) -> f64 {
         self.cell_size
+    }
+
+    /// Index scene objects using their composed transforms and all referenced LOD bounds.
+    pub fn from_scene(scene: &Scene, cell_size: f64) -> Result<Self, String> {
+        let mut index = Self::new(cell_size)?;
+        let transforms = scene.world_transforms()?;
+        let mut meshes: BTreeMap<_, _> = scene
+            .assets
+            .iter()
+            .map(|a| (a.id, a.mesh.bounds()))
+            .collect();
+        if meshes.len() != scene.assets.len() {
+            return Err("Duplicate world mesh ID".into());
+        }
+        for chain in &scene.lod_chains {
+            let mut bounds = *meshes.get(&chain.base).ok_or("Missing base world mesh")?;
+            for level in &chain.levels {
+                let other = meshes.get(&level.mesh).ok_or("Missing world LOD mesh")?;
+                for axis in 0..3 {
+                    bounds[0][axis] = bounds[0][axis].min(other[0][axis]);
+                    bounds[1][axis] = bounds[1][axis].max(other[1][axis]);
+                }
+            }
+            meshes.insert(chain.base, bounds);
+        }
+        for (object, world) in scene.objects.iter().zip(transforms) {
+            let local = match object.mesh {
+                Some(id) => *meshes.get(&id).ok_or("Missing world mesh")?,
+                None => [[-0.5; 3], [0.5; 3]],
+            };
+            let mut min = [f64::INFINITY; 2];
+            let mut max = [f64::NEG_INFINITY; 2];
+            for corner in 0..8 {
+                let p = world.point(std::array::from_fn(|i| local[(corner >> i) & 1][i]));
+                if !p.iter().all(|v| v.is_finite()) {
+                    return Err("World bounds overflow".into());
+                }
+                for (axis, value) in [p[0] as f64, p[2] as f64].into_iter().enumerate() {
+                    min[axis] = min[axis].min(value);
+                    max[axis] = max[axis].max(value);
+                }
+            }
+            index.insert(object.id, PartitionBounds::new(min, max)?)?;
+        }
+        Ok(index)
     }
 
     /// Serialize the source bounds. Cell membership is rebuilt on load.
@@ -252,6 +298,7 @@ impl WorldPartition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{SceneObject, Transform};
 
     fn bounds(min: [f64; 2], max: [f64; 2]) -> PartitionBounds {
         PartitionBounds::new(min, max).unwrap()
@@ -300,6 +347,46 @@ mod tests {
         assert!(
             WorldPartition::decode("gana-world-index 1\ncell-size 1\nitem 1 0 0 100000 1\n")
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn scene_partition_uses_composed_object_transforms() {
+        let scene = Scene {
+            objects: vec![
+                SceneObject {
+                    id: 1,
+                    parent: None,
+                    mesh: None,
+                    material: None,
+                    name: "Root".into(),
+                    transform: Transform {
+                        position: [10., 0., 0.],
+                        ..Default::default()
+                    },
+                },
+                SceneObject {
+                    id: 2,
+                    parent: Some(1),
+                    mesh: None,
+                    material: None,
+                    name: "Child".into(),
+                    transform: Transform {
+                        position: [2., 0., 0.],
+                        ..Default::default()
+                    },
+                },
+            ],
+            ..Default::default()
+        };
+        let index = WorldPartition::from_scene(&scene, 10.).unwrap();
+        assert_eq!(
+            index.query(bounds([11.8, -0.1], [12.2, 0.1])).unwrap(),
+            vec![2]
+        );
+        assert_eq!(
+            index.query(bounds([9.8, -0.1], [10.2, 0.1])).unwrap(),
+            vec![1]
         );
     }
 

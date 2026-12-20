@@ -1850,6 +1850,11 @@
         "name": "World partitioning",
         "checks": [
           {
+            "name": "Build world bounds from scene hierarchy and LODs",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_partition.rs#scene_partition_uses_composed_object_transforms"
+          },
+          {
             "name": "Persist and validate world partition indexes",
             "status": "done",
             "evidence": "crates/gana_core/src/world_partition.rs#world_index_round_trips_and_rejects_invalid_records"
