@@ -19,5 +19,6 @@ Read `docs/architecture.md`, `docs/roadmap.md` and `docs/editor-design.md` befor
 - Do not mark a feature complete until its behavior is implemented, tested and documented. Report blockers and incomplete work plainly.
 - Run formatting, Clippy and workspace tests for Rust changes. Add tests for behavior changes and benchmarks for performance-sensitive work.
 - Update the README, roadmap and relevant design notes as behavior changes. Keep descriptions accurate about what works today.
+- Keep the README's short project pitch current as features land. Update its value proposition, measured performance and direction when evidence changes. Add sections only when they help readers understand Gana, and keep detailed guides on the documentation site. Label synthetic benchmarks with their conditions and distinguish planned work from shipped features.
 - Work in the local project checkout. Keep commits focused and publish updates to the connected Gana repository when access permits. Verify the remote result.
 - Record significant architecture changes and their reasons in `docs/architecture.md`. If evidence requires a change, explain its impact and preserve the project goals.

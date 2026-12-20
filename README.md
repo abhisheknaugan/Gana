@@ -10,15 +10,24 @@ Gana is an open-source game engine built in Rust for realistic open-world games.
 
 [![Gana feature status map](docs/status-map.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
 
-## Highlights
+## Why Gana?
 
-- **Open-world focus** -- a Rust-first foundation for realistic environments.
-- **Terrain tools** -- sculpt landscapes and paint blended texture layers.
-- **Asset workflow** -- import glTF and GLB models with material previews.
-- **Scene editing** -- adjust lighting, organize objects and undo changes in the Windows editor.
+Gana is being built for creators who want to build beautiful, massive worlds with approachable tools. The goal is to bring realistic graphics, scalable performance and visual game development together in one open-source engine.
 
-Visual scripting and the standalone runtime are planned.
+## What makes it special?
 
-## License
+- **Open-world focus** -- terrain and scene tools are designed around realistic environments.
+- **Performance first** -- instancing, caching and visibility culling reduce rendering overhead in the Windows preview.
+- **Visual editing** -- sculpt terrain, paint texture layers, adjust lighting and edit scenes with undo.
+- **Rust foundation** -- memory safety and low-level control for engine development.
+- **Open source** -- explore the engine, contribute tools and shape its direction.
 
-[MIT](LICENSE)
+## Performance
+
+In two local synthetic runs with 1,024 repeated meshes, instanced rendering measured 0.84–0.88 ms versus 3.40–3.53 ms for individual rendering. These were GPU-synchronized Windows preview frames with shadows disabled on NVIDIA OpenGL 4.6. Results vary with hardware and scene complexity. [Benchmark details](docs/architecture.md#instanced-preview)
+
+## Where we're headed
+
+We're working toward streamed open worlds, visual scripting, physics, animation, navigation and standalone game exports. The [roadmap](docs/roadmap.md) tracks what is planned and what is ready today.
+
+[Getting started and documentation](https://abhisheknaugan.github.io/Gana/guide.html)
