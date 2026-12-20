@@ -219,3 +219,5 @@ The runtime also provides a translating box dynamics solver with gravity, static
 Dynamic boxes now land on heightfield terrain using sampled contacts. Runtime character movement uses cached terrain transforms. General rigid body terrain contacts remain open.
 
 The runtime supports fixed-distance constraints between dynamic box centers. The editor can show all collider bounds with Toggle physics debug. Joint authoring, angular constraints and contact diagnostics remain open.
+
+The visual graph runtime supports typed connections, start and tick events, numeric variables, arithmetic, branches and signals. Graph files are versioned and validated. Node editing, scene binding, loops and debugging remain open.

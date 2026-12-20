@@ -1677,6 +1677,11 @@
         "name": "Typed connections",
         "checks": [
           {
+            "name": "Validate numeric and boolean graph connections",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph.rs#graph_rejects_wrong_types_cycles_and_missing_inputs"
+          },
+          {
             "name": "Implement, test and document Typed connections",
             "status": "todo"
           }
@@ -1685,6 +1690,11 @@
       {
         "name": "Events and variables",
         "checks": [
+          {
+            "name": "Execute start and tick events with numeric variables",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph.rs#graph_executes_typed_values_and_reads_updated_variables"
+          },
           {
             "name": "Implement, test and document Events and variables",
             "status": "todo"
@@ -1722,6 +1732,21 @@
         "name": "Validation",
         "checks": [
           {
+            "name": "Reject cycles and missing or incompatible inputs",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph.rs#graph_rejects_wrong_types_cycles_and_missing_inputs"
+          },
+          {
+            "name": "Keep state unchanged on numeric overflow",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph.rs#graph_overflow_does_not_commit_partial_state"
+          },
+          {
+            "name": "Round-trip versioned graph files",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph_io.rs#graph_files_round_trip_and_reject_invalid_records"
+          },
+          {
             "name": "Implement, test and document Validation",
             "status": "todo"
           }
@@ -1730,6 +1755,11 @@
       {
         "name": "Runtime execution",
         "checks": [
+          {
+            "name": "Execute branches, arithmetic and emitted signals",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph.rs#graph_executes_typed_values_and_reads_updated_variables"
+          },
           {
             "name": "Implement, test and document Runtime execution",
             "status": "todo"

@@ -4,6 +4,8 @@ mod character;
 mod clock;
 mod collision;
 mod dynamics;
+mod graph;
+mod graph_io;
 mod input;
 mod session;
 mod terrain_collision;
@@ -13,6 +15,10 @@ pub use character::{Character, CharacterConfig};
 pub use clock::{FixedClock, StepPlan};
 pub use collision::{BoxCastHit, BoxCollider, ColliderHit, CollisionWorld, TriggerEvent};
 pub use dynamics::{BoxDynamics, DistanceJoint, DynamicBox};
+pub use graph::{
+    DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
+    Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
+};
 pub use input::{Action, InputFrame, InputMap};
 pub use session::PlaySession;
 pub use terrain_collision::TerrainCollision;

@@ -1,0 +1,135 @@
+use crate::{DataLink, ExecLink, ExecPort, Graph, GraphNode, NodeKind};
+use std::fmt::Write;
+
+const HEADER: &str = "gana-graph 1";
+const MAX_BYTES: usize = 64 * 1024;
+
+impl Graph {
+    /// Encode a validated graph in a versioned, readable format.
+    pub fn encode(&self) -> Result<String, String> {
+        self.compile()?;
+        let mut out = format!("{HEADER}\n");
+        let mut nodes = self.nodes.clone();
+        nodes.sort_by_key(|n| n.id);
+        for node in nodes {
+            let kind = match node.kind {
+                NodeKind::Start => "start".into(),
+                NodeKind::Tick => "tick".into(),
+                NodeKind::Number(v) => format!("number {v}"),
+                NodeKind::Bool(v) => format!("bool {}", u8::from(v)),
+                NodeKind::GetNumber(v) => format!("get {v}"),
+                NodeKind::Add => "add".into(),
+                NodeKind::Greater => "greater".into(),
+                NodeKind::SetNumber(v) => format!("set {v}"),
+                NodeKind::Branch => "branch".into(),
+                NodeKind::Emit(v) => format!("emit {v}"),
+            };
+            writeln!(&mut out, "node {} {kind}", node.id).map_err(|e| e.to_string())?;
+        }
+        let mut exec = self.exec.clone();
+        exec.sort_by_key(|l| (l.from, l.port, l.to));
+        for link in exec {
+            let port = match link.port {
+                ExecPort::Next => "next",
+                ExecPort::True => "true",
+                ExecPort::False => "false",
+            };
+            writeln!(&mut out, "exec {} {port} {}", link.from, link.to)
+                .map_err(|e| e.to_string())?;
+        }
+        let mut data = self.data.clone();
+        data.sort_by_key(|l| (l.to, l.input, l.from));
+        for link in data {
+            writeln!(&mut out, "data {} {} {}", link.from, link.to, link.input)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(out)
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        if text.len() > MAX_BYTES {
+            return Err("Graph file is too large".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some(HEADER) {
+            return Err("Unsupported graph format".into());
+        }
+        let mut graph = Self::default();
+        for line in lines {
+            let parts: Vec<_> = line.split_whitespace().collect();
+            let invalid = || "Invalid graph record".to_string();
+            let number = |s: &str| s.parse::<u32>().map_err(|_| invalid());
+            match parts.as_slice() {
+                ["node", id, kind @ ..] => {
+                    let kind = match kind {
+                        ["start"] => NodeKind::Start,
+                        ["tick"] => NodeKind::Tick,
+                        ["number", v] => NodeKind::Number(v.parse().map_err(|_| invalid())?),
+                        ["bool", "0"] => NodeKind::Bool(false),
+                        ["bool", "1"] => NodeKind::Bool(true),
+                        ["get", v] => NodeKind::GetNumber(v.parse().map_err(|_| invalid())?),
+                        ["set", v] => NodeKind::SetNumber(v.parse().map_err(|_| invalid())?),
+                        ["add"] => NodeKind::Add,
+                        ["greater"] => NodeKind::Greater,
+                        ["branch"] => NodeKind::Branch,
+                        ["emit", v] => NodeKind::Emit(number(v)?),
+                        _ => return Err(invalid()),
+                    };
+                    graph.nodes.push(GraphNode {
+                        id: number(id)?,
+                        kind,
+                    });
+                }
+                ["exec", from, port, to] => graph.exec.push(ExecLink {
+                    from: number(from)?,
+                    to: number(to)?,
+                    port: match *port {
+                        "next" => ExecPort::Next,
+                        "true" => ExecPort::True,
+                        "false" => ExecPort::False,
+                        _ => return Err(invalid()),
+                    },
+                }),
+                ["data", from, to, input] => graph.data.push(DataLink {
+                    from: number(from)?,
+                    to: number(to)?,
+                    input: input.parse().map_err(|_| invalid())?,
+                }),
+                _ => return Err(invalid()),
+            }
+        }
+        graph.compile()?;
+        Ok(graph)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graph_files_round_trip_and_reject_invalid_records() {
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::Start,
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::Emit(7),
+                },
+            ],
+            exec: vec![ExecLink {
+                from: 1,
+                port: ExecPort::Next,
+                to: 2,
+            }],
+            data: vec![],
+        };
+        assert_eq!(Graph::decode(&graph.encode().unwrap()).unwrap(), graph);
+        assert!(Graph::decode("gana-graph 2\n").is_err());
+        assert!(Graph::decode("gana-graph 1\nnode 1 number NaN\n").is_err());
+        assert!(Graph::decode("gana-graph 1\nexec 1 next 2\n").is_err());
+    }
+}

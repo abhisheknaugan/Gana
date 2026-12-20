@@ -224,3 +224,7 @@ The cached_terrain_query_benchmark compares the old scene query with the cached 
 BoxDynamics supports fixed distances between the centers of two dynamic boxes. Constraints are solved in stable ID order with the contact iterations. Removing a body removes its joints. These translational constraints have no angular motion or static anchors, and their corrections can conflict with static geometry. Scene authoring for joints remains open.
 
 The editor can draw all box collider bounds in edit and play modes. Trigger bounds use a dimmer line. The overlay is a view setting and does not change the scene or undo history.
+
+## Visual graph runtime
+
+The runtime compiles graphs with typed numeric and boolean inputs, explicit execution links and bounded node counts. Start and tick events run in stable ID order. Numeric variables are local to a GraphState. Branches select an execution port and Emit returns a numeric signal to the caller. Cycles and missing connections are rejected. Failed execution leaves state unchanged. Version 1 graph files are validated on load and save. Editor authoring and scene bindings remain open.
