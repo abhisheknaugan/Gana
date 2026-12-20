@@ -1230,7 +1230,32 @@
         "name": "Terrain painting",
         "checks": [
           {
-            "name": "Implement, test and document Terrain painting",
+            "name": "Blend four terrain color layers with normalized weights",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#paint_blends_normalized_layers_and_round_trips"
+          },
+          {
+            "name": "Save and validate terrain paint weights",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#paint_blends_normalized_layers_and_round_trips"
+          },
+          {
+            "name": "Paint selected terrain with undo and redo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#terrain_paint_is_selected_instance_only_and_undoable"
+          },
+          {
+            "name": "Show contextual paint layer controls",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/terrain_toolbar.rs#toolbar_follows_selection_and_wraps_in_narrow_viewports"
+          },
+          {
+            "name": "Render painted terrain in the Windows viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#Terrain paint smoke test"
+          },
+          {
+            "name": "Paint texture-based terrain materials",
             "status": "todo"
           }
         ]

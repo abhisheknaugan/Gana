@@ -978,10 +978,25 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     if crate::terrain_toolbar::visible(e) {
         let title = e.terrain_brush.map_or_else(
             || "Terrain sculpt".to_string(),
-            |brush| format!("Terrain sculpt  /  Radius {:.1}", brush.radius),
+            |brush| {
+                format!(
+                    "Terrain {}  /  Radius {:.1}",
+                    if e.terrain_paint.is_some() {
+                        "paint"
+                    } else {
+                        "sculpt"
+                    },
+                    brush.radius
+                )
+            },
         );
         label(base, vx as f32 + 14., 96., &title, 0.85);
-        for item in crate::terrain_toolbar::layout(vx, vw, e.terrain_brush.is_some()) {
+        for item in crate::terrain_toolbar::layout(
+            vx,
+            vw,
+            e.terrain_brush.is_some(),
+            e.terrain_paint.is_some(),
+        ) {
             let active = crate::terrain_toolbar::active(item.command, e);
             rect(
                 item.x as f32,

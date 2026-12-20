@@ -118,6 +118,7 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
             geometry.viewport_x,
             geometry.viewport_width,
             editor.terrain_brush.is_some(),
+            editor.terrain_paint.is_some(),
         );
         if let Some(item) = crate::terrain_toolbar::hit(&items, x, y) {
             return Some(Hint {

@@ -1,9 +1,15 @@
 //! Regular, Y-up heightfields for editable terrain previews.
-use crate::{Mesh, Scene};
+use crate::{Material, Mesh, Scene, Texture};
 use std::{collections::HashSet, fmt::Write, sync::Arc};
 
 pub const MAX_TERRAIN_SIDE: usize = 257;
 const MAX_TERRAINS: usize = 256;
+pub const TERRAIN_LAYER_COLORS: [[f32; 3]; 4] = [
+    [0.65, 0.65, 0.65], // base
+    [0.16, 0.32, 0.09], // grass
+    [0.32, 0.17, 0.08], // soil
+    [0.30, 0.31, 0.33], // rock
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeightField {
@@ -11,6 +17,7 @@ pub struct HeightField {
     depth: usize,
     spacing: f32,
     heights: Arc<[f32]>,
+    paint: Option<Arc<[[u8; 4]]>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +35,14 @@ impl TerrainAsset {
         for height in self.field.heights() {
             write!(out, "{:08x}", height.to_bits()).map_err(|e| e.to_string())?;
         }
+        if let Some(weights) = &self.field.paint {
+            out.push_str(" paint ");
+            for pixel in weights.iter() {
+                for weight in pixel {
+                    write!(out, "{weight:02x}").map_err(|e| e.to_string())?;
+                }
+            }
+        }
         out.push('\n');
         Ok(())
     }
@@ -44,7 +59,6 @@ impl TerrainAsset {
             || !(2..=MAX_TERRAIN_SIDE).contains(&depth)
             || data.len() != width * depth * 8
             || !data.is_ascii()
-            || parts.next().is_some()
         {
             return Err(fail());
         }
@@ -60,10 +74,39 @@ impl TerrainAsset {
                     .map_err(|_| fail())
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            mesh,
-            field: HeightField::new(width, depth, spacing, heights)?,
-        })
+        let mut field = HeightField::new(width, depth, spacing, heights)?;
+        if let Some(tag) = parts.next() {
+            let data = parts.next().ok_or_else(fail)?;
+            if tag != "paint"
+                || !data.is_ascii()
+                || data.len() != width * depth * 8
+                || parts.next().is_some()
+            {
+                return Err(fail());
+            }
+            let weights = data
+                .as_bytes()
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|chunk| {
+                    let mut pixel = [0; 4];
+                    for i in 0..4 {
+                        pixel[i] = u8::from_str_radix(
+                            std::str::from_utf8(&chunk[i * 2..i * 2 + 2]).map_err(|_| fail())?,
+                            16,
+                        )
+                        .map_err(|_| fail())?;
+                    }
+                    if pixel.iter().map(|&v| u16::from(v)).sum::<u16>() != 255 {
+                        return Err(fail());
+                    }
+                    Ok(pixel)
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            field.paint = Some(weights.into());
+        }
+        Ok(Self { mesh, field })
     }
 }
 
@@ -129,6 +172,7 @@ impl HeightField {
             depth,
             spacing,
             heights: heights.into(),
+            paint: None,
         })
     }
 
@@ -145,6 +189,78 @@ impl HeightField {
 
     pub fn heights(&self) -> &[f32] {
         &self.heights
+    }
+
+    pub fn paint_weights(&self) -> Option<&[[u8; 4]]> {
+        self.paint.as_deref()
+    }
+
+    /// Blend one color layer into the grid. Weights always sum to 255.
+    pub fn paint(
+        &mut self,
+        center: [f32; 2],
+        radius: f32,
+        strength: f32,
+        layer: usize,
+    ) -> Result<Option<[[usize; 2]; 2]>, String> {
+        if layer >= 4
+            || !center.iter().all(|v| v.is_finite())
+            || !(0.01..=10000.).contains(&radius)
+            || !(0.0..=1.).contains(&strength)
+        {
+            return Err("Invalid terrain paint brush".into());
+        }
+        let mut weights = self.paint.as_deref().map_or_else(
+            || vec![[255, 0, 0, 0]; self.width * self.depth],
+            <[_]>::to_vec,
+        );
+        let mut bounds: Option<[[usize; 2]; 2]> = None;
+        for z in 0..self.depth {
+            for x in 0..self.width {
+                let p = self.grid_position(x, z);
+                let distance = ((p[0] - center[0]).powi(2) + (p[2] - center[1]).powi(2)).sqrt();
+                if distance >= radius {
+                    continue;
+                }
+                let t = 1. - distance / radius;
+                let alpha = t * t * (3. - 2. * t) * strength;
+                let index = z * self.width + x;
+                let old = weights[index];
+                let target =
+                    (f32::from(old[layer]) + (255. - f32::from(old[layer])) * alpha).round() as u8;
+                if target == old[layer] {
+                    continue;
+                }
+                let remaining = 255 - u16::from(target);
+                let old_remaining = 255 - u16::from(old[layer]);
+                let mut next = [0u8; 4];
+                next[layer] = target;
+                let mut assigned = 0u16;
+                let mut largest = (layer + 1) % 4;
+                for i in 0..4 {
+                    if i == layer {
+                        continue;
+                    }
+                    if old[i] > old[largest] {
+                        largest = i;
+                    }
+                    let value = u16::from(old[i]) * remaining / old_remaining;
+                    next[i] = value as u8;
+                    assigned += value;
+                }
+                next[largest] += (remaining - assigned) as u8;
+                weights[index] = next;
+                let b = bounds.get_or_insert([[x, z], [x, z]]);
+                b[0][0] = b[0][0].min(x);
+                b[0][1] = b[0][1].min(z);
+                b[1][0] = b[1][0].max(x);
+                b[1][1] = b[1][1].max(z);
+            }
+        }
+        if bounds.is_some() {
+            self.paint = Some(weights.into());
+        }
+        Ok(bounds)
     }
 
     /// Export a 16-bit binary PGM. Comments preserve Gana spacing and height range.
@@ -377,7 +493,58 @@ impl HeightField {
                 triangles.extend([[a, c, a + 1], [a + 1, c, c + 1]]);
             }
         }
-        Mesh::new(vertices, triangles)?.with_vertex_normals(normals)
+        let mesh = Mesh::new(vertices, triangles)?.with_vertex_normals(normals)?;
+        let Some(weights) = &self.paint else {
+            return Ok(mesh);
+        };
+        let mut pixels = Vec::with_capacity(weights.len() * 4);
+        for pixel in weights.iter() {
+            let channels: [f32; 3] = std::array::from_fn(|channel| {
+                (0..4)
+                    .map(|layer| {
+                        TERRAIN_LAYER_COLORS[layer][channel] * f32::from(pixel[layer]) / 255.
+                    })
+                    .sum()
+            });
+            for linear in channels {
+                let srgb = if linear <= 0.0031308 {
+                    linear * 12.92
+                } else {
+                    1.055 * linear.powf(1. / 2.4) - 0.055
+                };
+                pixels.push((srgb.clamp(0., 1.) * 255.).round() as u8);
+            }
+            pixels.push(255);
+        }
+        // Texture coordinates address texel centers at grid vertices.
+        let mut uv = Vec::with_capacity(weights.len());
+        for z in 0..self.depth {
+            for x in 0..self.width {
+                uv.push([
+                    (x as f32 + 0.5) / self.width as f32,
+                    (z as f32 + 0.5) / self.depth as f32,
+                ]);
+            }
+        }
+        let count = mesh.triangles().len();
+        // Keep the exact weights in the mesh identity even if two blends
+        // quantize to the same displayed RGB color.
+        let weight_pixels: Vec<u8> = weights.iter().flatten().copied().collect();
+        mesh.with_materials(
+            vec![Material {
+                base_color: [1.; 4],
+                ..Material::default()
+            }],
+            vec![0; count],
+        )?
+        .with_textures(
+            uv,
+            vec![
+                Texture::new(self.width as u32, self.depth as u32, pixels)?,
+                Texture::new(self.width as u32, self.depth as u32, weight_pixels)?,
+            ],
+            vec![Some(0)],
+        )
     }
 
     /// Intersect a local-space ray with the same triangles used for rendering.
@@ -581,6 +748,44 @@ mod tests {
         assert!(field
             .sculpt([99., 0.], brush(BrushMode::Flatten, 1.))
             .is_err());
+    }
+
+    #[test]
+    fn paint_blends_normalized_layers_and_round_trips() {
+        let mut field = HeightField::flat(7, 7, 1., 0.).unwrap();
+        let original = field.clone();
+        assert_eq!(field.paint([0., 0.], 2., 0., 1).unwrap(), None);
+        assert!(field.paint([0., 0.], 2., 1., 4).is_err());
+        assert!(field.paint([f32::NAN, 0.], 2., 1., 1).is_err());
+        assert_eq!(field, original);
+        assert_eq!(
+            field.paint([0., 0.], 2., 0.5, 1).unwrap(),
+            Some([[2, 2], [4, 4]])
+        );
+        field.paint([0., 0.], 2., 0.5, 2).unwrap();
+        let weights = field.paint_weights().unwrap();
+        assert!(weights
+            .iter()
+            .all(|p| p.iter().map(|&v| u16::from(v)).sum::<u16>() == 255));
+        assert_eq!(weights[0], [255, 0, 0, 0]);
+        assert!(weights[24][0] > 0 && weights[24][1] > 0 && weights[24][2] > 0);
+        let painted = field.clone();
+        field.sculpt([0., 0.], brush(BrushMode::Raise, 1.)).unwrap();
+        assert_eq!(field.paint_weights(), painted.paint_weights());
+        let asset = crate::MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap();
+        assert_eq!(asset.mesh.textures().len(), 2);
+        assert_eq!(asset.mesh.material_textures(), &[Some(0)]);
+        let mut scene = Scene::default();
+        let mesh = scene.add_asset(asset).unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        let encoded = crate::scene_io::encode(&scene).unwrap();
+        assert_eq!(crate::scene_io::decode(&encoded).unwrap(), scene);
+        let record = format!(
+            "terrain 1 2 2 1 {} paint {}",
+            "00000000".repeat(4),
+            "00000000".repeat(4)
+        );
+        assert!(TerrainAsset::decode(&record).is_err());
     }
 
     #[test]

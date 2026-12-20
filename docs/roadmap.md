@@ -186,6 +186,6 @@ Spot lights support color, intensity, range and soft cone edges in the Windows p
 
 Scenes can store up to 4096 point lights and 4096 spot lights. The Windows preview culls influence spheres outside the view and selects up to four of each type by estimated brightness. A small priority bonus reduces switching. Overlapping lights beyond the preview budget are omitted. Clustered lighting and local shadows remain open.
 
-The Windows editor can create heightfields, import and export binary PGM heightmaps, and sculpt with raise, lower, smooth and flatten brushes. Sculpting supports undo. Terrain painting, chunked LOD, collision and streaming remain open.
+The Windows editor can create heightfields, import and export binary PGM heightmaps, and sculpt with raise, lower, smooth and flatten brushes. Sculpting supports undo. Four color layers can be painted and saved with undo. Texture-based terrain materials, chunked LOD, collision and streaming remain open.
 
-The Windows viewport exposes sculpt modes and brush radius through a contextual toolbar when terrain is selected.
+The Windows viewport exposes sculpt modes, paint layers and brush radius through a contextual toolbar when terrain is selected.

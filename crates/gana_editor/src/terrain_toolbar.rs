@@ -24,6 +24,16 @@ pub fn visible(editor: &Editor) -> bool {
 }
 
 pub fn active(command: Command, editor: &Editor) -> bool {
+    if let Some(layer) = editor.terrain_paint {
+        return matches!(
+            (command, layer),
+            (Command::PaintTerrain, _)
+                | (Command::PaintBase, 0)
+                | (Command::PaintGrass, 1)
+                | (Command::PaintSoil, 2)
+                | (Command::PaintRock, 3)
+        );
+    }
     let Some(brush) = editor.terrain_brush else {
         return false;
     };
@@ -37,9 +47,9 @@ pub fn active(command: Command, editor: &Editor) -> bool {
 }
 
 /// Coordinates are in window space, shared by drawing, input and hints.
-pub fn layout(viewport_x: i32, viewport_width: i32, sculpting: bool) -> Vec<Item> {
+pub fn layout(viewport_x: i32, viewport_width: i32, editing: bool, painting: bool) -> Vec<Item> {
     use Command::*;
-    let actions = [
+    let mut actions = vec![
         (SculptRaise, "Raise", "Raise terrain with the brush"),
         (SculptLower, "Lower", "Lower terrain with the brush"),
         (SculptSmooth, "Smooth", "Smooth nearby heights"),
@@ -48,16 +58,28 @@ pub fn layout(viewport_x: i32, viewport_width: i32, sculpting: bool) -> Vec<Item
             "Flatten",
             "Flatten toward the height under the brush",
         ),
-        (BrushSmaller, "Radius -", "Decrease brush radius"),
-        (BrushLarger, "Radius +", "Increase brush radius"),
-        (SculptExit, "Done", "Leave sculpting"),
+        (PaintTerrain, "Paint", "Paint terrain color layers"),
     ];
+    if painting {
+        actions.extend([
+            (PaintBase, "Base", "Paint the base color"),
+            (PaintGrass, "Grass", "Paint grass color"),
+            (PaintSoil, "Soil", "Paint soil color"),
+            (PaintRock, "Rock", "Paint rock color"),
+        ]);
+    }
+    if editing {
+        actions.extend([
+            (BrushSmaller, "Radius -", "Decrease brush radius"),
+            (BrushLarger, "Radius +", "Increase brush radius"),
+            (SculptExit, "Done", "Leave terrain editing"),
+        ]);
+    }
     let mut x = viewport_x + 12;
     let mut y = crate::editor::TOP + 64;
     let right = viewport_x + viewport_width - 8;
     actions
         .into_iter()
-        .take(if sculpting { 7 } else { 4 })
         .map(|(command, label, hint)| {
             let width = label.len() as i32 * 8 + 18;
             if x > viewport_x + 12 && x + width > right {
@@ -101,9 +123,9 @@ mod tests {
         assert!(!visible(&editor));
         editor.add_terrain();
         assert!(visible(&editor));
-        let items = layout(260, 230, true);
-        assert_eq!(items.len(), 7);
-        assert!(items[6].y > items[0].y);
+        let items = layout(260, 230, true, true);
+        assert_eq!(items.len(), 12);
+        assert!(items[11].y > items[0].y);
         for item in &items {
             assert!(item.x >= 260 && item.x + item.width <= 490);
             assert_eq!(
@@ -111,11 +133,14 @@ mod tests {
                 item.command
             );
         }
-        assert_eq!(layout(0, 800, false).len(), 4);
+        assert_eq!(layout(0, 800, false, false).len(), 5);
         assert!(contains(&items, 260, 275, 100));
         assert!(!contains(&items, 260, 480, 350));
         editor.start_terrain_sculpt(BrushMode::Smooth);
         assert!(active(Command::SculptSmooth, &editor));
+        assert!(!active(Command::SculptRaise, &editor));
+        editor.start_terrain_paint(2);
+        assert!(active(Command::PaintSoil, &editor));
         assert!(!active(Command::SculptRaise, &editor));
     }
 }

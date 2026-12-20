@@ -672,10 +672,16 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             | Command::SculptLower
             | Command::SculptSmooth
             | Command::SculptFlatten
+            | Command::PaintTerrain
+            | Command::PaintBase
+            | Command::PaintGrass
+            | Command::PaintSoil
+            | Command::PaintRock
             | Command::BrushLarger
             | Command::BrushSmaller
     ) {
         e.terrain_brush = None;
+        e.terrain_paint = None;
         e.terrain_hover = None;
     }
     match command {
@@ -695,8 +701,14 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::SculptLower => e.start_terrain_sculpt(gana_core::BrushMode::Lower),
         Command::SculptSmooth => e.start_terrain_sculpt(gana_core::BrushMode::Smooth),
         Command::SculptFlatten => e.start_terrain_sculpt(gana_core::BrushMode::Flatten),
+        Command::PaintTerrain => e.start_terrain_paint(1),
+        Command::PaintBase => e.start_terrain_paint(0),
+        Command::PaintGrass => e.start_terrain_paint(1),
+        Command::PaintSoil => e.start_terrain_paint(2),
+        Command::PaintRock => e.start_terrain_paint(3),
         Command::SculptExit => {
             e.terrain_brush = None;
+            e.terrain_paint = None;
             e.terrain_hover = None;
             e.status = "Terrain sculpt ended".into();
         }
@@ -956,6 +968,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 e.lighting_view = false;
                 e.material_view = false;
                 e.terrain_brush = None;
+                e.terrain_paint = None;
                 e.terrain_hover = None;
                 e.status = "Object selected".into();
             }
@@ -1478,6 +1491,21 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if !changed || different < 100 {
                             win.smoke_error = Some("Terrain sculpt did not change the rendered viewport".into());
                         }
+                        win.editor.selected = Some(win.editor.scene.objects.len() - 1);
+                        win.editor.start_terrain_paint(1);
+                        if let Some(brush) = &mut win.editor.terrain_brush { brush.radius = 8.; }
+                        let painted = p.is_some_and(|p| win.editor.sculpt_terrain(p, width as f32, height as f32, true));
+                        win.editor.terrain_brush = None;
+                        win.editor.terrain_paint = None;
+                        win.editor.selected = None;
+                        render::draw(&win.editor, w, h, win.font);
+                        let mut colors = vec![0u8; before.len()];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, colors.as_mut_ptr().cast());
+                        let colored = after.as_chunks::<4>().0.iter().zip(colors.as_chunks::<4>().0).filter(|(a,b)| a != b).count();
+                        println!("Terrain paint smoke test -- painted {painted}, {colored} differing pixels");
+                        if !painted || colored < 100 {
+                            win.smoke_error = Some("Terrain paint did not change the rendered viewport".into());
+                        }
                     }
                     if win.spot_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
@@ -1853,6 +1881,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         geometry.viewport_x,
                         geometry.viewport_width,
                         e.terrain_brush.is_some(),
+                        e.terrain_paint.is_some(),
                     ),
                     x,
                     y,
@@ -1871,6 +1900,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             geometry.viewport_x,
                             geometry.viewport_width,
                             e.terrain_brush.is_some(),
+                            e.terrain_paint.is_some(),
                         ),
                         geometry.viewport_x,
                         x,
@@ -2020,6 +2050,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 geometry.viewport_x,
                                 geometry.viewport_width,
                                 true,
+                                e.terrain_paint.is_some(),
                             ),
                             geometry.viewport_x,
                             x,
@@ -2223,6 +2254,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         80 => e.begin_parent(),
                         49..=51 => {
                             e.terrain_brush = None;
+                            e.terrain_paint = None;
                             e.terrain_hover = None;
                             e.mode = match wp {
                                 49 => Mode::Move,
@@ -2234,6 +2266,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             e.status = "Parenting cancelled".into()
                         }
                         27 if e.terrain_brush.take().is_some() => {
+                            e.terrain_paint = None;
                             e.terrain_hover = None;
                             e.status = "Terrain sculpt ended".into()
                         }

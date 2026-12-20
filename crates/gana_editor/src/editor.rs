@@ -23,6 +23,11 @@ pub enum Command {
     SculptLower,
     SculptSmooth,
     SculptFlatten,
+    PaintTerrain,
+    PaintBase,
+    PaintGrass,
+    PaintSoil,
+    PaintRock,
     SculptExit,
     BrushLarger,
     BrushSmaller,
@@ -79,7 +84,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 66] = [
+pub const COMMANDS: [(Command, &str, &str); 71] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -92,6 +97,11 @@ pub const COMMANDS: [(Command, &str, &str); 66] = [
     (Command::SculptLower, "Sculpt terrain lower", ""),
     (Command::SculptSmooth, "Sculpt terrain smooth", ""),
     (Command::SculptFlatten, "Sculpt terrain flatten", ""),
+    (Command::PaintTerrain, "Paint terrain", ""),
+    (Command::PaintBase, "Paint terrain base", ""),
+    (Command::PaintGrass, "Paint terrain grass", ""),
+    (Command::PaintSoil, "Paint terrain soil", ""),
+    (Command::PaintRock, "Paint terrain rock", ""),
     (Command::SculptExit, "Exit terrain sculpt", ""),
     (Command::BrushLarger, "Increase terrain brush radius", ""),
     (Command::BrushSmaller, "Decrease terrain brush radius", ""),
@@ -286,6 +296,7 @@ pub struct Editor {
     pub spot_light_index: Option<usize>,
     pub spot_cone_page: bool,
     pub terrain_brush: Option<gana_core::Brush>,
+    pub terrain_paint: Option<usize>,
     pub terrain_hover: Option<[f32; 3]>,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
@@ -321,6 +332,7 @@ impl Default for Editor {
             spot_light_index: None,
             spot_cone_page: false,
             terrain_brush: None,
+            terrain_paint: None,
             terrain_hover: None,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -488,6 +500,7 @@ impl Editor {
                 self.lighting_view = false;
                 self.material_view = false;
                 self.terrain_brush = None;
+                self.terrain_paint = None;
                 self.terrain_hover = None;
                 self.reveal_selection();
                 self.status = "Terrain added".into();
@@ -519,10 +532,30 @@ impl Editor {
                 1.
             },
         });
+        self.terrain_paint = None;
         self.lighting_view = false;
         self.material_view = false;
         self.terrain_hover = None;
         self.status = format!("Terrain {mode:?} -- click to sculpt, Esc to exit");
+    }
+
+    pub fn start_terrain_paint(&mut self, layer: usize) {
+        if layer >= 4 || !crate::terrain_toolbar::visible(self) {
+            self.status = "Select a terrain first".into();
+            return;
+        }
+        let radius = self.terrain_brush.map_or(3., |b| b.radius);
+        self.terrain_brush = Some(gana_core::Brush {
+            mode: gana_core::BrushMode::Raise,
+            radius,
+            strength: 1.,
+        });
+        self.terrain_paint = Some(layer);
+        self.terrain_hover = None;
+        self.status = format!(
+            "Paint {} -- drag on terrain",
+            ["Base", "Grass", "Soil", "Rock"][layer]
+        );
     }
 
     pub fn terrain_hit(&self, p: (f32, f32), w: f32, h: f32) -> Option<[f32; 3]> {
@@ -555,7 +588,12 @@ impl Editor {
             let Some(hit) = self.terrain_hit(p, w, h) else {
                 return Ok(None);
             };
-            if field.sculpt([hit[0], hit[2]], brush)?.is_none() {
+            let changed = if let Some(layer) = self.terrain_paint {
+                field.paint([hit[0], hit[2]], brush.radius, 0.8, layer)?
+            } else {
+                field.sculpt([hit[0], hit[2]], brush)?
+            };
+            if changed.is_none() {
                 return Ok(None);
             }
             let asset = MeshAsset::new("Terrain".into(), field.to_mesh()?)?;
@@ -590,7 +628,12 @@ impl Editor {
                     self.checkpoint();
                 }
                 self.scene = scene;
-                self.status = "Terrain sculpted -- drag to sculpt, Esc to exit".into();
+                self.status = if self.terrain_paint.is_some() {
+                    "Terrain painted -- drag to paint, Esc to exit"
+                } else {
+                    "Terrain sculpted -- drag to sculpt, Esc to exit"
+                }
+                .into();
                 true
             }
             Ok(None) => false,
@@ -1849,6 +1892,7 @@ impl Editor {
 
     pub fn pick(&mut self, p: (f32, f32), w: f32, h: f32) {
         self.terrain_brush = None;
+        self.terrain_paint = None;
         self.terrain_hover = None;
         self.material_view = false;
         let ray = self.camera.ray(p.0, p.1, w, h);
@@ -1919,6 +1963,37 @@ fn snap_value(value: f32, step: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_paint_is_selected_instance_only_and_undoable() {
+        let mut editor = Editor::default();
+        editor.add_terrain();
+        let original_index = editor.selected.unwrap();
+        let original = editor.scene.objects[original_index].mesh.unwrap();
+        editor.duplicate();
+        let index = editor.selected.unwrap();
+        editor.start_terrain_paint(2);
+        let p = editor.camera.project(V3(3., 0., 3.), 800., 600.).unwrap();
+        assert!(editor.sculpt_terrain(p, 800., 600., true));
+        assert!(editor.sculpt_terrain(p, 800., 600., false));
+        let painted = editor.scene.objects[index].mesh.unwrap();
+        assert_ne!(painted, original);
+        assert_eq!(editor.scene.objects[original_index].mesh, Some(original));
+        assert!(editor
+            .scene
+            .terrain(painted)
+            .unwrap()
+            .paint_weights()
+            .is_some());
+        let saved = gana_core::scene_io::encode(&editor.scene).unwrap();
+        assert_eq!(gana_core::scene_io::decode(&saved).unwrap(), editor.scene);
+        editor.undo();
+        assert_eq!(editor.scene.objects[index].mesh, Some(original));
+        editor.redo();
+        assert_eq!(editor.scene.objects[index].mesh, Some(painted));
+        editor.start_terrain_sculpt(gana_core::BrushMode::Raise);
+        assert!(editor.terrain_paint.is_none());
+    }
 
     #[test]
     fn terrain_sculpt_is_selected_instance_only_and_undoable() {

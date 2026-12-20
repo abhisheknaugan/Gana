@@ -163,6 +163,6 @@ Scenes store up to 4096 point lights and 4096 spot lights. Each frame the Window
 
 ## Editable heightfields
 
-Scene format 17 stores heightfield samples alongside the generated mesh content ID. Loading and saving validate that the mesh matches the heightfield. Older scenes load without terrain metadata. Heightfields use centered local XZ coordinates and Y heights. Meshes contain smooth finite-difference normals. Editing creates a new mesh for the selected instance, keeping shared instances unchanged. Undo snapshots share height data until modified.
+Scene format 18 stores heightfield samples and optional normalized paint weights alongside the generated mesh content ID. Format 17 heightfields remain readable. Loading and saving validate that the mesh matches the heightfield. Older scenes load without terrain metadata. Heightfields use centered local XZ coordinates and Y heights. Meshes contain smooth finite-difference normals. Editing creates a new mesh for the selected instance, keeping shared instances unchanged. Undo snapshots share height data until modified.
 
 Ray picking clips to the XZ grid and traverses crossed cells. The preview currently rebuilds the full mesh per brush stamp. Chunked updates, terrain LOD, collision and runtime streaming remain open. Binary PGM import accepts 8-bit and 16-bit samples. Gana comments preserve spacing and height range on export, with 16-bit quantization.
