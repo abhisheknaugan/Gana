@@ -1360,7 +1360,8 @@
           },
           {
             "name": "Expose noise scale and amplitude controls",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#terrain_noise_controls_apply_to_generation_and_are_bounded"
           }
         ]
       },

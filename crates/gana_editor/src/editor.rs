@@ -44,6 +44,10 @@ pub enum Command {
     ScatterLessSpacing,
     GenerateTerrainHills,
     NextTerrainSeed,
+    TerrainAmplitudeUp,
+    TerrainAmplitudeDown,
+    TerrainWavelengthUp,
+    TerrainWavelengthDown,
     SculptExit,
     BrushLarger,
     BrushSmaller,
@@ -100,7 +104,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 87] = [
+pub const COMMANDS: [(Command, &str, &str); 91] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -150,6 +154,26 @@ pub const COMMANDS: [(Command, &str, &str); 87] = [
         "",
     ),
     (Command::NextTerrainSeed, "Change terrain noise seed", ""),
+    (
+        Command::TerrainAmplitudeUp,
+        "Increase terrain hill height",
+        "",
+    ),
+    (
+        Command::TerrainAmplitudeDown,
+        "Decrease terrain hill height",
+        "",
+    ),
+    (
+        Command::TerrainWavelengthUp,
+        "Increase terrain hill size",
+        "",
+    ),
+    (
+        Command::TerrainWavelengthDown,
+        "Decrease terrain hill size",
+        "",
+    ),
     (Command::SculptExit, "Exit terrain sculpt", ""),
     (Command::BrushLarger, "Increase terrain brush radius", ""),
     (Command::BrushSmaller, "Decrease terrain brush radius", ""),
@@ -351,6 +375,8 @@ pub struct Editor {
     pub scatter_slope: f32,
     pub scatter_spacing: f32,
     pub terrain_seed: u64,
+    pub terrain_amplitude: f32,
+    pub terrain_wavelength: f32,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
 }
@@ -392,6 +418,8 @@ impl Default for Editor {
             scatter_slope: 90.,
             scatter_spacing: 0.,
             terrain_seed: 0,
+            terrain_amplitude: 8.,
+            terrain_wavelength: 32.,
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -774,6 +802,19 @@ impl Editor {
         }
     }
 
+    pub fn adjust_terrain_noise(&mut self, amplitude: bool, increase: bool) {
+        let factor = if increase { 1.5 } else { 1. / 1.5 };
+        if amplitude {
+            self.terrain_amplitude = (self.terrain_amplitude * factor).clamp(0.5, 1000.);
+        } else {
+            self.terrain_wavelength = (self.terrain_wavelength * factor).clamp(1., 1_000_000.);
+        }
+        self.status = format!(
+            "Terrain noise: height {:.1}, size {:.1}",
+            self.terrain_amplitude, self.terrain_wavelength
+        );
+    }
+
     pub fn generate_terrain_hills(&mut self) {
         let result = (|| -> Result<Scene, String> {
             let index = self.selected.ok_or("Select terrain first")?;
@@ -787,6 +828,8 @@ impl Editor {
             let mut field = field.clone();
             field.generate_noise(gana_core::TerrainNoise {
                 seed: self.terrain_seed,
+                amplitude: self.terrain_amplitude,
+                wavelength: self.terrain_wavelength,
                 ..Default::default()
             })?;
             self.terrain_scene(index, field)
@@ -2471,6 +2514,34 @@ mod tests {
         assert_eq!(editor.scene, before);
         editor.redo();
         assert_eq!(editor.scene, after);
+    }
+
+    #[test]
+    fn terrain_noise_controls_apply_to_generation_and_are_bounded() {
+        let mut editor = Editor::default();
+        for _ in 0..100 {
+            editor.adjust_terrain_noise(true, true);
+            editor.adjust_terrain_noise(false, true);
+        }
+        assert_eq!(editor.terrain_amplitude, 1000.);
+        assert_eq!(editor.terrain_wavelength, 1_000_000.);
+        for _ in 0..100 {
+            editor.adjust_terrain_noise(true, false);
+            editor.adjust_terrain_noise(false, false);
+        }
+        assert_eq!(editor.terrain_amplitude, 0.5);
+        assert_eq!(editor.terrain_wavelength, 1.);
+        editor.add_terrain();
+        let index = editor.selected.unwrap();
+        editor.generate_terrain_hills();
+        let id = editor.scene.objects[index].mesh.unwrap();
+        assert!(editor
+            .scene
+            .terrain(id)
+            .unwrap()
+            .heights()
+            .iter()
+            .all(|h| h.abs() <= 0.5));
     }
 
     #[test]

@@ -201,3 +201,5 @@ Use Increase scatter count, Decrease scatter count, Increase scatter radius and 
 Select terrain and search Replace terrain with hills in Ctrl+P to generate a deterministic landscape. Change terrain noise seed selects a different result for the next generation. Generation replaces the selected terrain heights and supports undo.
 
 Increase scatter maximum slope and Decrease scatter maximum slope set the allowed surface angle in five-degree steps. Increase scatter spacing and Decrease scatter spacing set the minimum horizontal distance between placements. These settings apply to subsequent scatter operations.
+
+Increase terrain hill height, Decrease terrain hill height, Increase terrain hill size and Decrease terrain hill size change the next noise generation. Use Replace terrain with hills to apply the settings.

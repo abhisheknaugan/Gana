@@ -747,6 +747,10 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             e.terrain_seed = e.terrain_seed.wrapping_add(1);
             e.status = format!("Terrain noise seed: {}", e.terrain_seed);
         }
+        Command::TerrainAmplitudeUp => e.adjust_terrain_noise(true, true),
+        Command::TerrainAmplitudeDown => e.adjust_terrain_noise(true, false),
+        Command::TerrainWavelengthUp => e.adjust_terrain_noise(false, true),
+        Command::TerrainWavelengthDown => e.adjust_terrain_noise(false, false),
         Command::SculptExit => {
             e.terrain_brush = None;
             e.terrain_paint = None;
