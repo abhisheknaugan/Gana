@@ -487,6 +487,11 @@
             "name": "Project folders can be indexed and searched without importing",
             "status": "done",
             "evidence": "crates/gana_assets/src/project.rs#scans_nested_models_and_filters_without_importing"
+          },
+          {
+            "name": "Windows editor displays a selected project folder",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#project_smoke"
           }
         ]
       },

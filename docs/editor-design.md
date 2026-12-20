@@ -19,6 +19,8 @@ The editor should be easy to understand and leave most of the screen for the vie
 
 ## Current layout
 
+Open asset folder scans a folder and switches the Scene panel to Project. Scroll through model paths and click one to import or place an existing scene asset. Show project assets returns to the folder list, and Refresh project assets rescans it. Click Assets to return to embedded scene assets.
+
 The top bar contains scene actions and transform tools. The viewport occupies the remaining workspace beside a scene list and inspector. The bottom bar shows the current action and navigation shortcuts.
 
 The prototype uses grayscale controls and flat backgrounds. The text renderer currently displays characters outside printable ASCII as question marks, although scene names are stored as UTF-8. A broader text system is still needed.

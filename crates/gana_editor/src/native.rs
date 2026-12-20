@@ -205,6 +205,28 @@ extern "system" {
     pub fn GetOpenFileNameW(data: *mut OpenFileName) -> i32;
     pub fn GetSaveFileNameW(data: *mut OpenFileName) -> i32;
 }
+#[repr(C)]
+pub struct BrowseInfo {
+    pub owner: Handle,
+    pub root: *const c_void,
+    pub display_name: *mut u16,
+    pub title: *const u16,
+    pub flags: u32,
+    pub callback: *const c_void,
+    pub param: isize,
+    pub image: i32,
+}
+#[link(name = "shell32")]
+extern "system" {
+    pub fn SHBrowseForFolderW(info: *mut BrowseInfo) -> *mut c_void;
+    pub fn SHGetPathFromIDListEx(id: *const c_void, path: *mut u16, size: u32, flags: u32) -> i32;
+}
+#[link(name = "ole32")]
+extern "system" {
+    pub fn CoInitializeEx(reserved: *mut c_void, mode: u32) -> i32;
+    pub fn CoUninitialize();
+    pub fn CoTaskMemFree(memory: *mut c_void);
+}
 #[link(name = "opengl32")]
 extern "system" {
     pub fn wglCreateContext(dc: Handle) -> Handle;

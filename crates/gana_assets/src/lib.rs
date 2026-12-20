@@ -5,11 +5,11 @@ mod cache_product;
 mod digest;
 mod png;
 mod project;
-pub use project::{scan_asset_folder, ProjectAsset, ProjectCatalog};
 pub use cache::{
     import_gltf_cached, inspect_gltf_dependencies, CacheState, CachedImport, DependencyInspection,
     SourceDependency,
 };
+pub use project::{scan_asset_folder, ProjectAsset, ProjectCatalog};
 #[cfg(test)]
 mod tests;
 use gana_core::{Affine, Material, Mesh, MeshAsset, NormalTexture, Texture, MAX_TEXTURE_BYTES};

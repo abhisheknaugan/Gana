@@ -614,7 +614,11 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 base,
                 x + 88.,
                 60.,
-                "Assets",
+                if e.asset_view && e.project_view {
+                    "Project"
+                } else {
+                    "Assets"
+                },
                 if e.asset_view { 1. } else { 0.6 },
             );
             label(base, x + 156., 60., "::", 0.55);
@@ -630,7 +634,28 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             if e.parenting.is_some() {
                 label(base, x + 146., 60., "Pick", 0.8);
             }
-            if e.asset_view {
+            if e.asset_view && e.project_view {
+                if let Some(catalog) = &e.project_catalog {
+                    for (row, asset) in catalog
+                        .assets
+                        .iter()
+                        .skip(e.asset_scroll)
+                        .take(7)
+                        .enumerate()
+                    {
+                        let name: String = asset
+                            .relative_path
+                            .to_string_lossy()
+                            .chars()
+                            .take(28)
+                            .collect();
+                        label(base, x + 16., 91. + row as f32 * 24., &name, 0.94);
+                    }
+                    if catalog.assets.is_empty() {
+                        label(base, x + 16., 91., "No models found", 0.6);
+                    }
+                }
+            } else if e.asset_view {
                 for (row, asset) in e
                     .scene
                     .assets

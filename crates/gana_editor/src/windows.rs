@@ -187,6 +187,27 @@ fn import_mesh(hwnd: Handle, e: &mut Editor) {
     let Some(path) = choose_file(hwnd, false, true) else {
         return;
     };
+    import_mesh_at(hwnd, e, path);
+}
+fn import_mesh_at(hwnd: Handle, e: &mut Editor, path: PathBuf) {
+    let path = match path.canonicalize() {
+        Ok(path) => path,
+        Err(error) => {
+            e.status = "Source file unavailable".into();
+            alert(hwnd, &error.to_string());
+            return;
+        }
+    };
+    if let Some(source) = e
+        .scene
+        .asset_sources
+        .iter()
+        .find(|s| std::path::Path::new(&s.path).canonicalize().ok().as_ref() == Some(&path))
+    {
+        let mesh = source.mesh;
+        e.place_asset(mesh);
+        return;
+    }
     let cache = std::env::var_os("LOCALAPPDATA").map(|root| {
         PathBuf::from(root)
             .join("Gana")
@@ -227,6 +248,64 @@ fn import_mesh(hwnd: Handle, e: &mut Editor) {
             e.status = "Mesh import failed".into();
             alert(hwnd, &error);
         }
+    }
+}
+fn choose_asset_folder(hwnd: Handle) -> Option<PathBuf> {
+    unsafe {
+        let initialized = CoInitializeEx(ptr::null_mut(), 2) >= 0;
+        let title = wide("Choose a folder containing project assets");
+        let mut display = [0u16; 260];
+        let mut info = BrowseInfo {
+            owner: hwnd,
+            root: ptr::null(),
+            display_name: display.as_mut_ptr(),
+            title: title.as_ptr(),
+            flags: 0x01 | 0x10 | 0x40,
+            callback: ptr::null(),
+            param: 0,
+            image: 0,
+        };
+        let id = SHBrowseForFolderW(&mut info);
+        let mut buffer = vec![0u16; 32768];
+        let result = if !id.is_null() {
+            let ok = SHGetPathFromIDListEx(id, buffer.as_mut_ptr(), buffer.len() as u32, 0) != 0;
+            CoTaskMemFree(id);
+            if ok {
+                let len = buffer.iter().position(|&v| v == 0).unwrap_or(buffer.len());
+                Some(PathBuf::from(OsString::from_wide(&buffer[..len])))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if initialized {
+            CoUninitialize();
+        }
+        result
+    }
+}
+fn show_project_assets(e: &mut Editor) {
+    if e.project_catalog.is_none() {
+        e.status = "Open an asset folder first".into();
+        return;
+    }
+    e.asset_view = true;
+    e.project_view = true;
+    e.asset_scroll = 0;
+    e.dock.visible = true;
+    e.dock.scene_visible = true;
+    e.status = "Project assets shown".into();
+}
+fn scan_project_assets(e: &mut Editor, root: &std::path::Path) {
+    match gana_assets::scan_asset_folder(root) {
+        Ok(catalog) => {
+            let count = catalog.assets.len();
+            e.project_catalog = Some(catalog);
+            show_project_assets(e);
+            e.status = format!("Project assets -- {count} models");
+        }
+        Err(error) => e.status = format!("Asset scan failed -- {error}"),
     }
 }
 fn refresh_source(hwnd: Handle, e: &mut Editor, relink: bool) {
@@ -353,6 +432,19 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ReimportSource => refresh_source(hwnd, e, false),
         Command::RelinkSource => refresh_source(hwnd, e, true),
         Command::InspectDependencies => inspect_dependencies(hwnd, e),
+        Command::OpenAssetFolder => {
+            if let Some(root) = choose_asset_folder(hwnd) {
+                scan_project_assets(e, &root);
+            }
+        }
+        Command::ShowProjectAssets => show_project_assets(e),
+        Command::RefreshProjectAssets => {
+            if let Some(root) = e.project_catalog.as_ref().map(|c| c.root.clone()) {
+                scan_project_assets(e, &root);
+            } else {
+                e.status = "Open an asset folder first".into();
+            }
+        }
         Command::SceneLighting => e.show_lighting(),
         Command::DockLeft => {
             e.dock.join_inspector();
@@ -502,8 +594,15 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         }
         if e.dock.scene_visible && (56..86).contains(&y) {
             match x - vw {
-                0..=72 => e.asset_view = false,
-                76..=150 => e.asset_view = true,
+                0..=72 => {
+                    e.asset_view = false;
+                    e.project_view = false;
+                }
+                76..=150 => {
+                    e.asset_view = true;
+                    e.project_view = false;
+                    e.asset_scroll = 0;
+                }
                 184..=259 => import_mesh(hwnd, e),
                 _ => {}
             }
@@ -512,7 +611,23 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         let py = y as f32;
         if e.dock.scene_visible && (88. ..256.).contains(&py) {
             let row = e.list_scroll + ((y - 88) / 24) as usize;
-            if e.asset_view {
+            if e.asset_view && e.project_view {
+                let index = e.asset_scroll + ((y - 88) / 24) as usize;
+                let path = e.project_catalog.as_ref().and_then(|catalog| {
+                    let path = catalog
+                        .source_path(catalog.assets.get(index)?)
+                        .canonicalize()
+                        .ok()?;
+                    path.starts_with(&catalog.root).then_some(path)
+                });
+                if let Some(path) = path {
+                    let scroll = e.asset_scroll;
+                    import_mesh_at(hwnd, e, path);
+                    e.asset_view = true;
+                    e.project_view = true;
+                    e.asset_scroll = scroll;
+                }
+            } else if e.asset_view {
                 let index = e.asset_scroll + ((y - 88) / 24) as usize;
                 if let Some(id) = e.scene.assets.get(index).map(|a| a.id) {
                     e.place_asset(id);
@@ -1096,7 +1211,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     && point.y < 262
                 {
                     if e.asset_view {
-                        let max = e.scene.assets.len().saturating_sub(7);
+                        let count = if e.project_view {
+                            e.project_catalog.as_ref().map_or(0, |c| c.assets.len())
+                        } else {
+                            e.scene.assets.len()
+                        };
+                        let max = count.saturating_sub(7);
                         e.asset_scroll = (e.asset_scroll as i32 - delta.round() as i32)
                             .clamp(0, max as i32) as usize;
                     } else {
@@ -1290,11 +1410,18 @@ pub fn run() -> Result<(), String> {
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let normal_smoke = std::env::args().any(|a| a == "--normal-smoke-test");
     let metallic_roughness_smoke = std::env::args().any(|a| a == "--metallic-roughness-smoke-test");
+    let project_smoke = std::env::args().any(|a| a == "--project-assets-smoke-test");
     let smooth_smoke = std::env::args().any(|a| a == "--smooth-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
+    if project_smoke {
+        scan_project_assets(&mut editor, std::path::Path::new("examples/assets"));
+        if !editor.project_view {
+            return Err(editor.status.clone());
+        }
+    }
     let dock_smoke = std::env::args().any(|a| a == "--dock-left-smoke-test");
     let hidden_smoke = std::env::args().any(|a| a == "--panels-hidden-smoke-test");
     let inspector_smoke = std::env::args().any(|a| a == "--inspector-only-smoke-test");
@@ -1434,6 +1561,7 @@ pub fn run() -> Result<(), String> {
             || texture_smoke
             || normal_smoke
             || metallic_roughness_smoke
+            || project_smoke
             || smooth_smoke
             || lighting_smoke
             || shadow_smoke

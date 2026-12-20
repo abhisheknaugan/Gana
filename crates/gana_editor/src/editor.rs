@@ -33,6 +33,9 @@ pub enum Command {
     ReimportSource,
     RelinkSource,
     InspectDependencies,
+    OpenAssetFolder,
+    ShowProjectAssets,
+    RefreshProjectAssets,
     SceneLighting,
     DockLeft,
     DockRight,
@@ -47,7 +50,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 34] = [
+pub const COMMANDS: [(Command, &str, &str); 37] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -74,6 +77,9 @@ pub const COMMANDS: [(Command, &str, &str); 34] = [
         "Inspect source dependencies",
         "",
     ),
+    (Command::OpenAssetFolder, "Open asset folder", ""),
+    (Command::ShowProjectAssets, "Show project assets", ""),
+    (Command::RefreshProjectAssets, "Refresh project assets", ""),
     (Command::SceneLighting, "Scene lighting", ""),
     (Command::DockLeft, "Dock panels left", ""),
     (Command::DockRight, "Dock panels right", ""),
@@ -206,6 +212,8 @@ pub struct Editor {
     parent_keep_local: bool,
     pub asset_view: bool,
     pub asset_scroll: usize,
+    pub project_view: bool,
+    pub project_catalog: Option<gana_assets::ProjectCatalog>,
     pub material_view: bool,
     pub lighting_view: bool,
     undo: Vec<Scene>,
@@ -233,6 +241,8 @@ impl Default for Editor {
             parent_keep_local: false,
             asset_view: false,
             asset_scroll: 0,
+            project_view: false,
+            project_catalog: None,
             material_view: false,
             lighting_view: false,
             undo: Vec::new(),
@@ -380,6 +390,7 @@ impl Editor {
                 self.scene = next;
                 self.selected = Some(self.scene.objects.len() - 1);
                 self.asset_view = true;
+                self.project_view = false;
                 self.asset_scroll = self
                     .scene
                     .assets
