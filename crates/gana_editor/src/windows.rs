@@ -143,6 +143,24 @@ fn heightmap_dialog(hwnd: Handle, save: bool) -> Option<PathBuf> {
         "pgm",
     )
 }
+fn import_layer_image(hwnd: Handle, e: &mut Editor) {
+    let Some(path) = choose_dialog(
+        hwnd,
+        false,
+        wide("PNG image (*.png)\0*.png\0All files (*.*)\0*.*\0"),
+        wide("Import terrain layer image"),
+        "png",
+    ) else {
+        return;
+    };
+    match gana_assets::import_terrain_texture(&path) {
+        Ok(texture) => e.set_terrain_layer_texture(Some(texture)),
+        Err(error) => {
+            e.status = "Terrain image import failed".into();
+            alert(hwnd, &error);
+        }
+    }
+}
 fn import_heightmap(hwnd: Handle, e: &mut Editor) {
     let Some(path) = heightmap_dialog(hwnd, false) else {
         return;
@@ -677,6 +695,10 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             | Command::PaintGrass
             | Command::PaintSoil
             | Command::PaintRock
+            | Command::ImportLayerImage
+            | Command::ClearLayerImage
+            | Command::FewerTiles
+            | Command::MoreTiles
             | Command::BrushLarger
             | Command::BrushSmaller
     ) {
@@ -706,6 +728,10 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::PaintGrass => e.start_terrain_paint(1),
         Command::PaintSoil => e.start_terrain_paint(2),
         Command::PaintRock => e.start_terrain_paint(3),
+        Command::ImportLayerImage => import_layer_image(hwnd, e),
+        Command::ClearLayerImage => e.set_terrain_layer_texture(None),
+        Command::FewerTiles => e.adjust_terrain_tiles(false),
+        Command::MoreTiles => e.adjust_terrain_tiles(true),
         Command::SculptExit => {
             e.terrain_brush = None;
             e.terrain_paint = None;
@@ -1505,6 +1531,24 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         println!("Terrain paint smoke test -- painted {painted}, {colored} differing pixels");
                         if !painted || colored < 100 {
                             win.smoke_error = Some("Terrain paint did not change the rendered viewport".into());
+                        }
+                        win.editor.selected = Some(win.editor.scene.objects.len() - 1);
+                        win.editor.start_terrain_paint(1);
+                        let image = gana_core::Texture::new(2, 2, vec![255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255]);
+                        let imported = if let Ok(image) = image {
+                            win.editor.set_terrain_layer_texture(Some(image));
+                            win.editor.status == "Terrain layer image updated"
+                        } else { false };
+                        win.editor.terrain_brush = None;
+                        win.editor.terrain_paint = None;
+                        win.editor.selected = None;
+                        render::draw(&win.editor, w, h, win.font);
+                        let mut textured = vec![0u8; before.len()];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, textured.as_mut_ptr().cast());
+                        let changed = colors.as_chunks::<4>().0.iter().zip(textured.as_chunks::<4>().0).filter(|(a,b)| a != b).count();
+                        println!("Terrain layer image smoke test -- imported {imported}, {changed} differing pixels");
+                        if !imported || changed < 100 {
+                            win.smoke_error = Some("Terrain layer image did not change the rendered viewport".into());
                         }
                     }
                     if win.spot_smoke && !win.painted {

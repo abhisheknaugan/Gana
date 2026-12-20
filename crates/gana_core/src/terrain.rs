@@ -2,6 +2,9 @@
 use crate::{Material, Mesh, Scene, Texture};
 use std::{collections::HashSet, fmt::Write, sync::Arc};
 
+#[path = "terrain_layers.rs"]
+mod layers;
+
 pub const MAX_TERRAIN_SIDE: usize = 257;
 const MAX_TERRAINS: usize = 256;
 pub const TERRAIN_LAYER_COLORS: [[f32; 3]; 4] = [
@@ -18,6 +21,8 @@ pub struct HeightField {
     spacing: f32,
     heights: Arc<[f32]>,
     paint: Option<Arc<[[u8; 4]]>>,
+    layers: [Option<Arc<Texture>>; 4],
+    layer_tiles: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +48,10 @@ impl TerrainAsset {
                 }
             }
         }
+        if self.field.layer_tiles != 4 {
+            write!(out, " tiling {}", self.field.layer_tiles).map_err(|e| e.to_string())?;
+        }
+        layers::encode(&self.field.layers, out)?;
         out.push('\n');
         Ok(())
     }
@@ -75,13 +84,10 @@ impl TerrainAsset {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut field = HeightField::new(width, depth, spacing, heights)?;
-        if let Some(tag) = parts.next() {
+        let mut tag = parts.next();
+        if tag == Some("paint") {
             let data = parts.next().ok_or_else(fail)?;
-            if tag != "paint"
-                || !data.is_ascii()
-                || data.len() != width * depth * 8
-                || parts.next().is_some()
-            {
+            if !data.is_ascii() || data.len() != width * depth * 8 {
                 return Err(fail());
             }
             let weights = data
@@ -105,6 +111,24 @@ impl TerrainAsset {
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             field.paint = Some(weights.into());
+            tag = parts.next();
+        }
+        if tag == Some("tiling") {
+            let tiles: u8 = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?;
+            if !(1..=16).contains(&tiles) {
+                return Err(fail());
+            }
+            field.layer_tiles = tiles;
+            tag = parts.next();
+            if tag != Some("layers") {
+                return Err(fail());
+            }
+        }
+        if let Some(tag) = tag {
+            if tag != "layers" {
+                return Err(fail());
+            }
+            field.layers = layers::decode(&mut parts)?;
         }
         Ok(Self { mesh, field })
     }
@@ -173,6 +197,8 @@ impl HeightField {
             spacing,
             heights: heights.into(),
             paint: None,
+            layers: Default::default(),
+            layer_tiles: 4,
         })
     }
 
@@ -193,6 +219,41 @@ impl HeightField {
 
     pub fn paint_weights(&self) -> Option<&[[u8; 4]]> {
         self.paint.as_deref()
+    }
+
+    pub fn layer_texture(&self, layer: usize) -> Option<&Texture> {
+        self.layers.get(layer)?.as_deref()
+    }
+
+    pub fn layer_tiles(&self) -> u8 {
+        self.layer_tiles
+    }
+
+    pub fn set_layer_tiles(&mut self, tiles: u8) -> Result<(), String> {
+        if !(1..=16).contains(&tiles) || !self.layers.iter().any(Option::is_some) {
+            return Err("Import a layer image first and use a tiling value from 1 to 16".into());
+        }
+        self.layer_tiles = tiles;
+        Ok(())
+    }
+
+    pub fn set_layer_texture(
+        &mut self,
+        layer: usize,
+        texture: Option<Texture>,
+    ) -> Result<(), String> {
+        if layer >= 4
+            || texture
+                .as_ref()
+                .is_some_and(|t| t.width() > layers::MAX_SIDE || t.height() > layers::MAX_SIDE)
+        {
+            return Err("Terrain layers require a valid slot and a PNG up to 256 by 256".into());
+        }
+        self.layers[layer] = texture.map(Arc::new);
+        if self.layers.iter().all(Option::is_none) {
+            self.layer_tiles = 4;
+        }
+        Ok(())
     }
 
     /// Blend one color layer into the grid. Weights always sum to 255.
@@ -494,6 +555,53 @@ impl HeightField {
             }
         }
         let mesh = Mesh::new(vertices, triangles)?.with_vertex_normals(normals)?;
+        let has_layers = self.layers.iter().any(Option::is_some);
+        if has_layers {
+            let defaults = vec![[255, 0, 0, 0]; self.width * self.depth];
+            let weights = self.paint.as_deref().unwrap_or(&defaults);
+            let baked = layers::bake(
+                &self.layers,
+                weights,
+                self.width,
+                self.depth,
+                self.layer_tiles,
+            )?;
+            let mut textures = vec![
+                baked,
+                Texture::new(
+                    self.width as u32,
+                    self.depth as u32,
+                    weights.iter().flatten().copied().collect(),
+                )?,
+            ];
+            // Include source images and slot flags in the mesh content identity.
+            let flags: Vec<u8> = self
+                .layers
+                .iter()
+                .flat_map(|t| [u8::from(t.is_some()), self.layer_tiles, 0, 255])
+                .collect();
+            textures.push(Texture::new(4, 1, flags)?);
+            textures.extend(self.layers.iter().flatten().map(|t| (**t).clone()));
+            let mut uv = Vec::with_capacity(weights.len());
+            for z in 0..self.depth {
+                for x in 0..self.width {
+                    uv.push([
+                        (x as f32 * 255. / (self.width - 1) as f32 + 0.5) / 256.,
+                        (z as f32 * 255. / (self.depth - 1) as f32 + 0.5) / 256.,
+                    ]);
+                }
+            }
+            let count = mesh.triangles().len();
+            return mesh
+                .with_materials(
+                    vec![Material {
+                        base_color: [1.; 4],
+                        ..Material::default()
+                    }],
+                    vec![0; count],
+                )?
+                .with_textures(uv, textures, vec![Some(0)]);
+        }
         let Some(weights) = &self.paint else {
             return Ok(mesh);
         };
@@ -786,6 +894,55 @@ mod tests {
             "00000000".repeat(4)
         );
         assert!(TerrainAsset::decode(&record).is_err());
+    }
+
+    #[test]
+    fn layer_images_tile_and_survive_scene_round_trip() {
+        let mut field = HeightField::flat(7, 7, 1., 0.).unwrap();
+        let image = Texture::new(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]).unwrap();
+        field.set_layer_texture(1, Some(image.clone())).unwrap();
+        assert_eq!(field.layer_tiles(), 4);
+        assert!(field.set_layer_tiles(0).is_err());
+        assert!(field.set_layer_tiles(17).is_err());
+        let default_tiles = field.to_mesh().unwrap().content_id();
+        field.set_layer_tiles(2).unwrap();
+        assert_ne!(field.to_mesh().unwrap().content_id(), default_tiles);
+        field.paint([0., 0.], 3., 1., 1).unwrap();
+        let mesh = field.to_mesh().unwrap();
+        let baked = &mesh.textures()[0];
+        assert_eq!((baked.width(), baked.height()), (256, 256));
+        assert!(baked
+            .pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| i16::from(p[0]) - i16::from(p[2]) > 20));
+        assert!(baked
+            .pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| i16::from(p[2]) - i16::from(p[0]) > 20));
+        let asset = crate::MeshAsset::new("Terrain".into(), mesh).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene.add_asset(asset).unwrap();
+        scene.terrains.push(TerrainAsset {
+            mesh,
+            field: field.clone(),
+        });
+        let saved = crate::scene_io::encode(&scene).unwrap();
+        assert_eq!(crate::scene_io::decode(&saved).unwrap(), scene);
+        assert_eq!(field.layer_texture(1), Some(&image));
+        assert_eq!(field.layer_tiles(), 2);
+        assert!(field.set_layer_texture(4, Some(image)).is_err());
+        assert!(field
+            .set_layer_texture(0, Some(Texture::new(257, 1, vec![0; 257 * 4]).unwrap()))
+            .is_err());
+        field.set_layer_texture(1, None).unwrap();
+        assert!(field.layer_texture(1).is_none());
+        assert_eq!(field.layer_tiles(), 4);
+        assert!(field.set_layer_tiles(3).is_err());
+        assert_ne!(field.to_mesh().unwrap().content_id(), mesh);
     }
 
     #[test]

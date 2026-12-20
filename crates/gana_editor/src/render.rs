@@ -979,14 +979,25 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         let title = e.terrain_brush.map_or_else(
             || "Terrain sculpt".to_string(),
             |brush| {
+                let tiles = e
+                    .selected
+                    .and_then(|i| e.scene.objects.get(i))
+                    .and_then(|o| o.mesh)
+                    .and_then(|id| e.scene.terrain(id))
+                    .filter(|field| (0..4).any(|i| field.layer_texture(i).is_some()))
+                    .filter(|_| e.terrain_paint.is_some())
+                    .map_or(String::new(), |field| {
+                        format!("  /  Tiles {}", field.layer_tiles())
+                    });
                 format!(
-                    "Terrain {}  /  Radius {:.1}",
+                    "Terrain {}  /  Radius {:.1}{}",
                     if e.terrain_paint.is_some() {
                         "paint"
                     } else {
                         "sculpt"
                     },
-                    brush.radius
+                    brush.radius,
+                    tiles
                 )
             },
         );

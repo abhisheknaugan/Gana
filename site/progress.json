@@ -1254,10 +1254,44 @@
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#Terrain paint smoke test"
           },
+            {
+              "name": "Import and validate PNG layer images",
+              "status": "done",
+              "evidence": "crates/gana_assets/src/png.rs#terrain_png_import_checks_layer_dimensions"
+            },
+            {
+              "name": "Tile and blend layer images in the terrain preview",
+              "status": "done",
+              "evidence": "crates/gana_core/src/terrain.rs#layer_images_tile_and_survive_scene_round_trip"
+            },
+            {
+              "name": "Embed layer images in scene files",
+              "status": "done",
+              "evidence": "crates/gana_core/src/terrain.rs#layer_images_tile_and_survive_scene_round_trip"
+            },
+            {
+              "name": "Edit layer images per instance with undo",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#terrain_layer_images_are_instance_local_and_undoable"
+            },
+            {
+              "name": "Render layer images in the Windows viewport",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/windows.rs#Terrain layer image smoke test"
+            },
+            {
+              "name": "Support normal and roughness maps for terrain layers",
+              "status": "todo"
+            },
+            {
+              "name": "Adjust shared layer image tiling",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#layer_images_tile_and_survive_scene_round_trip"
+          },
           {
-            "name": "Paint texture-based terrain materials",
-            "status": "todo"
-          }
+            "name": "Support full-resolution GPU layer blending",
+              "status": "todo"
+            }
         ]
       },
       {

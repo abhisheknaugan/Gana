@@ -219,6 +219,27 @@ mod tests {
         out.extend(crc32(&out[start..]).to_be_bytes());
     }
     #[test]
+    fn terrain_png_import_checks_layer_dimensions() {
+        let path =
+            std::env::temp_dir().join(format!("gana-terrain-png-{}.png", std::process::id()));
+        for width in [2u32, 257] {
+            let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+            let mut header = Vec::new();
+            header.extend(width.to_be_bytes());
+            header.extend(1u32.to_be_bytes());
+            header.extend([8, 2, 0, 0, 0]);
+            chunk(&mut image, b"IHDR", &header);
+            let mut row = vec![0];
+            row.extend(vec![50; width as usize * 3]);
+            chunk(&mut image, b"IDAT", &compress_to_vec_zlib(&row, 6));
+            chunk(&mut image, b"IEND", &[]);
+            std::fs::write(&path, image).unwrap();
+            let result = crate::import_terrain_texture(&path);
+            assert_eq!(result.is_ok(), width == 2);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn decodes_all_scanline_filters_and_rejects_corruption() {
         let rows = [[12u8, 30, 80, 90, 4, 120]; 5];
         let mut filtered = Vec::new();

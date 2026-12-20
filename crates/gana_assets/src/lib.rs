@@ -4,6 +4,15 @@ mod cache;
 mod cache_product;
 mod digest;
 mod png;
+/// Import a bounded PNG image for use as a terrain layer.
+pub fn import_terrain_texture(path: &Path) -> Result<Texture, String> {
+    let bytes = read_file(path, 8 * 1024 * 1024)?;
+    let texture = png::decode(&bytes)?;
+    if texture.width() > 256 || texture.height() > 256 {
+        return Err("Terrain layer images must be at most 256 by 256 pixels".into());
+    }
+    Ok(texture)
+}
 mod project;
 pub use cache::{
     import_gltf_cached, inspect_gltf_dependencies, CacheState, CachedImport, DependencyInspection,

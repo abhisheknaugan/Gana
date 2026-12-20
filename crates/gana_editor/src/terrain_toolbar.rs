@@ -58,7 +58,7 @@ pub fn layout(viewport_x: i32, viewport_width: i32, editing: bool, painting: boo
             "Flatten",
             "Flatten toward the height under the brush",
         ),
-        (PaintTerrain, "Paint", "Paint terrain color layers"),
+        (PaintTerrain, "Paint", "Paint terrain layers"),
     ];
     if painting {
         actions.extend([
@@ -66,6 +66,18 @@ pub fn layout(viewport_x: i32, viewport_width: i32, editing: bool, painting: boo
             (PaintGrass, "Grass", "Paint grass color"),
             (PaintSoil, "Soil", "Paint soil color"),
             (PaintRock, "Rock", "Paint rock color"),
+            (
+                ImportLayerImage,
+                "Layer image",
+                "Import a PNG for the selected layer",
+            ),
+            (
+                ClearLayerImage,
+                "Clear image",
+                "Restore the selected layer color",
+            ),
+            (FewerTiles, "Tile -", "Repeat the layer images fewer times"),
+            (MoreTiles, "Tile +", "Repeat the layer images more times"),
         ]);
     }
     if editing {
@@ -124,7 +136,7 @@ mod tests {
         editor.add_terrain();
         assert!(visible(&editor));
         let items = layout(260, 230, true, true);
-        assert_eq!(items.len(), 12);
+        assert_eq!(items.len(), 16);
         assert!(items[11].y > items[0].y);
         for item in &items {
             assert!(item.x >= 260 && item.x + item.width <= 490);

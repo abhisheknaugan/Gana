@@ -28,6 +28,10 @@ pub enum Command {
     PaintGrass,
     PaintSoil,
     PaintRock,
+    ImportLayerImage,
+    ClearLayerImage,
+    FewerTiles,
+    MoreTiles,
     SculptExit,
     BrushLarger,
     BrushSmaller,
@@ -84,7 +88,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 71] = [
+pub const COMMANDS: [(Command, &str, &str); 75] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -102,6 +106,10 @@ pub const COMMANDS: [(Command, &str, &str); 71] = [
     (Command::PaintGrass, "Paint terrain grass", ""),
     (Command::PaintSoil, "Paint terrain soil", ""),
     (Command::PaintRock, "Paint terrain rock", ""),
+    (Command::ImportLayerImage, "Import terrain layer image", ""),
+    (Command::ClearLayerImage, "Clear terrain layer image", ""),
+    (Command::FewerTiles, "Decrease terrain image tiling", ""),
+    (Command::MoreTiles, "Increase terrain image tiling", ""),
     (Command::SculptExit, "Exit terrain sculpt", ""),
     (Command::BrushLarger, "Increase terrain brush radius", ""),
     (Command::BrushSmaller, "Decrease terrain brush radius", ""),
@@ -596,31 +604,7 @@ impl Editor {
             if changed.is_none() {
                 return Ok(None);
             }
-            let asset = MeshAsset::new("Terrain".into(), field.to_mesh()?)?;
-            let mut next = self.scene.clone();
-            let mesh = next.add_asset(asset)?;
-            if mesh == old {
-                return Ok(None);
-            }
-            next.objects[index].mesh = Some(mesh);
-            // Keep shared assets and assets used by source links or LOD chains.
-            let used = next.objects.iter().any(|o| o.mesh == Some(old))
-                || next.asset_sources.iter().any(|s| s.mesh == old)
-                || next
-                    .lod_chains
-                    .iter()
-                    .any(|c| c.base == old || c.levels.iter().any(|l| l.mesh == old));
-            if !used {
-                next.terrains.retain(|t| t.mesh != old);
-                next.assets.retain(|a| a.id != old);
-            }
-            if next.terrain(mesh).is_none() {
-                if next.terrains.len() >= 256 {
-                    return Err("Terrain asset limit reached".into());
-                }
-                next.terrains.push(gana_core::TerrainAsset { mesh, field });
-            }
-            Ok(Some(next))
+            self.terrain_scene(index, field).map(Some)
         })();
         match result {
             Ok(Some(scene)) => {
@@ -641,6 +625,106 @@ impl Editor {
                 self.status = error;
                 false
             }
+        }
+    }
+
+    fn terrain_scene(&self, index: usize, field: gana_core::HeightField) -> Result<Scene, String> {
+        let old = self
+            .scene
+            .objects
+            .get(index)
+            .and_then(|o| o.mesh)
+            .ok_or("Select a terrain first")?;
+        let asset = MeshAsset::new("Terrain".into(), field.to_mesh()?)?;
+        let mut next = self.scene.clone();
+        let mesh = next.add_asset(asset)?;
+        next.objects[index].mesh = Some(mesh);
+        // Keep shared assets and assets used by source links or LOD chains.
+        let used = next.objects.iter().any(|o| o.mesh == Some(old))
+            || next.asset_sources.iter().any(|s| s.mesh == old)
+            || next
+                .lod_chains
+                .iter()
+                .any(|c| c.base == old || c.levels.iter().any(|l| l.mesh == old));
+        if !used {
+            next.terrains.retain(|t| t.mesh != old);
+            next.assets.retain(|a| a.id != old);
+        }
+        if next.terrain(mesh).is_none() {
+            if next.terrains.len() >= 256 {
+                return Err("Terrain asset limit reached".into());
+            }
+            next.terrains.push(gana_core::TerrainAsset { mesh, field });
+        }
+        Ok(next)
+    }
+
+    pub fn set_terrain_layer_texture(&mut self, texture: Option<gana_core::Texture>) {
+        let result = (|| -> Result<Option<Scene>, String> {
+            let index = self.selected.ok_or("Select a terrain first")?;
+            let mesh = self
+                .scene
+                .objects
+                .get(index)
+                .and_then(|o| o.mesh)
+                .ok_or("Select a terrain first")?;
+            let mut field = self
+                .scene
+                .terrain(mesh)
+                .ok_or("Select a terrain first")?
+                .clone();
+            let layer = self.terrain_paint.unwrap_or(1);
+            if field.layer_texture(layer) == texture.as_ref() {
+                return Ok(None);
+            }
+            field.set_layer_texture(layer, texture)?;
+            self.terrain_scene(index, field).map(Some)
+        })();
+        match result {
+            Ok(Some(scene)) => {
+                self.checkpoint();
+                self.scene = scene;
+                self.status = "Terrain layer image updated".into();
+            }
+            Ok(None) => self.status = "Terrain layer unchanged".into(),
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn adjust_terrain_tiles(&mut self, increase: bool) {
+        let result = (|| -> Result<Option<Scene>, String> {
+            let index = self.selected.ok_or("Select a terrain first")?;
+            let mesh = self
+                .scene
+                .objects
+                .get(index)
+                .and_then(|o| o.mesh)
+                .ok_or("Select a terrain first")?;
+            let mut field = self
+                .scene
+                .terrain(mesh)
+                .ok_or("Select a terrain first")?
+                .clone();
+            let current = field.layer_tiles();
+            let next = if increase {
+                current.saturating_add(1).min(16)
+            } else {
+                current.saturating_sub(1).max(1)
+            };
+            if current == next {
+                return Ok(None);
+            }
+            field.set_layer_tiles(next)?;
+            self.terrain_scene(index, field).map(Some)
+        })();
+        match result {
+            Ok(Some(scene)) => {
+                self.checkpoint();
+                self.scene = scene;
+                self.status = "Terrain image tiling updated".into();
+            }
+            Ok(None) => self.status = "Terrain tiling limit reached".into(),
+            Err(error) => self.status = error,
         }
     }
 
@@ -1963,6 +2047,38 @@ fn snap_value(value: f32, step: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_layer_images_are_instance_local_and_undoable() {
+        let mut editor = Editor::default();
+        editor.add_terrain();
+        let original_index = editor.selected.unwrap();
+        let original = editor.scene.objects[original_index].mesh.unwrap();
+        editor.duplicate();
+        let index = editor.selected.unwrap();
+        editor.start_terrain_paint(1);
+        let image = gana_core::Texture::new(1, 1, vec![220, 40, 30, 255]).unwrap();
+        editor.set_terrain_layer_texture(Some(image.clone()));
+        let changed = editor.scene.objects[index].mesh.unwrap();
+        assert_ne!(changed, original);
+        assert_eq!(editor.scene.objects[original_index].mesh, Some(original));
+        assert_eq!(
+            editor.scene.terrain(changed).unwrap().layer_texture(1),
+            Some(&image)
+        );
+        editor.undo();
+        assert_eq!(editor.scene.objects[index].mesh, Some(original));
+        editor.redo();
+        assert_eq!(editor.scene.objects[index].mesh, Some(changed));
+        editor.adjust_terrain_tiles(true);
+        let tiled = editor.scene.objects[index].mesh.unwrap();
+        assert_ne!(tiled, changed);
+        assert_eq!(editor.scene.terrain(tiled).unwrap().layer_tiles(), 5);
+        editor.undo();
+        assert_eq!(editor.scene.objects[index].mesh, Some(changed));
+        editor.set_terrain_layer_texture(None);
+        assert_eq!(editor.scene.objects[index].mesh, Some(original));
+    }
 
     #[test]
     fn terrain_paint_is_selected_instance_only_and_undoable() {

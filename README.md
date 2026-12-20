@@ -155,8 +155,8 @@ Scenes can hold up to 4096 point lights and 4096 spot lights. The Windows previe
 
 ## Terrain tools
 
-Click + Terrain in the top bar. With a terrain selected, use Raise, Lower, Smooth or Flatten in the viewport toolbar. Click or drag over the terrain to apply a brush. Radius - and Radius + resize it while sculpting. Choose Paint to select Base, Grass, Soil or Rock color layers. Click or drag to blend colors. Click Done or press Esc to leave editing. Each stroke supports undo and redo.
+Click + Terrain in the top bar. With a terrain selected, use Raise, Lower, Smooth or Flatten in the viewport toolbar. Click or drag over the terrain to apply a brush. Radius - and Radius + resize it while sculpting. Choose Paint to select Base, Grass, Soil or Rock color layers. Click or drag to blend colors. Select a layer, then use Layer image to import a PNG up to 256 by 256 pixels. Clear image restores its color. Images are embedded in the scene. Tile - and Tile + adjust the shared repeat count from 1 to 16. Click Done or press Esc to leave editing. Each stroke supports undo and redo.
 
 Import heightmap creates terrain from a binary PGM file. Export heightmap writes the selected terrain as 16-bit PGM. Dimensions must be between 2 and 257 samples per side. External files without Gana comments use one-unit spacing and heights from 0 to 100. PGM files contain heights only; scene files also save paint layers.
 
-Run `cargo run -p gana_editor -- --terrain-smoke-test` on Windows to compare the viewport before and after sculpting and painting.
+Run `cargo run -p gana_editor -- --terrain-smoke-test` on Windows to compare the viewport before and after sculpting, painting and layer image changes.
