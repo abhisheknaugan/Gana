@@ -1317,7 +1317,12 @@
             "evidence": "crates/gana_editor/src/editor.rs#scatter_settings_limit_count_and_radius"
           },
           {
-            "name": "Support slope and vegetation placement rules",
+            "name": "Filter scatter placement by slope and spacing",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#scatter_respects_slope_and_spacing"
+          },
+          {
+            "name": "Support vegetation species and density maps",
             "status": "todo"
           }
         ]
@@ -1336,6 +1341,25 @@
         "checks": [
           {
             "name": "Implement, test and document Water surfaces",
+            "status": "todo"
+          }
+        ]
+      },
+      {
+        "name": "Procedural terrain",
+        "checks": [
+          {
+            "name": "Generate deterministic fractal terrain noise",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_generation.rs#terrain_noise_is_seeded_bounded_and_preserves_paint"
+          },
+          {
+            "name": "Generate hills per instance with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#generated_hills_are_instance_local_and_undoable"
+          },
+          {
+            "name": "Expose noise scale and amplitude controls",
             "status": "todo"
           }
         ]

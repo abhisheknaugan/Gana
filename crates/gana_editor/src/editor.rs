@@ -38,6 +38,12 @@ pub enum Command {
     ScatterLess,
     ScatterWider,
     ScatterNarrower,
+    ScatterSteeper,
+    ScatterFlatter,
+    ScatterMoreSpacing,
+    ScatterLessSpacing,
+    GenerateTerrainHills,
+    NextTerrainSeed,
     SculptExit,
     BrushLarger,
     BrushSmaller,
@@ -94,7 +100,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 81] = [
+pub const COMMANDS: [(Command, &str, &str); 87] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -126,6 +132,24 @@ pub const COMMANDS: [(Command, &str, &str); 81] = [
     (Command::ScatterLess, "Decrease scatter count", ""),
     (Command::ScatterWider, "Increase scatter radius", ""),
     (Command::ScatterNarrower, "Decrease scatter radius", ""),
+    (
+        Command::ScatterSteeper,
+        "Increase scatter maximum slope",
+        "",
+    ),
+    (
+        Command::ScatterFlatter,
+        "Decrease scatter maximum slope",
+        "",
+    ),
+    (Command::ScatterMoreSpacing, "Increase scatter spacing", ""),
+    (Command::ScatterLessSpacing, "Decrease scatter spacing", ""),
+    (
+        Command::GenerateTerrainHills,
+        "Replace terrain with hills",
+        "",
+    ),
+    (Command::NextTerrainSeed, "Change terrain noise seed", ""),
     (Command::SculptExit, "Exit terrain sculpt", ""),
     (Command::BrushLarger, "Increase terrain brush radius", ""),
     (Command::BrushSmaller, "Decrease terrain brush radius", ""),
@@ -324,6 +348,9 @@ pub struct Editor {
     pub terrain_hover: Option<[f32; 3]>,
     pub scatter_count: usize,
     pub scatter_radius: f32,
+    pub scatter_slope: f32,
+    pub scatter_spacing: f32,
+    pub terrain_seed: u64,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
 }
@@ -362,6 +389,9 @@ impl Default for Editor {
             terrain_hover: None,
             scatter_count: 24,
             scatter_radius: 8.,
+            scatter_slope: 90.,
+            scatter_spacing: 0.,
+            terrain_seed: 0,
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -744,6 +774,33 @@ impl Editor {
         }
     }
 
+    pub fn generate_terrain_hills(&mut self) {
+        let result = (|| -> Result<Scene, String> {
+            let index = self.selected.ok_or("Select terrain first")?;
+            let field = self
+                .scene
+                .objects
+                .get(index)
+                .and_then(|o| o.mesh)
+                .and_then(|id| self.scene.terrain(id))
+                .ok_or("Select terrain first")?;
+            let mut field = field.clone();
+            field.generate_noise(gana_core::TerrainNoise {
+                seed: self.terrain_seed,
+                ..Default::default()
+            })?;
+            self.terrain_scene(index, field)
+        })();
+        match result {
+            Ok(scene) => {
+                self.checkpoint();
+                self.scene = scene;
+                self.status = format!("Terrain hills generated with seed {}", self.terrain_seed);
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
     pub fn adjust_scatter(&mut self, count: bool, increase: bool) {
         if count {
             self.scatter_count = if increase {
@@ -758,6 +815,19 @@ impl Editor {
         self.status = format!(
             "Scatter: {} objects, radius {:.1}",
             self.scatter_count, self.scatter_radius
+        );
+    }
+
+    pub fn adjust_scatter_rule(&mut self, slope: bool, increase: bool) {
+        let direction = if increase { 1. } else { -1. };
+        if slope {
+            self.scatter_slope = (self.scatter_slope + direction * 5.).clamp(0., 90.);
+        } else {
+            self.scatter_spacing = (self.scatter_spacing + direction * 0.5).clamp(0., 1000.);
+        }
+        self.status = format!(
+            "Scatter: slope up to {:.0}°, spacing {:.1}",
+            self.scatter_slope, self.scatter_spacing
         );
     }
 
@@ -832,6 +902,8 @@ impl Editor {
             }
             let center = world[index].translation;
             let mut copies = Vec::new();
+            let mut occupied = vec![[center[0], center[2]]];
+            let min_normal_y = self.scatter_slope.to_radians().cos();
             for n in 0..count {
                 let radius =
                     self.scatter_radius.clamp(1., 1000.) * ((n as f32 + 0.5) / count as f32).sqrt();
@@ -839,6 +911,12 @@ impl Editor {
                 let dx = radius * angle.cos();
                 let dz = radius * angle.sin();
                 let origin = [center[0] + dx, top + 1., center[2] + dz];
+                if occupied
+                    .iter()
+                    .any(|p| (p[0] - origin[0]).hypot(p[1] - origin[2]) < self.scatter_spacing)
+                {
+                    continue;
+                }
                 let Some(hit) = self.scene.terrain_raycast(
                     origin,
                     [0., -1., 0.],
@@ -848,6 +926,9 @@ impl Editor {
                 else {
                     continue;
                 };
+                if hit.normal[1] + 0.00001 < min_normal_y {
+                    continue;
+                }
                 let offset = inverse.vector([dx, hit.position[1] - bottom, dz]);
                 let mut copy = root.clone();
                 copy.id = first + copies.len() as u64;
@@ -859,6 +940,7 @@ impl Editor {
                     return Err("Position overflow".into());
                 }
                 copies.push(copy);
+                occupied.push([origin[0], origin[2]]);
             }
             Ok(copies)
         })();
@@ -869,7 +951,7 @@ impl Editor {
                 self.scene.objects.extend(copies);
                 self.status = format!("Scattered {count} objects on terrain");
             }
-            Ok(_) => self.status = "No terrain under scatter area".into(),
+            Ok(_) => self.status = "No points pass the terrain and scatter rules".into(),
             Err(error) => self.status = error,
         }
     }
@@ -2362,6 +2444,57 @@ mod tests {
         let count = editor.scene.objects.len();
         editor.scatter_on_terrain();
         assert_eq!(editor.scene.objects.len(), count + 1);
+    }
+
+    #[test]
+    fn generated_hills_are_instance_local_and_undoable() {
+        let mut editor = Editor::default();
+        editor.add_terrain();
+        let original = editor.selected.unwrap();
+        let mesh = editor.scene.objects[original].mesh;
+        editor.duplicate();
+        let copy = editor.selected.unwrap();
+        let before = editor.scene.clone();
+        editor.generate_terrain_hills();
+        assert_eq!(editor.scene.objects[original].mesh, mesh);
+        let generated = editor.scene.objects[copy].mesh.unwrap();
+        assert_ne!(Some(generated), mesh);
+        assert!(editor
+            .scene
+            .terrain(generated)
+            .unwrap()
+            .heights()
+            .iter()
+            .any(|h| h.abs() > 0.1));
+        let after = editor.scene.clone();
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.redo();
+        assert_eq!(editor.scene, after);
+    }
+
+    #[test]
+    fn scatter_respects_slope_and_spacing() {
+        let mut editor = Editor::default();
+        editor.add_terrain();
+        let terrain = editor.selected.unwrap();
+        editor.scene.objects[terrain].transform.rotation[2] = 30.;
+        editor.add_cube();
+        let before = editor.scene.objects.len();
+        editor.scatter_slope = 10.;
+        editor.scatter_on_terrain();
+        assert_eq!(editor.scene.objects.len(), before);
+        editor.scatter_slope = 45.;
+        editor.scatter_spacing = 100.;
+        editor.scatter_on_terrain();
+        assert_eq!(editor.scene.objects.len(), before);
+        editor.scatter_spacing = 0.;
+        editor.scatter_on_terrain();
+        assert!(editor.scene.objects.len() > before);
+        editor.adjust_scatter_rule(true, false);
+        assert_eq!(editor.scatter_slope, 40.);
+        editor.adjust_scatter_rule(false, true);
+        assert_eq!(editor.scatter_spacing, 0.5);
     }
 
     #[test]

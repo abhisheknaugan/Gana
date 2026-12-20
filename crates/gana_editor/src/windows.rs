@@ -738,6 +738,15 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ScatterLess => e.adjust_scatter(true, false),
         Command::ScatterWider => e.adjust_scatter(false, true),
         Command::ScatterNarrower => e.adjust_scatter(false, false),
+        Command::ScatterSteeper => e.adjust_scatter_rule(true, true),
+        Command::ScatterFlatter => e.adjust_scatter_rule(true, false),
+        Command::ScatterMoreSpacing => e.adjust_scatter_rule(false, true),
+        Command::ScatterLessSpacing => e.adjust_scatter_rule(false, false),
+        Command::GenerateTerrainHills => e.generate_terrain_hills(),
+        Command::NextTerrainSeed => {
+            e.terrain_seed = e.terrain_seed.wrapping_add(1);
+            e.status = format!("Terrain noise seed: {}", e.terrain_seed);
+        }
         Command::SculptExit => {
             e.terrain_brush = None;
             e.terrain_paint = None;

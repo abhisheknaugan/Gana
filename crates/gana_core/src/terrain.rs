@@ -4,9 +4,12 @@ use std::{collections::HashSet, fmt::Write, sync::Arc};
 
 #[path = "terrain_chunks.rs"]
 mod chunks;
+#[path = "terrain_generation.rs"]
+mod generation;
 #[path = "terrain_layers.rs"]
 mod layers;
 pub use chunks::{TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate};
+pub use generation::TerrainNoise;
 
 pub const MAX_TERRAIN_SIDE: usize = 257;
 const MAX_TERRAINS: usize = 256;

@@ -25,7 +25,7 @@ pub use mesh_lod::MeshLodReport;
 pub use sources::AssetSource;
 pub use terrain::{
     Brush, BrushMode, HeightField, TerrainAsset, TerrainChunk, TerrainChunkCache, TerrainChunkGrid,
-    TerrainChunkUpdate, TerrainHit, TERRAIN_LAYER_COLORS,
+    TerrainChunkUpdate, TerrainHit, TerrainNoise, TERRAIN_LAYER_COLORS,
 };
 pub use texture::{Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 

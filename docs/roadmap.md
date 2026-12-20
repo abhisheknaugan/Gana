@@ -197,3 +197,7 @@ The core can generate terrain tiles with multiple detail levels and skirts. The 
 Select a standalone object and search Scatter selection on terrain in Ctrl+P to place up to 24 shared-mesh copies within eight units. The command skips points outside terrain and supports undo. Density and placement rules are not configurable yet.
 
 Use Increase scatter count, Decrease scatter count, Increase scatter radius and Decrease scatter radius in Ctrl+P to adjust the scatter tool. The count ranges from 1 to 128 and radius from 1 to 1000 units. Settings last for the editor session. Slope and vegetation rules remain open.
+
+Select terrain and search Replace terrain with hills in Ctrl+P to generate a deterministic landscape. Change terrain noise seed selects a different result for the next generation. Generation replaces the selected terrain heights and supports undo.
+
+Increase scatter maximum slope and Decrease scatter maximum slope set the allowed surface angle in five-degree steps. Increase scatter spacing and Decrease scatter spacing set the minimum horizontal distance between placements. These settings apply to subsequent scatter operations.

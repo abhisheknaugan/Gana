@@ -176,3 +176,7 @@ World-space terrain rays use the heightfield triangle intersection and transform
 The core can partition a heightfield into power-of-two cell tiles and generate local geometry at multiple sampling levels. Tiles share edge sample positions at matching detail levels and include downward skirts for mixed detail boundaries. Edit bounds include a one-sample margin for neighboring normals. Distance selection has a 10% hysteresis band. The Windows preview still renders the full terrain mesh. Tile caching, GPU submission and world streaming remain to be integrated.
 
 The CPU tile cache retains nearby chunks, rebuilds changed LODs and invalidates neighboring tiles after edits. The cache uses local XZ distance and a 10% retention band. It does not yet submit tiles to the viewport or stream them from disk.
+
+## Procedural terrain
+
+Seeded fractal value noise replaces height samples while preserving paint and layer data. The core accepts amplitude, wavelength, octave count and persistence. The editor uses default settings and a session seed. Terrain generation creates a new mesh for the selected instance and supports undo.
