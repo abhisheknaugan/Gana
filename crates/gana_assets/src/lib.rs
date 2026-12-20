@@ -4,6 +4,8 @@ mod cache;
 mod cache_product;
 mod digest;
 mod png;
+mod project;
+pub use project::{scan_asset_folder, ProjectAsset, ProjectCatalog};
 pub use cache::{
     import_gltf_cached, inspect_gltf_dependencies, CacheState, CachedImport, DependencyInspection,
     SourceDependency,

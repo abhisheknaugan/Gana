@@ -482,6 +482,11 @@
           {
             "name": "External asset library and dependency browsing",
             "status": "todo"
+          },
+          {
+            "name": "Project folders can be indexed and searched without importing",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/project.rs#scans_nested_models_and_filters_without_importing"
           }
         ]
       },

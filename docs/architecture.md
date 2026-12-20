@@ -46,6 +46,8 @@ Reparenting in the editor preserves the world pose by default. The core computes
 
 ## Static assets
 
+The project catalog scans a user-selected folder for glTF and GLB source files without importing them. It stores sorted relative paths and file sizes, skips symbolic links and limits traversal. Converted scene assets remain separate from this read-only index.
+
 Scene format version 11 adds per-material packed metallic-roughness texture bindings. The preview samples the linear green and blue channels respectively, multiplying the material factors. Older scenes retain their existing content IDs when no packed map is present. The conversion cache version changes with the mesh representation.
 
 Scenes can store a scene-local source ID and path alongside an embedded mesh. The source ID stays stable when the mesh content ID changes. Reimport validates the replacement before updating all instances together. One source owns each mesh ID within a scene; identical content from a different path must use the existing asset. Source paths are optional provenance and may need relinking on another machine. The editor currently refreshes on request. File watching and a project-wide asset database remain future work.
