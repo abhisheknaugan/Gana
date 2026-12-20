@@ -9,6 +9,7 @@ use std::{
 };
 
 const ARRAY_BUFFER: u32 = 0x8892;
+const ELEMENT_BUFFER: u32 = 0x8893;
 const FLOAT: u32 = 0x1406;
 const BUDGET: usize = 128 * 1024 * 1024;
 type Gen = unsafe extern "system" fn(i32, *mut u32);
@@ -52,37 +53,46 @@ pub struct Run {
     pub count: i32,
 }
 
-fn stream(mesh: &Mesh) -> (Vec<[f32; 8]>, Vec<Run>) {
-    let mut vertices = Vec::with_capacity(mesh.triangles().len() * 3);
+fn stream(mesh: &Mesh) -> (Vec<[f32; 8]>, Vec<u32>, Vec<Run>) {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::with_capacity(mesh.triangles().len() * 3);
+    let mut lookup = HashMap::<(u32, [u32; 3]), u32>::new();
     let mut runs: Vec<Run> = Vec::new();
     for (i, tri) in mesh.triangles().iter().enumerate() {
         let slot = mesh.triangle_materials().get(i).copied();
         if runs.last().is_none_or(|r| r.slot != slot) {
             runs.push(Run {
                 slot,
-                first: vertices.len() as i32,
+                first: indices.len() as i32,
                 count: 0,
             });
         }
         runs.last_mut().unwrap().count += 3;
         for &index in tri {
-            let index = index as usize;
-            let p = mesh.vertices()[index];
+            let source = index;
+            let index = source as usize;
             let n = mesh
                 .vertex_normals()
                 .get(index)
                 .copied()
                 .filter(|n| *n != [0.; 3])
                 .unwrap_or_else(|| mesh.face_normals()[i]);
-            let uv = mesh.texcoords().get(index).copied().unwrap_or([0.; 2]);
-            vertices.push([p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1]]);
+            let key = (source, n.map(f32::to_bits));
+            let vertex = *lookup.entry(key).or_insert_with(|| {
+                let p = mesh.vertices()[index];
+                let uv = mesh.texcoords().get(index).copied().unwrap_or([0.; 2]);
+                let result = vertices.len() as u32;
+                vertices.push([p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1]]);
+                result
+            });
+            indices.push(vertex);
         }
     }
-    (vertices, runs)
+    (vertices, indices, runs)
 }
 
 struct Buffer {
-    name: u32,
+    names: [u32; 2],
     bytes: usize,
     used: u64,
     runs: Arc<[Run]>,
@@ -102,7 +112,7 @@ thread_local! {
     static DRAWS: Cell<usize> = const { Cell::new(0) };
 }
 
-pub fn prepare(id: u64, mesh: &Mesh) -> Option<(u32, Arc<[Run]>)> {
+pub fn prepare(id: u64, mesh: &Mesh) -> Option<([u32; 2], Arc<[Run]>)> {
     if IMMEDIATE.get() {
         return None;
     }
@@ -113,38 +123,41 @@ pub fn prepare(id: u64, mesh: &Mesh) -> Option<(u32, Arc<[Run]>)> {
         let now = cache.clock;
         if let Some(buffer) = cache.buffers.get_mut(&id) {
             buffer.used = now;
-            return Some((buffer.name, buffer.runs.clone()));
+            return Some((buffer.names, buffer.runs.clone()));
         }
         if cache.failed.contains(&id) {
             return None;
         }
-        let (vertices, runs) = stream(mesh);
-        let bytes = std::mem::size_of_val(vertices.as_slice());
+        let (vertices, indices, runs) = stream(mesh);
+        let vertex_bytes = std::mem::size_of_val(vertices.as_slice());
+        let index_bytes = std::mem::size_of_val(indices.as_slice());
+        let bytes = vertex_bytes + index_bytes;
         if bytes > BUDGET {
             cache.failed.insert(id);
             return None;
         }
-        let mut name = 0;
-        let mut size = 0;
+        let mut names = [0; 2];
+        let mut sizes = [0; 2];
         unsafe {
-            (api.gen)(1, &mut name);
-            if name != 0 {
-                (api.bind)(ARRAY_BUFFER, name);
-                (api.data)(
-                    ARRAY_BUFFER,
-                    bytes as isize,
-                    vertices.as_ptr().cast(),
-                    0x88e4,
-                );
-                (api.size)(ARRAY_BUFFER, 0x8764, &mut size);
-                (api.bind)(ARRAY_BUFFER, 0);
+            (api.gen)(2, names.as_mut_ptr());
+            if !names.contains(&0) {
+                for (i, (target, bytes, data)) in [
+                    (ARRAY_BUFFER, vertex_bytes, vertices.as_ptr().cast()),
+                    (ELEMENT_BUFFER, index_bytes, indices.as_ptr().cast()),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    (api.bind)(target, names[i]);
+                    (api.data)(target, bytes as isize, data, 0x88e4);
+                    (api.size)(target, 0x8764, &mut sizes[i]);
+                    (api.bind)(target, 0);
+                }
             }
         }
-        if name == 0 || size != bytes as i32 {
-            if name != 0 {
-                unsafe {
-                    (api.delete)(1, &name);
-                }
+        if names.contains(&0) || sizes != [vertex_bytes as i32, index_bytes as i32] {
+            unsafe {
+                (api.delete)(2, names.as_ptr());
             }
             cache.failed.insert(id);
             return None;
@@ -153,42 +166,49 @@ pub fn prepare(id: u64, mesh: &Mesh) -> Option<(u32, Arc<[Run]>)> {
             let oldest = *cache.buffers.iter().min_by_key(|(_, b)| b.used).unwrap().0;
             let buffer = cache.buffers.remove(&oldest).unwrap();
             unsafe {
-                (api.delete)(1, &buffer.name);
+                (api.delete)(2, buffer.names.as_ptr());
             }
         }
         let runs: Arc<[Run]> = runs.into();
         cache.buffers.insert(
             id,
             Buffer {
-                name,
+                names,
                 bytes,
                 used: now,
                 runs: runs.clone(),
             },
         );
-        Some((name, runs))
+        Some((names, runs))
     })
 }
 
 /// Draw one material run with the compatibility shader already bound.
-pub fn draw(name: u32, run: Run) {
+pub fn draw(names: [u32; 2], run: Run) {
     DRAWS.set(DRAWS.get() + 1);
     CACHE.with(|cache| {
         let cache = cache.borrow();
         let api = cache.api.flatten().unwrap();
         unsafe {
-            (api.bind)(ARRAY_BUFFER, name);
+            (api.bind)(ARRAY_BUFFER, names[0]);
+            (api.bind)(ELEMENT_BUFFER, names[1]);
             glEnableClientState(0x8074);
             glEnableClientState(0x8075);
             glEnableClientState(0x8078);
             glVertexPointer(3, FLOAT, 32, std::ptr::null());
             glNormalPointer(FLOAT, 32, 12usize as *const c_void);
             glTexCoordPointer(2, FLOAT, 32, 24usize as *const c_void);
-            glDrawArrays(0x0004, run.first, run.count);
+            glDrawElements(
+                0x0004,
+                run.count,
+                0x1405,
+                (run.first as usize * 4) as *const c_void,
+            );
             glDisableClientState(0x8078);
             glDisableClientState(0x8075);
             glDisableClientState(0x8074);
             (api.bind)(ARRAY_BUFFER, 0);
+            (api.bind)(ELEMENT_BUFFER, 0);
         }
     });
 }
@@ -212,7 +232,7 @@ pub fn retain(scene: &Scene) {
             } else {
                 if let Some(api) = api {
                     unsafe {
-                        (api.delete)(1, &b.name);
+                        (api.delete)(2, b.names.as_ptr());
                     }
                 }
                 false
@@ -228,7 +248,7 @@ pub fn shutdown() {
         if let Some(api) = cache.api.flatten() {
             for buffer in cache.buffers.values() {
                 unsafe {
-                    (api.delete)(1, &buffer.name);
+                    (api.delete)(2, buffer.names.as_ptr());
                 }
             }
         }
@@ -248,8 +268,9 @@ mod tests {
         .unwrap()
         .with_materials(vec![Default::default(), Default::default()], vec![0, 1])
         .unwrap();
-        let (vertices, runs) = stream(&mesh);
+        let (vertices, indices, runs) = stream(&mesh);
         assert_eq!(vertices.len(), 6);
+        assert_eq!(indices, vec![0, 1, 2, 3, 4, 5]);
         assert_eq!(runs.len(), 2);
         assert_eq!(
             (runs[1].slot, runs[1].first, runs[1].count),
@@ -257,5 +278,20 @@ mod tests {
         );
         assert_eq!(&vertices[0][3..6], &mesh.face_normals()[0]);
         assert_eq!(&vertices[3][3..6], &mesh.face_normals()[1]);
+    }
+
+    #[test]
+    fn stream_reuses_smooth_vertices() {
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]],
+            vec![[0, 1, 2], [1, 3, 2]],
+        )
+        .unwrap()
+        .with_vertex_normals(vec![[0., 0., 1.]; 4])
+        .unwrap();
+        let (vertices, indices, runs) = stream(&mesh);
+        assert_eq!(vertices.len(), 4);
+        assert_eq!(indices, vec![0, 1, 2, 1, 3, 2]);
+        assert_eq!(runs[0].count, 6);
     }
 }

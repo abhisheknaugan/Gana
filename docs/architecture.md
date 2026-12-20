@@ -116,4 +116,4 @@ The viewport caches a world-space bounds hierarchy. Each leaf includes bounds fo
 
 ## Cached mesh submission
 
-The Windows preview uploads expanded static triangle streams to OpenGL vertex buffers and reuses them by mesh content ID. Material runs retain their original order. The cache has a 128 MiB buffer budget and evicts least recently used buffers. Unsupported drivers, allocation failures and unavailable shaders retain the immediate drawing path. Expanded streams duplicate vertices and are a prototype ahead of indexed geometry and GPU instancing. Shadow map submission still uses the original path.
+The Windows preview uploads indexed static vertex and element buffers and reuses them by mesh content ID. Vertices with distinct face normals stay separate. Material runs retain their original order. The cache has a 128 MiB buffer budget and evicts least recently used buffers. Unsupported drivers, allocation failures and unavailable shaders retain the immediate drawing path. The prototype still submits each object separately and does not use GPU instancing. Shadow map submission still uses the original path.

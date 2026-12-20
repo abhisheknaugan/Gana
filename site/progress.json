@@ -895,6 +895,11 @@
             "name": "Compare buffered and immediate rendering on Windows",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#buffer_smoke"
+          },
+          {
+            "name": "Reuse matching vertices with indexed buffers",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/mesh_buffer.rs#stream_reuses_smooth_vertices"
           }
         ]
       },
