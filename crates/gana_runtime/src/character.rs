@@ -1,4 +1,4 @@
-use crate::{CollisionWorld, InputFrame};
+use crate::{CollisionWorld, InputFrame, TerrainCollision};
 use gana_core::{Scene, TerrainHit};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,7 +71,7 @@ impl Character {
     }
 
     pub fn step(&mut self, scene: &Scene, input: InputFrame, dt: f32) -> Result<(), String> {
-        self.step_internal(scene, None, None, input, dt)
+        self.step_internal(scene, None, None, None, input, dt)
     }
 
     pub fn step_with_colliders(
@@ -81,18 +81,19 @@ impl Character {
         input: InputFrame,
         dt: f32,
     ) -> Result<(), String> {
-        self.step_internal(scene, Some(colliders), None, input, dt)
+        self.step_internal(scene, Some(colliders), None, None, input, dt)
     }
 
-    pub(crate) fn step_with_worlds(
+    pub(crate) fn step_cached(
         &mut self,
         scene: &Scene,
-        colliders: &CollisionWorld,
-        dynamic: &CollisionWorld,
+        colliders: Option<&CollisionWorld>,
+        dynamic: Option<&CollisionWorld>,
+        terrain: &TerrainCollision,
         input: InputFrame,
         dt: f32,
     ) -> Result<(), String> {
-        self.step_internal(scene, Some(colliders), Some(dynamic), input, dt)
+        self.step_internal(scene, colliders, dynamic, Some(terrain), input, dt)
     }
 
     fn step_internal(
@@ -100,6 +101,7 @@ impl Character {
         scene: &Scene,
         colliders: Option<&CollisionWorld>,
         dynamic: Option<&CollisionWorld>,
+        terrain: Option<&TerrainCollision>,
         input: InputFrame,
         dt: f32,
     ) -> Result<(), String> {
@@ -173,13 +175,21 @@ impl Character {
             nz = center[2];
         }
         let slope_limit = c.max_slope_degrees.to_radians().cos();
-        let mut hit = ground(scene, nx, nz)?;
+        let ground_at = |x, z| -> Result<Option<(f32, [f32; 3])>, String> {
+            match terrain {
+                Some(cache) => Ok(cache.ground(x, z)),
+                None => Ok(ground(scene, x, z)?.map(|h| (h.position[1], h.normal))),
+            }
+        };
+        let mut hit = ground_at(nx, nz)?;
         if self.grounded
-            && hit.is_some_and(|h| h.position[1] > y + c.step_height || h.normal[1] < slope_limit)
+            && hit.is_some_and(|(height, normal)| {
+                height > y + c.step_height || normal[1] < slope_limit
+            })
         {
             nx = x;
             nz = z;
-            hit = ground(scene, nx, nz)?;
+            hit = ground_at(nx, nz)?;
         }
         let jumping = self.grounded && input.jump_pressed;
         let velocity = if jumping {
@@ -190,8 +200,7 @@ impl Character {
         let mut ny = y + velocity * dt;
         let mut grounded = false;
         let mut velocity = velocity;
-        if let Some(h) = hit.filter(|h| h.normal[1] >= slope_limit) {
-            let floor = h.position[1];
+        if let Some((floor, _)) = hit.filter(|(_, normal)| normal[1] >= slope_limit) {
             let snap = if self.grounded && !jumping {
                 c.ground_snap
             } else {
@@ -227,6 +236,39 @@ impl Character {
 mod tests {
     use super::*;
     use gana_core::{HeightField, MeshAsset, SceneObject, TerrainAsset, Transform};
+
+    #[test]
+    #[ignore = "manual release benchmark"]
+    fn cached_terrain_query_benchmark() {
+        let mut scene = terrain();
+        for id in 2..=1001 {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Object {id}"),
+                transform: Transform::default(),
+            });
+        }
+        let cache = TerrainCollision::new(&scene).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..1000 {
+            let [x, z] = std::hint::black_box([0.25, 0.25]);
+            std::hint::black_box(ground(&scene, x, z).unwrap());
+        }
+        let uncached = start.elapsed();
+        let start = std::time::Instant::now();
+        for _ in 0..1000 {
+            let [x, z] = std::hint::black_box([0.25, 0.25]);
+            std::hint::black_box(cache.ground(x, z));
+        }
+        println!(
+            "1000 terrain queries with 1000 unrelated objects: uncached {:?}, cached {:?}",
+            uncached,
+            start.elapsed()
+        );
+    }
 
     fn terrain() -> Scene {
         let field = HeightField::flat(33, 33, 1., 0.).unwrap();

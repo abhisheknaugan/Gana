@@ -6,6 +6,7 @@ mod collision;
 mod dynamics;
 mod input;
 mod session;
+mod terrain_collision;
 
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
@@ -14,3 +15,4 @@ pub use collision::{BoxCastHit, BoxCollider, ColliderHit, CollisionWorld, Trigge
 pub use dynamics::{BoxDynamics, DynamicBox};
 pub use input::{Action, InputFrame, InputMap};
 pub use session::PlaySession;
+pub use terrain_collision::TerrainCollision;

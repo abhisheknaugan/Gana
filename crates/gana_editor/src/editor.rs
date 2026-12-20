@@ -700,6 +700,14 @@ impl Editor {
                 0 => {
                     if collider.trigger
                         || object.parent.is_some()
+                        || self
+                            .scene
+                            .objects
+                            .iter()
+                            .any(|o| o.parent == Some(object.id))
+                        || object
+                            .mesh
+                            .is_some_and(|id| self.scene.terrain(id).is_some())
                         || object.transform.rotation.iter().any(|v| *v != 0.)
                         || object
                             .transform
@@ -707,7 +715,7 @@ impl Editor {
                             .iter()
                             .any(|v| !(0.001..=1000.).contains(v))
                     {
-                        return Err("Dynamic boxes need an unrotated root with positive scale and no trigger".into());
+                        return Err("Dynamic boxes need an unrotated leaf root with positive scale and no trigger or terrain".into());
                     }
                     collider.body = Some(Default::default());
                 }
@@ -1943,6 +1951,7 @@ impl Editor {
         } else {
             next.reparent_preserving_world(child, parent)
         };
+        let result = result.and_then(|()| next.validate_box_colliders());
         match result {
             Ok(()) if next != self.scene => {
                 self.checkpoint();
@@ -2376,7 +2385,10 @@ impl Editor {
                             1 => t.rotation[a] = v,
                             _ => t.scale[a] = v,
                         }
-                        match next.world_transforms() {
+                        match next
+                            .world_transforms()
+                            .and_then(|_| next.validate_box_colliders())
+                        {
                             Ok(_) => {
                                 self.checkpoint();
                                 self.scene = next;
@@ -2764,9 +2776,13 @@ impl Editor {
         if let Some(d) = self.drag.take() {
             if cancel {
                 self.scene = d.original;
-            } else if self.scene.world_transforms().is_err() {
+            } else if let Err(error) = self
+                .scene
+                .world_transforms()
+                .and_then(|_| self.scene.validate_box_colliders())
+            {
                 self.scene = d.original;
-                self.status = "Transform exceeds world limits".into();
+                self.status = error;
             } else if self.scene != d.original {
                 self.undo.push(d.original);
                 if self.undo.len() > 100 {
@@ -3018,6 +3034,27 @@ mod tests {
         assert!(editor.scene.box_colliders[0].trigger);
         editor.edit_box_body(0);
         assert!(editor.scene.box_colliders[0].body.is_none());
+    }
+
+    #[test]
+    fn dynamic_boxes_reject_rotation_and_parenting_without_losing_edits() {
+        let mut editor = Editor::default();
+        let body = editor.scene.objects[0].id;
+        editor.edit_box_collider(0);
+        editor.edit_box_body(0);
+        editor.begin_edit(Field::Value(1, 0));
+        for ch in "30".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(editor.scene.objects[0].transform.rotation[0], 0.);
+        editor.add_cube();
+        let child = editor.scene.objects[editor.selected.unwrap()].id;
+        let before = editor.scene.clone();
+        editor.parenting = Some(child);
+        editor.apply_parent(Some(body));
+        assert_eq!(editor.scene, before);
+        assert!(editor.scene.validate_box_colliders().is_ok());
     }
 
     #[test]

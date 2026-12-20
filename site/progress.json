@@ -1428,7 +1428,17 @@
               "evidence": "crates/gana_editor/src/editor.rs#dropping_to_terrain_preserves_parent_and_supports_undo"
             },
             {
-              "name": "Integrate terrain with rigid body collision and character movement",
+              "name": "Land dynamic boxes on heightfield terrain",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/session.rs#dynamic_boxes_land_on_heightfield_terrain"
+            },
+            {
+              "name": "Cache transformed terrain queries for runtime movement",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/terrain_collision.rs#cached_surface_matches_world_raycast_on_transformed_terrain"
+            },
+            {
+              "name": "Support general rigid body terrain contacts",
               "status": "todo"
             }
         ]

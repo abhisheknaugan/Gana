@@ -209,6 +209,12 @@ BoxDynamics advances world-axis-aligned translating boxes against a separate sta
 
 The release benchmark `cargo test --release -p gana_runtime separated_dynamic_boxes_benchmark -- --ignored --nocapture` measured 2.21 ms before the sweep and 49.5 us after it on one local run with 1024 separated stationary boxes over 50 steps. This synthetic case has no contacts or gravity and does not represent a crowded scene.
 
-Scene box colliders can carry optional body settings. Dynamic boxes must be unrotated roots with positive scale and cannot be triggers. Play sessions simulate them in a scene snapshot and update only that snapshot's positions. Character queries include the current dynamic boxes. Static geometry remains separate. Scene format 20 loads boxes as static, and older prefab hashes remain compatible when body settings are absent.
+Scene box colliders can carry optional body settings. Dynamic boxes must be unrotated leaf roots with positive scale and no terrain and cannot be triggers. Play sessions simulate them in a scene snapshot and update only that snapshot's positions. Character queries include the current dynamic boxes. Static geometry remains separate. Scene format 20 loads boxes as static, and older prefab hashes remain compatible when body settings are absent.
 
 PlaySession queues trigger transitions in fixed-tick order. Drain them with drain_trigger_events. Moving boxes are checked against static trigger volumes after each tick. Initial static and dynamic overlaps generate enter events. The queue is bounded and an advance that would overflow fails without committing the simulation step. Character trigger events are still open.
+
+Runtime terrain queries cache heightfields and world transforms for each play session. Axis-aligned boxes sample the center and four bottom corners against upward-facing terrain surfaces. This approximates contact on slopes and can miss narrow features or fast lateral crossings. General mesh and angular contacts remain open.
+
+## Cached terrain queries
+
+The cached_terrain_query_benchmark compares the old scene query with the cached query. One release run of 1000 identical queries with 1000 unrelated scene objects took 141.30 ms uncached and 55.3 us cached. Cache construction is excluded. This synthetic result does not measure varied terrain or full frame time.

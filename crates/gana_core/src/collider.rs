@@ -55,6 +55,7 @@ impl Scene {
         }
         let objects: std::collections::HashMap<_, _> =
             self.objects.iter().map(|o| (o.id, o)).collect();
+        let parents: HashSet<_> = self.objects.iter().filter_map(|o| o.parent).collect();
         let mut seen = HashSet::new();
         for collider in &self.box_colliders {
             collider.validate()?;
@@ -65,7 +66,9 @@ impl Scene {
                 return Err("Missing object or duplicate box collider".into());
             }
             if collider.body.is_some()
-                && (object.parent.is_some()
+                && (object.mesh.is_some_and(|id| self.terrain(id).is_some())
+                    || object.parent.is_some()
+                    || parents.contains(&object.id)
                     || object.transform.rotation.iter().any(|v| *v != 0.)
                     || object
                         .transform
@@ -82,7 +85,7 @@ impl Scene {
                         .iter()
                         .any(|v| !v.is_finite() || v.abs() > 1e6))
             {
-                return Err("Dynamic boxes require an unrotated root with positive scale".into());
+                return Err("Dynamic boxes require an unrotated leaf root with positive scale and no terrain".into());
             }
         }
         Ok(())

@@ -24,7 +24,7 @@ Gana is being built for creators who want to build beautiful, massive worlds wit
 
 ## Performance
 
-In two local synthetic runs with 1,024 repeated meshes, instanced rendering measured 0.84–0.88 ms versus 3.40–3.53 ms for individual rendering. These were GPU-synchronized Windows preview frames with shadows disabled on NVIDIA OpenGL 4.6. Results vary with hardware and scene complexity. [Benchmark details](docs/architecture.md#instanced-preview)
+In two local synthetic runs with 1,024 repeated meshes, instanced rendering measured 0.84–0.88 ms versus 3.40–3.53 ms for individual rendering. These were GPU-synchronized Windows preview frames with shadows disabled on NVIDIA OpenGL 4.6. Results vary with hardware and scene complexity. [Benchmark details](docs/architecture.md#instanced-preview) A synthetic terrain query test also measured 55.3 us cached versus 141.30 ms uncached for 1000 repeated queries with 1000 unrelated objects, excluding cache construction. [Terrain query details](docs/architecture.md#cached-terrain-queries)
 
 ## Where we're headed
 

@@ -1,4 +1,4 @@
-use crate::CollisionWorld;
+use crate::{CollisionWorld, TerrainCollision};
 use std::collections::BTreeMap;
 
 type V = [f32; 3];
@@ -9,6 +9,21 @@ fn dot(a: V, b: V) -> f32 {
 
 fn add_scaled(a: V, b: V, scale: f32) -> V {
     std::array::from_fn(|i| a[i] + b[i] * scale)
+}
+
+fn static_contact(body: &mut DynamicBox, normal: V) {
+    let inward = dot(body.velocity, normal).min(0.);
+    let impulse = -(1. + body.restitution) * inward;
+    body.velocity = add_scaled(body.velocity, normal, impulse);
+    let tangent = add_scaled(body.velocity, normal, -dot(body.velocity, normal));
+    let speed = dot(tangent, tangent).sqrt();
+    if speed > 1e-6 {
+        body.velocity = add_scaled(
+            body.velocity,
+            tangent,
+            -(body.friction * impulse / speed).min(1.),
+        );
+    }
 }
 
 /// A translating world-axis-aligned box. Position is its center.
@@ -97,11 +112,31 @@ impl BoxDynamics {
 
     /// Advance atomically. Static colliders must exclude the dynamic bodies.
     pub fn step(&mut self, static_world: &CollisionWorld, dt: f32) -> Result<(), String> {
+        self.step_internal(static_world, None, dt)
+    }
+
+    /// Include cached heightfield surfaces in the contact approximation.
+    pub fn step_with_terrain(
+        &mut self,
+        static_world: &CollisionWorld,
+        terrain: &TerrainCollision,
+        dt: f32,
+    ) -> Result<(), String> {
+        self.step_internal(static_world, Some(terrain), dt)
+    }
+
+    fn step_internal(
+        &mut self,
+        static_world: &CollisionWorld,
+        terrain: Option<&TerrainCollision>,
+        dt: f32,
+    ) -> Result<(), String> {
         if !(0.00001..=0.1).contains(&dt) {
             return Err("Invalid dynamics step".into());
         }
         let mut bodies: Vec<_> = self.bodies.values().copied().collect();
         for body in &mut bodies {
+            let old = body.position;
             body.velocity = add_scaled(body.velocity, self.gravity, dt);
             let mut remaining = dt;
             for _ in 0..4 {
@@ -126,18 +161,27 @@ impl BoxDynamics {
                 let travel = (hit.distance - 0.001).max(0.);
                 body.position = add_scaled(body.position, direction, travel);
                 remaining = (remaining - travel / speed).max(0.);
-                let inward = dot(body.velocity, hit.normal).min(0.);
-                let impulse = -(1. + body.restitution) * inward;
-                body.velocity = add_scaled(body.velocity, hit.normal, impulse);
-                let tangent =
-                    add_scaled(body.velocity, hit.normal, -dot(body.velocity, hit.normal));
-                let tangent_speed = dot(tangent, tangent).sqrt();
-                if tangent_speed > 1e-6 {
-                    body.velocity = add_scaled(
-                        body.velocity,
-                        tangent,
-                        -(body.friction * impulse / tangent_speed).min(1.),
-                    );
+                static_contact(body, hit.normal);
+            }
+            if let Some(terrain) = terrain {
+                let [x, y, z] = body.position;
+                let [hx, hy, hz] = body.half_extents;
+                let ceiling = old[1] + hy + 0.01;
+                let floor = y - hy - 0.001;
+                let samples = [
+                    (x, z),
+                    (x - hx, z - hz),
+                    (x - hx, z + hz),
+                    (x + hx, z - hz),
+                    (x + hx, z + hz),
+                ];
+                let contact = samples
+                    .into_iter()
+                    .filter_map(|(sx, sz)| terrain.surface(sx, sz, ceiling, floor))
+                    .max_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((height, normal)) = contact {
+                    body.position[1] = height + hy + 0.001;
+                    static_contact(body, normal);
                 }
             }
         }

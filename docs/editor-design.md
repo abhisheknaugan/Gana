@@ -77,6 +77,6 @@ During play, press V to switch between first-person and third-person views. Thir
 
 Select an object and use Ctrl+P to add a box collider, change its size, toggle its trigger setting or remove it. Collider bounds appear in the viewport and edits support undo. Play mode uses scene colliders for character movement.
 
-To simulate an object, add a box collider through Ctrl+P, then choose Toggle dynamic box. Increase or decrease box mass and toggle box bounce from the same search. Dynamic boxes require unrotated root objects with positive scale. Play changes only the simulation snapshot. Stop restores the editor scene. Without terrain, Play spawns the character two units above the selected object or the origin.
+To simulate an object, add a box collider through Ctrl+P, then choose Toggle dynamic box. Increase or decrease box mass and toggle box bounce from the same search. Dynamic boxes require unrotated leaf root objects with positive scale and no terrain. Play changes only the simulation snapshot. Stop restores the editor scene. Without terrain, Play spawns the character two units above the selected object or the origin.
 
 During Play, box trigger transitions appear in the status bar. Trigger events are generated for dynamic boxes crossing static trigger volumes.
