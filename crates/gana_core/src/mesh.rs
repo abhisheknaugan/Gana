@@ -23,6 +23,60 @@ pub struct Mesh {
 }
 
 impl Mesh {
+    /// Supply area-weighted normals for vertices without imported normals.
+    pub fn smooth_normals(&self) -> Vec<[f32; 3]> {
+        let mut normals = vec![[0.; 3]; self.vertices.len()];
+        for triangle in &self.triangles {
+            let [a, b, c] = triangle.map(|i| self.vertices[i as usize]);
+            let u: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
+            let v: [f32; 3] = std::array::from_fn(|i| c[i] - a[i]);
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            for &index in triangle {
+                for (axis, value) in n.iter().enumerate() {
+                    normals[index as usize][axis] += value;
+                }
+            }
+        }
+        for (i, n) in normals.iter_mut().enumerate() {
+            if let Some(imported) = self.vertex_normals.get(i).filter(|n| **n != [0.; 3]) {
+                *n = *imported;
+            } else {
+                let length = n.iter().map(|v| v * v).sum::<f32>().sqrt();
+                *n = if length.is_finite() && length > 1e-10 {
+                    n.map(|v| v / length)
+                } else {
+                    [0., 1., 0.]
+                };
+            }
+        }
+        normals
+    }
+
+    /// Build a posed copy while retaining the source surface and material data.
+    pub fn deformed(
+        &self,
+        positions: Vec<[f32; 3]>,
+        normals: Vec<[f32; 3]>,
+    ) -> Result<Self, String> {
+        if positions.len() != self.vertices.len() || normals.len() != positions.len() {
+            return Err("Deformed mesh vertex count mismatch".into());
+        }
+        let mut result =
+            Self::new(positions, self.triangles.clone())?.with_vertex_normals(normals)?;
+        result.materials = self.materials.clone();
+        result.triangle_materials = self.triangle_materials.clone();
+        result.texcoords = self.texcoords.clone();
+        result.textures = self.textures.clone();
+        result.material_textures = self.material_textures.clone();
+        result.normal_textures = self.normal_textures.clone();
+        result.metallic_roughness_textures = self.metallic_roughness_textures.clone();
+        Ok(result)
+    }
+
     pub fn new(vertices: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Result<Self, String> {
         if vertices.is_empty()
             || triangles.is_empty()

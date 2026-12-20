@@ -2202,6 +2202,31 @@ pub fn draw_tooltip(hover: &tooltip::Hover, w: i32, h: i32, base: u32) {
     label(base, x + 8., y + 6., tool.text, 0.95);
 }
 
+pub fn draw_character_controls(w: i32, h: i32, base: u32, playing: bool) {
+    unsafe {
+        glDisable(DEPTH_TEST);
+        glMatrixMode(PROJECTION);
+        glLoadIdentity();
+        glOrtho(0., w as f64, h as f64, 0., -1., 1.);
+        glMatrixMode(MODELVIEW);
+        glLoadIdentity();
+    }
+    let labels = [
+        "Previous",
+        if playing { "Pause" } else { "Play" },
+        "Next",
+        "Close",
+    ];
+    for ((x, y, bw, bh), name) in crate::character_preview::controls(w, h)
+        .into_iter()
+        .zip(labels)
+    {
+        rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
+        border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
+        label(base, x as f32 + 9., y as f32 + 6., name, 0.95);
+    }
+}
+
 pub fn draw_dock_preview(side: crate::dock::Side, w: i32, h: i32, panel_width: i32) {
     let x = match side {
         crate::dock::Side::Left => 0.,

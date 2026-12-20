@@ -183,6 +183,58 @@ pub fn prepare(id: u64, mesh: &Mesh) -> Option<([u32; 2], Arc<[Run]>)> {
     })
 }
 
+/// Refresh an existing preview buffer in place. Static assets keep their
+/// content-addressed buffers and never use this path.
+pub fn update_dynamic(id: u64, mesh: &Mesh) {
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let Some(api) = cache.api.flatten() else {
+            return;
+        };
+        let Some(buffer) = cache.buffers.get(&id) else {
+            return;
+        };
+        let names = buffer.names;
+        let old_bytes = buffer.bytes;
+        let (vertices, indices, runs) = stream(mesh);
+        let vertex_bytes = std::mem::size_of_val(vertices.as_slice());
+        let index_bytes = std::mem::size_of_val(indices.as_slice());
+        let bytes = vertex_bytes + index_bytes;
+        let total = cache.buffers.values().map(|b| b.bytes).sum::<usize>();
+        if total - old_bytes + bytes > BUDGET {
+            cache.buffers.remove(&id);
+            unsafe {
+                (api.delete)(2, names.as_ptr());
+            }
+            return;
+        }
+        let mut sizes = [0; 2];
+        unsafe {
+            for (i, (target, size, data)) in [
+                (ARRAY_BUFFER, vertex_bytes, vertices.as_ptr().cast()),
+                (ELEMENT_BUFFER, index_bytes, indices.as_ptr().cast()),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                (api.bind)(target, names[i]);
+                (api.data)(target, size as isize, data, 0x88e8);
+                (api.size)(target, 0x8764, &mut sizes[i]);
+                (api.bind)(target, 0);
+            }
+        }
+        if sizes != [vertex_bytes as i32, index_bytes as i32] {
+            cache.buffers.remove(&id);
+            unsafe {
+                (api.delete)(2, names.as_ptr());
+            }
+        } else if let Some(buffer) = cache.buffers.get_mut(&id) {
+            buffer.bytes = bytes;
+            buffer.runs = runs.into();
+        }
+    });
+}
+
 /// Draw one material run with the compatibility shader already bound.
 pub fn draw(names: [u32; 2], run: Run) {
     DRAWS.set(DRAWS.get() + 1);

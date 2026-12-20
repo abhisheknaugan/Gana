@@ -9,6 +9,7 @@ use std::collections::HashMap;
 pub struct ImportedRig {
     pub skeleton: Skeleton,
     pub clips: Vec<AnimationClip>,
+    pub clip_indices: Vec<usize>,
     /// Maps glTF skin joint slots to indices in the skeleton.
     pub skin_joints: Vec<usize>,
 }
@@ -135,6 +136,7 @@ pub(super) fn import_rig(
     }
     let skeleton = skeleton.with_inverse_bind(inverse)?;
     let mut clips = Vec::new();
+    let mut clip_indices = Vec::new();
     for (index, anim) in optional_array(&doc["animations"], "animations")?
         .into_iter()
         .enumerate()
@@ -207,6 +209,7 @@ pub(super) fn import_rig(
             tracks.push(AnimationTrack::new(joint, property, mode, keys)?);
         }
         if !tracks.is_empty() {
+            clip_indices.push(index);
             clips.push(AnimationClip::new(
                 anim["name"]
                     .as_str()
@@ -220,6 +223,7 @@ pub(super) fn import_rig(
     Ok(ImportedRig {
         skeleton,
         clips,
+        clip_indices,
         skin_joints,
     })
 }

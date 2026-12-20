@@ -1,0 +1,216 @@
+use crate::{
+    editor::Editor,
+    math::{Camera, V3},
+};
+use gana_assets::ImportedCharacter;
+use gana_core::{MeshAsset, SceneObject, Transform};
+use gana_runtime::{morph_vertices, skin_vertices};
+use std::{collections::BTreeSet, sync::Arc, time::Instant};
+
+const PREVIEW_MESH: u64 = u64::MAX - 1;
+
+/// Shared screen rectangles for drawing and clicking the preview controls.
+pub fn controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 4] {
+    let left = (width - 332) / 2;
+    std::array::from_fn(|i| (left + i as i32 * 84, height - 72, 78, 32))
+}
+
+pub fn control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize> {
+    controls(width, height)
+        .iter()
+        .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
+}
+
+#[derive(Debug)]
+struct Take {
+    name: String,
+    skeletal: Option<usize>,
+    morph: Option<usize>,
+    duration: f64,
+}
+
+/// A read-only, isolated view of an imported character.
+pub struct CharacterPreview {
+    source: ImportedCharacter,
+    normals: Vec<[f32; 3]>,
+    takes: Vec<Take>,
+    take: usize,
+    time: f64,
+    last_tick: Instant,
+    pub playing: bool,
+    pub upload_pending: bool,
+    pub view: Editor,
+    pub saved_camera: Camera,
+}
+
+impl CharacterPreview {
+    pub fn new(source: ImportedCharacter, camera: Camera) -> Result<Self, String> {
+        let indices: BTreeSet<_> = source
+            .rig
+            .clip_indices
+            .iter()
+            .chain(&source.morph_animation_indices)
+            .copied()
+            .collect();
+        let mut takes = Vec::new();
+        for index in indices {
+            let skeletal = source.rig.clip_indices.iter().position(|&i| i == index);
+            let morph = source
+                .morph_animation_indices
+                .iter()
+                .position(|&i| i == index);
+            let mut name = String::new();
+            let mut duration = 0_f32;
+            if let Some(i) = skeletal {
+                name = source.rig.clips[i].name.clone();
+                duration = duration.max(source.rig.clips[i].duration());
+            }
+            if let Some(i) = morph {
+                name = source.morph_animations[i].name.clone();
+                duration = duration.max(source.morph_animations[i].duration());
+            }
+            takes.push(Take {
+                name,
+                skeletal,
+                morph,
+                duration: f64::from(duration),
+            });
+        }
+        let normals = source.mesh.mesh.smooth_normals();
+        let mut view = Editor::default();
+        view.scene = Default::default();
+        view.selected = None;
+        view.dock.toggle();
+        view.camera = camera;
+        view.scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(PREVIEW_MESH),
+            material: None,
+            name: source.mesh.name.clone(),
+            transform: Transform::default(),
+        });
+        let mut preview = Self {
+            source,
+            normals,
+            takes,
+            take: 0,
+            time: 0.,
+            playing: false,
+            upload_pending: true,
+            view,
+            saved_camera: camera,
+            last_tick: Instant::now(),
+        };
+        preview.pose()?;
+        preview.view.scene.world_transforms()?;
+        let bounds = preview.view.scene.assets[0].mesh.bounds();
+        let center = V3::from(std::array::from_fn(|i| (bounds[0][i] + bounds[1][i]) * 0.5));
+        let radius = V3::from(std::array::from_fn(|i| bounds[1][i] - bounds[0][i]))
+            .length()
+            .max(0.1);
+        preview.view.camera.position = center - preview.view.camera.forward() * (radius * 1.8);
+        Ok(preview)
+    }
+
+    fn pose(&mut self) -> Result<(), String> {
+        let take = self.takes.get(self.take);
+        let skeleton = &self.source.rig.skeleton;
+        let pose = match take.and_then(|t| t.skeletal) {
+            Some(i) => self.source.rig.clips[i].sample(skeleton, self.time as f32)?,
+            None => skeleton.rest_pose(),
+        };
+        let weights = match take.and_then(|t| t.morph) {
+            Some(i) => self.source.morph_animations[i].sample(self.time as f32)?,
+            None => self.source.morph_weights.clone(),
+        };
+        let mesh = &self.source.mesh.mesh;
+        let morphed = morph_vertices(
+            mesh.vertices(),
+            &self.normals,
+            &self.source.morph_targets,
+            &weights,
+        )?;
+        let skinned = skin_vertices(
+            &morphed.positions,
+            &morphed.normals,
+            &self.source.weights,
+            &skeleton.skin_matrices(&pose)?,
+        )?;
+        let deformed = mesh.deformed(skinned.positions, skinned.normals)?;
+        let asset = MeshAsset {
+            id: PREVIEW_MESH,
+            name: self.source.mesh.name.clone(),
+            mesh: Arc::new(deformed),
+        };
+        if self.view.scene.assets.is_empty() {
+            self.view.scene.assets.push(asset);
+        } else {
+            self.view.scene.assets[0] = asset;
+        }
+        let title = take.map_or("Bind pose", |t| t.name.as_str());
+        self.view.status =
+            format!("{title} | Space to play | Left and right to change clip | Esc to close");
+        self.upload_pending = true;
+        Ok(())
+    }
+
+    pub fn tick(&mut self, elapsed: f64) -> Result<bool, String> {
+        if !self.playing {
+            return Ok(false);
+        }
+        let Some(take) = self.takes.get(self.take) else {
+            self.playing = false;
+            return Ok(false);
+        };
+        if take.duration <= 0. {
+            self.playing = false;
+            return Ok(false);
+        }
+        self.time = (self.time + elapsed.clamp(0., 0.1)).rem_euclid(take.duration);
+        self.pose()?;
+        Ok(true)
+    }
+
+    pub fn toggle(&mut self) {
+        if !self.takes.is_empty() {
+            self.playing = !self.playing;
+            self.last_tick = Instant::now();
+        }
+    }
+    pub fn tick_now(&mut self) -> Result<bool, String> {
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.last_tick).as_secs_f64();
+        self.last_tick = now;
+        self.tick(elapsed)
+    }
+    pub fn change_take(&mut self, forward: bool) -> Result<(), String> {
+        if self.takes.is_empty() {
+            return Ok(());
+        }
+        self.take = if forward {
+            (self.take + 1) % self.takes.len()
+        } else {
+            (self.take + self.takes.len() - 1) % self.takes.len()
+        };
+        self.time = 0.;
+        self.pose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn example_character_poses_and_animates() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let before = preview.view.scene.assets[0].mesh.vertices().to_vec();
+        preview.toggle();
+        assert!(preview.tick(0.1).unwrap());
+        assert_ne!(before, preview.view.scene.assets[0].mesh.vertices());
+        assert!(preview.upload_pending);
+    }
+}

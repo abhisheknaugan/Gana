@@ -20,7 +20,7 @@ pub use cache::{
     import_gltf_cached, inspect_gltf_dependencies, CacheState, CachedImport, DependencyInspection,
     SourceDependency,
 };
-pub use character::{import_gltf_character, ImportedCharacter};
+pub use character::{import_first_gltf_character, import_gltf_character, ImportedCharacter};
 pub use project::{scan_asset_folder, ProjectAsset, ProjectCatalog};
 pub use rig::{import_gltf_rig, ImportedRig};
 #[cfg(test)]

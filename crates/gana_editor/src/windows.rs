@@ -974,6 +974,27 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 }
             }
         }
+        Command::CharacterPreview => {
+            if e.play.is_some() || e.world_preview.is_some() || e.character_preview.is_some() {
+                e.status = "Stop the current session first".into();
+            } else if let Some(path) = choose_file(hwnd, false, true) {
+                let result = gana_assets::import_first_gltf_character(&path).and_then(|source| {
+                    crate::character_preview::CharacterPreview::new(source, e.camera)
+                });
+                match result {
+                    Ok(preview) => {
+                        e.commit_edit();
+                        e.finish_gizmo(true);
+                        e.camera = preview.view.camera;
+                        e.character_preview = Some(Box::new(preview));
+                    }
+                    Err(error) => {
+                        e.status = error.clone();
+                        alert(hwnd, &error);
+                    }
+                }
+            }
+        }
         Command::WorldPreview => {
             if e.play.is_some() || e.world_preview.is_some() {
                 e.status = "Stop the current session first".into();
@@ -1581,6 +1602,38 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 if let Some(win) = slot.as_mut() {
                     wglMakeCurrent(win.dc, win.rc);
                     let (w, h) = dimensions(hwnd);
+                    if let Some(preview) = &mut win.editor.character_preview {
+                        preview.view.camera = win.editor.camera;
+                        if preview.upload_pending {
+                            let asset = &preview.view.scene.assets[0];
+                            mesh_buffer::update_dynamic(asset.id, &asset.mesh);
+                            preview.upload_pending = false;
+                        }
+                        render::draw(&preview.view, w, h, win.font);
+                        render::draw_character_controls(w, h, win.font, preview.playing);
+                        if win.smoke && !win.painted {
+                            if let Err(error) = preview.tick(0.1) {
+                                win.smoke_error = Some(error);
+                            }
+                            let asset = &preview.view.scene.assets[0];
+                            mesh_buffer::update_dynamic(asset.id, &asset.mesh);
+                            render::draw(&preview.view, w, h, win.font);
+                            render::draw_character_controls(w, h, win.font, preview.playing);
+                        }
+                        SwapBuffers(win.dc);
+                        if render::pending_texture_uploads() { SetTimer(hwnd, 5, 16, 0); }
+                        else { KillTimer(hwnd, 5); }
+                        if win.smoke && !win.painted {
+                            win.painted = true;
+                            let error = glGetError();
+                            println!("Character preview smoke test: OpenGL error {error}, {} buffer draws", mesh_buffer::draw_count());
+                            if error != 0 || mesh_buffer::draw_count() == 0 {
+                                win.smoke_error = Some("Character preview did not render successfully".into());
+                            }
+                            PostMessageW(hwnd, 0x8001, 0, 0);
+                        }
+                        return;
+                    }
                     if let Some(preview) = &mut win.editor.world_preview {
                         preview.view.camera = win.editor.camera;
                         render::draw(&preview.view, w, h, win.font);
@@ -2334,6 +2387,53 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             return false;
         };
         let e = &mut win.editor;
+        if e.character_preview.is_some() {
+            let action = if msg == KEY {
+                Some(wp)
+            } else if msg == DOWN {
+                let (w, h) = dimensions(hwnd);
+                let (x, y) = xy(lp);
+                crate::character_preview::control_at(w, h, x, y).map(|i| [37, 32, 39, 27][i])
+            } else {
+                None
+            };
+            if let Some(action) = action {
+                if action == 27 {
+                    let preview = e.character_preview.take().unwrap();
+                    e.camera = preview.saved_camera;
+                    e.status = "Character preview closed".into();
+                    KillTimer(hwnd, 6);
+                    if e.right_drag.take().is_some() {
+                        ReleaseCapture();
+                        KillTimer(hwnd, 1);
+                    }
+                } else if let Some(preview) = &mut e.character_preview {
+                    match action {
+                        32 => {
+                            preview.toggle();
+                            if preview.playing {
+                                SetTimer(hwnd, 6, 33, 0);
+                            } else {
+                                KillTimer(hwnd, 6);
+                            }
+                        }
+                        37 | 39 => {
+                            if let Err(error) = preview.change_take(action == 39) {
+                                preview.playing = false;
+                                KillTimer(hwnd, 6);
+                                preview.view.status = error;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                invalidate(hwnd);
+                return true;
+            }
+            if msg == CHAR || msg == DOWN {
+                return true;
+            }
+        }
         if e.world_preview.is_some() {
             if msg == KEY && wp == 27 {
                 let preview = e.world_preview.take().unwrap();
@@ -2738,6 +2838,21 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             TIMER if wp == 5 => {
                 KillTimer(hwnd, 5);
             }
+            TIMER if wp == 6 => {
+                let Some(preview) = &mut e.character_preview else {
+                    KillTimer(hwnd, 6);
+                    return true;
+                };
+                match preview.tick_now() {
+                    Ok(false) => return true,
+                    Ok(true) => {}
+                    Err(error) => {
+                        preview.playing = false;
+                        preview.view.status = error;
+                        KillTimer(hwnd, 6);
+                    }
+                }
+            }
             TIMER if wp == 4 => {
                 let Some(preview) = &mut e.world_preview else {
                     KillTimer(hwnd, 4);
@@ -3131,6 +3246,7 @@ pub fn run() -> Result<(), String> {
     let play_smoke = std::env::args().any(|a| a == "--play-smoke-test");
     let graph_smoke = std::env::args().any(|a| a == "--graph-smoke-test");
     let world_preview_smoke = std::env::args().any(|a| a == "--world-preview-smoke-test");
+    let character_smoke = std::env::args().any(|a| a == "--character-preview-smoke-test");
     let world_terrain_smoke = std::env::args().any(|a| a == "--world-terrain-smoke-test");
     let navigation_smoke = std::env::args().any(|a| a == "--navigation-smoke-test");
     let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
@@ -3141,6 +3257,16 @@ pub fn run() -> Result<(), String> {
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
+    if character_smoke {
+        let source = gana_assets::import_first_gltf_character(std::path::Path::new(
+            "examples/assets/animated-character.gltf",
+        ))?;
+        let mut preview = crate::character_preview::CharacterPreview::new(source, editor.camera)?;
+        preview.toggle();
+        preview.tick(0.1)?;
+        editor.camera = preview.view.camera;
+        editor.character_preview = Some(Box::new(preview));
+    }
     if navigation_smoke {
         editor.add_terrain();
         editor.build_terrain_navigation();
@@ -3559,6 +3685,7 @@ pub fn run() -> Result<(), String> {
             || cascade_smoke
             || shadow_smoke
             || shadow_bench
+            || character_smoke
             || world_preview_smoke
             || world_terrain_smoke
             || navigation_smoke

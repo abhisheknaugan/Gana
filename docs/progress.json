@@ -2095,6 +2095,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Windows character preview with playback controls",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#example_character_poses_and_animates"
+          },
+          {
             "name": "Validated step, linear and cubic tracks with looping playback",
             "status": "done",
             "evidence": "crates/gana_core/src/animation.rs#samples_linear_step_and_endpoints"

@@ -1,6 +1,8 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 #[cfg(any(windows, test))]
+mod character_preview;
+#[cfg(any(windows, test))]
 mod dock;
 #[cfg(any(windows, test))]
 mod editor;

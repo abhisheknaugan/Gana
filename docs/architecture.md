@@ -406,3 +406,7 @@ The retargeter maps local rotation changes between rest joint frames and preserv
 ## Morph targets
 
 Character import supports sparse position and normal blend shape deltas and animated weight tracks. The runtime applies blend shapes before skinning. Morph tangent deltas are rejected.
+
+## Character preview
+
+Use Ctrl+P and choose Preview animated character to open the first skinned node in a glTF or GLB file. The isolated preview supports play, pause, clip selection and closing without changing the scene. The example is examples/assets/animated-character.gltf. Preview deformation currently runs on the CPU and refreshes the OpenGL buffer.

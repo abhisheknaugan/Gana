@@ -15,6 +15,7 @@ pub struct ImportedCharacter {
     pub morph_targets: Vec<MorphTarget>,
     pub morph_weights: Vec<f32>,
     pub morph_animations: Vec<MorphAnimation>,
+    pub morph_animation_indices: Vec<usize>,
 }
 
 fn morph_animations(
@@ -22,7 +23,7 @@ fn morph_animations(
     buffers: &[Vec<u8>],
     node: usize,
     count: usize,
-) -> Result<Vec<MorphAnimation>, String> {
+) -> Result<Vec<(usize, MorphAnimation)>, String> {
     let mut result = Vec::new();
     for (index, anim) in optional_array(&doc["animations"], "animations")?
         .into_iter()
@@ -104,15 +105,18 @@ fn morph_animations(
                     outgoing,
                 });
             }
-            result.push(MorphAnimation::new(
-                anim["name"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("Animation {index}")),
-                mode,
-                keys,
-                count,
-            )?);
+            result.push((
+                index,
+                MorphAnimation::new(
+                    anim["name"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Animation {index}")),
+                    mode,
+                    keys,
+                    count,
+                )?,
+            ));
         }
     }
     Ok(result)
@@ -141,6 +145,18 @@ fn unsigned(access: &Access<'_>, row: usize, axis: usize, size: usize) -> Result
 
 /// Import one skinned mesh node and its rig. Vertices remain in mesh bind space.
 pub fn import_gltf_character(path: &Path, node_index: usize) -> Result<ImportedCharacter, String> {
+    import_character_node(path, Some(node_index))
+}
+
+/// Import the first node containing both a mesh and a skin.
+pub fn import_first_gltf_character(path: &Path) -> Result<ImportedCharacter, String> {
+    import_character_node(path, None)
+}
+
+fn import_character_node(
+    path: &Path,
+    requested: Option<usize>,
+) -> Result<ImportedCharacter, String> {
     let bytes = read_file(path, MAX_FILE)?;
     let (doc, bin) = source_document(&bytes, path)?;
     if !optional_array(&doc["extensionsRequired"], "extensionsRequired")?.is_empty() {
@@ -148,6 +164,13 @@ pub fn import_gltf_character(path: &Path, node_index: usize) -> Result<ImportedC
     }
     let files = SourceFiles::Live(path.parent().unwrap_or_else(|| Path::new(".")));
     let buffers = load_buffers(&doc, bin, files)?;
+    let node_index = match requested {
+        Some(index) => index,
+        None => array(&doc["nodes"], "nodes")?
+            .iter()
+            .position(|n| !n["mesh"].is_null() && !n["skin"].is_null())
+            .ok_or("No skinned mesh node found")?,
+    };
     character(&doc, &buffers, node_index, source_name(path), files)
 }
 
@@ -323,7 +346,10 @@ fn character(
             })
             .collect::<Result<Vec<_>, _>>()?
     };
-    let morph_animations = morph_animations(doc, buffers, node_index, morph_targets.len())?;
+    let (morph_animation_indices, morph_animations) =
+        morph_animations(doc, buffers, node_index, morph_targets.len())?
+            .into_iter()
+            .unzip();
     Ok(ImportedCharacter {
         rig,
         mesh: finish_geometry(geometry, name)?,
@@ -331,5 +357,6 @@ fn character(
         morph_targets,
         morph_weights,
         morph_animations,
+        morph_animation_indices,
     })
 }

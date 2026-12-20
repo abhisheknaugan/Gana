@@ -64,6 +64,7 @@ pub enum Command {
     WorldExportIndex,
     WorldExportBundle,
     WorldPreview,
+    CharacterPreview,
     WorldLargerCells,
     WorldSmallerCells,
     BuildTerrainNavigation,
@@ -170,7 +171,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 157] = [
+pub const COMMANDS: [(Command, &str, &str); 158] = [
     (
         Command::SaveNavigationPreview,
         "Save terrain navigation",
@@ -192,6 +193,7 @@ pub const COMMANDS: [(Command, &str, &str); 157] = [
         "",
     ),
     (Command::WorldPreview, "Preview world bundle", ""),
+    (Command::CharacterPreview, "Preview animated character", ""),
     (Command::WorldExportBundle, "Export world bundle", ""),
     (Command::WorldExportIndex, "Export world index", ""),
     (Command::WorldLargerCells, "Increase world cell size", ""),
@@ -489,6 +491,7 @@ pub struct Drag {
 }
 
 pub struct Editor {
+    pub character_preview: Option<Box<crate::character_preview::CharacterPreview>>,
     pub navigation_preview: Option<NavigationPreview>,
     pub world_preview: Option<Box<crate::world_preview::WorldPreview>>,
     pub hidden_objects: HashSet<u64>,
@@ -555,6 +558,7 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            character_preview: None,
             navigation_preview: None,
             world_preview: None,
             hidden_objects: HashSet::new(),
