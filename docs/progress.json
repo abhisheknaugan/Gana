@@ -2085,6 +2085,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Validated step, linear and cubic tracks with looping playback",
+            "status": "done",
+            "evidence": "crates/gana_core/src/animation.rs#samples_linear_step_and_endpoints"
+          },
+          {
             "name": "Implement, test and document Animation playback",
             "status": "todo"
           }
@@ -2093,6 +2098,11 @@
       {
         "name": "Blending",
         "checks": [
+          {
+            "name": "Masked local pose blending",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/animation.rs#masked_blend_keeps_unselected_joints"
+          },
           {
             "name": "Implement, test and document Blending",
             "status": "todo"

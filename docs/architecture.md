@@ -366,3 +366,11 @@ Crowd movement samples candidate velocities against nearby agents and constrains
 ## Skeletons and skinning
 
 Skeletons validate parent links, bind transforms and normalized vertex influences. The runtime provides CPU reference skinning with inverse transpose normal transforms. Import and rendering integration remain separate work.
+
+## Animation sampling
+
+Animation clips validate channel uniqueness, key ordering and finite values. Local pose sampling supports step, linear and time-scaled cubic interpolation. The runtime supports looping, reverse and one-shot playback and masked pose blending.
+
+## Pose blending
+
+Local poses can be blended with per-joint masks. Invalid weights and incompatible pose lengths are rejected.

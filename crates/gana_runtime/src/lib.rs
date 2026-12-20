@@ -1,4 +1,5 @@
 //! Editor-independent simulation systems.
+mod animation;
 mod camera;
 mod character;
 mod clock;
@@ -16,6 +17,7 @@ mod world_runtime;
 mod world_store;
 mod world_stream;
 
+pub use animation::{blend_poses, AnimationPlayer, PlaybackMode};
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
 pub use clock::{FixedClock, StepPlan};
