@@ -1884,6 +1884,11 @@
         "name": "Background streaming",
         "checks": [
           {
+            "name": "Install and unload validated cell scenes at runtime",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_runtime.rs#streamed_world_installs_unloads_and_retries_repaired_cells"
+          },
+          {
             "name": "Plan streaming from hierarchy coverage bounds",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_stream.rs#catalog_streams_owner_when_child_overhang_is_near"

@@ -17,6 +17,7 @@ impl StreamConfig {
             || self.unload_distance < self.load_distance
             || self.max_resident == 0
             || self.max_in_flight == 0
+            || self.max_in_flight > 4096
         {
             return Err("Invalid world streaming limits".into());
         }
@@ -114,12 +115,22 @@ impl WorldStreamer {
         catalog: &WorldCellCatalog,
         observer: [f64; 2],
     ) -> Result<StreamPlan, String> {
+        self.plan_catalog_excluding(catalog, observer, &BTreeSet::new())
+    }
+
+    pub(crate) fn plan_catalog_excluding(
+        &mut self,
+        catalog: &WorldCellCatalog,
+        observer: [f64; 2],
+        excluded: &BTreeSet<CellCoord>,
+    ) -> Result<StreamPlan, String> {
         if self.cell_size != catalog.cell_size() {
             return Err("Partition cell size changed".into());
         }
         let cells = catalog
             .near(observer, self.config.unload_distance)?
             .into_iter()
+            .filter(|cell| !excluded.contains(cell))
             .filter_map(|cell| catalog.coverage(cell).map(|bounds| (cell, bounds)))
             .collect();
         self.plan_bounds(cells, observer)

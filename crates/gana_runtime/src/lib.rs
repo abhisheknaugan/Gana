@@ -10,6 +10,7 @@ mod input;
 mod session;
 mod terrain_collision;
 mod world_loader;
+mod world_runtime;
 mod world_store;
 mod world_stream;
 
@@ -26,5 +27,6 @@ pub use input::{Action, InputFrame, InputMap};
 pub use session::PlaySession;
 pub use terrain_collision::TerrainCollision;
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
+pub use world_runtime::{StreamedWorld, WorldUpdate};
 pub use world_store::{WorldBundle, WorldCellStore};
 pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, WorldStreamer};

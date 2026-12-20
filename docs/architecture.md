@@ -274,3 +274,7 @@ WorldBundle exports global scene data, owned cell scenes and a coverage catalog 
 ## Editor world bundles
 
 The Windows editor can export a new world bundle through command search. The selected parent receives a new Gana World directory. Existing directories are never overwritten. Export currently runs on the editor thread.
+
+## Streamed world runtime
+
+StreamedWorld coordinates the catalog, worker and ticket planner. Its update installs current results and unloads departed cells. Duplicate object IDs and cell-level global data are rejected. Failed cells are excluded until retry_failed is called. Cell scenes are exposed to the caller; renderer and physics integration remain open.
