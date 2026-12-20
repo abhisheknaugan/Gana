@@ -485,6 +485,10 @@ impl Editor {
                 self.checkpoint();
                 self.scene = scene;
                 self.selected = Some(index);
+                self.lighting_view = false;
+                self.material_view = false;
+                self.terrain_brush = None;
+                self.terrain_hover = None;
                 self.reveal_selection();
                 self.status = "Terrain added".into();
             }
@@ -516,6 +520,7 @@ impl Editor {
             },
         });
         self.lighting_view = false;
+        self.material_view = false;
         self.terrain_hover = None;
         self.status = format!("Terrain {mode:?} -- click to sculpt, Esc to exit");
     }
@@ -1843,6 +1848,9 @@ impl Editor {
     }
 
     pub fn pick(&mut self, p: (f32, f32), w: f32, h: f32) {
+        self.terrain_brush = None;
+        self.terrain_hover = None;
+        self.material_view = false;
         let ray = self.camera.ray(p.0, p.1, w, h);
         self.selected = self
             .scene

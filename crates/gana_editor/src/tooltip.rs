@@ -8,7 +8,7 @@ pub struct Tool {
     pub command: Option<Command>,
 }
 
-pub const TOOLS: [Tool; 9] = [
+pub const TOOLS: [Tool; 10] = [
     Tool {
         x: 100,
         width: 48,
@@ -32,41 +32,48 @@ pub const TOOLS: [Tool; 9] = [
     },
     Tool {
         x: 268,
-        width: 83,
+        width: 76,
         label: "+ Cube",
         hint: "Add a cube to the scene",
         command: Some(Command::AddCube),
     },
     Tool {
-        x: 386,
-        width: 64,
+        x: 349,
+        width: 86,
+        label: "+ Terrain",
+        hint: "Add a terrain to the scene",
+        command: Some(Command::AddTerrain),
+    },
+    Tool {
+        x: 442,
+        width: 58,
         label: "Move",
         hint: "Move selection  --  1",
         command: Some(Command::Move),
     },
     Tool {
-        x: 455,
-        width: 68,
+        x: 505,
+        width: 64,
         label: "Rotate",
         hint: "Rotate selection  --  2",
         command: Some(Command::Rotate),
     },
     Tool {
-        x: 528,
-        width: 63,
+        x: 574,
+        width: 59,
         label: "Scale",
         hint: "Scale selection  --  3",
         command: Some(Command::Scale),
     },
     Tool {
-        x: 608,
-        width: 66,
+        x: 640,
+        width: 58,
         label: "Snap",
         hint: "Toggle snapping  --  G",
         command: Some(Command::ToggleSnap),
     },
     Tool {
-        x: 690,
+        x: 705,
         width: 82,
         label: "Search",
         hint: "Find a command  --  Ctrl+P",
@@ -103,6 +110,23 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         });
     }
     let geometry = editor.dock.geometry_in(w, h);
+    if editor.palette.is_none()
+        && crate::terrain_toolbar::visible(editor)
+        && !geometry.floating.is_some_and(|r| r.contains(x, y))
+    {
+        let items = crate::terrain_toolbar::layout(
+            geometry.viewport_x,
+            geometry.viewport_width,
+            editor.terrain_brush.is_some(),
+        );
+        if let Some(item) = crate::terrain_toolbar::hit(&items, x, y) {
+            return Some(Hint {
+                x: item.x,
+                y: item.y,
+                text: item.hint,
+            });
+        }
+    }
     if !geometry.floating.is_some_and(|r| r.contains(x, y))
         && crate::dock::divider_at(x, y, geometry, h)
     {

@@ -21,6 +21,8 @@ mod render;
 #[cfg(windows)]
 mod shadows;
 #[cfg(any(windows, test))]
+mod terrain_toolbar;
+#[cfg(any(windows, test))]
 mod tooltip;
 #[cfg(any(windows, test))]
 mod visibility;

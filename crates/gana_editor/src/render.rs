@@ -955,9 +955,13 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     label(base, 14., 16., "gana", 1.);
     for tool in &tooltip::TOOLS {
         let active = match tool.command {
-            Some(crate::editor::Command::Move) => e.mode == Mode::Move,
-            Some(crate::editor::Command::Rotate) => e.mode == Mode::Rotate,
-            Some(crate::editor::Command::Scale) => e.mode == Mode::Scale,
+            Some(crate::editor::Command::Move) => e.terrain_brush.is_none() && e.mode == Mode::Move,
+            Some(crate::editor::Command::Rotate) => {
+                e.terrain_brush.is_none() && e.mode == Mode::Rotate
+            }
+            Some(crate::editor::Command::Scale) => {
+                e.terrain_brush.is_none() && e.mode == Mode::Scale
+            }
             Some(crate::editor::Command::ToggleSnap) => e.snap,
             None => e.palette.is_some(),
             _ => false,
@@ -971,6 +975,37 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         &format!("Viewport  {}/{} visible", visible.len(), transforms.len()),
         0.65,
     );
+    if crate::terrain_toolbar::visible(e) {
+        let title = e.terrain_brush.map_or_else(
+            || "Terrain sculpt".to_string(),
+            |brush| format!("Terrain sculpt  /  Radius {:.1}", brush.radius),
+        );
+        label(base, vx as f32 + 14., 96., &title, 0.85);
+        for item in crate::terrain_toolbar::layout(vx, vw, e.terrain_brush.is_some()) {
+            let active = crate::terrain_toolbar::active(item.command, e);
+            rect(
+                item.x as f32,
+                item.y as f32,
+                item.width as f32,
+                crate::terrain_toolbar::HEIGHT as f32,
+                if active { 0.19 } else { 0.045 },
+            );
+            border(
+                item.x as f32,
+                item.y as f32,
+                item.width as f32,
+                crate::terrain_toolbar::HEIGHT as f32,
+                if active { 0.85 } else { 0.3 },
+            );
+            label(
+                base,
+                item.x as f32 + 8.,
+                item.y as f32 + 5.,
+                item.label,
+                0.95,
+            );
+        }
+    }
     if e.scene.point_lights.len() > light_selection::PREVIEW_LIGHTS
         || e.scene.spot_lights.len() > light_selection::PREVIEW_LIGHTS
     {

@@ -954,6 +954,9 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             {
                 e.selected = Some(index);
                 e.lighting_view = false;
+                e.material_view = false;
+                e.terrain_brush = None;
+                e.terrain_hover = None;
                 e.status = "Object selected".into();
             }
         } else if geometry.inspector_x.is_some() && (!split || on_inspector) && y >= 266 {
@@ -1845,6 +1848,36 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     win.dock_drag = Some(e.dock.side);
                     e.status = "Drag the dock to either side".into();
                     SetCapture(hwnd);
+                } else if let Some(item) = crate::terrain_toolbar::hit(
+                    &crate::terrain_toolbar::layout(
+                        geometry.viewport_x,
+                        geometry.viewport_width,
+                        e.terrain_brush.is_some(),
+                    ),
+                    x,
+                    y,
+                )
+                .filter(|_| {
+                    e.palette.is_none()
+                        && e.parenting.is_none()
+                        && crate::terrain_toolbar::visible(e)
+                }) {
+                    execute(hwnd, e, item.command);
+                } else if crate::terrain_toolbar::visible(e)
+                    && e.palette.is_none()
+                    && e.parenting.is_none()
+                    && crate::terrain_toolbar::contains(
+                        &crate::terrain_toolbar::layout(
+                            geometry.viewport_x,
+                            geometry.viewport_width,
+                            e.terrain_brush.is_some(),
+                        ),
+                        geometry.viewport_x,
+                        x,
+                        y,
+                    )
+                {
+                    // Toolbar headers and gaps do not receive viewport clicks.
                 } else if e.terrain_brush.is_some()
                     && e.palette.is_none()
                     && e.parenting.is_none()
@@ -1981,7 +2014,17 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     let inside = x >= geometry.viewport_x
                         && x < geometry.viewport_x + geometry.viewport_width
                         && y >= TOP
-                        && y < h - BOTTOM;
+                        && y < h - BOTTOM
+                        && !crate::terrain_toolbar::contains(
+                            &crate::terrain_toolbar::layout(
+                                geometry.viewport_x,
+                                geometry.viewport_width,
+                                true,
+                            ),
+                            geometry.viewport_x,
+                            x,
+                            y,
+                        );
                     e.terrain_hover = if inside && e.right_drag.is_none() {
                         e.terrain_hit(
                             ((x - geometry.viewport_x) as f32, (y - TOP) as f32),
@@ -2178,9 +2221,15 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         70 => e.focus(),
                         71 => e.toggle_snap(),
                         80 => e.begin_parent(),
-                        49 => e.mode = Mode::Move,
-                        50 => e.mode = Mode::Rotate,
-                        51 => e.mode = Mode::Scale,
+                        49..=51 => {
+                            e.terrain_brush = None;
+                            e.terrain_hover = None;
+                            e.mode = match wp {
+                                49 => Mode::Move,
+                                50 => Mode::Rotate,
+                                _ => Mode::Scale,
+                            };
+                        }
                         27 if e.parenting.take().is_some() => {
                             e.status = "Parenting cancelled".into()
                         }
