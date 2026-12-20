@@ -7,7 +7,13 @@ use crate::{
 };
 use gana_core::{scene_io, Scene};
 use std::{
-    cell::RefCell, ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr, time::Instant,
+    cell::RefCell,
+    collections::HashMap,
+    ffi::OsString,
+    os::windows::ffi::OsStringExt,
+    path::PathBuf,
+    ptr,
+    time::{Instant, SystemTime},
 };
 
 mod detached;
@@ -53,6 +59,8 @@ struct Window {
     shadow_smoke: bool,
     shadow_bench: bool,
     smoke_error: Option<String>,
+    prefab_checked: Instant,
+    prefab_files: HashMap<String, Option<(SystemTime, u64)>>,
 }
 thread_local! { static WINDOW:RefCell<Option<Window>>=const { RefCell::new(None) }; }
 
@@ -167,7 +175,26 @@ fn place_prefab(hwnd: Handle, e: &mut Editor) {
     let Some(path) = choose_prefab(hwnd, false) else {
         return;
     };
-    let result = std::fs::metadata(&path)
+    let path = match path.canonicalize() {
+        Ok(path) => path,
+        Err(error) => {
+            e.status = "Prefab file unavailable".into();
+            alert(hwnd, &error.to_string());
+            return;
+        }
+    };
+    let result = load_prefab(&path);
+    match (result, path.to_str()) {
+        (Ok(prefab), Some(path)) => e.place_prefab(&prefab, path.to_owned()),
+        (Err(error), _) => {
+            e.status = "Prefab open failed".into();
+            alert(hwnd, &error);
+        }
+        (_, None) => e.status = "Prefab path must be valid Unicode".into(),
+    }
+}
+fn load_prefab(path: &std::path::Path) -> Result<gana_core::prefab::Prefab, String> {
+    std::fs::metadata(path)
         .map_err(|e| e.to_string())
         .and_then(|metadata| {
             if metadata.len() > (scene_io::MAX_SCENE_BYTES + 32) as u64 {
@@ -175,15 +202,109 @@ fn place_prefab(hwnd: Handle, e: &mut Editor) {
             }
             std::fs::read_to_string(path).map_err(|e| e.to_string())
         })
-        .and_then(|text| gana_core::prefab::Prefab::decode(&text));
-    match result {
-        Ok(prefab) => e.place_prefab(&prefab),
+        .and_then(|text| gana_core::prefab::Prefab::decode(&text))
+}
+fn update_prefab(hwnd: Handle, e: &mut Editor, revert: bool, apply: bool) {
+    let Some(link) = e.selected_prefab_link() else {
+        e.status = "Select a linked prefab object first".into();
+        return;
+    };
+    let path = std::path::Path::new(&link.path);
+    let prefab = match load_prefab(path) {
+        Ok(prefab) => prefab,
         Err(error) => {
             e.status = "Prefab open failed".into();
+            alert(hwnd, &error);
+            return;
+        }
+    };
+    if !apply {
+        e.sync_prefab(&prefab, link.root, revert);
+        return;
+    }
+    let result = (|| -> Result<_, String> {
+        let updated = prefab.apply_linked(&e.scene, link.root)?;
+        let mut next = e.scene.clone();
+        updated.sync_linked(&mut next, link.root, true)?;
+        Ok((updated, next))
+    })();
+    let (updated, next) = match result {
+        Ok(value) => value,
+        Err(error) => {
+            e.status = error.clone();
+            alert(hwnd, &error);
+            return;
+        }
+    };
+    let confirmed = unsafe {
+        MessageBoxW(hwnd, wide(&format!("Replace this prefab file with the selected instance's overrides?\n\n{}\n\nThis file change cannot be undone with scene undo.", link.path)).as_ptr(), wide("Apply prefab overrides").as_ptr(), 0x04 | 0x30) == 6
+    };
+    if !confirmed {
+        return;
+    }
+    match updated.save(path) {
+        Ok(()) => {
+            e.checkpoint();
+            e.scene = next;
+            e.status = "Prefab overrides applied to file".into();
+        }
+        Err(error) => {
+            e.status = "Prefab save failed".into();
             alert(hwnd, &error);
         }
     }
 }
+fn poll_prefabs(
+    e: &mut Editor,
+    files: &mut HashMap<String, Option<(SystemTime, u64)>>,
+    checked: &mut Instant,
+) {
+    if !e.prefab_auto_sync
+        || e.drag.is_some()
+        || e.edit.is_some()
+        || e.parenting.is_some()
+        || checked.elapsed().as_secs() < 2
+    {
+        return;
+    }
+    *checked = Instant::now();
+    let mut paths: HashMap<String, Vec<u64>> = HashMap::new();
+    for link in &e.scene.prefab_links {
+        paths.entry(link.path.clone()).or_default().push(link.root);
+    }
+    files.retain(|path, _| paths.contains_key(path));
+    for (path, roots) in paths {
+        let signature = std::fs::metadata(&path)
+            .ok()
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        if files.get(&path) == Some(&signature) {
+            continue;
+        }
+        files.insert(path.clone(), signature);
+        if signature.is_none() {
+            e.status = "Prefab file unavailable -- existing instances kept".into();
+            continue;
+        }
+        let result = (|| -> Result<Scene, String> {
+            let prefab = load_prefab(std::path::Path::new(&path))?;
+            let mut next = e.scene.clone();
+            for root in roots {
+                prefab.sync_linked(&mut next, root, false)?;
+            }
+            Ok(next)
+        })();
+        match result {
+            Ok(next) if next != e.scene => {
+                e.checkpoint();
+                e.scene = next;
+                e.status = "Prefab changes synced -- local overrides kept".into();
+            }
+            Ok(_) => {}
+            Err(error) => e.status = format!("Prefab sync skipped -- {error}"),
+        }
+    }
+}
+
 fn save(hwnd: Handle, e: &mut Editor, save_as: bool) -> bool {
     let path = if save_as || e.path.is_none() {
         choose_file(hwnd, true, false)
@@ -501,6 +622,18 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::InspectDependencies => inspect_dependencies(hwnd, e),
         Command::SavePrefab => save_prefab(hwnd, e),
         Command::PlacePrefab => place_prefab(hwnd, e),
+        Command::SyncPrefab => update_prefab(hwnd, e, false, false),
+        Command::RevertPrefab => update_prefab(hwnd, e, true, false),
+        Command::ApplyPrefab => update_prefab(hwnd, e, false, true),
+        Command::TogglePrefabAutoSync => {
+            e.prefab_auto_sync = !e.prefab_auto_sync;
+            e.status = if e.prefab_auto_sync {
+                "Prefab auto sync on"
+            } else {
+                "Prefab auto sync off"
+            }
+            .into();
+        }
         Command::OpenAssetFolder => {
             if let Some(root) = choose_asset_folder(hwnd) {
                 scan_project_assets(e, &root);
@@ -1243,6 +1376,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 KillTimer(hwnd, 1);
             }
             TIMER if wp == 1 => {
+                poll_prefabs(e, &mut win.prefab_files, &mut win.prefab_checked);
                 let dt = win.tick.elapsed().as_secs_f32().min(0.05);
                 win.tick = Instant::now();
                 if e.right_drag.is_some() {
@@ -1658,6 +1792,8 @@ pub fn run() -> Result<(), String> {
                 shadow_smoke,
                 shadow_bench,
                 smoke_error: None,
+                prefab_checked: Instant::now(),
+                prefab_files: HashMap::new(),
             })
         });
         PostMessageW(hwnd, PANEL_SYNC, 0, 0);
@@ -1691,5 +1827,40 @@ pub fn run() -> Result<(), String> {
             None
         });
         error.map_or(Ok(()), Err)
+    }
+}
+
+#[cfg(test)]
+mod prefab_watch_tests {
+    use super::*;
+    use gana_core::prefab::Prefab;
+    use std::time::Duration;
+
+    #[test]
+    fn file_changes_sync_linked_instances_and_keep_overrides() {
+        let dir = std::env::temp_dir().join(format!("gana-prefab-watch-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("cube.gana-prefab");
+        let mut source = Editor::default();
+        let root = source.scene.objects[0].id;
+        let prefab = Prefab::from_scene(&source.scene, root).unwrap();
+        prefab.save(&path).unwrap();
+        let mut editor = Editor::default();
+        editor.place_prefab(&prefab, path.to_str().unwrap().into());
+        let index = editor.selected.unwrap();
+        let mut files = HashMap::new();
+        let mut checked = Instant::now() - Duration::from_secs(3);
+        poll_prefabs(&mut editor, &mut files, &mut checked);
+        editor.scene.objects[index].transform.position[0] = 8.;
+        source.scene.objects[0].name = "Updated source cube".into();
+        Prefab::from_scene(&source.scene, root)
+            .unwrap()
+            .save(&path)
+            .unwrap();
+        checked = Instant::now() - Duration::from_secs(3);
+        poll_prefabs(&mut editor, &mut files, &mut checked);
+        assert_eq!(editor.scene.objects[index].name, "Updated source cube");
+        assert_eq!(editor.scene.objects[index].transform.position[0], 8.);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

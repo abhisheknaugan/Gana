@@ -52,6 +52,9 @@ On Windows, the editor command opens the native editor window. On other platform
 | Rescan the folder | Ctrl+P, search Refresh project assets |
 | Save a prefab | Select a hierarchy root, then search Save selection as prefab |
 | Place a prefab | Ctrl+P, search Place prefab and choose a `.gana-prefab` file |
+| Sync a linked prefab | Select a member, then search Sync prefab with Ctrl+P |
+| Revert local overrides | Search Revert prefab overrides |
+| Apply overrides to the file | Search Apply prefab overrides to file |
 | Place an imported mesh | Open Assets and click a mesh |
 | Set a parent | Select the child, press P, then click the parent in Scene |
 | Remove a parent | Search for Clear parent |

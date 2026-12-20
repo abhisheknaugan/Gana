@@ -7,6 +7,118 @@ use std::{
 
 const HEADER: &str = "gana-prefab 1\n";
 
+/// A linked instance keeps the last applied values for each editable property.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrefabMember {
+    pub template: u64,
+    pub object: u64,
+    pub parent: Option<u64>,
+    pub baseline: [u64; 4],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrefabLink {
+    pub root: u64,
+    pub path: String,
+    /// Parent-first template IDs and their corresponding scene objects.
+    pub members: Vec<PrefabMember>,
+}
+
+fn property_hashes(object: &crate::SceneObject) -> [u64; 4] {
+    fn hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
+        bytes.into_iter().fold(0xcbf29ce484222325, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        })
+    }
+    let transform = object
+        .transform
+        .position
+        .iter()
+        .chain(&object.transform.rotation)
+        .chain(&object.transform.scale)
+        .flat_map(|v| v.to_bits().to_le_bytes());
+    let mesh = object.mesh.unwrap_or(0).to_le_bytes();
+    let material = object.material.map_or_else(
+        || vec![0],
+        |m| {
+            std::iter::once(1)
+                .chain(
+                    m.factors()
+                        .into_iter()
+                        .flat_map(|v| v.to_bits().to_le_bytes()),
+                )
+                .collect()
+        },
+    );
+    [
+        hash(object.name.bytes()),
+        hash(transform),
+        hash(mesh),
+        hash(material),
+    ]
+}
+
+impl Scene {
+    pub(crate) fn validate_prefab_links(&self) -> Result<(), String> {
+        let objects: HashSet<_> = self.objects.iter().map(|o| o.id).collect();
+        let mut owned = HashSet::new();
+        for link in &self.prefab_links {
+            if link.path.trim().is_empty()
+                || link.path.len() > 4096
+                || link.path.contains('\0')
+                || link.members.is_empty()
+            {
+                return Err("Invalid prefab link".into());
+            }
+            let mut templates = HashSet::new();
+            for (i, member) in link.members.iter().enumerate() {
+                if member.template == 0
+                    || !templates.insert(member.template)
+                    || !objects.contains(&member.object)
+                    || !owned.insert(member.object)
+                    || (i == 0 && (member.object != link.root || member.parent.is_some()))
+                    || (i > 0
+                        && !member
+                            .parent
+                            .is_some_and(|p| templates.contains(&p) && p != member.template))
+                {
+                    return Err("Invalid prefab member".into());
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Remove links whose members were deleted. Remaining objects become independent.
+    pub fn prune_prefab_links(&mut self) {
+        let objects: HashSet<_> = self.objects.iter().map(|o| o.id).collect();
+        self.prefab_links
+            .retain(|l| l.members.iter().all(|m| objects.contains(&m.object)));
+    }
+    pub fn prefab_link_for(&self, object: u64) -> Option<&PrefabLink> {
+        self.prefab_links
+            .iter()
+            .find(|l| l.members.iter().any(|m| m.object == object))
+    }
+    /// Count modified properties, excluding the root transform which controls placement.
+    pub fn prefab_override_count(&self, root: u64) -> Result<usize, String> {
+        let link = self
+            .prefab_links
+            .iter()
+            .find(|l| l.root == root)
+            .ok_or("Missing prefab link")?;
+        let objects: HashMap<_, _> = self.objects.iter().map(|o| (o.id, o)).collect();
+        let mut count = 0;
+        for member in &link.members {
+            let hashes =
+                property_hashes(objects.get(&member.object).ok_or("Missing prefab object")?);
+            count += (0..4)
+                .filter(|&i| !(member.object == root && i == 1) && hashes[i] != member.baseline[i])
+                .count();
+        }
+        Ok(count)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefab {
     scene: Scene,
@@ -14,6 +126,9 @@ pub struct Prefab {
 
 impl Prefab {
     fn validate(&self) -> Result<(), String> {
+        if !self.scene.prefab_links.is_empty() {
+            return Err("Nested prefab links are not supported".into());
+        }
         self.scene.hierarchy_order()?;
         self.scene.validate_assets()?;
         if self
@@ -115,6 +230,173 @@ impl Prefab {
         *scene = next;
         root_id.ok_or_else(|| "Missing prefab root".into())
     }
+    /// Place a copy linked to a prefab file for later explicit synchronization.
+    pub fn instantiate_linked(
+        &self,
+        scene: &mut Scene,
+        transform: Transform,
+        path: String,
+    ) -> Result<u64, String> {
+        let mut next = scene.clone();
+        let first = next.next_id().ok_or("No object IDs available")?;
+        let root = self.instantiate(&mut next, transform)?;
+        let order = self.scene.hierarchy_order()?;
+        let members = order
+            .into_iter()
+            .map(|(i, _)| {
+                let object = &self.scene.objects[i];
+                PrefabMember {
+                    template: object.id,
+                    object: first + i as u64,
+                    parent: object.parent,
+                    baseline: property_hashes(object),
+                }
+            })
+            .collect();
+        next.prefab_links.push(PrefabLink {
+            root,
+            path,
+            members,
+        });
+        next.validate_prefab_links()?;
+        *scene = next;
+        Ok(root)
+    }
+    /// Update unchanged properties from the file. Revert also replaces local overrides.
+    /// Hierarchy changes require a new instance in this version.
+    pub fn sync_linked(&self, scene: &mut Scene, root: u64, revert: bool) -> Result<usize, String> {
+        self.validate()?;
+        let link_index = scene
+            .prefab_links
+            .iter()
+            .position(|l| l.root == root)
+            .ok_or("Missing prefab link")?;
+        let link = &scene.prefab_links[link_index];
+        let templates: HashMap<_, _> = self.scene.objects.iter().map(|o| (o.id, o)).collect();
+        let mapping: HashMap<_, _> = link
+            .members
+            .iter()
+            .map(|m| (m.template, m.object))
+            .collect();
+        if templates.len() != mapping.len()
+            || link.members.iter().any(|m| {
+                templates
+                    .get(&m.template)
+                    .is_none_or(|o| o.parent != m.parent)
+            })
+        {
+            return Err("Prefab hierarchy changed -- place a new instance".into());
+        }
+        let mut next = scene.clone();
+        let indices: HashMap<_, _> = next
+            .objects
+            .iter()
+            .enumerate()
+            .map(|(i, o)| (o.id, i))
+            .collect();
+        for member in &link.members {
+            let object = next
+                .objects
+                .get(*indices.get(&member.object).ok_or("Missing prefab object")?)
+                .ok_or("Missing prefab object")?;
+            if let Some(parent) = member.parent {
+                if object.parent != mapping.get(&parent).copied() {
+                    return Err(
+                        "Prefab member was reparented -- restore its parent before syncing".into(),
+                    );
+                }
+            }
+        }
+        for asset in &self.scene.assets {
+            next.add_asset(asset.clone())?;
+        }
+        for source in &self.scene.asset_sources {
+            next.register_source(source.mesh, source.path.clone())?;
+        }
+        let mut preserved = 0;
+        for member in &mut next.prefab_links[link_index].members {
+            let template = templates[&member.template];
+            let object = &mut next.objects[indices[&member.object]];
+            let current = property_hashes(object);
+            let keep = |i: usize| !revert && current[i] != member.baseline[i];
+            if keep(0) {
+                preserved += 1;
+            } else {
+                object.name = template.name.clone();
+            }
+            if member.object != root {
+                if keep(1) {
+                    preserved += 1;
+                } else {
+                    object.transform = template.transform.clone();
+                }
+            }
+            if keep(2) {
+                preserved += 1;
+            } else {
+                object.mesh = template.mesh;
+            }
+            if keep(3) {
+                preserved += 1;
+            } else {
+                object.material = template.material;
+            }
+            member.baseline = property_hashes(template);
+        }
+        next.world_transforms()?;
+        next.validate_assets()?;
+        next.validate_prefab_links()?;
+        *scene = next;
+        Ok(preserved)
+    }
+    /// Build an updated prefab from a linked instance, retaining template IDs.
+    /// Reject stale source files and structural edits to avoid overwriting changes.
+    pub fn apply_linked(&self, scene: &Scene, root: u64) -> Result<Self, String> {
+        self.validate()?;
+        scene.validate_prefab_links()?;
+        let link = scene
+            .prefab_links
+            .iter()
+            .find(|l| l.root == root)
+            .ok_or("Missing prefab link")?;
+        let templates: HashMap<_, _> = self.scene.objects.iter().map(|o| (o.id, o)).collect();
+        if templates.len() != link.members.len()
+            || link.members.iter().any(|m| {
+                templates
+                    .get(&m.template)
+                    .is_none_or(|o| o.parent != m.parent || property_hashes(o) != m.baseline)
+            })
+        {
+            return Err("Prefab source changed -- sync before applying overrides".into());
+        }
+        let mapping: HashMap<_, _> = link
+            .members
+            .iter()
+            .map(|m| (m.template, m.object))
+            .collect();
+        let objects: HashMap<_, _> = scene.objects.iter().map(|o| (o.id, o)).collect();
+        let mut captured = scene.clone();
+        captured.prefab_links.clear();
+        captured.objects.clear();
+        for member in &link.members {
+            let mut object = (*objects.get(&member.object).ok_or("Missing prefab object")?).clone();
+            if member
+                .parent
+                .is_some_and(|p| object.parent != mapping.get(&p).copied())
+            {
+                return Err(
+                    "Prefab member was reparented -- restore its parent before applying".into(),
+                );
+            }
+            object.id = member.template;
+            object.parent = member.parent;
+            if member.object == root {
+                object.transform = templates[&member.template].transform.clone();
+            }
+            captured.objects.push(object);
+        }
+        Self::from_scene(&captured, link.members[0].template)
+    }
     pub fn encode(&self) -> Result<String, String> {
         self.validate()?;
         Ok(format!("{HEADER}{}", scene_io::encode(&self.scene)?))
@@ -150,6 +432,99 @@ mod tests {
                 ..Transform::default()
             },
         }
+    }
+    #[test]
+    fn linked_prefabs_preserve_overrides_and_round_trip() {
+        let source = Scene {
+            objects: vec![object(7, None, 0.), object(9, Some(7), 2.)],
+            ..Scene::default()
+        };
+        let prefab = Prefab::from_scene(&source, 7).unwrap();
+        let mut scene = Scene::default();
+        let first = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "tree.gana-prefab".into())
+            .unwrap();
+        let second = prefab
+            .instantiate_linked(
+                &mut scene,
+                Transform {
+                    position: [10., 0., 0.],
+                    ..Transform::default()
+                },
+                "tree.gana-prefab".into(),
+            )
+            .unwrap();
+        scene
+            .objects
+            .iter_mut()
+            .find(|o| o.id == first + 1)
+            .unwrap()
+            .name = "New branch".into();
+        assert_eq!(scene.prefab_override_count(first).unwrap(), 1);
+        let updated = prefab.apply_linked(&scene, first).unwrap();
+        assert!(updated.apply_linked(&scene, first).is_err());
+        scene
+            .objects
+            .iter_mut()
+            .find(|o| o.id == second + 1)
+            .unwrap()
+            .name = "Local branch".into();
+        assert_eq!(updated.sync_linked(&mut scene, second, false).unwrap(), 1);
+        assert_eq!(
+            scene
+                .objects
+                .iter()
+                .find(|o| o.id == second + 1)
+                .unwrap()
+                .name,
+            "Local branch"
+        );
+        updated.sync_linked(&mut scene, second, true).unwrap();
+        assert_eq!(
+            scene
+                .objects
+                .iter()
+                .find(|o| o.id == second + 1)
+                .unwrap()
+                .name,
+            "New branch"
+        );
+        assert_eq!(scene.prefab_override_count(second).unwrap(), 0);
+        assert_eq!(
+            scene
+                .objects
+                .iter()
+                .find(|o| o.id == second)
+                .unwrap()
+                .transform
+                .position,
+            [10., 0., 0.]
+        );
+        assert_eq!(
+            scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
+    }
+    #[test]
+    fn linked_prefab_rejects_changed_hierarchy_atomically() {
+        let source = Scene {
+            objects: vec![object(1, None, 0.), object(2, Some(1), 1.)],
+            ..Scene::default()
+        };
+        let prefab = Prefab::from_scene(&source, 1).unwrap();
+        let mut scene = Scene::default();
+        let root = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "a.prefab".into())
+            .unwrap();
+        let mut changed = source.clone();
+        changed.objects.push(object(3, Some(1), 3.));
+        let changed = Prefab::from_scene(&changed, 1).unwrap();
+        let before = scene.clone();
+        assert!(changed.sync_linked(&mut scene, root, false).is_err());
+        assert_eq!(scene, before);
+        scene.objects.pop();
+        scene.prune_prefab_links();
+        assert!(scene.prefab_links.is_empty());
     }
     #[test]
     fn prefab_round_trip_and_instances_remap_hierarchy() {

@@ -38,6 +38,10 @@ pub enum Command {
     RefreshProjectAssets,
     SavePrefab,
     PlacePrefab,
+    SyncPrefab,
+    RevertPrefab,
+    ApplyPrefab,
+    TogglePrefabAutoSync,
     SceneLighting,
     DockLeft,
     DockRight,
@@ -52,7 +56,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 39] = [
+pub const COMMANDS: [(Command, &str, &str); 43] = [
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -84,6 +88,10 @@ pub const COMMANDS: [(Command, &str, &str); 39] = [
     (Command::RefreshProjectAssets, "Refresh project assets", ""),
     (Command::SavePrefab, "Save selection as prefab", ""),
     (Command::PlacePrefab, "Place prefab", ""),
+    (Command::SyncPrefab, "Sync prefab", ""),
+    (Command::RevertPrefab, "Revert prefab overrides", ""),
+    (Command::ApplyPrefab, "Apply prefab overrides to file", ""),
+    (Command::TogglePrefabAutoSync, "Toggle prefab auto sync", ""),
     (Command::SceneLighting, "Scene lighting", ""),
     (Command::DockLeft, "Dock panels left", ""),
     (Command::DockRight, "Dock panels right", ""),
@@ -218,6 +226,7 @@ pub struct Editor {
     pub asset_scroll: usize,
     pub project_view: bool,
     pub project_catalog: Option<gana_assets::ProjectCatalog>,
+    pub prefab_auto_sync: bool,
     pub material_view: bool,
     pub lighting_view: bool,
     undo: Vec<Scene>,
@@ -247,6 +256,7 @@ impl Default for Editor {
             asset_scroll: 0,
             project_view: false,
             project_catalog: None,
+            prefab_auto_sync: true,
             material_view: false,
             lighting_view: false,
             undo: Vec::new(),
@@ -457,9 +467,9 @@ impl Editor {
             Err(error) => self.status = error,
         }
     }
-    pub fn place_prefab(&mut self, prefab: &gana_core::prefab::Prefab) {
+    pub fn place_prefab(&mut self, prefab: &gana_core::prefab::Prefab, path: String) {
         let mut next = self.scene.clone();
-        match prefab.instantiate(&mut next, Transform::default()) {
+        match prefab.instantiate_linked(&mut next, Transform::default(), path) {
             Ok(root) => {
                 self.checkpoint();
                 self.scene = next;
@@ -467,6 +477,25 @@ impl Editor {
                 self.asset_view = false;
                 self.reveal_selection();
                 self.status = "Prefab placed".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+    pub fn selected_prefab_link(&self) -> Option<gana_core::prefab::PrefabLink> {
+        let id = self.scene.objects.get(self.selected?)?.id;
+        self.scene.prefab_link_for(id).cloned()
+    }
+    pub fn sync_prefab(&mut self, prefab: &gana_core::prefab::Prefab, root: u64, revert: bool) {
+        let mut next = self.scene.clone();
+        match prefab.sync_linked(&mut next, root, revert) {
+            Ok(preserved) => {
+                self.checkpoint();
+                self.scene = next;
+                self.status = if revert {
+                    "Prefab overrides reverted".into()
+                } else {
+                    format!("Prefab synced -- {preserved} overrides kept")
+                };
             }
             Err(error) => self.status = error,
         }
@@ -506,8 +535,23 @@ impl Editor {
             copies.push(object);
         }
         self.checkpoint();
+        let links: Vec<_> = self
+            .scene
+            .prefab_links
+            .iter()
+            .filter(|l| l.members.iter().all(|m| remap.contains_key(&m.object)))
+            .map(|l| {
+                let mut copy = l.clone();
+                copy.root = remap[&l.root];
+                for member in &mut copy.members {
+                    member.object = remap[&member.object];
+                }
+                copy
+            })
+            .collect();
         self.selected = Some(self.scene.objects.len());
         self.scene.objects.extend(copies);
+        self.scene.prefab_links.extend(links);
         self.reveal_selection();
         self.status = "Hierarchy duplicated".into();
     }
@@ -522,6 +566,7 @@ impl Editor {
                 .collect();
             self.checkpoint();
             self.scene.objects.retain(|o| !ids.contains(&o.id));
+            self.scene.prune_prefab_links();
             self.selected = None;
             self.edit = None;
             self.parenting = None;
@@ -1086,13 +1131,36 @@ mod tests {
         let root = editor.scene.objects[0].id;
         let prefab = gana_core::prefab::Prefab::from_scene(&editor.scene, root).unwrap();
         let before = editor.scene.clone();
-        editor.place_prefab(&prefab);
+        editor.place_prefab(&prefab, "tree.gana-prefab".into());
         assert_eq!(editor.status, "Prefab placed");
         assert_eq!(editor.scene.objects.len(), 4);
         editor.undo();
         assert_eq!(editor.scene, before);
         editor.redo();
         assert_eq!(editor.scene.objects.len(), 4);
+    }
+    #[test]
+    fn linked_prefab_duplicate_delete_and_sync_are_undoable() {
+        let mut editor = Editor::default();
+        let root = editor.scene.objects[0].id;
+        let prefab = gana_core::prefab::Prefab::from_scene(&editor.scene, root).unwrap();
+        editor.place_prefab(&prefab, "cube.gana-prefab".into());
+        let first = editor.selected_prefab_link().unwrap().root;
+        editor.duplicate();
+        let second = editor.selected_prefab_link().unwrap().root;
+        assert_ne!(first, second);
+        assert_eq!(editor.scene.prefab_links.len(), 2);
+        let index = editor.selected.unwrap();
+        editor.scene.objects[index].name = "Local name".into();
+        editor.sync_prefab(&prefab, second, true);
+        assert_ne!(editor.scene.objects[index].name, "Local name");
+        editor.undo();
+        assert_eq!(editor.scene.objects[index].name, "Local name");
+        editor.selected = Some(index);
+        editor.delete();
+        assert_eq!(editor.scene.prefab_links.len(), 1);
+        editor.undo();
+        assert_eq!(editor.scene.prefab_links.len(), 2);
     }
     #[test]
     fn parenting_duplicate_delete_and_undo() {

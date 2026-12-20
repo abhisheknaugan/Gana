@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 11";
+const HEADER: &str = "gana-scene 12";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -50,6 +50,7 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     }
     scene.world_transforms()?;
     scene.validate_assets()?;
+    scene.validate_prefab_links()?;
     scene.lighting.validate()?;
     let mut out = format!("{HEADER}\n");
     let [x, y, z, intensity, ambient] = scene.lighting.values();
@@ -76,6 +77,25 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
             write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
         }
         out.push('\n');
+    }
+    for link in &scene.prefab_links {
+        write!(&mut out, "prefab-link {} ", link.root).map_err(|e| e.to_string())?;
+        for byte in link.path.as_bytes() {
+            write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
+        for member in &link.members {
+            let [name, transform, mesh, material] = member.baseline;
+            writeln!(
+                &mut out,
+                "prefab-member {} {} {} {} {name} {transform} {mesh} {material}",
+                link.root,
+                member.template,
+                member.object,
+                member.parent.unwrap_or(0)
+            )
+            .map_err(|e| e.to_string())?;
+        }
     }
     for object in &scene.objects {
         if object.name.is_empty() || object.name.len() > 1024 {
@@ -121,7 +141,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 11,
+        Some(HEADER) => 12,
+        Some("gana-scene 11") => 11,
         Some("gana-scene 10") => 10,
         Some("gana-scene 9") => 9,
         Some("gana-scene 8") => 8,
@@ -207,6 +228,58 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             });
             continue;
         }
+        if version >= 12 && line.starts_with("prefab-link ") {
+            let parts: Vec<_> = line.split_whitespace().collect();
+            if parts.len() != 3
+                || parts[2].len() > 8192
+                || !parts[2].is_ascii()
+                || parts[2].len() % 2 != 0
+            {
+                return Err("Invalid prefab link".into());
+            }
+            let bytes = parts[2]
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    u8::from_str_radix(
+                        std::str::from_utf8(pair).map_err(|_| "Invalid prefab path")?,
+                        16,
+                    )
+                    .map_err(|_| "Invalid prefab path")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            scene.prefab_links.push(crate::prefab::PrefabLink {
+                root: parts[1].parse().map_err(|_| "Invalid prefab root")?,
+                path: String::from_utf8(bytes).map_err(|_| "Invalid prefab path")?,
+                members: Vec::new(),
+            });
+            continue;
+        }
+        if version >= 12 && line.starts_with("prefab-member ") {
+            let parts: Vec<_> = line.split_whitespace().collect();
+            if parts.len() != 9 {
+                return Err("Invalid prefab member".into());
+            }
+            let number = |i: usize| {
+                parts[i]
+                    .parse::<u64>()
+                    .map_err(|_| "Invalid prefab member".to_string())
+            };
+            let link = scene.prefab_links.last_mut().ok_or("Missing prefab link")?;
+            if link.root != number(1)? {
+                return Err("Invalid prefab member root".into());
+            }
+            let parent = number(4)?;
+            link.members.push(crate::prefab::PrefabMember {
+                template: number(2)?,
+                object: number(3)?,
+                parent: (parent != 0).then_some(parent),
+                baseline: [number(5)?, number(6)?, number(7)?, number(8)?],
+            });
+            continue;
+        }
         let fail = || "Invalid scene object data".to_string();
         let parts: Vec<_> = line.split_whitespace().collect();
         let name_index = match version {
@@ -283,6 +356,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     scene.world_transforms()?;
     scene.validate_assets()?;
+    scene.validate_prefab_links()?;
     Ok(scene)
 }
 

@@ -46,7 +46,9 @@ Reparenting in the editor preserves the world pose by default. The core computes
 
 ## Static assets
 
-Version 1 prefabs store one hierarchy in a separate file using the scene serializer. Capture resets the root transform and retains child local transforms. Instantiation remaps object IDs, shares mesh assets and copies source links after validation. Instances are independent copies in this version. Live prefab synchronization and overrides remain future work.
+Prefabs store one hierarchy in a separate file using the scene serializer. Capture resets the root transform and retains child local transforms. Linked instances store template IDs, scene IDs and hashes of the last applied name, transform, mesh and material. Scene format version 12 persists these links. Sync updates unchanged properties and preserves local overrides. Root transforms always control placement. Applying overrides retains template IDs and rejects stale source files. Structural changes and reparented members require a new instance. Nested prefab links remain unsupported.
+
+The Windows editor checks linked file modification times and sizes every two seconds while idle. Updates for each file are applied together with scene undo. Missing or invalid files leave existing instances intact. Automatic sync can be disabled for the session. File writes require explicit confirmation and cannot be undone through scene undo.
 
 The project catalog scans a user-selected folder for glTF and GLB source files without importing them. It stores sorted relative paths and file sizes, skips symbolic links and limits traversal. Converted scene assets remain separate from this read-only index.
 

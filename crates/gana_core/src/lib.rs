@@ -54,6 +54,7 @@ pub struct Scene {
     pub objects: Vec<SceneObject>,
     pub assets: Vec<MeshAsset>,
     pub asset_sources: Vec<AssetSource>,
+    pub prefab_links: Vec<prefab::PrefabLink>,
     pub lighting: SceneLighting,
 }
 
