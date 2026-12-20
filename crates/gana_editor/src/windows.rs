@@ -729,6 +729,10 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::RemoveBoxCollider => e.edit_box_collider(2),
         Command::GrowBoxCollider => e.edit_box_collider(3),
         Command::ShrinkBoxCollider => e.edit_box_collider(4),
+        Command::ToggleDynamicBox => e.edit_box_body(0),
+        Command::IncreaseBoxMass => e.edit_box_body(1),
+        Command::DecreaseBoxMass => e.edit_box_body(2),
+        Command::ToggleBoxBounce => e.edit_box_body(3),
         Command::New => new_scene(hwnd, e),
         Command::Open => open(hwnd, e),
         Command::Save => {

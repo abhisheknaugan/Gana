@@ -1,4 +1,6 @@
-use crate::{BoxCollider, Character, CollisionWorld, FixedClock, InputMap, StepPlan};
+use crate::{
+    BoxCollider, BoxDynamics, Character, CollisionWorld, DynamicBox, FixedClock, InputMap, StepPlan,
+};
 use gana_core::Scene;
 
 /// A play session owns a scene snapshot and never changes the editor scene.
@@ -12,6 +14,8 @@ pub struct PlaySession {
     alpha: f32,
     view_yaw: Option<f32>,
     colliders: Option<CollisionWorld>,
+    dynamics: Option<BoxDynamics>,
+    body_objects: Vec<(usize, u64)>,
 }
 
 impl PlaySession {
@@ -27,6 +31,8 @@ impl PlaySession {
             alpha: 1.,
             view_yaw: None,
             colliders: None,
+            dynamics: None,
+            body_objects: Vec::new(),
         })
     }
 
@@ -37,20 +43,86 @@ impl PlaySession {
     ) -> Result<Self, String> {
         let mut session = Self::new(scene, spawn)?;
         let mut world = CollisionWorld::default();
-        world.sync(scene, boxes)?;
+        let mut static_boxes = Vec::new();
+        let mut dynamics = BoxDynamics::default();
+        let mut seen = std::collections::HashSet::new();
+        for &collider in boxes {
+            collider.validate()?;
+            if !seen.insert(collider.object) || seen.len() > 4096 {
+                return Err("Duplicate collider or collider limit reached".into());
+            }
+            if let Some(body) = collider.body {
+                let (index, object) = scene
+                    .objects
+                    .iter()
+                    .enumerate()
+                    .find(|(_, o)| o.id == collider.object)
+                    .ok_or("Missing dynamic box object")?;
+                if object.parent.is_some()
+                    || object.transform.rotation.iter().any(|v| *v != 0.)
+                    || object
+                        .transform
+                        .scale
+                        .iter()
+                        .any(|v| !(0.001..=1000.).contains(v))
+                {
+                    return Err(
+                        "Dynamic boxes require an unrotated root with positive scale".into(),
+                    );
+                }
+                dynamics.insert(DynamicBox {
+                    id: collider.object,
+                    position: object.transform.position,
+                    velocity: [0.; 3],
+                    half_extents: std::array::from_fn(|i| {
+                        collider.half_extents[i] * object.transform.scale[i]
+                    }),
+                    mass: body.mass,
+                    restitution: body.restitution,
+                    friction: body.friction,
+                })?;
+                session.body_objects.push((index, collider.object));
+            } else {
+                static_boxes.push(collider);
+            }
+        }
+        world.sync(scene, &static_boxes)?;
+        if !session.body_objects.is_empty() {
+            session.dynamics = Some(dynamics);
+        }
         session.colliders = Some(world);
         Ok(session)
+    }
+
+    /// The simulation snapshot, including the current positions of dynamic boxes.
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
+    fn apply_bodies(&mut self) {
+        if let Some(dynamics) = &self.dynamics {
+            for &(index, id) in &self.body_objects {
+                if let Some(body) = dynamics.body(id) {
+                    self.scene.objects[index].transform.position = body.position;
+                }
+            }
+        }
     }
 
     fn step_character(
         &self,
         character: &mut Character,
+        dynamics: Option<&BoxDynamics>,
         input: crate::InputFrame,
         dt: f32,
     ) -> Result<(), String> {
-        match &self.colliders {
-            Some(world) => character.step_with_colliders(&self.scene, world, input, dt),
-            None => character.step(&self.scene, input, dt),
+        match (&self.colliders, dynamics) {
+            (Some(world), Some(bodies)) => {
+                let dynamic = CollisionWorld::dynamic_queries(bodies);
+                character.step_with_worlds(&self.scene, world, &dynamic, input, dt)
+            }
+            (Some(world), None) => character.step_with_colliders(&self.scene, world, input, dt),
+            (None, _) => character.step(&self.scene, input, dt),
         }
     }
 
@@ -120,11 +192,21 @@ impl PlaySession {
         let plan = clock.advance(elapsed)?;
         let mut character = self.character.clone();
         let mut input = self.input.clone();
+        let mut dynamics = self.dynamics.clone();
         let mut previous = self.previous;
         for _ in 0..plan.steps {
+            if let Some(bodies) = &mut dynamics {
+                bodies.step(
+                    self.colliders
+                        .as_ref()
+                        .ok_or("Missing static collision world")?,
+                    plan.step_seconds as f32,
+                )?;
+            }
             previous = character.position;
             self.step_character(
                 &mut character,
+                dynamics.as_ref(),
                 Self::input_frame(&mut input, self.view_yaw),
                 plan.step_seconds as f32,
             )?;
@@ -132,6 +214,8 @@ impl PlaySession {
         self.clock = clock;
         self.character = character;
         self.input = input;
+        self.dynamics = dynamics;
+        self.apply_bodies();
         self.previous = previous;
         self.alpha = plan.alpha as f32;
         Ok(plan)
@@ -143,14 +227,26 @@ impl PlaySession {
         }
         let mut character = self.character.clone();
         let mut input = self.input.clone();
+        let mut dynamics = self.dynamics.clone();
+        if let Some(bodies) = &mut dynamics {
+            bodies.step(
+                self.colliders
+                    .as_ref()
+                    .ok_or("Missing static collision world")?,
+                1. / 60.,
+            )?;
+        }
         self.step_character(
             &mut character,
+            dynamics.as_ref(),
             Self::input_frame(&mut input, self.view_yaw),
             1. / 60.,
         )?;
         self.previous = self.character.position;
         self.character = character;
         self.input = input;
+        self.dynamics = dynamics;
+        self.apply_bodies();
         self.alpha = 1.;
         Ok(())
     }
@@ -215,6 +311,7 @@ mod tests {
                 object: 1,
                 half_extents: [0.5, 2., 2.],
                 trigger: false,
+                body: None,
             }],
         )
         .unwrap();
@@ -224,5 +321,66 @@ mod tests {
             play.advance(1. / 60.).unwrap();
         }
         assert!(play.character().position[0] <= 1.251);
+    }
+
+    #[test]
+    fn play_moves_dynamic_boxes_without_changing_editor_scene() {
+        use gana_core::{BoxBody, SceneObject, Transform};
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Box".into(),
+            transform: Transform {
+                position: [0., 3., 0.],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        });
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [10., 0., 0.], &scene.box_colliders).unwrap();
+        play.advance(1. / 60.).unwrap();
+        assert!(play.scene().objects[0].transform.position[1] < 3.);
+        assert_eq!(scene.objects[0].transform.position[1], 3.);
+        play.set_paused(true);
+        let y = play.scene().objects[0].transform.position[1];
+        play.step_once().unwrap();
+        assert!(play.scene().objects[0].transform.position[1] < y);
+    }
+
+    #[test]
+    fn character_queries_moving_dynamic_boxes() {
+        use gana_core::{BoxBody, SceneObject, Transform};
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Box".into(),
+            transform: Transform {
+                position: [0.76, 0.8, 0.],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        });
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [0.; 3], &scene.box_colliders).unwrap();
+        play.input().bind(1, Action::Right);
+        play.input().set_key(1, true);
+        play.advance(1. / 60.).unwrap();
+        assert!(play.character().position[0] <= 0.011);
     }
 }

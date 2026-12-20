@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 20";
+const HEADER: &str = "gana-scene 21";
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -107,6 +107,14 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
             u8::from(collider.trigger)
         )
         .map_err(|e| e.to_string())?;
+        if let Some(body) = collider.body {
+            writeln!(
+                &mut out,
+                "box-body {} {} {} {}",
+                collider.object, body.mass, body.restitution, body.friction
+            )
+            .map_err(|e| e.to_string())?;
+        }
     }
     for asset in &scene.assets {
         mesh_io::encode(asset, &mut out)?;
@@ -194,7 +202,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 20,
+        Some(HEADER) => 21,
+        Some("gana-scene 20") => 20,
         Some("gana-scene 19") => 19,
         Some("gana-scene 18") => 18,
         Some("gana-scene 17") => 17,
@@ -308,9 +317,32 @@ pub fn decode(text: &str) -> Result<Scene, String> {
                     "1" => true,
                     _ => return Err("Invalid box collider".into()),
                 },
+                body: None,
             };
             collider.validate()?;
             scene.box_colliders.push(collider);
+            continue;
+        }
+        if version >= 21 && line.starts_with("box-body ") {
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            if parts.len() != 4 {
+                return Err("Invalid box body".into());
+            }
+            let id: u64 = parts[0].parse().map_err(|_| "Invalid box body")?;
+            let collider = scene
+                .box_colliders
+                .iter_mut()
+                .find(|c| c.object == id)
+                .ok_or("Box body requires a preceding collider")?;
+            if collider.body.is_some() {
+                return Err("Duplicate box body".into());
+            }
+            collider.body = Some(crate::BoxBody {
+                mass: parts[1].parse().map_err(|_| "Invalid box body")?,
+                restitution: parts[2].parse().map_err(|_| "Invalid box body")?,
+                friction: parts[3].parse().map_err(|_| "Invalid box body")?,
+            });
+            collider.validate()?;
             continue;
         }
         if version >= 17 && line.starts_with("terrain ") {
@@ -579,7 +611,7 @@ mod tests {
         assert!(decode(
             &encode(&Scene::default())
                 .unwrap()
-                .replace("gana-scene 20", "gana-scene 15")
+                .replace("gana-scene 21", "gana-scene 15")
         )
         .unwrap()
         .spot_lights

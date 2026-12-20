@@ -17,7 +17,7 @@ mod terrain;
 mod texture;
 mod water;
 pub use affine::Affine;
-pub use collider::BoxCollider;
+pub use collider::{BoxBody, BoxCollider};
 pub use lighting::{
     PointLight, SceneLighting, ShadowQuality, SpotLight, MAX_POINT_LIGHTS, MAX_SPOT_LIGHTS,
 };

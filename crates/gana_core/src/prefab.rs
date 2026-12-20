@@ -34,11 +34,18 @@ pub(crate) fn collider_hash(collider: Option<&crate::BoxCollider>) -> u64 {
     match collider {
         None => hash([0]),
         Some(c) => hash(
-            std::iter::once(1).chain([u8::from(c.trigger)]).chain(
-                c.half_extents
-                    .iter()
-                    .flat_map(|v| v.to_bits().to_le_bytes()),
-            ),
+            std::iter::once(1)
+                .chain([u8::from(c.trigger)])
+                .chain(
+                    c.half_extents
+                        .iter()
+                        .flat_map(|v| v.to_bits().to_le_bytes()),
+                )
+                .chain(c.body.into_iter().flat_map(|b| {
+                    [b.mass, b.restitution, b.friction]
+                        .into_iter()
+                        .flat_map(|v| v.to_bits().to_le_bytes())
+                })),
         ),
     }
 }

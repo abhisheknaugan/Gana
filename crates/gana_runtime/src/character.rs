@@ -71,7 +71,7 @@ impl Character {
     }
 
     pub fn step(&mut self, scene: &Scene, input: InputFrame, dt: f32) -> Result<(), String> {
-        self.step_internal(scene, None, input, dt)
+        self.step_internal(scene, None, None, input, dt)
     }
 
     pub fn step_with_colliders(
@@ -81,13 +81,25 @@ impl Character {
         input: InputFrame,
         dt: f32,
     ) -> Result<(), String> {
-        self.step_internal(scene, Some(colliders), input, dt)
+        self.step_internal(scene, Some(colliders), None, input, dt)
+    }
+
+    pub(crate) fn step_with_worlds(
+        &mut self,
+        scene: &Scene,
+        colliders: &CollisionWorld,
+        dynamic: &CollisionWorld,
+        input: InputFrame,
+        dt: f32,
+    ) -> Result<(), String> {
+        self.step_internal(scene, Some(colliders), Some(dynamic), input, dt)
     }
 
     fn step_internal(
         &mut self,
         scene: &Scene,
         colliders: Option<&CollisionWorld>,
+        dynamic: Option<&CollisionWorld>,
         input: InputFrame,
         dt: f32,
     ) -> Result<(), String> {
@@ -117,7 +129,21 @@ impl Character {
             z + input.movement[1] / length * c.speed * dt,
         );
         let half = [c.radius, c.height * 0.5, c.radius];
-        if let Some(world) = colliders {
+        let cast = |center, direction, distance| -> Result<Option<crate::BoxCastHit>, String> {
+            let a = match colliders {
+                Some(world) => world.cast_box(center, half, direction, distance, false, None)?,
+                None => None,
+            };
+            let b = match dynamic {
+                Some(world) => world.cast_box(center, half, direction, distance, false, None)?,
+                None => None,
+            };
+            Ok(match (a, b) {
+                (Some(a), Some(b)) => Some(if a.distance <= b.distance { a } else { b }),
+                (a, b) => a.or(b),
+            })
+        };
+        if colliders.is_some() {
             let mut center = [x, y + half[1], z];
             let mut movement = [nx - x, 0., nz - z];
             for _ in 0..2 {
@@ -126,8 +152,7 @@ impl Character {
                     break;
                 }
                 let direction = movement.map(|v| v / distance);
-                let Some(hit) = world.cast_box(center, half, direction, distance, false, None)?
-                else {
+                let Some(hit) = cast(center, direction, distance)? else {
                     center[0] += movement[0];
                     center[2] += movement[2];
                     break;
@@ -178,17 +203,10 @@ impl Character {
                 grounded = true;
             }
         }
-        if let Some(world) = colliders {
+        if colliders.is_some() {
             let dy = ny - y;
             if dy.abs() > 1e-6 {
-                if let Some(hit) = world.cast_box(
-                    [nx, y + half[1], nz],
-                    half,
-                    [0., dy.signum(), 0.],
-                    dy.abs(),
-                    false,
-                    None,
-                )? {
+                if let Some(hit) = cast([nx, y + half[1], nz], [0., dy.signum(), 0.], dy.abs())? {
                     ny = y + dy.signum() * (hit.distance - 0.001).max(0.);
                     velocity = 0.;
                     grounded = dy < 0. && hit.normal[1] >= slope_limit;
@@ -291,11 +309,13 @@ mod tests {
                         object: 2,
                         half_extents: [2., 0.5, 2.],
                         trigger: false,
+                        body: None,
                     },
                     BoxCollider {
                         object: 3,
                         half_extents: [0.25, 1., 2.],
                         trigger: false,
+                        body: None,
                     },
                 ],
             )

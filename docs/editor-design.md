@@ -23,7 +23,7 @@ Open asset folder scans a folder and switches the Scene panel to Project. Scroll
 
 Save selection as prefab captures the selected object and its children. Place prefab inserts a linked copy at the origin and selects its root for moving. Both commands are available through Ctrl+P. Placement supports undo and redo.
 
-Select any linked member and search Sync prefab to refresh it. Local name, child transform, mesh and material changes are preserved. Revert prefab overrides restores those properties from the file. Apply prefab overrides to file writes the selected instance's changes after confirmation. Scene undo cannot reverse the file write. The editor also checks files automatically while idle. Toggle prefab auto sync disables or enables this for the session.
+Select any linked member and search Sync prefab to refresh it. Local name, child transform, mesh, material and collider changes are preserved. Revert prefab overrides restores those properties from the file. Apply prefab overrides to file writes the selected instance's changes after confirmation. Scene undo cannot reverse the file write. The editor also checks files automatically while idle. Toggle prefab auto sync disables or enables this for the session.
 
 The top bar contains scene actions and transform tools. The viewport occupies the remaining workspace beside a scene list and inspector. The bottom bar shows the current action and navigation shortcuts.
 
@@ -76,3 +76,5 @@ Click Play or search Play scene in Ctrl+P to walk on the first terrain in the sc
 During play, press V to switch between first-person and third-person views. Third person shows a wireframe character proxy. Camera obstruction currently checks terrain only.
 
 Select an object and use Ctrl+P to add a box collider, change its size, toggle its trigger setting or remove it. Collider bounds appear in the viewport and edits support undo. Play mode uses scene colliders for character movement.
+
+To simulate an object, add a box collider through Ctrl+P, then choose Toggle dynamic box. Increase or decrease box mass and toggle box bounce from the same search. Dynamic boxes require unrotated root objects with positive scale. Play changes only the simulation snapshot. Stop restores the editor scene. Without terrain, Play spawns the character two units above the selected object or the origin.

@@ -87,6 +87,10 @@ impl BoxDynamics {
         self.bodies.get(&id)
     }
 
+    pub(crate) fn bodies(&self) -> impl Iterator<Item = &DynamicBox> {
+        self.bodies.values()
+    }
+
     pub fn remove(&mut self, id: u64) -> Option<DynamicBox> {
         self.bodies.remove(&id)
     }
@@ -249,6 +253,7 @@ mod tests {
                     object: 1,
                     half_extents: [10., 0.5, 10.],
                     trigger: false,
+                    body: None,
                 }],
             )
             .unwrap();

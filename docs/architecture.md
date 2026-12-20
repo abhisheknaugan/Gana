@@ -46,7 +46,7 @@ Reparenting in the editor preserves the world pose by default. The core computes
 
 ## Static assets
 
-Prefabs store one hierarchy in a separate file using the scene serializer. Capture resets the root transform and retains child local transforms. Linked instances store template IDs, scene IDs and hashes of the last applied name, transform, mesh, material and box collider. Scene format version 20 persists colliders and these links. Older scenes remain readable. Sync updates unchanged properties and preserves local overrides. Root transforms always control placement. Applying overrides retains template IDs and rejects stale source files. Structural changes and reparented members require a new instance. Nested prefab links remain unsupported.
+Prefabs store one hierarchy in a separate file using the scene serializer. Capture resets the root transform and retains child local transforms. Linked instances store template IDs, scene IDs and hashes of the last applied name, transform, mesh, material and box collider. Scene format version 21 persists colliders, optional body settings and these links. Older scenes remain readable. Sync updates unchanged properties and preserves local overrides. Root transforms always control placement. Applying overrides retains template IDs and rejects stale source files. Structural changes and reparented members require a new instance. Nested prefab links remain unsupported.
 
 The Windows editor checks linked file modification times and sizes every two seconds while idle. Updates for each file are applied together with scene undo. Missing or invalid files leave existing instances intact. Automatic sync can be disabled for the session. File writes require explicit confirmation and cannot be undone through scene undo.
 
@@ -205,6 +205,8 @@ Run cargo test --release -p gana_runtime collision_broadphase_benchmark -- --ign
 
 ## Translational box dynamics
 
-BoxDynamics advances world-axis-aligned translating boxes against a separate static CollisionWorld. It applies gravity, swept static contacts, restitution and friction. Dynamic pairs use a sorted X sweep and discrete contact correction in stable ID order. Dynamic boxes must not also be in the static world. Angular motion, general shapes, continuous dynamic contacts and scene authoring of dynamic bodies remain open. Dense overlaps can still be expensive.
+BoxDynamics advances world-axis-aligned translating boxes against a separate static CollisionWorld. It applies gravity, swept static contacts, restitution and friction. Dynamic pairs use a sorted X sweep and discrete contact correction in stable ID order. Dynamic boxes must not also be in the static world. Angular motion, general shapes and continuous dynamic contacts remain open. Dense overlaps can still be expensive.
 
 The release benchmark `cargo test --release -p gana_runtime separated_dynamic_boxes_benchmark -- --ignored --nocapture` measured 2.21 ms before the sweep and 49.5 us after it on one local run with 1024 separated stationary boxes over 50 steps. This synthetic case has no contacts or gravity and does not represent a crowded scene.
+
+Scene box colliders can carry optional body settings. Dynamic boxes must be unrotated roots with positive scale and cannot be triggers. Play sessions simulate them in a scene snapshot and update only that snapshot's positions. Character queries include the current dynamic boxes. Static geometry remains separate. Scene format 20 loads boxes as static, and older prefab hashes remain compatible when body settings are absent.

@@ -1527,6 +1527,21 @@
             "evidence": "crates/gana_runtime/src/dynamics.rs#dynamic_contacts_transfer_momentum_and_validate_atomically"
           },
           {
+            "name": "Author and simulate dynamic scene boxes in play mode",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_moves_dynamic_boxes_without_changing_editor_scene"
+          },
+          {
+            "name": "Query moving boxes during character movement",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#character_queries_moving_dynamic_boxes"
+          },
+          {
+            "name": "Round-trip dynamic body settings and prefab overrides",
+            "status": "done",
+            "evidence": "crates/gana_core/src/collider.rs#dynamic_box_settings_round_trip_and_reject_invalid_transforms"
+          },
+          {
             "name": "Add angular motion and general rigid body shapes",
             "status": "todo"
           }

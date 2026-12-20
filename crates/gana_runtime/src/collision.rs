@@ -85,6 +85,52 @@ pub struct CollisionWorld {
 }
 
 impl CollisionWorld {
+    pub(crate) fn dynamic_queries(bodies: &crate::BoxDynamics) -> Self {
+        let mut shapes: Vec<_> = bodies
+            .bodies()
+            .map(|body| {
+                let world = Affine {
+                    translation: body.position,
+                    ..Affine::default()
+                };
+                let inverse = Affine {
+                    translation: body.position.map(|v| -v),
+                    ..Affine::default()
+                };
+                let edges = std::array::from_fn(|i| {
+                    let mut edge = [0.; 3];
+                    edge[i] = body.half_extents[i];
+                    edge
+                });
+                Shape {
+                    spec: BoxCollider {
+                        object: body.id,
+                        half_extents: body.half_extents,
+                        trigger: false,
+                        body: None,
+                    },
+                    world,
+                    inverse,
+                    normal: Affine::default(),
+                    edges,
+                    bounds: [
+                        sub(body.position, body.half_extents),
+                        std::array::from_fn(|i| body.position[i] + body.half_extents[i]),
+                    ],
+                }
+            })
+            .collect();
+        shapes.sort_by(|a, b| {
+            a.bounds[0][0]
+                .total_cmp(&b.bounds[0][0])
+                .then(a.spec.object.cmp(&b.spec.object))
+        });
+        Self {
+            shapes,
+            overlaps: HashSet::new(),
+        }
+    }
+
     // Shapes are sorted by their minimum X coordinate during sync.
     fn candidates(&self, bounds: [V; 2]) -> impl Iterator<Item = &Shape> {
         self.shapes
@@ -415,16 +461,19 @@ mod tests {
                 object: 1,
                 half_extents: [1.; 3],
                 trigger: true,
+                body: None,
             },
             BoxCollider {
                 object: 2,
                 half_extents: [0.5; 3],
                 trigger: false,
+                body: None,
             },
             BoxCollider {
                 object: 3,
                 half_extents: [0.5; 3],
                 trigger: false,
+                body: None,
             },
         ];
         let mut world = CollisionWorld::default();
@@ -480,6 +529,7 @@ mod tests {
                     object: 3,
                     half_extents: [0.5; 3],
                     trigger: false,
+                    body: None,
                 }],
             )
             .unwrap();
@@ -513,6 +563,7 @@ mod tests {
                 object,
                 half_extents: [0.5; 3],
                 trigger: false,
+                body: None,
             })
             .collect();
         let mut world = CollisionWorld::default();
@@ -560,6 +611,7 @@ mod tests {
                 object: id,
                 half_extents: [0.5; 3],
                 trigger: true,
+                body: None,
             });
         }
         let mut world = CollisionWorld::default();

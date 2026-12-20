@@ -975,7 +975,12 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glLoadIdentity();
         glMultMatrixf(e.camera.view_matrix().as_ptr());
     }
-    let transforms = e.scene.world_transforms().unwrap_or_default();
+    let transforms = e
+        .play
+        .as_ref()
+        .map_or(&e.scene, |play| play.scene())
+        .world_transforms()
+        .unwrap_or_default();
     let frustum = Frustum::new(e.camera, vw as f32 / vh as f32);
     let visible: Vec<_> = LOD_HISTORY.with(|history| {
         let mut history = history.borrow_mut();
@@ -1784,6 +1789,26 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                         Field::Value(g, a),
                     );
                 }
+            }
+            if let Some(collider) = e.scene.box_colliders.iter().find(|c| c.object == o.id) {
+                let kind = if collider.trigger {
+                    "Box collider: trigger"
+                } else if collider.body.is_some() {
+                    "Box collider: dynamic"
+                } else {
+                    "Box collider: static"
+                };
+                label(base, x + 12., 530., kind, 0.75);
+                if let Some(body) = collider.body {
+                    label(
+                        base,
+                        x + 12.,
+                        552.,
+                        &format!("Mass: {:.2}", body.mass),
+                        0.65,
+                    );
+                }
+                label(base, x + 12., 576., "Ctrl+P to edit physics", 0.6);
             }
         }
     } else {

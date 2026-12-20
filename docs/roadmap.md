@@ -214,4 +214,4 @@ Click Play or search Play scene in Ctrl+P to start walking on terrain. Use WASD,
 
 The runtime can query transformed box colliders and report trigger enter and exit events. The editor can add and resize box colliders, toggle triggers and save them with scenes and prefabs. Play mode supports swept box queries and character movement against boxes. General shape casts and rigid body contact resolution remain open.
 
-The runtime also provides a translating box dynamics solver with gravity, static sweeps, friction and discrete dynamic contacts. Dynamic body authoring, angular motion and general rigid body shapes remain open. Query bounds filter raycasts and box casts before narrow-phase tests.
+The runtime also provides a translating box dynamics solver with gravity, static sweeps, friction and discrete dynamic contacts. Dynamic boxes can be authored in the editor and simulated in Play. Angular motion and general rigid body shapes remain open. Query bounds filter raycasts and box casts before narrow-phase tests.

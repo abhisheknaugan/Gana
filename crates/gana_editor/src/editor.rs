@@ -20,6 +20,10 @@ pub enum Command {
     RemoveBoxCollider,
     GrowBoxCollider,
     ShrinkBoxCollider,
+    ToggleDynamicBox,
+    IncreaseBoxMass,
+    DecreaseBoxMass,
+    ToggleBoxBounce,
     New,
     Open,
     Save,
@@ -120,7 +124,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 107] = [
+pub const COMMANDS: [(Command, &str, &str); 111] = [
     (Command::PlayScene, "Play scene", ""),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
@@ -130,6 +134,10 @@ pub const COMMANDS: [(Command, &str, &str); 107] = [
     (Command::RemoveBoxCollider, "Remove box collider", ""),
     (Command::GrowBoxCollider, "Increase box collider size", ""),
     (Command::ShrinkBoxCollider, "Decrease box collider size", ""),
+    (Command::ToggleDynamicBox, "Toggle dynamic box", ""),
+    (Command::IncreaseBoxMass, "Increase box mass", ""),
+    (Command::DecreaseBoxMass, "Decrease box mass", ""),
+    (Command::ToggleBoxBounce, "Toggle box bounce", ""),
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -495,16 +503,23 @@ impl Editor {
         }
         let result = (|| -> Result<gana_runtime::PlaySession, String> {
             let world = self.scene.world_transforms()?;
-            let (index, field) = self
-                .scene
-                .objects
-                .iter()
-                .enumerate()
-                .find_map(|(i, o)| o.mesh.and_then(|id| self.scene.terrain(id)).map(|f| (i, f)))
-                .ok_or("Add terrain before playing")?;
-            let height = field.surface_at(0., 0.).ok_or("Invalid terrain center")?.0;
-            let mut spawn = world[index].point([0., height, 0.]);
-            spawn[1] += 0.05;
+            let terrain =
+                self.scene.objects.iter().enumerate().find_map(|(i, o)| {
+                    o.mesh.and_then(|id| self.scene.terrain(id)).map(|f| (i, f))
+                });
+            let spawn = if let Some((index, field)) = terrain {
+                let height = field.surface_at(0., 0.).ok_or("Invalid terrain center")?.0;
+                let mut point = world[index].point([0., height, 0.]);
+                point[1] += 0.05;
+                point
+            } else {
+                let mut point = self
+                    .selected
+                    .and_then(|i| world.get(i))
+                    .map_or([0.; 3], |w| w.translation);
+                point[1] += 2.;
+                point
+            };
             let mut play = gana_runtime::PlaySession::new_with_colliders(
                 &self.scene,
                 spawn,
@@ -616,13 +631,19 @@ impl Editor {
                     object: object.id,
                     half_extents,
                     trigger: false,
+                    body: None,
                 };
                 collider.validate()?;
                 boxes.push(collider);
             } else {
                 let i = index.ok_or("Add a box collider first")?;
                 match action {
-                    1 => boxes[i].trigger = !boxes[i].trigger,
+                    1 => {
+                        if boxes[i].body.is_some() {
+                            return Err("Disable dynamic motion before enabling a trigger".into());
+                        }
+                        boxes[i].trigger = !boxes[i].trigger;
+                    }
                     2 => {
                         boxes.remove(i);
                     }
@@ -644,6 +665,56 @@ impl Editor {
                 self.status = "Box collider updated".into();
             }
             Ok(None) => self.status = "Object already has a box collider".into(),
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn edit_box_body(&mut self, action: u8) {
+        let result = (|| -> Result<Vec<gana_core::BoxCollider>, String> {
+            let object = self
+                .selected
+                .and_then(|i| self.scene.objects.get(i))
+                .ok_or("Select an object first")?;
+            let mut boxes = self.scene.box_colliders.clone();
+            let collider = boxes
+                .iter_mut()
+                .find(|c| c.object == object.id)
+                .ok_or("Add a box collider first")?;
+            match action {
+                0 if collider.body.is_some() => collider.body = None,
+                0 => {
+                    if collider.trigger
+                        || object.parent.is_some()
+                        || object.transform.rotation.iter().any(|v| *v != 0.)
+                        || object
+                            .transform
+                            .scale
+                            .iter()
+                            .any(|v| !(0.001..=1000.).contains(v))
+                    {
+                        return Err("Dynamic boxes need an unrotated root with positive scale and no trigger".into());
+                    }
+                    collider.body = Some(Default::default());
+                }
+                1..=3 => {
+                    let body = collider.body.as_mut().ok_or("Enable dynamic box first")?;
+                    match action {
+                        1 => body.mass = (body.mass * 2.).min(1e6),
+                        2 => body.mass = (body.mass * 0.5).max(0.001),
+                        _ => body.restitution = if body.restitution > 0. { 0. } else { 0.7 },
+                    }
+                }
+                _ => return Err("Invalid body action".into()),
+            }
+            collider.validate()?;
+            Ok(boxes)
+        })();
+        match result {
+            Ok(boxes) => {
+                self.checkpoint();
+                self.scene.box_colliders = boxes;
+                self.status = "Box body updated".into();
+            }
             Err(error) => self.status = error,
         }
     }
@@ -2913,6 +2984,25 @@ mod tests {
         assert_eq!(editor.scene, before);
         editor.undo();
         assert_eq!(editor.scene.box_colliders.len(), 2);
+    }
+
+    #[test]
+    fn dynamic_box_commands_are_undoable_and_reject_triggers() {
+        let mut editor = Editor::default();
+        editor.edit_box_collider(0);
+        editor.edit_box_body(0);
+        assert!(editor.scene.box_colliders[0].body.is_some());
+        editor.edit_box_body(1);
+        assert_eq!(editor.scene.box_colliders[0].body.unwrap().mass, 2.);
+        editor.edit_box_collider(1);
+        assert!(!editor.scene.box_colliders[0].trigger);
+        editor.undo();
+        assert_eq!(editor.scene.box_colliders[0].body.unwrap().mass, 1.);
+        editor.edit_box_body(0);
+        editor.edit_box_collider(1);
+        assert!(editor.scene.box_colliders[0].trigger);
+        editor.edit_box_body(0);
+        assert!(editor.scene.box_colliders[0].body.is_none());
     }
 
     #[test]
