@@ -9,6 +9,7 @@ mod cinematic;
 mod clock;
 mod collision;
 mod crash_report;
+mod dynamic_resolution;
 mod dynamics;
 mod environment;
 mod fragments;
@@ -17,6 +18,7 @@ mod graph_io;
 mod ik;
 mod input;
 mod interpolation;
+mod jobs;
 mod localization;
 mod morph;
 mod navigation;
@@ -55,6 +57,7 @@ pub use cinematic::{CameraInterpolation, CameraKey, CameraSequence, CinematicPos
 pub use clock::{FixedClock, StepPlan};
 pub use collision::{BoxCastHit, BoxCollider, ColliderHit, CollisionWorld, TriggerEvent};
 pub use crash_report::write_crash_report;
+pub use dynamic_resolution::{DynamicResolution, ResolutionSettings};
 pub use dynamics::{BoxDynamics, DistanceJoint, DynamicBox};
 pub use environment::{
     sky_radiance, sun_direction, HeightFog, Weather, WeatherKey, WeatherTimeline,
@@ -67,6 +70,7 @@ pub use graph::{
 pub use ik::{solve_two_bone, IkResult};
 pub use input::{Action, InputFrame, InputMap};
 pub use interpolation::{PoseInterpolator, RemotePose};
+pub use jobs::{CancelToken, Job, JobError, JobPool};
 pub use localization::{format_message, LocalizationCatalog, PluralForm, PluralRule};
 pub use morph::morph_vertices;
 pub use navigation::{

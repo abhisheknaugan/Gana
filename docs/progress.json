@@ -2842,6 +2842,11 @@
         "name": "Dynamic resolution",
         "checks": [
           {
+            "name": "Frame-time scale controller",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamic_resolution.rs#DynamicResolution"
+          },
+          {
             "name": "Implement, test and document Dynamic resolution",
             "status": "todo"
           }
@@ -2877,6 +2882,11 @@
       {
         "name": "CPU job scheduling",
         "checks": [
+          {
+            "name": "Bounded worker pool",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/jobs.rs#JobPool"
+          },
           {
             "name": "Implement, test and document CPU job scheduling",
             "status": "todo"

@@ -558,3 +558,11 @@ The Windows editor package workflow builds, tests, packages and verifies the edi
 ## Hierarchical depth
 
 The core can build a conservative max-depth pyramid from a forward-depth buffer. Bounds are only rejected when every covered sample is nearer, including clear pixels and odd-sized edges. Queries require the same view and frame; the editor currently uses its bounds hierarchy and frustum culling, without a GPU depth pass.
+
+## Dynamic resolution
+
+The runtime provides a frame-time controller with a smoothed timing history, hysteresis, bounded scale steps and a settling period. It returns render dimensions for the caller to apply. The current editor viewport does not yet render into a dynamically sized target.
+
+## CPU jobs
+
+The runtime offers a bounded worker pool for independent tasks. Jobs return typed results, support cooperative cancellation and isolate panics so workers can continue. A full queue returns an error to the caller.
