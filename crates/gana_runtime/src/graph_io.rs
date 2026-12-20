@@ -1,4 +1,5 @@
 use crate::{DataLink, ExecLink, ExecPort, Graph, GraphNode, NodeKind};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 const HEADER: &str = "gana-graph 1";
@@ -55,6 +56,7 @@ impl Graph {
             return Err("Unsupported graph format".into());
         }
         let mut graph = Self::default();
+        let mut positions = BTreeMap::new();
         for line in lines {
             let parts: Vec<_> = line.split_whitespace().collect();
             let invalid = || "Invalid graph record".to_string();
@@ -95,10 +97,26 @@ impl Graph {
                     to: number(to)?,
                     input: input.parse().map_err(|_| invalid())?,
                 }),
+                ["position", id, x, y] => {
+                    let id = number(id)?;
+                    let x: f32 = x.parse().map_err(|_| invalid())?;
+                    let y: f32 = y.parse().map_err(|_| invalid())?;
+                    if ![x, y].iter().all(|v| v.is_finite() && v.abs() <= 10000.)
+                        || positions.insert(id, [x, y]).is_some()
+                    {
+                        return Err(invalid());
+                    }
+                }
                 _ => return Err(invalid()),
             }
         }
         graph.compile()?;
+        if positions
+            .keys()
+            .any(|id| !graph.nodes.iter().any(|n| n.id == *id))
+        {
+            return Err("Position references a missing node".into());
+        }
         Ok(graph)
     }
 }

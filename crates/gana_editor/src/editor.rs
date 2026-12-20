@@ -44,7 +44,9 @@ pub enum Command {
     GraphDelete,
     GraphIncrease,
     GraphDecrease,
-    GraphPlay,
+    GraphBind,
+    GraphEditScene,
+    GraphUnbind,
     New,
     Open,
     Save,
@@ -145,7 +147,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 132] = [
+pub const COMMANDS: [(Command, &str, &str); 134] = [
     (Command::PlayScene, "Play scene", ""),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
@@ -179,7 +181,9 @@ pub const COMMANDS: [(Command, &str, &str); 132] = [
     (Command::GraphDelete, "Delete graph node", ""),
     (Command::GraphIncrease, "Increase graph value", ""),
     (Command::GraphDecrease, "Decrease graph value", ""),
-    (Command::GraphPlay, "Toggle graph in play", ""),
+    (Command::GraphBind, "Bind graph to scene", ""),
+    (Command::GraphEditScene, "Edit scene graph", ""),
+    (Command::GraphUnbind, "Remove scene graph", ""),
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -424,7 +428,6 @@ pub struct Drag {
 
 pub struct Editor {
     pub graph: crate::graph_editor::GraphEditor,
-    pub graph_in_play: bool,
     pub physics_debug: bool,
     pub play: Option<gana_runtime::PlaySession>,
     pub play_rig: gana_runtime::CameraRig,
@@ -481,7 +484,6 @@ impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
             graph: Default::default(),
-            graph_in_play: false,
             physics_debug: false,
             play: None,
             play_rig: Default::default(),
@@ -555,6 +557,32 @@ impl Editor {
         .into();
     }
 
+    pub fn bind_graph(&mut self) -> Result<(), String> {
+        let text = self.graph.encode()?;
+        if self.scene.visual_graph.as_ref() != Some(&text) {
+            self.checkpoint();
+            self.scene.visual_graph = Some(text);
+        }
+        Ok(())
+    }
+
+    pub fn edit_scene_graph(&mut self) -> Result<(), String> {
+        let text = self
+            .scene
+            .visual_graph
+            .as_deref()
+            .ok_or("Scene has no graph")?;
+        self.graph = crate::graph_editor::GraphEditor::decode(text)?;
+        Ok(())
+    }
+
+    pub fn unbind_graph(&mut self) {
+        if self.scene.visual_graph.is_some() {
+            self.checkpoint();
+            self.scene.visual_graph = None;
+        }
+    }
+
     pub fn start_play(&mut self) {
         if self.play.is_some() {
             return;
@@ -583,9 +611,6 @@ impl Editor {
                 spawn,
                 &self.scene.box_colliders,
             )?;
-            if self.graph_in_play {
-                play.attach_graph(&self.graph.graph)?;
-            }
             use gana_runtime::Action;
             for (key, action) in [
                 (65, Action::Left),
@@ -2992,6 +3017,24 @@ fn snap_value(value: f32, step: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_graph_binding_is_undoable_and_restores_canvas() {
+        let mut editor = Editor::default();
+        editor.graph.positions.insert(1, [100., 120.]);
+        editor.bind_graph().unwrap();
+        let saved = editor.scene.visual_graph.clone();
+        editor.unbind_graph();
+        assert!(editor.scene.visual_graph.is_none());
+        editor.undo();
+        assert_eq!(editor.scene.visual_graph, saved);
+        editor.graph.positions.clear();
+        editor.edit_scene_graph().unwrap();
+        assert_eq!(editor.graph.positions[&1], [100., 120.]);
+        editor.graph.graph.nodes[0].kind = gana_runtime::NodeKind::Number(f32::NAN);
+        assert!(editor.bind_graph().is_err());
+        assert_eq!(editor.scene.visual_graph, saved);
+    }
 
     #[test]
     fn dropping_to_terrain_preserves_parent_and_supports_undo() {

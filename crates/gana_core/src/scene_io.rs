@@ -6,9 +6,20 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 21";
+const HEADER: &str = "gana-scene 22";
+const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
+
+fn validate_visual_graph(text: &str) -> Result<(), String> {
+    if text.len() > MAX_VISUAL_GRAPH_BYTES
+        || !text.is_ascii()
+        || text.lines().next() != Some("gana-graph 1")
+    {
+        return Err("Invalid scene visual graph".into());
+    }
+    Ok(())
+}
 
 /// Write beside the destination and replace it only after the new data is complete.
 pub fn save(path: &Path, scene: &Scene) -> Result<(), String> {
@@ -67,6 +78,14 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         light.validate()?;
     }
     let mut out = format!("{HEADER}\n");
+    if let Some(graph) = &scene.visual_graph {
+        validate_visual_graph(graph)?;
+        out.push_str("visual-graph ");
+        for byte in graph.bytes() {
+            write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
+    }
     let [x, y, z, intensity, ambient] = scene.lighting.values();
     let quality = match scene.lighting.shadow_quality {
         ShadowQuality::Low => "low",
@@ -202,7 +221,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 21,
+        Some(HEADER) => 22,
+        Some("gana-scene 21") => 21,
         Some("gana-scene 20") => 20,
         Some("gana-scene 19") => 19,
         Some("gana-scene 18") => 18,
@@ -229,6 +249,30 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     let mut has_lighting = false;
     while let Some(line) = lines.next() {
         if line.trim().is_empty() {
+            continue;
+        }
+        if version >= 22 && line.starts_with("visual-graph ") {
+            if scene.visual_graph.is_some() {
+                return Err("Duplicate scene visual graph".into());
+            }
+            let hex = &line["visual-graph ".len()..];
+            if hex.len() > MAX_VISUAL_GRAPH_BYTES * 2 || hex.len() % 2 != 0 || !hex.is_ascii() {
+                return Err("Invalid scene visual graph".into());
+            }
+            let bytes: Result<Vec<_>, _> = hex
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    u8::from_str_radix(std::str::from_utf8(pair).map_err(|_| ())?, 16)
+                        .map_err(|_| ())
+                })
+                .collect();
+            let graph = String::from_utf8(bytes.map_err(|_| "Invalid scene visual graph")?)
+                .map_err(|_| "Invalid scene visual graph")?;
+            validate_visual_graph(&graph)?;
+            scene.visual_graph = Some(graph);
             continue;
         }
         if version >= 8 && line.starts_with("lighting ") {
@@ -576,6 +620,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scene_graph_round_trips_and_legacy_scenes_have_none() {
+        let scene = Scene {
+            visual_graph: Some("gana-graph 1\nnode 1 start\nposition 1 32 54\n".into()),
+            ..Default::default()
+        };
+        let text = encode(&scene).unwrap();
+        assert_eq!(decode(&text).unwrap(), scene);
+        let record = text
+            .lines()
+            .find(|l| l.starts_with("visual-graph "))
+            .unwrap();
+        assert!(decode(&format!("{text}{record}\n")).is_err());
+        assert!(decode(&text.replace(record, "visual-graph zz")).is_err());
+        let legacy = encode(&Scene::default())
+            .unwrap()
+            .replace("gana-scene 22", "gana-scene 21");
+        assert!(decode(&legacy).unwrap().visual_graph.is_none());
+    }
+
+    #[test]
     fn scenes_round_trip_more_than_the_preview_light_budget() {
         let mut scene = Scene {
             point_lights: vec![Default::default(); 12],
@@ -611,7 +675,7 @@ mod tests {
         assert!(decode(
             &encode(&Scene::default())
                 .unwrap()
-                .replace("gana-scene 21", "gana-scene 15")
+                .replace("gana-scene 22", "gana-scene 15")
         )
         .unwrap()
         .spot_lights

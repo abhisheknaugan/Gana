@@ -739,7 +739,7 @@ fn graph_file(hwnd: Handle, e: &mut Editor, save: bool) {
     }
 }
 
-fn graph_command(e: &mut Editor, command: Command) {
+fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
     use gana_runtime::{GraphEvent, NodeKind};
     e.graph.active = true;
     let kind = match command {
@@ -787,14 +787,30 @@ fn graph_command(e: &mut Editor, command: Command) {
             e.graph.delete_selected();
             "Selected node deleted".into()
         }
-        Command::GraphPlay => {
-            e.graph_in_play = !e.graph_in_play;
-            if e.graph_in_play {
-                "Graph enabled for next play session"
-            } else {
-                "Graph disabled for play"
-            }
-            .into()
+        Command::GraphBind => match e.bind_graph() {
+            Ok(()) => "Graph bound to scene".into(),
+            Err(error) => error,
+        },
+        Command::GraphEditScene
+            if e.graph.dirty
+                && unsafe {
+                    MessageBoxW(
+                        hwnd,
+                        wide("Discard unsaved graph changes?").as_ptr(),
+                        wide("gana").as_ptr(),
+                        0x24,
+                    ) != 6
+                } =>
+        {
+            "Graph unchanged".into()
+        }
+        Command::GraphEditScene => match e.edit_scene_graph() {
+            Ok(()) => "Scene graph opened".into(),
+            Err(error) => error,
+        },
+        Command::GraphUnbind => {
+            e.unbind_graph();
+            "Scene graph removed".into()
         }
         Command::GraphIncrease | Command::GraphDecrease => {
             e.graph
@@ -859,10 +875,12 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphAddGreater
         | Command::GraphAddBranch
         | Command::GraphAddEmit
-        | Command::GraphPlay
+        | Command::GraphBind
+        | Command::GraphEditScene
+        | Command::GraphUnbind
         | Command::GraphDelete
         | Command::GraphIncrease
-        | Command::GraphDecrease => graph_command(e, command),
+        | Command::GraphDecrease => graph_command(hwnd, e, command),
         Command::PlayScene => {
             e.start_play();
             if e.play.is_some() {

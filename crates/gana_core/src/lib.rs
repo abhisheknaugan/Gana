@@ -76,6 +76,8 @@ pub struct Scene {
     pub spot_lights: Vec<SpotLight>,
     pub terrains: Vec<TerrainAsset>,
     pub box_colliders: Vec<BoxCollider>,
+    /// Optional versioned visual graph and editor layout, validated by the runtime.
+    pub visual_graph: Option<String>,
 }
 
 #[cfg(test)]

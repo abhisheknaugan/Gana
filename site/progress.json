@@ -1668,6 +1668,11 @@
         "name": "Graph editor",
         "checks": [
           {
+            "name": "Bind and restore a scene graph with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#scene_graph_binding_is_undoable_and_restores_canvas"
+          },
+          {
             "name": "Move nodes and reject invalid layouts",
             "status": "done",
             "evidence": "crates/gana_editor/src/graph_editor.rs#dragging_and_invalid_layout_are_handled"
@@ -1742,6 +1747,11 @@
         "name": "Validation",
         "checks": [
           {
+            "name": "Preserve scene graphs and read older scenes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#scene_graph_round_trips_and_legacy_scenes_have_none"
+          },
+          {
             "name": "Reject cycles and missing or incompatible inputs",
             "status": "done",
             "evidence": "crates/gana_runtime/src/graph.rs#graph_rejects_wrong_types_cycles_and_missing_inputs"
@@ -1765,6 +1775,11 @@
       {
         "name": "Runtime execution",
         "checks": [
+          {
+            "name": "Start the saved scene graph and reject invalid programs",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#scene_graph_starts_from_saved_layout_and_rejects_invalid_programs"
+          },
           {
             "name": "Run graphs on fixed play ticks and preserve the previous graph on failure",
             "status": "done",

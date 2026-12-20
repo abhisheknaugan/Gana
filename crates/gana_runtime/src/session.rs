@@ -32,7 +32,7 @@ pub struct PlaySession {
 impl PlaySession {
     pub fn new(scene: &Scene, spawn: [f32; 3]) -> Result<Self, String> {
         scene.world_transforms()?;
-        Ok(Self {
+        let mut session = Self {
             scene: scene.clone(),
             clock: FixedClock::new(60., 8)?,
             input: InputMap::default(),
@@ -49,7 +49,11 @@ impl PlaySession {
             terrain: TerrainCollision::new(scene)?,
             graph: None,
             graph_signals: Vec::new(),
-        })
+        };
+        if let Some(text) = &scene.visual_graph {
+            session.attach_graph(&Graph::decode(text)?)?;
+        }
+        Ok(session)
     }
 
     pub fn new_with_colliders(
@@ -418,6 +422,24 @@ impl PlaySession {
 mod tests {
     use super::*;
     use crate::Action;
+
+    #[test]
+    fn scene_graph_starts_from_saved_layout_and_rejects_invalid_programs() {
+        let text = "gana-graph 1\nnode 1 start\nnode 2 emit 9\nexec 1 next 2\nposition 1 32 54\nposition 2 260 54\n";
+        let scene = Scene {
+            visual_graph: Some(text.into()),
+            ..Default::default()
+        };
+        let saved = gana_core::scene_io::encode(&scene).unwrap();
+        let restored = gana_core::scene_io::decode(&saved).unwrap();
+        let mut play = PlaySession::new(&restored, [0., 2., 0.]).unwrap();
+        assert_eq!(play.drain_graph_signals(), vec![9]);
+        let invalid = Scene {
+            visual_graph: Some(text.replace("position 2 260 54", "position 99 260 54")),
+            ..Default::default()
+        };
+        assert!(PlaySession::new(&invalid, [0.; 3]).is_err());
+    }
 
     #[test]
     fn play_graph_runs_on_fixed_ticks_and_rejects_invalid_replacement() {
