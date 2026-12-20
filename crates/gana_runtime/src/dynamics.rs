@@ -38,6 +38,14 @@ pub struct DynamicBox {
     pub friction: f32,
 }
 
+/// A fixed distance between the centers of two dynamic boxes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DistanceJoint {
+    pub a: u64,
+    pub b: u64,
+    pub distance: f32,
+}
+
 impl DynamicBox {
     fn validate(&self) -> Result<(), String> {
         if self.id == 0
@@ -68,6 +76,7 @@ impl DynamicBox {
 #[derive(Clone, Debug)]
 pub struct BoxDynamics {
     bodies: BTreeMap<u64, DynamicBox>,
+    joints: BTreeMap<(u64, u64), DistanceJoint>,
     gravity: V,
 }
 
@@ -75,6 +84,7 @@ impl Default for BoxDynamics {
     fn default() -> Self {
         Self {
             bodies: BTreeMap::new(),
+            joints: BTreeMap::new(),
             gravity: [0., -20., 0.],
         }
     }
@@ -107,7 +117,32 @@ impl BoxDynamics {
     }
 
     pub fn remove(&mut self, id: u64) -> Option<DynamicBox> {
+        self.joints.retain(|&(a, b), _| a != id && b != id);
         self.bodies.remove(&id)
+    }
+
+    pub fn add_distance_joint(&mut self, mut joint: DistanceJoint) -> Result<(), String> {
+        if joint.a == joint.b
+            || !self.bodies.contains_key(&joint.a)
+            || !self.bodies.contains_key(&joint.b)
+            || !(0.001..=1e6).contains(&joint.distance)
+            || self.joints.len() >= 1024
+        {
+            return Err("Invalid distance joint".into());
+        }
+        if joint.a > joint.b {
+            std::mem::swap(&mut joint.a, &mut joint.b);
+        }
+        let key = (joint.a, joint.b);
+        if self.joints.contains_key(&key) {
+            return Err("Duplicate distance joint".into());
+        }
+        self.joints.insert(key, joint);
+        Ok(())
+    }
+
+    pub fn remove_distance_joint(&mut self, a: u64, b: u64) -> Option<DistanceJoint> {
+        self.joints.remove(&(a.min(b), a.max(b)))
     }
 
     /// Advance atomically. Static colliders must exclude the dynamic bodies.
@@ -246,6 +281,28 @@ impl BoxDynamics {
                     b.velocity = add_scaled(b.velocity, tangent, friction * ib / speed);
                 }
             }
+            for joint in self.joints.values() {
+                let i = bodies.binary_search_by_key(&joint.a, |b| b.id).unwrap();
+                let j = bodies.binary_search_by_key(&joint.b, |b| b.id).unwrap();
+                let (left, right) = bodies.split_at_mut(j);
+                let (a, b) = (&mut left[i], &mut right[0]);
+                let delta: V = std::array::from_fn(|k| a.position[k] - b.position[k]);
+                let length = dot(delta, delta).sqrt();
+                let normal = if length > 1e-6 {
+                    delta.map(|v| v / length)
+                } else {
+                    [1., 0., 0.]
+                };
+                let ia = 1. / a.mass;
+                let ib = 1. / b.mass;
+                let correction = (length - joint.distance) / (ia + ib);
+                a.position = add_scaled(a.position, normal, -correction * ia);
+                b.position = add_scaled(b.position, normal, correction * ib);
+                let relative = std::array::from_fn(|k| a.velocity[k] - b.velocity[k]);
+                let impulse = -dot(relative, normal) / (ia + ib);
+                a.velocity = add_scaled(a.velocity, normal, impulse * ia);
+                b.velocity = add_scaled(b.velocity, normal, -impulse * ib);
+            }
         }
         for body in &bodies {
             body.validate()?;
@@ -273,6 +330,37 @@ mod tests {
             restitution: 0.,
             friction: 0.5,
         }
+    }
+
+    #[test]
+    fn distance_joints_preserve_length_and_are_removed_with_bodies() {
+        let mut dynamics = BoxDynamics::default();
+        dynamics.set_gravity([0.; 3]).unwrap();
+        dynamics.insert(body(1, [0.; 3], [0.; 3])).unwrap();
+        dynamics
+            .insert(body(2, [4., 0., 0.], [2., 0., 0.]))
+            .unwrap();
+        let joint = DistanceJoint {
+            a: 2,
+            b: 1,
+            distance: 3.,
+        };
+        dynamics.add_distance_joint(joint).unwrap();
+        assert!(dynamics.add_distance_joint(joint).is_err());
+        assert!(dynamics
+            .add_distance_joint(DistanceJoint {
+                a: 1,
+                b: 9,
+                distance: 1.
+            })
+            .is_err());
+        dynamics.step(&CollisionWorld::default(), 1. / 60.).unwrap();
+        let a = dynamics.body(1).unwrap();
+        let b = dynamics.body(2).unwrap();
+        assert!((b.position[0] - a.position[0] - 3.).abs() < 0.001);
+        assert!((b.velocity[0] - a.velocity[0]).abs() < 0.001);
+        dynamics.remove(1);
+        assert!(dynamics.remove_distance_joint(1, 2).is_none());
     }
 
     #[test]

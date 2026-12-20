@@ -24,6 +24,7 @@ pub enum Command {
     IncreaseBoxMass,
     DecreaseBoxMass,
     ToggleBoxBounce,
+    TogglePhysicsDebug,
     New,
     Open,
     Save,
@@ -124,7 +125,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 111] = [
+pub const COMMANDS: [(Command, &str, &str); 112] = [
     (Command::PlayScene, "Play scene", ""),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
@@ -138,6 +139,7 @@ pub const COMMANDS: [(Command, &str, &str); 111] = [
     (Command::IncreaseBoxMass, "Increase box mass", ""),
     (Command::DecreaseBoxMass, "Decrease box mass", ""),
     (Command::ToggleBoxBounce, "Toggle box bounce", ""),
+    (Command::TogglePhysicsDebug, "Toggle physics debug", ""),
     (Command::New, "New scene", "Ctrl+N"),
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
@@ -381,6 +383,7 @@ pub struct Drag {
 }
 
 pub struct Editor {
+    pub physics_debug: bool,
     pub play: Option<gana_runtime::PlaySession>,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
@@ -435,6 +438,7 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            physics_debug: false,
             play: None,
             play_rig: Default::default(),
             play_tick: None,
@@ -497,6 +501,16 @@ impl Default for Editor {
 }
 
 impl Editor {
+    pub fn toggle_physics_debug(&mut self) {
+        self.physics_debug = !self.physics_debug;
+        self.status = if self.physics_debug {
+            "Physics debug on"
+        } else {
+            "Physics debug off"
+        }
+        .into();
+    }
+
     pub fn start_play(&mut self) {
         if self.play.is_some() {
             return;
@@ -3034,6 +3048,20 @@ mod tests {
         assert!(editor.scene.box_colliders[0].trigger);
         editor.edit_box_body(0);
         assert!(editor.scene.box_colliders[0].body.is_none());
+    }
+
+    #[test]
+    fn physics_debug_does_not_modify_scene_or_undo() {
+        let mut editor = Editor::default();
+        editor.edit_box_collider(0);
+        let scene = editor.scene.clone();
+        let undo_count = editor.undo.len();
+        editor.toggle_physics_debug();
+        assert!(editor.physics_debug);
+        editor.toggle_physics_debug();
+        assert!(!editor.physics_debug);
+        assert_eq!(editor.scene, scene);
+        assert_eq!(editor.undo.len(), undo_count);
     }
 
     #[test]

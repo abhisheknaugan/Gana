@@ -80,3 +80,5 @@ Select an object and use Ctrl+P to add a box collider, change its size, toggle i
 To simulate an object, add a box collider through Ctrl+P, then choose Toggle dynamic box. Increase or decrease box mass and toggle box bounce from the same search. Dynamic boxes require unrotated leaf root objects with positive scale and no terrain. Play changes only the simulation snapshot. Stop restores the editor scene. Without terrain, Play spawns the character two units above the selected object or the origin.
 
 During Play, box trigger transitions appear in the status bar. Trigger events are generated for dynamic boxes crossing static trigger volumes.
+
+Search Toggle physics debug in Ctrl+P to show all box collider bounds. Trigger bounds are dimmer. Toggle it again to return to showing only the selected collider.

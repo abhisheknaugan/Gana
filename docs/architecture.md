@@ -218,3 +218,9 @@ Runtime terrain queries cache heightfields and world transforms for each play se
 ## Cached terrain queries
 
 The cached_terrain_query_benchmark compares the old scene query with the cached query. One release run of 1000 identical queries with 1000 unrelated scene objects took 141.30 ms uncached and 55.3 us cached. Cache construction is excluded. This synthetic result does not measure varied terrain or full frame time.
+
+## Distance constraints and physics inspection
+
+BoxDynamics supports fixed distances between the centers of two dynamic boxes. Constraints are solved in stable ID order with the contact iterations. Removing a body removes its joints. These translational constraints have no angular motion or static anchors, and their corrections can conflict with static geometry. Scene authoring for joints remains open.
+
+The editor can draw all box collider bounds in edit and play modes. Trigger bounds use a dimmer line. The overlay is a view setting and does not change the scene or undo history.

@@ -733,6 +733,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::IncreaseBoxMass => e.edit_box_body(1),
         Command::DecreaseBoxMass => e.edit_box_body(2),
         Command::ToggleBoxBounce => e.edit_box_body(3),
+        Command::TogglePhysicsDebug => e.toggle_physics_debug(),
         Command::New => new_scene(hwnd, e),
         Command::Open => open(hwnd, e),
         Command::Save => {

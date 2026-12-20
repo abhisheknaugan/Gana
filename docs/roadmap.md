@@ -217,3 +217,5 @@ The runtime can query transformed box colliders and report trigger enter and exi
 The runtime also provides a translating box dynamics solver with gravity, static sweeps, friction and discrete dynamic contacts. Dynamic boxes can be authored in the editor and simulated in Play. Angular motion and general rigid body shapes remain open. Query bounds filter raycasts and box casts before narrow-phase tests.
 
 Dynamic boxes now land on heightfield terrain using sampled contacts. Runtime character movement uses cached terrain transforms. General rigid body terrain contacts remain open.
+
+The runtime supports fixed-distance constraints between dynamic box centers. The editor can show all collider bounds with Toggle physics debug. Joint authoring, angular constraints and contact diagnostics remain open.

@@ -682,20 +682,32 @@ fn world(
             glPopMatrix();
         }
     }
-    if let Some(index) = e.selected.filter(|_| e.play.is_none()) {
-        if let Some(collider) = e
+    if e.physics_debug || (e.selected.is_some() && e.play.is_none()) {
+        let selected = e
+            .selected
+            .and_then(|i| e.scene.objects.get(i))
+            .map(|o| o.id);
+        let indices: HashMap<_, _> = e
             .scene
             .objects
-            .get(index)
-            .and_then(|o| e.scene.box_colliders.iter().find(|c| c.object == o.id))
-        {
-            if let Some(world) = transforms.get(index) {
+            .iter()
+            .enumerate()
+            .map(|(i, o)| (o.id, i))
+            .collect();
+        for collider in &e.scene.box_colliders {
+            if !e.physics_debug && selected != Some(collider.object) {
+                continue;
+            }
+            if let Some(world) = indices
+                .get(&collider.object)
+                .and_then(|i| transforms.get(*i))
+            {
                 unsafe {
                     glPushMatrix();
                     glMultMatrixf(world.matrix().as_ptr());
                     glBegin(LINES);
                 }
-                color(0.9);
+                color(if collider.trigger { 0.5 } else { 0.9 });
                 let corner = |bits: usize| {
                     std::array::from_fn(|i| {
                         if bits & (1 << i) == 0 {
