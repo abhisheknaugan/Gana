@@ -2870,6 +2870,11 @@
         "name": "Indirect lighting",
         "checks": [
           {
+            "name": "Diffuse spherical harmonic probe grid",
+            "status": "done",
+            "evidence": "crates/gana_core/src/light_probes.rs#ProbeGrid"
+          },
+          {
             "name": "Implement, test and document Indirect lighting",
             "status": "todo"
           }

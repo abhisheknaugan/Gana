@@ -586,3 +586,7 @@ Use `python tools/compare_benchmarks.py baseline.json candidate.json` to compare
 ## Virtual texture residency
 
 The runtime tracks tiled texture requests, coarse mip fallback and physical slots with pinned roots and least recently used eviction. The caller owns GPU page uploads and page table updates. Sparse GPU texture sampling remains to be implemented.
+
+## Diffuse light probes
+
+The core projects weighted linear radiance samples into second-order spherical harmonics and interpolates probes in a regular grid. Irradiance evaluation applies cosine convolution. Probe baking, scene persistence and viewport shading integration remain open.
