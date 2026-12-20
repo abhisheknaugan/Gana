@@ -135,3 +135,5 @@ The preview reuses unchanged instance transforms. Use `--instancing-unshadowed-s
 The Windows preview also batches repeated shadow casters. Use `--shadow-buffer-smoke-test` to compare the shadow path and `--shadow-buffer-bench` in a release build to measure rebuilds.
 
 The Windows preview uses three directional shadow cascades with distance blending. Run `cargo run -p gana_editor -- --cascade-smoke-test` to check shadows at three distances.
+
+Use `cargo run --release -p gana_editor -- --cascade-bench` to measure stationary and moving shadow cache costs on Windows.

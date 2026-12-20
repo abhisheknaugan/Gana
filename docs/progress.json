@@ -822,6 +822,11 @@
             "evidence": "crates/gana_editor/src/windows.rs#cascade_smoke"
           },
           {
+            "name": "Measure stationary and moving cascade cache costs",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#cascade_bench"
+          },
+          {
             "name": "Cascaded production shadows",
             "status": "todo"
           }

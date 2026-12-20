@@ -33,6 +33,24 @@ struct Map {
 thread_local! {
     static MAPS: RefCell<Option<Vec<Map>>> = const { RefCell::new(None) };
     static FAILED_SIZE: Cell<Option<i32>> = const { Cell::new(None) };
+    static STATS: Cell<Stats> = const { Cell::new(Stats { input_hits: 0, fits: 0, rebuilds: 0 }) };
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stats {
+    pub input_hits: usize,
+    pub fits: usize,
+    pub rebuilds: usize,
+}
+
+pub fn stats() -> Stats {
+    STATS.get()
+}
+
+fn record(update: impl FnOnce(&mut Stats)) {
+    let mut stats = STATS.get();
+    update(&mut stats);
+    STATS.set(stats);
 }
 
 unsafe fn initialize(size: i32) -> Option<Map> {
@@ -365,6 +383,7 @@ pub fn update(
         }
         let input_key = input.finish();
         if maps.iter().all(|map| map.input_key == Some(input_key) && map.key.is_some()) {
+            record(|s| s.input_hits += 1);
             return;
         }
         let bias = [
@@ -374,6 +393,7 @@ pub fn update(
         for (index, map) in maps.iter_mut().enumerate() {
             // Overlap slices by ten percent for blending at boundaries.
             let near = if index == 0 { Frustum::NEAR } else { SPLITS[index - 1] * 0.9 };
+            record(|s| s.fits += 1);
             let clip = if count == 1 {
                 fit(scene, transforms)
             } else {
@@ -413,6 +433,7 @@ pub fn update(
                 (map.bind)(FRAMEBUFFER, 0);
             }
             map.key = Some(key);
+            record(|s| s.rebuilds += 1);
         }
     });
 }

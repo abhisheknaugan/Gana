@@ -60,6 +60,7 @@ struct Window {
     lighting_smoke: bool,
     shadow_smoke: bool,
     cascade_smoke: bool,
+    cascade_bench: bool,
     shadow_buffer_smoke: bool,
     shadow_buffer_bench: bool,
     shadow_bench: bool,
@@ -975,7 +976,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     wglMakeCurrent(win.dc, win.rc);
                     let (w, h) = dimensions(hwnd);
                     render::draw(&win.editor, w, h, win.font);
-                    if win.instance_bench && !win.shadow_buffer_bench && !win.painted {
+                    if win.instance_bench && !win.shadow_buffer_bench && !win.cascade_bench && !win.painted {
                         for individual in [false, true] {
                             instancing::force_off(individual);
                             render::draw(&win.editor, w, h, win.font);
@@ -997,6 +998,36 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if instancing::draw_count() == 0 {
                             win.smoke_error = Some("Benchmark could not draw instances".into());
                         }
+                    }
+                    if win.cascade_bench && !win.painted {
+                        let original = win.editor.camera;
+                        for moving in [false, true] {
+                            render::draw(&win.editor, w, h, win.font);
+                            glFinish();
+                            let before = shadows::stats();
+                            let mut samples = Vec::new();
+                            for i in 0..15 {
+                                if moving {
+                                    win.editor.camera.position.0 = original.position.0 + (i + 1) as f32 * 2.;
+                                }
+                                glFinish();
+                                let start = Instant::now();
+                                render::draw(&win.editor, w, h, win.font);
+                                glFinish();
+                                samples.push(start.elapsed());
+                            }
+                            let after = shadows::stats();
+                            samples.sort_unstable();
+                            println!("Cascade frame benchmark -- {} median {:.3} ms, max {:.3} ms, cache hits {}, fits {}, rebuilds {}",
+                                if moving { "moving" } else { "stationary" },
+                                samples[7].as_secs_f64() * 1000., samples[14].as_secs_f64() * 1000.,
+                                after.input_hits - before.input_hits, after.fits - before.fits, after.rebuilds - before.rebuilds);
+                            if (!moving && (after.input_hits - before.input_hits != 15 || after.rebuilds != before.rebuilds))
+                                || (moving && after.rebuilds <= before.rebuilds) {
+                                win.smoke_error = Some("Cascade cache did not behave as expected".into());
+                            }
+                        }
+                        win.editor.camera = original;
                     }
                     if win.shadow_buffer_bench && !win.painted {
                         let transforms = win.editor.scene.world_transforms().unwrap_or_default();
@@ -1800,8 +1831,10 @@ fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
     }
 }
 pub fn run() -> Result<(), String> {
+    let cascade_bench = std::env::args().any(|a| a == "--cascade-bench");
     let shadow_buffer_bench = std::env::args().any(|a| a == "--shadow-buffer-bench");
-    let instance_bench = shadow_buffer_bench || std::env::args().any(|a| a == "--instancing-bench");
+    let instance_bench =
+        cascade_bench || shadow_buffer_bench || std::env::args().any(|a| a == "--instancing-bench");
     let unshadowed_instance_smoke =
         std::env::args().any(|a| a == "--instancing-unshadowed-smoke-test");
     let shadow_buffer_smoke = std::env::args().any(|a| a == "--shadow-buffer-smoke-test");
@@ -1817,6 +1850,7 @@ pub fn run() -> Result<(), String> {
     let project_smoke = std::env::args().any(|a| a == "--project-assets-smoke-test");
     let smooth_smoke = std::env::args().any(|a| a == "--smooth-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
+    let cascade_bench = std::env::args().any(|a| a == "--cascade-bench");
     let cascade_smoke = std::env::args().any(|a| a == "--cascade-smoke-test");
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
@@ -1977,7 +2011,7 @@ pub fn run() -> Result<(), String> {
         use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
         editor.scene = Scene::default();
         editor.selected = None;
-        editor.scene.lighting.shadows = shadow_buffer_bench;
+        editor.scene.lighting.shadows = shadow_buffer_bench || cascade_bench;
         let side = if instance_bench { 8u32 } else { 24u32 };
         let mut vertices = Vec::new();
         let mut triangles = Vec::new();
@@ -2134,6 +2168,7 @@ pub fn run() -> Result<(), String> {
                 lighting_smoke,
                 shadow_smoke,
                 cascade_smoke,
+                cascade_bench,
                 shadow_buffer_smoke,
                 shadow_buffer_bench,
                 shadow_bench,

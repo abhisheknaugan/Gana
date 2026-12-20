@@ -167,3 +167,5 @@ The Windows preview instances repeated imported meshes with matching LOD assets.
 The preview caches instance transforms and updates small changes by range. Standalone renderer integration remains open.
 
 The Windows shadow pass uses indexed and instanced submission for imported meshes. Cascaded preview shadows are available. Standalone runtime integration remains open.
+
+Cascade cache diagnostics and a moving-camera benchmark are available in the Windows preview.

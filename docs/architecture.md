@@ -140,3 +140,5 @@ Run `cargo run -p gana_editor -- --shadow-buffer-smoke-test` on Windows to compa
 Shadow fitting projects each transformed box using its center and axis extents. The test compares this result with all eight corners, including shear and reflections.
 
 Run `cargo run -p gana_editor -- --cascade-smoke-test` on Windows to verify visible shadows at three distances. Shadow rebuild benchmarks now include all cascades.
+
+The cascade cache records input hits, projection fits and map rebuilds. Run `cargo run --release -p gana_editor -- --cascade-bench` on Windows to compare stationary and moving camera frames. One local NVIDIA OpenGL 4.6 run on 1,024 repeated grid meshes measured 0.671 ms stationary and 1.546 ms moving median across 15 GPU-synchronized frames. Stationary frames reused all maps; moving frames rebuilt all three. This synthetic result includes editor rendering and does not establish production world performance.
