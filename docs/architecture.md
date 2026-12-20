@@ -298,3 +298,7 @@ WorldOrigin tracks a double-precision origin and converts between world coordina
 ## Terrain chunk surfaces
 
 Terrain chunks can attach the full heightfield surface using matching global UVs. Texture clones share immutable pixel storage, so chunks do not duplicate the underlying texture pixels. The surface must be rebuilt after terrain paint or layer changes.
+
+## Terrain render cache
+
+TerrainRenderCache retains CPU meshes across camera updates. Height edits rebuild affected chunks and surface changes refresh the shared surface and chunk UVs. A renderer can consume its meshes without regenerating unchanged geometry.

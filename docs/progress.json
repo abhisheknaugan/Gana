@@ -1928,6 +1928,11 @@
         "name": "Terrain streaming",
         "checks": [
           {
+            "name": "Cache renderable terrain chunk meshes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#render_cache_retains_meshes_and_refreshes_changed_surfaces"
+          },
+          {
             "name": "Build textured terrain chunk meshes with shared pixels",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain_chunks.rs#chunk_surfaces_share_pixels_and_keep_full_field_uvs"

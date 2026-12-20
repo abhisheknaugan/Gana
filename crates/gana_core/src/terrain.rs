@@ -11,7 +11,8 @@ mod layers;
 #[path = "terrain_paths.rs"]
 mod paths;
 pub use chunks::{
-    TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate, TerrainSurface,
+    TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate, TerrainRenderCache,
+    TerrainSurface,
 };
 pub use generation::TerrainNoise;
 

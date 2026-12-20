@@ -1,7 +1,8 @@
 //! CPU-side terrain tiles for a future streaming renderer.
 use super::HeightField;
 use crate::{Material, Mesh, Texture};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerrainChunkGrid {
@@ -33,6 +34,86 @@ pub struct TerrainSurface {
     materials: Vec<Material>,
     textures: Vec<Texture>,
     material_textures: Vec<Option<u32>>,
+}
+
+/// Retains renderable CPU meshes for nearby terrain chunks.
+pub struct TerrainRenderCache {
+    chunks: TerrainChunkCache,
+    surface: TerrainSurface,
+    meshes: BTreeMap<[usize; 2], (u32, Arc<Mesh>)>,
+}
+
+impl TerrainRenderCache {
+    pub fn new(field: &HeightField, cells: usize) -> Result<Self, String> {
+        Ok(Self {
+            chunks: TerrainChunkCache::new(field, cells)?,
+            surface: TerrainSurface::new(field)?,
+            meshes: BTreeMap::new(),
+        })
+    }
+
+    pub fn meshes(&self) -> impl Iterator<Item = ([usize; 2], &Mesh)> {
+        self.meshes
+            .iter()
+            .map(|(&coord, (_, mesh))| (coord, mesh.as_ref()))
+    }
+
+    /// Set surface_changed after painting or changing layer textures.
+    pub fn update(
+        &mut self,
+        field: &HeightField,
+        camera: [f32; 3],
+        radius: f32,
+        dirty: Option<[[usize; 2]; 2]>,
+        surface_changed: bool,
+    ) -> Result<TerrainChunkUpdate, String> {
+        let dirty = if surface_changed {
+            let (width, depth, _) = field.dimensions();
+            Some([[0, 0], [width - 1, depth - 1]])
+        } else {
+            dirty
+        };
+        let dirty_chunks: HashSet<_> = dirty
+            .into_iter()
+            .flat_map(|bounds| self.chunks.grid().affected(bounds))
+            .collect();
+        let next_surface = if surface_changed {
+            Some(TerrainSurface::new(field)?)
+        } else {
+            None
+        };
+        self.chunks.update(field, camera, radius, dirty)?;
+        let surface = next_surface.as_ref().unwrap_or(&self.surface);
+        let mut rebuilt = Vec::new();
+        for chunk in self.chunks.chunks() {
+            if surface_changed
+                || dirty_chunks.contains(&chunk.coordinate)
+                || self
+                    .meshes
+                    .get(&chunk.coordinate)
+                    .is_none_or(|(lod, _)| *lod != chunk.lod)
+            {
+                rebuilt.push((
+                    chunk.coordinate,
+                    (chunk.lod, Arc::new(chunk.render_mesh(surface)?)),
+                ));
+            }
+        }
+        let old_count = self.meshes.len();
+        let active: HashSet<_> = self.chunks.chunks().map(|chunk| chunk.coordinate).collect();
+        self.meshes.retain(|coord, _| active.contains(coord));
+        let removed = old_count - self.meshes.len();
+        let built = rebuilt.len();
+        self.meshes.extend(rebuilt);
+        if let Some(surface) = next_surface {
+            self.surface = surface;
+        }
+        Ok(TerrainChunkUpdate {
+            built,
+            removed,
+            retained: self.meshes.len() - built,
+        })
+    }
 }
 
 impl TerrainSurface {
@@ -329,6 +410,27 @@ impl TerrainChunkGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn render_cache_retains_meshes_and_refreshes_changed_surfaces() {
+        let mut field = HeightField::flat(65, 65, 1., 0.).unwrap();
+        let mut cache = TerrainRenderCache::new(&field, 16).unwrap();
+        let first = cache.update(&field, [0.; 3], 100., None, false).unwrap();
+        assert_eq!(first.built, 16);
+        let before = cache.meshes().next().unwrap().1 as *const Mesh;
+        let same = cache.update(&field, [0.; 3], 100., None, false).unwrap();
+        assert_eq!(same.retained, 16);
+        assert_eq!(before, cache.meshes().next().unwrap().1 as *const Mesh);
+        field.paint([0., 0.], 4., 1., 1).unwrap();
+        let painted = cache.update(&field, [0.; 3], 100., None, true).unwrap();
+        assert_eq!(painted.built, 16);
+        assert!(cache.meshes().all(|(_, mesh)| !mesh.textures().is_empty()));
+        let moved = cache
+            .update(&field, [1000., 0., 1000.], 10., None, false)
+            .unwrap();
+        assert_eq!(moved.removed, 16);
+        assert_eq!(cache.meshes().count(), 0);
+    }
 
     #[test]
     fn chunk_surfaces_share_pixels_and_keep_full_field_uvs() {
