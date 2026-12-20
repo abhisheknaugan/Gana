@@ -410,3 +410,19 @@ Character import supports sparse position and normal blend shape deltas and anim
 ## Character preview
 
 Use Ctrl+P and choose Preview animated character to open the first skinned node in a glTF or GLB file. The isolated preview supports play, pause, clip selection and closing without changing the scene. The example is examples/assets/animated-character.gltf. Preview deformation currently runs on the CPU and refreshes the OpenGL buffer.
+
+## Spatial audio mixer
+
+The runtime mixer supports bounded voices, stereo output, spatial panning, distance attenuation, doppler and linear resampling. Listener and source inputs are validated.
+
+## Audio buses
+
+Effects, music and voice buses have independent gains. The mixer applies a master gain, bounded feedback delay and output clipping.
+
+## Audio zones
+
+Spherical zones blend reverb settings by listener distance. The strongest overlapping zone wins.
+
+## Wave audio import
+
+The WAV importer supports mono and stereo PCM at 8, 16, 24 and 32 bits and 32-bit float. It validates RIFF chunks and sample layout.

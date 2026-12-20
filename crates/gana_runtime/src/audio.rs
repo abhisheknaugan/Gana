@@ -1,0 +1,440 @@
+use gana_core::AudioClip;
+
+type V = [f32; 3];
+fn sub(a: V, b: V) -> V {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn dot(a: V, b: V) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+fn length(v: V) -> f32 {
+    dot(v, v).sqrt()
+}
+fn finite(v: V) -> bool {
+    v.iter().all(|x| x.is_finite() && x.abs() <= 1e9)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioBus {
+    Effects,
+    Music,
+    Voice,
+}
+impl AudioBus {
+    fn index(self) -> usize {
+        match self {
+            Self::Effects => 0,
+            Self::Music => 1,
+            Self::Voice => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Listener {
+    pub position: V,
+    pub velocity: V,
+    pub right: V,
+}
+impl Default for Listener {
+    fn default() -> Self {
+        Self {
+            position: [0.; 3],
+            velocity: [0.; 3],
+            right: [1., 0., 0.],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SpatialSource {
+    pub position: V,
+    pub velocity: V,
+    pub min_distance: f32,
+    pub max_distance: f32,
+}
+impl SpatialSource {
+    fn validate(self) -> bool {
+        finite(self.position)
+            && finite(self.velocity)
+            && self.min_distance.is_finite()
+            && self.max_distance.is_finite()
+            && self.min_distance > 0.
+            && self.max_distance > self.min_distance
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct VoiceSettings {
+    pub bus: AudioBus,
+    pub gain: f32,
+    pub pitch: f32,
+    pub looping: bool,
+    pub spatial: Option<SpatialSource>,
+}
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            bus: AudioBus::Effects,
+            gain: 1.,
+            pitch: 1.,
+            looping: false,
+            spatial: None,
+        }
+    }
+}
+impl VoiceSettings {
+    fn validate(self) -> bool {
+        self.gain.is_finite()
+            && (0. ..=4.).contains(&self.gain)
+            && self.pitch.is_finite()
+            && (0.125..=8.).contains(&self.pitch)
+            && self.spatial.is_none_or(SpatialSource::validate)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoiceHandle {
+    slot: usize,
+    generation: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AudioZone {
+    pub center: [f32; 3],
+    pub inner_radius: f32,
+    pub outer_radius: f32,
+    pub wet: f32,
+    pub feedback: f32,
+}
+struct Voice {
+    clip: AudioClip,
+    settings: VoiceSettings,
+    cursor: f64,
+}
+struct Slot {
+    generation: u32,
+    voice: Option<Voice>,
+}
+
+/// A bounded stereo PCM mixer. Rendering does not allocate.
+pub struct AudioMixer {
+    rate: u32,
+    slots: Vec<Slot>,
+    listener: Listener,
+    master: f32,
+    buses: [f32; 3],
+    delay: Vec<[f32; 2]>,
+    delay_cursor: usize,
+    wet: f32,
+    feedback: f32,
+    zones: Vec<AudioZone>,
+}
+
+impl AudioMixer {
+    pub fn new(rate: u32, max_voices: usize) -> Result<Self, String> {
+        if !(8_000..=192_000).contains(&rate) || !(1..=1024).contains(&max_voices) {
+            return Err("Invalid audio mixer configuration".into());
+        }
+        Ok(Self {
+            rate,
+            slots: (0..max_voices)
+                .map(|_| Slot {
+                    generation: 0,
+                    voice: None,
+                })
+                .collect(),
+            listener: Listener::default(),
+            master: 1.,
+            buses: [1.; 3],
+            delay: vec![[0.; 2]; (rate as f32 * 0.071) as usize],
+            delay_cursor: 0,
+            wet: 0.,
+            feedback: 0.35,
+            zones: Vec::new(),
+        })
+    }
+    pub fn set_listener(&mut self, mut listener: Listener) -> Result<(), String> {
+        let n = length(listener.right);
+        if !finite(listener.position) || !finite(listener.velocity) || !n.is_finite() || n < 1e-6 {
+            return Err("Invalid audio listener".into());
+        }
+        listener.right = listener.right.map(|v| v / n);
+        self.listener = listener;
+        Ok(())
+    }
+    pub fn set_master(&mut self, gain: f32) -> Result<(), String> {
+        if !gain.is_finite() || !(0. ..=4.).contains(&gain) {
+            return Err("Invalid master gain".into());
+        }
+        self.master = gain;
+        Ok(())
+    }
+    pub fn set_bus(&mut self, bus: AudioBus, gain: f32) -> Result<(), String> {
+        if !gain.is_finite() || !(0. ..=4.).contains(&gain) {
+            return Err("Invalid bus gain".into());
+        }
+        self.buses[bus.index()] = gain;
+        Ok(())
+    }
+    pub fn set_reverb(&mut self, wet: f32, feedback: f32) -> Result<(), String> {
+        if !wet.is_finite()
+            || !feedback.is_finite()
+            || !(0. ..=1.).contains(&wet)
+            || !(0. ..=0.95).contains(&feedback)
+        {
+            return Err("Invalid reverb settings".into());
+        }
+        self.wet = wet;
+        self.feedback = feedback;
+        Ok(())
+    }
+
+    /// The strongest overlapping zone controls the listener's reverb.
+    pub fn set_zones(&mut self, zones: Vec<AudioZone>) -> Result<(), String> {
+        if zones.len() > 128
+            || zones.iter().any(|z| {
+                !finite(z.center)
+                    || !z.inner_radius.is_finite()
+                    || !z.outer_radius.is_finite()
+                    || z.inner_radius < 0.
+                    || z.outer_radius <= z.inner_radius
+                    || !z.wet.is_finite()
+                    || !(0. ..=1.).contains(&z.wet)
+                    || !z.feedback.is_finite()
+                    || !(0. ..=0.95).contains(&z.feedback)
+            })
+        {
+            return Err("Invalid audio zone".into());
+        }
+        self.zones = zones;
+        Ok(())
+    }
+    pub fn play(
+        &mut self,
+        clip: AudioClip,
+        settings: VoiceSettings,
+    ) -> Result<VoiceHandle, String> {
+        if !settings.validate() {
+            return Err("Invalid voice settings".into());
+        }
+        let (index, slot) = self
+            .slots
+            .iter_mut()
+            .enumerate()
+            .find(|(_, s)| s.voice.is_none())
+            .ok_or("Audio voice limit reached")?;
+        slot.generation = slot.generation.wrapping_add(1).max(1);
+        slot.voice = Some(Voice {
+            clip,
+            settings,
+            cursor: 0.,
+        });
+        Ok(VoiceHandle {
+            slot: index,
+            generation: slot.generation,
+        })
+    }
+    pub fn stop(&mut self, handle: VoiceHandle) -> bool {
+        let Some(slot) = self.slots.get_mut(handle.slot) else {
+            return false;
+        };
+        if slot.generation != handle.generation {
+            return false;
+        }
+        slot.voice.take().is_some()
+    }
+    pub fn update(&mut self, handle: VoiceHandle, settings: VoiceSettings) -> Result<(), String> {
+        if !settings.validate() {
+            return Err("Invalid voice settings".into());
+        }
+        let slot = self
+            .slots
+            .get_mut(handle.slot)
+            .filter(|s| s.generation == handle.generation)
+            .ok_or("Stale audio voice")?;
+        slot.voice.as_mut().ok_or("Audio voice has ended")?.settings = settings;
+        Ok(())
+    }
+    /// Fill interleaved stereo frames. Sources are linearly resampled.
+    pub fn render(&mut self, output: &mut [f32]) -> Result<(), String> {
+        if !output.len().is_multiple_of(2) {
+            return Err("Stereo output must contain complete frames".into());
+        }
+        output.fill(0.);
+        let listener = self.listener;
+        let mut strength = 0.;
+        let mut wet = self.wet;
+        let mut feedback = self.feedback;
+        for zone in &self.zones {
+            let distance = length(sub(listener.position, zone.center));
+            let t = ((distance - zone.inner_radius) / (zone.outer_radius - zone.inner_radius))
+                .clamp(0., 1.);
+            let weight = 1. - t * t * (3. - 2. * t);
+            if weight > strength {
+                strength = weight;
+                wet = self.wet * (1. - weight) + zone.wet * weight;
+                feedback = self.feedback * (1. - weight) + zone.feedback * weight;
+            }
+        }
+        for slot in &mut self.slots {
+            let Some(voice) = &mut slot.voice else {
+                continue;
+            };
+            let settings = voice.settings;
+            let mut gain = settings.gain * self.buses[settings.bus.index()];
+            let mut pan = 0.;
+            let mut doppler = 1.;
+            if let Some(source) = settings.spatial {
+                let delta = sub(source.position, listener.position);
+                let distance = length(delta);
+                if !distance.is_finite() {
+                    gain = 0.;
+                } else if distance > 1e-6 {
+                    let dir = delta.map(|v| v / distance);
+                    pan = dot(dir, listener.right).clamp(-1., 1.);
+                    let t = ((distance - source.min_distance)
+                        / (source.max_distance - source.min_distance))
+                        .clamp(0., 1.);
+                    gain *= (1. - t * t * (3. - 2. * t))
+                        * (source.min_distance / distance.max(source.min_distance));
+                    let radial = dot(sub(source.velocity, listener.velocity), dir);
+                    doppler = (343. / (343. + radial)).clamp(0.5, 2.);
+                }
+            }
+            let angle = (pan + 1.) * std::f32::consts::FRAC_PI_4;
+            let (right, left) = angle.sin_cos();
+            let step = f64::from(voice.clip.sample_rate()) / f64::from(self.rate)
+                * f64::from(settings.pitch * doppler);
+            let frames = voice.clip.frames();
+            let channels = voice.clip.channels();
+            let samples = voice.clip.samples();
+            for frame in output.as_chunks_mut::<2>().0 {
+                if voice.cursor >= frames as f64 {
+                    if settings.looping {
+                        voice.cursor %= frames as f64;
+                    } else {
+                        break;
+                    }
+                }
+                let i = voice.cursor as usize;
+                let j = if i + 1 < frames {
+                    i + 1
+                } else if settings.looping {
+                    0
+                } else {
+                    i
+                };
+                let t = (voice.cursor - i as f64) as f32;
+                let read = |channel: usize| {
+                    samples[i * channels + channel] * (1. - t) + samples[j * channels + channel] * t
+                };
+                if settings.spatial.is_some() || channels == 1 {
+                    let mono = if channels == 1 {
+                        read(0)
+                    } else {
+                        (read(0) + read(1)) * 0.5
+                    };
+                    frame[0] += mono * gain * left;
+                    frame[1] += mono * gain * right;
+                } else {
+                    frame[0] += read(0) * gain * left * std::f32::consts::SQRT_2;
+                    frame[1] += read(1) * gain * right * std::f32::consts::SQRT_2;
+                }
+                voice.cursor += step;
+            }
+            if !settings.looping && voice.cursor >= frames as f64 {
+                slot.voice = None;
+            }
+        }
+        for frame in output.as_chunks_mut::<2>().0 {
+            let delayed = self.delay[self.delay_cursor];
+            self.delay[self.delay_cursor] = [
+                frame[0] + delayed[1] * feedback,
+                frame[1] + delayed[0] * feedback,
+            ];
+            self.delay_cursor = (self.delay_cursor + 1) % self.delay.len();
+            for i in 0..2 {
+                frame[i] = ((frame[i] + delayed[i] * wet) * self.master).clamp(-1., 1.);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn listener_zone_controls_reverb_tail() {
+        let mut mixer = AudioMixer::new(8_000, 1).unwrap();
+        mixer
+            .set_zones(vec![AudioZone {
+                center: [0.; 3],
+                inner_radius: 1.,
+                outer_radius: 2.,
+                wet: 1.,
+                feedback: 0.,
+            }])
+            .unwrap();
+        mixer
+            .play(
+                AudioClip::new(8_000, 1, vec![1.]).unwrap(),
+                VoiceSettings::default(),
+            )
+            .unwrap();
+        let mut output = vec![0.; 1200];
+        mixer.render(&mut output).unwrap();
+        let delay = (8_000_f32 * 0.071) as usize * 2;
+        assert!(output[delay] > 0.7);
+        assert!(mixer
+            .set_zones(vec![AudioZone {
+                center: [0.; 3],
+                inner_radius: 2.,
+                outer_radius: 1.,
+                wet: 1.,
+                feedback: 0.
+            }])
+            .is_err());
+    }
+    #[test]
+    fn spatial_pan_bus_and_stale_handles() {
+        let clip = AudioClip::new(8_000, 1, vec![1.; 4]).unwrap();
+        let mut mixer = AudioMixer::new(8_000, 1).unwrap();
+        let settings = VoiceSettings {
+            spatial: Some(SpatialSource {
+                position: [1., 0., 0.],
+                velocity: [0.; 3],
+                min_distance: 1.,
+                max_distance: 10.,
+            }),
+            ..Default::default()
+        };
+        let handle = mixer.play(clip.clone(), settings).unwrap();
+        let mut out = [0.; 4];
+        mixer.render(&mut out).unwrap();
+        assert!(out[0].abs() < 1e-5 && (out[1] - 1.).abs() < 1e-5);
+        mixer.render(&mut out).unwrap();
+        let new = mixer.play(clip, VoiceSettings::default()).unwrap();
+        assert!(!mixer.stop(handle));
+        assert!(mixer.stop(new));
+        mixer.set_bus(AudioBus::Effects, 0.).unwrap();
+    }
+    #[test]
+    fn loops_and_resamples_without_allocating_output() {
+        let mut m = AudioMixer::new(8_000, 2).unwrap();
+        m.play(
+            AudioClip::new(8_000, 1, vec![0., 1.]).unwrap(),
+            VoiceSettings {
+                pitch: 0.5,
+                looping: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut out = [0.; 8];
+        m.render(&mut out).unwrap();
+        assert!((out[2] - 0.3535534).abs() < 1e-5);
+        assert!(m.render(&mut [0.; 3]).is_err());
+    }
+}

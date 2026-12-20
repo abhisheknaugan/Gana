@@ -2348,6 +2348,16 @@
         "name": "Spatial audio",
         "checks": [
           {
+            "name": "Decode bounded PCM and float WAV assets",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/wav.rs#decodes_pcm_and_skips_padded_chunks"
+          },
+          {
+            "name": "Spatial stereo mixing with attenuation and doppler",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/audio.rs#spatial_pan_bus_and_stale_handles"
+          },
+          {
             "name": "Implement, test and document Spatial audio",
             "status": "todo"
           }
@@ -2357,6 +2367,11 @@
         "name": "Audio mixing",
         "checks": [
           {
+            "name": "Bus gains, master gain and feedback reverb",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/audio.rs#loops_and_resamples_without_allocating_output"
+          },
+          {
             "name": "Implement, test and document Audio mixing",
             "status": "todo"
           }
@@ -2365,6 +2380,11 @@
       {
         "name": "Audio zones",
         "checks": [
+          {
+            "name": "Listener based reverb zones",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/audio.rs#listener_zone_controls_reverb_tail"
+          },
           {
             "name": "Implement, test and document Audio zones",
             "status": "todo"

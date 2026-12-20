@@ -1,6 +1,7 @@
 //! Editor-independent simulation systems.
 mod animation;
 mod animation_machine;
+mod audio;
 mod camera;
 mod character;
 mod clock;
@@ -24,6 +25,9 @@ mod world_stream;
 
 pub use animation::{blend_poses, AnimationPlayer, PlaybackMode};
 pub use animation_machine::{AnimationMachine, AnimationState, Condition, Transition};
+pub use audio::{
+    AudioBus, AudioMixer, AudioZone, Listener, SpatialSource, VoiceHandle, VoiceSettings,
+};
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
 pub use clock::{FixedClock, StepPlan};
