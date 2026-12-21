@@ -2596,6 +2596,11 @@
             "evidence": "crates/gana_runtime/src/session.rs#ui_click_graph_runs_once_on_the_next_tick"
           },
           {
+            "name": "Visual UI preview and selection",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/ui_editor.rs#preview_selects_visible_nodes_and_refreshes_after_edits"
+          },
+          {
             "name": "Implement, test and document UI designer",
             "status": "todo"
           }

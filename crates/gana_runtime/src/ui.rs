@@ -248,6 +248,14 @@ impl UiTree {
             .any(|n| n.id == id && matches!(n.content, UiContent::Button(_)))
     }
 
+    pub fn node_at(&self, point: [f32; 2]) -> Option<u64> {
+        self.draws
+            .iter()
+            .rev()
+            .find(|draw| draw.clip.contains(point))
+            .map(|draw| draw.id)
+    }
+
     pub fn cancel_pointer(&mut self) {
         self.capture = None;
     }

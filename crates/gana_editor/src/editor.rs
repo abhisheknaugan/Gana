@@ -12,6 +12,7 @@ pub type Gizmo = (ScreenPoint, [ScreenPoint; 3]);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     UiNew,
+    UiPreview,
     UiOpen,
     UiSave,
     UiBind,
@@ -220,7 +221,8 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 207] = [
+pub const COMMANDS: [(Command, &str, &str); 208] = [
+    (Command::UiPreview, "Toggle UI preview", ""),
     (Command::GraphAddUiClick, "Add graph UI click event", ""),
     (Command::GraphRunUiClick, "Run graph UI click", ""),
     (Command::UiNew, "New UI document", ""),
@@ -853,13 +855,7 @@ impl Editor {
             .as_deref()
             .ok_or("Scene has no UI document")?;
         let document = gana_runtime::UiDocument::decode(text)?;
-        let selected = document
-            .nodes
-            .iter()
-            .find(|n| n.parent.is_none())
-            .ok_or("Missing UI root")?
-            .id;
-        self.ui = crate::ui_editor::UiEditor { document, selected };
+        self.ui = crate::ui_editor::UiEditor::from_document(document)?;
         Ok(())
     }
 
@@ -948,6 +944,7 @@ impl Editor {
         match result {
             Ok(play) => {
                 self.graph.active = false;
+                self.ui.active = false;
                 self.saved_camera = Some(self.camera);
                 if let Some(start) = self.scene.player_start {
                     self.camera.yaw = start.yaw;
@@ -2647,6 +2644,10 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if matches!(field, Field::UiText | Field::UiValue(_)) {
+            self.ui.active = true;
+            self.graph.active = false;
+        }
         if field == Field::UiText {
             if let Some(text) = self.ui.text() {
                 self.edit = Some(Edit {

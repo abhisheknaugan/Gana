@@ -116,3 +116,5 @@ Search for New UI document, Add UI panel, Add UI label or Add UI button. New nod
 Open and save standalone .gana-ui documents with the UI document commands. Bind UI to scene stores a validated snapshot with undo support. After further edits, bind again to update the scene. Edit scene UI restores the scene copy. Bound documents render in the Windows play viewport and standalone player. Click controls with the cursor free, or use Tab to focus and Enter to activate. In the standalone player, Tab releases captured mouse look when a control receives focus. Click empty space to capture mouse look again.
 
 Select a UI button, then search for Add graph UI click event. Connect its execution output to an action and bind both the UI and graph to the scene. Run graph UI click previews the selected button event. The graph value editor can change the button ID.
+
+UI editing opens a visual preview over the viewport. Click a visible node to select it. Toggle UI preview hides or restores the overlay. Changes refresh the preview immediately. The preview uses the current viewport size.

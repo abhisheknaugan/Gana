@@ -848,6 +848,24 @@ fn graph_file(hwnd: Handle, e: &mut Editor, save: bool) {
 
 fn ui_document_command(hwnd: Handle, e: &mut Editor, command: Command) {
     use gana_runtime::{UiContent, UiDocument};
+    if matches!(
+        command,
+        Command::UiNew
+            | Command::UiOpen
+            | Command::UiEditScene
+            | Command::UiPanel
+            | Command::UiLabel
+            | Command::UiButton
+            | Command::UiNext
+            | Command::UiParent
+            | Command::UiDelete
+            | Command::UiLayout
+            | Command::UiVisible
+            | Command::UiEnabled
+    ) {
+        e.ui.active = true;
+        e.graph.active = false;
+    }
     let result = (|| -> Result<String, String> {
         match command {
             Command::UiNew | Command::UiOpen | Command::UiEditScene => {
@@ -867,6 +885,7 @@ fn ui_document_command(hwnd: Handle, e: &mut Editor, command: Command) {
                 }
                 if command == Command::UiNew {
                     e.ui = default;
+                    e.ui.active = true;
                 } else if command == Command::UiEditScene {
                     e.edit_scene_ui()?;
                 } else {
@@ -888,13 +907,7 @@ fn ui_document_command(hwnd: Handle, e: &mut Editor, command: Command) {
                     }
                     let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
                     let document = UiDocument::decode(&text)?;
-                    let selected = document
-                        .nodes
-                        .iter()
-                        .find(|n| n.parent.is_none())
-                        .ok_or("Missing UI root")?
-                        .id;
-                    e.ui = crate::ui_editor::UiEditor { document, selected };
+                    e.ui = crate::ui_editor::UiEditor::from_document(document)?;
                 }
                 Ok("UI document loaded".into())
             }
@@ -957,6 +970,7 @@ fn ui_document_command(hwnd: Handle, e: &mut Editor, command: Command) {
 fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
     use gana_runtime::{GraphEvent, NodeKind};
     e.graph.active = true;
+    e.ui.active = false;
     let ui_button = if matches!(command, Command::GraphAddUiClick | Command::GraphRunUiClick) {
         match e.ui.selected_node() {
             Some(node) if matches!(node.content, gana_runtime::UiContent::Button(_)) => {
@@ -1129,6 +1143,18 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         e.terrain_hover = None;
     }
     match command {
+        Command::UiPreview => {
+            e.ui.active = !e.ui.active;
+            if e.ui.active {
+                e.graph.active = false;
+            }
+            e.status = if e.ui.active {
+                "UI preview on"
+            } else {
+                "UI preview off"
+            }
+            .into();
+        }
         Command::UiNew
         | Command::UiOpen
         | Command::UiSave
@@ -1252,6 +1278,9 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::WorldSmallerCells => e.resize_world_cells(false),
         Command::GraphEditor => {
             e.graph.active = !e.graph.active;
+            if e.graph.active {
+                e.ui.active = false;
+            }
             e.graph.pending = None;
             e.graph.end_drag();
             e.status = if e.graph.active {
@@ -1952,6 +1981,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 if let Some(win) = slot.as_mut() {
                     wglMakeCurrent(win.dc, win.rc);
                     let (w, h) = dimensions(hwnd);
+                    if win.editor.ui.active && win.editor.play.is_none() {
+                        let width = win.editor.dock.geometry_in(w, h).viewport_width;
+                        if let Err(error) = win.editor.ui.layout_preview(width.max(1) as f32, (h - TOP - BOTTOM).max(1) as f32) {
+                            win.editor.status = error;
+                        }
+                    }
                     if let Some(ui) = win.editor.play.as_mut().and_then(|play| play.ui_mut()) {
                         let width = if win.editor.player_mode {
                             w
@@ -2016,6 +2051,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         return;
                     }
                     render::draw(&win.editor, w, h, win.font);
+                    if !win.painted && std::env::args().any(|arg| arg == "--ui-preview-smoke-test") {
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let mut pixel = [0u8; 4];
+                        glReadPixels(geometry.viewport_x + 40, h - TOP - 40, 1, 1,
+                            0x1908, 0x1401, pixel.as_mut_ptr().cast());
+                        println!("UI preview smoke test: pixel {pixel:?}");
+                        if pixel[0] < 220 || pixel[1] > 30 || pixel[2] > 30 {
+                            win.smoke_error = Some("UI editor preview did not render".into());
+                        }
+                    }
                     if !win.painted && std::env::args().any(|arg| arg == "--ui-smoke-test") {
                         let mut pixel = [0u8; 4];
                         glReadPixels(40, h - 40, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
@@ -3002,6 +3047,22 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
                 let geometry = e.dock.geometry_in(w, h);
+                if e.ui.active
+                    && e.palette.is_none()
+                    && e.parenting.is_none()
+                    && geometry.floating.is_none_or(|r| !r.contains(x, y))
+                    && (geometry.viewport_x..geometry.viewport_x + geometry.viewport_width)
+                        .contains(&x)
+                    && (TOP..h - BOTTOM).contains(&y)
+                {
+                    if let Some(id) =
+                        e.ui.select_at([(x - geometry.viewport_x) as f32, (y - TOP) as f32])
+                    {
+                        e.status = format!("Selected UI node {id}");
+                        invalidate(hwnd);
+                    }
+                    return true;
+                }
                 if let Some(r) = geometry.floating.filter(|r| r.contains(x, y)) {
                     if e.palette.is_none()
                         && e.parenting.is_none()
@@ -3765,6 +3826,16 @@ pub fn run() -> Result<(), String> {
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
+    let ui_preview_smoke = std::env::args().any(|a| a == "--ui-preview-smoke-test");
+    if ui_preview_smoke {
+        editor.ui.add(gana_runtime::UiContent::Panel)?;
+        editor.ui.set_value(0, 80.)?;
+        editor.ui.set_value(1, 80.)?;
+        editor.ui.set_value(6, 1.)?;
+        editor.ui.set_value(7, 0.)?;
+        editor.ui.set_value(8, 0.)?;
+        editor.ui.active = true;
+    }
     let ui_smoke = std::env::args().any(|a| a == "--ui-smoke-test");
     let player_smoke = ui_smoke || std::env::args().any(|a| a == "--player-smoke-test");
     let mut args = std::env::args_os().skip(1);
@@ -4268,6 +4339,7 @@ pub fn run() -> Result<(), String> {
             || world_terrain_smoke
             || navigation_smoke
             || player_smoke
+            || ui_preview_smoke
             || std::env::args().any(|a| a == "--smoke-test");
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {

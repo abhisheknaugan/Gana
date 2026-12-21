@@ -1,9 +1,11 @@
-use gana_runtime::{UiContent, UiDocument, UiLayout, UiLength, UiNode};
+use gana_runtime::{UiContent, UiDocument, UiLayout, UiLength, UiNode, UiTree};
 
 /// Editable copy. Binding takes a validated snapshot into the scene.
 pub struct UiEditor {
     pub document: UiDocument,
     pub selected: u64,
+    pub active: bool,
+    preview: Option<UiTree>,
 }
 
 impl Default for UiEditor {
@@ -14,11 +16,47 @@ impl Default for UiEditor {
         Self {
             document: UiDocument { nodes: vec![root] },
             selected: 1,
+            active: false,
+            preview: None,
         }
     }
 }
 
 impl UiEditor {
+    pub fn from_document(document: UiDocument) -> Result<Self, String> {
+        document.validate()?;
+        let selected = document
+            .nodes
+            .iter()
+            .find(|n| n.parent.is_none())
+            .ok_or("Missing UI root")?
+            .id;
+        Ok(Self {
+            document,
+            selected,
+            active: true,
+            preview: None,
+        })
+    }
+
+    pub fn layout_preview(&mut self, width: f32, height: f32) -> Result<(), String> {
+        if self.preview.is_none() {
+            self.preview = Some(self.document.tree()?);
+        }
+        self.preview.as_mut().unwrap().layout(width, height)?;
+        Ok(())
+    }
+
+    pub fn preview(&self) -> Option<&UiTree> {
+        self.preview.as_ref()
+    }
+
+    pub fn select_at(&mut self, point: [f32; 2]) -> Option<u64> {
+        let id = self.preview.as_ref()?.node_at(point)?;
+        self.selected = id;
+        Some(id)
+    }
+
     pub fn selected_node(&self) -> Option<&UiNode> {
         self.document.nodes.iter().find(|n| n.id == self.selected)
     }
@@ -57,6 +95,7 @@ impl UiEditor {
             return Err(error);
         }
         self.selected = id;
+        self.preview = None;
         Ok(id)
     }
 
@@ -92,6 +131,7 @@ impl UiEditor {
         }
         self.document.nodes.retain(|n| !removed.contains(&n.id));
         self.selected = parent;
+        self.preview = None;
         Ok(())
     }
 
@@ -110,6 +150,7 @@ impl UiEditor {
             UiLayout::Row => UiLayout::Column,
             UiLayout::Column => UiLayout::Overlay,
         };
+        self.preview = None;
         Ok(())
     }
 
@@ -141,6 +182,7 @@ impl UiEditor {
                 .content = old;
             return Err(error);
         }
+        self.preview = None;
         Ok(())
     }
 
@@ -184,6 +226,7 @@ impl UiEditor {
                 .unwrap() = old;
             return Err(error);
         }
+        self.preview = None;
         Ok(())
     }
 
@@ -199,6 +242,7 @@ impl UiEditor {
         } else {
             node.visible = !node.visible;
         }
+        self.preview = None;
         Ok(())
     }
 }
@@ -223,5 +267,17 @@ mod tests {
         assert_eq!(editor.document.nodes.len(), 1);
         assert!(editor.delete().is_err());
         editor.document.validate().unwrap();
+    }
+
+    #[test]
+    fn preview_selects_visible_nodes_and_refreshes_after_edits() {
+        let mut editor = UiEditor::default();
+        let button = editor.add(UiContent::Button("Play".into())).unwrap();
+        editor.layout_preview(500., 300.).unwrap();
+        assert_eq!(editor.select_at([10., 10.]), Some(button));
+        editor.set_value(0, 40.).unwrap();
+        assert!(editor.preview().is_none());
+        editor.layout_preview(500., 300.).unwrap();
+        assert_eq!(editor.select_at([80., 10.]), Some(1));
     }
 }

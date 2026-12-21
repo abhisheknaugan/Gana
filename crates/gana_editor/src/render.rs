@@ -293,9 +293,14 @@ fn label_rgba(base: u32, x: f32, y: f32, s: &str, color: [f32; 4]) {
 }
 
 fn scene_ui(e: &Editor, x: i32, bottom: i32, width: i32, height: i32, base: u32) {
-    let Some(ui) = e.play.as_ref().and_then(|play| play.ui()) else {
-        return;
+    let (ui, selected) = if let Some(play) = &e.play {
+        (play.ui(), None)
+    } else if e.ui.active {
+        (e.ui.preview(), Some(e.ui.selected))
+    } else {
+        (None, None)
     };
+    let Some(ui) = ui else { return };
     if width <= 0 || height <= 0 || ui.draws().is_empty() {
         return;
     }
@@ -376,6 +381,13 @@ fn scene_ui(e: &Editor, x: i32, bottom: i32, width: i32, height: i32, base: u32)
                 }
             }
         }
+    }
+    if let Some(draw) = selected.and_then(|id| ui.draws().iter().find(|d| d.id == id)) {
+        let r = draw.rect;
+        unsafe {
+            glDisable(SCISSOR);
+        }
+        border(r.x, r.y, r.width, r.height, 1.);
     }
     unsafe {
         glDisable(SCISSOR);
