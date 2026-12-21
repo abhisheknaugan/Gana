@@ -154,3 +154,5 @@ Run `cargo run -p gana_editor -- --terrain-smoke-test` on Windows to compare the
 Select a root with an imported mesh and children, then search Create HLOD from selected root. Select a member and search Bake selected HLOD proxy to combine its static geometry. Save both the scene and HLOD document. Toggle HLOD preview to compare the distance switch. Baking currently retains all source triangles.
 
 Select an object and search Toggle selected audio zone to attach a reverb zone. Use Expand selected audio zone or Contract selected audio zone to change its radius. The zone affects the listener as it enters the area during play.
+
+Use Bake simplified HLOD proxy to reduce a leaf group's triangles where a safe reduction is available. A failed reduction leaves the scene unchanged. Save the scene and HLOD document after baking.

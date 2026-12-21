@@ -86,6 +86,7 @@ pub enum Command {
     GraphSave,
     HlodCreate,
     HlodBake,
+    HlodBakeSimplified,
     HlodOpen,
     HlodSave,
     HlodToggle,
@@ -243,7 +244,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 230] = [
+pub const COMMANDS: [(Command, &str, &str); 231] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -380,6 +381,11 @@ pub const COMMANDS: [(Command, &str, &str); 230] = [
     (Command::GraphSave, "Save graph", ""),
     (Command::HlodCreate, "Create HLOD from selected root", ""),
     (Command::HlodBake, "Bake selected HLOD proxy", ""),
+    (
+        Command::HlodBakeSimplified,
+        "Bake simplified HLOD proxy",
+        "",
+    ),
     (Command::HlodOpen, "Open HLOD document", ""),
     (Command::HlodSave, "Save HLOD document", ""),
     (Command::HlodToggle, "Toggle HLOD preview", ""),
@@ -2382,7 +2388,7 @@ impl Editor {
         }
     }
 
-    pub fn bake_hlod(&mut self) {
+    pub fn bake_hlod(&mut self, simplify: bool) {
         let result = (|| -> Result<(Scene, Vec<gana_runtime::HlodGroup>, String), String> {
             let id = self
                 .selected
@@ -2400,7 +2406,16 @@ impl Editor {
                     "Bake leaf HLOD groups first; parent baking is not supported yet".into(),
                 );
             }
-            let (mesh, report) = gana_runtime::bake_hlod_proxy(&self.scene, group)?;
+            let (mut mesh, report) = gana_runtime::bake_hlod_proxy(&self.scene, group)?;
+            let mut triangles = report.triangles;
+            if simplify {
+                let (reduced, lod) = [16, 8, 4, 2, 1]
+                    .into_iter()
+                    .find_map(|cells| mesh.generate_lod(cells).ok())
+                    .ok_or("No safe reduction found for this HLOD proxy")?;
+                triangles = lod.result_triangles;
+                mesh = reduced;
+            }
             let mut scene = self.scene.clone();
             let proxy =
                 scene.add_asset(MeshAsset::new(format!("HLOD {} proxy", group.id), mesh)?)?;
@@ -2411,8 +2426,8 @@ impl Editor {
                 scene,
                 groups,
                 format!(
-                    "HLOD baked | {} objects, {} triangles",
-                    report.objects, report.triangles
+                    "HLOD baked | {} objects, {} to {} triangles",
+                    report.objects, report.triangles, triangles
                 ),
             ))
         })();
@@ -5157,6 +5172,50 @@ mod tests {
         editor.edit_char('\u{8}');
         editor.commit_edit();
         assert_eq!(editor.asset_indices().count(), 3);
+    }
+
+    #[test]
+    fn simplified_hlod_bake_is_undoable_and_rejects_unreducible_meshes() {
+        let mut editor = Editor::default();
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
+        for y in 0..=20 {
+            for x in 0..=20 {
+                vertices.push([x as f32, y as f32, 0.]);
+            }
+        }
+        for y in 0..20 {
+            for x in 0..20 {
+                let a = y * 21 + x;
+                triangles.extend([[a, a + 1, a + 21], [a + 1, a + 22, a + 21]]);
+            }
+        }
+        let mesh = gana_core::Mesh::new(vertices, triangles).unwrap();
+        let id = editor
+            .scene
+            .add_asset(MeshAsset::new("Grid".into(), mesh).unwrap())
+            .unwrap();
+        editor.scene.objects[0].mesh = Some(id);
+        let mut child = editor.scene.objects[0].clone();
+        child.id = 2;
+        child.parent = Some(1);
+        child.transform.position[0] = 30.;
+        editor.scene.objects.push(child);
+        editor.create_hlod();
+        let original = editor.hlod_groups[0].proxy_mesh;
+        editor.bake_hlod(true);
+        let baked = editor.hlod_groups[0].proxy_mesh;
+        assert_ne!(baked, original);
+        assert!(editor.scene.asset(baked).unwrap().mesh.triangles().len() < 1600);
+        editor.undo();
+        assert_eq!(editor.hlod_groups[0].proxy_mesh, original);
+        editor.redo();
+        assert_eq!(editor.hlod_groups[0].proxy_mesh, baked);
+        editor.scene.objects[0].mesh = None;
+        editor.scene.objects[1].mesh = None;
+        let before = editor.hlod_groups.clone();
+        editor.bake_hlod(true);
+        assert_eq!(editor.hlod_groups, before);
     }
 
     #[test]

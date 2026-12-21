@@ -2057,6 +2057,11 @@
         "name": "Hierarchical level of detail",
         "checks": [
             {
+              "name": "Bake simplified leaf proxies with safe reduction",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#simplified_hlod_bake_is_undoable_and_rejects_unreducible_meshes"
+            },
+            {
               "name": "Bake static leaf proxies with texture bindings",
               "status": "done",
               "evidence": "crates/gana_runtime/src/hlod_bake.rs#preserves_texture_bindings_and_rejects_invalid_members"

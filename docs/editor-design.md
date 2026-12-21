@@ -134,3 +134,5 @@ Select a group member to increase or decrease its switch distance, remove the gr
 Game export includes the current HLOD document beside the scene. Dynamic bodies cannot be grouped. Select a group member and search Bake selected HLOD proxy to combine the group's static geometry. The baked mesh preserves materials and textures. Save the HLOD document and scene after baking. Parent groups with child groups cannot be baked yet. Baking supports undo.
 
 Select an object and search Toggle selected audio zone to add or remove a spherical reverb zone. Expand selected audio zone and Contract selected audio zone adjust its radii. Zone changes support undo and are saved with the scene.
+
+Search Bake simplified HLOD proxy to combine a leaf group and reduce its triangles using the static mesh simplifier. The command leaves the scene unchanged when no safe reduction is available. The status bar reports the source and result triangle counts.

@@ -1406,7 +1406,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::GraphOpen => graph_file(hwnd, e, false),
         Command::GraphSave => graph_file(hwnd, e, true),
         Command::HlodCreate => e.create_hlod(),
-        Command::HlodBake => e.bake_hlod(),
+        Command::HlodBake => e.bake_hlod(false),
+        Command::HlodBakeSimplified => e.bake_hlod(true),
         Command::HlodOpen => {
             hlod_file(hwnd, e, false);
         }

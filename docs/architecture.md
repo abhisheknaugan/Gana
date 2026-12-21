@@ -693,7 +693,7 @@ The versioned gana-hlod document stores group IDs, parent IDs, proxy mesh IDs, t
 
 The editor can create a group from a root mesh and its descendants, adjust its distance, refresh its world transform and save a separate document. The root mesh becomes the proxy. Exported games include the document beside the scene and validate it at startup. Preview falls back to original objects when a document becomes invalid, and the validation command reports the error.
 
-The editor can bake a leaf group's static objects into a combined proxy mesh in proxy-local space. Baking preserves material factors, texture bindings, normals and mirrored winding. The result is bounded by the mesh limits and supports undo. It combines geometry without reducing triangle count. Nested parent baking and automatic simplification remain open.
+The editor can bake a leaf group's static objects into a combined proxy mesh in proxy-local space. Baking preserves material factors, texture bindings, normals and mirrored winding. The result is bounded by the mesh limits and supports undo. An optional simplified bake tries progressively coarser static mesh grids and rejects unsafe or ineffective reductions. Nested parent baking remains open.
 
 ## Runtime rendering and simulation helpers
 
