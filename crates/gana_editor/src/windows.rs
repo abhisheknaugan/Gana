@@ -2055,6 +2055,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleBoxBounce => e.edit_box_body(3),
         Command::TogglePhysicsDebug => e.toggle_physics_debug(),
         Command::ToggleBloom => e.toggle_bloom(),
+        Command::ToggleViewportDiagnostics => e.toggle_viewport_diagnostics(),
         Command::New => new_scene(hwnd, e),
         Command::Open => open(hwnd, e),
         Command::Save => {
@@ -3559,6 +3560,21 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         println!("Antialiasing and scale smoke test -- changed pixels {counts:?}");
                         if counts.iter().any(|&n| n < 100) { win.smoke_error = Some("Antialiasing or render scale did not affect output".into()); }
+                        win.editor.scene.post_processing = post;
+                        let diagnostics = win.editor.viewport_diagnostics;
+                        win.editor.viewport_diagnostics = false;
+                        render::draw(&win.editor, w, h, win.font);
+                        let mut without = vec![0u8; width as usize * height as usize * 4];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, without.as_mut_ptr().cast());
+                        win.editor.viewport_diagnostics = true;
+                        render::draw(&win.editor, w, h, win.font);
+                        let mut with = vec![0u8; width as usize * height as usize * 4];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, with.as_mut_ptr().cast());
+                        let overlay = without.as_chunks::<4>().0.iter().zip(with.as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| a[..3].iter().zip(&b[..3]).any(|(x,y)| x.abs_diff(*y) > 10)).count();
+                        println!("Viewport diagnostics smoke test -- {overlay} overlay pixels");
+                        if overlay < 100 { win.smoke_error = Some("Viewport diagnostics overlay was not visible".into()); }
+                        win.editor.viewport_diagnostics = diagnostics;
                         if std::env::args().any(|a| a == "--post-bench") {
                             let mut times: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::new());
                             let configs = [

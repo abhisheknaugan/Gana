@@ -83,6 +83,7 @@ pub enum Command {
     ToggleBoxBounce,
     TogglePhysicsDebug,
     ToggleBloom,
+    ToggleViewportDiagnostics,
     GraphEditor,
     GraphOpen,
     GraphSave,
@@ -268,7 +269,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 258] = [
+pub const COMMANDS: [(Command, &str, &str); 259] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -413,6 +414,11 @@ pub const COMMANDS: [(Command, &str, &str); 258] = [
     (Command::ToggleBoxBounce, "Toggle box bounce", ""),
     (Command::TogglePhysicsDebug, "Toggle physics debug", ""),
     (Command::ToggleBloom, "Toggle viewport bloom", ""),
+    (
+        Command::ToggleViewportDiagnostics,
+        "Toggle viewport diagnostics",
+        "",
+    ),
     (Command::GraphEditor, "Toggle graph editor", ""),
     (Command::GraphOpen, "Open graph", ""),
     (Command::GraphSave, "Save graph", ""),
@@ -821,6 +827,7 @@ pub struct Editor {
     pub graph: crate::graph_editor::GraphEditor,
     pub ui: crate::ui_editor::UiEditor,
     pub physics_debug: bool,
+    pub viewport_diagnostics: bool,
     pub play: Option<gana_runtime::PlaySession>,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
@@ -906,6 +913,7 @@ impl Default for Editor {
             graph: Default::default(),
             ui: Default::default(),
             physics_debug: false,
+            viewport_diagnostics: false,
             play: None,
             play_rig: Default::default(),
             play_tick: None,
@@ -1029,6 +1037,15 @@ impl Editor {
         self.status = "Navigation preview cleared".into();
     }
 
+    pub fn toggle_viewport_diagnostics(&mut self) {
+        self.viewport_diagnostics = !self.viewport_diagnostics;
+        self.status = if self.viewport_diagnostics {
+            "Viewport diagnostics on"
+        } else {
+            "Viewport diagnostics off"
+        }
+        .into();
+    }
     pub fn toggle_physics_debug(&mut self) {
         self.physics_debug = !self.physics_debug;
         self.status = if self.physics_debug {
@@ -4724,6 +4741,17 @@ mod tests {
         assert!(editor.scene.box_colliders[0].trigger);
         editor.edit_box_body(0);
         assert!(editor.scene.box_colliders[0].body.is_none());
+    }
+
+    #[test]
+    fn viewport_diagnostics_are_session_only() {
+        let mut editor = Editor::default();
+        let scene = editor.scene.clone();
+        editor.toggle_viewport_diagnostics();
+        assert!(editor.viewport_diagnostics);
+        assert_eq!(editor.scene, scene);
+        editor.toggle_viewport_diagnostics();
+        assert!(!editor.viewport_diagnostics);
     }
 
     #[test]

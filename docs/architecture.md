@@ -728,6 +728,10 @@ Run `cargo run --release -p gana_assets --example asset_watch -- 1000` for a syn
 Run `cargo run --release -p gana_runtime --example hlod_bake_plan` to compare repeated hierarchy validation with a shared plan. A local Windows synthetic scene with 64 groups and 640 cubes measured 6.58 and 6.41 ms for repeated validation versus 3.65 and 3.50 ms for the shared plan. Each number is the median of five alternating runs. Both paths bake the same triangle count. Scene construction is excluded. Results depend on scene structure and hardware.
 
 
+## Viewport diagnostics
+
+The optional editor overlay records CPU time from the start of viewport drawing through world and post-processing submission. It excludes editor UI drawing and does not synchronize the GPU. A bounded 120-frame history reports median and p95, refreshed every 15 frames. Target memory estimates include RGBA16F color and an estimated four bytes per depth pixel, plus two half-resolution bloom textures when enabled. Driver overhead, other resources and total GPU memory are excluded. Direct fallback is indicated when the requested framebuffer cannot be created.
+
 ## Viewport quality benchmark
 
 Run the Windows release editor with `--post-bench` to measure the synthetic PBR smoke scene. The benchmark warms each configuration after resizing, synchronizes with `glFinish` and measures 14 full preview frames in two opposite-order blocks. It includes editor drawing and driver synchronization. Configurations are direct rendering, Performance at 75% scale with FXAA low and bloom off, full-scale FXAA low with bloom off, and full-scale FXAA high with bloom off.

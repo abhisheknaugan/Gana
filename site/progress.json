@@ -1449,6 +1449,31 @@
             "evidence": "crates/gana_editor/src/windows.rs#--post-bench"
           }
         ]
+      },
+      {
+        "name": "Viewport diagnostics",
+        "checks": [
+          {
+            "name": "Bound CPU timing history and compute percentiles",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/viewport_stats.rs#history_is_bounded_and_reports_percentiles"
+          },
+          {
+            "name": "Estimate scene and bloom target memory",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/viewport_stats.rs#target_estimate_accounts_for_odd_bloom_sizes"
+          },
+          {
+            "name": "Toggle diagnostics without changing the scene",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#viewport_diagnostics_are_session_only"
+          },
+          {
+            "name": "Draw viewport diagnostics overlay",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#Viewport diagnostics smoke test"
+          }
+        ]
       }
     ]
   },

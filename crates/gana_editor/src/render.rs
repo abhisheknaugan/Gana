@@ -1572,9 +1572,18 @@ fn retain_resources(e: &Editor, terrain: &BTreeMap<usize, Vec<gana_core::MeshAss
     mesh_buffer::retain(&e.scene, terrain.values().flatten().map(|asset| asset.id));
 }
 
+thread_local! {
+    static VIEWPORT_HISTORY: std::cell::RefCell<crate::viewport_stats::FrameHistory> = Default::default();
+    static DIAGNOSTICS_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     if w < 1 || h < 1 {
         return;
+    }
+    let timing = (e.viewport_diagnostics && !e.player_mode).then(std::time::Instant::now);
+    if DIAGNOSTICS_ACTIVE.replace(timing.is_some()) && timing.is_none() {
+        VIEWPORT_HISTORY.with(|history| *history.borrow_mut() = Default::default());
     }
     UPLOAD.with(|budget| budget.borrow_mut().begin_frame());
     MIPS.with(|worker| {
@@ -1719,6 +1728,23 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     if hdr {
         crate::bloom::finish(vx, viewport_bottom, vw, vh, e.scene.post_processing);
     }
+    let diagnostics = timing.map(|start| {
+        let snapshot =
+            VIEWPORT_HISTORY.with(|history| history.borrow_mut().record(start.elapsed()));
+        let (width, height) = if hdr { (sw, sh) } else { (vw, vh) };
+        let bytes = if hdr {
+            crate::viewport_stats::target_bytes(sw, sh, post.bloom)
+        } else {
+            0
+        };
+        (
+            snapshot,
+            width,
+            height,
+            bytes,
+            post.needs_hdr_target() && !hdr,
+        )
+    });
     scene_ui(e, vx, viewport_bottom, vw, vh, base);
     if e.player_mode {
         unsafe {
@@ -1832,6 +1858,53 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         },
         0.65,
     );
+    if let Some((snapshot, width, height, bytes, fallback)) = diagnostics {
+        let left = vx as f32 + 14.;
+        let top = (h - BOTTOM - 94).max(TOP + 30) as f32;
+        let panel_width = 310.0_f32.min((vw - 28).max(1) as f32);
+        rect(left, top, panel_width, 80., 0.025);
+        border(left, top, panel_width, 80., 0.25);
+        label(
+            base,
+            left + 8.,
+            top + 5.,
+            &format!("Viewport diagnostics  /  {} frames", snapshot.samples),
+            0.95,
+        );
+        label(
+            base,
+            left + 8.,
+            top + 22.,
+            &format!(
+                "CPU submit  p50 {:.2}  p95 {:.2} ms",
+                snapshot.median_ms, snapshot.p95_ms
+            ),
+            0.8,
+        );
+        label(
+            base,
+            left + 8.,
+            top + 39.,
+            &format!(
+                "{}x{}  targets {:.1} MiB",
+                width,
+                height,
+                bytes as f64 / 1048576.
+            ),
+            0.8,
+        );
+        label(
+            base,
+            left + 8.,
+            top + 56.,
+            if fallback {
+                "Direct fallback"
+            } else {
+                "GPU time not measured"
+            },
+            0.65,
+        );
+    }
     if crate::terrain_toolbar::visible(e) {
         let title = if let Some(path) = &e.terrain_path {
             format!(
