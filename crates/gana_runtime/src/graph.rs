@@ -21,6 +21,7 @@ pub enum NodeKind {
     Tick,
     Interact,
     InteractObject(u64),
+    UiClick(u64),
     TickCount,
     EveryTicks(u32),
     AfterTicks(u32),
@@ -87,6 +88,7 @@ impl NodeKind {
             | Self::Tick
             | Self::Interact
             | Self::InteractObject(_)
+            | Self::UiClick(_)
             | Self::SetNumber(_)
             | Self::SetVisible(_)
             | Self::Emit(_)
@@ -138,6 +140,7 @@ pub enum GraphEvent {
     Tick,
     Interact,
     InteractObject(u64),
+    UiClick(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -237,6 +240,7 @@ impl Graph {
                         | NodeKind::AfterTicks(0)
                         | NodeKind::SetVisible(0)
                         | NodeKind::InteractObject(0)
+                        | NodeKind::UiClick(0)
                 )
                 || matches!(node.kind, NodeKind::GetNumber(s) | NodeKind::SetNumber(s) if s as usize >= GRAPH_VARIABLES)
             {
@@ -392,6 +396,7 @@ impl Program {
                 | (GraphEvent::Tick, NodeKind::Tick)
                 | (GraphEvent::Interact, NodeKind::Interact) => true,
                 (GraphEvent::InteractObject(a), NodeKind::InteractObject(b)) => a == b,
+                (GraphEvent::UiClick(a), NodeKind::UiClick(b)) => a == b,
                 _ => false,
             };
             if !matches_event {

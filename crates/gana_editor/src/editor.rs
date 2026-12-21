@@ -79,6 +79,8 @@ pub enum Command {
     GraphAddTick,
     GraphAddInteract,
     GraphAddObjectInteract,
+    GraphAddUiClick,
+    GraphRunUiClick,
     GraphAddTickCount,
     GraphAddEveryTicks,
     GraphAddAfterTicks,
@@ -218,7 +220,9 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 205] = [
+pub const COMMANDS: [(Command, &str, &str); 207] = [
+    (Command::GraphAddUiClick, "Add graph UI click event", ""),
+    (Command::GraphRunUiClick, "Run graph UI click", ""),
     (Command::UiNew, "New UI document", ""),
     (Command::UiOpen, "Open UI document", ""),
     (Command::UiSave, "Save UI document", ""),

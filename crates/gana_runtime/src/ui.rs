@@ -242,6 +242,12 @@ impl UiTree {
         &self.draws
     }
 
+    pub fn has_button(&self, id: u64) -> bool {
+        self.nodes
+            .iter()
+            .any(|n| n.id == id && matches!(n.content, UiContent::Button(_)))
+    }
+
     pub fn cancel_pointer(&mut self) {
         self.capture = None;
     }

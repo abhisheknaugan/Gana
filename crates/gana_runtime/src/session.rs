@@ -31,6 +31,7 @@ pub struct PlaySession {
     graph: Option<(Program, GraphState)>,
     ui: Option<crate::UiTree>,
     ui_events: VecDeque<crate::UiEvent>,
+    pending_ui_clicks: VecDeque<u64>,
     graph_signals: Vec<u32>,
     audio_interactions: Vec<u64>,
 }
@@ -64,6 +65,7 @@ impl PlaySession {
                 .map(|document| document.tree())
                 .transpose()?,
             ui_events: VecDeque::new(),
+            pending_ui_clicks: VecDeque::new(),
             graph_signals: Vec::new(),
             audio_interactions: Vec::new(),
         };
@@ -187,6 +189,14 @@ impl PlaySession {
                 self.ui_events.pop_front();
             }
             self.ui_events.push_back(event);
+            if let crate::UiEvent::Click(id) = event {
+                if self.graph.is_some() {
+                    if self.pending_ui_clicks.len() == MAX_UI_EVENTS {
+                        self.pending_ui_clicks.pop_front();
+                    }
+                    self.pending_ui_clicks.push_back(id);
+                }
+            }
         }
         event
     }
@@ -246,6 +256,11 @@ impl PlaySession {
     pub fn attach_graph(&mut self, graph: &Graph) -> Result<(), String> {
         let program = graph.compile()?;
         for node in &graph.nodes {
+            if let crate::NodeKind::UiClick(id) = node.kind {
+                if !self.ui.as_ref().is_some_and(|ui| ui.has_button(id)) {
+                    return Err(format!("Graph references missing UI button {id}"));
+                }
+            }
             if let crate::NodeKind::SetVisible(id) | crate::NodeKind::InteractObject(id) = node.kind
             {
                 if !self.scene.objects.iter().any(|object| object.id == id) {
@@ -299,9 +314,13 @@ impl PlaySession {
         signals: &mut Vec<u32>,
         interact: bool,
         feet: [f32; 3],
+        ui_clicks: &[u64],
     ) -> Result<(), String> {
         if let (Some((program, _)), Some(state)) = (&self.graph, state) {
             let mut emitted = program.run(GraphEvent::Tick, state)?;
+            for &id in ui_clicks {
+                emitted.extend(program.run(GraphEvent::UiClick(id), state)?);
+            }
             if interact {
                 emitted.extend(program.run(GraphEvent::Interact, state)?);
                 if let Some(target) = self.interaction_target(feet)? {
@@ -527,9 +546,10 @@ impl PlaySession {
         let mut events = self.trigger_events.clone();
         let mut graph_state = self.graph_state().cloned();
         let mut graph_signals = self.graph_signals.clone();
+        let ui_clicks: Vec<_> = self.pending_ui_clicks.iter().copied().collect();
         let mut audio_interactions = self.audio_interactions.clone();
         let mut previous = self.previous;
-        for _ in 0..plan.steps {
+        for step in 0..plan.steps {
             let frame = Self::input_frame(&mut input, self.view_yaw);
             if let Some(id) = self.audio_interaction(frame.interact_pressed, character.position)? {
                 if audio_interactions.len() >= MAX_PENDING_TRIGGERS {
@@ -542,6 +562,7 @@ impl PlaySession {
                 &mut graph_signals,
                 frame.interact_pressed,
                 character.position,
+                if step == 0 { &ui_clicks } else { &[] },
             )?;
             if let Some(bodies) = &mut dynamics {
                 self.step_dynamics(bodies, plan.step_seconds as f32)?;
@@ -575,6 +596,9 @@ impl PlaySession {
             *state = next;
         }
         self.graph_signals = graph_signals;
+        if plan.steps > 0 {
+            self.pending_ui_clicks.clear();
+        }
         self.audio_interactions = audio_interactions;
         self.apply_bodies();
         self.previous = previous;
@@ -601,11 +625,13 @@ impl PlaySession {
             }
             audio_interactions.push(id);
         }
+        let ui_clicks: Vec<_> = self.pending_ui_clicks.iter().copied().collect();
         self.tick_graph(
             &mut graph_state,
             &mut graph_signals,
             frame.interact_pressed,
             character.position,
+            &ui_clicks,
         )?;
         if let Some(bodies) = &mut dynamics {
             self.step_dynamics(bodies, 1. / 60.)?;
@@ -632,6 +658,7 @@ impl PlaySession {
             *state = next;
         }
         self.graph_signals = graph_signals;
+        self.pending_ui_clicks.clear();
         self.audio_interactions = audio_interactions;
         self.apply_bodies();
         self.alpha = 1.;
@@ -694,6 +721,64 @@ mod tests {
             play.drain_ui_events().collect::<Vec<_>>(),
             vec![UiEvent::Focus(2), UiEvent::Focus(2), UiEvent::Click(2)]
         );
+    }
+
+    #[test]
+    fn ui_click_graph_runs_once_on_the_next_tick() {
+        use crate::{
+            ExecLink, ExecPort, GraphNode, NodeKind, UiContent, UiDocument, UiInput, UiLength,
+            UiNode,
+        };
+        let root = UiNode::panel(1, None);
+        let mut button = UiNode::panel(2, Some(1));
+        button.content = UiContent::Button("Start".into());
+        button.size = [UiLength::Pixels(50.); 2];
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::UiClick(2),
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::Emit(42),
+                },
+            ],
+            exec: vec![ExecLink {
+                from: 1,
+                port: ExecPort::Next,
+                to: 2,
+            }],
+            data: vec![],
+        };
+        let scene = Scene {
+            visual_ui: Some(
+                UiDocument {
+                    nodes: vec![root, button],
+                }
+                .encode()
+                .unwrap(),
+            ),
+            visual_graph: Some(graph.encode().unwrap()),
+            ..Default::default()
+        };
+        let restored =
+            gana_core::scene_io::decode(&gana_core::scene_io::encode(&scene).unwrap()).unwrap();
+        let mut play = PlaySession::new(&restored, [0.; 3]).unwrap();
+        play.ui_mut().unwrap().layout(100., 100.).unwrap();
+        play.ui_input(UiInput::PointerDown([10., 10.]));
+        play.ui_input(UiInput::PointerUp([10., 10.]));
+        play.advance(0.001).unwrap();
+        assert!(play.drain_graph_signals().is_empty());
+        play.advance(0.02).unwrap();
+        assert_eq!(play.drain_graph_signals(), vec![42]);
+        play.advance(0.05).unwrap();
+        assert!(play.drain_graph_signals().is_empty());
+        let invalid = Scene {
+            visual_ui: None,
+            ..scene
+        };
+        assert!(PlaySession::new(&invalid, [0.; 3]).is_err());
     }
     use crate::Action;
 

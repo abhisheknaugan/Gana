@@ -957,7 +957,28 @@ fn ui_document_command(hwnd: Handle, e: &mut Editor, command: Command) {
 fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
     use gana_runtime::{GraphEvent, NodeKind};
     e.graph.active = true;
+    let ui_button = if matches!(command, Command::GraphAddUiClick | Command::GraphRunUiClick) {
+        match e.ui.selected_node() {
+            Some(node) if matches!(node.content, gana_runtime::UiContent::Button(_)) => {
+                Some(node.id)
+            }
+            _ => {
+                e.status = "Select a UI button first".into();
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    if command == Command::GraphRunUiClick {
+        e.status = match e.graph.run_preview(GraphEvent::UiClick(ui_button.unwrap())) {
+            Ok(signals) => format!("UI click preview signals: {signals:?}"),
+            Err(error) => error,
+        };
+        return;
+    }
     let kind = match command {
+        Command::GraphAddUiClick => Some(NodeKind::UiClick(ui_button.unwrap())),
         Command::GraphAddStart => Some(NodeKind::Start),
         Command::GraphAddTick => Some(NodeKind::Tick),
         Command::GraphAddInteract => Some(NodeKind::Interact),
@@ -1249,6 +1270,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphAddTick
         | Command::GraphAddInteract
         | Command::GraphAddObjectInteract
+        | Command::GraphAddUiClick
+        | Command::GraphRunUiClick
         | Command::GraphAddTickCount
         | Command::GraphAddEveryTicks
         | Command::GraphAddAfterTicks
