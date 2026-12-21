@@ -32,6 +32,11 @@ On Windows, the editor command opens the native editor window. On other platform
 | Import a mesh | Click Import in the Scene panel or press Ctrl+I |
 | Refresh an imported mesh | Select an instance, then search Reimport source with Ctrl+P |
 | Find a moved source file | Select an instance, then search Relink source with Ctrl+P |
+| Index a project model | Open asset folder, click a model, then search Index focused project model |
+| Inspect model dependencies | Search Inspect project dependency impact after indexing |
+| Find affected models | Search Inspect file dependency impact and choose an indexed project file |
+| Save or load the asset index | Search Save project asset registry or Load project asset registry |
+| Save an index to another file | Search Save project asset registry as |
 | Inspect source files | Select an instance, then search Inspect source dependencies with Ctrl+P |
 | Generate a mesh LOD | Select an imported mesh, then search Generate mesh LOD |
 | Adjust the switch distance | Search Increase LOD distance or Decrease LOD distance |

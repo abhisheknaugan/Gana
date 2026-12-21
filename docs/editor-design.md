@@ -21,6 +21,8 @@ The editor should be easy to understand and leave most of the screen for the vie
 
 Open asset folder scans a folder and switches the Scene panel to Project. Scroll through model paths and click one to import or place an existing scene asset. Show project assets returns to the folder list, and Refresh project assets rescans it. Click Assets to return to embedded scene assets.
 
+In Project view, click a model to focus it and import or place it as usual. Search Index focused project model to record its source and declared dependencies. Inspect project dependency impact shows the focused model's dependencies and affected assets. Inspect file dependency impact lets you choose an indexed file inside the project folder. Save project asset registry and Load project asset registry persist the index explicitly. Save project asset registry as writes a separate file when the original has changed externally. Registry changes are tracked separately from scene undo. Indexing runs on the editor thread and may take time for large files.
+
 Save selection as prefab captures the selected object and its children. Place prefab inserts a linked copy at the origin and selects its root for moving. Both commands are available through Ctrl+P. Placement supports undo and redo.
 
 Select any linked member and search Sync prefab to refresh it. Local name, child transform, mesh, material and collider changes are preserved. Revert prefab overrides restores those properties from the file. Apply prefab overrides to file writes the selected instance's changes after confirmation. Scene undo cannot reverse the file write. The editor also checks files automatically while idle. Toggle prefab auto sync disables or enables this for the session.

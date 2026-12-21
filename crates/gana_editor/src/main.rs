@@ -24,6 +24,8 @@ mod native;
 mod normal_preview;
 #[cfg(any(windows, test))]
 mod player_export;
+#[cfg(any(windows, test))]
+mod project_registry;
 #[cfg(windows)]
 mod render;
 #[cfg(windows)]

@@ -734,11 +734,181 @@ fn scan_project_assets(e: &mut Editor, root: &std::path::Path) {
     match gana_assets::scan_asset_folder(root) {
         Ok(catalog) => {
             let count = catalog.assets.len();
+            if e.project_catalog
+                .as_ref()
+                .is_none_or(|old| old.root != catalog.root)
+            {
+                e.project_registry = Default::default();
+            }
             e.project_catalog = Some(catalog);
             show_project_assets(e);
             e.status = format!("Project assets -- {count} models");
         }
         Err(error) => e.status = format!("Asset scan failed -- {error}"),
+    }
+}
+
+fn save_project_registry(hwnd: Handle, e: &mut Editor, save_as: bool) -> bool {
+    if e.project_catalog.is_none() {
+        e.status = "Open an asset folder first".into();
+        return false;
+    }
+    let existing = if save_as {
+        None
+    } else {
+        e.project_registry.file().map(PathBuf::from)
+    };
+    let path =
+        existing.or_else(|| {
+            choose_dialog(
+        hwnd, true,
+        wide("Gana asset registry (*.gana-registry)\0*.gana-registry\0All files (*.*)\0*.*\0"),
+        wide("Save project asset registry"), "gana-registry",
+    )
+        });
+    let Some(path) = path else {
+        return false;
+    };
+    match e.project_registry.save(&path) {
+        Ok(()) => {
+            e.status = "Project asset registry saved".into();
+            true
+        }
+        Err(error) => {
+            e.status = "Registry save failed".into();
+            alert(hwnd, &error);
+            false
+        }
+    }
+}
+
+fn can_discard_project_registry(hwnd: Handle, e: &mut Editor) -> bool {
+    if !e.project_registry.dirty() {
+        return true;
+    }
+    let answer = unsafe {
+        MessageBoxW(
+            hwnd,
+            wide("Save changes to the project asset registry?").as_ptr(),
+            wide("Gana").as_ptr(),
+            0x23,
+        )
+    };
+    match answer {
+        6 => save_project_registry(hwnd, e, false),
+        7 => true,
+        _ => false,
+    }
+}
+
+fn load_project_registry(hwnd: Handle, e: &mut Editor) {
+    if e.project_catalog.is_none() {
+        e.status = "Open an asset folder first".into();
+        return;
+    }
+    let Some(path) = choose_dialog(
+        hwnd,
+        false,
+        wide("Gana asset registry (*.gana-registry)\0*.gana-registry\0All files (*.*)\0*.*\0"),
+        wide("Load project asset registry"),
+        "gana-registry",
+    ) else {
+        return;
+    };
+    if !can_discard_project_registry(hwnd, e) {
+        return;
+    }
+    match e.project_registry.load(&path) {
+        Ok(()) => e.status = "Project asset registry loaded".into(),
+        Err(error) => {
+            e.status = "Registry load failed".into();
+            alert(hwnd, &error);
+        }
+    }
+}
+
+fn index_project_model(hwnd: Handle, e: &mut Editor) {
+    let Some(root) = e.project_catalog.as_ref().map(|c| c.root.clone()) else {
+        e.status = "Open an asset folder first".into();
+        return;
+    };
+    match e.project_registry.index(&root) {
+        Ok(result) => {
+            e.status = format!(
+                "Indexed model ID {} - {} unavailable files",
+                result.source.value(),
+                result.unavailable.len()
+            );
+            if !result.unavailable.is_empty() {
+                let details = result
+                    .unavailable
+                    .iter()
+                    .take(50)
+                    .map(|(path, error)| format!("{path} - {error}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                unsafe {
+                    MessageBoxW(
+                        hwnd,
+                        wide(&details).as_ptr(),
+                        wide("Unavailable dependencies").as_ptr(),
+                        0x40,
+                    );
+                }
+            }
+        }
+        Err(error) => {
+            e.status = "Model indexing failed".into();
+            alert(hwnd, &error);
+        }
+    }
+}
+
+fn inspect_project_impact(hwnd: Handle, e: &mut Editor) {
+    match e.project_registry.report() {
+        Ok(report) => unsafe {
+            MessageBoxW(
+                hwnd,
+                wide(&report).as_ptr(),
+                wide("Project dependency impact").as_ptr(),
+                0x40,
+            );
+            e.status = "Project dependency impact shown".into();
+        },
+        Err(error) => e.status = error,
+    }
+}
+
+fn inspect_file_impact(hwnd: Handle, e: &mut Editor) {
+    let Some(root) = e.project_catalog.as_ref().map(|c| c.root.clone()) else {
+        e.status = "Open an asset folder first".into();
+        return;
+    };
+    let Some(file) = choose_dialog(
+        hwnd,
+        false,
+        wide("All files (*.*)\0*.*\0"),
+        wide("Choose an indexed project file"),
+        "",
+    ) else {
+        return;
+    };
+    let result = crate::project_registry::ProjectRegistry::project_path(&root, &file)
+        .and_then(|path| e.project_registry.report_path(&path));
+    match result {
+        Ok(report) => unsafe {
+            MessageBoxW(
+                hwnd,
+                wide(&report).as_ptr(),
+                wide("File dependency impact").as_ptr(),
+                0x40,
+            );
+            e.status = "File dependency impact shown".into();
+        },
+        Err(error) => {
+            e.status = "File impact unavailable".into();
+            alert(hwnd, &error);
+        }
     }
 }
 fn refresh_source(hwnd: Handle, e: &mut Editor, relink: bool) {
@@ -1712,7 +1882,14 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::OpenAssetFolder => {
             if let Some(root) = choose_asset_folder(hwnd) {
-                scan_project_assets(e, &root);
+                let same = root.canonicalize().ok().is_some_and(|root| {
+                    e.project_catalog
+                        .as_ref()
+                        .is_some_and(|catalog| catalog.root == root)
+                });
+                if same || can_discard_project_registry(hwnd, e) {
+                    scan_project_assets(e, &root);
+                }
             }
         }
         Command::ShowProjectAssets => show_project_assets(e),
@@ -1723,6 +1900,16 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 e.status = "Open an asset folder first".into();
             }
         }
+        Command::IndexProjectModel => index_project_model(hwnd, e),
+        Command::InspectProjectImpact => inspect_project_impact(hwnd, e),
+        Command::InspectDependencyImpact => inspect_file_impact(hwnd, e),
+        Command::SaveProjectRegistry => {
+            save_project_registry(hwnd, e, false);
+        }
+        Command::SaveProjectRegistryAs => {
+            save_project_registry(hwnd, e, true);
+        }
+        Command::LoadProjectRegistry => load_project_registry(hwnd, e),
         Command::SceneLighting => e.show_lighting(),
         Command::AddPointLight => e.add_point_light(),
         Command::EditPointLights => e.show_point_lights(),
@@ -1906,6 +2093,12 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 let index = e
                     .asset_indices()
                     .nth(e.asset_scroll + ((y - 112) / 24) as usize);
+                if let (Some(index), Some(catalog)) = (index, e.project_catalog.as_ref()) {
+                    if let Err(error) = e.project_registry.focus(catalog, index) {
+                        e.status = error;
+                        return;
+                    }
+                }
                 let path = e.project_catalog.as_ref().and_then(|catalog| {
                     let path = catalog
                         .source_path(catalog.assets.get(index?)?)
@@ -3243,7 +3436,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
             SIZE => {}
             CLOSE => {
-                if can_discard(hwnd, e) {
+                if can_discard_project_registry(hwnd, e) && can_discard(hwnd, e) {
                     detached::close(win);
                     DestroyWindow(hwnd);
                 }
@@ -4038,7 +4231,9 @@ pub fn run() -> Result<(), String> {
     let mip_smoke = std::env::args().any(|a| a == "--mip-stream-smoke-test");
     let normal_smoke = std::env::args().any(|a| a == "--normal-smoke-test");
     let metallic_roughness_smoke = std::env::args().any(|a| a == "--metallic-roughness-smoke-test");
-    let project_smoke = std::env::args().any(|a| a == "--project-assets-smoke-test");
+    let registry_smoke = std::env::args().any(|a| a == "--registry-smoke-test");
+    let project_smoke =
+        registry_smoke || std::env::args().any(|a| a == "--project-assets-smoke-test");
     let smooth_smoke = std::env::args().any(|a| a == "--smooth-smoke-test");
     let point_smoke = std::env::args().any(|a| a == "--point-light-smoke-test");
     let spot_smoke = std::env::args().any(|a| a == "--spot-light-smoke-test");
@@ -4250,6 +4445,36 @@ pub fn run() -> Result<(), String> {
         if !editor.project_view {
             return Err(editor.status.clone());
         }
+    }
+    if registry_smoke {
+        let catalog = editor
+            .project_catalog
+            .as_ref()
+            .ok_or("Missing project catalog")?;
+        let index = catalog
+            .assets
+            .iter()
+            .position(|a| a.relative_path == std::path::Path::new("pyramid.gltf"))
+            .ok_or("Missing registry smoke fixture")?;
+        editor.project_registry.focus(catalog, index)?;
+        editor.project_registry.index(&catalog.root)?;
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_nanos();
+        let file = std::env::temp_dir().join(format!("gana-registry-smoke-{nonce}.gana-registry"));
+        let result = (|| {
+            editor.project_registry.save(&file)?;
+            editor.project_registry.load(&file)?;
+            let report = editor.project_registry.report()?;
+            if !report.contains("Affected assets") {
+                return Err("Registry impact report missing".to_owned());
+            }
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(&file);
+        result?;
+        println!("Registry smoke test - index, save, load and impact passed");
     }
     let dock_smoke = std::env::args().any(|a| a == "--dock-left-smoke-test");
     let hidden_smoke = std::env::args().any(|a| a == "--panels-hidden-smoke-test");

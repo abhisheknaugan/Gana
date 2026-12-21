@@ -219,6 +219,12 @@ pub enum Command {
     OpenAssetFolder,
     ShowProjectAssets,
     RefreshProjectAssets,
+    IndexProjectModel,
+    InspectProjectImpact,
+    InspectDependencyImpact,
+    SaveProjectRegistry,
+    SaveProjectRegistryAs,
+    LoadProjectRegistry,
     SavePrefab,
     PlacePrefab,
     SyncPrefab,
@@ -248,7 +254,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 238] = [
+pub const COMMANDS: [(Command, &str, &str); 244] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -572,6 +578,36 @@ pub const COMMANDS: [(Command, &str, &str); 238] = [
     (Command::OpenAssetFolder, "Open asset folder", ""),
     (Command::ShowProjectAssets, "Show project assets", ""),
     (Command::RefreshProjectAssets, "Refresh project assets", ""),
+    (
+        Command::IndexProjectModel,
+        "Index focused project model",
+        "",
+    ),
+    (
+        Command::InspectProjectImpact,
+        "Inspect project dependency impact",
+        "",
+    ),
+    (
+        Command::InspectDependencyImpact,
+        "Inspect file dependency impact",
+        "",
+    ),
+    (
+        Command::SaveProjectRegistry,
+        "Save project asset registry",
+        "",
+    ),
+    (
+        Command::SaveProjectRegistryAs,
+        "Save project asset registry as",
+        "",
+    ),
+    (
+        Command::LoadProjectRegistry,
+        "Load project asset registry",
+        "",
+    ),
     (Command::SavePrefab, "Save selection as prefab", ""),
     (Command::PlacePrefab, "Place prefab", ""),
     (Command::SyncPrefab, "Sync prefab", ""),
@@ -751,6 +787,7 @@ pub struct Editor {
     pub asset_query: String,
     pub project_view: bool,
     pub project_catalog: Option<gana_assets::ProjectCatalog>,
+    pub project_registry: crate::project_registry::ProjectRegistry,
     pub prefab_auto_sync: bool,
     pub material_view: bool,
     pub lighting_view: bool,
@@ -831,6 +868,7 @@ impl Default for Editor {
             asset_query: String::new(),
             project_view: false,
             project_catalog: None,
+            project_registry: Default::default(),
             prefab_auto_sync: true,
             material_view: false,
             lighting_view: false,

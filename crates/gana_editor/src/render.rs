@@ -1929,6 +1929,17 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 if let Some(catalog) = &e.project_catalog {
                     for (row, index) in e.asset_indices().skip(e.asset_scroll).take(6).enumerate() {
                         let asset = &catalog.assets[index];
+                        let relative = asset.relative_path.to_string_lossy().replace('\\', "/");
+                        let focused = e.project_registry.focused() == Some(relative.as_str());
+                        if focused {
+                            rect(
+                                x + 8.,
+                                112. + row as f32 * 24.,
+                                (geometry.panel_width - 16) as f32,
+                                23.,
+                                0.18,
+                            );
+                        }
                         let name: String = asset
                             .relative_path
                             .to_string_lossy()
@@ -1936,6 +1947,15 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                             .take(28)
                             .collect();
                         label(base, x + 16., 115. + row as f32 * 24., &name, 0.94);
+                        if focused && e.project_registry.indexed() {
+                            label(
+                                base,
+                                x + geometry.panel_width as f32 - 16.,
+                                115. + row as f32 * 24.,
+                                "+",
+                                0.8,
+                            );
+                        }
                     }
                     if e.asset_indices().next().is_none() {
                         label(base, x + 16., 115., "No matching models", 0.6);

@@ -475,6 +475,11 @@
         "name": "Static glTF and GLB",
         "checks": [
             {
+              "name": "Editor project registry indexing and impact inspection",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/project_registry.rs#save_detects_external_changes_without_losing_edits"
+            },
+            {
               "name": "Versioned asset registry with dependency impact queries",
               "status": "done",
               "evidence": "crates/gana_assets/src/registry.rs#moves_keep_ids_and_transitive_references"
