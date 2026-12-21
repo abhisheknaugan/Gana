@@ -2302,20 +2302,6 @@ impl Editor {
             Err(error) => self.status = error,
         }
     }
-    pub fn preview_asset(
-        &self,
-        index: usize,
-        transform: gana_core::Affine,
-        previous: Option<u64>,
-    ) -> Option<&MeshAsset> {
-        let base = self.scene.objects.get(index)?.mesh?;
-        let asset = self.scene.asset(base)?;
-        let [lo, hi] = asset.mesh.bounds();
-        let center = transform.point(std::array::from_fn(|i| lo[i] * 0.5 + hi[i] * 0.5));
-        let distance = (V3::from(center) - self.camera.position).length();
-        self.scene
-            .asset(self.scene.lod_mesh_stable(base, distance, previous))
-    }
     pub fn edit_lod_chain(&mut self, factor: Option<f32>) {
         let Some(base) = self
             .selected
@@ -4353,9 +4339,28 @@ mod tests {
         let low = editor.scene.lod_chains[0].levels[0].mesh;
         let world = editor.scene.world_transforms().unwrap()[index];
         editor.camera.position = V3(10., 10., 0.);
-        assert_eq!(editor.preview_asset(index, world, None).unwrap().id, base);
+        let mut selector = gana_runtime::MeshLodSelector::default();
+        selector.begin_frame();
+        assert_eq!(
+            selector.select(
+                &editor.scene,
+                &editor.scene.objects[index],
+                world,
+                editor.camera.position.array()
+            ),
+            Some(base)
+        );
         editor.camera.position = V3(10., 10., 30.);
-        assert_eq!(editor.preview_asset(index, world, None).unwrap().id, low);
+        selector.begin_frame();
+        assert_eq!(
+            selector.select(
+                &editor.scene,
+                &editor.scene.objects[index],
+                world,
+                editor.camera.position.array()
+            ),
+            Some(low)
+        );
         editor.undo();
         assert!(editor.scene.lod_chains.is_empty());
         editor.redo();

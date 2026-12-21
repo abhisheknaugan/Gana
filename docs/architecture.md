@@ -674,3 +674,7 @@ SimulationLod schedules explicitly registered tasks once per fixed tick using ho
 BehaviorLod connects this scheduler to behavior trees through entity-scoped callbacks. Call it once per fixed tick with the same step duration used at construction. Scheduled actions receive elapsed simulation time, including delays from the update budget. Removing a tree aborts running actions. Sleeping leaves actions suspended until wake or removal.
 
 Use this only for systems that tolerate delayed updates. Physics, authoritative networking and input remain on their existing fixed-step paths. The scheduler is an opt-in runtime API and is not yet connected to scene authoring or automatic world streaming.
+
+## Runtime mesh LOD selection
+
+MeshLodSelector selects a mesh using the camera distance to the transformed center of the base mesh bounds. It tracks the selected level by object ID, applies the scene chain's hysteresis and discards old history. Begin a frame before selecting visible objects and clear the selector when replacing a world. The Windows viewport and player rendering path use the same selector. A standalone renderer can use it without depending on editor code.

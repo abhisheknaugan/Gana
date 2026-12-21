@@ -719,7 +719,8 @@
           },
           {
             "name": "Select mesh LOD chains in the standalone runtime",
-            "status": "todo"
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/mesh_lod.rs#instances_keep_independent_history_and_use_transformed_bounds"
           }
         ]
       },

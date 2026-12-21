@@ -29,7 +29,7 @@ thread_local! {
     static TEXTURES: RefCell<HashMap<(u64, TextureUsage), GpuTexture>> = RefCell::new(HashMap::new());
     static UPLOAD: RefCell<UploadBudget> = RefCell::new(UploadBudget::new(8 * 1024 * 1024));
     static MIPS: RefCell<Option<Result<MipWorker, String>>> = const { RefCell::new(None) };
-    static LOD_HISTORY: RefCell<Vec<Option<(u64, u64, u64)>>> = const { RefCell::new(Vec::new()) };
+    static LOD_HISTORY: RefCell<gana_runtime::MeshLodSelector> = RefCell::new(Default::default());
     static LIGHT_HISTORY: RefCell<(LightSelection, LightSelection)> = RefCell::new(Default::default());
 }
 
@@ -1439,7 +1439,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     let frustum = Frustum::new(e.camera, vw as f32 / vh as f32);
     let visible: Vec<_> = LOD_HISTORY.with(|history| {
         let mut history = history.borrow_mut();
-        history.resize(e.scene.objects.len(), None);
+        history.begin_frame();
         visibility::candidates(&e.scene, &transforms, &frustum)
             .into_iter()
             .filter_map(|i| {
@@ -1448,14 +1448,9 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 if !object_visible(e, object.id) {
                     return None;
                 }
-                let previous = history[i].and_then(|(id, base, selected)| {
-                    (id == object.id && Some(base) == object.mesh).then_some(selected)
-                });
-                let asset = e.preview_asset(i, world, previous);
-                history[i] = object
-                    .mesh
-                    .zip(asset.map(|a| a.id))
-                    .map(|(base, selected)| (object.id, base, selected));
+                let asset = history
+                    .select(&e.scene, object, world, e.camera.position.array())
+                    .and_then(|id| e.scene.asset(id));
                 let bounds = asset.map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
                 frustum.intersects(bounds, world).then_some((i, asset))
             })
