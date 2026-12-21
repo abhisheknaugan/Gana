@@ -18,6 +18,7 @@ use std::{
     time::{Instant, SystemTime},
 };
 
+mod audio_output;
 mod detached;
 mod mouse_look;
 
@@ -88,6 +89,7 @@ struct Window {
     prefab_files: HashMap<String, Option<(SystemTime, u64)>>,
 }
 thread_local! { static WINDOW:RefCell<Option<Window>>=const { RefCell::new(None) }; }
+thread_local! { static AUDIO_PREVIEW: RefCell<Option<audio_output::AudioPreview>> = const { RefCell::new(None) }; }
 
 fn dimensions(hwnd: Handle) -> (i32, i32) {
     let mut r = Rect::default();
@@ -1102,6 +1104,42 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 }
             }
         }
+        Command::PreviewAudio => {
+            let path = choose_dialog(
+                hwnd,
+                false,
+                wide("WAV audio (*.wav)\0*.wav\0All files (*.*)\0*.*\0"),
+                wide("Preview audio"),
+                "wav",
+            );
+            if let Some(path) = path {
+                let result =
+                    gana_assets::import_wav(&path).and_then(audio_output::AudioPreview::play);
+                match result {
+                    Ok(preview) => {
+                        // The command dispatcher owns the editor. The window stores the output worker.
+                        AUDIO_PREVIEW.with(|slot| *slot.borrow_mut() = Some(preview));
+                        unsafe {
+                            SetTimer(hwnd, 7, 100, 0);
+                        }
+                        e.status = format!("Playing {}", path.display());
+                    }
+                    Err(error) => {
+                        e.status = error.clone();
+                        alert(hwnd, &error);
+                    }
+                }
+            }
+        }
+        Command::StopAudioPreview => {
+            AUDIO_PREVIEW.with(|slot| {
+                slot.borrow_mut().take();
+            });
+            unsafe {
+                KillTimer(hwnd, 7);
+            }
+            e.status = "Audio preview stopped".into();
+        }
         Command::TogglePlayerCrosshair => e.toggle_player_hud(false),
         Command::ToggleInteractionPrompt => e.toggle_player_hud(true),
         Command::SetPlayerStart => e.set_player_start(false),
@@ -1617,6 +1655,11 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
     }
 }
 unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize {
+    if msg == DESTROY {
+        AUDIO_PREVIEW.with(|slot| {
+            slot.borrow_mut().take();
+        });
+    }
     if msg == RAW_INPUT {
         WINDOW.with(|cell| {
             if let Ok(mut slot) = cell.try_borrow_mut() {
@@ -2944,6 +2987,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.right_drag = None;
                 KillTimer(hwnd, 1);
             }
+            TIMER if wp == 7 => {
+                let finished =
+                    AUDIO_PREVIEW.with(|slot| slot.borrow().as_ref().is_none_or(|p| p.finished()));
+                if finished {
+                    let result =
+                        AUDIO_PREVIEW.with(|slot| slot.borrow_mut().take().map(|p| p.finish()));
+                    KillTimer(hwnd, 7);
+                    e.status = match result {
+                        Some(Err(error)) => format!("Audio preview failed: {error}"),
+                        _ => "Audio preview finished".into(),
+                    };
+                }
+            }
             TIMER if wp == 5 => {
                 KillTimer(hwnd, 5);
             }
@@ -3319,6 +3375,21 @@ fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
     }
 }
 pub fn run() -> Result<(), String> {
+    if std::env::args().any(|arg| arg == "--audio-smoke-test") {
+        let clip = gana_core::AudioClip::new(48_000, 1, vec![0.; 4_800])?;
+        let preview = audio_output::AudioPreview::play(clip)?;
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while !preview.finished() && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !preview.finished() {
+            return Err("Audio output timed out".into());
+        }
+        preview.finish()?;
+        println!("Audio output smoke test passed");
+        return Ok(());
+    }
+
     let uniform_smoke = std::env::args().any(|a| a == "--uniform-smoke-test");
     let uniform_bench = std::env::args().any(|a| a == "--uniform-bench");
     let cascade_bench = std::env::args().any(|a| a == "--cascade-bench");

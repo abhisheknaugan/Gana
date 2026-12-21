@@ -2408,6 +2408,11 @@
         "name": "Spatial audio",
         "checks": [
           {
+            "name": "Windows WAV preview output",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows/audio_output.rs#AudioPreview"
+          },
+          {
             "name": "Decode bounded PCM and float WAV assets",
             "status": "done",
             "evidence": "crates/gana_assets/src/wav.rs#decodes_pcm_and_skips_padded_chunks"

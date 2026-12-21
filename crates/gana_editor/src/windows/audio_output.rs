@@ -1,0 +1,220 @@
+//! Windows audio output for editor previews and player sound.
+use gana_core::AudioClip;
+use gana_runtime::{AudioMixer, VoiceSettings};
+use std::{
+    ffi::c_void,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+#[repr(C)]
+struct WaveFormat {
+    tag: u16,
+    channels: u16,
+    rate: u32,
+    bytes_per_second: u32,
+    block_align: u16,
+    bits: u16,
+    extra: u16,
+}
+
+#[repr(C)]
+struct WaveHeader {
+    data: *mut u8,
+    length: u32,
+    recorded: u32,
+    user: usize,
+    flags: u32,
+    loops: u32,
+    next: *mut WaveHeader,
+    reserved: usize,
+}
+
+#[link(name = "winmm")]
+extern "system" {
+    fn waveOutOpen(
+        handle: *mut usize,
+        device: u32,
+        format: *const WaveFormat,
+        callback: usize,
+        instance: usize,
+        flags: u32,
+    ) -> u32;
+    fn waveOutPrepareHeader(handle: usize, header: *mut WaveHeader, size: u32) -> u32;
+    fn waveOutUnprepareHeader(handle: usize, header: *mut WaveHeader, size: u32) -> u32;
+    fn waveOutWrite(handle: usize, header: *mut WaveHeader, size: u32) -> u32;
+    fn waveOutReset(handle: usize) -> u32;
+    fn waveOutClose(handle: usize) -> u32;
+}
+
+const FRAMES: usize = 1024;
+const DONE: u32 = 1;
+
+struct Buffer {
+    samples: Box<[i16]>,
+    header: Box<WaveHeader>,
+    prepared: bool,
+}
+
+impl Buffer {
+    fn new() -> Self {
+        let mut samples = vec![0i16; FRAMES * 2].into_boxed_slice();
+        let header = Box::new(WaveHeader {
+            data: samples.as_mut_ptr().cast::<c_void>().cast(),
+            length: (samples.len() * 2) as u32,
+            recorded: 0,
+            user: 0,
+            flags: 0,
+            loops: 0,
+            next: std::ptr::null_mut(),
+            reserved: 0,
+        });
+        Self {
+            samples,
+            header,
+            prepared: false,
+        }
+    }
+}
+
+fn output(
+    clip: AudioClip,
+    stop: Arc<AtomicBool>,
+    ready: mpsc::SyncSender<Result<(), String>>,
+) -> Result<(), String> {
+    let format = WaveFormat {
+        tag: 1,
+        channels: 2,
+        rate: 48_000,
+        bytes_per_second: 192_000,
+        block_align: 4,
+        bits: 16,
+        extra: 0,
+    };
+    let mut device = 0usize;
+    let result = unsafe { waveOutOpen(&mut device, u32::MAX, &format, 0, 0, 0) };
+    if result != 0 {
+        let error = format!("Audio device could not open ({result})");
+        let _ = ready.send(Err(error.clone()));
+        return Err(error);
+    }
+    let mut mixer = AudioMixer::new(48_000, 8).expect("valid mixer");
+    if let Err(error) = mixer.play(clip.clone(), VoiceSettings::default()) {
+        unsafe {
+            waveOutClose(device);
+        }
+        let _ = ready.send(Err(error.clone()));
+        return Err(error);
+    }
+    let mut buffers: Vec<_> = (0..3).map(|_| Buffer::new()).collect();
+    let mut mix = vec![0.; FRAMES * 2];
+    let size = std::mem::size_of::<WaveHeader>() as u32;
+    let mut failed = None;
+    for b in &mut buffers {
+        let code = unsafe { waveOutPrepareHeader(device, &mut *b.header, size) };
+        if code != 0 {
+            failed = Some(format!("Audio buffer could not prepare ({code})"));
+            break;
+        }
+        b.prepared = true;
+    }
+    let _ = ready.send(failed.clone().map_or(Ok(()), Err));
+    let total = (clip.duration() * 48_000.).ceil() as usize;
+    let mut submitted = 0usize;
+    let mut pending = [false; 3];
+    while failed.is_none() && !stop.load(Ordering::Acquire) {
+        for (i, b) in buffers.iter_mut().enumerate() {
+            // The driver updates the header when the buffer completes.
+            let flags = unsafe { std::ptr::read_volatile(&b.header.flags) };
+            if pending[i] && flags & DONE != 0 {
+                pending[i] = false;
+            }
+            if pending[i] || submitted >= total {
+                continue;
+            }
+            if mixer.render(&mut mix).is_err() {
+                failed = Some("Audio mix failed".into());
+                break;
+            }
+            for (dst, src) in b.samples.iter_mut().zip(&mix) {
+                *dst = (src.clamp(-1., 1.) * i16::MAX as f32) as i16;
+            }
+            let code = unsafe { waveOutWrite(device, &mut *b.header, size) };
+            if code != 0 {
+                failed = Some(format!("Audio buffer could not play ({code})"));
+                break;
+            }
+            pending[i] = true;
+            submitted = submitted.saturating_add(FRAMES);
+        }
+        if submitted >= total && pending.iter().all(|v| !*v) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    unsafe {
+        waveOutReset(device);
+        for b in &mut buffers {
+            if b.prepared {
+                waveOutUnprepareHeader(device, &mut *b.header, size);
+            }
+        }
+        waveOutClose(device);
+    }
+    failed.map_or(Ok(()), Err)
+}
+
+pub struct AudioPreview {
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<Result<(), String>>>,
+}
+
+impl AudioPreview {
+    pub fn play(clip: AudioClip) -> Result<Self, String> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let (tx, rx) = mpsc::sync_channel(1);
+        let worker = thread::Builder::new()
+            .name("gana-audio".into())
+            .spawn(move || output(clip, flag, tx))
+            .map_err(|e| e.to_string())?;
+        match rx.recv().map_err(|e| e.to_string())? {
+            Ok(()) => Ok(Self {
+                stop,
+                worker: Some(worker),
+            }),
+            Err(error) => {
+                let _ = worker.join();
+                Err(error)
+            }
+        }
+    }
+
+    pub fn finish(mut self) -> Result<(), String> {
+        match self.worker.take() {
+            Some(worker) => worker
+                .join()
+                .map_err(|_| "Audio worker stopped unexpectedly".to_string())?,
+            None => Ok(()),
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_none_or(|worker| worker.is_finished())
+    }
+}
+
+impl Drop for AudioPreview {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}

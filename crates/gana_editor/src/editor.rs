@@ -13,6 +13,8 @@ pub type Gizmo = (ScreenPoint, [ScreenPoint; 3]);
 pub enum Command {
     PlayScene,
     ExportPlayer,
+    PreviewAudio,
+    StopAudioPreview,
     SetPlayerStart,
     ClearPlayerStart,
     TogglePlayerCrosshair,
@@ -180,7 +182,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 167] = [
+pub const COMMANDS: [(Command, &str, &str); 169] = [
     (
         Command::SaveNavigationPreview,
         "Save terrain navigation",
@@ -209,6 +211,8 @@ pub const COMMANDS: [(Command, &str, &str); 167] = [
     (Command::WorldSmallerCells, "Decrease world cell size", ""),
     (Command::PlayScene, "Play scene", ""),
     (Command::ExportPlayer, "Export playable game", ""),
+    (Command::PreviewAudio, "Preview WAV audio", ""),
+    (Command::StopAudioPreview, "Stop audio preview", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
     (

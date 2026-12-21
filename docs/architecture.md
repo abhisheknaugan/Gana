@@ -630,3 +630,7 @@ On interact with object runs when the player presses E while looking at that obj
 ## Player HUD
 
 The standalone player shows a crosshair and an interaction prompt for targeted graph events. Both overlays can be toggled in the editor and are saved with the scene.
+
+## Windows audio preview
+
+Preview WAV audio opens a file and plays it through the engine mixer and Windows audio output. Stop audio preview ends playback. A silent device smoke test checks opening, buffering and closing the output.
