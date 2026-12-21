@@ -474,6 +474,11 @@
       {
         "name": "Static glTF and GLB",
         "checks": [
+          {
+            "name": "Dependency-directed scene reimport with source conflict protection",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/scene_reimport.rs#apply_preserves_changed_sources_and_protects_proxies"
+          },
             {
               "name": "Debounced indexed asset change monitoring",
               "status": "done",

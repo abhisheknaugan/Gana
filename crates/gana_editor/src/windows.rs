@@ -870,6 +870,133 @@ fn poll_project_watch(hwnd: Handle, e: &mut Editor) {
     }
 }
 
+fn affected_scene_sources(e: &Editor) -> Result<(PathBuf, Vec<gana_core::AssetSource>), String> {
+    let root = e
+        .project_catalog
+        .as_ref()
+        .ok_or("Open an asset folder first")?
+        .root
+        .clone();
+    let paths = e.project_registry.affected_paths()?;
+    let sources = crate::scene_reimport::plan(&root, &paths, &e.scene)?;
+    Ok((root, sources))
+}
+
+fn reimport_affected_sources(hwnd: Handle, e: &mut Editor, review: bool) {
+    if e.scene_reimport.is_some() {
+        e.status = "Scene reimport is already running".into();
+        return;
+    }
+    let (root, sources) = match affected_scene_sources(e) {
+        Ok(plan) => plan,
+        Err(error) => {
+            e.status = error;
+            return;
+        }
+    };
+    if sources.is_empty() {
+        e.status = "No changed indexed sources match this scene".into();
+        return;
+    }
+    if review {
+        let paths = sources
+            .iter()
+            .map(|s| s.path.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        unsafe {
+            MessageBoxW(
+                hwnd,
+                wide(&paths).as_ptr(),
+                wide("Affected scene sources").as_ptr(),
+                0x40,
+            );
+        }
+        return;
+    }
+    if e.play.is_some() {
+        e.status = "Stop play mode before reimporting".into();
+        return;
+    }
+    let answer = unsafe {
+        MessageBoxW(hwnd,
+        wide(&format!("Reimport {} affected scene sources? Changes can be undone. Existing LOD chains may need rebuilding.", sources.len())).as_ptr(),
+        wide("Reimport scene sources").as_ptr(), 0x24)
+    };
+    if answer != 6 {
+        return;
+    }
+    match crate::scene_reimport::ReimportJob::start(&root, sources) {
+        Ok(job) => {
+            e.scene_reimport = Some(job);
+            e.status = "Reimporting affected sources in background".into();
+            unsafe {
+                SetTimer(hwnd, 10, 100, 0);
+            }
+        }
+        Err(error) => e.status = error,
+    }
+}
+
+fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
+    let Some(job) = e.scene_reimport.as_ref() else {
+        unsafe {
+            KillTimer(hwnd, 10);
+        }
+        return;
+    };
+    if e.play.is_some() {
+        return;
+    }
+    let result = match job.poll() {
+        Ok(None) => return,
+        Ok(Some(result)) => Ok(result),
+        Err(error) => Err(error),
+    };
+    e.scene_reimport = None;
+    unsafe {
+        KillTimer(hwnd, 10);
+    }
+    match result {
+        Ok(results) => {
+            let (next, summary) = crate::scene_reimport::apply(&e.scene, &e.hlod_groups, results);
+            if summary.applied > 0 {
+                e.checkpoint();
+                e.scene = next;
+                if summary.stale_hlod {
+                    e.hlod_preview = false;
+                    e.hlod_dirty = true;
+                }
+            }
+            e.status = format!(
+                "Reimported {} sources - {} unchanged, {} skipped, {} LOD chains removed{}",
+                summary.applied,
+                summary.unchanged,
+                summary.skipped.len(),
+                summary.lods_removed,
+                if summary.stale_hlod {
+                    " - rebuild affected HLOD proxies"
+                } else {
+                    ""
+                }
+            );
+            if !summary.skipped.is_empty() {
+                let details = summary
+                    .skipped
+                    .iter()
+                    .take(10)
+                    .map(|s| s.chars().take(240).collect::<String>())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                alert(hwnd, &format!("{}\n\n{details}", e.status));
+            }
+        }
+        Err(error) => {
+            e.status = error;
+        }
+    }
+}
+
 fn poll_project_index(hwnd: Handle, e: &mut Editor) {
     use crate::project_registry::IndexUpdate;
     match e.project_registry.poll_index() {
@@ -2050,6 +2177,18 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::DismissProjectChanges => {
             e.project_registry.dismiss_changes();
             e.status = "Project asset change notices dismissed".into();
+        }
+        Command::ReviewAffectedSceneSources => reimport_affected_sources(hwnd, e, true),
+        Command::ReimportAffectedSceneSources => reimport_affected_sources(hwnd, e, false),
+        Command::CancelSceneReimport => {
+            if e.scene_reimport.take().is_some() {
+                unsafe {
+                    KillTimer(hwnd, 10);
+                }
+                e.status = "Scene reimport cancelled; results discarded".into();
+            } else {
+                e.status = "No scene reimport is running".into();
+            }
         }
         Command::SceneLighting => e.show_lighting(),
         Command::AddPointLight => e.add_point_light(),
@@ -3934,6 +4073,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.finish_gizmo(true);
                 e.right_drag = None;
                 KillTimer(hwnd, 1);
+            }
+            TIMER if wp == 10 => {
+                poll_scene_reimport(hwnd, e);
             }
             TIMER if wp == 9 => {
                 poll_project_watch(hwnd, e);

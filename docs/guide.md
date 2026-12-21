@@ -36,6 +36,9 @@ On Windows, the editor command opens the native editor window. On other platform
 | Review changed files | Search Review project asset changes |
 | Clear change notices | Search Dismiss project asset changes |
 | Stop watching | Search Stop project asset watch |
+| Review affected scene sources | Search Review affected scene sources after reviewing changes |
+| Reimport affected scene sources | Search Reimport affected scene sources and confirm |
+| Cancel scene reimport | Search Cancel scene reimport to discard pending results |
 | Index all project models | Open asset folder, then search Index all project models |
 | Cancel background indexing | Search Cancel project indexing to discard staged changes |
 | Index a project model | Open asset folder, click a model, then search Index focused project model |

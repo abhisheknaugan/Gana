@@ -231,6 +231,9 @@ pub enum Command {
     StopProjectWatch,
     ReviewProjectChanges,
     DismissProjectChanges,
+    ReviewAffectedSceneSources,
+    ReimportAffectedSceneSources,
+    CancelSceneReimport,
     SavePrefab,
     PlacePrefab,
     SyncPrefab,
@@ -260,7 +263,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 250] = [
+pub const COMMANDS: [(Command, &str, &str); 253] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -636,6 +639,17 @@ pub const COMMANDS: [(Command, &str, &str); 250] = [
         "Dismiss project asset changes",
         "",
     ),
+    (
+        Command::ReviewAffectedSceneSources,
+        "Review affected scene sources",
+        "",
+    ),
+    (
+        Command::ReimportAffectedSceneSources,
+        "Reimport affected scene sources",
+        "",
+    ),
+    (Command::CancelSceneReimport, "Cancel scene reimport", ""),
     (Command::SavePrefab, "Save selection as prefab", ""),
     (Command::PlacePrefab, "Place prefab", ""),
     (Command::SyncPrefab, "Sync prefab", ""),
@@ -816,6 +830,7 @@ pub struct Editor {
     pub project_view: bool,
     pub project_catalog: Option<gana_assets::ProjectCatalog>,
     pub project_registry: crate::project_registry::ProjectRegistry,
+    pub scene_reimport: Option<crate::scene_reimport::ReimportJob>,
     pub prefab_auto_sync: bool,
     pub material_view: bool,
     pub lighting_view: bool,
@@ -897,6 +912,7 @@ impl Default for Editor {
             project_view: false,
             project_catalog: None,
             project_registry: Default::default(),
+            scene_reimport: None,
             prefab_auto_sync: true,
             material_view: false,
             lighting_view: false,
@@ -3011,6 +3027,7 @@ impl Editor {
         }
     }
     pub fn replace_scene(&mut self, scene: Scene, path: Option<PathBuf>) {
+        self.scene_reimport = None;
         self.hlod_groups.clear();
         self.hlod_preview = false;
         self.hlod_dirty = false;

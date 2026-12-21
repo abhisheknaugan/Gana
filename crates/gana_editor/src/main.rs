@@ -28,6 +28,8 @@ mod player_export;
 mod project_registry;
 #[cfg(windows)]
 mod render;
+#[cfg(any(windows, test))]
+mod scene_reimport;
 #[cfg(windows)]
 mod shader_binary;
 #[cfg(any(windows, test))]

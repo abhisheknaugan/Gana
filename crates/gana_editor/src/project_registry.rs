@@ -70,6 +70,16 @@ pub struct ProjectRegistry {
 }
 
 impl ProjectRegistry {
+    pub fn affected_paths(&self) -> Result<Vec<String>, String> {
+        let affected = self
+            .registry
+            .affected_by_many(self.changes.iter().copied())?;
+        Ok(affected
+            .iter()
+            .map(|id| self.registry.assets()[id].source().to_owned())
+            .collect())
+    }
+
     pub fn start_watch(&mut self, root: &Path) -> Result<(), String> {
         let watch = AssetWatch::start(root, &self.registry, Duration::from_secs(3))?;
         self.stop_watch();
