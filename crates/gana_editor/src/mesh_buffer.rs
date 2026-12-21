@@ -273,10 +273,10 @@ pub fn draw_count() -> usize {
     DRAWS.get()
 }
 
-pub fn retain(scene: &Scene) {
+pub fn retain(scene: &Scene, extra: impl IntoIterator<Item = u64>) {
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let ids: HashSet<_> = scene.assets.iter().map(|a| a.id).collect();
+        let ids: HashSet<_> = scene.assets.iter().map(|a| a.id).chain(extra).collect();
         let api = cache.api.flatten();
         cache.buffers.retain(|id, b| {
             if ids.contains(id) {

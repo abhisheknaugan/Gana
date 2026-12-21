@@ -682,3 +682,5 @@ MeshLodSelector selects a mesh using the camera distance to the transformed cent
 ## Streamed terrain preview
 
 The world preview renders nearby heightfields as cached terrain tiles. Streaming changes preserve tile caches for unchanged terrain instances and update their transforms and material overrides. Replacing a heightfield rebuilds its cache. Terrain edits and surface changes can invalidate individual tiles through TerrainRenderCache.
+
+The Windows viewport and player also render terrain tiles with distance-based detail. The selected terrain stays on its source mesh during editing. Tile meshes and textures participate in GPU resource retention. The shadow pass still uses the source terrain mesh.

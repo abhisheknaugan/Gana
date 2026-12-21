@@ -196,7 +196,7 @@ The Windows viewport exposes sculpt modes, paint layers and brush radius through
 
 The core supports world-space terrain ray hits and surface normals. The editor can drop a selected hierarchy onto terrain with undo. Rigid body collision remains open.
 
-The core can generate terrain tiles with multiple detail levels and skirts. The streamed world preview renders nearby tiles and retains caches across unrelated cell changes. General viewport and production runtime integration remain open.
+The core can generate terrain tiles with multiple detail levels and skirts. The Windows viewport and player render tiles, and the streamed preview retains caches across unrelated cell changes. Terrain shadows still use the source mesh. Production rendering remains open.
 
 Select a standalone object and search Scatter selection on terrain in Ctrl+P to place up to 24 shared-mesh copies within eight units. The command skips points outside terrain and supports undo. Density and placement rules are not configurable yet.
 

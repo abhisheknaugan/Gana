@@ -1410,13 +1410,14 @@
             "evidence": "crates/gana_core/src/terrain_chunks.rs#terrain_cache_reuses_tiles_and_rebuilds_only_dirty_neighbors"
           },
           {
-              "name": "Retain terrain tile caches across streamed world changes",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/world_preview.rs#preview_replaces_terrain_draws_with_transformed_chunks"
-            },
-            {
-            "name": "Integrate terrain tiles with viewport rendering and streaming",
-            "status": "todo"
+            "name": "Retain terrain tile caches across streamed world changes",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/world_preview.rs#preview_replaces_terrain_draws_with_transformed_chunks"
+          },
+          {
+            "name": "Render terrain tiles in the Windows viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/terrain_viewport.rs#tiles_follow_transforms_and_selected_terrain_keeps_source_mesh"
           }
         ]
       },

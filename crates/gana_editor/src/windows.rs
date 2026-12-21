@@ -2105,6 +2105,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         return;
                     }
                     render::draw(&win.editor, w, h, win.font);
+                    if !win.painted && std::env::args().any(|arg| arg == "--terrain-lod-smoke-test") {
+                        let tiles = render::terrain_draw_count();
+                        let error = glGetError();
+                        println!("Terrain LOD smoke test - {tiles} tiles, OpenGL error {error}");
+                        if tiles == 0 || error != 0 {
+                            win.smoke_error = Some("Terrain tiles did not render".into());
+                        }
+                    }
                     if !win.painted && std::env::args().any(|arg| arg == "--ui-text-smoke-test") {
                         let mut pixels = vec![0u8; 220 * 50 * 4];
                         glReadPixels(0, h - 50, 220, 50, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
@@ -3909,6 +3917,7 @@ pub fn run() -> Result<(), String> {
     let point_smoke = std::env::args().any(|a| a == "--point-light-smoke-test");
     let spot_smoke = std::env::args().any(|a| a == "--spot-light-smoke-test");
     let terrain_smoke = std::env::args().any(|a| a == "--terrain-smoke-test");
+    let terrain_lod_smoke = std::env::args().any(|a| a == "--terrain-lod-smoke-test");
     let play_smoke = std::env::args().any(|a| a == "--play-smoke-test");
     let graph_smoke = std::env::args().any(|a| a == "--graph-smoke-test");
     let world_preview_smoke = std::env::args().any(|a| a == "--world-preview-smoke-test");
@@ -4060,8 +4069,11 @@ pub fn run() -> Result<(), String> {
     if graph_smoke {
         editor.graph.active = true;
     }
-    if terrain_smoke {
+    if terrain_smoke || terrain_lod_smoke {
         editor.add_terrain();
+        if terrain_lod_smoke {
+            editor.selected = None;
+        }
     }
     if play_smoke {
         editor.add_terrain();
@@ -4439,6 +4451,7 @@ pub fn run() -> Result<(), String> {
             || smooth_smoke
             || spot_smoke
             || terrain_smoke
+            || terrain_lod_smoke
             || play_smoke
             || graph_smoke
             || point_smoke

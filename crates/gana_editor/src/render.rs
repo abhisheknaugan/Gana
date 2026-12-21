@@ -11,8 +11,8 @@ use crate::{
 };
 use gana_core::{Material, SceneLighting, TextureUsage};
 use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 const TEXTURE_2D: u32 = 0x0de1;
@@ -30,7 +30,13 @@ thread_local! {
     static UPLOAD: RefCell<UploadBudget> = RefCell::new(UploadBudget::new(8 * 1024 * 1024));
     static MIPS: RefCell<Option<Result<MipWorker, String>>> = const { RefCell::new(None) };
     static LOD_HISTORY: RefCell<gana_runtime::MeshLodSelector> = RefCell::new(Default::default());
+    static TERRAIN: RefCell<crate::terrain_viewport::TerrainViewport> = RefCell::new(Default::default());
+    static TERRAIN_DRAWS: Cell<usize> = const { Cell::new(0) };
     static LIGHT_HISTORY: RefCell<(LightSelection, LightSelection)> = RefCell::new(Default::default());
+}
+
+pub fn terrain_draw_count() -> usize {
+    TERRAIN_DRAWS.with(Cell::get)
 }
 
 fn prepare_mips(
@@ -208,6 +214,7 @@ pub fn shutdown() {
     normal_preview::shutdown();
     shadows::shutdown();
     LOD_HISTORY.with(|history| history.borrow_mut().clear());
+    TERRAIN.with(|terrain| terrain.borrow_mut().clear());
     LIGHT_HISTORY.with(|history| *history.borrow_mut() = Default::default());
     TEXTURES.with(|cache| {
         for (_, gpu) in cache.borrow_mut().drain() {
@@ -736,8 +743,10 @@ fn world(
     e: &Editor,
     transforms: &[gana_core::Affine],
     visible: &[(usize, Option<&gana_core::MeshAsset>)],
+    terrain: &BTreeMap<usize, Vec<gana_core::MeshAsset>>,
     frustum: &Frustum,
 ) {
+    TERRAIN_DRAWS.with(|count| count.set(0));
     let (right, up, forward) = e.camera.basis();
     normal_preview::set_view_up([right.1, up.1, -forward.1]);
     LIGHT_HISTORY.with(|history| {
@@ -851,7 +860,10 @@ fn world(
     }
     // Keep overrides and the selection outline on the individual drawing path.
     let groups = instancing::groups(visible.iter().filter_map(|&(i, asset)| {
-        if e.selected == Some(i) || e.scene.objects[i].material.is_some() {
+        if terrain.contains_key(&i)
+            || e.selected == Some(i)
+            || e.scene.objects[i].material.is_some()
+        {
             return None;
         }
         asset.map(|a| (i, a))
@@ -877,7 +889,14 @@ fn world(
             glPushMatrix();
             glMultMatrixf(transform.matrix().as_ptr());
         }
-        if let Some(asset) = asset {
+        if let Some(tiles) = terrain.get(&i) {
+            for tile in tiles {
+                if frustum.intersects(tile.mesh.bounds(), *transform) {
+                    draw_mesh(e, i, tile, light, shadow);
+                    TERRAIN_DRAWS.with(|count| count.set(count.get() + 1));
+                }
+            }
+        } else if let Some(asset) = asset {
             draw_mesh(e, i, asset, light, shadow);
         } else {
             unsafe {
@@ -1353,20 +1372,9 @@ fn graph_canvas(e: &Editor, x: f32, y: f32, width: f32, height: f32, base: u32) 
     );
 }
 
-pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
-    if w < 1 || h < 1 {
-        return;
-    }
-    UPLOAD.with(|budget| budget.borrow_mut().begin_frame());
-    MIPS.with(|worker| {
-        if let Some(Ok(worker)) = worker.borrow_mut().as_mut() {
-            worker.poll();
-        }
-    });
-    let active_textures: HashSet<_> = e
-        .scene
-        .assets
-        .iter()
+fn retain_resources(e: &Editor, terrain: &BTreeMap<usize, Vec<gana_core::MeshAsset>>) {
+    let assets = || e.scene.assets.iter().chain(terrain.values().flatten());
+    let active_textures: HashSet<_> = assets()
         .flat_map(|asset| {
             asset
                 .mesh
@@ -1392,7 +1400,19 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             }
         })
     });
-    mesh_buffer::retain(&e.scene);
+    mesh_buffer::retain(&e.scene, terrain.values().flatten().map(|asset| asset.id));
+}
+
+pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
+    if w < 1 || h < 1 {
+        return;
+    }
+    UPLOAD.with(|budget| budget.borrow_mut().begin_frame());
+    MIPS.with(|worker| {
+        if let Some(Ok(worker)) = worker.borrow_mut().as_mut() {
+            worker.poll();
+        }
+    });
     let geometry = e.dock.geometry_in(w, h);
     let vx = geometry.viewport_x;
     let vw = geometry.viewport_width;
@@ -1456,6 +1476,20 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             })
             .collect()
     });
+    let terrain = TERRAIN.with(|cache| {
+        cache.borrow_mut().update(
+            &e.scene,
+            &transforms,
+            visible.iter().map(|(index, _)| *index),
+            e.camera.position.array(),
+            if e.play.is_none() && !e.player_mode {
+                e.selected
+            } else {
+                None
+            },
+        )
+    });
+    retain_resources(e, &terrain);
     if e.scene.lighting.shadows {
         shadows::update(
             &e.scene,
@@ -1469,7 +1503,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     unsafe {
         glViewport(vx, viewport_bottom, vw, vh);
     }
-    world(e, &transforms, &visible, &frustum);
+    world(e, &transforms, &visible, &terrain, &frustum);
     scene_ui(e, vx, viewport_bottom, vw, vh, base);
     if e.player_mode {
         unsafe {
