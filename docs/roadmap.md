@@ -6,6 +6,8 @@ The levels below define the intended scope and order. A feature is complete when
 
 ## Current progress
 
+Inspect source dependencies in the Windows editor to see static glTF compatibility notices for material features, extensions and animated geometry. Inspection reads the document without converting it. Notices cover declared content, including unused materials, and do not guarantee a successful import.
+
 The Windows editor prototype has a native viewport, grid, camera, cube selection, transform tools with snapping, command search, an inspector, scene parenting, undo and redo, and versioned scene save and load. The graphics smoke test checks context initialization and one rendered frame.
 
 Toolbar and contextual panel tooltips are available. The Scene and Inspector dock can move between sides or be hidden. The shared dock supports resizing, independent panel visibility and layout restoration across sessions. Inspector can dock opposite Scene, with layout restoration across sessions. Inspector can float inside the editor and save its position. Inspector can open in a native window and return to the dock. Detailed profiling and the production renderer remain open. Parenting preserves world poses by default, with explicit keep-local commands. Unrepresentable transforms are rejected without changing the scene. The prototype draws simple geometry using the system OpenGL interface.

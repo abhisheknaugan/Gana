@@ -4,6 +4,7 @@ mod asset_watch;
 mod cache;
 mod cache_product;
 mod character;
+mod compatibility;
 mod digest;
 mod png;
 /// Import a bounded PNG image for use as a terrain layer.
@@ -25,6 +26,7 @@ pub use cache::{
     SourceDependency,
 };
 pub use character::{import_first_gltf_character, import_gltf_character, ImportedCharacter};
+pub use compatibility::{inspect_gltf_compatibility, ImportNotice};
 pub use project::{scan_asset_folder, ProjectAsset, ProjectCatalog};
 pub use registry::{AssetId, AssetRegistry, RegistryAsset, RegistryInspection};
 pub use rig::{import_gltf_rig, ImportedRig};

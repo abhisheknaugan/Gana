@@ -782,6 +782,31 @@
             "status": "todo"
           }
         ]
+      },
+      {
+        "name": "Static import compatibility inspection",
+        "checks": [
+          {
+            "name": "Reports material features omitted by static import",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/compatibility.rs#reports_material_losses_and_required_extensions"
+          },
+          {
+            "name": "Reports geometry and animation limitations",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/compatibility.rs#reports_static_geometry_limitations"
+          },
+          {
+            "name": "Bounds inspection notices",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/compatibility.rs#rejects_wrong_version_and_bounds_notices"
+          },
+          {
+            "name": "Shows notices with source dependencies",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#inspect_dependencies"
+          }
+        ]
       }
     ]
   },

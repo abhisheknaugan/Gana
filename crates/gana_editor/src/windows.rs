@@ -1227,6 +1227,21 @@ fn inspect_dependencies(hwnd: Handle, e: &mut Editor) {
             if dependencies.len() > 50 {
                 message.push_str("\nAdditional files omitted from this view.");
             }
+            match gana_assets::inspect_gltf_compatibility(std::path::Path::new(&source.path)) {
+                Ok(notices) if !notices.is_empty() => {
+                    message.push_str("\n\nStatic import compatibility");
+                    for notice in notices.iter().take(50) {
+                        message.push_str(&format!("\n{} - {}", notice.location, notice.message));
+                    }
+                    if notices.len() > 50 {
+                        message.push_str("\nAdditional notices omitted from this view.");
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    message.push_str(&format!("\n\nCompatibility inspection failed - {error}"))
+                }
+            }
             unsafe {
                 MessageBoxW(
                     hwnd,

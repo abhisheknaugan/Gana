@@ -1,0 +1,147 @@
+use super::{opt_num, optional_array, read_file, source_document, MAX_FILE};
+use json::JsonValue;
+use std::{collections::BTreeSet, path::Path};
+
+/// A source feature that the static importer cannot fully represent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportNotice {
+    pub location: String,
+    pub message: String,
+}
+
+/// Inspect static glTF compatibility without loading buffers or modifying a cache.
+pub fn inspect_gltf_compatibility(path: &Path) -> Result<Vec<ImportNotice>, String> {
+    let bytes = read_file(path, MAX_FILE)?;
+    let (doc, _) = source_document(&bytes, path)?;
+    inspect(&doc)
+}
+
+fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
+    if doc["asset"]["version"].as_str() != Some("2.0") {
+        return Err("Only glTF 2.0 is supported".into());
+    }
+    let mut notices = Vec::new();
+    let mut add = |location: String, message: String| {
+        if notices.len() < 200 {
+            notices.push(ImportNotice { location, message });
+        }
+    };
+    let required = optional_array(&doc["extensionsRequired"], "extensionsRequired")?;
+    let required_names: BTreeSet<_> = required.iter().filter_map(|v| v.as_str()).collect();
+    for name in &required_names {
+        add(
+            "Document".into(),
+            format!("Required extension {name} prevents import"),
+        );
+    }
+    for extension in optional_array(&doc["extensionsUsed"], "extensionsUsed")? {
+        if let Some(name) = extension.as_str() {
+            if !required_names.contains(name) {
+                add(
+                    "Document".into(),
+                    format!("Extension {name} may be ignored or rejected"),
+                );
+            }
+        }
+    }
+    if !optional_array(&doc["animations"], "animations")?.is_empty() {
+        add(
+            "Document".into(),
+            "Static import omits animation tracks".into(),
+        );
+    }
+    for (i, node) in optional_array(&doc["nodes"], "nodes")?.iter().enumerate() {
+        if !node["skin"].is_null() || !node["weights"].is_null() {
+            add(
+                format!("Node {i}"),
+                "Skinned or weighted nodes require character import".into(),
+            );
+        }
+    }
+    for (i, mesh) in optional_array(&doc["meshes"], "meshes")?.iter().enumerate() {
+        for (j, primitive) in optional_array(&mesh["primitives"], "primitives")?
+            .iter()
+            .enumerate()
+        {
+            let location = format!("Mesh {i}, primitive {j}");
+            if opt_num(&primitive["mode"], "primitive mode", 4)? != 4 {
+                add(
+                    location.clone(),
+                    "Only triangle primitives are supported".into(),
+                );
+            }
+            if !primitive["targets"].is_null() {
+                add(location, "Morph targets require character import".into());
+            }
+        }
+    }
+    for (i, material) in optional_array(&doc["materials"], "materials")?
+        .iter()
+        .enumerate()
+    {
+        let location = format!("Material {i}");
+        if !material["emissiveTexture"].is_null()
+            || optional_array(&material["emissiveFactor"], "emissiveFactor")?
+                .iter()
+                .any(|v| v.as_f64().is_some_and(|n| n != 0.0))
+        {
+            add(location.clone(), "Emission is not imported".into());
+        }
+        if !material["occlusionTexture"].is_null() {
+            add(location.clone(), "Occlusion texture is not imported".into());
+        }
+        if material["alphaMode"]
+            .as_str()
+            .is_some_and(|mode| mode != "OPAQUE")
+        {
+            add(
+                location.clone(),
+                "Alpha mode is not supported by the preview".into(),
+            );
+        }
+        if material["doubleSided"].as_bool() == Some(true) {
+            add(location, "Double-sided lighting is not supported".into());
+        }
+    }
+    Ok(notices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_material_losses_and_required_extensions() {
+        let doc = json::parse(r#"{"asset":{"version":"2.0"},"extensionsRequired":["KHR_test"],"extensionsUsed":["KHR_test","KHR_other"],"materials":[{"emissiveFactor":[0,1,0],"occlusionTexture":{"index":0},"alphaMode":"MASK","doubleSided":true},{}]}"#).unwrap();
+        let notices = inspect(&doc).unwrap();
+        assert_eq!(notices.len(), 6);
+        assert_eq!(
+            notices
+                .iter()
+                .filter(|n| n.location == "Material 0")
+                .count(),
+            4
+        );
+        assert!(notices[0].message.contains("prevents import"));
+    }
+
+    #[test]
+    fn rejects_wrong_version_and_bounds_notices() {
+        assert!(inspect(&json::parse(r#"{"asset":{"version":"1.0"}}"#).unwrap()).is_err());
+        let materials = vec![r#"{"doubleSided":true}"#; 250].join(",");
+        let doc = json::parse(&format!(
+            r#"{{"asset":{{"version":"2.0"}},"materials":[{materials}]}}"#
+        ))
+        .unwrap();
+        assert_eq!(inspect(&doc).unwrap().len(), 200);
+    }
+
+    #[test]
+    fn reports_static_geometry_limitations() {
+        let doc = json::parse(r#"{"asset":{"version":"2.0"},"animations":[{}],"nodes":[{"skin":0}],"meshes":[{"primitives":[{"mode":1,"targets":[{}]}]}]}"#).unwrap();
+        let notices = inspect(&doc).unwrap();
+        assert_eq!(notices.len(), 4);
+        assert!(notices.iter().any(|n| n.message.contains("animation")));
+        assert!(notices.iter().any(|n| n.message.contains("triangle")));
+    }
+}
