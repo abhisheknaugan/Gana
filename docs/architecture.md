@@ -678,3 +678,7 @@ Use this only for systems that tolerate delayed updates. Physics, authoritative 
 ## Runtime mesh LOD selection
 
 MeshLodSelector selects a mesh using the camera distance to the transformed center of the base mesh bounds. It tracks the selected level by object ID, applies the scene chain's hysteresis and discards old history. Begin a frame before selecting visible objects and clear the selector when replacing a world. The Windows viewport and player rendering path use the same selector. A standalone renderer can use it without depending on editor code.
+
+## Streamed terrain preview
+
+The world preview renders nearby heightfields as cached terrain tiles. Streaming changes preserve tile caches for unchanged terrain instances and update their transforms and material overrides. Replacing a heightfield rebuilds its cache. Terrain edits and surface changes can invalidate individual tiles through TerrainRenderCache.

@@ -2,10 +2,11 @@ use crate::editor::Editor;
 use crate::math::Camera;
 use gana_core::{Affine, HeightField, Scene, SceneObject, TerrainRenderCache, Transform};
 use gana_runtime::{QualityTier, StreamConfig, StreamedWorld, WorldBundle};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 struct TerrainInstance {
     object: u64,
+    mesh: u64,
     material: Option<gana_core::Material>,
     inverse: Affine,
     field: HeightField,
@@ -51,16 +52,33 @@ impl WorldPreview {
 
     fn set_source(&mut self, source: Scene) -> Result<(), String> {
         let transforms = source.world_transforms()?;
+        let mut previous: HashMap<_, _> = std::mem::take(&mut self.terrain)
+            .into_iter()
+            .map(|terrain| (terrain.object, terrain))
+            .collect();
         let mut terrain = Vec::new();
         for (object, transform) in source.objects.iter().zip(transforms) {
-            let Some(field) = object.mesh.and_then(|mesh| source.terrain(mesh)) else {
+            let Some(mesh) = object.mesh else {
+                continue;
+            };
+            let Some(field) = source.terrain(mesh) else {
                 continue;
             };
             let Some(inverse) = transform.inverse() else {
                 continue;
             };
+            if let Some(mut existing) = previous
+                .remove(&object.id)
+                .filter(|old| old.mesh == mesh && old.field == *field)
+            {
+                existing.inverse = inverse;
+                existing.material = object.material;
+                terrain.push(existing);
+                continue;
+            }
             terrain.push(TerrainInstance {
                 object: object.id,
+                mesh,
                 material: object.material,
                 inverse,
                 field: field.clone(),
@@ -202,6 +220,21 @@ mod tests {
             assert_eq!(object.parent, Some(1));
             assert_eq!(*transform, transforms[0]);
         }
+        let terrain = &mut preview.terrain[0];
+        terrain
+            .cache
+            .update(&terrain.field, [0.; 3], 256., None, false)
+            .unwrap();
+        let mut source = preview.source.clone();
+        source.objects[0].transform.position[0] += 5.;
+        preview.set_source(source).unwrap();
+        let terrain = &mut preview.terrain[0];
+        let update = terrain
+            .cache
+            .update(&terrain.field, [0.; 3], 256., None, false)
+            .unwrap();
+        assert_eq!(update.built, 0, "unchanged terrain retains its tile cache");
+        assert_eq!(update.retained, 4);
         let far = Camera {
             position: V3(1000., 0., 1000.),
             ..camera
