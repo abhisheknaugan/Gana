@@ -209,7 +209,7 @@ impl PlaySession {
         Ok(())
     }
 
-    /// Visibility affects rendering only. Colliders remain active.
+    /// Hidden objects remain collidable but do not receive targeted interactions.
     pub fn object_visible(&self, id: u64) -> bool {
         self.graph_state()
             .is_none_or(|state| state.object_visible(id))
@@ -235,7 +235,9 @@ impl PlaySession {
             if interact {
                 emitted.extend(program.run(GraphEvent::Interact, state)?);
                 if let Some(target) = self.interaction_target(feet)? {
-                    emitted.extend(program.run(GraphEvent::InteractObject(target), state)?);
+                    if state.object_visible(target) {
+                        emitted.extend(program.run(GraphEvent::InteractObject(target), state)?);
+                    }
                 }
             }
             if signals.len() + emitted.len() > MAX_PENDING_TRIGGERS {
@@ -621,6 +623,83 @@ mod tests {
         play.advance(1. / 60.).unwrap();
         assert!(play.drain_graph_signals().is_empty());
         assert!(play.set_view_direction(0., f32::NAN).is_err());
+    }
+
+    #[test]
+    fn hidden_objects_block_rays_but_do_not_receive_interactions() {
+        use crate::{DataLink, ExecLink, ExecPort, GraphNode, NodeKind};
+        use gana_core::{BoxCollider, SceneObject, Transform};
+
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Switch".into(),
+            transform: Transform {
+                position: [0., 1.6, 2.],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: None,
+        });
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::Start,
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::SetVisible(1),
+                },
+                GraphNode {
+                    id: 3,
+                    kind: NodeKind::Bool(false),
+                },
+                GraphNode {
+                    id: 4,
+                    kind: NodeKind::InteractObject(1),
+                },
+                GraphNode {
+                    id: 5,
+                    kind: NodeKind::Emit(8),
+                },
+            ],
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 2,
+                },
+                ExecLink {
+                    from: 4,
+                    port: ExecPort::Next,
+                    to: 5,
+                },
+            ],
+            data: vec![DataLink {
+                from: 3,
+                to: 2,
+                input: 0,
+            }],
+        };
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [0.; 3], &scene.box_colliders).unwrap();
+        play.attach_graph(&graph).unwrap();
+        play.set_view_direction(0., 0.).unwrap();
+        assert!(!play.object_visible(1));
+        assert_eq!(play.interaction_target([0.; 3]).unwrap(), Some(1));
+        assert!(!play.interaction_prompt().unwrap());
+        play.input().bind(69, Action::Interact);
+        play.input().set_key(69, true);
+        play.advance(1. / 60.).unwrap();
+        assert!(play.drain_graph_signals().is_empty());
     }
 
     #[test]
