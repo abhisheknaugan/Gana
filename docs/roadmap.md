@@ -16,6 +16,8 @@ Level 4 has an editable world-space directional light, ambient brightness and ca
 
 World bundles can be exported and explored in a read-only streaming preview. The runtime loads cells in the background and supports serialized byte budgets. Preview terrain uses cached distance-based chunks, and textures refine through background mip generation and bounded uploads. Large-world origin frames and polygon navigation queries are available as foundations. Runtime-wide rebasing and production world rendering remain open.
 
+Scene audio can be attached to objects from WAV files, played at scene start or on interaction, and configured for looping and spatial playback. The Windows play session mixes scene audio through the output device. Full audio authoring and environmental zone editing remain open.
+
 ## 1. Engine foundation
 
 - Rust workspace, modular structure, startup and shutdown

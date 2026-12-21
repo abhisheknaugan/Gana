@@ -29,6 +29,7 @@ pub struct PlaySession {
     mesh_collision: crate::MeshCollision,
     graph: Option<(Program, GraphState)>,
     graph_signals: Vec<u32>,
+    audio_interactions: Vec<u64>,
 }
 
 impl PlaySession {
@@ -53,6 +54,7 @@ impl PlaySession {
             mesh_collision: crate::MeshCollision::default(),
             graph: None,
             graph_signals: Vec::new(),
+            audio_interactions: Vec::new(),
         };
         scene.validate_mesh_ray_colliders()?;
         session.set_mesh_colliders(&scene.mesh_ray_colliders)?;
@@ -219,6 +221,25 @@ impl PlaySession {
         self.graph.as_ref().map(|(_, state)| state)
     }
 
+    /// Drain targeted audio interactions after advancing the session.
+    pub fn drain_audio_interactions(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.audio_interactions)
+    }
+
+    fn audio_interaction(&self, pressed: bool, feet: [f32; 3]) -> Result<Option<u64>, String> {
+        if !pressed || self.scene.audio_emitters.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.interaction_target(feet)?.filter(|id| {
+            self.object_visible(*id)
+                && self
+                    .scene
+                    .audio_emitters
+                    .iter()
+                    .any(|e| e.object == *id && e.start == gana_core::AudioStart::Interact)
+        }))
+    }
+
     pub fn drain_graph_signals(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.graph_signals)
     }
@@ -346,12 +367,20 @@ impl PlaySession {
         if !self.scene.player_hud.interaction_prompt {
             return Ok(false);
         }
-        let Some((program, _)) = &self.graph else {
-            return Ok(false);
-        };
         Ok(self
             .interaction_target(self.render_position())?
-            .is_some_and(|id| self.object_visible(id) && program.handles_object_interaction(id)))
+            .is_some_and(|id| {
+                self.object_visible(id)
+                    && (self
+                        .graph
+                        .as_ref()
+                        .is_some_and(|(program, _)| program.handles_object_interaction(id))
+                        || self
+                            .scene
+                            .audio_emitters
+                            .iter()
+                            .any(|e| e.object == id && e.start == gana_core::AudioStart::Interact))
+            }))
     }
 
     /// The closest collider within reach along the first-person view.
@@ -444,9 +473,16 @@ impl PlaySession {
         let mut events = self.trigger_events.clone();
         let mut graph_state = self.graph_state().cloned();
         let mut graph_signals = self.graph_signals.clone();
+        let mut audio_interactions = self.audio_interactions.clone();
         let mut previous = self.previous;
         for _ in 0..plan.steps {
             let frame = Self::input_frame(&mut input, self.view_yaw);
+            if let Some(id) = self.audio_interaction(frame.interact_pressed, character.position)? {
+                if audio_interactions.len() >= MAX_PENDING_TRIGGERS {
+                    return Err("Too many pending audio interactions".into());
+                }
+                audio_interactions.push(id);
+            }
             self.tick_graph(
                 &mut graph_state,
                 &mut graph_signals,
@@ -485,6 +521,7 @@ impl PlaySession {
             *state = next;
         }
         self.graph_signals = graph_signals;
+        self.audio_interactions = audio_interactions;
         self.apply_bodies();
         self.previous = previous;
         self.alpha = plan.alpha as f32;
@@ -503,6 +540,13 @@ impl PlaySession {
         let mut graph_state = self.graph_state().cloned();
         let mut graph_signals = self.graph_signals.clone();
         let frame = Self::input_frame(&mut input, self.view_yaw);
+        let mut audio_interactions = self.audio_interactions.clone();
+        if let Some(id) = self.audio_interaction(frame.interact_pressed, character.position)? {
+            if audio_interactions.len() >= MAX_PENDING_TRIGGERS {
+                return Err("Too many pending audio interactions".into());
+            }
+            audio_interactions.push(id);
+        }
         self.tick_graph(
             &mut graph_state,
             &mut graph_signals,
@@ -534,6 +578,7 @@ impl PlaySession {
             *state = next;
         }
         self.graph_signals = graph_signals;
+        self.audio_interactions = audio_interactions;
         self.apply_bodies();
         self.alpha = 1.;
         Ok(())
@@ -561,6 +606,54 @@ mod tests {
             ..Default::default()
         };
         assert!(PlaySession::new(&invalid, [0.; 3]).is_err());
+    }
+
+    #[test]
+    fn audio_interaction_works_without_a_graph() {
+        use gana_core::{
+            AudioClip, AudioEmitter, AudioStart, BoxCollider, SceneAudioClip, SceneObject,
+            Transform,
+        };
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Speaker".into(),
+                transform: Transform {
+                    position: [0., 1.6, 2.],
+                    ..Default::default()
+                },
+            }],
+            box_colliders: vec![BoxCollider {
+                object: 1,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: None,
+            }],
+            audio_clips: vec![SceneAudioClip {
+                id: 2,
+                clip: AudioClip::new(8_000, 1, vec![0.5]).unwrap(),
+            }],
+            audio_emitters: vec![AudioEmitter {
+                object: 1,
+                clip: 2,
+                start: AudioStart::Interact,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [0.; 3], &scene.box_colliders).unwrap();
+        play.set_view_direction(0., 0.).unwrap();
+        assert!(play.interaction_prompt().unwrap());
+        play.input().bind(69, Action::Interact);
+        play.input().set_key(69, true);
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.drain_audio_interactions(), vec![1]);
+        play.advance(1. / 60.).unwrap();
+        assert!(play.drain_audio_interactions().is_empty());
     }
 
     #[test]

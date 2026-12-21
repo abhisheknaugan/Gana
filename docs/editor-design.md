@@ -97,6 +97,12 @@ Select a value node and search for Set graph value to enter a number, boolean, v
 
 Tick count returns the number of graph ticks since the preview or play session began. Every ticks passes execution on each multiple of its positive interval. After ticks passes execution once the count reaches its interval and on subsequent ticks. Connect these gates after a Tick event for periodic or delayed signals. Edit the interval with Set graph value.
 
+## Scene audio
+
+Select an object and search for Attach WAV to selection. Preview WAV audio plays a file without attaching it. Toggle audio interaction start switches between scene start and interaction, Toggle audio looping repeats the clip, and Toggle spatial audio switches attenuation on or off. Remove selected audio detaches the clip. These scene edits support undo and redo.
+
+An interaction-start emitter needs a box or mesh ray collider on its object. Look at the visible object within three metres and press E in Play. Scene audio pauses with the play session. Embedded clips have a shared scene sample limit.
+
 Search Export world index to save the current scene object bounds as a .gana-index file. Increase world cell size and Decrease world cell size change the export size for this editor session. Export does not create cell scenes.
 
 Search Export world bundle and choose a parent folder. The editor creates a new Gana World directory using the current cell size. Existing directories are never overwritten. The export runs on the editor thread and may take time for large scenes.

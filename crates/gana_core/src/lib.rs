@@ -18,6 +18,7 @@ mod mesh_lod;
 mod morph;
 mod morph_animation;
 pub mod prefab;
+mod scene_audio_io;
 pub mod scene_io;
 mod skeleton;
 mod sources;
@@ -33,7 +34,10 @@ pub use affine::Affine;
 pub use animation::{
     AnimationClip, AnimationEvent, AnimationTrack, Interpolation, Keyframe, TrackProperty,
 };
-pub use audio::AudioClip;
+pub use audio::{
+    AudioClip, AudioEmitter, AudioStart, SceneAudioBus, SceneAudioClip, MAX_AUDIO_EMITTERS,
+    MAX_SCENE_AUDIO_SAMPLES,
+};
 pub use collider::{BoxBody, BoxCollider};
 pub use decal::{project_decal, DecalGeometry};
 pub use depth_pyramid::{DepthPyramid, ScreenBounds};
@@ -148,6 +152,8 @@ pub struct Scene {
     pub box_colliders: Vec<BoxCollider>,
     /// Static mesh objects used for ray queries.
     pub mesh_ray_colliders: Vec<u64>,
+    pub audio_clips: Vec<SceneAudioClip>,
+    pub audio_emitters: Vec<AudioEmitter>,
     pub player_start: Option<PlayerStart>,
     pub player_hud: PlayerHud,
     /// Optional versioned visual graph and editor layout, validated by the runtime.

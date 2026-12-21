@@ -15,6 +15,11 @@ pub enum Command {
     ExportPlayer,
     PreviewAudio,
     StopAudioPreview,
+    AttachAudio,
+    ToggleAudioTrigger,
+    ToggleAudioLoop,
+    ToggleAudioSpatial,
+    RemoveAudio,
     SetPlayerStart,
     ClearPlayerStart,
     TogglePlayerCrosshair,
@@ -182,7 +187,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 169] = [
+pub const COMMANDS: [(Command, &str, &str); 174] = [
     (
         Command::SaveNavigationPreview,
         "Save terrain navigation",
@@ -213,6 +218,15 @@ pub const COMMANDS: [(Command, &str, &str); 169] = [
     (Command::ExportPlayer, "Export playable game", ""),
     (Command::PreviewAudio, "Preview WAV audio", ""),
     (Command::StopAudioPreview, "Stop audio preview", ""),
+    (Command::AttachAudio, "Attach WAV to selection", ""),
+    (
+        Command::ToggleAudioTrigger,
+        "Toggle audio interaction start",
+        "",
+    ),
+    (Command::ToggleAudioLoop, "Toggle audio looping", ""),
+    (Command::ToggleAudioSpatial, "Toggle spatial audio", ""),
+    (Command::RemoveAudio, "Remove selected audio", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
     (
@@ -835,6 +849,91 @@ impl Editor {
             }
             Err(error) => self.status = error,
         }
+    }
+
+    pub fn attach_audio(&mut self, clip: gana_core::AudioClip) -> Result<(), String> {
+        let object = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .ok_or("Select an object first")?
+            .id;
+        let existing = self
+            .scene
+            .audio_emitters
+            .iter()
+            .position(|e| e.object == object);
+        if existing.is_none() && self.scene.audio_emitters.len() >= gana_core::MAX_AUDIO_EMITTERS {
+            return Err("Audio emitter limit reached".into());
+        }
+        let id = self
+            .scene
+            .audio_clips
+            .iter()
+            .map(|c| c.id)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or("Audio clip IDs exhausted")?;
+        let mut next = self.scene.clone();
+        if let Some(index) = existing {
+            next.audio_emitters[index].clip = id;
+        } else {
+            next.audio_emitters.push(gana_core::AudioEmitter {
+                object,
+                clip: id,
+                ..Default::default()
+            });
+        }
+        next.audio_clips
+            .push(gana_core::SceneAudioClip { id, clip });
+        Self::prune_audio(&mut next);
+        next.validate_audio()?;
+        self.checkpoint();
+        self.scene = next;
+        self.status = "Audio attached".into();
+        Ok(())
+    }
+
+    fn prune_audio(scene: &mut Scene) {
+        let used: HashSet<_> = scene.audio_emitters.iter().map(|e| e.clip).collect();
+        scene.audio_clips.retain(|c| used.contains(&c.id));
+    }
+
+    pub fn edit_audio(&mut self, action: u8) {
+        let Some(object) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id)
+        else {
+            self.status = "Select an object first".into();
+            return;
+        };
+        let Some(index) = self
+            .scene
+            .audio_emitters
+            .iter()
+            .position(|e| e.object == object)
+        else {
+            self.status = "Selected object has no audio".into();
+            return;
+        };
+        self.checkpoint();
+        let emitter = &mut self.scene.audio_emitters[index];
+        match action {
+            0 => {
+                emitter.start = match emitter.start {
+                    gana_core::AudioStart::SceneStart => gana_core::AudioStart::Interact,
+                    gana_core::AudioStart::Interact => gana_core::AudioStart::SceneStart,
+                }
+            }
+            1 => emitter.looping = !emitter.looping,
+            2 => emitter.spatial = !emitter.spatial,
+            _ => {
+                self.scene.audio_emitters.remove(index);
+                Self::prune_audio(&mut self.scene);
+            }
+        }
+        self.status = "Audio settings updated".into();
     }
 
     pub fn toggle_player_hud(&mut self, prompt: bool) {
@@ -2214,6 +2313,21 @@ impl Editor {
                     .map(|&object| gana_core::BoxCollider { object, ..*c })
             })
             .collect();
+        let audio: Vec<_> = self
+            .scene
+            .audio_emitters
+            .iter()
+            .filter_map(|e| {
+                remap.get(&e.object).map(|&object| gana_core::AudioEmitter {
+                    object,
+                    ..e.clone()
+                })
+            })
+            .collect();
+        if self.scene.audio_emitters.len() + audio.len() > gana_core::MAX_AUDIO_EMITTERS {
+            self.status = "Audio emitter limit reached".into();
+            return;
+        }
         if self.scene.box_colliders.len() + colliders.len() > 4096 {
             self.status = "Box collider limit reached".into();
             return;
@@ -2259,6 +2373,7 @@ impl Editor {
         self.scene.objects.extend(copies);
         self.scene.box_colliders.extend(colliders);
         self.scene.mesh_ray_colliders.extend(mesh_colliders);
+        self.scene.audio_emitters.extend(audio);
         self.scene.prefab_links.extend(links);
         self.reveal_selection();
         self.status = "Hierarchy duplicated".into();
@@ -2278,6 +2393,10 @@ impl Editor {
                 .box_colliders
                 .retain(|c| !ids.contains(&c.object));
             self.scene.mesh_ray_colliders.retain(|id| !ids.contains(id));
+            self.scene
+                .audio_emitters
+                .retain(|e| !ids.contains(&e.object));
+            Self::prune_audio(&mut self.scene);
             self.scene.prune_prefab_links();
             self.selected = None;
             self.edit = None;
@@ -3476,6 +3595,35 @@ mod tests {
         let count = editor.scene.objects.len();
         editor.scatter_on_terrain();
         assert_eq!(editor.scene.objects.len(), count + 1);
+    }
+
+    #[test]
+    fn audio_edits_duplicate_delete_and_undo() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        let clip = gana_core::AudioClip::new(8_000, 1, vec![0.5]).unwrap();
+        editor.attach_audio(clip).unwrap();
+        editor.edit_audio(0);
+        editor.edit_audio(1);
+        let original = editor.scene.clone();
+        editor.duplicate();
+        assert_eq!(editor.scene.audio_emitters.len(), 2);
+        assert_eq!(editor.scene.audio_clips.len(), 1);
+        editor.delete();
+        assert_eq!(editor.scene, original);
+        editor.undo();
+        assert_eq!(editor.scene.audio_emitters.len(), 2);
+        editor.redo();
+        editor.selected = editor
+            .scene
+            .objects
+            .iter()
+            .position(|o| o.id == original.audio_emitters[0].object);
+        editor.edit_audio(3);
+        assert!(editor.scene.audio_clips.is_empty());
+        assert!(editor.scene.audio_emitters.is_empty());
+        editor.undo();
+        assert_eq!(editor.scene, original);
     }
 
     #[test]

@@ -89,7 +89,54 @@ struct Window {
     prefab_files: HashMap<String, Option<(SystemTime, u64)>>,
 }
 thread_local! { static WINDOW:RefCell<Option<Window>>=const { RefCell::new(None) }; }
+thread_local! { static SCENE_AUDIO: RefCell<Option<Result<audio_output::SceneOutput, String>>> = const { RefCell::new(None) }; }
 thread_local! { static AUDIO_PREVIEW: RefCell<Option<audio_output::AudioPreview>> = const { RefCell::new(None) }; }
+
+fn stop_scene_audio() {
+    SCENE_AUDIO.with(|slot| {
+        slot.borrow_mut().take();
+    });
+}
+
+fn update_scene_audio(editor: &mut Editor) {
+    let Some(play) = editor.play.as_mut() else {
+        stop_scene_audio();
+        return;
+    };
+    if play.scene().audio_emitters.is_empty() {
+        stop_scene_audio();
+        return;
+    }
+    let interactions = play.drain_audio_interactions();
+    let (sy, cy) = editor.camera.yaw.sin_cos();
+    let listener = gana_runtime::Listener {
+        position: editor.camera.position.array(),
+        velocity: [0.; 3],
+        right: [cy, 0., -sy],
+    };
+    SCENE_AUDIO.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(audio_output::SceneOutput::start(play.scene()));
+        }
+        match slot.as_ref().unwrap() {
+            Ok(output) => {
+                let moving = play.scene().box_colliders.iter().any(|c| c.body.is_some());
+                if let Err(error) = output.check().and_then(|()| {
+                    output.update(
+                        listener,
+                        &interactions,
+                        moving.then_some(play.scene()),
+                        play.paused(),
+                    )
+                }) {
+                    editor.status = format!("Scene audio failed: {error}");
+                }
+            }
+            Err(error) => editor.status = format!("Scene audio unavailable: {error}"),
+        }
+    });
+}
 
 fn dimensions(hwnd: Handle) -> (i32, i32) {
     let mut r = Rect::default();
@@ -1097,6 +1144,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphIncrease
         | Command::GraphDecrease => graph_command(hwnd, e, command),
         Command::PlayScene => {
+            stop_scene_audio();
             e.start_play();
             if e.play.is_some() {
                 unsafe {
@@ -1131,6 +1179,28 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 }
             }
         }
+        Command::AttachAudio => {
+            if e.selected.is_none() {
+                e.status = "Select an object first".into();
+            } else if let Some(path) = choose_dialog(
+                hwnd,
+                false,
+                wide("WAV audio (*.wav)\0*.wav\0All files (*.*)\0*.*\0"),
+                wide("Attach audio"),
+                "wav",
+            ) {
+                if let Err(error) =
+                    gana_assets::import_wav(&path).and_then(|clip| e.attach_audio(clip))
+                {
+                    e.status = error.clone();
+                    alert(hwnd, &error);
+                }
+            }
+        }
+        Command::ToggleAudioTrigger => e.edit_audio(0),
+        Command::ToggleAudioLoop => e.edit_audio(1),
+        Command::ToggleAudioSpatial => e.edit_audio(2),
+        Command::RemoveAudio => e.edit_audio(3),
         Command::StopAudioPreview => {
             AUDIO_PREVIEW.with(|slot| {
                 slot.borrow_mut().take();
@@ -1160,6 +1230,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::PausePlay => e.toggle_play_pause(),
         Command::StopPlay => {
+            stop_scene_audio();
             e.stop_play();
             unsafe {
                 KillTimer(hwnd, 3);
@@ -1656,6 +1727,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
 }
 unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize {
     if msg == DESTROY {
+        stop_scene_audio();
         AUDIO_PREVIEW.with(|slot| {
             slot.borrow_mut().take();
         });
@@ -2128,7 +2200,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if win.editor.play.is_none() || different < 100 {
                             win.smoke_error = Some("Play camera did not render a distinct view".into());
                         }
-                        win.editor.stop_play();
+                        stop_scene_audio();
+            win.editor.stop_play();
                     }
                     if win.terrain_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
@@ -2586,6 +2659,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 if tooltip::hit(x, y)
                     .is_some_and(|i| tooltip::TOOLS[i].command == Some(Command::PlayScene))
                 {
+                    stop_scene_audio();
                     e.stop_play();
                     KillTimer(hwnd, 3);
                     if e.right_drag.take().is_some() {
@@ -2619,6 +2693,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 PostMessageW(hwnd, CLOSE, 0, 0);
                                 return true;
                             }
+                            stop_scene_audio();
                             e.stop_play();
                             KillTimer(hwnd, 3);
                             if e.right_drag.take().is_some() {
@@ -3038,10 +3113,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     .replace(now)
                     .map_or(0., |last| now.duration_since(last).as_secs_f64());
                 let Some(play) = &mut e.play else {
+                    stop_scene_audio();
                     KillTimer(hwnd, 3);
                     return true;
                 };
                 if play.paused() {
+                    update_scene_audio(e);
                     return true;
                 }
                 for key in [65, 68, 87, 83, 32] {
@@ -3073,6 +3150,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     }
                 }
                 e.update_play_camera();
+                update_scene_audio(e);
             }
             TIMER if wp == 1 => {
                 poll_prefabs(e, &mut win.prefab_files, &mut win.prefab_checked);

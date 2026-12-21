@@ -36,6 +36,7 @@ mod replication;
 mod retarget;
 mod root_motion;
 mod save_game;
+mod scene_audio;
 mod session;
 mod skinning;
 mod terrain_collision;
@@ -96,6 +97,7 @@ pub use replication::{
 pub use retarget::Retargeter;
 pub use root_motion::{root_motion, RootMotion};
 pub use save_game::{migrate_save, SaveStore};
+pub use scene_audio::SceneAudio;
 pub use session::PlaySession;
 pub use skinning::{skin_vertices, SkinnedVertices};
 pub use terrain_collision::TerrainCollision;

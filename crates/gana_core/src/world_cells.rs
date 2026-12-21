@@ -32,6 +32,7 @@ impl WorldSceneCells {
         let mut sources = BTreeMap::new();
         let mut chains = BTreeMap::new();
         let mut terrains = BTreeMap::new();
+        let mut audio = BTreeMap::new();
         for cell in cells {
             if !cell.point_lights.is_empty()
                 || !cell.spot_lights.is_empty()
@@ -40,6 +41,19 @@ impl WorldSceneCells {
                 return Err("World cell contains global data".into());
             }
             result.objects.extend(cell.objects.iter().cloned());
+            result
+                .audio_emitters
+                .extend(cell.audio_emitters.iter().cloned());
+            result
+                .mesh_ray_colliders
+                .extend(cell.mesh_ray_colliders.iter().copied());
+            for clip in &cell.audio_clips {
+                if let Some(previous) = audio.insert(clip.id, clip.clone()) {
+                    if previous != *clip {
+                        return Err("Conflicting world audio clips".into());
+                    }
+                }
+            }
             result
                 .box_colliders
                 .extend(cell.box_colliders.iter().copied());
@@ -75,6 +89,7 @@ impl WorldSceneCells {
                 }
             }
         }
+        result.audio_clips = audio.into_values().collect();
         result.assets = assets.into_values().collect();
         result.asset_sources = sources.into_values().collect();
         result.lod_chains = chains.into_values().collect();
@@ -86,6 +101,8 @@ impl WorldSceneCells {
         result.validate_assets()?;
         result.validate_terrains()?;
         result.validate_box_colliders()?;
+        result.validate_mesh_ray_colliders()?;
+        result.validate_audio()?;
         result.validate_prefab_links()?;
         Ok(result)
     }
@@ -97,6 +114,8 @@ impl WorldSceneCells {
     pub fn split(scene: &Scene, cell_size: f64) -> Result<Self, String> {
         scene.validate_assets()?;
         scene.validate_box_colliders()?;
+        scene.validate_mesh_ray_colliders()?;
+        scene.validate_audio()?;
         scene.validate_terrains()?;
         scene.validate_prefab_links()?;
         let index = WorldPartition::from_scene(scene, cell_size)?;
@@ -135,6 +154,24 @@ impl WorldSceneCells {
                 .box_colliders
                 .push(*collider);
         }
+        for &object in &scene.mesh_ray_colliders {
+            let cell = owners.get(&object).ok_or("Missing mesh collider owner")?;
+            cells
+                .get_mut(cell)
+                .ok_or("Missing world cell")?
+                .mesh_ray_colliders
+                .push(object);
+        }
+        for emitter in &scene.audio_emitters {
+            let cell = owners
+                .get(&emitter.object)
+                .ok_or("Missing audio emitter owner")?;
+            cells
+                .get_mut(cell)
+                .ok_or("Missing world cell")?
+                .audio_emitters
+                .push(emitter.clone());
+        }
         for link in &scene.prefab_links {
             let cell = owners.get(&link.root).ok_or("Missing prefab owner")?;
             if link
@@ -155,6 +192,13 @@ impl WorldSceneCells {
         let terrains: HashMap<_, _> = scene.terrains.iter().map(|t| (t.mesh, t)).collect();
         let chains: HashMap<_, _> = scene.lod_chains.iter().map(|c| (c.base, c)).collect();
         for cell in cells.values_mut() {
+            let clips: BTreeSet<_> = cell.audio_emitters.iter().map(|e| e.clip).collect();
+            cell.audio_clips = scene
+                .audio_clips
+                .iter()
+                .filter(|c| clips.contains(&c.id))
+                .cloned()
+                .collect();
             let bases: BTreeSet<_> = cell.objects.iter().filter_map(|o| o.mesh).collect();
             let mut meshes = bases.clone();
             for chain in bases.iter().filter_map(|id| chains.get(id)) {
@@ -181,6 +225,8 @@ impl WorldSceneCells {
             cell.world_transforms()?;
             cell.validate_assets()?;
             cell.validate_box_colliders()?;
+            cell.validate_mesh_ray_colliders()?;
+            cell.validate_audio()?;
             cell.validate_terrains()?;
             cell.validate_prefab_links()?;
         }
@@ -189,6 +235,8 @@ impl WorldSceneCells {
             point_lights: scene.point_lights.clone(),
             spot_lights: scene.spot_lights.clone(),
             visual_graph: scene.visual_graph.clone(),
+            player_start: scene.player_start,
+            player_hud: scene.player_hud,
             ..Default::default()
         };
         Ok(Self {
@@ -237,6 +285,42 @@ mod tests {
             WorldSceneCells::combine(&split.global, [split.cells.values().next().unwrap(); 2])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn split_preserves_shared_audio_and_resident_references() {
+        let mut scene = Scene::default();
+        for (id, x) in [(1, 1.), (2, 21.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Speaker {id}"),
+                transform: Transform {
+                    position: [x, 0., 0.],
+                    ..Default::default()
+                },
+            });
+            scene.audio_emitters.push(crate::AudioEmitter {
+                object: id,
+                clip: 7,
+                ..Default::default()
+            });
+        }
+        scene.audio_clips.push(crate::SceneAudioClip {
+            id: 7,
+            clip: crate::AudioClip::new(8_000, 1, vec![0.5]).unwrap(),
+        });
+        let split = WorldSceneCells::split(&scene, 10.).unwrap();
+        assert_eq!(split.cells.len(), 2);
+        assert!(split.cells.values().all(|cell| cell.audio_clips.len() == 1));
+        let combined = WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
+        assert_eq!(combined, scene);
+        let resident =
+            WorldSceneCells::combine(&split.global, split.cells.values().take(1)).unwrap();
+        assert_eq!(resident.audio_emitters.len(), 1);
+        resident.validate_audio().unwrap();
     }
 
     #[test]

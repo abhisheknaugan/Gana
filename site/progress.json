@@ -2407,6 +2407,11 @@
       {
         "name": "Spatial audio",
         "checks": [
+            {
+              "name": "Scene audio emitters round-trip and play on interaction",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/session.rs#audio_interaction_works_without_a_graph"
+            },
           {
             "name": "Windows WAV preview output",
             "status": "done",

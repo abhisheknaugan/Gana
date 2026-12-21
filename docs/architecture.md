@@ -634,3 +634,9 @@ The standalone player shows a crosshair and an interaction prompt for targeted g
 ## Windows audio preview
 
 Preview WAV audio opens a file and plays it through the engine mixer and Windows audio output. Stop audio preview ends playback. A silent device smoke test checks opening, buffering and closing the output.
+
+## Scene audio
+
+Scenes store bounded PCM clips and one audio emitter per object. Emitters can start when play begins or when the player interacts with a visible object. The runtime mixes clips through effects, music and voice buses, with optional spatial attenuation and looping. The Windows play session supplies the audio output device and pauses playback with the session.
+
+Scene format 26 embeds clips and emitter settings. Older scenes load with no emitters. World cells retain the clips referenced by their emitters and deduplicate shared clips when combined.

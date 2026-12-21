@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 25";
+const HEADER: &str = "gana-scene 26";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
@@ -64,6 +64,7 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     scene.validate_terrains()?;
     scene.validate_box_colliders()?;
     scene.validate_mesh_ray_colliders()?;
+    scene.validate_audio()?;
     scene.validate_prefab_links()?;
     scene.lighting.validate()?;
     if scene.point_lights.len() > crate::MAX_POINT_LIGHTS {
@@ -79,6 +80,7 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         light.validate()?;
     }
     let mut out = format!("{HEADER}\n");
+    crate::scene_audio_io::encode(scene, &mut out)?;
     if scene.player_hud != crate::PlayerHud::default() {
         writeln!(
             &mut out,
@@ -244,7 +246,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 25,
+        Some(HEADER) => 26,
+        Some("gana-scene 25") => 25,
         Some("gana-scene 24") => 24,
         Some("gana-scene 23") => 23,
         Some("gana-scene 22") => 22,
@@ -276,6 +279,11 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     let mut has_hud = false;
     while let Some(line) = lines.next() {
         if line.trim().is_empty() {
+            continue;
+        }
+        if version >= 26 && (line.starts_with("audio-clip ") || line.starts_with("audio-emitter "))
+        {
+            crate::scene_audio_io::decode_line(line, &mut scene)?;
             continue;
         }
         if version >= 25 && line.starts_with("player-hud ") {
@@ -669,6 +677,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     scene.validate_terrains()?;
     scene.validate_box_colliders()?;
     scene.validate_mesh_ray_colliders()?;
+    scene.validate_audio()?;
     scene.validate_prefab_links()?;
     Ok(scene)
 }
@@ -709,7 +718,7 @@ mod tests {
             .filter(|l| !l.starts_with("player-hud "))
             .collect::<Vec<_>>()
             .join("\n")
-            .replace("gana-scene 25", "gana-scene 24");
+            .replace("gana-scene 26", "gana-scene 24");
         assert_eq!(
             decode(&legacy).unwrap().player_hud,
             crate::PlayerHud::default()
@@ -739,7 +748,7 @@ mod tests {
             .filter(|l| !l.starts_with("player-start "))
             .collect::<Vec<_>>()
             .join("\n")
-            .replace("gana-scene 25", "gana-scene 22");
+            .replace("gana-scene 26", "gana-scene 22");
         assert!(decode(&legacy).unwrap().player_start.is_none());
         let mut invalid = scene;
         invalid.player_start.as_mut().unwrap().pitch = 2.;
@@ -762,7 +771,7 @@ mod tests {
         assert!(decode(&text.replace(record, "visual-graph zz")).is_err());
         let legacy = encode(&Scene::default())
             .unwrap()
-            .replace("gana-scene 25", "gana-scene 21");
+            .replace("gana-scene 26", "gana-scene 21");
         assert!(decode(&legacy).unwrap().visual_graph.is_none());
     }
 
@@ -802,7 +811,7 @@ mod tests {
         assert!(decode(
             &encode(&Scene::default())
                 .unwrap()
-                .replace("gana-scene 25", "gana-scene 15")
+                .replace("gana-scene 26", "gana-scene 15")
         )
         .unwrap()
         .spot_lights

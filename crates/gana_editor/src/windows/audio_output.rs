@@ -1,11 +1,11 @@
 //! Windows audio output for editor previews and player sound.
 use gana_core::AudioClip;
-use gana_runtime::{AudioMixer, VoiceSettings};
+use gana_runtime::{AudioMixer, Listener, SceneAudio, VoiceSettings};
 use std::{
     ffi::c_void,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        mpsc, Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -81,8 +81,37 @@ impl Buffer {
     }
 }
 
+enum Source {
+    Preview {
+        mixer: AudioMixer,
+        frames: usize,
+    },
+    Scene {
+        audio: Arc<Mutex<SceneAudio>>,
+        paused: Arc<AtomicBool>,
+    },
+}
+
+impl Source {
+    fn render(&mut self, output: &mut [f32]) -> Result<(), String> {
+        match self {
+            Self::Preview { mixer, .. } => mixer.render(output),
+            Self::Scene { audio, paused } => {
+                if paused.load(Ordering::Acquire) {
+                    output.fill(0.);
+                    return Ok(());
+                }
+                audio
+                    .lock()
+                    .map_err(|_| "Scene audio lock failed")?
+                    .render(output)
+            }
+        }
+    }
+}
+
 fn output(
-    clip: AudioClip,
+    mut source: Source,
     stop: Arc<AtomicBool>,
     ready: mpsc::SyncSender<Result<(), String>>,
 ) -> Result<(), String> {
@@ -102,14 +131,10 @@ fn output(
         let _ = ready.send(Err(error.clone()));
         return Err(error);
     }
-    let mut mixer = AudioMixer::new(48_000, 8).expect("valid mixer");
-    if let Err(error) = mixer.play(clip.clone(), VoiceSettings::default()) {
-        unsafe {
-            waveOutClose(device);
-        }
-        let _ = ready.send(Err(error.clone()));
-        return Err(error);
-    }
+    let total = match &source {
+        Source::Preview { frames, .. } => *frames,
+        Source::Scene { .. } => usize::MAX,
+    };
     let mut buffers: Vec<_> = (0..3).map(|_| Buffer::new()).collect();
     let mut mix = vec![0.; FRAMES * 2];
     let size = std::mem::size_of::<WaveHeader>() as u32;
@@ -123,7 +148,6 @@ fn output(
         b.prepared = true;
     }
     let _ = ready.send(failed.clone().map_or(Ok(()), Err));
-    let total = (clip.duration() * 48_000.).ceil() as usize;
     let mut submitted = 0usize;
     let mut pending = [false; 3];
     while failed.is_none() && !stop.load(Ordering::Acquire) {
@@ -136,7 +160,7 @@ fn output(
             if pending[i] || submitted >= total {
                 continue;
             }
-            if mixer.render(&mut mix).is_err() {
+            if source.render(&mut mix).is_err() {
                 failed = Some("Audio mix failed".into());
                 break;
             }
@@ -175,12 +199,19 @@ pub struct AudioPreview {
 
 impl AudioPreview {
     pub fn play(clip: AudioClip) -> Result<Self, String> {
+        let frames = (clip.duration() * 48_000.).ceil() as usize;
+        let mut mixer = AudioMixer::new(48_000, 8)?;
+        mixer.play(clip, VoiceSettings::default())?;
+        Self::start(Source::Preview { mixer, frames })
+    }
+
+    fn start(source: Source) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let (tx, rx) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .name("gana-audio".into())
-            .spawn(move || output(clip, flag, tx))
+            .spawn(move || output(source, flag, tx))
             .map_err(|e| e.to_string())?;
         match rx.recv().map_err(|e| e.to_string())? {
             Ok(()) => Ok(Self {
@@ -215,6 +246,56 @@ impl Drop for AudioPreview {
         self.stop.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
+        }
+    }
+}
+
+/// Live output for a play session. Control updates are shared with the audio worker.
+pub struct SceneOutput {
+    output: AudioPreview,
+    audio: Arc<Mutex<SceneAudio>>,
+    paused: Arc<AtomicBool>,
+}
+
+impl SceneOutput {
+    pub fn start(scene: &gana_core::Scene) -> Result<Self, String> {
+        let audio = Arc::new(Mutex::new(SceneAudio::new(scene, 48_000)?));
+        let paused = Arc::new(AtomicBool::new(false));
+        let output = AudioPreview::start(Source::Scene {
+            audio: Arc::clone(&audio),
+            paused: Arc::clone(&paused),
+        })?;
+        Ok(Self {
+            output,
+            audio,
+            paused,
+        })
+    }
+
+    pub fn update(
+        &self,
+        listener: Listener,
+        interactions: &[u64],
+        scene: Option<&gana_core::Scene>,
+        paused: bool,
+    ) -> Result<(), String> {
+        self.paused.store(paused, Ordering::Release);
+        let mut audio = self.audio.lock().map_err(|_| "Scene audio lock failed")?;
+        audio.set_listener(listener)?;
+        if let Some(scene) = scene {
+            audio.update_positions(scene)?;
+        }
+        for &object in interactions {
+            audio.interact(object)?;
+        }
+        Ok(())
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        if self.output.finished() {
+            Err("Scene audio output stopped".into())
+        } else {
+            Ok(())
         }
     }
 }
