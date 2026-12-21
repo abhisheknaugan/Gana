@@ -607,12 +607,20 @@ fn import_static_model(
     let gltf = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("gltf") || e.eq_ignore_ascii_case("glb"));
-    if let Some(root) = std::env::var_os("LOCALAPPDATA").filter(|_| gltf) {
+    let obj = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("obj"));
+    if let Some(root) = std::env::var_os("LOCALAPPDATA").filter(|_| gltf || obj) {
         let cache = PathBuf::from(root)
             .join("Gana")
             .join("cache")
             .join("imports");
-        gana_assets::import_gltf_cached(path, &cache).map(|result| {
+        let result = if obj {
+            gana_assets::import_obj_cached(path, &cache)
+        } else {
+            gana_assets::import_gltf_cached(path, &cache)
+        };
+        result.map(|result| {
             let detail = match result.state {
                 gana_assets::CacheState::Hit => {
                     format!("cache hit - {} external files", result.dependencies.len())
@@ -3930,6 +3938,37 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 .into_owned()
                         };
                         println!("Viewport smoke test -- {w}x{h}, OpenGL {version}, error {err}");
+                        if std::env::args().any(|a| a == "--obj-smoke-test") {
+                            let assets = &win.editor.scene.assets;
+                            let valid = assets.len() == 1
+                                && assets[0].mesh.triangles().len() == 4
+                                && assets[0].mesh.textures().len() == 1
+                                && !win.editor.scene.objects.is_empty();
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let mut images = Vec::new();
+                            for visible in [true, false] {
+                                let objects = if !visible {
+                                    Some(std::mem::take(&mut win.editor.scene.objects))
+                                } else {
+                                    None
+                                };
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                                if let Some(objects) = objects {
+                                    win.editor.scene.objects = objects;
+                                }
+                            }
+                            let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
+                                .filter(|(a, b)| a[..3] != b[..3]).count();
+                            println!("OBJ smoke test - scene valid {valid}, {changed} visible pixels, OpenGL error {err}");
+                            if !valid || changed < 100 || glGetError() != 0 {
+                                win.smoke_error = Some("OBJ scene did not render successfully".into());
+                            }
+                        }
                         if err != 0 {
                             win.smoke_error =
                                 Some(format!("OpenGL smoke test failed with error {err}"));
@@ -5008,6 +5047,7 @@ pub fn run() -> Result<(), String> {
     let buffer_smoke = std::env::args().any(|a| a == "--buffer-smoke-test");
     let buffer_bench = std::env::args().any(|a| a == "--buffer-bench");
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
+    let obj_smoke = std::env::args().any(|a| a == "--obj-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let mip_smoke = std::env::args().any(|a| a == "--mip-stream-smoke-test");
     let normal_smoke = std::env::args().any(|a| a == "--normal-smoke-test");
@@ -5452,6 +5492,17 @@ pub fn run() -> Result<(), String> {
         let asset = gana_assets::import_gltf(std::path::Path::new("examples/assets/pyramid.gltf"))?;
         editor.import_asset(asset);
     }
+    if obj_smoke {
+        editor.scene = Scene::default();
+        editor.selected = None;
+        let asset = gana_assets::import_obj(std::path::Path::new("examples/assets/courtyard.obj"))?;
+        editor.import_asset(asset);
+        let position = V3(5., 4., 7.);
+        let direction = (V3(1.5, 0., 1.5) - position).unit();
+        editor.camera.position = position;
+        editor.camera.yaw = direction.0.atan2(direction.2);
+        editor.camera.pitch = direction.1.asin();
+    }
     if texture_smoke || mip_smoke {
         let asset =
             gana_assets::import_gltf(std::path::Path::new("examples/assets/textured-quad.gltf"))?;
@@ -5670,6 +5721,7 @@ pub fn run() -> Result<(), String> {
             || scene_smoke
             || hidden_smoke
             || asset_smoke
+            || obj_smoke
             || texture_smoke
             || mip_smoke
             || normal_smoke

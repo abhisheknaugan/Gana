@@ -6,7 +6,7 @@ The example at `examples/assets/pyramid.gltf` includes its buffer in the file. I
 
 ## Wavefront OBJ
 
-Import `examples/assets/courtyard.obj` from the repository to try a concave textured polygon. Keep its MTL and PNG beside it. OBJ import supports positions, two-component UVs, explicit normals, positive and negative indices, and simple polygons with up to 128 corners. It triangulates concave polygons. MTL supports Kd, Ke, Ns, Pr, Pm, d and local PNG map_Kd. Texture options, smoothing groups and other MTL maps are not supported. Dependencies must remain inside the source folder. OBJ imports can be indexed and reimported, but do not yet use the converted glTF cache.
+Import `examples/assets/courtyard.obj` from the repository to try a concave textured polygon. Keep its MTL and PNG beside it. OBJ import supports positions, two-component UVs, explicit normals, positive and negative indices, and simple polygons with up to 128 corners. It triangulates concave polygons. MTL supports Kd, Ke, Ns, Pr, Pm, d and local PNG map_Kd. Texture options, smoothing groups and other MTL maps are not supported. Dependencies must remain inside the source folder. OBJ imports can be indexed, reimported and cached. Source, MTL and PNG changes invalidate the converted product. Run `cargo run -p gana_editor -- --obj-smoke-test` on Windows to check the example renders.
 
 ## Supported geometry
 
@@ -54,7 +54,7 @@ To check texture upload on Windows, run `cargo run -p gana_editor -- --texture-s
 
 ## Local conversion cache
 
-The Windows editor automatically uses a local cache under `%LOCALAPPDATA%\Gana\cache\imports`. The status bar reports whether a product was built, reused or bypassed. External buffer and image contents are fingerprinted along with the source. Changes invalidate the product. An unreadable or corrupt product is rebuilt; an unavailable cache does not prevent a valid import.
+The Windows editor automatically caches glTF, GLB and OBJ imports in a local cache under `%LOCALAPPDATA%\Gana\cache\imports`. The status bar reports whether a product was built, reused or bypassed. External buffer and image contents are fingerprinted along with the source. Changes invalidate the product. An unreadable or corrupt product is rebuilt; an unavailable cache does not prevent a valid import.
 
 The cache is disposable. Scenes still embed imported meshes and can be opened without the cache or original source. All declared local image and buffer URIs are tracked conservatively. An unavailable unused dependency can cause a cache bypass.
 
@@ -97,3 +97,5 @@ The smooth sphere measured 0.152 ms median and 0.343 ms maximum over 100 release
 Select an imported mesh and use Generate mesh LOD in command search. The editor tries progressively coarser grids until it finds a valid reduction. Simple meshes or meshes with many locked boundaries may not reduce. The generated mesh retains material bindings and texture data. Review its appearance from beyond the switch distance. Increase LOD distance and Decrease LOD distance adjust the threshold. Remove LOD chain leaves the generated asset available in the browser. Reimporting a changed source removes its stale chain.
 
 Run `cargo run --release -p gana_core --example lod_benchmark` for a CPU-only synthetic grid measurement. One Windows development run reduced 125,000 triangles to 3,046 in 41 ms. This does not measure rendering or visual quality.
+
+For the generated 150 by 150 OBJ grid, a Windows release run of five imports measured 19.791 ms median direct and 3.582 ms cached. This synthetic CPU and disk test excludes GPU upload. Run `cargo run --release -p gana_assets --example cache_bench -- target/cache-fixtures/grid.obj target/cache-obj-bench 5` after generating the fixtures.

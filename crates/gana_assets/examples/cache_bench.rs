@@ -5,7 +5,9 @@ fn main() {
         args.next().map(PathBuf::from),
         args.next().map(PathBuf::from),
     ) else {
-        eprintln!("usage: cache_bench <model.gltf|model.glb> <cache-directory> [iterations]");
+        eprintln!(
+            "usage: cache_bench <model.gltf|model.glb|model.obj> <cache-directory> [iterations]"
+        );
         std::process::exit(2);
     };
     let count = args
@@ -13,7 +15,15 @@ fn main() {
         .and_then(|v| v.to_str().and_then(|s| s.parse::<usize>().ok()))
         .unwrap_or(10)
         .clamp(1, 100);
-    let initial = gana_assets::import_gltf_cached(&source, &cache).unwrap_or_else(|e| {
+    let import_cached = if source
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("obj"))
+    {
+        gana_assets::import_obj_cached
+    } else {
+        gana_assets::import_gltf_cached
+    };
+    let initial = import_cached(&source, &cache).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1)
     });
@@ -23,7 +33,7 @@ fn main() {
         for _ in 0..count {
             let start = Instant::now();
             if cached {
-                let result = gana_assets::import_gltf_cached(&source, &cache).unwrap_or_else(|e| {
+                let result = import_cached(&source, &cache).unwrap_or_else(|e| {
                     eprintln!("{e}");
                     std::process::exit(1)
                 });
@@ -33,7 +43,7 @@ fn main() {
                 }
                 black_box(result);
             } else {
-                black_box(gana_assets::import_gltf(&source).unwrap_or_else(|e| {
+                black_box(gana_assets::import_model(&source).unwrap_or_else(|e| {
                     eprintln!("{e}");
                     std::process::exit(1)
                 }));

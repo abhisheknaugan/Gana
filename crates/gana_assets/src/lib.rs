@@ -23,8 +23,8 @@ mod rig;
 mod wav;
 pub use asset_watch::AssetWatch;
 pub use cache::{
-    import_gltf_cached, inspect_gltf_dependencies, CacheState, CachedImport, DependencyInspection,
-    SourceDependency,
+    import_gltf_cached, import_obj_cached, inspect_gltf_dependencies, CacheState, CachedImport,
+    DependencyInspection, SourceDependency,
 };
 pub use character::{import_first_gltf_character, import_gltf_character, ImportedCharacter};
 pub use compatibility::{inspect_gltf_compatibility, ImportNotice};

@@ -100,6 +100,83 @@ fn dependency(base: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+#[derive(Clone, Copy)]
+enum ObjFiles<'a> {
+    Live(&'a Path),
+    Snapshot(&'a BTreeMap<String, Vec<u8>>),
+}
+
+impl ObjFiles<'_> {
+    fn read(self, name: &str, limit: usize) -> Result<Vec<u8>, String> {
+        relative(name)?;
+        match self {
+            Self::Live(base) => read_file(&dependency(base, name)?, limit),
+            Self::Snapshot(files) => {
+                let data = files.get(name).ok_or("Missing OBJ dependency snapshot")?;
+                if data.len() > limit {
+                    return Err("OBJ dependency exceeds import limit".into());
+                }
+                Ok(data.clone())
+            }
+        }
+    }
+}
+
+fn child_name(parent: &str, child: &str) -> Result<String, String> {
+    relative(child)?;
+    Ok(parent
+        .rsplit_once('/')
+        .map_or_else(|| child.to_owned(), |(dir, _)| format!("{dir}/{child}")))
+}
+
+pub(super) fn snapshot_obj(bytes: &[u8], base: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let source = std::str::from_utf8(bytes).map_err(|_| "Expected UTF-8 Wavefront source")?;
+    let mut files = BTreeMap::new();
+    let mut total = 0usize;
+    let mut add = |name: &str, limit: usize, files: &mut BTreeMap<String, Vec<u8>>| {
+        if !files.contains_key(name) {
+            if files.len() >= 4096 {
+                return Err("Too many OBJ dependencies".to_owned());
+            }
+            let data = ObjFiles::Live(base).read(name, limit)?;
+            total = total
+                .checked_add(data.len())
+                .ok_or("Dependency size overflow")?;
+            if total > 256 * 1024 * 1024 {
+                return Err("OBJ dependency snapshot exceeds 256 MB".into());
+            }
+            files.insert(name.to_owned(), data);
+        }
+        Ok(())
+    };
+    let mut libraries = std::collections::BTreeSet::new();
+    for line in source.lines() {
+        let (op, arg) = statement(line);
+        if op == "mtllib" {
+            relative(arg)?;
+            libraries.insert(arg.to_owned());
+            if libraries.len() > 4096 {
+                return Err("Too many OBJ dependencies".into());
+            }
+        }
+    }
+    for library in libraries {
+        add(&library, 4 * 1024 * 1024, &mut files)?;
+        let data = std::str::from_utf8(&files[&library]).map_err(|_| "Expected UTF-8 MTL")?;
+        let maps: Vec<_> = data
+            .lines()
+            .filter_map(|line| {
+                let (op, arg) = statement(line);
+                (op == "map_Kd").then(|| arg.to_owned())
+            })
+            .collect();
+        for map in maps {
+            add(&child_name(&library, &map)?, MAX_FILE, &mut files)?;
+        }
+    }
+    Ok(files)
+}
+
 fn values<const N: usize>(s: &str) -> Result<[f32; N], String> {
     let mut out = [0.; N];
     let mut words = s.split_whitespace();
@@ -256,7 +333,7 @@ struct ObjMaterials {
     materials: Vec<Material>,
     textures: Vec<Texture>,
     slots: Vec<Option<u32>>,
-    texture_ids: BTreeMap<PathBuf, u32>,
+    texture_ids: BTreeMap<String, u32>,
 }
 
 impl ObjMaterials {
@@ -267,9 +344,9 @@ impl ObjMaterials {
             ..Self::default()
         }
     }
-    fn load(&mut self, path: &Path) -> Result<(), String> {
-        let data = text(path, 4 * 1024 * 1024)?;
-        let base = path.parent().ok_or("MTL has no parent")?;
+    fn load(&mut self, files: ObjFiles<'_>, library: &str) -> Result<(), String> {
+        let data = String::from_utf8(files.read(library, 4 * 1024 * 1024)?)
+            .map_err(|_| "Expected UTF-8 MTL")?;
         let mut current = None;
         for line in data.lines() {
             let (op, arg) = statement(line);
@@ -309,8 +386,8 @@ impl ObjMaterials {
                         if arg.starts_with('-') {
                             return Err("MTL texture options are unsupported".into());
                         }
-                        let image = dependency(base, arg)?;
-                        if !image
+                        let image = child_name(library, arg)?;
+                        if !Path::new(&image)
                             .extension()
                             .is_some_and(|e| e.eq_ignore_ascii_case("png"))
                         {
@@ -319,7 +396,7 @@ impl ObjMaterials {
                         let id = if let Some(&id) = self.texture_ids.get(&image) {
                             id
                         } else {
-                            let texture = png::decode(&read_file(&image, MAX_FILE)?)?;
+                            let texture = png::decode(&files.read(&image, MAX_FILE)?)?;
                             if self
                                 .textures
                                 .iter()
@@ -347,8 +424,21 @@ impl ObjMaterials {
 
 /// Import static OBJ polygons, explicit normals, UVs and supported MTL factors/PNG maps.
 pub fn import_obj(path: &Path) -> Result<MeshAsset, String> {
-    let data = text(path, MAX_FILE)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let bytes = read_file(path, MAX_FILE)?;
+    convert_obj(path, &bytes, ObjFiles::Live(base))
+}
+
+pub(super) fn convert_obj_snapshot(
+    path: &Path,
+    bytes: &[u8],
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<MeshAsset, String> {
+    convert_obj(path, bytes, ObjFiles::Snapshot(files))
+}
+
+fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAsset, String> {
+    let data = std::str::from_utf8(bytes).map_err(|_| "Expected UTF-8 Wavefront source")?;
     let mut positions = Vec::new();
     let mut uvs = Vec::new();
     let mut normals = Vec::new();
@@ -390,7 +480,7 @@ pub fn import_obj(path: &Path) -> Result<MeshAsset, String> {
                     }
                     normals.push(n.map(|x| x / len));
                 }
-                "mtllib" => materials.load(&dependency(base, arg)?)?,
+                "mtllib" => materials.load(files, arg)?,
                 "usemtl" => material = *materials.names.get(arg).ok_or("Unknown OBJ material")?,
                 "f" => {
                     let parts: Vec<_> = arg
@@ -552,5 +642,39 @@ mod tests {
         let refreshed = registry.index_model(&dir.0, "model.obj").unwrap();
         assert_eq!(refreshed.source, result.source);
         assert!(super::super::import_model(&dir.0.join("model.obj")).is_err());
+    }
+
+    #[test]
+    fn obj_cache_tracks_source_material_and_texture_changes() {
+        use super::super::{import_obj_cached, CacheState};
+        let dir = Temp::new();
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+        for name in ["courtyard.obj", "courtyard.mtl", "paving.png"] {
+            std::fs::copy(examples.join(name), dir.0.join(name)).unwrap();
+        }
+        let path = dir.0.join("courtyard.obj");
+        let cache = dir.0.join("cache");
+        let initial = import_obj_cached(&path, &cache).unwrap();
+        assert_eq!(initial.state, CacheState::Built);
+        let hit = import_obj_cached(&path, &cache).unwrap();
+        assert_eq!(hit.state, CacheState::Hit);
+        assert_eq!(hit.asset, import_obj(&path).unwrap());
+        let mtl = dir.0.join("courtyard.mtl");
+        let data = std::fs::read_to_string(&mtl)
+            .unwrap()
+            .replace("Pr 0.75", "Pr 0.25");
+        std::fs::write(&mtl, data).unwrap();
+        let changed = import_obj_cached(&path, &cache).unwrap();
+        assert_eq!(changed.state, CacheState::Built);
+        assert_ne!(changed.asset.id, initial.asset.id);
+        let mut source = std::fs::read_to_string(&path).unwrap();
+        source.push_str("\n# source changed\n");
+        std::fs::write(&path, source).unwrap();
+        assert_eq!(
+            import_obj_cached(&path, &cache).unwrap().state,
+            CacheState::Built
+        );
+        std::fs::write(dir.0.join("paving.png"), b"invalid PNG").unwrap();
+        assert!(import_obj_cached(&path, &cache).is_err());
     }
 }

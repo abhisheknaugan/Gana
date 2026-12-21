@@ -490,8 +490,14 @@
             "evidence": "crates/gana_assets/src/obj.rs#indexes_nested_materials_and_missing_textures_without_losing_identity"
           },
           {
+            "name": "Smoke test the visible OBJ editor scene",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--obj-smoke-test"
+          },
+          {
             "name": "Cache converted OBJ products",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#obj_cache_tracks_source_material_and_texture_changes"
           }
         ]
       },

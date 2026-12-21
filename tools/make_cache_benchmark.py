@@ -29,6 +29,14 @@ grid = {
                   {"bufferView": 1, "componentType": 5125, "count": len(indices)//4, "type": "SCALAR"}],
 }
 (out / "grid.gltf").write_text(json.dumps(grid), encoding="utf-8")
+with (out / "grid.obj").open("w", encoding="utf-8", newline="\n") as obj:
+    for z in range(n):
+        for x in range(n):
+            obj.write(f"v {x} 0 {z}\n")
+    for z in range(n-1):
+        for x in range(n-1):
+            a = z*n+x+1
+            obj.write(f"f {a} {a+n} {a+n+1} {a+1}\n")
 
 def chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind+data) & 0xffffffff)

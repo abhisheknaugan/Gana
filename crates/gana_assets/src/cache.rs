@@ -112,13 +112,14 @@ fn key(
     bytes: &[u8],
     path: &Path,
     files: &BTreeMap<String, Vec<u8>>,
+    version: &str,
 ) -> (String, Vec<SourceDependency>) {
     let mut manifest = Vec::new();
     fn field(out: &mut Vec<u8>, value: &[u8]) {
         out.extend_from_slice(&(value.len() as u64).to_le_bytes());
         out.extend_from_slice(value);
     }
-    field(&mut manifest, VERSION.as_bytes());
+    field(&mut manifest, version.as_bytes());
     field(&mut manifest, source_name(path).as_bytes());
     field(
         &mut manifest,
@@ -192,7 +193,7 @@ pub fn import_gltf_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport,
             });
         }
     };
-    let (key, dependencies) = key(&bytes, path, &files);
+    let (key, dependencies) = key(&bytes, path, &files, VERSION);
     let product = cache_dir.join(&key[..2]).join(format!("{key}.gana-import"));
     let name = source_name(path);
     if let Some(asset) = read_product(&product, &key, &name) {
@@ -205,6 +206,33 @@ pub fn import_gltf_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport,
     let source = SourceFiles::Snapshot(&files);
     let buffers = load_buffers(&doc, bin, source)?;
     let asset = super::convert(&doc, &buffers, name, source)?;
+    let state = match write_product(&product, &key, &asset) {
+        Ok(()) => CacheState::Built,
+        Err(error) => CacheState::Bypassed(error),
+    };
+    Ok(CachedImport {
+        asset,
+        state,
+        dependencies,
+    })
+}
+
+/// Convert OBJ from a bounded snapshot of its material libraries and textures.
+pub fn import_obj_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, String> {
+    let bytes = read_file(path, MAX_FILE)?;
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let files = super::obj::snapshot_obj(&bytes, base)?;
+    let (key, dependencies) = key(&bytes, path, &files, "gana-obj-conversion-1");
+    let product = cache_dir.join(&key[..2]).join(format!("{key}.gana-import"));
+    let name = source_name(path);
+    if let Some(asset) = read_product(&product, &key, &name) {
+        return Ok(CachedImport {
+            asset,
+            state: CacheState::Hit,
+            dependencies,
+        });
+    }
+    let asset = super::obj::convert_obj_snapshot(path, &bytes, &files)?;
     let state = match write_product(&product, &key, &asset) {
         Ok(()) => CacheState::Built,
         Err(error) => CacheState::Bypassed(error),
