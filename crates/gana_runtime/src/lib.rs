@@ -66,7 +66,8 @@ pub use animation::{blend_poses, AnimationPlayer, PlaybackMode};
 pub use animation_lod::{AnimationPoseLod, PoseLodSettings};
 pub use animation_machine::{AnimationMachine, AnimationState, Condition, Transition};
 pub use audio::{
-    AudioBus, AudioMixer, AudioZone, Listener, SpatialSource, VoiceHandle, VoiceSettings,
+    AudioBus, AudioMixer, AudioZone, Listener, ListenerMotion, SpatialSource, VoiceHandle,
+    VoiceSettings,
 };
 pub use behavior::{
     BehaviorContext, BehaviorNode, BehaviorNodeDebug, BehaviorStatus, BehaviorTree,

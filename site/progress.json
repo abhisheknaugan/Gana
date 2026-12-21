@@ -3024,6 +3024,16 @@
         "name": "Spatial audio",
         "checks": [
             {
+            "name": "Track listener motion with teleport and pause resets",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/audio.rs#listener_motion_resets_on_teleports_and_invalid_intervals"
+          },
+          {
+            "name": "Bound Doppler shifts for extreme radial velocities",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/audio.rs#doppler_is_bounded_for_sonic_and_supersonic_motion"
+          },
+          {
               "name": "Derive spatial source velocity from timed scene updates",
               "status": "done",
               "evidence": "crates/gana_runtime/src/scene_audio.rs#timed_updates_supply_velocity_and_reset_teleports"

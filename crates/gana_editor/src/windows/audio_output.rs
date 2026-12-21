@@ -289,13 +289,18 @@ impl SceneOutput {
         listener: Listener,
         interactions: &[u64],
         scene: Option<&gana_core::Scene>,
+        seconds: f32,
         paused: bool,
     ) -> Result<(), String> {
         self.paused.store(paused, Ordering::Release);
         let mut audio = self.audio.lock().map_err(|_| "Scene audio lock failed")?;
         audio.set_listener(listener)?;
         if let Some(scene) = scene {
-            audio.update_positions(scene)?;
+            if !paused && seconds.is_finite() && seconds > 0. && seconds <= 0.25 {
+                audio.update_positions_timed(scene, seconds)?;
+            } else {
+                audio.update_positions(scene)?;
+            }
         }
         for &object in interactions {
             audio.interact(object)?;

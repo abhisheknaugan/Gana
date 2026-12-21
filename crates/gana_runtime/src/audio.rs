@@ -46,6 +46,45 @@ impl Default for Listener {
     }
 }
 
+/// Derive listener velocity from successive world positions for spatial audio.
+#[derive(Default, Debug)]
+pub struct ListenerMotion {
+    previous: Option<V>,
+}
+
+impl ListenerMotion {
+    /// Reset after a pause, camera cut or scene change.
+    pub fn reset(&mut self) {
+        self.previous = None;
+    }
+
+    /// Invalid intervals and teleports produce zero velocity.
+    pub fn sample(&mut self, position: V, seconds: f32) -> V {
+        if !finite(position) {
+            self.reset();
+            return [0.; 3];
+        }
+        let previous = self.previous.replace(position);
+        let Some(previous) = previous else {
+            return [0.; 3];
+        };
+        if !seconds.is_finite() || seconds <= 0. || seconds > 0.25 {
+            return [0.; 3];
+        }
+        let velocity = sub(position, previous).map(|v| v / seconds);
+        let speed = velocity[0].hypot(velocity[1]).hypot(velocity[2]);
+        if speed.is_finite() && speed <= 1000. {
+            velocity
+        } else {
+            [0.; 3]
+        }
+    }
+}
+
+fn doppler_ratio(radial: f32) -> f32 {
+    343. / (343. + radial.clamp(-171.5, 343.))
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct SpatialSource {
     pub position: V,
@@ -344,7 +383,7 @@ impl AudioMixer {
                     gain *= (1. - t * t * (3. - 2. * t))
                         * (source.min_distance / distance.max(source.min_distance));
                     let radial = dot(sub(source.velocity, listener.velocity), dir);
-                    doppler = (343. / (343. + radial)).clamp(0.5, 2.);
+                    doppler = doppler_ratio(radial);
                 }
             }
             let angle = (pan + 1.) * std::f32::consts::FRAC_PI_4;
@@ -434,6 +473,27 @@ impl AudioMixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn listener_motion_resets_on_teleports_and_invalid_intervals() {
+        let mut motion = ListenerMotion::default();
+        assert_eq!(motion.sample([0.; 3], 0.1), [0.; 3]);
+        assert_eq!(motion.sample([1., 0., 0.], 0.1), [10., 0., 0.]);
+        assert_eq!(motion.sample([500., 0., 0.], 0.1), [0.; 3]);
+        assert_eq!(motion.sample([501., 0., 0.], f32::NAN), [0.; 3]);
+        assert_eq!(motion.sample([f32::NAN, 0., 0.], 0.1), [0.; 3]);
+        assert_eq!(motion.sample([1., 0., 0.], 0.1), [0.; 3]);
+        motion.reset();
+        assert_eq!(motion.sample([2., 0., 0.], 0.1), [0.; 3]);
+    }
+
+    #[test]
+    fn doppler_is_bounded_for_sonic_and_supersonic_motion() {
+        assert_eq!(doppler_ratio(0.), 1.);
+        assert_eq!(doppler_ratio(-343.), 2.);
+        assert_eq!(doppler_ratio(-1000.), 2.);
+        assert_eq!(doppler_ratio(1000.), 0.5);
+    }
+
     #[test]
     fn voice_gain_ramps_without_restarting_on_position_updates() {
         let mut mixer = AudioMixer::new(8_000, 1).unwrap();
