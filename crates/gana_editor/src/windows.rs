@@ -2012,6 +2012,9 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::ShowAudioInspector => e.show_audio_inspector(),
         Command::NextEmbeddedAudio => e.next_embedded_audio(),
+        Command::ToggleParticleEmitter => e.toggle_particle_emitter(),
+        Command::ToggleParticleAutostart => e.toggle_particle_autostart(),
+        Command::EditParticle(channel) => e.begin_edit(Field::Particle(channel)),
         Command::PreviewSelectedAudio => {
             let Some((clip, emitter)) = e.selected_audio_clip() else {
                 e.status = "Select an object with audio first".into();

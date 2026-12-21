@@ -192,3 +192,7 @@ Use Bake simplified HLOD proxy to reduce a group's triangles where a safe reduct
 For a selected audio zone, search Edit audio zone inner radius, outer radius, wet level or feedback. Enter a value and press Enter to apply it. Invalid values leave the zone unchanged.
 
 For terrain scatter, use Increase scatter variation and Decrease scatter variation to vary copy size and rotation. Change scatter seed selects a different repeatable arrangement. Copies are positioned against the terrain after scaling.
+
+## Scene particles
+
+Select an object and search Toggle selected particle emitter to add or remove an effect. Toggle particle autostart controls whether it emits when Play begins. Edit particle emission rate, Edit particle capacity and Edit particle seed accept values in command search. Press Enter to apply. Play shows camera-facing quads. These edits support undo. Additional particle settings are currently available through the scene API.

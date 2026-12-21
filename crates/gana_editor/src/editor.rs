@@ -54,6 +54,9 @@ pub enum Command {
     ShowAudioInspector,
     PreviewSelectedAudio,
     NextEmbeddedAudio,
+    ToggleParticleEmitter,
+    ToggleParticleAutostart,
+    EditParticle(usize),
     ToggleAudioTrigger,
     ToggleAudioLoop,
     ToggleAudioSpatial,
@@ -273,7 +276,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 263] = [
+pub const COMMANDS: [(Command, &str, &str); 268] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -358,6 +361,19 @@ pub const COMMANDS: [(Command, &str, &str); 263] = [
         "Use next embedded audio clip",
         "",
     ),
+    (
+        Command::ToggleParticleEmitter,
+        "Toggle selected particle emitter",
+        "",
+    ),
+    (
+        Command::ToggleParticleAutostart,
+        "Toggle particle autostart",
+        "",
+    ),
+    (Command::EditParticle(0), "Edit particle emission rate", ""),
+    (Command::EditParticle(1), "Edit particle capacity", ""),
+    (Command::EditParticle(2), "Edit particle seed", ""),
     (
         Command::ToggleAudioTrigger,
         "Toggle audio interaction start",
@@ -807,6 +823,7 @@ pub enum Field {
     SpotLight(usize),
     Audio(usize),
     AudioZone(usize),
+    Particle(usize),
     UiText,
     UiImageId,
     UiValue(usize),
@@ -1357,6 +1374,68 @@ impl Editor {
     }
 
     /// Assign the next embedded clip to the selected object, preserving emitter settings.
+    fn selected_particle_index(&self) -> Option<usize> {
+        let id = self.selected.and_then(|i| self.scene.objects.get(i))?.id;
+        self.scene
+            .particle_emitters
+            .iter()
+            .position(|e| e.object == id)
+    }
+
+    pub fn toggle_particle_emitter(&mut self) {
+        let Some(id) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id)
+        else {
+            self.status = "Select an object first".into();
+            return;
+        };
+        if let Some(index) = self.selected_particle_index() {
+            self.checkpoint();
+            self.scene.particle_emitters.remove(index);
+            self.status = "Particle emitter removed".into();
+            return;
+        }
+        let settings = gana_core::ParticleSettings::default();
+        let capacity: usize = self
+            .scene
+            .particle_emitters
+            .iter()
+            .map(|e| e.settings.capacity)
+            .sum();
+        if self.scene.particle_emitters.len() >= gana_core::MAX_SCENE_PARTICLE_EMITTERS
+            || capacity + settings.capacity > gana_core::MAX_SCENE_PARTICLES
+        {
+            self.status = "Scene particle limit reached".into();
+            return;
+        }
+        self.checkpoint();
+        self.scene
+            .particle_emitters
+            .push(gana_core::SceneParticleEmitter {
+                object: id,
+                seed: 1,
+                autostart: true,
+                settings,
+            });
+        self.status = "Particle emitter added".into();
+    }
+
+    pub fn toggle_particle_autostart(&mut self) {
+        let Some(index) = self.selected_particle_index() else {
+            self.status = "Select an object with particles first".into();
+            return;
+        };
+        self.checkpoint();
+        let emitter = &mut self.scene.particle_emitters[index];
+        emitter.autostart = !emitter.autostart;
+        self.status = format!(
+            "Particle autostart {}",
+            if emitter.autostart { "on" } else { "off" }
+        );
+    }
+
     pub fn next_embedded_audio(&mut self) {
         let Some(object) = self
             .selected
@@ -3398,6 +3477,29 @@ impl Editor {
             self.status = "Edit UI value (Enter to apply)".into();
             return;
         }
+        if let Field::Particle(channel) = field {
+            let Some(index) = self.selected_particle_index() else {
+                self.status = "Select an object with particles first".into();
+                return;
+            };
+            let emitter = &self.scene.particle_emitters[index];
+            let text = match channel {
+                0 => emitter.settings.rate.to_string(),
+                1 => emitter.settings.capacity.to_string(),
+                2 => emitter.seed.to_string(),
+                _ => {
+                    self.status = "Invalid particle field".into();
+                    return;
+                }
+            };
+            self.edit = Some(Edit {
+                field,
+                text,
+                replace: true,
+            });
+            self.status = "Edit particle value (Enter to apply)".into();
+            return;
+        }
         if let Field::AudioZone(channel) = field {
             let Some(index) = self.selected_zone_index() else {
                 self.status = "Select an object with an audio zone first".into();
@@ -3548,6 +3650,7 @@ impl Editor {
                 | Field::SpotLight(_)
                 | Field::Audio(_)
                 | Field::AudioZone(_)
+                | Field::Particle(_)
                 | Field::UiText
                 | Field::UiImageId
                 | Field::UiValue(_) => unreachable!(),
@@ -3883,6 +3986,56 @@ impl Editor {
                 Ok(()) => "UI value updated".into(),
                 Err(error) => error,
             };
+            return;
+        }
+        if let Field::Particle(channel) = edit.field {
+            let Some(index) = self.selected_particle_index() else {
+                return;
+            };
+            let mut next = self.scene.particle_emitters[index].clone();
+            let result = match channel {
+                0 => edit
+                    .text
+                    .parse::<f32>()
+                    .map(|v| next.settings.rate = v)
+                    .map_err(|_| "Invalid particle rate".to_string()),
+                1 => edit
+                    .text
+                    .parse::<usize>()
+                    .map(|v| next.settings.capacity = v)
+                    .map_err(|_| "Invalid particle capacity".to_string()),
+                2 => edit
+                    .text
+                    .parse::<u64>()
+                    .map(|v| next.seed = v)
+                    .map_err(|_| "Invalid particle seed".to_string()),
+                _ => Err("Invalid particle field".into()),
+            }
+            .and_then(|()| next.settings.validate())
+            .and_then(|()| {
+                let other: usize = self
+                    .scene
+                    .particle_emitters
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != index)
+                    .map(|(_, e)| e.settings.capacity)
+                    .sum();
+                if other + next.settings.capacity > gana_core::MAX_SCENE_PARTICLES {
+                    Err("Scene particle limit reached".into())
+                } else {
+                    Ok(())
+                }
+            });
+            match result {
+                Ok(()) if next != self.scene.particle_emitters[index] => {
+                    self.checkpoint();
+                    self.scene.particle_emitters[index] = next;
+                    self.status = "Particle settings updated".into();
+                }
+                Ok(()) => {}
+                Err(error) => self.status = error,
+            }
             return;
         }
         if let Field::AudioZone(channel) = edit.field {
@@ -4852,6 +5005,36 @@ mod tests {
         let count = editor.scene.objects.len();
         editor.scatter_on_terrain();
         assert_eq!(editor.scene.objects.len(), count + 1);
+    }
+
+    #[test]
+    fn particle_authoring_validates_and_supports_undo() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        editor.toggle_particle_emitter();
+        let original = editor.scene.particle_emitters[0].clone();
+        editor.toggle_particle_autostart();
+        assert!(!editor.scene.particle_emitters[0].autostart);
+        editor.begin_edit(Field::Particle(0));
+        for ch in "125".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(editor.scene.particle_emitters[0].settings.rate, 125.);
+        editor.begin_edit(Field::Particle(1));
+        for ch in "0".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(
+            editor.scene.particle_emitters[0].settings.capacity,
+            original.settings.capacity
+        );
+        editor.undo();
+        editor.undo();
+        assert_eq!(editor.scene.particle_emitters[0], original);
+        editor.toggle_particle_emitter();
+        assert!(editor.scene.particle_emitters.is_empty());
     }
 
     #[test]

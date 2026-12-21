@@ -3161,6 +3161,11 @@
               "evidence": "crates/gana_runtime/src/particles.rs#particles_inherit_emitter_motion"
             },
           {
+      "name": "Author particle emitters and basic settings through command search",
+      "status": "done",
+      "evidence": "crates/gana_editor/src/editor.rs#particle_authoring_validates_and_supports_undo"
+    },
+    {
       "name": "Render scene particles as depth-sorted camera-facing quads in Windows play",
       "status": "done",
       "evidence": "crates/gana_editor/src/windows.rs#--particle-smoke-test"
