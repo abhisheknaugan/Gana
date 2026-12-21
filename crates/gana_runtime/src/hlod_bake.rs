@@ -1,6 +1,6 @@
-use crate::HlodGroup;
+use crate::{HlodGroup, HlodTree};
 use gana_core::{Affine, Material, Mesh, NormalTexture, Scene, MAX_TRIANGLES, MAX_VERTICES};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HlodBakeReport {
@@ -31,6 +31,35 @@ fn cube() -> Result<Mesh, String> {
         triangles.extend([[start, start + 1, start + 2], [start, start + 2, start + 3]]);
     }
     Mesh::new(vertices, triangles)?.with_vertex_normals(normals)
+}
+
+/// Bake the original scene objects in a group and all of its descendants.
+/// Child proxy meshes are never substituted, so the result is independent of bake order.
+pub fn bake_hlod_hierarchy_proxy(
+    scene: &Scene,
+    groups: &[HlodGroup],
+    group_id: u64,
+) -> Result<(Mesh, HlodBakeReport), String> {
+    HlodTree::new(scene, groups)?;
+    let mut by_id = BTreeMap::new();
+    let mut children: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    for group in groups {
+        by_id.insert(group.id, group);
+        if let Some(parent) = group.parent {
+            children.entry(parent).or_default().push(group.id);
+        }
+    }
+    let mut combined = (*by_id.get(&group_id).ok_or("Missing HLOD group")?).clone();
+    combined.objects.clear();
+    let mut pending = vec![group_id];
+    while let Some(id) = pending.pop() {
+        combined.objects.extend_from_slice(&by_id[&id].objects);
+        if let Some(ids) = children.get(&id) {
+            pending.extend(ids.iter().copied());
+        }
+    }
+    combined.objects.sort_unstable();
+    bake_hlod_proxy(scene, &combined)
 }
 
 /// Combine a group's static objects in proxy-local space. Child groups must be
@@ -263,5 +292,63 @@ mod tests {
         assert!(bake_hlod_proxy(&scene, &group(vec![1, 1])).is_err());
         assert!(bake_hlod_proxy(&scene, &group(vec![3])).is_err());
         assert!(bake_hlod_proxy(&scene, &group(vec![])).is_err());
+    }
+
+    #[test]
+    fn bakes_nested_groups_from_original_objects_independent_of_proxy_order() {
+        let mut scene = Scene::default();
+        let proxy = scene
+            .add_asset(MeshAsset::new("Placeholder".into(), cube().unwrap()).unwrap())
+            .unwrap();
+        scene.objects.extend([
+            object(1, None, None),
+            object(2, None, None),
+            object(3, None, None),
+        ]);
+        let mut groups = vec![
+            HlodGroup {
+                proxy_mesh: proxy,
+                min_distance: 100.,
+                ..group(vec![1])
+            },
+            HlodGroup {
+                id: 2,
+                parent: Some(1),
+                proxy_mesh: proxy,
+                min_distance: 50.,
+                ..group(vec![2])
+            },
+            HlodGroup {
+                id: 3,
+                parent: Some(2),
+                proxy_mesh: proxy,
+                min_distance: 20.,
+                ..group(vec![3])
+            },
+        ];
+        let (parent, report) = bake_hlod_hierarchy_proxy(&scene, &groups, 1).unwrap();
+        assert_eq!((report.objects, report.triangles), (3, 36));
+        assert_eq!(
+            bake_hlod_hierarchy_proxy(&scene, &groups, 2)
+                .unwrap()
+                .1
+                .objects,
+            2
+        );
+        assert_eq!(
+            bake_hlod_hierarchy_proxy(&scene, &groups, 3)
+                .unwrap()
+                .1
+                .objects,
+            1
+        );
+        groups.reverse();
+        assert_eq!(
+            bake_hlod_hierarchy_proxy(&scene, &groups, 1).unwrap().0,
+            parent
+        );
+        assert!(bake_hlod_hierarchy_proxy(&scene, &groups, 99).is_err());
+        groups[0].parent = Some(99);
+        assert!(bake_hlod_hierarchy_proxy(&scene, &groups, 1).is_err());
     }
 }

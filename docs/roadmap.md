@@ -198,7 +198,7 @@ The core supports world-space terrain ray hits and surface normals. The editor c
 
 The core can generate terrain tiles with multiple detail levels and skirts. The Windows viewport, player and shadow pass render tiles, and the streamed preview retains caches across unrelated cell changes. Production rendering remains open.
 
-The Windows editor can create HLOD groups from root meshes and descendants, preview proxies and save documents. The player exports and loads these documents. Leaf groups can bake combined static geometry with materials and textures, with optional conservative simplification. Parent-group baking remains open.
+The Windows editor can create HLOD groups from root meshes and descendants, preview proxies and save documents. The player exports and loads these documents. Nested groups can bake combined source geometry with materials and textures, with optional conservative simplification. Batch baking and affected ancestor rebuilding are available in the editor.
 
 Select a standalone object and search Scatter selection on terrain in Ctrl+P to place up to 24 shared-mesh copies within eight units. The command skips points outside terrain and supports undo. Density and placement rules are not configurable yet.
 

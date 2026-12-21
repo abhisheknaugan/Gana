@@ -939,7 +939,7 @@ fn reimport_affected_sources(hwnd: Handle, e: &mut Editor, review: bool) {
 }
 
 fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
-    let Some(job) = e.scene_reimport.as_ref() else {
+    let Some(job) = e.scene_reimport.as_mut() else {
         unsafe {
             KillTimer(hwnd, 10);
         }
@@ -949,7 +949,12 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
         return;
     }
     let result = match job.poll() {
-        Ok(None) => return,
+        Ok(None) => {
+            if let Some((completed, total)) = job.take_progress() {
+                e.status = format!("Reimporting affected sources - {completed}/{total}");
+            }
+            return;
+        }
         Ok(Some(result)) => Ok(result),
         Err(error) => Err(error),
     };
@@ -963,7 +968,7 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
             if summary.applied > 0 {
                 e.checkpoint();
                 e.scene = next;
-                if summary.stale_hlod {
+                if !summary.stale_hlod.is_empty() {
                     e.hlod_preview = false;
                     e.hlod_dirty = true;
                 }
@@ -974,7 +979,7 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
                 summary.unchanged,
                 summary.skipped.len(),
                 summary.lods_removed,
-                if summary.stale_hlod {
+                if !summary.stale_hlod.is_empty() {
                     " - rebuild affected HLOD proxies"
                 } else {
                     ""
@@ -989,6 +994,22 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
                     .collect::<Vec<_>>()
                     .join("\n");
                 alert(hwnd, &format!("{}\n\n{details}", e.status));
+            }
+            if !summary.stale_hlod.is_empty() && summary.stale_hlod.len() <= 64 {
+                let answer = unsafe {
+                    MessageBoxW(
+                            hwnd,
+                            wide(&format!(
+                                "Rebuild {} affected HLOD proxies now? This replaces them with full-detail bakes and supports undo.",
+                                summary.stale_hlod.len()
+                            )).as_ptr(),
+                            wide("Rebuild affected HLOD proxies").as_ptr(),
+                            0x24,
+                        )
+                };
+                if answer == 6 {
+                    e.bake_affected_hlod(&summary.stale_hlod);
+                }
             }
         }
         Err(error) => {
@@ -1809,6 +1830,19 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::HlodCreate => e.create_hlod(),
         Command::HlodBake => e.bake_hlod(false),
         Command::HlodBakeSimplified => e.bake_hlod(true),
+        Command::HlodBakeAll => {
+            let answer = unsafe {
+                MessageBoxW(
+                    hwnd,
+                    wide("Replace every HLOD proxy with a new bake of its source objects? This can take time and supports undo.").as_ptr(),
+                    wide("Bake all HLOD proxies").as_ptr(),
+                    0x24,
+                )
+            };
+            if answer == 6 {
+                e.bake_all_hlod();
+            }
+        }
         Command::HlodOpen => {
             hlod_file(hwnd, e, false);
         }

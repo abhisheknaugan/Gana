@@ -169,7 +169,9 @@ Select a root with an imported mesh and children, then search Create HLOD from s
 
 Select an object and search Toggle selected audio zone to attach a reverb zone. Use Expand selected audio zone or Contract selected audio zone to change its radius. The zone affects the listener as it enters the area during play.
 
-Use Bake simplified HLOD proxy to reduce a leaf group's triangles where a safe reduction is available. A failed reduction leaves the scene unchanged. Save the scene and HLOD document after baking.
+Bake selected HLOD proxy includes descendant groups. Bake all HLOD proxies replaces up to 64 proxies in one undo step after confirmation. Reimport offers to rebuild affected proxies and their ancestors using full-detail geometry. Save the scene and HLOD document afterward.
+
+Use Bake simplified HLOD proxy to reduce a group's triangles where a safe reduction is available. A failed reduction leaves the scene unchanged. Save the scene and HLOD document after baking.
 
 For a selected audio zone, search Edit audio zone inner radius, outer radius, wet level or feedback. Enter a value and press Enter to apply it. Invalid values leave the zone unchanged.
 

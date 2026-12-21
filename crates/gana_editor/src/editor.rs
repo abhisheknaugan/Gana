@@ -88,6 +88,7 @@ pub enum Command {
     HlodCreate,
     HlodBake,
     HlodBakeSimplified,
+    HlodBakeAll,
     HlodOpen,
     HlodSave,
     HlodToggle,
@@ -263,7 +264,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 253] = [
+pub const COMMANDS: [(Command, &str, &str); 254] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -412,6 +413,7 @@ pub const COMMANDS: [(Command, &str, &str); 253] = [
     (Command::GraphSave, "Save graph", ""),
     (Command::HlodCreate, "Create HLOD from selected root", ""),
     (Command::HlodBake, "Bake selected HLOD proxy", ""),
+    (Command::HlodBakeAll, "Bake all HLOD proxies", ""),
     (
         Command::HlodBakeSimplified,
         "Bake simplified HLOD proxy",
@@ -2555,58 +2557,95 @@ impl Editor {
     }
 
     pub fn bake_hlod(&mut self, simplify: bool) {
-        let result = (|| -> Result<(Scene, Vec<gana_runtime::HlodGroup>, String), String> {
-            let id = self
-                .selected
-                .and_then(|i| self.scene.objects.get(i))
-                .ok_or("Select an HLOD member first")?
-                .id;
-            let index = self
-                .hlod_groups
-                .iter()
-                .position(|g| g.objects.contains(&id))
-                .ok_or("Selection is not in an HLOD group")?;
-            let group = &self.hlod_groups[index];
-            if self.hlod_groups.iter().any(|g| g.parent == Some(group.id)) {
-                return Err(
-                    "Bake leaf HLOD groups first; parent baking is not supported yet".into(),
-                );
-            }
-            let (mut mesh, report) = gana_runtime::bake_hlod_proxy(&self.scene, group)?;
-            let mut triangles = report.triangles;
-            if simplify {
-                let (reduced, lod) = [16, 8, 4, 2, 1]
-                    .into_iter()
-                    .find_map(|cells| mesh.generate_lod(cells).ok())
-                    .ok_or("No safe reduction found for this HLOD proxy")?;
-                triangles = lod.result_triangles;
-                mesh = reduced;
-            }
+        let Some(id) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id)
+        else {
+            self.status = "Select an HLOD member first".into();
+            return;
+        };
+        let Some(index) = self
+            .hlod_groups
+            .iter()
+            .position(|g| g.objects.contains(&id))
+        else {
+            self.status = "Selection is not in an HLOD group".into();
+            return;
+        };
+        self.bake_hlod_groups(&[index], simplify);
+    }
+
+    pub fn bake_all_hlod(&mut self) {
+        if self.hlod_groups.is_empty() || self.hlod_groups.len() > 64 {
+            self.status =
+                "Bake all requires 1 to 64 groups. Bake larger projects by selection".into();
+            return;
+        }
+        let indices: Vec<_> = (0..self.hlod_groups.len()).collect();
+        self.bake_hlod_groups(&indices, false);
+    }
+
+    pub fn bake_affected_hlod(&mut self, ids: &std::collections::BTreeSet<u64>) {
+        if ids.is_empty() || ids.len() > 64 {
+            self.status =
+                "Bake affected requires 1 to 64 groups. Bake larger projects by selection".into();
+            return;
+        }
+        let indices: Vec<_> = self
+            .hlod_groups
+            .iter()
+            .enumerate()
+            .filter_map(|(i, group)| ids.contains(&group.id).then_some(i))
+            .collect();
+        if indices.len() != ids.len() {
+            self.status = "An affected HLOD group no longer exists".into();
+            return;
+        }
+        self.bake_hlod_groups(&indices, false);
+    }
+
+    fn bake_hlod_groups(&mut self, indices: &[usize], simplify: bool) {
+        let result = (|| -> Result<(Scene, Vec<gana_runtime::HlodGroup>, usize, usize), String> {
             let mut scene = self.scene.clone();
-            let proxy =
-                scene.add_asset(MeshAsset::new(format!("HLOD {} proxy", group.id), mesh)?)?;
             let mut groups = self.hlod_groups.clone();
-            groups[index].proxy_mesh = proxy;
+            let mut source_triangles = 0;
+            let mut result_triangles = 0;
+            for &index in indices {
+                let group = &self.hlod_groups[index];
+                let (mut mesh, report) = gana_runtime::bake_hlod_hierarchy_proxy(
+                    &self.scene,
+                    &self.hlod_groups,
+                    group.id,
+                )?;
+                source_triangles += report.triangles;
+                if simplify {
+                    let (reduced, _) = [16, 8, 4, 2, 1]
+                        .into_iter()
+                        .find_map(|cells| mesh.generate_lod(cells).ok())
+                        .ok_or("No safe reduction found for this HLOD proxy")?;
+                    mesh = reduced;
+                }
+                result_triangles += mesh.triangles().len();
+                groups[index].proxy_mesh =
+                    scene.add_asset(MeshAsset::new(format!("HLOD {} proxy", group.id), mesh)?)?;
+            }
             gana_runtime::HlodTree::new(&scene, &groups)?;
-            Ok((
-                scene,
-                groups,
-                format!(
-                    "HLOD baked | {} objects, {} to {} triangles",
-                    report.objects, report.triangles, triangles
-                ),
-            ))
+            Ok((scene, groups, source_triangles, result_triangles))
         })();
         match result {
-            Ok((scene, groups, status)) => {
+            Ok((scene, groups, source, result)) => {
                 self.checkpoint();
                 self.scene = scene;
                 self.hlod_groups = groups;
                 self.hlod_dirty = true;
                 self.hlod_preview = true;
-                self.status = status;
+                self.status = format!(
+                    "Baked {} HLOD proxies | {source} to {result} triangles",
+                    indices.len()
+                );
             }
-            Err(error) => self.status = error,
+            Err(error) => self.status = format!("HLOD bake cancelled: {error}"),
         }
     }
 
@@ -5454,6 +5493,64 @@ mod tests {
         editor.edit_char('1');
         editor.commit_edit();
         assert_eq!(editor.scene.audio_zones[0], original);
+    }
+
+    #[test]
+    fn batch_hlod_bake_updates_nested_groups_in_one_undo_step() {
+        let mut editor = Editor::default();
+        let proxy = editor
+            .scene
+            .add_asset(
+                MeshAsset::new(
+                    "Placeholder".into(),
+                    gana_core::Mesh::new(
+                        vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                        vec![[0, 1, 2]],
+                    )
+                    .unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let root = editor.scene.objects[0].id;
+        let mut child = editor.scene.objects[0].clone();
+        child.id = root + 1;
+        child.parent = Some(root);
+        let child_id = child.id;
+        editor.scene.objects.push(child);
+        editor.hlod_groups = vec![
+            gana_runtime::HlodGroup {
+                id: 1,
+                parent: None,
+                objects: vec![root],
+                proxy_mesh: proxy,
+                transform: Transform::default(),
+                min_distance: 100.,
+            },
+            gana_runtime::HlodGroup {
+                id: 2,
+                parent: Some(1),
+                objects: vec![child_id],
+                proxy_mesh: proxy,
+                transform: Transform::default(),
+                min_distance: 50.,
+            },
+        ];
+        let original = editor.hlod_groups.clone();
+        editor.bake_all_hlod();
+        let baked = editor.hlod_groups.clone();
+        assert_ne!(baked[0].proxy_mesh, proxy);
+        assert_ne!(baked[1].proxy_mesh, proxy);
+        editor.undo();
+        assert_eq!(editor.hlod_groups, original);
+        editor.redo();
+        assert_eq!(editor.hlod_groups, baked);
+        editor.hlod_groups[1].parent = Some(999);
+        let scene = editor.scene.clone();
+        let groups = editor.hlod_groups.clone();
+        editor.bake_all_hlod();
+        assert_eq!(editor.scene, scene);
+        assert_eq!(editor.hlod_groups, groups);
     }
 
     #[test]

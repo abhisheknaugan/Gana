@@ -2131,6 +2131,21 @@
       {
         "name": "Hierarchical level of detail",
         "checks": [
+          {
+            "name": "Bake nested HLOD groups from original scene geometry",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/hlod_bake.rs#bakes_nested_groups_from_original_objects_independent_of_proxy_order"
+          },
+          {
+            "name": "Apply batch HLOD bakes with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#batch_hlod_bake_updates_nested_groups_in_one_undo_step"
+          },
+          {
+            "name": "Identify affected ancestor proxies after reimport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/scene_reimport.rs#reimport_marks_ancestor_proxies_for_rebuild"
+          },
             {
               "name": "Bake simplified leaf proxies with safe reduction",
               "status": "done",

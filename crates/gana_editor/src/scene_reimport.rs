@@ -4,7 +4,7 @@ use gana_runtime::HlodGroup;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     mpsc::{self, Receiver, TryRecvError},
     Arc,
 };
@@ -49,6 +49,9 @@ pub fn plan(root: &Path, paths: &[String], scene: &Scene) -> Result<Vec<AssetSou
 
 pub struct ReimportJob {
     cancel: Arc<AtomicBool>,
+    completed: Arc<AtomicUsize>,
+    total: usize,
+    reported: usize,
     result: Receiver<ReimportResults>,
 }
 
@@ -66,6 +69,9 @@ impl ReimportJob {
         let root = root.canonicalize().map_err(|e| e.to_string())?;
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&cancel);
+        let total = sources.len();
+        let completed = Arc::new(AtomicUsize::new(0));
+        let progress = Arc::clone(&completed);
         let (sender, result) = mpsc::channel();
         std::thread::Builder::new()
             .name("gana-scene-reimport".into())
@@ -80,13 +86,30 @@ impl ReimportJob {
                         _ => Err("Source is missing or outside the project folder".into()),
                     };
                     results.push((source, asset));
+                    progress.fetch_add(1, Ordering::Release);
                 }
                 if !stop.load(Ordering::Acquire) {
                     let _ = sender.send(results);
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { cancel, result })
+        Ok(Self {
+            cancel,
+            completed,
+            total,
+            reported: 0,
+            result,
+        })
+    }
+
+    /// Report only changes so the editor can leave other status messages undisturbed.
+    pub fn take_progress(&mut self) -> Option<(usize, usize)> {
+        let completed = self.completed.load(Ordering::Acquire);
+        if completed == self.reported {
+            return None;
+        }
+        self.reported = completed;
+        Some((completed, self.total))
     }
 
     pub fn poll(&self) -> Result<Option<ReimportResults>, String> {
@@ -104,7 +127,7 @@ pub struct ReimportSummary {
     pub unchanged: usize,
     pub skipped: Vec<String>,
     pub lods_removed: usize,
-    pub stale_hlod: bool,
+    pub stale_hlod: BTreeSet<u64>,
 }
 
 /// Apply valid results to a copy of the current scene. Failed or changed sources remain intact.
@@ -145,15 +168,25 @@ pub fn apply(
             .filter(|o| o.mesh == Some(expected.mesh))
             .map(|o| o.id)
             .collect();
-        let affects_group = groups
+        let mut affected_groups = BTreeSet::new();
+        for group in groups
             .iter()
-            .any(|g| g.objects.iter().any(|id| objects.contains(id)));
+            .filter(|g| g.objects.iter().any(|id| objects.contains(id)))
+        {
+            let mut current = Some(group.id);
+            while let Some(id) = current {
+                if !affected_groups.insert(id) {
+                    break;
+                }
+                current = groups.iter().find(|g| g.id == id).and_then(|g| g.parent);
+            }
+        }
         let before = next.lod_chains.len();
         match next.reimport_source(expected.id, asset, expected.path.clone()) {
             Ok(()) => {
                 summary.applied += 1;
                 summary.lods_removed += before - next.lod_chains.len();
-                summary.stale_hlod |= affects_group;
+                summary.stale_hlod.extend(affected_groups);
             }
             Err(error) => summary.skipped.push(format!("{}: {error}", expected.path)),
         }
@@ -226,6 +259,43 @@ mod tests {
     }
 
     #[test]
+    fn reimport_marks_ancestor_proxies_for_rebuild() {
+        let mut scene = Scene::default();
+        let mesh = scene.add_asset(asset(1.)).unwrap();
+        let proxy = scene.add_asset(asset(3.)).unwrap();
+        scene.register_source(mesh, "model.gltf".into()).unwrap();
+        scene.objects.push(gana_core::SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Source".into(),
+            transform: Default::default(),
+        });
+        let groups = vec![
+            HlodGroup {
+                id: 1,
+                parent: None,
+                objects: vec![],
+                proxy_mesh: proxy,
+                transform: Default::default(),
+                min_distance: 100.,
+            },
+            HlodGroup {
+                id: 2,
+                parent: Some(1),
+                objects: vec![1],
+                proxy_mesh: proxy,
+                transform: Default::default(),
+                min_distance: 50.,
+            },
+        ];
+        let source = scene.asset_sources[0].clone();
+        let (_, summary) = apply(&scene, &groups, vec![(source, Ok(asset(2.)))]);
+        assert_eq!(summary.stale_hlod, BTreeSet::from([1, 2]));
+    }
+
+    #[test]
     fn worker_skips_unchanged_content_and_reports_missing_sources() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/assets")
@@ -242,7 +312,7 @@ mod tests {
         let mut missing = source.clone();
         missing.id += 1;
         missing.path = root.join("missing.gltf").to_string_lossy().into_owned();
-        let job = ReimportJob::start(&root, vec![source, missing]).unwrap();
+        let mut job = ReimportJob::start(&root, vec![source, missing]).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let results = loop {
             if let Some(results) = job.poll().unwrap() {
@@ -252,6 +322,8 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         };
         let (_, summary) = apply(&scene, &[], results);
+        assert_eq!(job.take_progress(), Some((2, 2)));
+        assert_eq!(job.take_progress(), None);
         assert_eq!(summary.applied, 0);
         assert_eq!(summary.unchanged, 1);
         assert_eq!(summary.skipped.len(), 1);
