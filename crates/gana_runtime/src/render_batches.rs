@@ -22,7 +22,7 @@ pub struct RenderBatch {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct InstanceBufferKey {
     pub mesh: u64,
-    pub material: Option<[u32; 6]>,
+    pub material: Option<[u32; 9]>,
     pub mirrored: bool,
     pub chunk: usize,
 }
@@ -55,7 +55,7 @@ impl InstanceUploadTracker {
         for batch in batches {
             let group = (
                 batch.mesh,
-                batch.material.map(|m| m.factors().map(f32::to_bits)),
+                batch.material.map(|m| m.all_factors().map(f32::to_bits)),
                 batch.mirrored,
             );
             let chunk = chunks.entry(group).or_insert(0);
@@ -119,7 +119,7 @@ impl RenderBatcher {
         }
         let world = scene.world_transforms()?;
         self.lod.begin_frame();
-        let mut groups = BTreeMap::<(u64, Option<[u32; 6]>, bool), RenderBatch>::new();
+        let mut groups = BTreeMap::<(u64, Option<[u32; 9]>, bool), RenderBatch>::new();
         for (object, world) in scene.objects.iter().zip(world) {
             if !visible(object.id) || scene.terrains.iter().any(|t| Some(t.mesh) == object.mesh) {
                 continue;
@@ -140,7 +140,7 @@ impl RenderBatcher {
             let mirrored = determinant < 0.;
             let key = (
                 mesh,
-                object.material.map(|m| m.factors().map(f32::to_bits)),
+                object.material.map(|m| m.all_factors().map(f32::to_bits)),
                 mirrored,
             );
             let batch = groups.entry(key).or_insert_with(|| RenderBatch {
@@ -173,6 +173,28 @@ impl RenderBatcher {
 mod tests {
     use super::*;
     use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+    #[test]
+    fn emission_changes_instance_buffer_keys() {
+        let mut batch = RenderBatch {
+            mesh: 1,
+            material: Some(Material::default()),
+            mirrored: false,
+            instances: vec![RenderInstance {
+                object: 1,
+                world: Affine::default(),
+            }],
+        };
+        let mut tracker = InstanceUploadTracker::default();
+        tracker.update(std::slice::from_ref(&batch));
+        batch.material.as_mut().unwrap().emissive = [0.1, 0., 0.];
+        let updates = tracker.update(&[batch]);
+        assert!(updates
+            .iter()
+            .any(|u| matches!(u, InstanceBufferUpdate::Write { .. })));
+        assert!(updates
+            .iter()
+            .any(|u| matches!(u, InstanceBufferUpdate::Remove(_))));
+    }
     #[test]
     fn upload_tracker_reports_changed_ranges_and_removals() {
         let mut batches = vec![RenderBatch {

@@ -8,18 +8,40 @@ pub fn write_material(out: &mut String, material: Material) -> Result<(), String
     for value in material.factors() {
         write!(out, " {:08x}", value.to_bits()).map_err(|e| e.to_string())?;
     }
+    write_emissive(out, material)?;
+    Ok(())
+}
+fn write_emissive(out: &mut String, material: Material) -> Result<(), String> {
+    if material.emissive != [0.; 3] {
+        write!(
+            out,
+            " e {:08x} {:08x} {:08x}",
+            material.emissive[0].to_bits(),
+            material.emissive[1].to_bits(),
+            material.emissive[2].to_bits()
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 pub fn read_material(parts: &[&str]) -> Result<Material, String> {
-    if parts.len() != 6 {
+    if parts.len() != 6 && (parts.len() != 10 || parts[6] != "e") {
         return Err("Invalid material data".into());
     }
     let mut factors = [0.; 6];
-    for (value, part) in factors.iter_mut().zip(parts) {
+    for (value, part) in factors.iter_mut().zip(parts.iter()) {
         *value =
             f32::from_bits(u32::from_str_radix(part, 16).map_err(|_| "Invalid material data")?);
     }
-    Material::from_factors(factors)
+    let mut material = Material::from_factors(factors)?;
+    if parts.len() == 10 {
+        for (value, part) in material.emissive.iter_mut().zip(&parts[7..]) {
+            *value =
+                f32::from_bits(u32::from_str_radix(part, 16).map_err(|_| "Invalid material data")?);
+        }
+        material.validate()?;
+    }
+    Ok(material)
 }
 pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
     write!(out, "mesh {} ", asset.id).map_err(|e| e.to_string())?;
@@ -38,7 +60,13 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     for (i, &material) in asset.mesh.materials().iter().enumerate() {
         out.push('m');
-        write_material(out, material)?;
+        write_material(
+            out,
+            Material {
+                emissive: [0.; 3],
+                ..material
+            },
+        )?;
         if !asset.mesh.textures().is_empty() {
             write!(
                 out,
@@ -67,6 +95,7 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
         }
+        write_emissive(out, material)?;
         out.push('\n');
     }
     for texture in asset.mesh.textures() {
@@ -188,7 +217,7 @@ pub fn decode<'a>(
     let mut normal_textures = Vec::with_capacity(nm);
     let mut metallic_roughness = Vec::with_capacity(nm);
     for _ in 0..nm {
-        let parts: Vec<_> = lines
+        let mut parts: Vec<_> = lines
             .next()
             .ok_or_else(invalid)?
             .split_whitespace()
@@ -196,6 +225,12 @@ pub fn decode<'a>(
         if parts.first() != Some(&"m") {
             return Err(invalid());
         }
+        let emission = if parts.len() >= 5 && parts[parts.len() - 4] == "e" {
+            Some(parts.split_off(parts.len() - 4))
+        } else {
+            None
+        };
+        let material_index = materials.len();
         if nx > 0 {
             if parts.len()
                 != if has_metallic_roughness {
@@ -244,6 +279,11 @@ pub fn decode<'a>(
             }
         } else {
             materials.push(read_material(&parts[1..])?);
+        }
+        if let Some(emission) = emission {
+            let mut factors = parts[1..7].to_vec();
+            factors.extend(emission);
+            materials[material_index] = read_material(&factors)?;
         }
     }
     let mut textures = Vec::with_capacity(nx);

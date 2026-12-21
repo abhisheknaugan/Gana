@@ -80,12 +80,8 @@ fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
         .enumerate()
     {
         let location = format!("Material {i}");
-        if !material["emissiveTexture"].is_null()
-            || optional_array(&material["emissiveFactor"], "emissiveFactor")?
-                .iter()
-                .any(|v| v.as_f64().is_some_and(|n| n != 0.0))
-        {
-            add(location.clone(), "Emission is not imported".into());
+        if !material["emissiveTexture"].is_null() {
+            add(location.clone(), "Emission texture is not imported".into());
         }
         if !material["occlusionTexture"].is_null() {
             add(location.clone(), "Occlusion texture is not imported".into());
@@ -112,7 +108,7 @@ mod tests {
 
     #[test]
     fn reports_material_losses_and_required_extensions() {
-        let doc = json::parse(r#"{"asset":{"version":"2.0"},"extensionsRequired":["KHR_test"],"extensionsUsed":["KHR_test","KHR_other"],"materials":[{"emissiveFactor":[0,1,0],"occlusionTexture":{"index":0},"alphaMode":"MASK","doubleSided":true},{}]}"#).unwrap();
+        let doc = json::parse(r#"{"asset":{"version":"2.0"},"extensionsRequired":["KHR_test"],"extensionsUsed":["KHR_test","KHR_other"],"materials":[{"emissiveFactor":[0,1,0],"emissiveTexture":{"index":0},"occlusionTexture":{"index":0},"alphaMode":"MASK","doubleSided":true},{}]}"#).unwrap();
         let notices = inspect(&doc).unwrap();
         assert_eq!(notices.len(), 6);
         assert_eq!(

@@ -62,13 +62,22 @@ fn property_hashes(object: &crate::SceneObject, collider: Option<&crate::BoxColl
     let material = object.material.map_or_else(
         || vec![0],
         |m| {
-            std::iter::once(1)
+            let mut bytes: Vec<u8> = std::iter::once(1)
                 .chain(
                     m.factors()
                         .into_iter()
                         .flat_map(|v| v.to_bits().to_le_bytes()),
                 )
-                .collect()
+                .collect();
+            if m.emissive != [0.; 3] {
+                bytes.push(0xfd);
+                bytes.extend(
+                    m.emissive
+                        .into_iter()
+                        .flat_map(|v| v.to_bits().to_le_bytes()),
+                );
+            }
+            bytes
         },
     );
     [

@@ -1,5 +1,7 @@
 # Gana guide
 
+Select an object and open its material inspector to edit Emission R, G and B from 0 to 1. The surface remains visible without direct light. Save the scene to keep the override. Emission textures and bloom are not yet supported.
+
 ## Getting started
 
 Install the stable Rust toolchain using [rustup](https://rustup.rs/), then run these commands from the repository folder.

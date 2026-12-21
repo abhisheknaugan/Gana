@@ -4,6 +4,8 @@ pub struct Material {
     pub base_color: [f32; 4],
     pub roughness: f32,
     pub metallic: f32,
+    /// Linear RGB light emitted by the surface. This does not illuminate other objects.
+    pub emissive: [f32; 3],
 }
 
 impl Default for Material {
@@ -12,6 +14,7 @@ impl Default for Material {
             base_color: [0.65, 0.65, 0.65, 1.],
             roughness: 0.7,
             metallic: 0.,
+            emissive: [0.; 3],
         }
     }
 }
@@ -22,6 +25,7 @@ impl Material {
             base_color: [1.; 4],
             roughness: 1.,
             metallic: 1.,
+            emissive: [0.; 3],
         }
     }
     pub fn factors(self) -> [f32; 6] {
@@ -39,13 +43,26 @@ impl Material {
             base_color: [f[0], f[1], f[2], f[3]],
             roughness: f[4],
             metallic: f[5],
+            emissive: [0.; 3],
         };
+        value.validate()?;
+        Ok(value)
+    }
+    /// All factors, including emission, for render and cache keys.
+    pub fn all_factors(self) -> [f32; 9] {
+        let [r, g, b, a, roughness, metallic] = self.factors();
+        let [er, eg, eb] = self.emissive;
+        [r, g, b, a, roughness, metallic, er, eg, eb]
+    }
+    pub fn from_all_factors(f: [f32; 9]) -> Result<Self, String> {
+        let mut value = Self::from_factors(f[..6].try_into().map_err(|_| "Invalid material")?)?;
+        value.emissive = [f[6], f[7], f[8]];
         value.validate()?;
         Ok(value)
     }
     pub fn validate(self) -> Result<(), String> {
         if self
-            .factors()
+            .all_factors()
             .iter()
             .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
         {

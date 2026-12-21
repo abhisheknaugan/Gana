@@ -2587,7 +2587,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     }
                 }
             } else if e.material_view {
-                for channel in 0..6 {
+                for channel in 0..9 {
                     let top = 326 + channel as i32 * 34;
                     if (top..top + 26).contains(&y) && x >= vw + 136 {
                         e.begin_edit(Field::Material(channel));
@@ -3337,6 +3337,26 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some(format!("Exposure did not increase brightness: {brightness:?}"));
                         }
                         win.editor.scene.lighting.exposure = 0.;
+                        let lighting = win.editor.scene.lighting;
+                        let original = win.editor.scene.objects[0].material.unwrap();
+                        win.editor.scene.lighting.intensity = 0.;
+                        win.editor.scene.lighting.ambient = 0.;
+                        let mut samples = Vec::new();
+                        for emission in [[0.; 3], [0.1, 0.5, 0.9]] {
+                            win.editor.scene.objects[0].material.as_mut().unwrap().emissive = emission;
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut pixels = vec![0u8; width as usize * height as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                            samples.push(pixels);
+                        }
+                        let changed = samples[0].as_chunks::<4>().0.iter().zip(samples[1].as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| b[2] > a[2].saturating_add(20)).count();
+                        println!("Emission smoke test -- {changed} brighter blue pixels without lighting");
+                        if changed < 100 {
+                            win.smoke_error = Some("Emission was not visible without lighting".into());
+                        }
+                        win.editor.scene.lighting = lighting;
+                        win.editor.scene.objects[0].material = Some(original);
                     }
                     if win.lighting_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
@@ -5010,6 +5030,7 @@ pub fn run() -> Result<(), String> {
             base_color: [0.7, 0.25, 0.08, 1.],
             roughness: 0.12,
             metallic: 0.,
+            ..gana_core::Material::default()
         });
     }
     if lighting_smoke {

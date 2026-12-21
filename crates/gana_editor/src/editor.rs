@@ -3291,7 +3291,7 @@ impl Editor {
                     ][g][a]
                 ),
                 Field::Material(channel) => {
-                    format!("{:.3}", self.object_material(o).factors()[channel])
+                    format!("{:.3}", self.object_material(o).all_factors()[channel])
                 }
                 Field::AssetSearch
                 | Field::Lighting(_)
@@ -3770,12 +3770,12 @@ impl Editor {
                 _ => self.status = "Invalid value".into(),
             },
             Field::Material(channel) => {
-                let mut factors = self.object_material(&self.scene.objects[i]).factors();
+                let mut factors = self.object_material(&self.scene.objects[i]).all_factors();
                 match edit.text.parse::<f32>() {
                     Ok(value) if value.is_finite() && (0.0..=1.0).contains(&value) => {
                         if factors[channel] != value {
                             factors[channel] = value;
-                            if let Ok(material) = Material::from_factors(factors) {
+                            if let Ok(material) = Material::from_all_factors(factors) {
                                 self.checkpoint();
                                 self.scene.objects[i].material = Some(material);
                                 self.status = "Material override updated".into();
@@ -5483,6 +5483,25 @@ mod tests {
         }
         e.commit_edit();
         assert_eq!(e.scene.objects[0].material.unwrap().roughness, 0.7);
+    }
+    #[test]
+    fn editing_material_preserves_emission_and_undoes_emission_changes() {
+        let mut e = Editor::default();
+        e.begin_edit(Field::Material(6));
+        for ch in "0.5".chars() {
+            e.edit_char(ch);
+        }
+        e.commit_edit();
+        assert_eq!(e.scene.objects[0].material.unwrap().emissive, [0.5, 0., 0.]);
+        e.begin_edit(Field::Material(4));
+        for ch in "0.2".chars() {
+            e.edit_char(ch);
+        }
+        e.commit_edit();
+        assert_eq!(e.scene.objects[0].material.unwrap().emissive, [0.5, 0., 0.]);
+        e.undo();
+        e.undo();
+        assert!(e.scene.objects[0].material.is_none());
     }
     #[test]
     fn asset_search_filters_and_resets_scroll_without_editing_scene() {

@@ -426,6 +426,14 @@ impl Mesh {
                         byte(b);
                     }
                 }
+                if material.emissive != [0.; 3] {
+                    byte(0xfd);
+                    for value in material.emissive {
+                        for b in value.to_bits().to_le_bytes() {
+                            byte(b);
+                        }
+                    }
+                }
             }
             for slot in &self.triangle_materials {
                 for b in slot.to_le_bytes() {

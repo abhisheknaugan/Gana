@@ -1,5 +1,7 @@
 # Editor design
 
+The material inspector exposes linear RGB emission alongside base color, roughness and metallic factors. Editing a field creates an undoable object override across all material slots.
+
 The editor should be easy to understand and leave most of the screen for the viewport.
 
 ## Appearance

@@ -255,9 +255,11 @@ fn color(c: f32) {
 fn surface(material: Material, shade: f32) {
     let diffuse = shade * (1. - 0.5 * material.metallic);
     let highlight = shade.powi(4) * (1. - material.roughness) * (0.15 + 0.35 * material.metallic);
-    let rgb = material
-        .base_color
-        .map(|c| (c * diffuse + highlight).clamp(0., 1.).sqrt());
+    let rgb: [f32; 3] = std::array::from_fn(|i| {
+        (material.base_color[i] * diffuse + highlight + material.emissive[i])
+            .clamp(0., 1.)
+            .sqrt()
+    });
     unsafe {
         glColor3f(rgb[0], rgb[1], rgb[2]);
     }
@@ -2436,10 +2438,20 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                 },
                 0.65,
             );
-            for (index, (name, value)) in ["Red", "Green", "Blue", "Alpha", "Roughness", "Metallic"]
-                .into_iter()
-                .zip(material.factors())
-                .enumerate()
+            for (index, (name, value)) in [
+                "Red",
+                "Green",
+                "Blue",
+                "Alpha",
+                "Roughness",
+                "Metallic",
+                "Emission R",
+                "Emission G",
+                "Emission B",
+            ]
+            .into_iter()
+            .zip(material.all_factors())
+            .enumerate()
             {
                 let y = 326. + index as f32 * 34.;
                 label(base, x + 12., y + 5., name, 0.75);
@@ -2451,7 +2463,7 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                     Field::Material(index),
                 );
             }
-            label(base, x + 12., 540., "Edits override all slots", 0.6);
+            label(base, x + 12., 644., "Edits override all slots", 0.6);
         } else {
             label(base, x + 12., 290., "Name", 0.65);
             field(

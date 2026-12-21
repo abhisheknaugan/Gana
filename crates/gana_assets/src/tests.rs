@@ -1,4 +1,47 @@
 use super::*;
+
+#[test]
+fn emissive_factor_survives_import_cache_and_scene() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/normal-quad.gltf");
+    let bytes = std::fs::read(path).unwrap();
+    let mut doc = parse_json(&bytes).unwrap();
+    let buffers = load_buffers(&doc, None, SourceFiles::Live(Path::new("."))).unwrap();
+    let original = convert(
+        &doc,
+        &buffers,
+        "Quad".into(),
+        SourceFiles::Live(Path::new(".")),
+    )
+    .unwrap();
+    doc["materials"][0]["emissiveFactor"] = json::parse("[0.25,0.5,1.0]").unwrap();
+    let asset = convert(
+        &doc,
+        &buffers,
+        "Quad".into(),
+        SourceFiles::Live(Path::new(".")),
+    )
+    .unwrap();
+    assert_eq!(asset.mesh.materials()[0].emissive, [0.25, 0.5, 1.]);
+    assert_ne!(asset.id, original.id);
+    let key = "b".repeat(64);
+    let product = cache_product::encode(&asset, &key).unwrap();
+    assert_eq!(
+        cache_product::decode(&product, &key, "Quad").unwrap(),
+        asset
+    );
+    let mut scene = gana_core::Scene::default();
+    scene.add_asset(asset).unwrap();
+    let encoded = gana_core::scene_io::encode(&scene).unwrap();
+    assert_eq!(gana_core::scene_io::decode(&encoded).unwrap(), scene);
+    doc["materials"][0]["emissiveFactor"] = json::parse("[0,2,0]").unwrap();
+    assert!(convert(
+        &doc,
+        &buffers,
+        "Invalid".into(),
+        SourceFiles::Live(Path::new("."))
+    )
+    .is_err());
+}
 use gana_core::{scene_io, Material, Scene, SceneObject, Transform};
 
 #[test]
@@ -249,7 +292,7 @@ fn reads_version_four_material_scenes() {
     scene.add_asset(import_gltf(&path).unwrap()).unwrap();
     let encoded = scene_io::encode(&scene).unwrap();
     let mut lines = encoded.lines();
-    assert_eq!(lines.next(), Some("gana-scene 28"));
+    assert_eq!(lines.next(), Some("gana-scene 29"));
     let mut legacy = String::from("gana-scene 4\n");
     for line in lines {
         if line.starts_with("lighting ") {

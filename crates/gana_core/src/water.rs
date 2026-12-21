@@ -28,6 +28,7 @@ pub fn water_mesh() -> Result<Mesh, String> {
             base_color: [0.025, 0.19, 0.28, 1.],
             roughness: 0.14,
             metallic: 0.05,
+            ..Material::default()
         }],
         vec![0, 0],
     )

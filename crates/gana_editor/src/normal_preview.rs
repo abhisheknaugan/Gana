@@ -69,6 +69,7 @@ uniform int has_metallic_roughness;
 uniform int has_base;
 uniform int has_normal;
 uniform vec4 base_color;
+uniform vec3 emissive;
 uniform float roughness;
 uniform float metallic;
 uniform float normal_scale;
@@ -262,7 +263,7 @@ void main() {
     reflected = mix(reflected, (ground + sky) * 0.5, r * r);
     vec3 indirect = ambient * (color * (1.0 - m) * irradiance
         + fresnel_schlick(nv, f0) * reflected * mix(0.25, 1.0, m));
-    vec3 hdr = max(direct + indirect, vec3(0.0)) * exp2(exposure);
+    vec3 hdr = max(direct + indirect + emissive, vec3(0.0)) * exp2(exposure);
     // Compress highlights above the knee while preserving their color ratios.
     float peak = max(hdr.r, max(hdr.g, hdr.b));
     if (peak > 0.8) {
@@ -309,6 +310,7 @@ struct Api {
     has_base: i32,
     has_normal: i32,
     base_color: i32,
+    emissive: i32,
     roughness: i32,
     metallic: i32,
     normal_scale: i32,
@@ -483,6 +485,7 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         has_base: loc("has_base"),
         has_normal: loc("has_normal"),
         base_color: loc("base_color"),
+        emissive: loc("emissive"),
         roughness: loc("roughness"),
         metallic: loc("metallic"),
         normal_scale: loc("normal_scale"),
@@ -694,6 +697,8 @@ pub fn enable_mode(
             if FORCE_UPLOAD.get() || api.last_material != Some(material) {
                 let [r, g, b, a] = material.base_color;
                 (api.uniform4f)(api.base_color, r, g, b, a);
+                let [r, g, b] = material.emissive;
+                (api.uniform3f)(api.emissive, r, g, b);
                 (api.uniform1f)(api.roughness, material.roughness);
                 (api.uniform1f)(api.metallic, material.metallic);
                 api.last_material = Some(material);

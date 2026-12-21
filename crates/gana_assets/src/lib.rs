@@ -579,6 +579,11 @@ fn material(doc: &JsonValue, primitive: &JsonValue) -> Result<Material, String> 
         base_color,
         roughness: factor("roughnessFactor")?,
         metallic: factor("metallicFactor")?,
+        emissive: if value["emissiveFactor"].is_null() {
+            [0.; 3]
+        } else {
+            floats(&value["emissiveFactor"], "emissive factor")?
+        },
     };
     result.validate()?;
     Ok(result)

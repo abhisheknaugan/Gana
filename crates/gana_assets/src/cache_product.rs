@@ -4,7 +4,7 @@ use gana_core::{
     MAX_VERTICES,
 };
 
-const MAGIC: &[u8; 8] = b"GANAIC04";
+const MAGIC: &[u8; 8] = b"GANAIC05";
 pub(super) const MAX_PRODUCT: usize = 64 * 1024 * 1024;
 
 fn word(out: &mut Vec<u8>, v: u32) {
@@ -35,7 +35,7 @@ pub(super) fn encode(asset: &MeshAsset, key: &str) -> Result<Vec<u8>, String> {
     }
     count(&mut data, mesh.materials().len());
     for m in mesh.materials() {
-        floats(&mut data, &m.factors());
+        floats(&mut data, &m.all_factors());
     }
     count(&mut data, mesh.triangle_materials().len());
     for &v in mesh.triangle_materials() {
@@ -121,7 +121,7 @@ pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
         .collect::<Option<Vec<_>>>()?;
     let n = r.count(4096)?;
     let materials = (0..n)
-        .map(|_| Material::from_factors(r.floats()?).ok())
+        .map(|_| Material::from_all_factors(r.floats()?).ok())
         .collect::<Option<Vec<_>>>()?;
     let n = r.count(MAX_TRIANGLES)?;
     let slots = (0..n).map(|_| r.word()).collect::<Option<Vec<_>>>()?;

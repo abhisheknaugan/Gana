@@ -46,6 +46,8 @@ Reparenting in the editor preserves the world pose by default. The core computes
 
 ## Static assets
 
+Scene format 29 stores optional linear RGB emission factors on materials. Older scenes default to zero emission. Mesh content hashes, prefab overrides, render batch keys and the version 5 import cache account for emission. Emission adds surface radiance in the preview and does not provide indirect lighting or bloom.
+
 Prefabs store one hierarchy in a separate file using the scene serializer. Capture resets the root transform and retains child local transforms. Linked instances store template IDs, scene IDs and hashes of the last applied name, transform, mesh, material and box collider. Scene format version 21 persists colliders, optional body settings and these links. Older scenes remain readable. Sync updates unchanged properties and preserves local overrides. Root transforms always control placement. Applying overrides retains template IDs and rejects stale source files. Structural changes and reparented members require a new instance. Nested prefab links remain unsupported.
 
 The Windows editor checks linked file modification times and sizes every two seconds while idle. Updates for each file are applied together with scene undo. Missing or invalid files leave existing instances intact. Automatic sync can be disabled for the session. File writes require explicit confirmation and cannot be undone through scene undo.

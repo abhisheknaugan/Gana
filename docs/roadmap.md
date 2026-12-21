@@ -6,6 +6,8 @@ The levels below define the intended scope and order. A feature is complete when
 
 ## Current progress
 
+Static glTF materials now preserve the emissive RGB factor. Edit Emission R, G and B in the material inspector. Emission appears in the viewport without direct lighting. Emissive textures, bloom and illumination of nearby surfaces remain open.
+
 Inspect source dependencies in the Windows editor to see static glTF compatibility notices for material features, extensions and animated geometry. Inspection reads the document without converting it. Notices cover declared content, including unused materials, and do not guarantee a successful import.
 
 The Windows editor prototype has a native viewport, grid, camera, cube selection, transform tools with snapping, command search, an inspector, scene parenting, undo and redo, and versioned scene save and load. The graphics smoke test checks context initialization and one rendered frame.

@@ -807,6 +807,36 @@
             "evidence": "crates/gana_editor/src/windows.rs#inspect_dependencies"
           }
         ]
+      },
+      {
+        "name": "Emissive material factors",
+        "checks": [
+          {
+            "name": "Import and cache linear glTF emission",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#emissive_factor_survives_import_cache_and_scene"
+          },
+          {
+            "name": "Round trip scene overrides and read legacy defaults",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#emissive_overrides_round_trip_and_legacy_materials_default_to_zero"
+          },
+          {
+            "name": "Edit emission with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#editing_material_preserves_emission_and_undoes_emission_changes"
+          },
+          {
+            "name": "Separate render buffers by emission",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_batches.rs#emission_changes_instance_buffer_keys"
+          },
+          {
+            "name": "Preview emission without lighting",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#Emission smoke test"
+          }
+        ]
       }
     ]
   },

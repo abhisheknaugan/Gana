@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 28";
+const HEADER: &str = "gana-scene 29";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
@@ -265,7 +265,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 28,
+        Some(HEADER) => 29,
+        Some("gana-scene 28") => 28,
         Some("gana-scene 27") => 27,
         Some("gana-scene 26") => 26,
         Some("gana-scene 25") => 25,
@@ -656,8 +657,9 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             _ => 4,
         };
         let object_end = name_index + 10;
-        let has_material =
-            version >= 4 && parts.len() == object_end + 7 && parts[object_end] == "mat";
+        let has_material = version >= 4
+            && (parts.len() == object_end + 7 || (version >= 29 && parts.len() == object_end + 11))
+            && parts[object_end] == "mat";
         if (parts.len() != object_end && !has_material)
             || parts[0] != "object"
             || parts[name_index].len() % 2 != 0
@@ -749,6 +751,49 @@ fn validate_transform(transform: &Transform) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emissive_overrides_round_trip_and_legacy_materials_default_to_zero() {
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: Some(crate::Material {
+                emissive: [0.2, 0.4, 0.8],
+                ..Default::default()
+            }),
+            name: "Light surface".into(),
+            transform: Transform::default(),
+        });
+        let text = encode(&scene).unwrap();
+        assert_eq!(decode(&text).unwrap(), scene);
+        let legacy = text
+            .lines()
+            .map(|line| {
+                if line == "gana-scene 29" {
+                    "gana-scene 28"
+                } else if line.starts_with("object ") {
+                    line.split_once(" e ").map_or(line, |(prefix, _)| prefix)
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            decode(&legacy).unwrap().objects[0]
+                .material
+                .unwrap()
+                .emissive,
+            [0.; 3]
+        );
+        assert!(mesh_io::read_material(&[
+            "00000000", "00000000", "00000000", "00000000", "00000000", "00000000", "e",
+            "7fc00000", "00000000", "00000000"
+        ])
+        .is_err());
+    }
 
     #[test]
     fn player_hud_round_trips_and_defaults_for_old_scenes() {
