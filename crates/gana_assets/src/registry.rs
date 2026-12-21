@@ -1,0 +1,447 @@
+//! Persistent source identities and dependency relationships for project content.
+//! Paths are portable project-relative names. Filesystem resolution is the caller's responsibility.
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt::Write;
+use std::path::Path;
+
+const MAX_ASSETS: usize = 50_000;
+const MAX_DEPENDENCIES: usize = 4_096;
+const MAX_EDGES: usize = 250_000;
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+const HEADER: &str = "gana-asset-registry 1";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AssetId(u64);
+
+impl AssetId {
+    pub fn value(self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegistryAsset {
+    source: String,
+    dependencies: BTreeSet<AssetId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegistryInspection {
+    pub source: AssetId,
+    /// Declared dependencies that could not be read. Their IDs remain tracked.
+    pub unavailable: Vec<(String, String)>,
+}
+
+impl RegistryAsset {
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub fn dependencies(&self) -> &BTreeSet<AssetId> {
+        &self.dependencies
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AssetRegistry {
+    assets: BTreeMap<AssetId, RegistryAsset>,
+    paths: BTreeMap<String, AssetId>,
+    last_id: u64,
+    edge_count: usize,
+}
+
+fn path_key(path: &str) -> Result<String, String> {
+    if path.is_empty()
+        || path.len() > 1024
+        || path
+            .chars()
+            .any(|c| c.is_control() || c == '\\' || c == ':')
+        || path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err("Expected a portable project-relative asset path".into());
+    }
+    Ok(path.to_ascii_lowercase())
+}
+
+impl AssetRegistry {
+    pub fn assets(&self) -> &BTreeMap<AssetId, RegistryAsset> {
+        &self.assets
+    }
+
+    pub fn find(&self, path: &str) -> Result<Option<AssetId>, String> {
+        Ok(self.paths.get(&path_key(path)?).copied())
+    }
+
+    /// Index a glTF source and its declared local files as one transaction.
+    /// Existing identities are retained. Missing files remain visible in the graph.
+    pub fn index_gltf(&mut self, root: &Path, source: &str) -> Result<RegistryInspection, String> {
+        path_key(source)?;
+        let root = root.canonicalize().map_err(|e| e.to_string())?;
+        let path = root.join(source);
+        let resolved = path.canonicalize().map_err(|e| e.to_string())?;
+        let parent_path = path.parent().ok_or("Asset has no parent")?;
+        let resolved_parent = parent_path.canonicalize().map_err(|e| e.to_string())?;
+        if !resolved.starts_with(&root) || !resolved_parent.starts_with(&root) {
+            return Err("Asset source leaves the project folder".into());
+        }
+        let inspected = super::inspect_gltf_dependencies(&path)?;
+        let parent = source.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let mut staged = self.clone();
+        let id = staged.register(source)?;
+        let mut deps = Vec::new();
+        let mut unavailable = Vec::new();
+        for entry in inspected {
+            let uri = super::percent_decode(&entry.uri)?;
+            if uri.contains(':') || uri.contains('\\') || Path::new(&uri).is_absolute() {
+                return Err("Invalid glTF dependency path".into());
+            }
+            let parts: Vec<_> = uri.split('/').filter(|part| *part != ".").collect();
+            let relative = parts.join("/");
+            path_key(&relative)?;
+            let dependency = if parent.is_empty() {
+                relative
+            } else {
+                format!("{parent}/{relative}")
+            };
+            let dependency_id = staged.register(&dependency)?;
+            deps.push(dependency_id);
+            if let Err(error) = entry.fingerprint {
+                unavailable.push((dependency, error));
+            }
+        }
+        staged.set_dependencies(id, &deps)?;
+        *self = staged;
+        Ok(RegistryInspection {
+            source: id,
+            unavailable,
+        })
+    }
+
+    /// Register a source once. Case-only collisions are rejected for portable projects.
+    pub fn register(&mut self, path: &str) -> Result<AssetId, String> {
+        let key = path_key(path)?;
+        if let Some(id) = self.paths.get(&key) {
+            return if self.assets[id].source == path {
+                Ok(*id)
+            } else {
+                Err("Asset path differs only by case".into())
+            };
+        }
+        if self.assets.len() >= MAX_ASSETS {
+            return Err("Asset registry is full".into());
+        }
+        let next = self
+            .last_id
+            .checked_add(1)
+            .ok_or("Asset ID space exhausted")?;
+        let id = AssetId(next);
+        self.assets.insert(
+            id,
+            RegistryAsset {
+                source: path.to_owned(),
+                dependencies: BTreeSet::new(),
+            },
+        );
+        self.paths.insert(key, id);
+        self.last_id = next;
+        Ok(id)
+    }
+
+    /// Update the source name without changing references to its ID.
+    pub fn move_source(&mut self, id: AssetId, path: &str) -> Result<(), String> {
+        let key = path_key(path)?;
+        let asset = self.assets.get(&id).ok_or("Unknown asset ID")?;
+        let old_key = path_key(&asset.source)?;
+        if self.paths.get(&key).is_some_and(|other| *other != id) {
+            return Err("Asset path already registered".into());
+        }
+        self.paths.remove(&old_key);
+        self.paths.insert(key, id);
+        self.assets.get_mut(&id).unwrap().source = path.to_owned();
+        Ok(())
+    }
+
+    /// Replace dependencies atomically, rejecting missing IDs and cycles.
+    pub fn set_dependencies(&mut self, id: AssetId, deps: &[AssetId]) -> Result<(), String> {
+        let old = self
+            .assets
+            .get(&id)
+            .ok_or("Unknown asset ID")?
+            .dependencies
+            .len();
+        if deps.len() > MAX_DEPENDENCIES {
+            return Err("Too many dependencies".into());
+        }
+        let unique: BTreeSet<_> = deps.iter().copied().collect();
+        if self.edge_count - old + unique.len() > MAX_EDGES {
+            return Err("Asset dependency limit exceeded".into());
+        }
+        let mut seen = BTreeSet::new();
+        let mut pending: Vec<_> = unique.iter().copied().collect();
+        while let Some(dep) = pending.pop() {
+            if dep == id {
+                return Err("Asset dependency cycle".into());
+            }
+            if seen.insert(dep) {
+                let asset = self.assets.get(&dep).ok_or("Unknown dependency ID")?;
+                pending.extend(asset.dependencies.iter().copied());
+            }
+        }
+        self.edge_count = self.edge_count - old + unique.len();
+        self.assets.get_mut(&id).unwrap().dependencies = unique;
+        Ok(())
+    }
+
+    /// Return the changed asset and every transitive dependent in stable ID order.
+    pub fn affected_by(&self, changed: AssetId) -> Result<BTreeSet<AssetId>, String> {
+        if !self.assets.contains_key(&changed) {
+            return Err("Unknown asset ID".into());
+        }
+        let mut reverse: BTreeMap<AssetId, Vec<AssetId>> = BTreeMap::new();
+        for (&id, asset) in &self.assets {
+            for &dep in &asset.dependencies {
+                reverse.entry(dep).or_default().push(id);
+            }
+        }
+        let mut found = BTreeSet::new();
+        let mut pending = vec![changed];
+        while let Some(id) = pending.pop() {
+            if found.insert(id) {
+                if let Some(dependents) = reverse.get(&id) {
+                    pending.extend(dependents);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Serialize in ID order. Paths are UTF-8 hex to keep each record on one line.
+    pub fn encode(&self) -> Result<String, String> {
+        let mut out = format!("{HEADER}\n");
+        for (id, asset) in &self.assets {
+            write!(
+                &mut out,
+                "{}\t{}\t",
+                id.0,
+                super::digest::hex(asset.source.as_bytes())
+            )
+            .unwrap();
+            for (index, dep) in asset.dependencies.iter().enumerate() {
+                if index != 0 {
+                    out.push(',');
+                }
+                write!(&mut out, "{}", dep.0).unwrap();
+            }
+            out.push('\n');
+            if out.len() > MAX_BYTES {
+                return Err("Asset registry exceeds size limit".into());
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        if text.len() > MAX_BYTES {
+            return Err("Asset registry exceeds size limit".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some(HEADER) {
+            return Err("Unsupported asset registry version".into());
+        }
+        let mut registry = Self::default();
+        for line in lines {
+            let fields: Vec<_> = line.split('\t').collect();
+            if fields.len() != 3 || registry.assets.len() >= MAX_ASSETS {
+                return Err("Invalid asset registry record".into());
+            }
+            let id = AssetId(fields[0].parse::<u64>().map_err(|_| "Invalid asset ID")?);
+            if id.0 == 0 || registry.assets.contains_key(&id) {
+                return Err("Duplicate or zero asset ID".into());
+            }
+            let encoded = fields[1].as_bytes();
+            if encoded.len() > 2048 || encoded.len() % 2 != 0 {
+                return Err("Invalid encoded asset path".into());
+            }
+            let bytes = encoded
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    let pair = std::str::from_utf8(pair).map_err(|_| "Invalid path encoding")?;
+                    u8::from_str_radix(pair, 16).map_err(|_| "Invalid path encoding")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let source = String::from_utf8(bytes).map_err(|_| "Invalid UTF-8 asset path")?;
+            let key = path_key(&source)?;
+            if registry.paths.insert(key, id).is_some() {
+                return Err("Duplicate asset path".into());
+            }
+            let mut dependencies = BTreeSet::new();
+            if !fields[2].is_empty() {
+                for dep in fields[2].split(',') {
+                    let dep = AssetId(dep.parse::<u64>().map_err(|_| "Invalid dependency ID")?);
+                    if dep.0 == 0
+                        || !dependencies.insert(dep)
+                        || dependencies.len() > MAX_DEPENDENCIES
+                    {
+                        return Err("Invalid or duplicate dependency".into());
+                    }
+                }
+            }
+            registry.edge_count += dependencies.len();
+            if registry.edge_count > MAX_EDGES {
+                return Err("Asset dependency limit exceeded".into());
+            }
+            registry.last_id = registry.last_id.max(id.0);
+            registry.assets.insert(
+                id,
+                RegistryAsset {
+                    source,
+                    dependencies,
+                },
+            );
+        }
+        // Validate the whole graph in linear time, including forward references.
+        let mut remaining = BTreeMap::new();
+        let mut reverse: BTreeMap<AssetId, Vec<AssetId>> = BTreeMap::new();
+        let mut ready = VecDeque::new();
+        for (&id, asset) in &registry.assets {
+            remaining.insert(id, asset.dependencies.len());
+            if asset.dependencies.is_empty() {
+                ready.push_back(id);
+            }
+            for &dep in &asset.dependencies {
+                if !registry.assets.contains_key(&dep) {
+                    return Err("Unknown dependency ID".into());
+                }
+                reverse.entry(dep).or_default().push(id);
+            }
+        }
+        let mut visited = 0;
+        while let Some(id) = ready.pop_front() {
+            visited += 1;
+            if let Some(dependents) = reverse.get(&id) {
+                for dependent in dependents {
+                    let count = remaining.get_mut(dependent).unwrap();
+                    *count -= 1;
+                    if *count == 0 {
+                        ready.push_back(*dependent);
+                    }
+                }
+            }
+        }
+        if visited != registry.assets.len() {
+            return Err("Asset dependency cycle".into());
+        }
+        Ok(registry)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        gana_core::scene_io::save_text(path, &self.encode()?)
+    }
+
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let bytes = super::read_file(path, MAX_BYTES)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| "Invalid registry UTF-8")?;
+        Self::decode(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indexes_declared_files_and_preserves_missing_dependencies() {
+        let root = std::env::temp_dir().join(format!("gana-registry-index-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("models")).unwrap();
+        std::fs::write(root.join("models/rock.gltf"),
+            r#"{"asset":{"version":"2.0"},"buffers":[{"uri":"rock.bin","byteLength":4}],"images":[{"uri":"missing.png"}]}"#).unwrap();
+        std::fs::write(root.join("models/rock.bin"), b"data").unwrap();
+        let mut registry = AssetRegistry::default();
+        let inspection = registry.index_gltf(&root, "models/rock.gltf").unwrap();
+        assert_eq!(inspection.unavailable.len(), 1);
+        assert_eq!(inspection.unavailable[0].0, "models/missing.png");
+        let missing = registry.find("models/missing.png").unwrap().unwrap();
+        assert!(registry
+            .affected_by(missing)
+            .unwrap()
+            .contains(&inspection.source));
+        std::fs::write(root.join("models/missing.png"), b"image").unwrap();
+        let refreshed = registry.index_gltf(&root, "models/rock.gltf").unwrap();
+        assert_eq!(refreshed.source, inspection.source);
+        assert!(refreshed.unavailable.is_empty());
+        assert_eq!(registry.find("models/missing.png").unwrap(), Some(missing));
+        let before = registry.clone();
+        std::fs::write(
+            root.join("models/invalid.gltf"),
+            r#"{"asset":{"version":"2.0"},"buffers":[{"uri":"../escape.bin","byteLength":4}]}"#,
+        )
+        .unwrap();
+        assert!(registry.index_gltf(&root, "models/invalid.gltf").is_err());
+        assert_eq!(registry, before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn moves_keep_ids_and_transitive_references() {
+        let mut registry = AssetRegistry::default();
+        let texture = registry.register("textures/rock.png").unwrap();
+        let material = registry.register("materials/rock").unwrap();
+        let mesh = registry.register("models/rock.glb").unwrap();
+        registry.set_dependencies(material, &[texture]).unwrap();
+        registry.set_dependencies(mesh, &[material]).unwrap();
+        registry.move_source(texture, "textures/stone.png").unwrap();
+        assert_eq!(registry.find("textures/rock.png").unwrap(), None);
+        assert_eq!(registry.find("textures/stone.png").unwrap(), Some(texture));
+        assert_eq!(
+            registry.affected_by(texture).unwrap(),
+            BTreeSet::from([texture, material, mesh])
+        );
+        let encoded = registry.encode().unwrap();
+        assert_eq!(AssetRegistry::decode(&encoded).unwrap(), registry);
+    }
+
+    #[test]
+    fn invalid_edits_leave_registry_unchanged() {
+        let mut registry = AssetRegistry::default();
+        let a = registry.register("a").unwrap();
+        let b = registry.register("b").unwrap();
+        registry.set_dependencies(a, &[b]).unwrap();
+        let before = registry.clone();
+        assert!(registry.set_dependencies(b, &[a]).is_err());
+        assert!(registry.set_dependencies(a, &[AssetId(999)]).is_err());
+        assert!(registry.move_source(a, "b").is_err());
+        assert!(registry.register("../escape").is_err());
+        assert!(registry.register("A").is_err());
+        assert_eq!(registry, before);
+    }
+
+    #[test]
+    fn rejects_malformed_and_cyclic_registry_files() {
+        for text in [
+            "gana-asset-registry 2\n",
+            "gana-asset-registry 1\n1\t61\t2\n",
+            "gana-asset-registry 1\n1\t61\t2\n2\t62\t1\n",
+            "gana-asset-registry 1\n1\t61\t\n2\t41\t\n",
+            "gana-asset-registry 1\n1\t2e2e\t\n",
+            "gana-asset-registry 1\n1\tzz\t\n",
+        ] {
+            assert!(AssetRegistry::decode(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn registry_file_round_trip_and_unicode_paths() {
+        let path =
+            std::env::temp_dir().join(format!("gana-registry-test-{}.txt", std::process::id()));
+        let mut registry = AssetRegistry::default();
+        registry.register("世界/岩.glb").unwrap();
+        registry.save(&path).unwrap();
+        assert_eq!(AssetRegistry::load(&path).unwrap(), registry);
+        std::fs::remove_file(path).unwrap();
+    }
+}

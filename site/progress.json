@@ -474,6 +474,11 @@
       {
         "name": "Static glTF and GLB",
         "checks": [
+            {
+              "name": "Versioned asset registry with dependency impact queries",
+              "status": "done",
+              "evidence": "crates/gana_assets/src/registry.rs#moves_keep_ids_and_transitive_references"
+            },
           {
             "name": "Example glTF imports and round-trips",
             "status": "done",

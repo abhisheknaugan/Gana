@@ -15,6 +15,7 @@ pub fn import_terrain_texture(path: &Path) -> Result<Texture, String> {
     Ok(texture)
 }
 mod project;
+mod registry;
 mod rig;
 mod wav;
 pub use cache::{
@@ -23,6 +24,7 @@ pub use cache::{
 };
 pub use character::{import_first_gltf_character, import_gltf_character, ImportedCharacter};
 pub use project::{scan_asset_folder, ProjectAsset, ProjectCatalog};
+pub use registry::{AssetId, AssetRegistry, RegistryAsset, RegistryInspection};
 pub use rig::{import_gltf_rig, ImportedRig};
 pub use wav::{decode_wav, import_wav};
 #[cfg(test)]
