@@ -783,6 +783,23 @@ fn save_project_registry(hwnd: Handle, e: &mut Editor, save_as: bool) -> bool {
 }
 
 fn can_discard_project_registry(hwnd: Handle, e: &mut Editor) -> bool {
+    if e.project_registry.indexing() {
+        let answer = unsafe {
+            MessageBoxW(
+                hwnd,
+                wide("Cancel project indexing? Unpublished results will be discarded.").as_ptr(),
+                wide("Gana").as_ptr(),
+                0x24,
+            )
+        };
+        if answer != 6 {
+            return false;
+        }
+        e.project_registry.cancel_index();
+        unsafe {
+            KillTimer(hwnd, 8);
+        }
+    }
     if !e.project_registry.dirty() {
         return true;
     }
@@ -798,6 +815,57 @@ fn can_discard_project_registry(hwnd: Handle, e: &mut Editor) -> bool {
         6 => save_project_registry(hwnd, e, false),
         7 => true,
         _ => false,
+    }
+}
+
+fn start_project_index(hwnd: Handle, e: &mut Editor) {
+    let Some(catalog) = e.project_catalog.as_ref() else {
+        e.status = "Open an asset folder first".into();
+        return;
+    };
+    match e.project_registry.start_index(catalog) {
+        Ok(()) => {
+            e.status = "Indexing project models in background".into();
+            unsafe {
+                SetTimer(hwnd, 8, 100, 0);
+            }
+        }
+        Err(error) => e.status = error,
+    }
+}
+
+fn poll_project_index(hwnd: Handle, e: &mut Editor) {
+    use crate::project_registry::IndexUpdate;
+    match e.project_registry.poll_index() {
+        Some(IndexUpdate::Unchanged) => {}
+        Some(IndexUpdate::Running { completed, total }) => {
+            e.status = format!("Indexing project models - {completed}/{total}");
+        }
+        Some(IndexUpdate::Finished {
+            indexed,
+            failed,
+            unavailable,
+            errors,
+        }) => {
+            unsafe {
+                KillTimer(hwnd, 8);
+            }
+            e.status = format!(
+                "Indexed {indexed} models - {failed} failed, {unavailable} unavailable files"
+            );
+            if !errors.is_empty() {
+                alert(hwnd, &format!("{}\n\n{}", e.status, errors.join("\n")));
+            }
+        }
+        Some(IndexUpdate::Failed(error)) => {
+            unsafe {
+                KillTimer(hwnd, 8);
+            }
+            e.status = error;
+        }
+        None => unsafe {
+            KillTimer(hwnd, 8);
+        },
     }
 }
 
@@ -1910,6 +1978,17 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             save_project_registry(hwnd, e, true);
         }
         Command::LoadProjectRegistry => load_project_registry(hwnd, e),
+        Command::IndexAllProjectModels => start_project_index(hwnd, e),
+        Command::CancelProjectIndex => {
+            if e.project_registry.cancel_index() {
+                unsafe {
+                    KillTimer(hwnd, 8);
+                }
+                e.status = "Project indexing cancelled; staged changes discarded".into();
+            } else {
+                e.status = "No project indexing is running".into();
+            }
+        }
         Command::SceneLighting => e.show_lighting(),
         Command::AddPointLight => e.add_point_light(),
         Command::EditPointLights => e.show_point_lights(),
@@ -3794,6 +3873,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.right_drag = None;
                 KillTimer(hwnd, 1);
             }
+            TIMER if wp == 8 => {
+                poll_project_index(hwnd, e);
+            }
             TIMER if wp == 7 => {
                 let finished =
                     AUDIO_PREVIEW.with(|slot| slot.borrow().as_ref().is_none_or(|p| p.finished()));
@@ -4474,7 +4556,26 @@ pub fn run() -> Result<(), String> {
         })();
         let _ = std::fs::remove_file(&file);
         result?;
-        println!("Registry smoke test - index, save, load and impact passed");
+        editor.project_registry.start_index(catalog)?;
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match editor.project_registry.poll_index() {
+                Some(crate::project_registry::IndexUpdate::Finished {
+                    indexed, failed, ..
+                }) if indexed == catalog.assets.len() && failed == 0 => break,
+                Some(crate::project_registry::IndexUpdate::Failed(error)) => return Err(error),
+                Some(
+                    crate::project_registry::IndexUpdate::Running { .. }
+                    | crate::project_registry::IndexUpdate::Unchanged,
+                ) => {}
+                _ => return Err("Registry batch indexing failed".into()),
+            }
+            if Instant::now() >= deadline {
+                return Err("Registry indexing timed out".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        println!("Registry smoke test - index, save, load, impact and background indexing passed");
     }
     let dock_smoke = std::env::args().any(|a| a == "--dock-left-smoke-test");
     let hidden_smoke = std::env::args().any(|a| a == "--panels-hidden-smoke-test");

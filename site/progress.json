@@ -475,6 +475,11 @@
         "name": "Static glTF and GLB",
         "checks": [
             {
+              "name": "Cancellable background project indexing",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/project_registry.rs#cancelling_index_preserves_the_previous_registry"
+            },
+            {
               "name": "Editor project registry indexing and impact inspection",
               "status": "done",
               "evidence": "crates/gana_editor/src/project_registry.rs#save_detects_external_changes_without_losing_edits"

@@ -32,6 +32,8 @@ On Windows, the editor command opens the native editor window. On other platform
 | Import a mesh | Click Import in the Scene panel or press Ctrl+I |
 | Refresh an imported mesh | Select an instance, then search Reimport source with Ctrl+P |
 | Find a moved source file | Select an instance, then search Relink source with Ctrl+P |
+| Index all project models | Open asset folder, then search Index all project models |
+| Cancel background indexing | Search Cancel project indexing to discard staged changes |
 | Index a project model | Open asset folder, click a model, then search Index focused project model |
 | Inspect model dependencies | Search Inspect project dependency impact after indexing |
 | Find affected models | Search Inspect file dependency impact and choose an indexed project file |

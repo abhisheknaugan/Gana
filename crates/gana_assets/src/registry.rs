@@ -88,35 +88,54 @@ impl AssetRegistry {
         }
         let inspected = super::inspect_gltf_dependencies(&path)?;
         let parent = source.rsplit_once('/').map_or("", |(parent, _)| parent);
-        let mut staged = self.clone();
-        let id = staged.register(source)?;
-        let mut deps = Vec::new();
-        let mut unavailable = Vec::new();
-        for entry in inspected {
-            let uri = super::percent_decode(&entry.uri)?;
-            if uri.contains(':') || uri.contains('\\') || Path::new(&uri).is_absolute() {
-                return Err("Invalid glTF dependency path".into());
+        // Registration only appends IDs. Dependency replacement validates before mutation.
+        // Roll back appended records on failure without copying the entire project index.
+        let previous_id = self.last_id;
+        let result = (|| {
+            let id = self.register(source)?;
+            let mut deps = Vec::new();
+            let mut unavailable = Vec::new();
+            for entry in inspected {
+                let uri = super::percent_decode(&entry.uri)?;
+                if uri.contains(':') || uri.contains('\\') || Path::new(&uri).is_absolute() {
+                    return Err("Invalid glTF dependency path".into());
+                }
+                let parts: Vec<_> = uri.split('/').filter(|part| *part != ".").collect();
+                let relative = parts.join("/");
+                path_key(&relative)?;
+                let dependency = if parent.is_empty() {
+                    relative
+                } else {
+                    format!("{parent}/{relative}")
+                };
+                let dependency_id = self.register(&dependency)?;
+                deps.push(dependency_id);
+                if let Err(error) = entry.fingerprint {
+                    unavailable.push((dependency, error));
+                }
             }
-            let parts: Vec<_> = uri.split('/').filter(|part| *part != ".").collect();
-            let relative = parts.join("/");
-            path_key(&relative)?;
-            let dependency = if parent.is_empty() {
-                relative
-            } else {
-                format!("{parent}/{relative}")
-            };
-            let dependency_id = staged.register(&dependency)?;
-            deps.push(dependency_id);
-            if let Err(error) = entry.fingerprint {
-                unavailable.push((dependency, error));
+            self.set_dependencies(id, &deps)?;
+            Ok(RegistryInspection {
+                source: id,
+                unavailable,
+            })
+        })();
+        if result.is_err() {
+            let added: Vec<_> = self
+                .assets
+                .range((
+                    std::ops::Bound::Excluded(AssetId(previous_id)),
+                    std::ops::Bound::Unbounded,
+                ))
+                .map(|(&id, _)| id)
+                .collect();
+            for id in added {
+                let asset = self.assets.remove(&id).unwrap();
+                self.paths.remove(&path_key(&asset.source).unwrap());
             }
+            self.last_id = previous_id;
         }
-        staged.set_dependencies(id, &deps)?;
-        *self = staged;
-        Ok(RegistryInspection {
-            source: id,
-            unavailable,
-        })
+        result
     }
 
     /// Register a source once. Case-only collisions are rejected for portable projects.
@@ -403,6 +422,26 @@ mod tests {
         );
         let encoded = registry.encode().unwrap();
         assert_eq!(AssetRegistry::decode(&encoded).unwrap(), registry);
+    }
+
+    #[test]
+    fn failed_index_rolls_back_new_records_and_id_allocation() {
+        let root =
+            std::env::temp_dir().join(format!("gana-registry-rollback-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(
+            root.join("model.gltf"),
+            r#"{"asset":{"version":"2.0"},"buffers":[{"uri":"a.bin"},{"uri":"z/../escape.bin"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("a.bin"), b"data").unwrap();
+        let mut registry = AssetRegistry::default();
+        registry.register("existing").unwrap();
+        let before = registry.clone();
+        assert!(registry.index_gltf(&root, "model.gltf").is_err());
+        assert_eq!(registry, before);
+        assert_eq!(registry.register("next").unwrap().value(), 2);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
