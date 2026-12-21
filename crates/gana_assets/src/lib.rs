@@ -1,5 +1,6 @@
 //! Static triangle import for glTF 2.0 and GLB 2.0.
 
+mod asset_watch;
 mod cache;
 mod cache_product;
 mod character;
@@ -18,6 +19,7 @@ mod project;
 mod registry;
 mod rig;
 mod wav;
+pub use asset_watch::AssetWatch;
 pub use cache::{
     import_gltf_cached, inspect_gltf_dependencies, CacheState, CachedImport, DependencyInspection,
     SourceDependency,

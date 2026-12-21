@@ -1,11 +1,13 @@
 //! Explicit editor operations for the project asset registry.
-use gana_assets::{AssetRegistry, ProjectCatalog, RegistryInspection};
+use gana_assets::{AssetId, AssetRegistry, AssetWatch, ProjectCatalog, RegistryInspection};
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     mpsc::{self, Receiver, TryRecvError},
     Arc,
 };
+use std::time::Duration;
 
 struct IndexJob {
     cancel: Arc<AtomicBool>,
@@ -44,6 +46,14 @@ pub enum IndexUpdate {
     Failed(String),
 }
 
+pub enum WatchUpdate {
+    Unchanged,
+    Ready,
+    Changed(usize),
+    Failed(String),
+    Stopped,
+}
+
 #[derive(Default)]
 pub struct ProjectRegistry {
     registry: AssetRegistry,
@@ -52,9 +62,91 @@ pub struct ProjectRegistry {
     focused: Option<String>,
     dirty: bool,
     job: Option<IndexJob>,
+    watch: Option<AssetWatch>,
+    watch_root: Option<PathBuf>,
+    watch_ready: bool,
+    watch_error: Option<String>,
+    changes: BTreeSet<AssetId>,
 }
 
 impl ProjectRegistry {
+    pub fn start_watch(&mut self, root: &Path) -> Result<(), String> {
+        let watch = AssetWatch::start(root, &self.registry, Duration::from_secs(3))?;
+        self.stop_watch();
+        self.watch = Some(watch);
+        self.watch_root = Some(root.to_owned());
+        self.watch_ready = false;
+        self.watch_error = None;
+        Ok(())
+    }
+
+    pub fn stop_watch(&mut self) {
+        if let Some(watch) = self.watch.take() {
+            self.changes.extend(watch.drain());
+        }
+        self.watch_root = None;
+        self.watch_ready = false;
+        self.watch_error = None;
+    }
+
+    fn refresh_watch(&mut self) {
+        if let Some(root) = self.watch_root.clone() {
+            self.stop_watch();
+            if let Err(error) = self.start_watch(&root) {
+                self.watch_error = Some(format!("Asset watch stopped: {error}"));
+            }
+        }
+    }
+
+    pub fn poll_watch(&mut self) -> WatchUpdate {
+        if let Some(error) = self.watch_error.take() {
+            return WatchUpdate::Failed(error);
+        }
+        let Some(watch) = self.watch.as_ref() else {
+            return WatchUpdate::Stopped;
+        };
+        if !watch.running() {
+            self.stop_watch();
+            return WatchUpdate::Failed("Asset watcher stopped unexpectedly".into());
+        }
+        let before = self.changes.len();
+        self.changes.extend(watch.drain());
+        if self.changes.len() != before {
+            return WatchUpdate::Changed(self.changes.len());
+        }
+        if watch.ready() && !self.watch_ready {
+            self.watch_ready = true;
+            return WatchUpdate::Ready;
+        }
+        WatchUpdate::Unchanged
+    }
+
+    pub fn dismiss_changes(&mut self) {
+        self.changes.clear();
+    }
+
+    pub fn change_report(&self) -> Result<String, String> {
+        if self.changes.is_empty() {
+            return Ok("No indexed file changes reported".into());
+        }
+        let affected = self
+            .registry
+            .affected_by_many(self.changes.iter().copied())?;
+        let mut report = format!("Changed files ({})", self.changes.len());
+        for id in self.changes.iter().take(50) {
+            if let Some(asset) = self.registry.assets().get(id) {
+                report.push_str(&format!("\n{}", asset.source()));
+            }
+        }
+        report.push_str(&format!("\n\nAffected assets ({})", affected.len()));
+        for id in affected.iter().take(50) {
+            report.push_str(&format!("\n{}", self.registry.assets()[id].source()));
+        }
+        if self.changes.len() > 50 || affected.len() > 50 {
+            report.push_str("\nAdditional entries omitted.");
+        }
+        Ok(report)
+    }
     fn relative_model(catalog: &ProjectCatalog, index: usize) -> Result<String, String> {
         let asset = catalog.assets.get(index).ok_or("Unknown project model")?;
         let mut parts = Vec::new();
@@ -145,8 +237,12 @@ impl ProjectRegistry {
         match job.result.try_recv() {
             Ok(result) => {
                 self.job.take();
-                self.dirty |= self.registry != result.registry;
+                let changed = self.registry != result.registry;
+                self.dirty |= changed;
                 self.registry = result.registry;
+                if changed {
+                    self.refresh_watch();
+                }
                 Some(IndexUpdate::Finished {
                     indexed: result.indexed,
                     failed: result.failed,
@@ -200,7 +296,10 @@ impl ProjectRegistry {
             .ok_or("Click a project model first")?;
         let before = self.registry.clone();
         let result = self.registry.index_gltf(root, source)?;
-        self.dirty |= self.registry != before;
+        if self.registry != before {
+            self.dirty = true;
+            self.refresh_watch();
+        }
         Ok(result)
     }
 
@@ -257,10 +356,18 @@ impl ProjectRegistry {
             return Err("Wait for project indexing or cancel it first".into());
         }
         let registry = AssetRegistry::load(path)?;
+        let watch_root = self.watch_root.clone();
+        self.stop_watch();
+        self.changes.clear();
         self.saved = Some(registry.clone());
         self.registry = registry;
         self.file = Some(path.to_owned());
         self.dirty = false;
+        if let Some(root) = watch_root {
+            if let Err(error) = self.start_watch(&root) {
+                self.watch_error = Some(format!("Asset watch stopped: {error}"));
+            }
+        }
         Ok(())
     }
 
@@ -307,6 +414,51 @@ impl ProjectRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watched_dependency_changes_report_affected_models() {
+        let root = std::env::temp_dir().join(format!("gana-editor-watch-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(
+            root.join("model.gltf"),
+            r#"{"asset":{"version":"2.0"},"buffers":[{"uri":"data.bin","byteLength":4}]}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("data.bin"), b"data").unwrap();
+        let catalog = gana_assets::scan_asset_folder(&root).unwrap();
+        let mut editor = ProjectRegistry::default();
+        editor.focus(&catalog, 0).unwrap();
+        editor.index(&root).unwrap();
+        editor.watch =
+            Some(AssetWatch::start(&root, &editor.registry, Duration::from_millis(50)).unwrap());
+        editor.watch_root = Some(root.clone());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match editor.poll_watch() {
+                WatchUpdate::Ready => break,
+                WatchUpdate::Unchanged => {}
+                _ => panic!("Unexpected watcher state"),
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::fs::write(root.join("data.bin"), b"changed data").unwrap();
+        loop {
+            match editor.poll_watch() {
+                WatchUpdate::Changed(1) => break,
+                WatchUpdate::Unchanged => {}
+                _ => panic!("Unexpected watcher state"),
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let report = editor.change_report().unwrap();
+        assert!(report.contains("data.bin") && report.contains("model.gltf"));
+        editor.dismiss_changes();
+        assert!(editor.change_report().unwrap().contains("No indexed"));
+        editor.stop_watch();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn background_index_publishes_valid_models_and_reports_failures() {

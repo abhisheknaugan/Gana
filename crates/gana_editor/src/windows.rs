@@ -834,6 +834,42 @@ fn start_project_index(hwnd: Handle, e: &mut Editor) {
     }
 }
 
+fn start_project_watch(hwnd: Handle, e: &mut Editor) {
+    let Some(root) = e.project_catalog.as_ref().map(|c| c.root.clone()) else {
+        e.status = "Open an asset folder first".into();
+        return;
+    };
+    match e.project_registry.start_watch(&root) {
+        Ok(()) => {
+            e.status = "Starting indexed asset watch".into();
+            unsafe {
+                SetTimer(hwnd, 9, 500, 0);
+            }
+        }
+        Err(error) => e.status = error,
+    }
+}
+
+fn poll_project_watch(hwnd: Handle, e: &mut Editor) {
+    use crate::project_registry::WatchUpdate;
+    match e.project_registry.poll_watch() {
+        WatchUpdate::Unchanged => {}
+        WatchUpdate::Ready => e.status = "Indexed asset watch is ready".into(),
+        WatchUpdate::Changed(count) => {
+            e.status = format!("{count} indexed files changed - review project asset changes");
+        }
+        WatchUpdate::Failed(error) => {
+            unsafe {
+                KillTimer(hwnd, 9);
+            }
+            e.status = error;
+        }
+        WatchUpdate::Stopped => unsafe {
+            KillTimer(hwnd, 9);
+        },
+    }
+}
+
 fn poll_project_index(hwnd: Handle, e: &mut Editor) {
     use crate::project_registry::IndexUpdate;
     match e.project_registry.poll_index() {
@@ -1988,6 +2024,32 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             } else {
                 e.status = "No project indexing is running".into();
             }
+        }
+        Command::StartProjectWatch => start_project_watch(hwnd, e),
+        Command::StopProjectWatch => {
+            e.project_registry.stop_watch();
+            unsafe {
+                KillTimer(hwnd, 9);
+            }
+            e.status = "Project asset watch stopped".into();
+        }
+        Command::ReviewProjectChanges => match e.project_registry.change_report() {
+            Ok(report) => {
+                unsafe {
+                    MessageBoxW(
+                        hwnd,
+                        wide(&report).as_ptr(),
+                        wide("Project asset changes").as_ptr(),
+                        0x40,
+                    );
+                }
+                e.status = "Project asset changes reviewed".into();
+            }
+            Err(error) => e.status = error,
+        },
+        Command::DismissProjectChanges => {
+            e.project_registry.dismiss_changes();
+            e.status = "Project asset change notices dismissed".into();
         }
         Command::SceneLighting => e.show_lighting(),
         Command::AddPointLight => e.add_point_light(),
@@ -3873,6 +3935,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.right_drag = None;
                 KillTimer(hwnd, 1);
             }
+            TIMER if wp == 9 => {
+                poll_project_watch(hwnd, e);
+            }
             TIMER if wp == 8 => {
                 poll_project_index(hwnd, e);
             }
@@ -4575,7 +4640,23 @@ pub fn run() -> Result<(), String> {
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        println!("Registry smoke test - index, save, load, impact and background indexing passed");
+        editor.project_registry.start_watch(&catalog.root)?;
+        loop {
+            match editor.project_registry.poll_watch() {
+                crate::project_registry::WatchUpdate::Ready => break,
+                crate::project_registry::WatchUpdate::Unchanged => {}
+                crate::project_registry::WatchUpdate::Failed(error) => return Err(error),
+                _ => return Err("Unexpected asset watch state".into()),
+            }
+            if Instant::now() >= deadline {
+                return Err("Asset watch startup timed out".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        editor.project_registry.stop_watch();
+        println!(
+            "Registry smoke test - index, save, load, impact, background indexing and watch passed"
+        );
     }
     let dock_smoke = std::env::args().any(|a| a == "--dock-left-smoke-test");
     let hidden_smoke = std::env::args().any(|a| a == "--panels-hidden-smoke-test");

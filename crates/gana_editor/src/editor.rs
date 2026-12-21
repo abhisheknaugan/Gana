@@ -227,6 +227,10 @@ pub enum Command {
     LoadProjectRegistry,
     IndexAllProjectModels,
     CancelProjectIndex,
+    StartProjectWatch,
+    StopProjectWatch,
+    ReviewProjectChanges,
+    DismissProjectChanges,
     SavePrefab,
     PlacePrefab,
     SyncPrefab,
@@ -256,7 +260,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 246] = [
+pub const COMMANDS: [(Command, &str, &str); 250] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -616,6 +620,22 @@ pub const COMMANDS: [(Command, &str, &str); 246] = [
         "",
     ),
     (Command::CancelProjectIndex, "Cancel project indexing", ""),
+    (
+        Command::StartProjectWatch,
+        "Watch indexed project assets",
+        "",
+    ),
+    (Command::StopProjectWatch, "Stop project asset watch", ""),
+    (
+        Command::ReviewProjectChanges,
+        "Review project asset changes",
+        "",
+    ),
+    (
+        Command::DismissProjectChanges,
+        "Dismiss project asset changes",
+        "",
+    ),
     (Command::SavePrefab, "Save selection as prefab", ""),
     (Command::PlacePrefab, "Place prefab", ""),
     (Command::SyncPrefab, "Sync prefab", ""),

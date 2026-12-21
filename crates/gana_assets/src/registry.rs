@@ -215,7 +215,16 @@ impl AssetRegistry {
 
     /// Return the changed asset and every transitive dependent in stable ID order.
     pub fn affected_by(&self, changed: AssetId) -> Result<BTreeSet<AssetId>, String> {
-        if !self.assets.contains_key(&changed) {
+        self.affected_by_many([changed])
+    }
+
+    /// Compute the union of affected assets with one reverse-graph traversal.
+    pub fn affected_by_many(
+        &self,
+        changed: impl IntoIterator<Item = AssetId>,
+    ) -> Result<BTreeSet<AssetId>, String> {
+        let mut pending: Vec<_> = changed.into_iter().collect();
+        if pending.iter().any(|id| !self.assets.contains_key(id)) {
             return Err("Unknown asset ID".into());
         }
         let mut reverse: BTreeMap<AssetId, Vec<AssetId>> = BTreeMap::new();
@@ -225,7 +234,6 @@ impl AssetRegistry {
             }
         }
         let mut found = BTreeSet::new();
-        let mut pending = vec![changed];
         while let Some(id) = pending.pop() {
             if found.insert(id) {
                 if let Some(dependents) = reverse.get(&id) {
@@ -420,6 +428,11 @@ mod tests {
             registry.affected_by(texture).unwrap(),
             BTreeSet::from([texture, material, mesh])
         );
+        assert_eq!(
+            registry.affected_by_many([texture, material]).unwrap(),
+            BTreeSet::from([texture, material, mesh])
+        );
+        assert!(registry.affected_by_many([texture, AssetId(999)]).is_err());
         let encoded = registry.encode().unwrap();
         assert_eq!(AssetRegistry::decode(&encoded).unwrap(), registry);
     }

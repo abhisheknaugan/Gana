@@ -475,6 +475,11 @@
         "name": "Static glTF and GLB",
         "checks": [
             {
+              "name": "Debounced indexed asset change monitoring",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/project_registry.rs#watched_dependency_changes_report_affected_models"
+            },
+            {
               "name": "Cancellable background project indexing",
               "status": "done",
               "evidence": "crates/gana_editor/src/project_registry.rs#cancelling_index_preserves_the_previous_registry"
