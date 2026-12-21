@@ -495,6 +495,16 @@
             "evidence": "crates/gana_editor/src/windows.rs#--obj-smoke-test"
           },
           {
+            "name": "Generate OBJ smoothing group normals across UV seams",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#smoothing_groups_share_normals_across_uv_seams_and_keep_hard_edges"
+          },
+          {
+            "name": "Report unsupported OBJ and MTL features",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#compatibility_reports_ignored_geometry_and_material_features"
+          },
+          {
             "name": "Cache converted OBJ products",
             "status": "done",
             "evidence": "crates/gana_assets/src/obj.rs#obj_cache_tracks_source_material_and_texture_changes"

@@ -6,7 +6,7 @@ The example at `examples/assets/pyramid.gltf` includes its buffer in the file. I
 
 ## Wavefront OBJ
 
-Import `examples/assets/courtyard.obj` from the repository to try a concave textured polygon. Keep its MTL and PNG beside it. OBJ import supports positions, two-component UVs, explicit normals, positive and negative indices, and simple polygons with up to 128 corners. It triangulates concave polygons. MTL supports Kd, Ke, Ns, Pr, Pm, d and local PNG map_Kd. Texture options, smoothing groups and other MTL maps are not supported. Dependencies must remain inside the source folder. OBJ imports can be indexed, reimported and cached. Source, MTL and PNG changes invalidate the converted product. Run `cargo run -p gana_editor -- --obj-smoke-test` on Windows to check the example renders.
+Import `examples/assets/courtyard.obj` from the repository to try a concave textured polygon. Keep its MTL and PNG beside it. OBJ import supports positions, two-component UVs, explicit normals, positive and negative indices, and simple polygons with up to 128 corners. It triangulates concave polygons. MTL supports Kd, Ke, Ns, Pr, Pm, d and local PNG map_Kd. Smoothing groups generate area-weighted normals across UV seams. Explicit normals take precedence. Texture options and other MTL maps are unsupported. Inspect source dependencies to see compatibility notices for ignored OBJ and MTL features. Dependencies must remain inside the source folder. OBJ imports can be indexed, reimported and cached. Source, MTL and PNG changes invalidate the converted product. Run `cargo run -p gana_editor -- --obj-smoke-test` on Windows to check the example renders.
 
 ## Supported geometry
 

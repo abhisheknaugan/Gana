@@ -1,7 +1,7 @@
 //! Bounded Wavefront OBJ static mesh import with a subset of MTL materials.
 use super::{
-    digest, png, read_file, source_name, DependencyInspection, MAX_FILE, MAX_TRIANGLES,
-    MAX_VERTICES,
+    digest, png, read_file, source_name, DependencyInspection, ImportNotice, MAX_FILE,
+    MAX_TRIANGLES, MAX_VERTICES,
 };
 use gana_core::{Material, Mesh, MeshAsset, Texture};
 use std::collections::{BTreeMap, HashMap};
@@ -200,6 +200,87 @@ fn statement(line: &str) -> (&str, &str) {
     let line = line.split('#').next().unwrap_or("").trim();
     line.split_once(char::is_whitespace)
         .map_or((line, ""), |(a, b)| (a, b.trim()))
+}
+
+/// Report OBJ and MTL features that the static importer cannot represent.
+pub fn inspect_obj_compatibility(path: &Path) -> Result<Vec<ImportNotice>, String> {
+    let source = text(path, MAX_FILE)?;
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut notices = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut libraries = std::collections::BTreeSet::new();
+    let mut add = |location: String, code: String, message: String| {
+        if notices.len() < 200 && seen.insert(code) {
+            notices.push(ImportNotice { location, message });
+        }
+    };
+    for (i, line) in source.lines().enumerate() {
+        let (op, arg) = statement(line);
+        let location = format!("OBJ line {}", i + 1);
+        match op {
+            "mtllib" => {
+                relative(arg)?;
+                libraries.insert(arg.to_owned());
+                if libraries.len() > 4096 {
+                    return Err("Too many OBJ dependencies".into());
+                }
+            }
+            "v" if arg.split_whitespace().count() > 3 => add(
+                location,
+                "vertex-extra".into(),
+                "Vertex weights and colors are unsupported".into(),
+            ),
+            "vt" if arg.split_whitespace().count() != 2 => add(
+                location,
+                "uv-size".into(),
+                "Texture coordinates must have exactly two components".into(),
+            ),
+            "p" | "l" | "curv" | "curv2" | "surf" | "vp" => add(
+                location,
+                format!("geometry-{op}"),
+                format!("Geometry directive {op} is omitted by static import"),
+            ),
+            _ => {}
+        }
+    }
+    let mut total = 0usize;
+    for library in libraries {
+        let data = dependency(base, &library).and_then(|p| text(&p, 4 * 1024 * 1024));
+        let data = match data {
+            Ok(data) => data,
+            Err(error) => {
+                add(library.clone(), format!("missing-{library}"), error);
+                continue;
+            }
+        };
+        total = total.saturating_add(data.len());
+        if total > 256 * 1024 * 1024 {
+            return Err("MTL inspection exceeds 256 MB".into());
+        }
+        for (i, line) in data.lines().enumerate() {
+            let (op, arg) = statement(line);
+            let location = format!("{library}, line {}", i + 1);
+            if op == "map_Kd" && arg.starts_with('-') {
+                add(
+                    location,
+                    "map-options".into(),
+                    "Diffuse texture options are unsupported".into(),
+                );
+            } else if (op.starts_with("map_") && op != "map_Kd")
+                || matches!(
+                    op,
+                    "bump" | "disp" | "decal" | "refl" | "Tr" | "Tf" | "Ni" | "Ks"
+                )
+            {
+                add(
+                    location,
+                    format!("mtl-{op}"),
+                    format!("MTL property {op} is ignored"),
+                );
+            }
+        }
+    }
+    Ok(notices)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -445,11 +526,13 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
     let mut vertices = Vec::new();
     let mut texcoords = Vec::new();
     let mut vertex_normals = Vec::new();
+    let mut smoothing_keys = Vec::new();
     let mut triangles = Vec::new();
     let mut slots = Vec::new();
     let mut corners = HashMap::new();
     let mut materials = ObjMaterials::new();
     let mut material = 0usize;
+    let mut smoothing = None;
     let mut has_normals = false;
     let mut missing_uv_materials = std::collections::BTreeSet::new();
     for (line_no, line) in data.lines().enumerate() {
@@ -482,6 +565,20 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
                 }
                 "mtllib" => materials.load(files, arg)?,
                 "usemtl" => material = *materials.names.get(arg).ok_or("Unknown OBJ material")?,
+                "s" => {
+                    smoothing = match arg {
+                        "off" | "0" => None,
+                        "on" => Some(1),
+                        value => Some(
+                            value
+                                .parse::<u32>()
+                                .map_err(|_| "Invalid OBJ smoothing group")?,
+                        ),
+                    };
+                    if smoothing == Some(0) {
+                        return Err("Invalid OBJ smoothing group".into());
+                    }
+                }
                 "f" => {
                     let parts: Vec<_> = arg
                         .split_whitespace()
@@ -498,7 +595,9 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
                         if c.uv.is_none() {
                             missing_uv_materials.insert(material);
                         }
-                        let i = if let Some(&i) = corners.get(&c) {
+                        let group = if c.normal.is_none() { smoothing } else { None };
+                        let key = (c, group);
+                        let i = if let Some(&i) = corners.get(&key) {
                             i
                         } else {
                             if vertices.len() >= MAX_VERTICES {
@@ -508,8 +607,9 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
                             vertices.push(positions[c.position]);
                             texcoords.push(c.uv.map_or([0.; 2], |i| uvs[i]));
                             vertex_normals.push(c.normal.map_or([0.; 3], |i| normals[i]));
-                            has_normals |= c.normal.is_some();
-                            corners.insert(c, i);
+                            smoothing_keys.push(group.map(|g| (c.position, g)));
+                            has_normals |= c.normal.is_some() || group.is_some();
+                            corners.insert(key, i);
                             i
                         };
                         indices.push(i);
@@ -530,6 +630,36 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
         .any(|&i| materials.slots[i].is_some())
     {
         return Err("Textured OBJ faces require UV coordinates".into());
+    }
+    // Accumulate area-weighted normals by source position and smoothing group.
+    // UV seams share the same normal while different groups stay separate.
+    let mut accumulated: HashMap<(usize, u32), [f64; 3]> = HashMap::new();
+    let generate_smooth = smoothing_keys.iter().any(Option::is_some);
+    for triangle in triangles.iter().filter(|_| generate_smooth) {
+        let [a, b, c] = triangle.map(|i| vertices[i as usize].map(f64::from));
+        let u = std::array::from_fn::<_, 3, _>(|i| b[i] - a[i]);
+        let v = std::array::from_fn::<_, 3, _>(|i| c[i] - a[i]);
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        for &i in triangle {
+            if let Some(key) = smoothing_keys[i as usize] {
+                let sum = accumulated.entry(key).or_default();
+                for axis in 0..3 {
+                    sum[axis] += n[axis];
+                }
+            }
+        }
+    }
+    for (normal, key) in vertex_normals.iter_mut().zip(smoothing_keys) {
+        if let Some(sum) = key.and_then(|key| accumulated.get(&key)) {
+            let length = sum.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if length > 1e-20 && length.is_finite() {
+                *normal = sum.map(|v| (v / length) as f32);
+            }
+        }
     }
     let mut mesh = Mesh::new(vertices, triangles)?.with_materials(materials.materials, slots)?;
     if has_normals {
@@ -676,5 +806,67 @@ mod tests {
         );
         std::fs::write(dir.0.join("paving.png"), b"invalid PNG").unwrap();
         assert!(import_obj_cached(&path, &cache).is_err());
+    }
+
+    #[test]
+    fn smoothing_groups_share_normals_across_uv_seams_and_keep_hard_edges() {
+        let dir = Temp::new();
+        let header = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 0 1\nvt 1 1\n";
+        let smooth = format!("{header}s 1\nf 1/1 2/2 3/3\nf 1/4 4/3 2/2\n");
+        let asset = import_obj(&dir.write(&smooth)).unwrap();
+        let normals: Vec<_> = asset
+            .mesh
+            .vertices()
+            .iter()
+            .zip(asset.mesh.vertex_normals())
+            .filter(|(p, _)| **p == [0., 0., 0.])
+            .map(|(_, n)| *n)
+            .collect();
+        assert_eq!(normals.len(), 2);
+        assert_eq!(normals[0], normals[1]);
+        assert!((normals[0][1] - 0.70710677).abs() < 0.0001);
+        assert!((normals[0][2] - 0.70710677).abs() < 0.0001);
+        let hard = format!("{header}s 1\nf 1/1 2/2 3/3\ns 2\nf 1/4 4/3 2/2\n");
+        let asset = import_obj(&dir.write(&hard)).unwrap();
+        let normals: Vec<_> = asset
+            .mesh
+            .vertices()
+            .iter()
+            .zip(asset.mesh.vertex_normals())
+            .filter(|(p, _)| **p == [0., 0., 0.])
+            .map(|(_, n)| *n)
+            .collect();
+        assert_eq!(normals.len(), 2);
+        assert!(normals.contains(&[0., 0., 1.]));
+        assert!(normals.contains(&[0., 1., 0.]));
+        assert!(import_obj(&dir.write(&format!("{header}s invalid\nf 1 2 3"))).is_err());
+        let explicit = format!("{header}vn 1 0 0\ns 1\nf 1//1 2//1 3//1\n");
+        let asset = import_obj(&dir.write(&explicit)).unwrap();
+        assert!(asset
+            .mesh
+            .vertex_normals()
+            .iter()
+            .all(|n| *n == [1., 0., 0.]));
+    }
+
+    #[test]
+    fn compatibility_reports_ignored_geometry_and_material_features() {
+        let dir = Temp::new();
+        let path = dir.write("mtllib model.mtl\nv 0 0 0 1 1 1\nl 1 2\nl 2 3\nvt 0 0 1\n");
+        std::fs::write(
+            dir.0.join("model.mtl"),
+            "newmtl Test\nmap_Bump normal.png\nmap_Kd -s 2 2 2 color.png\n",
+        )
+        .unwrap();
+        let notices = super::super::inspect_model_compatibility(&path).unwrap();
+        assert_eq!(notices.len(), 5);
+        assert!(notices.iter().any(|n| n.message.contains("map_Bump")));
+        assert!(notices
+            .iter()
+            .any(|n| n.message.contains("texture options")));
+        assert!(notices.iter().any(|n| n.location == "OBJ line 3"));
+        let sample =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/courtyard.obj");
+        assert!(inspect_obj_compatibility(&sample).unwrap().is_empty());
     }
 }

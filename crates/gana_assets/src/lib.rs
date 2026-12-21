@@ -28,7 +28,7 @@ pub use cache::{
 };
 pub use character::{import_first_gltf_character, import_gltf_character, ImportedCharacter};
 pub use compatibility::{inspect_gltf_compatibility, ImportNotice};
-pub use obj::{import_obj, inspect_obj_dependencies};
+pub use obj::{import_obj, inspect_obj_compatibility, inspect_obj_dependencies};
 pub use project::{scan_asset_folder, ProjectAsset, ProjectCatalog};
 pub use registry::{AssetId, AssetRegistry, RegistryAsset, RegistryInspection};
 pub use rig::{import_gltf_rig, ImportedRig};
@@ -76,6 +76,20 @@ pub fn inspect_model_dependencies(path: &Path) -> Result<Vec<DependencyInspectio
     {
         Some("gltf" | "glb") => inspect_gltf_dependencies(path),
         Some("obj") => inspect_obj_dependencies(path),
+        _ => Err("Supported model formats are glTF, GLB and OBJ".into()),
+    }
+}
+
+/// Inspect the limitations of the selected static model importer.
+pub fn inspect_model_compatibility(path: &Path) -> Result<Vec<ImportNotice>, String> {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("gltf" | "glb") => inspect_gltf_compatibility(path),
+        Some("obj") => inspect_obj_compatibility(path),
         _ => Err("Supported model formats are glTF, GLB and OBJ".into()),
     }
 }
