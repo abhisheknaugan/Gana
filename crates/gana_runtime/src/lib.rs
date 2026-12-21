@@ -16,6 +16,7 @@ mod environment;
 mod fragments;
 mod graph;
 mod graph_io;
+mod hierarchical_lod;
 mod ik;
 mod input;
 mod interpolation;
@@ -77,6 +78,7 @@ pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
     Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
 };
+pub use hierarchical_lod::{HlodGroup, HlodProxy, HlodSelection, HlodTree};
 pub use ik::{solve_two_bone, IkResult};
 pub use input::{Action, InputFrame, InputMap};
 pub use interpolation::{PoseInterpolator, RemotePose};

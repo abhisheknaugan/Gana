@@ -2046,6 +2046,16 @@
       {
         "name": "Hierarchical level of detail",
         "checks": [
+            {
+              "name": "Select nested HLOD proxies with hysteresis",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/hierarchical_lod.rs#nested_proxies_hide_only_their_subtrees_and_use_hysteresis"
+            },
+            {
+              "name": "Validate and round-trip HLOD documents",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/hierarchical_lod.rs#documents_round_trip_and_reject_invalid_references"
+            },
           {
             "name": "Implement, test and document Hierarchical level of detail",
             "status": "todo"

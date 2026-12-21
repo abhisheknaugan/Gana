@@ -198,6 +198,8 @@ The core supports world-space terrain ray hits and surface normals. The editor c
 
 The core can generate terrain tiles with multiple detail levels and skirts. The Windows viewport, player and shadow pass render tiles, and the streamed preview retains caches across unrelated cell changes. Production rendering remains open.
 
+The runtime can select nested HLOD proxies from validated documents. Proxy authoring and viewport integration remain open.
+
 Select a standalone object and search Scatter selection on terrain in Ctrl+P to place up to 24 shared-mesh copies within eight units. The command skips points outside terrain and supports undo. Density and placement rules are not configurable yet.
 
 Use Increase scatter count, Decrease scatter count, Increase scatter radius and Decrease scatter radius in Ctrl+P to adjust the scatter tool. The count ranges from 1 to 128 and radius from 1 to 1000 units. Settings last for the editor session. Slope and vegetation rules remain open.

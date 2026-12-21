@@ -684,3 +684,9 @@ MeshLodSelector selects a mesh using the camera distance to the transformed cent
 The world preview renders nearby heightfields as cached terrain tiles. Streaming changes preserve tile caches for unchanged terrain instances and update their transforms and material overrides. Replacing a heightfield rebuilds its cache. Terrain edits and surface changes can invalidate individual tiles through TerrainRenderCache.
 
 The Windows viewport and player also render terrain tiles with distance-based detail. The selected terrain stays on its source mesh during editing. Tile meshes and textures participate in GPU resource retention. Shadow maps render the same tiles and invalidate their cached depth when the selected tile geometry changes. Terrain outside the viewport falls back to the source mesh for shadow casting.
+
+## Hierarchical LOD
+
+HlodTree validates nested groups of scene objects and world-space proxy meshes. A distant parent proxy replaces its entire subtree for rendering. Nearer groups can select their own proxies independently. Selection uses a 10% hysteresis band and leaves scene and simulation state unchanged.
+
+The versioned gana-hlod document stores group IDs, parent IDs, proxy mesh IDs, transforms, distance thresholds and member object IDs. Encoding and decoding validate references against the scene. Proxy geometry is supplied by the author. Viewport authoring and automatic proxy generation remain open.
