@@ -17,10 +17,11 @@ pub fn plan(root: &Path, paths: &[String], scene: &Scene) -> Result<Vec<AssetSou
     let mut models = BTreeSet::new();
     for path in paths {
         let path = root.join(path);
-        if !path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("gltf") || e.eq_ignore_ascii_case("glb"))
-        {
+        if !path.extension().is_some_and(|e| {
+            e.eq_ignore_ascii_case("gltf")
+                || e.eq_ignore_ascii_case("glb")
+                || e.eq_ignore_ascii_case("obj")
+        }) {
             continue;
         }
         if let Ok(path) = path.canonicalize() {
@@ -82,7 +83,7 @@ impl ReimportJob {
                         return;
                     }
                     let asset = match Path::new(&source.path).canonicalize() {
-                        Ok(path) if path.starts_with(&root) => gana_assets::import_gltf(&path),
+                        Ok(path) if path.starts_with(&root) => gana_assets::import_model(&path),
                         _ => Err("Source is missing or outside the project folder".into()),
                     };
                     results.push((source, asset));

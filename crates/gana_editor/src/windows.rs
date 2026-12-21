@@ -165,7 +165,7 @@ fn alert(hwnd: Handle, message: &str) {
 }
 fn choose_file(hwnd: Handle, save: bool, mesh: bool) -> Option<PathBuf> {
     let filter = if mesh {
-        wide("glTF models (*.gltf;*.glb)\0*.gltf;*.glb\0All files (*.*)\0*.*\0")
+        wide("Supported models (*.gltf;*.glb;*.obj)\0*.gltf;*.glb;*.obj\0All files (*.*)\0*.*\0")
     } else {
         wide("Gana scene (*.gana)\0*.gana\0All files (*.*)\0*.*\0")
     };
@@ -601,6 +601,33 @@ fn import_mesh(hwnd: Handle, e: &mut Editor) {
     };
     import_mesh_at(hwnd, e, path);
 }
+fn import_static_model(
+    path: &std::path::Path,
+) -> Result<(gana_core::MeshAsset, Option<String>), String> {
+    let gltf = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("gltf") || e.eq_ignore_ascii_case("glb"));
+    if let Some(root) = std::env::var_os("LOCALAPPDATA").filter(|_| gltf) {
+        let cache = PathBuf::from(root)
+            .join("Gana")
+            .join("cache")
+            .join("imports");
+        gana_assets::import_gltf_cached(path, &cache).map(|result| {
+            let detail = match result.state {
+                gana_assets::CacheState::Hit => {
+                    format!("cache hit - {} external files", result.dependencies.len())
+                }
+                gana_assets::CacheState::Built => {
+                    format!("cache built - {} external files", result.dependencies.len())
+                }
+                gana_assets::CacheState::Bypassed(_) => "cache bypassed".into(),
+            };
+            (result.asset, Some(detail))
+        })
+    } else {
+        gana_assets::import_model(path).map(|asset| (asset, None))
+    }
+}
 fn import_mesh_at(hwnd: Handle, e: &mut Editor, path: PathBuf) {
     let path = match path.canonicalize() {
         Ok(path) => path,
@@ -620,29 +647,7 @@ fn import_mesh_at(hwnd: Handle, e: &mut Editor, path: PathBuf) {
         e.place_asset(mesh);
         return;
     }
-    let cache = std::env::var_os("LOCALAPPDATA").map(|root| {
-        PathBuf::from(root)
-            .join("Gana")
-            .join("cache")
-            .join("imports")
-    });
-    let result = if let Some(cache) = cache {
-        gana_assets::import_gltf_cached(&path, &cache).map(|result| {
-            let detail = match result.state {
-                gana_assets::CacheState::Hit => {
-                    format!("cache hit -- {} external files", result.dependencies.len())
-                }
-                gana_assets::CacheState::Built => format!(
-                    "cache built -- {} external files",
-                    result.dependencies.len()
-                ),
-                gana_assets::CacheState::Bypassed(_) => "cache bypassed".into(),
-            };
-            (result.asset, Some(detail))
-        })
-    } else {
-        gana_assets::import_gltf(&path).map(|asset| (asset, None))
-    };
+    let result = import_static_model(&path);
     match result {
         Ok((asset, detail)) => {
             let Some(path) = path.to_str() else {
@@ -1189,15 +1194,7 @@ fn refresh_source(hwnd: Handle, e: &mut Editor, relink: bool) {
         source.path.clone()
     };
     let path_ref = std::path::Path::new(&path);
-    let result = if let Some(root) = std::env::var_os("LOCALAPPDATA") {
-        let cache = PathBuf::from(root)
-            .join("Gana")
-            .join("cache")
-            .join("imports");
-        gana_assets::import_gltf_cached(path_ref, &cache).map(|result| result.asset)
-    } else {
-        gana_assets::import_gltf(path_ref)
-    };
+    let result = import_static_model(path_ref).map(|(asset, _)| asset);
     match result {
         Ok(asset) => e.reimport_asset(source.id, asset, path),
         Err(error) => {
@@ -1214,7 +1211,7 @@ fn inspect_dependencies(hwnd: Handle, e: &mut Editor) {
         e.status = "Select an object with a source first".into();
         return;
     };
-    match gana_assets::inspect_gltf_dependencies(std::path::Path::new(&source.path)) {
+    match gana_assets::inspect_model_dependencies(std::path::Path::new(&source.path)) {
         Ok(dependencies) => {
             let mut message = format!("{}\n\n{} external files", source.path, dependencies.len());
             for dependency in dependencies.iter().take(50) {
@@ -1227,19 +1224,25 @@ fn inspect_dependencies(hwnd: Handle, e: &mut Editor) {
             if dependencies.len() > 50 {
                 message.push_str("\nAdditional files omitted from this view.");
             }
-            match gana_assets::inspect_gltf_compatibility(std::path::Path::new(&source.path)) {
-                Ok(notices) if !notices.is_empty() => {
-                    message.push_str("\n\nStatic import compatibility");
-                    for notice in notices.iter().take(50) {
-                        message.push_str(&format!("\n{} - {}", notice.location, notice.message));
+            if std::path::Path::new(&source.path)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("gltf") || e.eq_ignore_ascii_case("glb"))
+            {
+                match gana_assets::inspect_gltf_compatibility(std::path::Path::new(&source.path)) {
+                    Ok(notices) if !notices.is_empty() => {
+                        message.push_str("\n\nStatic import compatibility");
+                        for notice in notices.iter().take(50) {
+                            message
+                                .push_str(&format!("\n{} - {}", notice.location, notice.message));
+                        }
+                        if notices.len() > 50 {
+                            message.push_str("\nAdditional notices omitted from this view.");
+                        }
                     }
-                    if notices.len() > 50 {
-                        message.push_str("\nAdditional notices omitted from this view.");
+                    Ok(_) => {}
+                    Err(error) => {
+                        message.push_str(&format!("\n\nCompatibility inspection failed - {error}"))
                     }
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    message.push_str(&format!("\n\nCompatibility inspection failed - {error}"))
                 }
             }
             unsafe {

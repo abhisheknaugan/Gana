@@ -1,0 +1,556 @@
+//! Bounded Wavefront OBJ static mesh import with a subset of MTL materials.
+use super::{
+    digest, png, read_file, source_name, DependencyInspection, MAX_FILE, MAX_TRIANGLES,
+    MAX_VERTICES,
+};
+use gana_core::{Material, Mesh, MeshAsset, Texture};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Component, Path, PathBuf};
+
+fn text(path: &Path, limit: usize) -> Result<String, String> {
+    String::from_utf8(read_file(path, limit)?).map_err(|_| "Expected UTF-8 Wavefront source".into())
+}
+
+fn relative(name: &str) -> Result<&Path, String> {
+    let path = Path::new(name);
+    if name.is_empty()
+        || name.contains([':', '\\', '\0'])
+        || name.chars().any(char::is_control)
+        || name
+            .split('/')
+            .any(|p| p.is_empty() || p == "." || p == "..")
+        || path.is_absolute()
+        || path
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+    {
+        return Err(
+            "Wavefront dependencies must be relative paths without parent traversal".into(),
+        );
+    }
+    Ok(path)
+}
+
+/// Inspect the MTL files and diffuse maps declared by a Wavefront source.
+pub fn inspect_obj_dependencies(path: &Path) -> Result<Vec<DependencyInspection>, String> {
+    let data = text(path, MAX_FILE)?;
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut libraries = std::collections::BTreeSet::new();
+    for line in data.lines() {
+        let (op, arg) = statement(line);
+        if op == "mtllib" {
+            relative(arg)?;
+            libraries.insert(arg.to_owned());
+            if libraries.len() > 4096 {
+                return Err("Too many OBJ dependencies".into());
+            }
+        }
+    }
+    let mut paths: std::collections::BTreeSet<_> = libraries.iter().cloned().collect();
+    for library in libraries {
+        // Missing libraries remain visible to the registry.
+        let Ok(resolved) = dependency(base, &library) else {
+            continue;
+        };
+        let Ok(data) = text(&resolved, 4 * 1024 * 1024) else {
+            continue;
+        };
+        let prefix = library.rsplit_once('/').map(|(dir, _)| dir);
+        for line in data.lines() {
+            let (op, arg) = statement(line);
+            if op == "map_Kd" {
+                relative(arg)?;
+                let name = prefix.map_or_else(|| arg.to_owned(), |dir| format!("{dir}/{arg}"));
+                paths.insert(name);
+                if paths.len() > 4096 {
+                    return Err("Too many OBJ dependencies".into());
+                }
+            }
+        }
+    }
+    let mut total = 0usize;
+    Ok(paths
+        .into_iter()
+        .map(|uri| {
+            let fingerprint = dependency(base, &uri)
+                .and_then(|p| read_file(&p, MAX_FILE))
+                .and_then(|bytes| {
+                    total = total
+                        .checked_add(bytes.len())
+                        .ok_or("Dependency size overflow")?;
+                    if total > 256 * 1024 * 1024 {
+                        return Err("Dependency inspection exceeds 256 MB".into());
+                    }
+                    Ok(digest::hex(&digest::fingerprint(&bytes)))
+                });
+            DependencyInspection { uri, fingerprint }
+        })
+        .collect())
+}
+
+fn dependency(base: &Path, name: &str) -> Result<PathBuf, String> {
+    let root = base.canonicalize().map_err(|e| e.to_string())?;
+    let path = root
+        .join(relative(name)?)
+        .canonicalize()
+        .map_err(|e| format!("{name}: {e}"))?;
+    if !path.starts_with(root) || !path.is_file() {
+        return Err("Wavefront dependency leaves the source folder".into());
+    }
+    Ok(path)
+}
+
+fn values<const N: usize>(s: &str) -> Result<[f32; N], String> {
+    let mut out = [0.; N];
+    let mut words = s.split_whitespace();
+    for v in &mut out {
+        *v = words
+            .next()
+            .ok_or("Missing numeric value")?
+            .parse::<f32>()
+            .map_err(|_| "Invalid number")?;
+        if !v.is_finite() {
+            return Err("Nonfinite number".into());
+        }
+    }
+    if words.next().is_some() {
+        return Err("Unexpected numeric value".into());
+    }
+    Ok(out)
+}
+
+fn statement(line: &str) -> (&str, &str) {
+    let line = line.split('#').next().unwrap_or("").trim();
+    line.split_once(char::is_whitespace)
+        .map_or((line, ""), |(a, b)| (a, b.trim()))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Corner {
+    position: usize,
+    uv: Option<usize>,
+    normal: Option<usize>,
+}
+
+fn index(s: &str, count: usize) -> Result<usize, String> {
+    let n = s.parse::<i64>().map_err(|_| "Invalid OBJ index")?;
+    let i = if n > 0 {
+        n - 1
+    } else if n < 0 {
+        count as i64 + n
+    } else {
+        -1
+    };
+    if i < 0 || i as usize >= count {
+        return Err("OBJ index out of range".into());
+    }
+    Ok(i as usize)
+}
+
+fn corner(s: &str, positions: usize, uvs: usize, normals: usize) -> Result<Corner, String> {
+    let mut parts = s.split('/');
+    let position = index(parts.next().unwrap_or(""), positions)?;
+    let uv = parts
+        .next()
+        .filter(|s| !s.is_empty())
+        .map(|s| index(s, uvs))
+        .transpose()?;
+    let normal = parts
+        .next()
+        .filter(|s| !s.is_empty())
+        .map(|s| index(s, normals))
+        .transpose()?;
+    if parts.next().is_some() {
+        return Err("Invalid OBJ face corner".into());
+    }
+    Ok(Corner {
+        position,
+        uv,
+        normal,
+    })
+}
+
+// Ear clipping in the dominant plane handles simple concave polygons.
+fn triangulate(points: &[[f32; 3]]) -> Result<Vec<[usize; 3]>, String> {
+    if !(3..=128).contains(&points.len()) {
+        return Err("OBJ faces need 3 to 128 corners".into());
+    }
+    let mut normal = [0f64; 3];
+    for i in 0..points.len() {
+        let a = points[i].map(f64::from);
+        let b = points[(i + 1) % points.len()].map(f64::from);
+        for k in 0..3 {
+            normal[k] += (a[(k + 1) % 3] - b[(k + 1) % 3]) * (a[(k + 2) % 3] + b[(k + 2) % 3]);
+        }
+    }
+    let axis = (0..3)
+        .max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs()))
+        .unwrap();
+    if normal[axis].abs() < 1e-12 {
+        return Err("Degenerate OBJ face".into());
+    }
+    let p: Vec<_> = points
+        .iter()
+        .map(|v| [f64::from(v[(axis + 1) % 3]), f64::from(v[(axis + 2) % 3])])
+        .collect();
+    let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    for i in 0..p.len() {
+        let next_i = (i + 1) % p.len();
+        for j in i + 1..p.len() {
+            let next_j = (j + 1) % p.len();
+            if next_i == j || next_j == i {
+                continue;
+            }
+            let [a, b, c, d] = [p[i], p[next_i], p[j], p[next_j]];
+            let overlaps = (0..2)
+                .all(|k| a[k].min(b[k]) <= c[k].max(d[k]) && c[k].min(d[k]) <= a[k].max(b[k]));
+            if overlaps
+                && cross(a, b, c) * cross(a, b, d) <= 0.
+                && cross(c, d, a) * cross(c, d, b) <= 0.
+            {
+                return Err("Self-intersecting OBJ face".into());
+            }
+        }
+    }
+    let sign = normal[axis].signum();
+    let mut remaining: Vec<_> = (0..p.len()).collect();
+    let mut triangles = Vec::with_capacity(p.len() - 2);
+    while remaining.len() > 3 {
+        let mut ear = None;
+        for j in 0..remaining.len() {
+            let a = remaining[(j + remaining.len() - 1) % remaining.len()];
+            let b = remaining[j];
+            let c = remaining[(j + 1) % remaining.len()];
+            if cross(p[a], p[b], p[c]) * sign <= 1e-12 {
+                continue;
+            }
+            let contains = remaining.iter().copied().any(|i| {
+                i != a
+                    && i != b
+                    && i != c
+                    && cross(p[a], p[b], p[i]) * sign >= -1e-12
+                    && cross(p[b], p[c], p[i]) * sign >= -1e-12
+                    && cross(p[c], p[a], p[i]) * sign >= -1e-12
+            });
+            if !contains {
+                ear = Some((j, [a, b, c]));
+                break;
+            }
+        }
+        let (j, tri) = ear.ok_or("Cannot triangulate OBJ face")?;
+        triangles.push(tri);
+        remaining.remove(j);
+    }
+    if cross(p[remaining[0]], p[remaining[1]], p[remaining[2]]) * sign <= 1e-12 {
+        return Err("Degenerate OBJ triangle".into());
+    }
+    triangles.push([remaining[0], remaining[1], remaining[2]]);
+    Ok(triangles)
+}
+
+#[derive(Default)]
+struct ObjMaterials {
+    names: BTreeMap<String, usize>,
+    materials: Vec<Material>,
+    textures: Vec<Texture>,
+    slots: Vec<Option<u32>>,
+    texture_ids: BTreeMap<PathBuf, u32>,
+}
+
+impl ObjMaterials {
+    fn new() -> Self {
+        Self {
+            materials: vec![Material::default()],
+            slots: vec![None],
+            ..Self::default()
+        }
+    }
+    fn load(&mut self, path: &Path) -> Result<(), String> {
+        let data = text(path, 4 * 1024 * 1024)?;
+        let base = path.parent().ok_or("MTL has no parent")?;
+        let mut current = None;
+        for line in data.lines() {
+            let (op, arg) = statement(line);
+            if op == "newmtl" {
+                if arg.is_empty() || self.names.contains_key(arg) || self.materials.len() >= 4096 {
+                    return Err("Invalid or duplicate MTL material".into());
+                }
+                let i = self.materials.len();
+                self.names.insert(arg.into(), i);
+                self.materials.push(Material::default());
+                self.slots.push(None);
+                current = Some(i);
+            } else if let Some(i) = current {
+                match op {
+                    "Kd" => self.materials[i].base_color[..3].copy_from_slice(&values::<3>(arg)?),
+                    "Ke" => self.materials[i].emissive = values(arg)?,
+                    "Ns" => {
+                        let [ns] = values(arg)?;
+                        if ns < 0. {
+                            return Err("Invalid MTL shininess".into());
+                        }
+                        self.materials[i].roughness = (2. / (ns + 2.)).sqrt().clamp(0., 1.);
+                    }
+                    "Pr" => {
+                        let [v] = values(arg)?;
+                        self.materials[i].roughness = v;
+                    }
+                    "Pm" => {
+                        let [v] = values(arg)?;
+                        self.materials[i].metallic = v;
+                    }
+                    "d" => {
+                        let [v] = values(arg)?;
+                        self.materials[i].base_color[3] = v;
+                    }
+                    "map_Kd" => {
+                        if arg.starts_with('-') {
+                            return Err("MTL texture options are unsupported".into());
+                        }
+                        let image = dependency(base, arg)?;
+                        if !image
+                            .extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+                        {
+                            return Err("Only PNG MTL diffuse textures are supported".into());
+                        }
+                        let id = if let Some(&id) = self.texture_ids.get(&image) {
+                            id
+                        } else {
+                            let texture = png::decode(&read_file(&image, MAX_FILE)?)?;
+                            if self
+                                .textures
+                                .iter()
+                                .map(|t| t.pixels().len())
+                                .sum::<usize>()
+                                .saturating_add(texture.pixels().len())
+                                > gana_core::MAX_TEXTURE_BYTES
+                            {
+                                return Err("OBJ texture budget exceeded".into());
+                            }
+                            let id = self.textures.len() as u32;
+                            self.textures.push(texture);
+                            self.texture_ids.insert(image, id);
+                            id
+                        };
+                        self.slots[i] = Some(id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Import static OBJ polygons, explicit normals, UVs and supported MTL factors/PNG maps.
+pub fn import_obj(path: &Path) -> Result<MeshAsset, String> {
+    let data = text(path, MAX_FILE)?;
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut positions = Vec::new();
+    let mut uvs = Vec::new();
+    let mut normals = Vec::new();
+    let mut vertices = Vec::new();
+    let mut texcoords = Vec::new();
+    let mut vertex_normals = Vec::new();
+    let mut triangles = Vec::new();
+    let mut slots = Vec::new();
+    let mut corners = HashMap::new();
+    let mut materials = ObjMaterials::new();
+    let mut material = 0usize;
+    let mut has_normals = false;
+    let mut missing_uv_materials = std::collections::BTreeSet::new();
+    for (line_no, line) in data.lines().enumerate() {
+        let (op, arg) = statement(line);
+        let mut parse = || -> Result<(), String> {
+            match op {
+                "v" => {
+                    if positions.len() >= MAX_VERTICES {
+                        return Err("Too many OBJ positions".into());
+                    }
+                    positions.push(values::<3>(arg)?);
+                }
+                "vt" => {
+                    if uvs.len() >= MAX_VERTICES {
+                        return Err("Too many OBJ UVs".into());
+                    }
+                    let [u, v] = values(arg)?;
+                    uvs.push([u, 1. - v]);
+                }
+                "vn" => {
+                    if normals.len() >= MAX_VERTICES {
+                        return Err("Too many OBJ normals".into());
+                    }
+                    let n = values::<3>(arg)?;
+                    let len = n.iter().map(|x| x * x).sum::<f32>().sqrt();
+                    if !len.is_finite() || len < 1e-10 {
+                        return Err("Invalid OBJ normal".into());
+                    }
+                    normals.push(n.map(|x| x / len));
+                }
+                "mtllib" => materials.load(&dependency(base, arg)?)?,
+                "usemtl" => material = *materials.names.get(arg).ok_or("Unknown OBJ material")?,
+                "f" => {
+                    let parts: Vec<_> = arg
+                        .split_whitespace()
+                        .take(129)
+                        .map(|s| corner(s, positions.len(), uvs.len(), normals.len()))
+                        .collect::<Result<_, _>>()?;
+                    let points: Vec<_> = parts.iter().map(|c| positions[c.position]).collect();
+                    let faces = triangulate(&points)?;
+                    if triangles.len() + faces.len() > MAX_TRIANGLES {
+                        return Err("Too many OBJ triangles".into());
+                    }
+                    let mut indices = Vec::with_capacity(parts.len());
+                    for c in parts {
+                        if c.uv.is_none() {
+                            missing_uv_materials.insert(material);
+                        }
+                        let i = if let Some(&i) = corners.get(&c) {
+                            i
+                        } else {
+                            if vertices.len() >= MAX_VERTICES {
+                                return Err("Too many OBJ vertices".into());
+                            }
+                            let i = vertices.len() as u32;
+                            vertices.push(positions[c.position]);
+                            texcoords.push(c.uv.map_or([0.; 2], |i| uvs[i]));
+                            vertex_normals.push(c.normal.map_or([0.; 3], |i| normals[i]));
+                            has_normals |= c.normal.is_some();
+                            corners.insert(c, i);
+                            i
+                        };
+                        indices.push(i);
+                    }
+                    for f in faces {
+                        triangles.push(f.map(|i| indices[i]));
+                        slots.push(material as u32);
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        };
+        parse().map_err(|e| format!("OBJ line {}: {e}", line_no + 1))?;
+    }
+    if missing_uv_materials
+        .iter()
+        .any(|&i| materials.slots[i].is_some())
+    {
+        return Err("Textured OBJ faces require UV coordinates".into());
+    }
+    let mut mesh = Mesh::new(vertices, triangles)?.with_materials(materials.materials, slots)?;
+    if has_normals {
+        mesh = mesh.with_vertex_normals(vertex_normals)?;
+    }
+    if !materials.textures.is_empty() {
+        mesh = mesh.with_textures(texcoords, materials.textures, materials.slots)?;
+    }
+    MeshAsset::new(source_name(path), mesh)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "gana-obj-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn write(&self, source: &str) -> PathBuf {
+            let path = self.0.join("model.obj");
+            std::fs::write(&path, source).unwrap();
+            path
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn imports_concave_textured_sample_with_relative_indices() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/courtyard.obj");
+        let asset = import_obj(&path).unwrap();
+        let mesh = &asset.mesh;
+        assert_eq!(mesh.vertices().len(), 6);
+        assert_eq!(mesh.triangles().len(), 4);
+        assert_eq!(mesh.textures().len(), 1);
+        assert_eq!(mesh.materials()[1].roughness, 0.75);
+        assert_eq!(mesh.material_textures()[1], Some(0));
+        assert!(mesh.vertex_normals().iter().all(|n| *n == [0., 1., 0.]));
+        assert_eq!(mesh.texcoords().len(), 6);
+        let mut scene = gana_core::Scene::default();
+        scene.add_asset(asset).unwrap();
+        assert_eq!(
+            gana_core::scene_io::decode(&gana_core::scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_faces_and_unsafe_dependencies() {
+        let dir = Temp::new();
+        for source in [
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 0 2 3",
+            "v 0 0 0\nv 1 0 0\nv 2 0 0\nf 1 2 3",
+            "v 0 0 0\nv 1 1 0\nv 0 1 0\nv 1 0 0\nf 1 2 3 4",
+            "mtllib ../outside.mtl",
+            "mtllib C:/outside.mtl",
+            "v NaN 0 0",
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1/4 2/4 3/4",
+        ] {
+            assert!(import_obj(&dir.write(source)).is_err(), "{source}");
+        }
+        std::fs::write(
+            dir.0.join("model.mtl"),
+            "newmtl Test\nmap_Kd ../outside.png",
+        )
+        .unwrap();
+        assert!(import_obj(&dir.write("mtllib model.mtl")).is_err());
+    }
+
+    #[test]
+    fn indexes_nested_materials_and_missing_textures_without_losing_identity() {
+        let dir = Temp::new();
+        std::fs::create_dir(dir.0.join("materials")).unwrap();
+        dir.write("mtllib materials/paint%20coat.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3");
+        std::fs::write(
+            dir.0.join("materials/paint%20coat.mtl"),
+            "newmtl Paint\nmap_Kd missing.png",
+        )
+        .unwrap();
+        let deps = inspect_obj_dependencies(&dir.0.join("model.obj")).unwrap();
+        assert_eq!(deps.len(), 2);
+        assert!(deps
+            .iter()
+            .any(|d| d.uri == "materials/paint%20coat.mtl" && d.fingerprint.is_ok()));
+        assert!(deps
+            .iter()
+            .any(|d| d.uri == "materials/missing.png" && d.fingerprint.is_err()));
+        let mut registry = super::super::AssetRegistry::default();
+        let result = registry.index_model(&dir.0, "model.obj").unwrap();
+        assert_eq!(result.unavailable.len(), 1);
+        let texture = registry.find("materials/missing.png").unwrap().unwrap();
+        assert!(registry
+            .affected_by(texture)
+            .unwrap()
+            .contains(&result.source));
+        let refreshed = registry.index_model(&dir.0, "model.obj").unwrap();
+        assert_eq!(refreshed.source, result.source);
+        assert!(super::super::import_model(&dir.0.join("model.obj")).is_err());
+    }
+}

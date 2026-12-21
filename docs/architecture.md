@@ -46,6 +46,8 @@ Reparenting in the editor preserves the world pose by default. The core computes
 
 ## Static assets
 
+Static OBJ conversion builds the same validated mesh representation as glTF. It triangulates simple polygons and reads a bounded subset of MTL factors and PNG diffuse maps. The project registry indexes OBJ libraries and their texture dependencies alongside glTF sources. OBJ conversion is currently uncached.
+
 Scene format 29 stores optional linear RGB emission factors on materials. Older scenes default to zero emission. Mesh content hashes, prefab overrides, render batch keys and the import cache account for emission. Emission adds surface radiance in the preview and does not provide indirect lighting.
 
 Scene format 30 and import cache version 6 preserve emissive and occlusion texture bindings per material. Both use UV set zero. Emissive RGB is decoded from sRGB and multiplied by the linear factor. Occlusion uses the red channel and strength to attenuate the preview's indirect lighting. Mesh hashes, generated LODs and HLOD proxies preserve these bindings.

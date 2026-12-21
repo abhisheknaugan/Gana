@@ -77,6 +77,24 @@ impl AssetRegistry {
     /// Index a glTF source and its declared local files as one transaction.
     /// Existing identities are retained. Missing files remain visible in the graph.
     pub fn index_gltf(&mut self, root: &Path, source: &str) -> Result<RegistryInspection, String> {
+        self.index_with(root, source, super::inspect_gltf_dependencies, true)
+    }
+
+    /// Index a supported model and its external files as one transaction.
+    pub fn index_model(&mut self, root: &Path, source: &str) -> Result<RegistryInspection, String> {
+        let obj = Path::new(source)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("obj"));
+        self.index_with(root, source, super::inspect_model_dependencies, !obj)
+    }
+
+    fn index_with(
+        &mut self,
+        root: &Path,
+        source: &str,
+        inspect: fn(&Path) -> Result<Vec<super::DependencyInspection>, String>,
+        decode_uri: bool,
+    ) -> Result<RegistryInspection, String> {
         path_key(source)?;
         let root = root.canonicalize().map_err(|e| e.to_string())?;
         let path = root.join(source);
@@ -86,7 +104,7 @@ impl AssetRegistry {
         if !resolved.starts_with(&root) || !resolved_parent.starts_with(&root) {
             return Err("Asset source leaves the project folder".into());
         }
-        let inspected = super::inspect_gltf_dependencies(&path)?;
+        let inspected = inspect(&path)?;
         let parent = source.rsplit_once('/').map_or("", |(parent, _)| parent);
         // Registration only appends IDs. Dependency replacement validates before mutation.
         // Roll back appended records on failure without copying the entire project index.
@@ -96,9 +114,13 @@ impl AssetRegistry {
             let mut deps = Vec::new();
             let mut unavailable = Vec::new();
             for entry in inspected {
-                let uri = super::percent_decode(&entry.uri)?;
+                let uri = if decode_uri {
+                    super::percent_decode(&entry.uri)?
+                } else {
+                    entry.uri
+                };
                 if uri.contains(':') || uri.contains('\\') || Path::new(&uri).is_absolute() {
-                    return Err("Invalid glTF dependency path".into());
+                    return Err("Invalid model dependency path".into());
                 }
                 let parts: Vec<_> = uri.split('/').filter(|part| *part != ".").collect();
                 let relative = parts.join("/");

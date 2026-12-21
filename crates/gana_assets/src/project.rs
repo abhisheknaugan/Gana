@@ -65,7 +65,9 @@ pub fn scan_asset_folder(root: &Path) -> Result<ProjectCatalog, String> {
             }
             if !kind.is_file()
                 || !path.extension().is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("gltf") || ext.eq_ignore_ascii_case("glb")
+                    ext.eq_ignore_ascii_case("gltf")
+                        || ext.eq_ignore_ascii_case("glb")
+                        || ext.eq_ignore_ascii_case("obj")
                 })
             {
                 continue;
@@ -99,9 +101,10 @@ mod tests {
         std::fs::create_dir(root.join("models")).unwrap();
         std::fs::write(root.join("models/Tree.GLB"), b"abc").unwrap();
         std::fs::write(root.join("Rock.gltf"), b"1234").unwrap();
+        std::fs::write(root.join("models/House.OBJ"), b"obj").unwrap();
         std::fs::write(root.join("ignore.png"), b"x").unwrap();
         let catalog = scan_asset_folder(&root).unwrap();
-        assert_eq!(catalog.assets.len(), 2);
+        assert_eq!(catalog.assets.len(), 3);
         let trees = catalog.matching("tree");
         assert_eq!(trees.len(), 1);
         assert_eq!(trees[0].bytes, 3);

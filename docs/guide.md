@@ -23,6 +23,8 @@ cargo run -p gana_editor
 
 On Windows, the editor command opens the native editor window. On other platforms it prints a message explaining the current platform requirement. Core scene tests run on all supported CI hosts.
 
+Press Ctrl+I to import a static glTF, GLB or OBJ model. For the textured OBJ example, keep courtyard.mtl and paving.png beside courtyard.obj. See the asset import guide for supported material fields and limits.
+
 ## Editor controls
 
 | Action | Control |

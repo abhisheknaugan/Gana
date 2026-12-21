@@ -1,0 +1,5 @@
+newmtl Paving
+Kd 0.8 0.8 0.8
+Pr 0.75
+Pm 0.1
+map_Kd paving.png

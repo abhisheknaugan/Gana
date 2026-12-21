@@ -1,10 +1,16 @@
 # Asset import
 
-Click Import in the Scene panel or press Ctrl+I. Choose a glTF or GLB file. The editor adds a static mesh instance and opens the Assets list. Click an asset to place another instance. Use F to focus the selection.
+Click Import in the Scene panel or press Ctrl+I. Choose a glTF, GLB or OBJ file. The editor adds a static mesh instance and opens the Assets list. Click an asset to place another instance. Use F to focus the selection.
 
 The example at `examples/assets/pyramid.gltf` includes its buffer in the file. Imported meshes are stored once per content ID in the scene file. Instances share that geometry. Saving and reopening a scene does not require the original model files.
 
+## Wavefront OBJ
+
+Import `examples/assets/courtyard.obj` from the repository to try a concave textured polygon. Keep its MTL and PNG beside it. OBJ import supports positions, two-component UVs, explicit normals, positive and negative indices, and simple polygons with up to 128 corners. It triangulates concave polygons. MTL supports Kd, Ke, Ns, Pr, Pm, d and local PNG map_Kd. Texture options, smoothing groups and other MTL maps are not supported. Dependencies must remain inside the source folder. OBJ imports can be indexed and reimported, but do not yet use the converted glTF cache.
+
 ## Supported geometry
+
+The following details apply to glTF and GLB.
 
 - glTF 2.0 JSON and GLB 2.0
 - Static triangle primitives, with or without indices

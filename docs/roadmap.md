@@ -14,6 +14,8 @@ The Windows editor prototype has a native viewport, grid, camera, cube selection
 
 Toolbar and contextual panel tooltips are available. The Scene and Inspector dock can move between sides or be hidden. The shared dock supports resizing, independent panel visibility and layout restoration across sessions. Inspector can dock opposite Scene, with layout restoration across sessions. Inspector can float inside the editor and save its position. Inspector can open in a native window and return to the dock. Detailed profiling and the production renderer remain open. Parenting preserves world poses by default, with explicit keep-local commands. Unrepresentable transforms are rejected without changing the scene. The prototype draws simple geometry using the system OpenGL interface.
 
+Level 3 also supports static OBJ polygons, explicit normals and a subset of MTL factors and PNG diffuse maps. OBJ sources and dependencies can be indexed and reimported. Converted OBJ caching and additional MTL features remain open.
+
 Level 3 includes static glTF/GLB triangle import, an in-scene asset browser, material factors and PNG base-color, normal and packed metallic-roughness previews, and smooth vertex shading. The glTF importer fingerprints declared local dependencies and caches validated binary products. Scenes retain source links for manual reimport and relinking with undo. The editor can browse a model folder, inspect dependencies and place linked prefabs with property overrides and automatic or manual sync. A bounded project registry now supports stable IDs, source moves, glTF dependency indexing and transitive impact queries through the asset API. Explicit editor indexing, background batch indexing with cancellation, registry persistence and dependency inspection are available. Opt-in metadata watching, impact reporting and explicit background reimport of affected scene sources are available. Automatic model reimport, other texture maps, nested prefabs and structural prefab sync remain open. The editor can generate and save static mesh LOD chains. The Windows player and editor select them through the runtime selector.
 
 Level 4 has an editable world-space directional light, ambient brightness and cached directional shadow maps with an on/off switch and three quality levels in the Windows preview. The preview supports three shadow cascades. The Windows preview also supports unshadowed point and spot lights and physically based material shading. Production runtime lighting, local shadows and detailed GPU profiling remain open.
@@ -40,7 +42,7 @@ Scene audio can be attached to objects from WAV files, played at scene start or 
 
 ## 3. Assets and materials
 
-- glTF and GLB models, textures and asset browser
+- glTF, GLB and static OBJ models, textures and asset browser
 - Asset identifiers, dependency tracking and conversion
 - Material assignment and editing, normal, roughness and metallic maps
 - Instancing, prefabs and level-of-detail generation

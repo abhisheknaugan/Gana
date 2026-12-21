@@ -6,6 +6,7 @@ mod cache_product;
 mod character;
 mod compatibility;
 mod digest;
+mod obj;
 mod png;
 /// Import a bounded PNG image for use as a terrain layer.
 pub fn import_terrain_texture(path: &Path) -> Result<Texture, String> {
@@ -27,6 +28,7 @@ pub use cache::{
 };
 pub use character::{import_first_gltf_character, import_gltf_character, ImportedCharacter};
 pub use compatibility::{inspect_gltf_compatibility, ImportNotice};
+pub use obj::{import_obj, inspect_obj_dependencies};
 pub use project::{scan_asset_folder, ProjectAsset, ProjectCatalog};
 pub use registry::{AssetId, AssetRegistry, RegistryAsset, RegistryInspection};
 pub use rig::{import_gltf_rig, ImportedRig};
@@ -49,6 +51,34 @@ const MAX_JSON: usize = 16 * 1024 * 1024;
 const MAX_TOTAL_BUFFERS: usize = 128 * 1024 * 1024;
 const MAX_VERTICES: usize = 200_000;
 const MAX_TRIANGLES: usize = 300_000;
+
+/// Import a supported static model using its file extension.
+pub fn import_model(path: &Path) -> Result<MeshAsset, String> {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("gltf" | "glb") => import_gltf(path),
+        Some("obj") => import_obj(path),
+        _ => Err("Supported model formats are glTF, GLB and OBJ".into()),
+    }
+}
+
+/// Inspect external files declared by a supported model.
+pub fn inspect_model_dependencies(path: &Path) -> Result<Vec<DependencyInspection>, String> {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("gltf" | "glb") => inspect_gltf_dependencies(path),
+        Some("obj") => inspect_obj_dependencies(path),
+        _ => Err("Supported model formats are glTF, GLB and OBJ".into()),
+    }
+}
 
 fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;

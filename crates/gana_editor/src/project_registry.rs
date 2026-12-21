@@ -203,7 +203,7 @@ impl ProjectRegistry {
                     if worker_cancel.load(Ordering::Acquire) {
                         return;
                     }
-                    match registry.index_gltf(&root, &path) {
+                    match registry.index_model(&root, &path) {
                         Ok(inspection) => {
                             indexed += 1;
                             unavailable += inspection.unavailable.len();
@@ -305,7 +305,7 @@ impl ProjectRegistry {
             .as_deref()
             .ok_or("Click a project model first")?;
         let before = self.registry.clone();
-        let result = self.registry.index_gltf(root, source)?;
+        let result = self.registry.index_model(root, source)?;
         if self.registry != before {
             self.dirty = true;
             self.refresh_watch();

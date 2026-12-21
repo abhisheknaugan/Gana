@@ -472,6 +472,30 @@
     "reference": "crates/gana_assets/src/lib.rs",
     "features": [
       {
+        "name": "Static Wavefront OBJ",
+        "checks": [
+          {
+            "name": "Import concave polygons, normals and PNG materials",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#imports_concave_textured_sample_with_relative_indices"
+          },
+          {
+            "name": "Reject invalid geometry and unsafe dependencies",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#rejects_invalid_faces_and_unsafe_dependencies"
+          },
+          {
+            "name": "Track material and texture dependencies",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#indexes_nested_materials_and_missing_textures_without_losing_identity"
+          },
+          {
+            "name": "Cache converted OBJ products",
+            "status": "todo"
+          }
+        ]
+      },
+      {
         "name": "Static glTF and GLB",
         "checks": [
           {
