@@ -1357,6 +1357,26 @@
             "name": "Verify visible bloom with GPU pixels",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#Bloom smoke test"
+          },
+          {
+            "name": "Save validated bloom settings per scene",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#post_processing_round_trips_and_validates"
+          },
+          {
+            "name": "Edit bloom settings with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#post_processing_edits_validate_and_undo"
+          },
+          {
+            "name": "Preserve global post processing in world partitions",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_cells.rs#global_post_processing_survives_world_split"
+          },
+          {
+            "name": "Verify bloom strength in rendered pixels",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#Bloom strength smoke test"
           }
         ]
       },

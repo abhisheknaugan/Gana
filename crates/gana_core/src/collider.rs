@@ -153,9 +153,11 @@ mod tests {
         let current = scene_io::encode(&scene).unwrap();
         let legacy = current
             .lines()
-            .filter(|line| !line.starts_with("environment-light "))
+            .filter(|line| {
+                !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
+            })
             .map(|line| {
-                if line == "gana-scene 31" {
+                if line == "gana-scene 32" {
                     "gana-scene 19"
                 } else if line.starts_with("prefab-member ") {
                     line.rsplit_once(' ').unwrap().0

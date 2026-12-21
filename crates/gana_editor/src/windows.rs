@@ -2054,13 +2054,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::DecreaseBoxMass => e.edit_box_body(2),
         Command::ToggleBoxBounce => e.edit_box_body(3),
         Command::TogglePhysicsDebug => e.toggle_physics_debug(),
-        Command::ToggleBloom => {
-            e.bloom_preview = !e.bloom_preview;
-            e.status = format!(
-                "Viewport bloom {}",
-                if e.bloom_preview { "on" } else { "off" }
-            );
-        }
+        Command::ToggleBloom => e.toggle_bloom(),
         Command::New => new_scene(hwnd, e),
         Command::Open => open(hwnd, e),
         Command::Save => {
@@ -2263,6 +2257,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::SceneLighting => e.show_lighting(),
         Command::EnvironmentLighting => e.show_environment(),
+        Command::PostProcessing => e.show_post_processing(),
         Command::AddPointLight => e.add_point_light(),
         Command::EditPointLights => e.show_point_lights(),
         Command::NextPointLight => e.next_point_light(),
@@ -2491,6 +2486,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 if e.lighting_view {
                     match x - vw {
                         0..=185 => e.lighting_view = false,
+                        190..=239 if e.post_view => e.set_post_processing(Default::default()),
                         190..=239 if e.environment_view => e.set_environment(Default::default()),
                         190..=239
                             if e.point_light_index.is_some() || e.spot_light_index.is_some() =>
@@ -2510,6 +2506,21 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     }
                 }
             } else if e.lighting_view {
+                if e.post_view {
+                    if (326..352).contains(&y) && x >= vw + 136 {
+                        e.toggle_bloom();
+                    }
+                    for channel in 0..2 {
+                        let top = 360 + channel as i32 * 34;
+                        if (top..top + 26).contains(&y) && x >= vw + 136 {
+                            e.begin_edit(Field::PostProcessing(channel));
+                        }
+                    }
+                    if (472..498).contains(&y) && x >= vw + 12 {
+                        e.show_lighting();
+                    }
+                    return;
+                }
                 if e.environment_view {
                     for channel in 0..7 {
                         let top = 326 + channel as i32 * 34;
@@ -3477,9 +3488,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         win.editor.scene.lighting.exposure = 3.;
                         win.editor.scene.objects[0].material.as_mut().unwrap().emissive = [1., 0., 0.];
                         let mut bloom_images = Vec::new();
-                        let bloom_enabled = win.editor.bloom_preview;
+                        let bloom_enabled = win.editor.scene.post_processing.bloom;
                         for enabled in [false, true] {
-                            win.editor.bloom_preview = enabled;
+                            win.editor.scene.post_processing.bloom = enabled;
                             render::draw(&win.editor, w, h, win.font);
                             let mut image = vec![0u8; width as usize * height as usize * 4];
                             glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, image.as_mut_ptr().cast());
@@ -3491,7 +3502,17 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if !crate::bloom::available() || halo < 100 {
                             win.smoke_error = Some("HDR bloom halo was not visible".into());
                         }
-                        win.editor.bloom_preview = bloom_enabled;
+                        let post = win.editor.scene.post_processing;
+                        win.editor.scene.post_processing.strength = 0.;
+                        render::draw(&win.editor, w, h, win.font);
+                        let mut no_glow = vec![0u8; width as usize * height as usize * 4];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, no_glow.as_mut_ptr().cast());
+                        let controlled = bloom_images[1].as_chunks::<4>().0.iter().zip(no_glow.as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| a[0] > b[0].saturating_add(8) && b[0].abs_diff(b[1]) < 4).count();
+                        println!("Bloom strength smoke test -- {controlled} changed halo pixels");
+                        if controlled < 100 { win.smoke_error = Some("Bloom strength did not affect the halo".into()); }
+                        win.editor.scene.post_processing = post;
+                        win.editor.scene.post_processing.bloom = bloom_enabled;
                         win.editor.scene.lighting = lighting;
                         win.editor.scene.objects[0].material = Some(original);
                     }

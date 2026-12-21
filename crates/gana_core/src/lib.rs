@@ -44,8 +44,8 @@ pub use decal::{project_decal, DecalGeometry};
 pub use depth_pyramid::{DepthPyramid, ScreenBounds};
 pub use light_probes::{LightProbe, ProbeGrid};
 pub use lighting::{
-    EnvironmentLighting, PointLight, SceneLighting, ShadowQuality, SpotLight, MAX_POINT_LIGHTS,
-    MAX_SPOT_LIGHTS,
+    EnvironmentLighting, PointLight, PostProcessing, SceneLighting, ShadowQuality, SpotLight,
+    MAX_POINT_LIGHTS, MAX_SPOT_LIGHTS,
 };
 pub use lod_chain::{LodChain, LodLevel};
 pub use material::{Material, NormalTexture, OcclusionTexture, SurfaceTextures};
@@ -148,6 +148,7 @@ pub struct Scene {
     pub prefab_links: Vec<prefab::PrefabLink>,
     pub lod_chains: Vec<LodChain>,
     pub lighting: SceneLighting,
+    pub post_processing: PostProcessing,
     pub point_lights: Vec<PointLight>,
     pub spot_lights: Vec<SpotLight>,
     pub terrains: Vec<TerrainAsset>,

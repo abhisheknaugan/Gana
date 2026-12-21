@@ -148,11 +148,9 @@ fn version_ten_textured_scenes_still_load() {
     scene.add_asset(import_gltf(&path).unwrap()).unwrap();
     let encoded = scene_io::encode(&scene).unwrap();
     let mut legacy = String::from("gana-scene 10\n");
-    for line in encoded
-        .lines()
-        .skip(1)
-        .filter(|line| !line.starts_with("environment-light "))
-    {
+    for line in encoded.lines().skip(1).filter(|line| {
+        !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
+    }) {
         legacy.push_str(if line.starts_with("m ") {
             line.strip_suffix(" -1").unwrap()
         } else if line.starts_with("lighting ") {
@@ -289,11 +287,9 @@ fn reads_version_five_texture_scenes() {
     scene.add_asset(import_gltf(&path).unwrap()).unwrap();
     let encoded = scene_io::encode(&scene).unwrap();
     let mut legacy = String::from("gana-scene 5\n");
-    for line in encoded
-        .lines()
-        .skip(1)
-        .filter(|line| !line.starts_with("environment-light "))
-    {
+    for line in encoded.lines().skip(1).filter(|line| {
+        !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
+    }) {
         if line.starts_with("lighting ") {
             continue;
         }
@@ -346,10 +342,13 @@ fn reads_version_four_material_scenes() {
     scene.add_asset(import_gltf(&path).unwrap()).unwrap();
     let encoded = scene_io::encode(&scene).unwrap();
     let mut lines = encoded.lines();
-    assert_eq!(lines.next(), Some("gana-scene 31"));
+    assert_eq!(lines.next(), Some("gana-scene 32"));
     let mut legacy = String::from("gana-scene 4\n");
     for line in lines {
-        if line.starts_with("lighting ") || line.starts_with("environment-light ") {
+        if line.starts_with("lighting ")
+            || line.starts_with("environment-light ")
+            || line.starts_with("post-processing ")
+        {
             continue;
         }
         if line.starts_with("mesh ") {

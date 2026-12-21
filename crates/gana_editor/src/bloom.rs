@@ -23,10 +23,12 @@ uniform sampler2D source;
 uniform sampler2D blur;
 uniform vec2 texel;
 uniform int pass;
+uniform float threshold;
+uniform float strength;
 vec3 bright(vec3 c) {
     float peak = max(c.r, max(c.g, c.b));
-    float knee = clamp(peak - 0.6, 0.0, 0.4);
-    float contribution = max(peak - 0.8, knee * knee / 0.8);
+    float knee = clamp(peak - threshold * 0.75, 0.0, threshold * 0.5);
+    float contribution = max(peak - threshold, knee * knee / (threshold * 0.5));
     return c * max(contribution, 0.0) / max(peak, 0.00001);
 }
 vec3 linear_to_srgb(vec3 c) {
@@ -58,7 +60,7 @@ void main() {
                + texture2D(blur, uv - d * 1.384615).rgb) * 0.316216;
         glow += (texture2D(blur, uv + d * 3.230769).rgb
                + texture2D(blur, uv - d * 3.230769).rgb) * 0.070270;
-        vec3 hdr = max(texture2D(source, uv).rgb + glow * 0.6, vec3(0.0));
+        vec3 hdr = max(texture2D(source, uv).rgb + glow * strength, vec3(0.0));
         float peak = max(hdr.r, max(hdr.g, hdr.b));
         if (peak > 0.8) {
             float mapped = 0.8 + 0.2 * (1.0 - exp(-(peak - 0.8) / 0.2));
@@ -110,6 +112,7 @@ struct Api {
     location: Location,
     uniform_i: UniformI,
     uniform2: Uniform2,
+    uniform1: unsafe extern "system" fn(i32, f32),
     active_texture: One,
 }
 
@@ -148,6 +151,7 @@ unsafe fn load_api() -> Option<Api> {
         location: load!("glGetUniformLocation", Location),
         uniform_i: load!("glUniform1i", UniformI),
         uniform2: load!("glUniform2f", Uniform2),
+        uniform1: load!("glUniform1f", unsafe extern "system" fn(i32, f32)),
         active_texture: load!("glActiveTexture", One),
     })
 }
@@ -221,6 +225,8 @@ struct Targets {
     blur: i32,
     texel: i32,
     pass: i32,
+    threshold: i32,
+    strength: i32,
 }
 
 impl Targets {
@@ -232,6 +238,8 @@ impl Targets {
             blur: api.location(program, "blur"),
             texel: api.location(program, "texel"),
             pass: api.location(program, "pass"),
+            threshold: api.location(program, "threshold"),
+            strength: api.location(program, "strength"),
             api,
             size: (w, h),
             fb: [0; 3],
@@ -343,7 +351,7 @@ pub fn begin(w: i32, h: i32) -> bool {
     })
 }
 
-pub fn finish(x: i32, y: i32, w: i32, h: i32) {
+pub fn finish(x: i32, y: i32, w: i32, h: i32, settings: gana_core::PostProcessing) {
     if !ACTIVE.replace(false) {
         return;
     }
@@ -358,6 +366,8 @@ pub fn finish(x: i32, y: i32, w: i32, h: i32) {
         (a.use_program)(t.program);
         (a.uniform_i)(t.source, 0);
         (a.uniform_i)(t.blur, 1);
+        (a.uniform1)(t.threshold, settings.threshold);
+        (a.uniform1)(t.strength, settings.strength);
         for pass in 0..3 {
             let (fb, width, height, source, blur, tx, ty) = match pass {
                 0 => (t.fb[1], hw, hh, t.tex[0], t.tex[0], w, h),

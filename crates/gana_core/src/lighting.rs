@@ -15,6 +15,31 @@ impl ShadowQuality {
     }
 }
 
+/// Scene-wide viewport post-processing settings in linear HDR space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PostProcessing {
+    pub bloom: bool,
+    pub threshold: f32,
+    pub strength: f32,
+}
+impl Default for PostProcessing {
+    fn default() -> Self {
+        Self {
+            bloom: true,
+            threshold: 0.8,
+            strength: 0.6,
+        }
+    }
+}
+impl PostProcessing {
+    pub fn validate(self) -> Result<(), String> {
+        if !(0.1..=8.).contains(&self.threshold) || !(0.0..=2.).contains(&self.strength) {
+            return Err("Bloom threshold must be 0.1 to 8 and strength 0 to 2".into());
+        }
+        Ok(())
+    }
+}
+
 /// Linear RGB colors for the procedural environment and its specular response.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EnvironmentLighting {

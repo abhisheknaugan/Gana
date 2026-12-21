@@ -245,6 +245,7 @@ pub enum Command {
     TogglePrefabAutoSync,
     SceneLighting,
     EnvironmentLighting,
+    PostProcessing,
     AddPointLight,
     EditPointLights,
     NextPointLight,
@@ -267,7 +268,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 257] = [
+pub const COMMANDS: [(Command, &str, &str); 258] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -664,6 +665,7 @@ pub const COMMANDS: [(Command, &str, &str); 257] = [
     (Command::ApplyPrefab, "Apply prefab overrides to file", ""),
     (Command::TogglePrefabAutoSync, "Toggle prefab auto sync", ""),
     (Command::SceneLighting, "Scene lighting", ""),
+    (Command::PostProcessing, "Edit post processing", ""),
     (
         Command::EnvironmentLighting,
         "Edit environment lighting",
@@ -773,6 +775,7 @@ pub enum Field {
     Material(usize),
     Lighting(usize),
     Environment(usize),
+    PostProcessing(usize),
     PointLight(usize),
     SpotLight(usize),
     Audio(usize),
@@ -818,7 +821,6 @@ pub struct Editor {
     pub graph: crate::graph_editor::GraphEditor,
     pub ui: crate::ui_editor::UiEditor,
     pub physics_debug: bool,
-    pub bloom_preview: bool,
     pub play: Option<gana_runtime::PlaySession>,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
@@ -850,6 +852,7 @@ pub struct Editor {
     pub material_view: bool,
     pub lighting_view: bool,
     pub environment_view: bool,
+    pub post_view: bool,
     pub point_light_index: Option<usize>,
     pub spot_light_index: Option<usize>,
     pub spot_cone_page: bool,
@@ -903,7 +906,6 @@ impl Default for Editor {
             graph: Default::default(),
             ui: Default::default(),
             physics_debug: false,
-            bloom_preview: true,
             play: None,
             play_rig: Default::default(),
             play_tick: None,
@@ -935,6 +937,7 @@ impl Default for Editor {
             material_view: false,
             lighting_view: false,
             environment_view: false,
+            post_view: false,
             point_light_index: None,
             spot_light_index: None,
             spot_cone_page: false,
@@ -3280,6 +3283,17 @@ impl Editor {
             }
             return;
         }
+        if let Field::PostProcessing(index) = field {
+            let post = self.scene.post_processing;
+            if let Some(value) = [post.threshold, post.strength].get(index) {
+                self.edit = Some(Edit {
+                    field,
+                    text: format!("{value:.3}"),
+                    replace: true,
+                });
+            }
+            return;
+        }
         if let Field::Environment(index) = field {
             if let Some(value) = self.scene.lighting.environment.values().get(index) {
                 self.edit = Some(Edit {
@@ -3319,6 +3333,7 @@ impl Editor {
                 Field::AssetSearch
                 | Field::Lighting(_)
                 | Field::Environment(_)
+                | Field::PostProcessing(_)
                 | Field::PointLight(_)
                 | Field::SpotLight(_)
                 | Field::Audio(_)
@@ -3355,6 +3370,23 @@ impl Editor {
             self.status = "Material override cleared".into();
         }
     }
+    pub fn show_post_processing(&mut self) {
+        self.show_lighting();
+        self.post_view = true;
+        self.status = "Post processing".into();
+    }
+    pub fn set_post_processing(&mut self, post: gana_core::PostProcessing) {
+        if post.validate().is_ok() && self.scene.post_processing != post {
+            self.checkpoint();
+            self.scene.post_processing = post;
+            self.status = "Post processing updated".into();
+        }
+    }
+    pub fn toggle_bloom(&mut self) {
+        let mut post = self.scene.post_processing;
+        post.bloom = !post.bloom;
+        self.set_post_processing(post);
+    }
     pub fn show_environment(&mut self) {
         self.show_lighting();
         self.environment_view = true;
@@ -3378,6 +3410,7 @@ impl Editor {
     }
     pub fn show_lighting(&mut self) {
         self.environment_view = false;
+        self.post_view = false;
         self.lighting_view = true;
         self.point_light_index = None;
         self.spot_light_index = None;
@@ -3747,6 +3780,26 @@ impl Editor {
                     self.status = "Point light updated".into();
                 }
                 Ok(_) => {}
+                Err(error) => self.status = error,
+            }
+            return;
+        }
+        if let Field::PostProcessing(index) = edit.field {
+            let mut post = self.scene.post_processing;
+            let result = edit
+                .text
+                .parse::<f32>()
+                .map_err(|_| "Invalid bloom value".to_string())
+                .and_then(|value| {
+                    match index {
+                        0 => post.threshold = value,
+                        1 => post.strength = value,
+                        _ => return Err("Invalid bloom field".into()),
+                    }
+                    post.validate()
+                });
+            match result {
+                Ok(()) => self.set_post_processing(post),
                 Err(error) => self.status = error,
             }
             return;
@@ -5455,6 +5508,29 @@ mod tests {
         e.undo();
         e.undo();
         assert_eq!(e.scene.lighting.exposure, 0.);
+    }
+
+    #[test]
+    fn post_processing_edits_validate_and_undo() {
+        let mut e = Editor::default();
+        e.show_post_processing();
+        assert!(e.post_view);
+        e.toggle_bloom();
+        assert!(!e.scene.post_processing.bloom);
+        e.begin_edit(Field::PostProcessing(1));
+        e.edit.as_mut().unwrap().text = "1.5".into();
+        e.commit_edit();
+        assert_eq!(e.scene.post_processing.strength, 1.5);
+        e.begin_edit(Field::PostProcessing(0));
+        e.edit.as_mut().unwrap().text = "NaN".into();
+        e.commit_edit();
+        assert_eq!(e.scene.post_processing.threshold, 0.8);
+        e.undo();
+        assert_eq!(e.scene.post_processing.strength, 0.6);
+        e.undo();
+        assert!(e.scene.post_processing.bloom);
+        e.show_environment();
+        assert!(!e.post_view);
     }
 
     #[test]

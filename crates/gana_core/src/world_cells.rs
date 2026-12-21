@@ -242,6 +242,7 @@ impl WorldSceneCells {
         }
         let global = Scene {
             lighting: scene.lighting,
+            post_processing: scene.post_processing,
             point_lights: scene.point_lights.clone(),
             spot_lights: scene.spot_lights.clone(),
             visual_graph: scene.visual_graph.clone(),
@@ -263,6 +264,21 @@ impl WorldSceneCells {
 mod tests {
     use super::*;
     use crate::{SceneObject, Transform};
+
+    #[test]
+    fn global_post_processing_survives_world_split() {
+        let mut scene = Scene::default();
+        scene.post_processing.strength = 1.7;
+        scene.post_processing.bloom = false;
+        let split = WorldSceneCells::split(&scene, 32.).unwrap();
+        assert_eq!(split.global.post_processing, scene.post_processing);
+        assert_eq!(
+            WorldSceneCells::combine(&split.global, split.cells.values())
+                .unwrap()
+                .post_processing,
+            scene.post_processing
+        );
+    }
 
     #[test]
     fn combine_deduplicates_shared_assets_and_rejects_duplicate_objects() {

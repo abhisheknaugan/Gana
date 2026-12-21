@@ -1704,7 +1704,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             |clip| shadow_geometry_tiles(e, &transforms, clip, &terrain, hlod.as_ref()),
         );
     }
-    let bloom = e.bloom_preview && crate::bloom::begin(vw, vh);
+    let bloom = e.scene.post_processing.bloom && crate::bloom::begin(vw, vh);
     if !bloom {
         unsafe {
             glViewport(vx, viewport_bottom, vw, vh);
@@ -1715,7 +1715,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     }
     world(e, &transforms, &visible, &terrain, hlod.as_ref(), &frustum);
     if bloom {
-        crate::bloom::finish(vx, viewport_bottom, vw, vh);
+        crate::bloom::finish(vx, viewport_bottom, vw, vh, e.scene.post_processing);
     }
     scene_ui(e, vx, viewport_bottom, vw, vh, base);
     if e.player_mode {
@@ -2235,7 +2235,9 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             base,
             x + 12.,
             272.,
-            if e.environment_view {
+            if e.post_view {
+                "Post processing"
+            } else if e.environment_view {
                 "Environment"
             } else if e
                 .spot_light_index
@@ -2298,7 +2300,46 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
         let clipped: String = text.chars().take((fw / 8.) as usize).collect();
         label(base, fx + 5., fy + 5., &clipped, 0.95);
     };
-    if e.lighting_view && e.environment_view {
+    if e.lighting_view && e.post_view {
+        let post = e.scene.post_processing;
+        label(base, x + 12., 331., "Bloom", 0.75);
+        rect(
+            x + 136.,
+            326.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.06,
+        );
+        border(
+            x + 136.,
+            326.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.25,
+        );
+        label(
+            base,
+            x + 141.,
+            331.,
+            if post.bloom { "On" } else { "Off" },
+            0.95,
+        );
+        for (index, (name, value)) in [("Threshold", post.threshold), ("Strength", post.strength)]
+            .into_iter()
+            .enumerate()
+        {
+            let y = 360. + index as f32 * 34.;
+            label(base, x + 12., y + 5., name, 0.75);
+            field(
+                x + 136.,
+                y,
+                (geometry.panel_width - 148) as f32,
+                format!("{value:.3}"),
+                Field::PostProcessing(index),
+            );
+        }
+        label(base, x + 12., 477., "Scene light settings", 0.75);
+    } else if e.lighting_view && e.environment_view {
         label(base, x + 12., 300., "Linear RGB", 0.65);
         for (index, (name, value)) in [
             "Sky R",

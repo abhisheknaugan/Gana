@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 31";
+const HEADER: &str = "gana-scene 32";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
@@ -78,6 +78,7 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     scene.validate_audio()?;
     scene.validate_prefab_links()?;
     scene.lighting.validate()?;
+    scene.post_processing.validate()?;
     if scene.point_lights.len() > crate::MAX_POINT_LIGHTS {
         return Err("Too many point lights".into());
     }
@@ -145,6 +146,15 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         &mut out,
         "environment-light {sr} {sg} {sb} {gr} {gg} {gb} {reflection} {}",
         u8::from(scene.lighting.environment.background)
+    )
+    .map_err(|e| e.to_string())?;
+    let post = scene.post_processing;
+    writeln!(
+        &mut out,
+        "post-processing {} {} {}",
+        u8::from(post.bloom),
+        post.threshold,
+        post.strength
     )
     .map_err(|e| e.to_string())?;
     for light in &scene.point_lights {
@@ -272,7 +282,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 31,
+        Some(HEADER) => 32,
+        Some("gana-scene 31") => 31,
         Some("gana-scene 30") => 30,
         Some("gana-scene 29") => 29,
         Some("gana-scene 28") => 28,
@@ -308,6 +319,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     let mut scene = Scene::default();
     let mut has_lighting = false;
     let mut has_environment = false;
+    let mut has_post_processing = false;
     let mut has_hud = false;
     while let Some(line) = lines.next() {
         if line.trim().is_empty() {
@@ -450,6 +462,27 @@ pub fn decode(text: &str) -> Result<Scene, String> {
                 scene.lighting.validate()?;
             }
             has_lighting = true;
+            continue;
+        }
+        if version >= 32 && line.starts_with("post-processing ") {
+            if has_post_processing {
+                return Err("Duplicate post-processing".into());
+            }
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            if parts.len() != 3 {
+                return Err("Invalid post-processing".into());
+            }
+            scene.post_processing.bloom = match parts[0] {
+                "0" => false,
+                "1" => true,
+                _ => return Err("Invalid bloom toggle".into()),
+            };
+            scene.post_processing.threshold =
+                parts[1].parse().map_err(|_| "Invalid bloom threshold")?;
+            scene.post_processing.strength =
+                parts[2].parse().map_err(|_| "Invalid bloom strength")?;
+            scene.post_processing.validate()?;
+            has_post_processing = true;
             continue;
         }
         if version >= 31 && line.starts_with("environment-light ") {
@@ -748,6 +781,9 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             return Err("Scene has too many objects".into());
         }
     }
+    if version >= 32 && !has_post_processing {
+        return Err("Missing post-processing".into());
+    }
     if version >= 31 && !has_environment {
         return Err("Missing environment lighting".into());
     }
@@ -800,9 +836,11 @@ mod tests {
         assert_eq!(decode(&text).unwrap(), scene);
         let legacy = text
             .lines()
-            .filter(|line| !line.starts_with("environment-light "))
+            .filter(|line| {
+                !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
+            })
             .map(|line| {
-                if line == "gana-scene 31" {
+                if line == "gana-scene 32" {
                     "gana-scene 28"
                 } else if line.starts_with("object ") {
                     line.split_once(" e ").map_or(line, |(prefix, _)| prefix)
@@ -988,6 +1026,34 @@ mod tests {
     }
 
     #[test]
+    fn post_processing_round_trips_and_validates() {
+        let mut scene = Scene {
+            post_processing: crate::PostProcessing {
+                bloom: false,
+                threshold: 2.5,
+                strength: 1.2,
+            },
+            ..Scene::default()
+        };
+        let encoded = encode(&scene).unwrap();
+        assert_eq!(decode(&encoded).unwrap(), scene);
+        let line = encoded
+            .lines()
+            .find(|line| line.starts_with("post-processing "))
+            .unwrap();
+        assert!(decode(&encoded.replace(line, "post-processing 1 NaN 0.5")).is_err());
+        assert!(decode(&encoded.replace(line, "post-processing 2 1 1")).is_err());
+        assert!(decode(&encoded.replace(line, "")).is_err());
+        assert!(decode(&format!("{encoded}\n{line}\n")).is_err());
+        let legacy = encoded
+            .replace("gana-scene 32", "gana-scene 31")
+            .replace(line, "");
+        assert_eq!(decode(&legacy).unwrap().post_processing, Default::default());
+        scene.post_processing.strength = -1.;
+        assert!(encode(&scene).is_err());
+    }
+
+    #[test]
     fn environment_lighting_round_trips_and_validates() {
         let mut scene = Scene::default();
         scene.lighting.environment = crate::EnvironmentLighting::sunset();
@@ -1003,8 +1069,12 @@ mod tests {
         assert!(decode(&encoded.replace(env, "")).is_err());
         assert!(decode(&format!("{encoded}\n{env}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 31", "gana-scene 30")
-            .replace(env, "");
+            .replace("gana-scene 32", "gana-scene 30")
+            .replace(env, "")
+            .lines()
+            .filter(|line| !line.starts_with("post-processing "))
+            .collect::<Vec<_>>()
+            .join("\n");
         assert_eq!(
             decode(&legacy).unwrap().lighting.environment,
             Default::default()
