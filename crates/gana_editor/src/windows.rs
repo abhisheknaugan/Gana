@@ -1200,6 +1200,11 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleAudioTrigger => e.edit_audio(0),
         Command::ToggleAudioLoop => e.edit_audio(1),
         Command::ToggleAudioSpatial => e.edit_audio(2),
+        Command::EditAudioGain => e.begin_edit(Field::Audio(0)),
+        Command::EditAudioPitch => e.begin_edit(Field::Audio(1)),
+        Command::EditAudioMinDistance => e.begin_edit(Field::Audio(2)),
+        Command::EditAudioMaxDistance => e.begin_edit(Field::Audio(3)),
+        Command::CycleAudioBus => e.cycle_audio_bus(),
         Command::RemoveAudio => e.edit_audio(3),
         Command::StopAudioPreview => {
             AUDIO_PREVIEW.with(|slot| {

@@ -2412,6 +2412,11 @@
               "status": "done",
               "evidence": "crates/gana_runtime/src/session.rs#audio_interaction_works_without_a_graph"
             },
+            {
+              "name": "Edit scene audio values and bus with undo",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#audio_values_validate_and_support_undo"
+            },
           {
             "name": "Windows WAV preview output",
             "status": "done",

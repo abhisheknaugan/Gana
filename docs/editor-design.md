@@ -103,6 +103,8 @@ Select an object and search for Attach WAV to selection. Preview WAV audio plays
 
 An interaction-start emitter needs a box or mesh ray collider on its object. Look at the visible object within three metres and press E in Play. Scene audio pauses with the play session. Embedded clips have a shared scene sample limit.
 
+Use Edit audio gain, Edit audio pitch, Edit audio minimum distance or Edit audio maximum distance to enter a value for the selected emitter. Press Enter to apply or Esc to cancel. Cycle audio bus switches between effects, music and voice. Invalid values leave the emitter unchanged.
+
 Search Export world index to save the current scene object bounds as a .gana-index file. Increase world cell size and Decrease world cell size change the export size for this editor session. Export does not create cell scenes.
 
 Search Export world bundle and choose a parent folder. The editor creates a new Gana World directory using the current cell size. Existing directories are never overwritten. The export runs on the editor thread and may take time for large scenes.

@@ -19,6 +19,11 @@ pub enum Command {
     ToggleAudioTrigger,
     ToggleAudioLoop,
     ToggleAudioSpatial,
+    EditAudioGain,
+    EditAudioPitch,
+    EditAudioMinDistance,
+    EditAudioMaxDistance,
+    CycleAudioBus,
     RemoveAudio,
     SetPlayerStart,
     ClearPlayerStart,
@@ -187,7 +192,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 174] = [
+pub const COMMANDS: [(Command, &str, &str); 179] = [
     (
         Command::SaveNavigationPreview,
         "Save terrain navigation",
@@ -226,6 +231,19 @@ pub const COMMANDS: [(Command, &str, &str); 174] = [
     ),
     (Command::ToggleAudioLoop, "Toggle audio looping", ""),
     (Command::ToggleAudioSpatial, "Toggle spatial audio", ""),
+    (Command::EditAudioGain, "Edit audio gain", ""),
+    (Command::EditAudioPitch, "Edit audio pitch", ""),
+    (
+        Command::EditAudioMinDistance,
+        "Edit audio minimum distance",
+        "",
+    ),
+    (
+        Command::EditAudioMaxDistance,
+        "Edit audio maximum distance",
+        "",
+    ),
+    (Command::CycleAudioBus, "Cycle audio bus", ""),
     (Command::RemoveAudio, "Remove selected audio", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
@@ -519,6 +537,7 @@ pub enum Field {
     Lighting(usize),
     PointLight(usize),
     SpotLight(usize),
+    Audio(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -897,6 +916,29 @@ impl Editor {
     fn prune_audio(scene: &mut Scene) {
         let used: HashSet<_> = scene.audio_emitters.iter().map(|e| e.clip).collect();
         scene.audio_clips.retain(|c| used.contains(&c.id));
+    }
+
+    fn selected_audio_index(&self) -> Option<usize> {
+        let object = self.selected.and_then(|i| self.scene.objects.get(i))?.id;
+        self.scene
+            .audio_emitters
+            .iter()
+            .position(|e| e.object == object)
+    }
+
+    pub fn cycle_audio_bus(&mut self) {
+        let Some(index) = self.selected_audio_index() else {
+            self.status = "Select an object with audio first".into();
+            return;
+        };
+        self.checkpoint();
+        let emitter = &mut self.scene.audio_emitters[index];
+        emitter.bus = match emitter.bus {
+            gana_core::SceneAudioBus::Effects => gana_core::SceneAudioBus::Music,
+            gana_core::SceneAudioBus::Music => gana_core::SceneAudioBus::Voice,
+            gana_core::SceneAudioBus::Voice => gana_core::SceneAudioBus::Effects,
+        };
+        self.status = format!("Audio bus {:?}", emitter.bus);
     }
 
     pub fn edit_audio(&mut self, action: u8) {
@@ -2512,6 +2554,32 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if let Field::Audio(channel) = field {
+            let Some(index) = self.selected_audio_index() else {
+                self.status = "Select an object with audio first".into();
+                return;
+            };
+            let emitter = &self.scene.audio_emitters[index];
+            let Some(value) = [
+                emitter.gain,
+                emitter.pitch,
+                emitter.min_distance,
+                emitter.max_distance,
+            ]
+            .get(channel)
+            .copied() else {
+                self.status = "Invalid audio field".into();
+                return;
+            };
+            let text = value.to_string();
+            self.status = format!("Audio value: {text} (type to replace, Enter to apply)");
+            self.edit = Some(Edit {
+                field,
+                text,
+                replace: true,
+            });
+            return;
+        }
         if field == Field::AssetSearch {
             self.edit = Some(Edit {
                 field,
@@ -2577,7 +2645,8 @@ impl Editor {
                 Field::AssetSearch
                 | Field::Lighting(_)
                 | Field::PointLight(_)
-                | Field::SpotLight(_) => unreachable!(),
+                | Field::SpotLight(_)
+                | Field::Audio(_) => unreachable!(),
             };
             self.edit = Some(Edit {
                 field,
@@ -2812,10 +2881,44 @@ impl Editor {
                 }
                 edit.text.push(ch);
             }
+            if matches!(edit.field, Field::Audio(_)) {
+                self.status = format!("Audio value: {} (Enter to apply)", edit.text);
+            }
         }
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if let Field::Audio(channel) = edit.field {
+            let Some(index) = self.selected_audio_index() else {
+                return;
+            };
+            let mut emitter = self.scene.audio_emitters[index].clone();
+            let result = edit
+                .text
+                .parse::<f32>()
+                .map_err(|_| "Invalid audio value".to_string())
+                .and_then(|value| {
+                    let field = match channel {
+                        0 => &mut emitter.gain,
+                        1 => &mut emitter.pitch,
+                        2 => &mut emitter.min_distance,
+                        3 => &mut emitter.max_distance,
+                        _ => return Err("Invalid audio field".into()),
+                    };
+                    *field = value;
+                    emitter.validate()
+                });
+            match result {
+                Ok(()) if emitter != self.scene.audio_emitters[index] => {
+                    self.checkpoint();
+                    self.scene.audio_emitters[index] = emitter;
+                    self.status = "Audio settings updated".into();
+                }
+                Ok(()) => {}
+                Err(error) => self.status = error,
+            }
+            return;
+        }
         if edit.field == Field::AssetSearch {
             self.asset_query = edit.text.trim().to_owned();
             self.asset_scroll = 0;
@@ -3622,6 +3725,38 @@ mod tests {
         editor.edit_audio(3);
         assert!(editor.scene.audio_clips.is_empty());
         assert!(editor.scene.audio_emitters.is_empty());
+        editor.undo();
+        assert_eq!(editor.scene, original);
+    }
+
+    #[test]
+    fn audio_values_validate_and_support_undo() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        editor
+            .attach_audio(gana_core::AudioClip::new(8_000, 1, vec![0.5]).unwrap())
+            .unwrap();
+        let original = editor.scene.clone();
+        editor.begin_edit(Field::Audio(0));
+        for ch in "0.25".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(editor.scene.audio_emitters[0].gain, 0.25);
+        let changed = editor.scene.clone();
+        editor.begin_edit(Field::Audio(3));
+        for ch in "0.5".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(editor.scene, changed);
+        editor.cycle_audio_bus();
+        assert_eq!(
+            editor.scene.audio_emitters[0].bus,
+            gana_core::SceneAudioBus::Music
+        );
+        editor.undo();
+        assert_eq!(editor.scene, changed);
         editor.undo();
         assert_eq!(editor.scene, original);
     }
