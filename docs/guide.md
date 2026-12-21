@@ -181,7 +181,7 @@ Run `cargo run -p gana_editor -- --terrain-smoke-test` on Windows to compare the
 
 Select a root with an imported mesh and children, then search Create HLOD from selected root. Select a member and search Bake selected HLOD proxy to combine its static geometry. Save both the scene and HLOD document. Toggle HLOD preview to compare the distance switch. Baking currently retains all source triangles.
 
-Select an object and use Add beside Audio zone in the Inspector to attach a reverb zone. Remove clears it. The viewport shows the selected zone's inner and outer radii. Edit the radius, wet level and feedback fields in the Inspector. Use Expand selected audio zone or Contract selected audio zone to change its radius. The zone affects the listener as it enters the area during play.
+Select an object and use Add beside Audio zone in the Inspector to attach a reverb zone. Remove clears it. The viewport shows the selected zone's inner and outer radii. Edit the radius, wet level and feedback fields in the Inspector. Use Expand selected audio zone or Contract selected audio zone to change its radius. The zone affects the listener as it enters the area during play. Reverb changes blend over 20 milliseconds by default to soften transitions.
 
 Bake selected HLOD proxy includes descendant groups. Bake all HLOD proxies replaces up to 64 proxies in one undo step after confirmation. Cancel HLOD bake discards pending results after the current group finishes. If you edit the scene during a bake, run it again after it finishes. Reimport offers to rebuild affected proxies and their ancestors using full-detail geometry. Save the scene and HLOD document afterward.
 

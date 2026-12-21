@@ -3102,6 +3102,16 @@
               "evidence": "crates/gana_core/src/scene_audio_io.rs#zones_round_trip_and_follow_world_cells"
             },
           {
+            "name": "Smooth reverb changes across audio buffers",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/audio.rs#reverb_transitions_continue_across_buffers_and_reverse"
+          },
+          {
+            "name": "Smooth listener entry and exit from reverb zones",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/audio.rs#zone_entry_and_exit_smooth_reverb"
+          },
+          {
             "name": "Listener based reverb zones",
             "status": "done",
             "evidence": "crates/gana_runtime/src/audio.rs#listener_zone_controls_reverb_tail"

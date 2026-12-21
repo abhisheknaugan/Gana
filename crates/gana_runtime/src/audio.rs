@@ -132,6 +132,10 @@ pub struct AudioMixer {
     feedback: f32,
     zones: Vec<AudioZone>,
     gain_ramp_frames: u32,
+    reverb_current: [f32; 2],
+    reverb_target: [f32; 2],
+    reverb_ramp_frames: u32,
+    reverb_remaining: u32,
 }
 
 impl AudioMixer {
@@ -156,6 +160,10 @@ impl AudioMixer {
             feedback: 0.35,
             zones: Vec::new(),
             gain_ramp_frames: 0,
+            reverb_current: [0., 0.35],
+            reverb_target: [0., 0.35],
+            reverb_ramp_frames: (rate as f32 * 0.02).round() as u32,
+            reverb_remaining: 0,
         })
     }
     pub fn set_listener(&mut self, mut listener: Listener) -> Result<(), String> {
@@ -190,6 +198,21 @@ impl AudioMixer {
         self.buses[bus.index()] = gain;
         Ok(())
     }
+    /// Set the transition duration for reverb and zone changes. Zero applies changes immediately.
+    pub fn set_reverb_ramp(&mut self, seconds: f32) -> Result<(), String> {
+        if !seconds.is_finite() || !(0. ..=1.).contains(&seconds) {
+            return Err("Invalid reverb ramp duration".into());
+        }
+        self.reverb_ramp_frames = (seconds * self.rate as f32).round() as u32;
+        if self.reverb_current != self.reverb_target {
+            self.reverb_remaining = self.reverb_ramp_frames;
+            if self.reverb_remaining == 0 {
+                self.reverb_current = self.reverb_target;
+            }
+        }
+        Ok(())
+    }
+
     pub fn set_reverb(&mut self, wet: f32, feedback: f32) -> Result<(), String> {
         if !wet.is_finite()
             || !feedback.is_finite()
@@ -374,7 +397,26 @@ impl AudioMixer {
                 slot.voice = None;
             }
         }
+        let target = [wet, feedback];
+        if target != self.reverb_target {
+            self.reverb_target = target;
+            self.reverb_remaining = self.reverb_ramp_frames;
+            if self.reverb_remaining == 0 {
+                self.reverb_current = target;
+            }
+        }
         for frame in output.as_chunks_mut::<2>().0 {
+            if self.reverb_remaining > 0 {
+                for i in 0..2 {
+                    self.reverb_current[i] += (self.reverb_target[i] - self.reverb_current[i])
+                        / self.reverb_remaining as f32;
+                }
+                self.reverb_remaining -= 1;
+                if self.reverb_remaining == 0 {
+                    self.reverb_current = self.reverb_target;
+                }
+            }
+            let [wet, feedback] = self.reverb_current;
             let delayed = self.delay[self.delay_cursor];
             self.delay[self.delay_cursor] = [
                 frame[0] + delayed[1] * feedback,
@@ -416,6 +458,53 @@ mod tests {
         assert!(output[6].abs() < 1e-6);
         assert!(mixer.set_gain_ramp(f32::NAN).is_err());
     }
+    #[test]
+    fn reverb_transitions_continue_across_buffers_and_reverse() {
+        let mut mixer = AudioMixer::new(8_000, 1).unwrap();
+        mixer.set_reverb_ramp(0.001).unwrap();
+        mixer.set_reverb(1., 0.75).unwrap();
+        mixer.render(&mut [0.; 8]).unwrap();
+        assert!((mixer.reverb_current[0] - 0.5).abs() < 1e-5);
+        mixer.render(&mut [0.; 8]).unwrap();
+        assert_eq!(mixer.reverb_current, [1., 0.75]);
+        mixer.set_reverb(0., 0.35).unwrap();
+        mixer.render(&mut [0.; 8]).unwrap();
+        assert!((mixer.reverb_current[0] - 0.5).abs() < 1e-5);
+        mixer.set_reverb(1., 0.75).unwrap();
+        mixer.render(&mut [0.; 16]).unwrap();
+        assert_eq!(mixer.reverb_current, [1., 0.75]);
+        assert!(mixer.set_reverb_ramp(f32::NAN).is_err());
+        mixer.set_reverb_ramp(0.).unwrap();
+        mixer.set_reverb(0., 0.35).unwrap();
+        mixer.render(&mut [0.; 2]).unwrap();
+        assert_eq!(mixer.reverb_current, [0., 0.35]);
+    }
+
+    #[test]
+    fn zone_entry_and_exit_smooth_reverb() {
+        let mut mixer = AudioMixer::new(8_000, 1).unwrap();
+        mixer.set_reverb_ramp(0.001).unwrap();
+        mixer
+            .set_zones(vec![AudioZone {
+                center: [0.; 3],
+                inner_radius: 1.,
+                outer_radius: 2.,
+                wet: 1.,
+                feedback: 0.,
+            }])
+            .unwrap();
+        mixer.render(&mut [0.; 8]).unwrap();
+        assert!((mixer.reverb_current[0] - 0.5).abs() < 1e-5);
+        mixer
+            .set_listener(Listener {
+                position: [3., 0., 0.],
+                ..Default::default()
+            })
+            .unwrap();
+        mixer.render(&mut [0.; 16]).unwrap();
+        assert_eq!(mixer.reverb_current, [0., 0.35]);
+    }
+
     #[test]
     fn listener_zone_controls_reverb_tail() {
         let mut mixer = AudioMixer::new(8_000, 1).unwrap();
