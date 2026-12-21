@@ -1409,6 +1409,46 @@
             "evidence": "crates/gana_editor/src/windows.rs#Sky background smoke test"
           }
         ]
+      },
+      {
+        "name": "Viewport quality controls",
+        "checks": [
+          {
+            "name": "Persist antialiasing and render scale with legacy defaults",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#post_processing_round_trips_and_validates"
+          },
+          {
+            "name": "Apply quality presets while preserving bloom tuning",
+            "status": "done",
+            "evidence": "crates/gana_core/src/lighting.rs#quality_presets_preserve_tuning_and_scale_targets"
+          },
+          {
+            "name": "Edit quality and render scale with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#render_quality_presets_and_scale_are_undoable"
+          },
+          {
+            "name": "Apply FXAA independently of bloom",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/bloom.rs#antialias"
+          },
+          {
+            "name": "Composite scaled world before native UI",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/render.rs#target_size"
+          },
+          {
+            "name": "Verify antialiasing and scale with GPU pixels",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#Antialiasing and scale smoke test"
+          },
+          {
+            "name": "Measure synchronized preview frames",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--post-bench"
+          }
+        ]
       }
     ]
   },

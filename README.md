@@ -30,8 +30,10 @@ In two local synthetic runs with 1,024 repeated meshes, instanced rendering meas
 
 A synthetic 64-group HLOD bake measured 3.50-3.65 ms with a shared validation plan versus 6.41-6.58 ms with repeated validation on a local Windows run. [Benchmark details](docs/architecture.md#hlod-bake-plan-benchmark)
 
+Two synthetic Windows release runs measured 0.315-0.352 ms for direct rendering and 0.354-0.380 ms for full-resolution FXAA low. These synchronized frames used a small smoke scene on NVIDIA OpenGL 4.6 and do not represent production workloads. [Post-processing benchmark details](docs/architecture.md#viewport-quality-benchmark)
+
 ## Where we're headed
 
 [Getting started and documentation](https://abhisheknaugan.github.io/Gana/guide.html)
 
-The Windows viewport now supports editable sky and ground lighting, roughness-dependent environment reflections and an optional sky background alongside scene-editable HDR bloom and glTF surface maps. The editor supports project asset indexing, background reimport and nested HLOD proxy baking alongside terrain walking, dynamic boxes and visual graphs in play mode. World bundles can be explored in a streaming preview, and imported characters can be played in the animation preview. Runtime foundations now include navigation, spatial audio and network replication. We're working toward integrating these systems into complete production workflows. The [roadmap](docs/roadmap.md) tracks what is planned and what is ready today.
+The Windows viewport now supports editable sky and ground lighting, roughness-dependent environment reflections and an optional sky background alongside scene-editable HDR bloom, FXAA, render scaling and glTF surface maps. The editor supports project asset indexing, background reimport and nested HLOD proxy baking alongside terrain walking, dynamic boxes and visual graphs in play mode. World bundles can be explored in a streaming preview, and imported characters can be played in the animation preview. Runtime foundations now include navigation, spatial audio and network replication. We're working toward integrating these systems into complete production workflows. The [roadmap](docs/roadmap.md) tracks what is planned and what is ready today.

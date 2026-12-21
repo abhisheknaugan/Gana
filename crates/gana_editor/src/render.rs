@@ -1704,8 +1704,10 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             |clip| shadow_geometry_tiles(e, &transforms, clip, &terrain, hlod.as_ref()),
         );
     }
-    let bloom = e.scene.post_processing.bloom && crate::bloom::begin(vw, vh);
-    if !bloom {
+    let post = e.scene.post_processing;
+    let (sw, sh) = post.target_size(vw, vh);
+    let hdr = post.needs_hdr_target() && crate::bloom::begin(sw, sh, post.bloom);
+    if !hdr {
         unsafe {
             glViewport(vx, viewport_bottom, vw, vh);
         }
@@ -1714,7 +1716,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         sky_background(e.camera, vw, vh, e.scene.lighting);
     }
     world(e, &transforms, &visible, &terrain, hlod.as_ref(), &frustum);
-    if bloom {
+    if hdr {
         crate::bloom::finish(vx, viewport_bottom, vw, vh, e.scene.post_processing);
     }
     scene_ui(e, vx, viewport_bottom, vw, vh, base);
@@ -2338,7 +2340,45 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                 Field::PostProcessing(index),
             );
         }
-        label(base, x + 12., 477., "Scene light settings", 0.75);
+        label(base, x + 12., 467., "Antialiasing", 0.75);
+        for (i, (name, mode)) in [
+            ("Off", gana_core::Antialiasing::Off),
+            ("FXAA low", gana_core::Antialiasing::FxaaLow),
+            ("FXAA high", gana_core::Antialiasing::FxaaHigh),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let left = x + 12. + i as f32 * 78.;
+            let active = post.antialiasing == mode;
+            rect(left, 476., 72., 26., if active { 0.19 } else { 0.06 });
+            border(left, 476., 72., 26., if active { 0.8 } else { 0.25 });
+            label(base, left + 4., 481., name, 0.95);
+        }
+        label(base, x + 12., 521., "Render scale", 0.75);
+        field(
+            x + 136.,
+            516.,
+            (geometry.panel_width - 148) as f32,
+            format!("{:.3}", post.render_scale),
+            Field::PostProcessing(2),
+        );
+        label(base, x + 12., 563., "Quality preset", 0.75);
+        for (i, (name, quality)) in [
+            ("Fast", gana_core::RenderQuality::Performance),
+            ("Balanced", gana_core::RenderQuality::Balanced),
+            ("Quality", gana_core::RenderQuality::Quality),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let left = x + 12. + i as f32 * 78.;
+            let active = post.matches_quality(quality);
+            rect(left, 572., 72., 26., if active { 0.19 } else { 0.06 });
+            border(left, 572., 72., 26., if active { 0.8 } else { 0.25 });
+            label(base, left + 4., 577., name, 0.95);
+        }
+        label(base, x + 12., 623., "Scene light settings", 0.75);
     } else if e.lighting_view && e.environment_view {
         label(base, x + 12., 300., "Linear RGB", 0.65);
         for (index, (name, value)) in [

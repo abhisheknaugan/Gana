@@ -15,12 +15,48 @@ impl ShadowQuality {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Antialiasing {
+    #[default]
+    Off,
+    FxaaLow,
+    FxaaHigh,
+}
+impl Antialiasing {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::FxaaLow => "fxaa-low",
+            Self::FxaaHigh => "fxaa-high",
+        }
+    }
+    pub fn from_name(name: &str) -> Result<Self, String> {
+        match name {
+            "off" => Ok(Self::Off),
+            "fxaa-low" => Ok(Self::FxaaLow),
+            "fxaa-high" => Ok(Self::FxaaHigh),
+            _ => Err("Invalid antialiasing mode".into()),
+        }
+    }
+}
+
+/// Viewport quality presets. Individual settings remain editable afterward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderQuality {
+    Performance,
+    Balanced,
+    Quality,
+}
+
 /// Scene-wide viewport post-processing settings in linear HDR space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PostProcessing {
     pub bloom: bool,
     pub threshold: f32,
     pub strength: f32,
+    pub antialiasing: Antialiasing,
+    /// Internal viewport resolution relative to the output resolution.
+    pub render_scale: f32,
 }
 impl Default for PostProcessing {
     fn default() -> Self {
@@ -28,6 +64,8 @@ impl Default for PostProcessing {
             bloom: true,
             threshold: 0.8,
             strength: 0.6,
+            antialiasing: Antialiasing::Off,
+            render_scale: 1.,
         }
     }
 }
@@ -36,7 +74,93 @@ impl PostProcessing {
         if !(0.1..=8.).contains(&self.threshold) || !(0.0..=2.).contains(&self.strength) {
             return Err("Bloom threshold must be 0.1 to 8 and strength 0 to 2".into());
         }
+        if !(0.5..=1.).contains(&self.render_scale) {
+            return Err("Render scale must be 0.5 to 1".into());
+        }
         Ok(())
+    }
+    pub fn with_quality(mut self, quality: RenderQuality) -> Self {
+        let (bloom, antialiasing, render_scale) = match quality {
+            RenderQuality::Performance => (false, Antialiasing::FxaaLow, 0.75),
+            RenderQuality::Balanced => (true, Antialiasing::FxaaLow, 1.),
+            RenderQuality::Quality => (true, Antialiasing::FxaaHigh, 1.),
+        };
+        self.bloom = bloom;
+        self.antialiasing = antialiasing;
+        self.render_scale = render_scale;
+        self
+    }
+    pub fn matches_quality(self, quality: RenderQuality) -> bool {
+        self == self.with_quality(quality)
+    }
+    pub fn needs_hdr_target(self) -> bool {
+        self.bloom || self.antialiasing != Antialiasing::Off || self.render_scale < 1.
+    }
+    pub fn target_size(self, width: i32, height: i32) -> (i32, i32) {
+        let scale = if (0.5..=1.).contains(&self.render_scale) {
+            self.render_scale
+        } else {
+            1.
+        };
+        (
+            ((width.max(1) as f32 * scale).round() as i32).max(1),
+            ((height.max(1) as f32 * scale).round() as i32).max(1),
+        )
+    }
+}
+
+#[cfg(test)]
+mod post_tests {
+    use super::*;
+
+    #[test]
+    fn quality_presets_preserve_tuning_and_scale_targets() {
+        let base = PostProcessing {
+            threshold: 2.,
+            strength: 1.5,
+            ..Default::default()
+        };
+        let fast = base.with_quality(RenderQuality::Performance);
+        assert!(!fast.bloom);
+        assert_eq!(fast.antialiasing, Antialiasing::FxaaLow);
+        assert_eq!(fast.target_size(1920, 1080), (1440, 810));
+        assert!(fast.needs_hdr_target());
+        assert_eq!(fast.threshold, 2.);
+        assert_eq!(fast.strength, 1.5);
+        for quality in [
+            RenderQuality::Performance,
+            RenderQuality::Balanced,
+            RenderQuality::Quality,
+        ] {
+            let post = base.with_quality(quality);
+            assert!(post.matches_quality(quality));
+            assert!(post.validate().is_ok());
+        }
+        let direct = PostProcessing {
+            bloom: false,
+            ..Default::default()
+        };
+        assert!(!direct.needs_hdr_target());
+        assert!(PostProcessing {
+            render_scale: f32::NAN,
+            ..direct
+        }
+        .validate()
+        .is_err());
+        assert!(PostProcessing {
+            render_scale: 0.49,
+            ..direct
+        }
+        .validate()
+        .is_err());
+        assert_eq!(
+            PostProcessing {
+                render_scale: f32::NAN,
+                ..direct
+            }
+            .target_size(0, -1),
+            (1, 1)
+        );
     }
 }
 

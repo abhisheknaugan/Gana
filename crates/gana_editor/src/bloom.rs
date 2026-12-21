@@ -25,6 +25,9 @@ uniform vec2 texel;
 uniform int pass;
 uniform float threshold;
 uniform float strength;
+uniform int aa_quality;
+uniform int bloom_enabled;
+uniform vec2 scene_texel;
 vec3 bright(vec3 c) {
     float peak = max(c.r, max(c.g, c.b));
     float knee = clamp(peak - threshold * 0.75, 0.0, threshold * 0.5);
@@ -43,6 +46,39 @@ vec3 gaussian(vec2 step_uv) {
         + texture2D(source, uv - step_uv * 3.230769).rgb) * 0.070270;
     return c;
 }
+vec3 display_color(vec2 p, vec3 glow) {
+    vec3 hdr = max(texture2D(source, p).rgb + glow * strength, vec3(0.0));
+    float peak = max(hdr.r, max(hdr.g, hdr.b));
+    if (peak > 0.8) {
+        float mapped = 0.8 + 0.2 * (1.0 - exp(-(peak - 0.8) / 0.2));
+        hdr *= mapped / peak;
+    }
+    return linear_to_srgb(clamp(hdr, 0.0, 1.0));
+}
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec3 antialias(vec2 p, vec3 glow) {
+    vec3 center = display_color(p, glow);
+    vec2 t = scene_texel;
+    float nw = luma(display_color(p + vec2(-t.x, t.y), glow));
+    float ne = luma(display_color(p + vec2(t.x, t.y), glow));
+    float sw = luma(display_color(p + vec2(-t.x, -t.y), glow));
+    float se = luma(display_color(p + vec2(t.x, -t.y), glow));
+    float m = luma(center);
+    float lo = min(m, min(min(nw, ne), min(sw, se)));
+    float hi = max(m, max(max(nw, ne), max(sw, se)));
+    if (hi - lo < max(0.0312, hi * 0.125)) return center;
+    vec2 dir = vec2(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
+    float reduce = max((nw + ne + sw + se) * (0.25 / 8.0), 1.0 / 128.0);
+    float inv = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+    dir = clamp(dir * inv, vec2(-4.0), vec2(4.0)) * t;
+    vec3 a = 0.5 * (display_color(p + dir * (-1.0 / 6.0), glow)
+                  + display_color(p + dir * (1.0 / 6.0), glow));
+    if (aa_quality == 1) return a;
+    vec3 b = a * 0.5 + 0.25 * (display_color(p - dir * 0.5, glow)
+                               + display_color(p + dir * 0.5, glow));
+    float lb = luma(b);
+    return (lb < lo || lb > hi) ? a : b;
+}
 void main() {
     if (pass == 0) {
         vec3 c = vec3(0.0);
@@ -54,19 +90,17 @@ void main() {
     } else if (pass == 1) {
         gl_FragColor = vec4(gaussian(vec2(texel.x, 0.0)), 1.0);
     } else {
-        vec2 d = vec2(0.0, texel.y);
-        vec3 glow = texture2D(blur, uv).rgb * 0.227027;
-        glow += (texture2D(blur, uv + d * 1.384615).rgb
-               + texture2D(blur, uv - d * 1.384615).rgb) * 0.316216;
-        glow += (texture2D(blur, uv + d * 3.230769).rgb
-               + texture2D(blur, uv - d * 3.230769).rgb) * 0.070270;
-        vec3 hdr = max(texture2D(source, uv).rgb + glow * strength, vec3(0.0));
-        float peak = max(hdr.r, max(hdr.g, hdr.b));
-        if (peak > 0.8) {
-            float mapped = 0.8 + 0.2 * (1.0 - exp(-(peak - 0.8) / 0.2));
-            hdr *= mapped / peak;
+        vec3 glow = vec3(0.0);
+        if (bloom_enabled != 0) {
+            vec2 d = vec2(0.0, texel.y);
+            glow = texture2D(blur, uv).rgb * 0.227027;
+            glow += (texture2D(blur, uv + d * 1.384615).rgb
+                   + texture2D(blur, uv - d * 1.384615).rgb) * 0.316216;
+            glow += (texture2D(blur, uv + d * 3.230769).rgb
+                   + texture2D(blur, uv - d * 3.230769).rgb) * 0.070270;
         }
-        gl_FragColor = vec4(linear_to_srgb(clamp(hdr, 0.0, 1.0)), 1.0);
+        vec3 color = aa_quality == 0 ? display_color(uv, glow) : antialias(uv, glow);
+        gl_FragColor = vec4(color, 1.0);
     }
 }"#;
 
@@ -217,6 +251,7 @@ impl Api {
 struct Targets {
     api: Api,
     size: (i32, i32),
+    bloom: bool,
     fb: [u32; 3],
     tex: [u32; 3],
     depth: u32,
@@ -227,10 +262,13 @@ struct Targets {
     pass: i32,
     threshold: i32,
     strength: i32,
+    aa_quality: i32,
+    bloom_enabled: i32,
+    scene_texel: i32,
 }
 
 impl Targets {
-    unsafe fn new(w: i32, h: i32) -> Option<Self> {
+    unsafe fn new(w: i32, h: i32, bloom: bool) -> Option<Self> {
         let api = load_api()?;
         let program = api.program()?;
         let mut t = Self {
@@ -240,24 +278,32 @@ impl Targets {
             pass: api.location(program, "pass"),
             threshold: api.location(program, "threshold"),
             strength: api.location(program, "strength"),
+            aa_quality: api.location(program, "aa_quality"),
+            bloom_enabled: api.location(program, "bloom_enabled"),
+            scene_texel: api.location(program, "scene_texel"),
             api,
             size: (w, h),
+            bloom,
             fb: [0; 3],
             tex: [0; 3],
             depth: 0,
             program,
         };
-        (t.api.gen_fb)(3, t.fb.as_mut_ptr());
-        glGenTextures(3, t.tex.as_mut_ptr());
+        let count = if bloom { 3 } else { 1 };
+        (t.api.gen_fb)(count, t.fb.as_mut_ptr());
+        glGenTextures(count, t.tex.as_mut_ptr());
         (t.api.gen_rb)(1, &mut t.depth);
-        if t.fb.contains(&0) || t.tex.contains(&0) || t.depth == 0 {
+        if t.fb[..count as usize].contains(&0)
+            || t.tex[..count as usize].contains(&0)
+            || t.depth == 0
+        {
             t.destroy();
             return None;
         }
         (t.api.bind_rb)(RENDERBUFFER, t.depth);
         (t.api.storage)(RENDERBUFFER, 0x81a6, w, h);
         let mut complete = true;
-        for i in 0..3 {
+        for i in 0..count as usize {
             let (width, height) = if i == 0 {
                 (w, h)
             } else {
@@ -312,7 +358,7 @@ impl Targets {
 
 thread_local! {
     static TARGETS: RefCell<Option<Targets>> = const { RefCell::new(None) };
-    static FAILED: Cell<Option<(i32,i32)>> = const { Cell::new(None) };
+    static FAILED: Cell<Option<(i32,i32,bool)>> = const { Cell::new(None) };
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -324,19 +370,26 @@ pub fn available() -> bool {
     TARGETS.with(|cell| cell.borrow().is_some())
 }
 
-pub fn begin(w: i32, h: i32) -> bool {
-    if w < 2 || h < 2 || i64::from(w) * i64::from(h) > 16_777_216 || FAILED.get() == Some((w, h)) {
+pub fn begin(w: i32, h: i32, bloom: bool) -> bool {
+    if w < 2
+        || h < 2
+        || i64::from(w) * i64::from(h) > 16_777_216
+        || FAILED.get() == Some((w, h, bloom))
+    {
         return false;
     }
     TARGETS.with(|cell| unsafe {
         let mut target = cell.borrow_mut();
-        if target.as_ref().is_some_and(|t| t.size != (w, h)) {
+        if target
+            .as_ref()
+            .is_some_and(|t| t.size != (w, h) || t.bloom != bloom)
+        {
             target.take().unwrap().destroy();
         }
         if target.is_none() {
-            *target = Targets::new(w, h);
+            *target = Targets::new(w, h, bloom);
             if target.is_none() {
-                FAILED.set(Some((w, h)));
+                FAILED.set(Some((w, h, bloom)));
                 return false;
             }
         }
@@ -359,7 +412,8 @@ pub fn finish(x: i32, y: i32, w: i32, h: i32, settings: gana_core::PostProcessin
         let targets = cell.borrow();
         let t = targets.as_ref().unwrap();
         let a = &t.api;
-        let (hw, hh) = ((w + 1) / 2, (h + 1) / 2);
+        let (sw, sh) = t.size;
+        let (hw, hh) = ((sw + 1) / 2, (sh + 1) / 2);
         glDisable(0x0b71);
         glDisable(0x0be2);
         glDisable(0x0c11);
@@ -368,9 +422,19 @@ pub fn finish(x: i32, y: i32, w: i32, h: i32, settings: gana_core::PostProcessin
         (a.uniform_i)(t.blur, 1);
         (a.uniform1)(t.threshold, settings.threshold);
         (a.uniform1)(t.strength, settings.strength);
-        for pass in 0..3 {
+        (a.uniform_i)(t.bloom_enabled, i32::from(settings.bloom));
+        (a.uniform_i)(
+            t.aa_quality,
+            match settings.antialiasing {
+                gana_core::Antialiasing::Off => 0,
+                gana_core::Antialiasing::FxaaLow => 1,
+                gana_core::Antialiasing::FxaaHigh => 2,
+            },
+        );
+        (a.uniform2)(t.scene_texel, 1. / sw as f32, 1. / sh as f32);
+        for pass in (if settings.bloom { 0 } else { 2 })..3 {
             let (fb, width, height, source, blur, tx, ty) = match pass {
-                0 => (t.fb[1], hw, hh, t.tex[0], t.tex[0], w, h),
+                0 => (t.fb[1], hw, hh, t.tex[0], t.tex[0], sw, sh),
                 1 => (t.fb[2], hw, hh, t.tex[1], t.tex[1], hw, hh),
                 _ => (0, w, h, t.tex[0], t.tex[2], hw, hh),
             };

@@ -3285,7 +3285,7 @@ impl Editor {
         }
         if let Field::PostProcessing(index) = field {
             let post = self.scene.post_processing;
-            if let Some(value) = [post.threshold, post.strength].get(index) {
+            if let Some(value) = [post.threshold, post.strength, post.render_scale].get(index) {
                 self.edit = Some(Edit {
                     field,
                     text: format!("{value:.3}"),
@@ -3381,6 +3381,14 @@ impl Editor {
             self.scene.post_processing = post;
             self.status = "Post processing updated".into();
         }
+    }
+    pub fn set_render_quality(&mut self, quality: gana_core::RenderQuality) {
+        self.set_post_processing(self.scene.post_processing.with_quality(quality));
+    }
+    pub fn set_antialiasing(&mut self, mode: gana_core::Antialiasing) {
+        let mut post = self.scene.post_processing;
+        post.antialiasing = mode;
+        self.set_post_processing(post);
     }
     pub fn toggle_bloom(&mut self) {
         let mut post = self.scene.post_processing;
@@ -3794,6 +3802,7 @@ impl Editor {
                     match index {
                         0 => post.threshold = value,
                         1 => post.strength = value,
+                        2 => post.render_scale = value,
                         _ => return Err("Invalid bloom field".into()),
                     }
                     post.validate()
@@ -5508,6 +5517,25 @@ mod tests {
         e.undo();
         e.undo();
         assert_eq!(e.scene.lighting.exposure, 0.);
+    }
+
+    #[test]
+    fn render_quality_presets_and_scale_are_undoable() {
+        let mut e = Editor::default();
+        let original = e.scene.post_processing;
+        e.set_render_quality(gana_core::RenderQuality::Performance);
+        assert_eq!(e.scene.post_processing.render_scale, 0.75);
+        e.begin_edit(Field::PostProcessing(2));
+        e.edit.as_mut().unwrap().text = "0.6".into();
+        e.commit_edit();
+        assert_eq!(e.scene.post_processing.render_scale, 0.6);
+        e.begin_edit(Field::PostProcessing(2));
+        e.edit.as_mut().unwrap().text = "2".into();
+        e.commit_edit();
+        assert_eq!(e.scene.post_processing.render_scale, 0.6);
+        e.undo();
+        e.undo();
+        assert_eq!(e.scene.post_processing, original);
     }
 
     #[test]

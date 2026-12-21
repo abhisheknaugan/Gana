@@ -2516,7 +2516,32 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                             e.begin_edit(Field::PostProcessing(channel));
                         }
                     }
-                    if (472..498).contains(&y) && x >= vw + 12 {
+                    if (476..502).contains(&y) {
+                        let mode = match x - vw {
+                            12..=83 => Some(gana_core::Antialiasing::Off),
+                            90..=161 => Some(gana_core::Antialiasing::FxaaLow),
+                            168..=239 => Some(gana_core::Antialiasing::FxaaHigh),
+                            _ => None,
+                        };
+                        if let Some(mode) = mode {
+                            e.set_antialiasing(mode);
+                        }
+                    }
+                    if (516..542).contains(&y) && x >= vw + 136 {
+                        e.begin_edit(Field::PostProcessing(2));
+                    }
+                    if (572..598).contains(&y) {
+                        let quality = match x - vw {
+                            12..=83 => Some(gana_core::RenderQuality::Performance),
+                            90..=161 => Some(gana_core::RenderQuality::Balanced),
+                            168..=239 => Some(gana_core::RenderQuality::Quality),
+                            _ => None,
+                        };
+                        if let Some(quality) = quality {
+                            e.set_render_quality(quality);
+                        }
+                    }
+                    if (618..644).contains(&y) && x >= vw + 12 {
                         e.show_lighting();
                     }
                     return;
@@ -3511,6 +3536,59 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             .filter(|(a,b)| a[0] > b[0].saturating_add(8) && b[0].abs_diff(b[1]) < 4).count();
                         println!("Bloom strength smoke test -- {controlled} changed halo pixels");
                         if controlled < 100 { win.smoke_error = Some("Bloom strength did not affect the halo".into()); }
+                        win.editor.scene.post_processing = gana_core::PostProcessing {
+                            bloom: true, strength: 0., ..post
+                        };
+                        render::draw(&win.editor, w, h, win.font);
+                        let mut baseline = vec![0u8; width as usize * height as usize * 4];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, baseline.as_mut_ptr().cast());
+                        let mut counts = Vec::new();
+                        for (mode, scale) in [
+                            (gana_core::Antialiasing::FxaaLow, 1.),
+                            (gana_core::Antialiasing::FxaaHigh, 1.),
+                            (gana_core::Antialiasing::Off, 0.5),
+                        ] {
+                            win.editor.scene.post_processing = gana_core::PostProcessing {
+                                bloom: false, antialiasing: mode, render_scale: scale, ..post
+                            };
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut image = vec![0u8; width as usize * height as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, image.as_mut_ptr().cast());
+                            counts.push(baseline.as_chunks::<4>().0.iter().zip(image.as_chunks::<4>().0.iter())
+                                .filter(|(a,b)| a[..3].iter().zip(&b[..3]).any(|(x,y)| x.abs_diff(*y) > 5)).count());
+                        }
+                        println!("Antialiasing and scale smoke test -- changed pixels {counts:?}");
+                        if counts.iter().any(|&n| n < 100) { win.smoke_error = Some("Antialiasing or render scale did not affect output".into()); }
+                        if std::env::args().any(|a| a == "--post-bench") {
+                            let mut times: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::new());
+                            let configs = [
+                                gana_core::PostProcessing { bloom: false, antialiasing: gana_core::Antialiasing::Off, render_scale: 1., ..post },
+                                post.with_quality(gana_core::RenderQuality::Performance),
+                                gana_core::PostProcessing { bloom: false, antialiasing: gana_core::Antialiasing::FxaaLow, render_scale: 1., ..post },
+                                gana_core::PostProcessing { bloom: false, antialiasing: gana_core::Antialiasing::FxaaHigh, render_scale: 1., ..post },
+                            ];
+                            // Warm each target after resizing, then measure steady-state frames.
+                            for round in 0..2 {
+                                for step in 0..4 {
+                                    let index = if round % 2 == 0 { step } else { 3 - step };
+                                    win.editor.scene.post_processing = configs[index];
+                                    for _ in 0..3 {
+                                        render::draw(&win.editor, w, h, win.font);
+                                    }
+                                    glFinish();
+                                    for _ in 0..7 {
+                                        let start = std::time::Instant::now();
+                                        render::draw(&win.editor, w, h, win.font);
+                                        glFinish();
+                                        times[index].push(start.elapsed().as_secs_f64() * 1000.);
+                                    }
+                                }
+                            }
+                            for (index, samples) in times.iter_mut().enumerate() {
+                                samples.sort_by(f64::total_cmp);
+                                println!("Post benchmark -- config {index}, median {:.3} ms, {} frames", samples[samples.len()/2], samples.len());
+                            }
+                        }
                         win.editor.scene.post_processing = post;
                         win.editor.scene.post_processing.bloom = bloom_enabled;
                         win.editor.scene.lighting = lighting;
@@ -4785,7 +4863,8 @@ pub fn run() -> Result<(), String> {
     let world_terrain_smoke = std::env::args().any(|a| a == "--world-terrain-smoke-test");
     let navigation_smoke = std::env::args().any(|a| a == "--navigation-smoke-test");
     let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
-    let pbr_smoke = std::env::args().any(|a| a == "--pbr-smoke-test");
+    let post_bench = std::env::args().any(|a| a == "--post-bench");
+    let pbr_smoke = post_bench || std::env::args().any(|a| a == "--pbr-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
     let cascade_bench = std::env::args().any(|a| a == "--cascade-bench");
     let cascade_smoke = std::env::args().any(|a| a == "--cascade-smoke-test");
