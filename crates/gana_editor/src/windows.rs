@@ -477,6 +477,9 @@ fn save(hwnd: Handle, e: &mut Editor, save_as: bool) -> bool {
 }
 fn can_discard(hwnd: Handle, e: &mut Editor) -> bool {
     e.commit_edit();
+    if !can_discard_hlod(hwnd, e) {
+        return false;
+    }
     if !e.dirty {
         return true;
     }
@@ -492,6 +495,79 @@ fn can_discard(hwnd: Handle, e: &mut Editor) -> bool {
         6 => save(hwnd, e, false),
         7 => true,
         _ => false,
+    }
+}
+
+fn can_discard_hlod(hwnd: Handle, e: &mut Editor) -> bool {
+    if !e.hlod_dirty {
+        return true;
+    }
+    let answer = unsafe {
+        MessageBoxW(
+            hwnd,
+            wide("Save changes to the HLOD document?").as_ptr(),
+            wide("Gana").as_ptr(),
+            0x23,
+        )
+    };
+    match answer {
+        6 => hlod_file(hwnd, e, true),
+        7 => true,
+        _ => false,
+    }
+}
+
+fn hlod_file(hwnd: Handle, e: &mut Editor, save: bool) -> bool {
+    if !save && !can_discard_hlod(hwnd, e) {
+        return false;
+    }
+    let Some(path) = choose_dialog(
+        hwnd,
+        save,
+        wide("Gana HLOD (*.gana-hlod)\0*.gana-hlod\0All files (*.*)\0*.*\0"),
+        wide(if save {
+            "Save HLOD document"
+        } else {
+            "Open HLOD document"
+        }),
+        "gana-hlod",
+    ) else {
+        return false;
+    };
+    let result = if save {
+        gana_runtime::HlodTree::encode(&e.scene, &e.hlod_groups)
+            .and_then(|text| scene_io::save_text(&path, &text))
+    } else {
+        (|| -> Result<(), String> {
+            if std::fs::metadata(&path)
+                .map_err(|err| err.to_string())?
+                .len()
+                > 2 * 1024 * 1024
+            {
+                return Err("HLOD document is too large".into());
+            }
+            let text = std::fs::read_to_string(&path).map_err(|err| err.to_string())?;
+            e.hlod_groups = gana_runtime::HlodTree::decode(&e.scene, &text)?;
+            e.hlod_preview = true;
+            Ok(())
+        })()
+    };
+    match result {
+        Ok(()) => {
+            e.hlod_dirty = false;
+            e.status = if save {
+                "HLOD document saved"
+            } else {
+                "HLOD document opened"
+            }
+            .into();
+            true
+        }
+        Err(error) => {
+            e.status = error.clone();
+            alert(hwnd, &error);
+            false
+        }
     }
 }
 fn open(hwnd: Handle, e: &mut Editor) {
@@ -1329,6 +1405,33 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::GraphOpen => graph_file(hwnd, e, false),
         Command::GraphSave => graph_file(hwnd, e, true),
+        Command::HlodCreate => e.create_hlod(),
+        Command::HlodOpen => {
+            hlod_file(hwnd, e, false);
+        }
+        Command::HlodSave => {
+            hlod_file(hwnd, e, true);
+        }
+        Command::HlodToggle => {
+            e.hlod_preview = !e.hlod_preview && !e.hlod_groups.is_empty();
+            e.status = if e.hlod_preview {
+                "HLOD preview on"
+            } else {
+                "HLOD preview off"
+            }
+            .into();
+        }
+        Command::HlodRemove => e.edit_hlod(None),
+        Command::HlodFarther => e.edit_hlod(Some(1.5)),
+        Command::HlodNearer => e.edit_hlod(Some(1. / 1.5)),
+        Command::HlodRefresh => e.refresh_hlod(),
+        Command::HlodValidate => match gana_runtime::HlodTree::new(&e.scene, &e.hlod_groups) {
+            Ok(_) => e.status = "HLOD document is valid".into(),
+            Err(error) => {
+                e.status = error.clone();
+                alert(hwnd, &error);
+            }
+        },
         Command::GraphValidate
         | Command::GraphStart
         | Command::GraphTick
@@ -1448,7 +1551,9 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             if let Some(parent) = choose_folder(hwnd, "Choose a parent folder for the game") {
                 let result = std::env::current_exe()
                     .map_err(|e| e.to_string())
-                    .and_then(|exe| crate::player_export::export(&parent, &exe, &e.scene));
+                    .and_then(|exe| {
+                        crate::player_export::export(&parent, &exe, &e.scene, &e.hlod_groups)
+                    });
                 match result {
                     Ok(path) => e.status = format!("Game exported to {}", path.display()),
                     Err(error) => {
@@ -2105,6 +2210,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         return;
                     }
                     render::draw(&win.editor, w, h, win.font);
+                    if !win.painted && std::env::args().any(|arg| arg == "--hlod-smoke-test") {
+                        let proxies = render::hlod_draw_count();
+                        let error = glGetError();
+                        println!("HLOD smoke test - {proxies} proxies, OpenGL error {error}");
+                        if proxies == 0 || error != 0 {
+                            win.smoke_error = Some("HLOD proxy did not render".into());
+                        }
+                    }
                     if !win.painted && std::env::args().any(|arg| arg == "--terrain-lod-smoke-test") {
                         let tiles = render::terrain_draw_count();
                         let shadows = render::terrain_shadow_draw_count();
@@ -3919,6 +4032,7 @@ pub fn run() -> Result<(), String> {
     let spot_smoke = std::env::args().any(|a| a == "--spot-light-smoke-test");
     let terrain_smoke = std::env::args().any(|a| a == "--terrain-smoke-test");
     let terrain_lod_smoke = std::env::args().any(|a| a == "--terrain-lod-smoke-test");
+    let hlod_smoke = std::env::args().any(|a| a == "--hlod-smoke-test");
     let play_smoke = std::env::args().any(|a| a == "--play-smoke-test");
     let graph_smoke = std::env::args().any(|a| a == "--graph-smoke-test");
     let world_preview_smoke = std::env::args().any(|a| a == "--world-preview-smoke-test");
@@ -3933,6 +4047,29 @@ pub fn run() -> Result<(), String> {
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
+    if hlod_smoke {
+        let mesh = gana_core::Mesh::new(
+            vec![[-2., 0., 0.], [2., 0., 0.], [0., 3., 0.]],
+            vec![[0, 1, 2]],
+        )?;
+        let asset = gana_core::MeshAsset::new("HLOD proxy".into(), mesh)?;
+        let id = editor.scene.add_asset(asset)?;
+        editor.scene.objects[0].mesh = Some(id);
+        editor.scene.objects.push(gana_core::SceneObject {
+            id: 2,
+            parent: Some(1),
+            mesh: None,
+            material: None,
+            name: "Detail".into(),
+            transform: Default::default(),
+        });
+        editor.create_hlod();
+        if editor.hlod_groups.is_empty() {
+            return Err(editor.status.clone());
+        }
+        editor.hlod_groups[0].min_distance = 5.;
+        editor.selected = None;
+    }
     let ui_preview_smoke = std::env::args().any(|a| a == "--ui-preview-smoke-test");
     if ui_preview_smoke {
         editor.ui.add(gana_runtime::UiContent::Panel)?;
@@ -4015,7 +4152,20 @@ pub fn run() -> Result<(), String> {
                 return Err("Scene exceeds the size limit".into());
             }
             let scene = scene_io::decode(&text)?;
-            editor.replace_scene(scene, Some(path));
+            editor.replace_scene(scene, Some(path.clone()));
+            let hlod_path = path.with_extension("gana-hlod");
+            if hlod_path.exists() {
+                if std::fs::metadata(&hlod_path)
+                    .map_err(|e| e.to_string())?
+                    .len()
+                    > 2 * 1024 * 1024
+                {
+                    return Err("HLOD document is too large".into());
+                }
+                let text = std::fs::read_to_string(hlod_path).map_err(|e| e.to_string())?;
+                editor.hlod_groups = gana_runtime::HlodTree::decode(&editor.scene, &text)?;
+                editor.hlod_preview = true;
+            }
         }
         editor.player_mode = true;
         editor.dock.visible = false;
@@ -4453,6 +4603,7 @@ pub fn run() -> Result<(), String> {
             || spot_smoke
             || terrain_smoke
             || terrain_lod_smoke
+            || hlod_smoke
             || play_smoke
             || graph_smoke
             || point_smoke

@@ -689,4 +689,6 @@ The Windows viewport and player also render terrain tiles with distance-based de
 
 HlodTree validates nested groups of scene objects and world-space proxy meshes. A distant parent proxy replaces its entire subtree for rendering. Nearer groups can select their own proxies independently. Selection uses a 10% hysteresis band and leaves scene and simulation state unchanged.
 
-The versioned gana-hlod document stores group IDs, parent IDs, proxy mesh IDs, transforms, distance thresholds and member object IDs. Encoding and decoding validate references against the scene. Proxy geometry is supplied by the author. Viewport authoring and automatic proxy generation remain open.
+The versioned gana-hlod document stores group IDs, parent IDs, proxy mesh IDs, transforms, distance thresholds and member object IDs. Encoding and decoding validate references against the scene. Dynamic bodies cannot be grouped. A proxy is suppressed when any member is hidden by gameplay. Proxy geometry is supplied by the author. The Windows viewport and player render selected proxies in both color and shadow passes. Automatic proxy generation remains open.
+
+The editor can create a group from a root mesh and its descendants, adjust its distance, refresh its world transform and save a separate document. The root mesh becomes the proxy. Exported games include the document beside the scene and validate it at startup. Preview falls back to original objects when a document becomes invalid, and the validation command reports the error.

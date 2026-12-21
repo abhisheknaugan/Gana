@@ -198,7 +198,7 @@ The core supports world-space terrain ray hits and surface normals. The editor c
 
 The core can generate terrain tiles with multiple detail levels and skirts. The Windows viewport, player and shadow pass render tiles, and the streamed preview retains caches across unrelated cell changes. Production rendering remains open.
 
-The runtime can select nested HLOD proxies from validated documents. Proxy authoring and viewport integration remain open.
+The Windows editor can create HLOD groups from root meshes and descendants, preview proxies and save documents. The player exports and loads these documents. Automatic proxy generation remains open.
 
 Select a standalone object and search Scatter selection on terrain in Ctrl+P to place up to 24 shared-mesh copies within eight units. The command skips points outside terrain and supports undo. Density and placement rules are not configurable yet.
 

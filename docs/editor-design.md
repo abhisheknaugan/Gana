@@ -124,3 +124,11 @@ Drag a selected UI node in the preview to change its offset. Escape cancels the 
 Fill UI width and Fill UI height use the remaining space in a row or column. Edit UI width fraction and Edit UI height fraction accept values from 0 to 1. X and Y anchors apply inside overlay panels. Add UI image from selection uses the first texture of the selected scene mesh. Edit UI image ID accepts a decimal texture content ID.
 
 Select a UI node and use Add graph set UI visibility. Connect a boolean to its input and an event to its execution input. Bind the graph and UI to the scene. A hidden panel also hides its children.
+
+## Hierarchical LOD
+
+Select a root with an imported mesh and at least one child. Search for Create HLOD from selected root. The root mesh becomes the distant proxy, and the root and its children remain visible at close range. Use Toggle HLOD preview to compare the two views.
+
+Select a group member to increase or decrease its switch distance, remove the group or refresh the proxy transform after moving the root. Use Validate HLOD document to check references. Save the HLOD document separately from the scene. Open HLOD document restores it for the current scene.
+
+Game export includes the current HLOD document beside the scene. Dynamic bodies cannot be grouped. Proxy geometry and its materials come from the chosen root mesh. Automatic proxy generation remains planned.

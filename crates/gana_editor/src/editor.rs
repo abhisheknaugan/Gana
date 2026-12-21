@@ -81,6 +81,15 @@ pub enum Command {
     GraphEditor,
     GraphOpen,
     GraphSave,
+    HlodCreate,
+    HlodOpen,
+    HlodSave,
+    HlodToggle,
+    HlodRemove,
+    HlodFarther,
+    HlodNearer,
+    HlodRefresh,
+    HlodValidate,
     GraphValidate,
     GraphStart,
     GraphTick,
@@ -230,7 +239,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 217] = [
+pub const COMMANDS: [(Command, &str, &str); 226] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -358,6 +367,19 @@ pub const COMMANDS: [(Command, &str, &str); 217] = [
     (Command::GraphEditor, "Toggle graph editor", ""),
     (Command::GraphOpen, "Open graph", ""),
     (Command::GraphSave, "Save graph", ""),
+    (Command::HlodCreate, "Create HLOD from selected root", ""),
+    (Command::HlodOpen, "Open HLOD document", ""),
+    (Command::HlodSave, "Save HLOD document", ""),
+    (Command::HlodToggle, "Toggle HLOD preview", ""),
+    (Command::HlodRemove, "Remove selected HLOD group", ""),
+    (Command::HlodFarther, "Increase selected HLOD distance", ""),
+    (Command::HlodNearer, "Decrease selected HLOD distance", ""),
+    (Command::HlodValidate, "Validate HLOD document", ""),
+    (
+        Command::HlodRefresh,
+        "Refresh selected HLOD proxy transform",
+        "",
+    ),
     (Command::GraphValidate, "Validate graph", ""),
     (Command::GraphStart, "Run graph start", ""),
     (Command::GraphTick, "Run graph tick", ""),
@@ -647,6 +669,9 @@ pub struct Drag {
 
 pub struct Editor {
     pub player_mode: bool,
+    pub hlod_groups: Vec<gana_runtime::HlodGroup>,
+    pub hlod_preview: bool,
+    pub hlod_dirty: bool,
     pub character_preview: Option<Box<crate::character_preview::CharacterPreview>>,
     pub navigation_preview: Option<NavigationPreview>,
     pub world_preview: Option<Box<crate::world_preview::WorldPreview>>,
@@ -717,6 +742,9 @@ impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
             player_mode: false,
+            hlod_groups: Vec::new(),
+            hlod_preview: false,
+            hlod_dirty: false,
             character_preview: None,
             navigation_preview: None,
             world_preview: None,
@@ -920,6 +948,9 @@ impl Editor {
             return;
         }
         let result = (|| -> Result<gana_runtime::PlaySession, String> {
+            if self.hlod_preview {
+                gana_runtime::HlodTree::new(&self.scene, &self.hlod_groups)?;
+            }
             let world = self.scene.world_transforms()?;
             let terrain =
                 self.scene.objects.iter().enumerate().find_map(|(i, o)| {
@@ -2260,6 +2291,82 @@ impl Editor {
             .find(|s| s.mesh == mesh)
             .cloned()
     }
+    pub fn create_hlod(&mut self) {
+        let Some(root) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id)
+        else {
+            self.status = "Select a root object with children first".into();
+            return;
+        };
+        match crate::hlod_preview::group_from_selection(&self.scene, root, 50., &self.hlod_groups) {
+            Ok(group) => {
+                self.hlod_groups.push(group);
+                self.hlod_dirty = true;
+                self.hlod_preview = true;
+                self.status = "HLOD group created | save the HLOD document".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn edit_hlod(&mut self, factor: Option<f32>) {
+        let Some(id) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id)
+        else {
+            self.status = "Select an HLOD member first".into();
+            return;
+        };
+        let Some(index) = self
+            .hlod_groups
+            .iter()
+            .position(|g| g.objects.contains(&id))
+        else {
+            self.status = "Selection is not in an HLOD group".into();
+            return;
+        };
+        let mut groups = self.hlod_groups.clone();
+        if let Some(factor) = factor {
+            groups[index].min_distance *= factor;
+        } else {
+            let removed = groups.remove(index);
+            for group in &mut groups {
+                if group.parent == Some(removed.id) {
+                    group.parent = removed.parent;
+                }
+            }
+        }
+        match gana_runtime::HlodTree::new(&self.scene, &groups) {
+            Ok(_) => {
+                self.hlod_groups = groups;
+                self.hlod_dirty = true;
+                self.status = "HLOD document changed | save to keep changes".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn refresh_hlod(&mut self) {
+        let Some(object) = self.selected.and_then(|i| self.scene.objects.get(i)) else {
+            self.status = "Select the HLOD root first".into();
+            return;
+        };
+        let Some(group) = self.hlod_groups.iter_mut().find(|g| {
+            g.objects.contains(&object.id)
+                && object.parent.is_none()
+                && object.mesh == Some(g.proxy_mesh)
+        }) else {
+            self.status = "Selection is not an HLOD proxy root".into();
+            return;
+        };
+        group.transform = object.transform.clone();
+        self.hlod_dirty = true;
+        self.status = "HLOD proxy transform refreshed | save the document".into();
+    }
+
     pub fn generate_lod(&mut self) {
         let result = (|| -> Result<(Scene, String), String> {
             let base = self
@@ -2614,6 +2721,9 @@ impl Editor {
         }
     }
     pub fn replace_scene(&mut self, scene: Scene, path: Option<PathBuf>) {
+        self.hlod_groups.clear();
+        self.hlod_preview = false;
+        self.hlod_dirty = false;
         self.scene = scene;
         self.path = path;
         self.selected = None;

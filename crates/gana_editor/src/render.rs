@@ -33,6 +33,8 @@ thread_local! {
     static TERRAIN: RefCell<crate::terrain_viewport::TerrainViewport> = RefCell::new(Default::default());
     static TERRAIN_DRAWS: Cell<usize> = const { Cell::new(0) };
     static TERRAIN_SHADOW_DRAWS: Cell<usize> = const { Cell::new(0) };
+    static HLOD: RefCell<crate::hlod_preview::HlodPreview> = RefCell::new(Default::default());
+    static HLOD_DRAWS: Cell<usize> = const { Cell::new(0) };
     static LIGHT_HISTORY: RefCell<(LightSelection, LightSelection)> = RefCell::new(Default::default());
 }
 
@@ -42,6 +44,10 @@ pub fn terrain_draw_count() -> usize {
 
 pub fn terrain_shadow_draw_count() -> usize {
     TERRAIN_SHADOW_DRAWS.with(Cell::get)
+}
+
+pub fn hlod_draw_count() -> usize {
+    HLOD_DRAWS.with(Cell::get)
 }
 
 fn prepare_mips(
@@ -220,6 +226,7 @@ pub fn shutdown() {
     shadows::shutdown();
     LOD_HISTORY.with(|history| history.borrow_mut().clear());
     TERRAIN.with(|terrain| terrain.borrow_mut().clear());
+    HLOD.with(|hlod| hlod.borrow_mut().clear());
     LIGHT_HISTORY.with(|history| *history.borrow_mut() = Default::default());
     TEXTURES.with(|cache| {
         for (_, gpu) in cache.borrow_mut().drain() {
@@ -469,7 +476,7 @@ pub fn visibility_key(e: &Editor) -> u64 {
 }
 
 pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine], clip: [f32; 16]) {
-    shadow_geometry_tiles(e, transforms, clip, &BTreeMap::new());
+    shadow_geometry_tiles(e, transforms, clip, &BTreeMap::new(), None);
 }
 
 fn depth_mesh(asset: &gana_core::MeshAsset) {
@@ -502,11 +509,15 @@ fn shadow_geometry_tiles(
     transforms: &[gana_core::Affine],
     clip: [f32; 16],
     terrain: &BTreeMap<usize, Vec<gana_core::MeshAsset>>,
+    hlod: Option<&gana_runtime::HlodSelection>,
 ) {
     instancing::begin_shadow_pass();
     let assets: HashMap<_, _> = e.scene.assets.iter().map(|a| (a.id, a)).collect();
     let groups = instancing::groups(e.scene.objects.iter().enumerate().filter_map(|(i, o)| {
-        if terrain.contains_key(&i) || !object_visible(e, o.id) {
+        if terrain.contains_key(&i)
+            || !object_visible(e, o.id)
+            || hlod.is_some_and(|h| h.hidden.contains(&o.id))
+        {
             return None;
         }
         let asset = *assets.get(&o.mesh?)?;
@@ -545,7 +556,10 @@ fn shadow_geometry_tiles(
         }
     }
     for (i, (object, transform)) in e.scene.objects.iter().zip(transforms).enumerate() {
-        if drawn[i] || !object_visible(e, object.id) {
+        if drawn[i]
+            || !object_visible(e, object.id)
+            || hlod.is_some_and(|h| h.hidden.contains(&object.id))
+        {
             continue;
         }
         if let Some(tiles) = terrain.get(&i) {
@@ -592,19 +606,35 @@ fn shadow_geometry_tiles(
             glPopMatrix();
         }
     }
+    if let Some(hlod) = hlod {
+        for proxy in &hlod.proxies {
+            let Some(asset) = assets.get(&proxy.mesh) else {
+                continue;
+            };
+            if !shadows::intersects(clip, asset.mesh.bounds(), proxy.transform) {
+                continue;
+            }
+            unsafe {
+                glPushMatrix();
+                glMultMatrixf(proxy.transform.matrix().as_ptr());
+            }
+            depth_mesh(asset);
+            unsafe {
+                glPopMatrix();
+            }
+        }
+    }
 }
 
 fn bind_mesh_material(
-    e: &Editor,
-    i: usize,
+    material_override: Option<Material>,
     asset: &gana_core::MeshAsset,
     slot: Option<u32>,
     light: SceneLighting,
     shadow: Option<shadows::Binding>,
     instanced: bool,
 ) -> (Material, bool) {
-    let material = e.scene.objects[i]
-        .material
+    let material = material_override
         .or_else(|| slot.and_then(|s| asset.mesh.materials().get(s as usize).copied()))
         .unwrap_or_default();
     let texture = slot
@@ -656,8 +686,7 @@ fn bind_mesh_material(
 }
 
 fn draw_mesh(
-    e: &Editor,
-    i: usize,
+    material_override: Option<Material>,
     asset: &gana_core::MeshAsset,
     light: SceneLighting,
     shadow: Option<shadows::Binding>,
@@ -665,7 +694,7 @@ fn draw_mesh(
     if let Some((name, runs)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
         for &run in runs.iter() {
             let (material, shader) =
-                bind_mesh_material(e, i, asset, run.slot, light, shadow, false);
+                bind_mesh_material(material_override, asset, run.slot, light, shadow, false);
             if shader {
                 mesh_buffer::draw(name, run);
             } else {
@@ -703,7 +732,8 @@ fn draw_mesh(
                     }
                 }
                 normal_preview::disable();
-                (material, shader) = bind_mesh_material(e, i, asset, slot, light, shadow, false);
+                (material, shader) =
+                    bind_mesh_material(material_override, asset, slot, light, shadow, false);
                 unsafe {
                     glBegin(0x0004);
                 }
@@ -760,7 +790,14 @@ fn draw_instances(
         return false;
     };
     for &run in runs.iter() {
-        let (_, shader) = bind_mesh_material(e, indices[0], asset, run.slot, light, shadow, true);
+        let (_, shader) = bind_mesh_material(
+            e.scene.objects[indices[0]].material,
+            asset,
+            run.slot,
+            light,
+            shadow,
+            true,
+        );
         if !shader {
             normal_preview::disable();
             bind_texture(None);
@@ -778,8 +815,10 @@ fn world(
     transforms: &[gana_core::Affine],
     visible: &[(usize, Option<&gana_core::MeshAsset>)],
     terrain: &BTreeMap<usize, Vec<gana_core::MeshAsset>>,
+    hlod: Option<&gana_runtime::HlodSelection>,
     frustum: &Frustum,
 ) {
+    HLOD_DRAWS.with(|count| count.set(0));
     TERRAIN_DRAWS.with(|count| count.set(0));
     let (right, up, forward) = e.camera.basis();
     normal_preview::set_view_up([right.1, up.1, -forward.1]);
@@ -926,12 +965,12 @@ fn world(
         if let Some(tiles) = terrain.get(&i) {
             for tile in tiles {
                 if frustum.intersects(tile.mesh.bounds(), *transform) {
-                    draw_mesh(e, i, tile, light, shadow);
+                    draw_mesh(e.scene.objects[i].material, tile, light, shadow);
                     TERRAIN_DRAWS.with(|count| count.set(count.get() + 1));
                 }
             }
         } else if let Some(asset) = asset {
-            draw_mesh(e, i, asset, light, shadow);
+            draw_mesh(e.scene.objects[i].material, asset, light, shadow);
         } else {
             unsafe {
                 glDisable(TEXTURE_2D);
@@ -1013,6 +1052,26 @@ fn world(
         }
         unsafe {
             glPopMatrix();
+        }
+    }
+    if let Some(hlod) = hlod {
+        for proxy in &hlod.proxies {
+            let Some(asset) = e.scene.asset(proxy.mesh) else {
+                continue;
+            };
+            if !frustum.intersects(asset.mesh.bounds(), proxy.transform) {
+                continue;
+            }
+            unsafe {
+                glPushMatrix();
+                glMultMatrixf(proxy.transform.matrix().as_ptr());
+            }
+            draw_mesh(None, asset, light, shadow);
+            HLOD_DRAWS.with(|count| count.set(count.get() + 1));
+            normal_preview::disable();
+            unsafe {
+                glPopMatrix();
+            }
         }
     }
     if e.physics_debug || (e.selected.is_some() && e.play.is_none()) {
@@ -1491,6 +1550,19 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         .world_transforms()
         .unwrap_or_default();
     let frustum = Frustum::new(e.camera, vw as f32 / vh as f32);
+    let hlod = HLOD.with(|preview| {
+        let mut preview = preview.borrow_mut();
+        if e.hlod_preview && !e.hlod_groups.is_empty() {
+            preview
+                .select(&e.scene, &e.hlod_groups, e.camera.position.array(), |id| {
+                    object_visible(e, id)
+                })
+                .ok()
+        } else {
+            preview.clear();
+            None
+        }
+    });
     let visible: Vec<_> = LOD_HISTORY.with(|history| {
         let mut history = history.borrow_mut();
         history.begin_frame();
@@ -1499,7 +1571,9 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             .filter_map(|i| {
                 let world = transforms[i];
                 let object = &e.scene.objects[i];
-                if !object_visible(e, object.id) {
+                if !object_visible(e, object.id)
+                    || hlod.as_ref().is_some_and(|h| h.hidden.contains(&object.id))
+                {
                     return None;
                 }
                 let asset = history
@@ -1529,6 +1603,16 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         use std::hash::{Hash, Hasher};
         let mut key = std::collections::hash_map::DefaultHasher::new();
         visibility_key(e).hash(&mut key);
+        if let Some(hlod) = &hlod {
+            hlod.hidden.hash(&mut key);
+            for proxy in &hlod.proxies {
+                proxy.group.hash(&mut key);
+                proxy.mesh.hash(&mut key);
+                for value in proxy.transform.matrix() {
+                    value.to_bits().hash(&mut key);
+                }
+            }
+        }
         for (index, tiles) in &terrain {
             index.hash(&mut key);
             for tile in tiles {
@@ -1541,13 +1625,13 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             e.camera,
             vw as f32 / vh as f32,
             key.finish(),
-            |clip| shadow_geometry_tiles(e, &transforms, clip, &terrain),
+            |clip| shadow_geometry_tiles(e, &transforms, clip, &terrain, hlod.as_ref()),
         );
     }
     unsafe {
         glViewport(vx, viewport_bottom, vw, vh);
     }
-    world(e, &transforms, &visible, &terrain, &frustum);
+    world(e, &transforms, &visible, &terrain, hlod.as_ref(), &frustum);
     scene_ui(e, vx, viewport_bottom, vw, vh, base);
     if e.player_mode {
         unsafe {

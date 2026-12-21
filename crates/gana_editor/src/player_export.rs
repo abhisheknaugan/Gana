@@ -3,8 +3,18 @@ use gana_core::{scene_io, Scene};
 use std::path::{Path, PathBuf};
 
 /// Create a new game folder. Existing folders are never overwritten.
-pub fn export(parent: &Path, executable: &Path, scene: &Scene) -> Result<PathBuf, String> {
+pub fn export(
+    parent: &Path,
+    executable: &Path,
+    scene: &Scene,
+    hlod: &[gana_runtime::HlodGroup],
+) -> Result<PathBuf, String> {
     let data = scene_io::encode(scene)?;
+    let hlod_data = if hlod.is_empty() {
+        None
+    } else {
+        Some(gana_runtime::HlodTree::encode(scene, hlod)?)
+    };
     if !executable.is_file() {
         return Err("Player executable is missing".into());
     }
@@ -14,15 +24,20 @@ pub fn export(parent: &Path, executable: &Path, scene: &Scene) -> Result<PathBuf
     let assets = root.join("assets");
     let player = bin.join("gana_player.exe");
     let level = assets.join("main.gana-scene");
+    let hlod_path = assets.join("main.gana-hlod");
     let result = (|| -> Result<(), String> {
         std::fs::create_dir(&bin).map_err(|e| e.to_string())?;
         std::fs::create_dir(&assets).map_err(|e| e.to_string())?;
         std::fs::copy(executable, &player).map_err(|e| e.to_string())?;
         scene_io::save_text(&level, &data)?;
+        if let Some(text) = &hlod_data {
+            scene_io::save_text(&hlod_path, text)?;
+        }
         Ok(())
     })();
     if let Err(error) = result {
         let _ = std::fs::remove_file(&level);
+        let _ = std::fs::remove_file(&hlod_path);
         let _ = std::fs::remove_file(&player);
         let _ = std::fs::remove_dir(&assets);
         let _ = std::fs::remove_dir(&bin);
@@ -42,11 +57,59 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         let exe = root.join("editor.exe");
         std::fs::write(&exe, b"test executable").unwrap();
-        let game = export(&root, &exe, &Scene::default()).unwrap();
+        let game = export(&root, &exe, &Scene::default(), &[]).unwrap();
         assert!(game.join("bin/gana_player.exe").is_file());
         let data = std::fs::read_to_string(game.join("assets/main.gana-scene")).unwrap();
         assert_eq!(scene_io::decode(&data).unwrap(), Scene::default());
-        assert!(export(&root, &exe, &Scene::default()).is_err());
+        assert!(export(&root, &exe, &Scene::default(), &[]).is_err());
+        std::fs::remove_file(game.join("assets/main.gana-scene")).unwrap();
+        std::fs::remove_file(game.join("bin/gana_player.exe")).unwrap();
+        std::fs::remove_dir(game.join("assets")).unwrap();
+        std::fs::remove_dir(game.join("bin")).unwrap();
+        std::fs::remove_dir(game).unwrap();
+        std::fs::remove_file(exe).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn exports_validated_hlod_sidecar_with_the_scene() {
+        use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+        let root = std::env::temp_dir().join(format!("gana-hlod-export-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let exe = root.join("editor.exe");
+        std::fs::write(&exe, b"test").unwrap();
+        let mut scene = Scene::default();
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Proxy".into(), mesh).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Root".into(),
+            transform: Transform::default(),
+        });
+        let groups = [gana_runtime::HlodGroup {
+            id: 1,
+            parent: None,
+            objects: vec![1],
+            proxy_mesh: mesh,
+            transform: Transform::default(),
+            min_distance: 20.,
+        }];
+        let game = export(&root, &exe, &scene, &groups).unwrap();
+        let text = std::fs::read_to_string(game.join("assets/main.gana-hlod")).unwrap();
+        assert_eq!(
+            gana_runtime::HlodTree::decode(&scene, &text).unwrap(),
+            groups
+        );
+        std::fs::remove_file(game.join("assets/main.gana-hlod")).unwrap();
         std::fs::remove_file(game.join("assets/main.gana-scene")).unwrap();
         std::fs::remove_file(game.join("bin/gana_player.exe")).unwrap();
         std::fs::remove_dir(game.join("assets")).unwrap();

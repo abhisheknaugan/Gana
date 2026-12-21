@@ -126,6 +126,12 @@ impl HlodTree {
             return Err("Too many HLOD groups".into());
         }
         let object_ids: HashSet<_> = scene.objects.iter().map(|o| o.id).collect();
+        let dynamic: HashSet<_> = scene
+            .box_colliders
+            .iter()
+            .filter(|collider| collider.body.is_some())
+            .map(|collider| collider.object)
+            .collect();
         if object_ids.len() != scene.objects.len() || object_ids.contains(&0) {
             return Err("Invalid HLOD scene object IDs".into());
         }
@@ -157,8 +163,11 @@ impl HlodTree {
                 return Err("Invalid HLOD proxy bounds".into());
             }
             for &object in &group.objects {
-                if !object_ids.contains(&object) || !assigned.insert(object) {
-                    return Err("Missing or multiply assigned HLOD object".into());
+                if !object_ids.contains(&object)
+                    || dynamic.contains(&object)
+                    || !assigned.insert(object)
+                {
+                    return Err("Missing, dynamic or multiply assigned HLOD object".into());
                 }
             }
             nodes.insert(
@@ -224,6 +233,15 @@ impl HlodTree {
 
     /// Select render proxies with 10% hysteresis. Invalid cameras leave history unchanged.
     pub fn select(&mut self, camera: [f32; 3]) -> Result<HlodSelection, String> {
+        self.select_visible(camera, |_| true)
+    }
+
+    /// A proxy is eligible only when every object it replaces is visible.
+    pub fn select_visible(
+        &mut self,
+        camera: [f32; 3],
+        visible: impl Fn(u64) -> bool,
+    ) -> Result<HlodSelection, String> {
         if !camera.iter().all(|v| v.is_finite()) {
             return Err("Invalid HLOD camera".into());
         }
@@ -242,10 +260,17 @@ impl HlodTree {
             };
             node.active = Some(active);
             if active {
+                let mut members = BTreeSet::new();
+                self.hide_subtree(id, &mut members);
+                if !members.iter().copied().all(&visible) {
+                    stack.extend(self.nodes[&id].children.iter().rev().copied());
+                    continue;
+                }
+                let node = &self.nodes[&id];
                 result.proxies.push(node.proxy);
-                self.hide_subtree(id, &mut result.hidden);
+                result.hidden.extend(members);
             } else {
-                stack.extend(node.children.iter().rev().copied());
+                stack.extend(self.nodes[&id].children.iter().rev().copied());
             }
         }
         Ok(result)
@@ -322,6 +347,17 @@ mod tests {
         groups[0].parent = None;
         groups[1].proxy_mesh = 0;
         assert!(HlodTree::new(&scene, &groups).is_err());
+    }
+
+    #[test]
+    fn hidden_members_prevent_a_proxy_from_reappearing() {
+        let (scene, groups) = fixture();
+        let mut tree = HlodTree::new(&scene, &groups).unwrap();
+        let selection = tree.select_visible([120., 0.5, 0.], |id| id != 1).unwrap();
+        assert_eq!(selection.proxies[0].group, 11);
+        assert_eq!(selection.hidden, BTreeSet::from([2, 3]));
+        let selection = tree.select_visible([120., 0.5, 0.], |id| id != 2).unwrap();
+        assert!(selection.proxies.is_empty() && selection.hidden.is_empty());
     }
 
     #[test]

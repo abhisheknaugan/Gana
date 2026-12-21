@@ -2056,6 +2056,16 @@
               "status": "done",
               "evidence": "crates/gana_runtime/src/hierarchical_lod.rs#documents_round_trip_and_reject_invalid_references"
             },
+            {
+              "name": "Create and preview HLOD groups in the Windows editor",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/hlod_preview.rs#creates_group_from_root_and_rejects_overlapping_groups"
+            },
+            {
+              "name": "Export HLOD documents with playable games",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/player_export.rs#exports_validated_hlod_sidecar_with_the_scene"
+            },
           {
             "name": "Implement, test and document Hierarchical level of detail",
             "status": "todo"
