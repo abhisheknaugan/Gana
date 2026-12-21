@@ -666,3 +666,11 @@ StreamedWorld can limit estimated resident cell heap allocations. The estimate c
 World updates report successful submission-to-install latencies. Diagnostics expose resident, pending, excluded and failed cell counts alongside serialized and estimated resident bytes. Pending loads include completed results awaiting installation.
 
 Run `cargo run --release -p gana_runtime --example world_traversal -- --side 12 --objects 4 --budget-kib 1024` for a synthetic disk-backed serpentine traversal. The workload creates a temporary bundle, walks each cell and emits JSON compatible with `tools/compare_benchmarks.py`. The workload fields must match for meaningful comparisons. Update timing includes planning and polling, with up to 65,536 recent samples. The benchmark sleeps 100 microseconds between polls and reports load latency through installation. Bundle generation is outside the timed interval. Results depend on filesystem caching, hardware and scheduler behavior. The scene uses built-in cubes and does not measure rendering or GPU memory.
+
+## Distance-based simulation
+
+SimulationLod schedules explicitly registered tasks once per fixed tick using horizontal distance, hysteresis and a bounded update count. The oldest due tasks run first, with entity IDs breaking ties. Full, reduced and distant tiers use configurable tick intervals. Sleeping tasks retain state and receive one tick of elapsed time when awakened.
+
+BehaviorLod connects this scheduler to behavior trees through entity-scoped callbacks. Call it once per fixed tick with the same step duration used at construction. Scheduled actions receive elapsed simulation time, including delays from the update budget. Removing a tree aborts running actions. Sleeping leaves actions suspended until wake or removal.
+
+Use this only for systems that tolerate delayed updates. Physics, authoritative networking and input remain on their existing fixed-step paths. The scheduler is an opt-in runtime API and is not yet connected to scene authoring or automatic world streaming.

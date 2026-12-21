@@ -2086,6 +2086,16 @@
       {
         "name": "Distance-based simulation",
         "checks": [
+            {
+              "name": "Schedule scalable tasks with distance hysteresis and a tick budget",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/simulation_lod.rs#budget_is_fair_and_invalid_inputs_leave_state_unchanged"
+            },
+            {
+              "name": "Run opt-in behavior trees at distance-dependent rates",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/behavior_lod.rs#distant_trees_receive_elapsed_time_and_abort_on_removal"
+            },
           {
             "name": "Implement, test and document Distance-based simulation",
             "status": "todo"

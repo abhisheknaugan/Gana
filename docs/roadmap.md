@@ -229,3 +229,5 @@ The visual graph runtime supports typed connections, start and tick events, nume
 The core now indexes horizontal world bounds in deterministic cells. Scene loading, background streaming and renderer integration remain open.
 
 World streaming now reports load latency and resident memory diagnostics. A synthetic disk-backed traversal benchmark emits comparable JSON. Production rendering and representative large-world performance budgets remain open.
+
+The runtime provides an opt-in distance scheduler and behavior-tree adapter with fixed-tick intervals, hysteresis and a bounded update budget. Scene authoring and automatic world integration remain open.
