@@ -122,6 +122,7 @@ pub enum UiInput {
 /// Retained UI layout and input. Node order determines sibling draw order.
 pub struct UiTree {
     nodes: Vec<UiNode>,
+    indices: std::collections::HashMap<u64, usize>,
     children: Vec<Vec<usize>>,
     root: usize,
     draws: Vec<UiDraw>,
@@ -190,6 +191,7 @@ impl UiTree {
         }
         Ok(Self {
             nodes,
+            indices: ids,
             children,
             root,
             draws: Vec::new(),
@@ -244,9 +246,26 @@ impl UiTree {
     }
 
     pub fn has_button(&self, id: u64) -> bool {
-        self.nodes
-            .iter()
-            .any(|n| n.id == id && matches!(n.content, UiContent::Button(_)))
+        self.indices
+            .get(&id)
+            .is_some_and(|&i| matches!(self.nodes[i].content, UiContent::Button(_)))
+    }
+
+    pub fn has_node(&self, id: u64) -> bool {
+        self.indices.contains_key(&id)
+    }
+
+    pub(crate) fn set_visible(&mut self, id: u64, visible: bool) {
+        if let Some(&index) = self.indices.get(&id) {
+            let node = &mut self.nodes[index];
+            if node.visible != visible {
+                node.visible = visible;
+                self.viewport = None;
+                self.draws.clear();
+                self.enabled_ids.clear();
+                self.capture = None;
+            }
+        }
     }
 
     pub fn node_at(&self, point: [f32; 2]) -> Option<u64> {

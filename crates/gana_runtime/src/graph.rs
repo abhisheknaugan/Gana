@@ -38,6 +38,7 @@ pub enum NodeKind {
     Or,
     SetNumber(u16),
     SetVisible(u64),
+    SetUiVisible(u64),
     Branch,
     Emit(u32),
 }
@@ -67,7 +68,7 @@ impl NodeKind {
             Self::Not => &[Bool],
             Self::And | Self::Or => &[Bool, Bool],
             Self::SetNumber(_) => &[Number],
-            Self::Branch | Self::SetVisible(_) => &[Bool],
+            Self::Branch | Self::SetVisible(_) | Self::SetUiVisible(_) => &[Bool],
             _ => &[],
         }
     }
@@ -76,6 +77,7 @@ impl NodeKind {
             self,
             Self::SetNumber(_)
                 | Self::SetVisible(_)
+                | Self::SetUiVisible(_)
                 | Self::Branch
                 | Self::Emit(_)
                 | Self::EveryTicks(_)
@@ -91,6 +93,7 @@ impl NodeKind {
             | Self::UiClick(_)
             | Self::SetNumber(_)
             | Self::SetVisible(_)
+            | Self::SetUiVisible(_)
             | Self::Emit(_)
             | Self::EveryTicks(_)
             | Self::AfterTicks(_) => port == ExecPort::Next,
@@ -148,6 +151,7 @@ pub struct GraphState {
     numbers: [f32; GRAPH_VARIABLES],
     ticks: u64,
     visibility: BTreeMap<u64, bool>,
+    ui_visibility: BTreeMap<u64, bool>,
 }
 
 impl Default for GraphState {
@@ -156,6 +160,7 @@ impl Default for GraphState {
             numbers: [0.; GRAPH_VARIABLES],
             ticks: 0,
             visibility: BTreeMap::new(),
+            ui_visibility: BTreeMap::new(),
         }
     }
 }
@@ -163,6 +168,9 @@ impl Default for GraphState {
 impl GraphState {
     pub fn object_visible(&self, id: u64) -> bool {
         self.visibility.get(&id).copied().unwrap_or(true)
+    }
+    pub(crate) fn ui_visibility(&self) -> &BTreeMap<u64, bool> {
+        &self.ui_visibility
     }
     pub fn ticks(&self) -> u64 {
         self.ticks
@@ -239,6 +247,7 @@ impl Graph {
                     NodeKind::EveryTicks(0)
                         | NodeKind::AfterTicks(0)
                         | NodeKind::SetVisible(0)
+                        | NodeKind::SetUiVisible(0)
                         | NodeKind::InteractObject(0)
                         | NodeKind::UiClick(0)
                 )
@@ -430,6 +439,14 @@ impl Program {
                             return Err("Expected boolean".into());
                         };
                         next_state.visibility.insert(object, value);
+                    }
+                    NodeKind::SetUiVisible(node) => {
+                        let source = self.data[&(id, 0)];
+                        let Value::Bool(value) = self.evaluate(source, &next_state, &mut cache)?
+                        else {
+                            return Err("Expected boolean".into());
+                        };
+                        next_state.ui_visibility.insert(node, value);
                     }
                     NodeKind::Branch => {
                         let source = self.data[&(id, 0)];

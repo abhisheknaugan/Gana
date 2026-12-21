@@ -62,6 +62,7 @@ pub fn title(kind: NodeKind) -> String {
         NodeKind::Branch => "Branch".into(),
         NodeKind::Emit(v) => format!("Signal {v}"),
         NodeKind::SetVisible(v) => format!("Set visible {v}"),
+        NodeKind::SetUiVisible(v) => format!("Set UI visible {v}"),
     }
 }
 
@@ -276,9 +277,10 @@ impl GraphEditor {
             NodeKind::Bool(v) => v.to_string(),
             NodeKind::GetNumber(v) | NodeKind::SetNumber(v) => v.to_string(),
             NodeKind::Emit(v) => v.to_string(),
-            NodeKind::SetVisible(v) | NodeKind::InteractObject(v) | NodeKind::UiClick(v) => {
-                v.to_string()
-            }
+            NodeKind::SetVisible(v)
+            | NodeKind::SetUiVisible(v)
+            | NodeKind::InteractObject(v)
+            | NodeKind::UiClick(v) => v.to_string(),
             NodeKind::EveryTicks(v) | NodeKind::AfterTicks(v) => v.to_string(),
             _ => return Err("This node has no editable value".into()),
         };
@@ -358,6 +360,12 @@ impl GraphEditor {
                     .ok()
                     .filter(|v| *v > 0)
                     .ok_or("Enter a positive UI button ID")?,
+            ),
+            NodeKind::SetUiVisible(_) => NodeKind::SetUiVisible(
+                text.parse::<u64>()
+                    .ok()
+                    .filter(|v| *v > 0)
+                    .ok_or("Enter a positive UI node ID")?,
             ),
             NodeKind::SetVisible(_) => NodeKind::SetVisible(
                 text.parse::<u64>()
@@ -444,6 +452,9 @@ impl GraphEditor {
             NodeKind::SetNumber(v) => NodeKind::SetNumber((v as i32 + delta).clamp(0, 63) as u16),
             NodeKind::SetVisible(v) => {
                 NodeKind::SetVisible(v.saturating_add_signed(i64::from(delta)).max(1))
+            }
+            NodeKind::SetUiVisible(v) => {
+                NodeKind::SetUiVisible(v.saturating_add_signed(i64::from(delta)).max(1))
             }
             NodeKind::Emit(v) => {
                 NodeKind::Emit((v as i64 + delta as i64).clamp(0, u32::MAX as i64) as u32)

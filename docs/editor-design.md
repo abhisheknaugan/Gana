@@ -122,3 +122,5 @@ UI editing opens a visual preview over the viewport. Click a visible node to sel
 Drag a selected UI node in the preview to change its offset. Escape cancels the drag. Ctrl+Z and Ctrl+Y undo and redo UI document edits while the preview is active. Toggle UI preview off to return to scene undo.
 
 Fill UI width and Fill UI height use the remaining space in a row or column. Edit UI width fraction and Edit UI height fraction accept values from 0 to 1. X and Y anchors apply inside overlay panels. Add UI image from selection uses the first texture of the selected scene mesh. Edit UI image ID accepts a decimal texture content ID.
+
+Select a UI node and use Add graph set UI visibility. Connect a boolean to its input and an event to its execution input. Bind the graph and UI to the scene. A hidden panel also hides its children.

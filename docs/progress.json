@@ -2630,6 +2630,11 @@
             "evidence": "crates/gana_runtime/src/ui.rs#row_layout_clips_and_captures_buttons"
           },
           {
+            "name": "Graph-controlled UI visibility",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#graph_visibility_controls_ui_subtrees_and_input"
+          },
+          {
             "name": "Implement, test and document Menus and HUDs",
             "status": "todo"
           }

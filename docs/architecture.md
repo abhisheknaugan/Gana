@@ -654,3 +654,5 @@ Windows play renders the retained UI over the scene with viewport clipping, alph
 Play sessions queue UI focus and click events in arrival order, with a bounded queue. Pointer capture is cancelled on pause. Windows forwards pointer input and Tab/Enter focus actions to the session. Tab releases relative mouse capture when a UI control receives focus.
 
 The On UI click graph event targets a button ID. Play validates each reference against the scene UI and processes clicks in arrival order on the next simulation tick. Clicks survive frames with no simulation step. Graph state and signals commit with the simulation step.
+
+Visual graphs can set visibility on a UI node using a boolean input. Hiding a panel hides its descendants and prevents their input. Visibility changes apply after a successful simulation step.

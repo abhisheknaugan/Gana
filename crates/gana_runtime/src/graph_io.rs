@@ -35,6 +35,7 @@ impl Graph {
                 NodeKind::Or => "or".into(),
                 NodeKind::SetNumber(v) => format!("set {v}"),
                 NodeKind::SetVisible(v) => format!("set-visible {v}"),
+                NodeKind::SetUiVisible(v) => format!("set-ui-visible {v}"),
                 NodeKind::Branch => "branch".into(),
                 NodeKind::Emit(v) => format!("emit {v}"),
             };
@@ -94,6 +95,9 @@ impl Graph {
                         ["set", v] => NodeKind::SetNumber(v.parse().map_err(|_| invalid())?),
                         ["set-visible", v] => {
                             NodeKind::SetVisible(v.parse().map_err(|_| invalid())?)
+                        }
+                        ["set-ui-visible", v] => {
+                            NodeKind::SetUiVisible(v.parse().map_err(|_| invalid())?)
                         }
                         ["add"] => NodeKind::Add,
                         ["subtract"] => NodeKind::Subtract,

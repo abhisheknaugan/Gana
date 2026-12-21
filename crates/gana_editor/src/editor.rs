@@ -89,6 +89,7 @@ pub enum Command {
     GraphAddInteract,
     GraphAddObjectInteract,
     GraphAddUiClick,
+    GraphAddUiVisible,
     GraphRunUiClick,
     GraphAddTickCount,
     GraphAddEveryTicks,
@@ -229,7 +230,12 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 216] = [
+pub const COMMANDS: [(Command, &str, &str); 217] = [
+    (
+        Command::GraphAddUiVisible,
+        "Add graph set UI visibility",
+        "",
+    ),
     (Command::UiImage, "Add UI image from selection", ""),
     (Command::UiImageId, "Edit UI image ID", ""),
     (Command::UiWidthFill, "Fill UI width", ""),

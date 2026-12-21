@@ -256,6 +256,11 @@ impl PlaySession {
     pub fn attach_graph(&mut self, graph: &Graph) -> Result<(), String> {
         let program = graph.compile()?;
         for node in &graph.nodes {
+            if let crate::NodeKind::SetUiVisible(id) = node.kind {
+                if !self.ui.as_ref().is_some_and(|ui| ui.has_node(id)) {
+                    return Err(format!("Graph references missing UI node {id}"));
+                }
+            }
             if let crate::NodeKind::UiClick(id) = node.kind {
                 if !self.ui.as_ref().is_some_and(|ui| ui.has_button(id)) {
                     return Err(format!("Graph references missing UI button {id}"));
@@ -270,9 +275,28 @@ impl PlaySession {
         }
         let mut state = GraphState::default();
         let signals = program.run(GraphEvent::Start, &mut state)?;
+        let ui = self
+            .scene
+            .visual_ui
+            .as_deref()
+            .map(crate::UiDocument::decode)
+            .transpose()?
+            .map(|document| document.tree())
+            .transpose()?;
+        self.ui = ui;
         self.graph = Some((program, state));
         self.graph_signals = signals;
+        self.pending_ui_clicks.clear();
+        self.apply_ui_visibility();
         Ok(())
+    }
+
+    fn apply_ui_visibility(&mut self) {
+        if let (Some((_, state)), Some(ui)) = (&self.graph, &mut self.ui) {
+            for (&id, &visible) in state.ui_visibility() {
+                ui.set_visible(id, visible);
+            }
+        }
     }
 
     /// Visibility affects rendering only. Colliders remain active.
@@ -596,6 +620,7 @@ impl PlaySession {
             *state = next;
         }
         self.graph_signals = graph_signals;
+        self.apply_ui_visibility();
         if plan.steps > 0 {
             self.pending_ui_clicks.clear();
         }
@@ -658,6 +683,7 @@ impl PlaySession {
             *state = next;
         }
         self.graph_signals = graph_signals;
+        self.apply_ui_visibility();
         self.pending_ui_clicks.clear();
         self.audio_interactions = audio_interactions;
         self.apply_bodies();
@@ -776,6 +802,92 @@ mod tests {
         assert!(play.drain_graph_signals().is_empty());
         let invalid = Scene {
             visual_ui: None,
+            ..scene
+        };
+        assert!(PlaySession::new(&invalid, [0.; 3]).is_err());
+    }
+
+    #[test]
+    fn graph_visibility_controls_ui_subtrees_and_input() {
+        use crate::{
+            DataLink, ExecLink, ExecPort, GraphNode, NodeKind, UiContent, UiDocument, UiInput,
+            UiLength, UiNode,
+        };
+        let root = UiNode::panel(1, None);
+        let mut panel = UiNode::panel(2, Some(1));
+        panel.size = [UiLength::Pixels(50.); 2];
+        let mut child = UiNode::panel(3, Some(2));
+        child.content = UiContent::Button("Hidden".into());
+        let mut show = UiNode::panel(4, Some(1));
+        show.content = UiContent::Button("Show".into());
+        show.size = [UiLength::Pixels(30.); 2];
+        show.offset = [60., 0.];
+        let graph = Graph {
+            nodes: [
+                NodeKind::Start,
+                NodeKind::Bool(false),
+                NodeKind::SetUiVisible(2),
+                NodeKind::UiClick(4),
+                NodeKind::Bool(true),
+                NodeKind::SetUiVisible(2),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| GraphNode {
+                id: i as u32 + 1,
+                kind,
+            })
+            .collect(),
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 3,
+                },
+                ExecLink {
+                    from: 4,
+                    port: ExecPort::Next,
+                    to: 6,
+                },
+            ],
+            data: vec![
+                DataLink {
+                    from: 2,
+                    to: 3,
+                    input: 0,
+                },
+                DataLink {
+                    from: 5,
+                    to: 6,
+                    input: 0,
+                },
+            ],
+        };
+        let scene = Scene {
+            visual_ui: Some(
+                UiDocument {
+                    nodes: vec![root, panel, child, show],
+                }
+                .encode()
+                .unwrap(),
+            ),
+            visual_graph: Some(graph.encode().unwrap()),
+            ..Default::default()
+        };
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        assert_eq!(play.ui_mut().unwrap().layout(100., 100.).unwrap().len(), 2);
+        assert_eq!(play.ui_input(UiInput::PointerDown([10., 10.])), None);
+        play.ui_input(UiInput::PointerDown([70., 10.]));
+        play.ui_input(UiInput::PointerUp([70., 10.]));
+        play.advance(0.02).unwrap();
+        assert_eq!(play.ui_mut().unwrap().layout(100., 100.).unwrap().len(), 4);
+        let invalid = Scene {
+            visual_graph: Some(
+                graph
+                    .encode()
+                    .unwrap()
+                    .replace("set-ui-visible 2", "set-ui-visible 99"),
+            ),
             ..scene
         };
         assert!(PlaySession::new(&invalid, [0.; 3]).is_err());
