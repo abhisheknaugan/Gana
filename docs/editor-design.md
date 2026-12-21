@@ -142,3 +142,7 @@ Select an object and search Toggle selected audio zone to add or remove a spheri
 Search Bake all HLOD proxies to stage up to 64 full-detail bakes together. Selected and batch bakes include original objects from descendant groups, independent of child proxy bake order. Failed batches leave the scene unchanged. After reimport, the editor offers to rebuild affected groups and their ancestors.
 
 Search Bake simplified HLOD proxy to combine a group and reduce its triangles using the static mesh simplifier. The command leaves the scene unchanged when no safe reduction is available. The status bar reports the source and result triangle counts.
+
+## Windows smoke tests
+
+Smoke modes request an initial paint even when the editor is launched hidden. This lets automated runs exercise the OpenGL preview and exit without waiting for a visible window. Run `cargo run -p gana_editor -- --smoke-test` for the viewport or use a feature smoke flag such as `--hlod-smoke-test`. A successful exit verifies the checks implemented by that flag.

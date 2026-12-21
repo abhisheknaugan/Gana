@@ -5269,6 +5269,11 @@ pub fn run() -> Result<(), String> {
             SetTimer(hwnd, 3, 16, 0);
         }
         UpdateWindow(hwnd);
+        // A hidden launch suppresses the initial WM_PAINT. Smoke tests still
+        // need one frame, even when STARTUPINFO requests SW_HIDE.
+        if smoke && WINDOW.with(|s| s.borrow().as_ref().is_some_and(|win| !win.painted)) {
+            PostMessageW(hwnd, PAINT, 0, 0);
+        }
         let mut msg = Msg::default();
         loop {
             let result = GetMessageW(&mut msg, 0, 0, 0);
