@@ -3029,6 +3029,11 @@
               "evidence": "crates/gana_runtime/src/scene_audio.rs#timed_updates_supply_velocity_and_reset_teleports"
             },
           {
+            "name": "Share embedded audio clips between emitters",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#embedded_audio_can_be_shared_and_undone"
+          },
+          {
             "name": "Resolve embedded clips for selected audio preview",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#selected_audio_preview_resolves_embedded_clip"

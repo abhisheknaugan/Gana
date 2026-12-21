@@ -22,7 +22,7 @@ Level 4 has an editable world-space directional light, ambient brightness and ca
 
 World bundles can be exported and explored in a read-only streaming preview. The runtime loads cells in the background and supports serialized byte budgets. Preview terrain uses cached distance-based chunks, and textures refine through background mip generation and bounded uploads. Large-world origin frames and polygon navigation queries are available as foundations. Runtime-wide rebasing and production world rendering remain open.
 
-Scene audio can be attached to objects from WAV files, played at scene start or on interaction, and configured for looping and spatial playback. The Windows play session mixes scene audio through the output device. The audio inspector exposes WAV attachment, playback settings and one-pass clip preview. The object inspector edits spherical reverb zones and shows their radii in the viewport. Full audio authoring and more general environmental zones remain open.
+Scene audio can be attached to objects from WAV files, played at scene start or on interaction, and configured for looping and spatial playback. The Windows play session mixes scene audio through the output device. The audio inspector exposes WAV attachment, shared embedded clips, playback settings and one-pass clip preview. The object inspector edits spherical reverb zones and shows their radii in the viewport. Full audio authoring and more general environmental zones remain open.
 
 ## 1. Engine foundation
 

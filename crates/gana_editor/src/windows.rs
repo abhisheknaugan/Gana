@@ -1998,6 +1998,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             }
         }
         Command::ShowAudioInspector => e.show_audio_inspector(),
+        Command::NextEmbeddedAudio => e.next_embedded_audio(),
         Command::PreviewSelectedAudio => {
             let Some((clip, emitter)) = e.selected_audio_clip() else {
                 e.status = "Select an object with audio first".into();
@@ -2553,13 +2554,20 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 if x >= vw + 12 {
                     match y {
                         310..=335 => execute(hwnd, e, Command::AttachAudio),
-                        344..=369 => e.edit_audio(0),
+                        344..=369 => {
+                            if e.selected_audio_index().is_some() {
+                                e.edit_audio(0);
+                            } else {
+                                e.next_embedded_audio();
+                            }
+                        }
                         378..=403 => e.edit_audio(1),
                         412..=437 => e.edit_audio(2),
                         446..=471 => e.cycle_audio_bus(),
                         632..=657 => e.edit_audio(3),
                         666..=691 => execute(hwnd, e, Command::PreviewSelectedAudio),
                         700..=725 => execute(hwnd, e, Command::StopAudioPreview),
+                        734..=759 => execute(hwnd, e, Command::NextEmbeddedAudio),
                         _ => {}
                     }
                     for channel in 0..4 {

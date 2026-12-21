@@ -53,6 +53,7 @@ pub enum Command {
     AttachAudio,
     ShowAudioInspector,
     PreviewSelectedAudio,
+    NextEmbeddedAudio,
     ToggleAudioTrigger,
     ToggleAudioLoop,
     ToggleAudioSpatial,
@@ -272,7 +273,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 262] = [
+pub const COMMANDS: [(Command, &str, &str); 263] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -352,6 +353,11 @@ pub const COMMANDS: [(Command, &str, &str); 262] = [
         "",
     ),
     (Command::PreviewSelectedAudio, "Preview selected audio", ""),
+    (
+        Command::NextEmbeddedAudio,
+        "Use next embedded audio clip",
+        "",
+    ),
     (
         Command::ToggleAudioTrigger,
         "Toggle audio interaction start",
@@ -1337,6 +1343,50 @@ impl Editor {
             .audio_zones
             .iter()
             .position(|z| z.object == object)
+    }
+
+    /// Assign the next embedded clip to the selected object, preserving emitter settings.
+    pub fn next_embedded_audio(&mut self) {
+        let Some(object) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id)
+        else {
+            self.status = "Select an object first".into();
+            return;
+        };
+        let clips = &self.scene.audio_clips;
+        if clips.is_empty() {
+            self.status = "No embedded audio clips".into();
+            return;
+        }
+        let existing = self.selected_audio_index();
+        if existing.is_none() && self.scene.audio_emitters.len() >= gana_core::MAX_AUDIO_EMITTERS {
+            self.status = "Audio emitter limit reached".into();
+            return;
+        }
+        let current = existing.and_then(|i| {
+            clips
+                .iter()
+                .position(|c| c.id == self.scene.audio_emitters[i].clip)
+        });
+        let id = clips[current.map_or(0, |i| (i + 1) % clips.len())].id;
+        if existing.is_some_and(|i| self.scene.audio_emitters[i].clip == id) {
+            self.status = "No other embedded audio clip".into();
+            return;
+        }
+        self.checkpoint();
+        if let Some(i) = existing {
+            self.scene.audio_emitters[i].clip = id;
+        } else {
+            self.scene.audio_emitters.push(gana_core::AudioEmitter {
+                object,
+                clip: id,
+                ..Default::default()
+            });
+        }
+        Self::prune_audio(&mut self.scene);
+        self.status = format!("Using embedded audio clip {id}");
     }
 
     pub fn selected_audio_clip(&self) -> Option<(&gana_core::AudioClip, &gana_core::AudioEmitter)> {
@@ -5885,6 +5935,51 @@ mod tests {
         editor.edit_char('\u{8}');
         editor.commit_edit();
         assert_eq!(editor.asset_indices().count(), 3);
+    }
+
+    #[test]
+    fn embedded_audio_can_be_shared_and_undone() {
+        let mut editor = Editor::default();
+        editor
+            .attach_audio(gana_core::AudioClip::new(8_000, 1, vec![0.5]).unwrap())
+            .unwrap();
+        let original = editor.scene.clone();
+        editor.add_cube();
+        let before = editor.scene.clone();
+        editor.next_embedded_audio();
+        assert_eq!(editor.scene.audio_clips.len(), 1);
+        assert_eq!(editor.scene.audio_emitters.len(), 2);
+        assert_eq!(
+            editor.scene.audio_emitters[0].clip,
+            editor.scene.audio_emitters[1].clip
+        );
+        editor.scene.validate_audio().unwrap();
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        assert_eq!(editor.scene.audio_clips, original.audio_clips);
+    }
+
+    #[test]
+    fn switching_embedded_audio_preserves_settings_and_prunes_unused_clips() {
+        let mut editor = Editor::default();
+        editor
+            .attach_audio(gana_core::AudioClip::new(8_000, 1, vec![0.5]).unwrap())
+            .unwrap();
+        editor.add_cube();
+        editor
+            .attach_audio(gana_core::AudioClip::new(8_000, 1, vec![0.25]).unwrap())
+            .unwrap();
+        editor.edit_audio(1);
+        let before = editor.scene.clone();
+        editor.next_embedded_audio();
+        assert!(editor.scene.audio_emitters[1].looping);
+        assert_eq!(
+            editor.scene.audio_emitters[0].clip,
+            editor.scene.audio_emitters[1].clip
+        );
+        assert_eq!(editor.scene.audio_clips.len(), 1);
+        editor.undo();
+        assert_eq!(editor.scene, before);
     }
 
     #[test]
