@@ -3161,6 +3161,11 @@
               "evidence": "crates/gana_runtime/src/particles.rs#particles_inherit_emitter_motion"
             },
           {
+      "name": "Order transparent particle instances by view depth",
+      "status": "done",
+      "evidence": "crates/gana_runtime/src/particles.rs#transparent_instances_sort_by_view_depth_without_mutating_simulation"
+    },
+    {
       "name": "Restart deterministic emitters and drain stopped effects",
       "status": "done",
       "evidence": "crates/gana_runtime/src/particles.rs#restart_replays_seed_and_stop_drains_particles"

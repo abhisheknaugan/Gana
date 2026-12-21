@@ -270,6 +270,28 @@ impl ParticleEmitter {
         }));
     }
 
+    /// Fill instances in back-to-front view depth order for alpha blending.
+    /// Equal depths preserve simulation order. Invalid views leave output unchanged.
+    pub fn instances_back_to_front(
+        &self,
+        eye: V,
+        forward: V,
+        output: &mut Vec<ParticleInstance>,
+    ) -> Result<(), String> {
+        if !eye.iter().all(|v| v.is_finite() && v.abs() <= 1e9) {
+            return Err("Invalid particle view position".into());
+        }
+        let forward = unit(forward).ok_or("Invalid particle view direction")?;
+        self.instances(output);
+        let depth = |p: &ParticleInstance| {
+            (0..3)
+                .map(|i| (p.position[i] - eye[i]) * forward[i])
+                .sum::<f32>()
+        };
+        output.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
+        Ok(())
+    }
+
     /// Conservative world bounds for camera-facing particle quads, or None when empty.
     pub fn bounds(&self) -> Option<[V; 2]> {
         let mut bounds: Option<[V; 2]> = None;
@@ -290,6 +312,32 @@ impl ParticleEmitter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transparent_instances_sort_by_view_depth_without_mutating_simulation() {
+        let mut emitter = ParticleEmitter::new(EmitterSettings::default(), 1).unwrap();
+        emitter.burst(1, [0., 0., 2.]).unwrap();
+        emitter.burst(1, [100., 0., 1.]).unwrap();
+        emitter.burst(1, [0., 0., 3.]).unwrap();
+        let mut out = Vec::new();
+        emitter
+            .instances_back_to_front([0.; 3], [0., 0., 2.], &mut out)
+            .unwrap();
+        assert_eq!(
+            out.iter().map(|p| p.position[2]).collect::<Vec<_>>(),
+            vec![3., 2., 1.]
+        );
+        let sorted = out.clone();
+        assert!(emitter
+            .instances_back_to_front([0.; 3], [0.; 3], &mut out)
+            .is_err());
+        assert_eq!(out, sorted);
+        emitter.instances(&mut out);
+        assert_eq!(
+            out.iter().map(|p| p.position[2]).collect::<Vec<_>>(),
+            vec![2., 1., 3.]
+        );
+    }
+
     #[test]
     fn restart_replays_seed_and_stop_drains_particles() {
         let mut emitter = ParticleEmitter::new(

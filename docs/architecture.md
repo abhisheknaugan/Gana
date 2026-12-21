@@ -781,3 +781,5 @@ The editor contact-shading preview accepts session-only radius and strength unif
 ## Particle emitter lifecycle
 
 The runtime particle pool uses fixed simulation steps and a seeded random sequence. Stop prevents new emission while existing particles drain. Resume retains the sequence and fractional emission. Restart clears the pool and timing state and replays the original seed. These controls are runtime APIs; scene authoring and rendering integration remain open.
+
+Particle instance extraction can sort by camera view depth for alpha blending while preserving simulation order. Equal depths retain their original order. Sorting uses additional temporary memory. The runtime example particle_order_bench measures extraction and sorting on a synthetic 20,000-particle workload.

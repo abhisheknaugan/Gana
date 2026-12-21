@@ -240,4 +240,4 @@ World streaming now reports load latency and resident memory diagnostics. A synt
 
 The runtime provides an opt-in distance scheduler and behavior-tree adapter with fixed-tick intervals, hysteresis and a bounded update budget. Scene authoring and automatic world integration remain open.
 
-Particle runtime emitters support deterministic restart, stop and resume. Scene authoring and rendering integration remain open.
+Particle runtime emitters support deterministic restart, stop and resume, conservative bounds and optional back-to-front instance ordering. Scene authoring and rendering integration remain open.

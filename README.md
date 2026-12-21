@@ -48,4 +48,4 @@ The Windows viewport now supports editable sky and ground lighting, roughness-de
 
 The Windows editor's Audio inspector exposes WAV attachment, playback settings and spatial distances. Scene audio authoring remains in development.
 
-The particle runtime provides seeded CPU emitters with stop, resume and restart controls. Scene integration remains in development.
+The particle runtime provides seeded CPU emitters with stop, resume and restart controls, conservative bounds and optional camera-depth ordering. Scene integration remains in development.
