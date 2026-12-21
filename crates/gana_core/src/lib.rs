@@ -47,7 +47,7 @@ pub use lighting::{
     PointLight, SceneLighting, ShadowQuality, SpotLight, MAX_POINT_LIGHTS, MAX_SPOT_LIGHTS,
 };
 pub use lod_chain::{LodChain, LodLevel};
-pub use material::{Material, NormalTexture};
+pub use material::{Material, NormalTexture, OcclusionTexture, SurfaceTextures};
 pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
 pub use mesh_lod::MeshLodReport;
 pub use morph::{MorphDelta, MorphTarget};

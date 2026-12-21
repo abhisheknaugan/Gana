@@ -33,7 +33,10 @@ pub use rig::{import_gltf_rig, ImportedRig};
 pub use wav::{decode_wav, import_wav};
 #[cfg(test)]
 mod tests;
-use gana_core::{Affine, Material, Mesh, MeshAsset, NormalTexture, Texture, MAX_TEXTURE_BYTES};
+use gana_core::{
+    Affine, Material, Mesh, MeshAsset, NormalTexture, OcclusionTexture, SurfaceTextures, Texture,
+    MAX_TEXTURE_BYTES,
+};
 use json::JsonValue;
 use std::{
     collections::HashSet,
@@ -467,6 +470,7 @@ struct Geometry {
     material_textures: Vec<Option<u32>>,
     normal_textures: Vec<Option<NormalTexture>>,
     metallic_roughness_textures: Vec<Option<u32>>,
+    surface_textures: Vec<SurfaceTextures>,
     vertex_normals: Vec<[f32; 3]>,
     has_vertex_normals: bool,
 }
@@ -652,6 +656,35 @@ fn append_mesh(
             base_path,
             geometry,
         )?;
+        let emissive = texture_info(
+            doc,
+            &source_material["emissiveTexture"],
+            buffers,
+            base_path,
+            geometry,
+        )?;
+        let occlusion_info = &source_material["occlusionTexture"];
+        let occlusion = if let Some(texture) =
+            texture_info(doc, occlusion_info, buffers, base_path, geometry)?
+        {
+            let strength = if occlusion_info["strength"].is_null() {
+                1.
+            } else {
+                occlusion_info["strength"]
+                    .as_f32()
+                    .ok_or("Invalid occlusion strength")?
+            };
+            if !strength.is_finite() || !(0.0..=1.0).contains(&strength) {
+                return Err("Occlusion strength must be between 0 and 1".into());
+            }
+            Some(OcclusionTexture { texture, strength })
+        } else {
+            None
+        };
+        let surface = SurfaceTextures {
+            emissive,
+            occlusion,
+        };
         let normal =
             if let Some(texture) = texture_info(doc, normal_info, buffers, base_path, geometry)? {
                 let scale = if normal_info["scale"].is_null() {
@@ -668,7 +701,11 @@ fn append_mesh(
             } else {
                 None
             };
-        let uv = if texture.is_some() || normal.is_some() || metallic_roughness.is_some() {
+        let uv = if texture.is_some()
+            || normal.is_some()
+            || metallic_roughness.is_some()
+            || surface != SurfaceTextures::default()
+        {
             let index = number(
                 &primitive["attributes"]["TEXCOORD_0"],
                 "TEXCOORD_0 accessor",
@@ -769,6 +806,7 @@ fn append_mesh(
                 && geometry.material_textures[i] == texture
                 && geometry.normal_textures[i] == normal
                 && geometry.metallic_roughness_textures[i] == metallic_roughness
+                && geometry.surface_textures[i] == surface
         }) {
             i
         } else {
@@ -781,6 +819,7 @@ fn append_mesh(
             geometry
                 .metallic_roughness_textures
                 .push(metallic_roughness);
+            geometry.surface_textures.push(surface);
             geometry.materials.len() - 1
         };
         for t in indices.as_chunks::<3>().0 {
@@ -889,6 +928,7 @@ fn finish_geometry(geometry: Geometry, name: String) -> Result<MeshAsset, String
         )?;
         mesh = mesh.with_normal_textures(geometry.normal_textures)?;
         mesh = mesh.with_metallic_roughness_textures(geometry.metallic_roughness_textures)?;
+        mesh = mesh.with_surface_textures(geometry.surface_textures)?;
     }
     if geometry.has_vertex_normals {
         mesh = mesh.with_vertex_normals(geometry.vertex_normals)?;

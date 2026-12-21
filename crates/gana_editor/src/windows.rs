@@ -3355,6 +3355,52 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if changed < 100 {
                             win.smoke_error = Some("Emission was not visible without lighting".into());
                         }
+                        let original_mesh = win.editor.scene.objects[0].mesh.unwrap();
+                        let source = win.editor.scene.asset(original_mesh).unwrap().mesh.clone();
+                        let uv = source.vertices().iter().map(|p| [p[0] + 0.5, p[1] + 0.5]).collect();
+                        let count = source.materials().len();
+                        let maps = (*source).clone().with_textures(
+                            uv,
+                            vec![
+                                gana_core::Texture::new(1, 1, vec![255, 0, 0, 255]).unwrap(),
+                                gana_core::Texture::new(1, 1, vec![0, 0, 0, 255]).unwrap(),
+                            ],
+                            vec![None; count],
+                        ).unwrap();
+                        let unbound = win.editor.scene.add_asset(gana_core::MeshAsset::new("Smoke surface".into(), maps.clone()).unwrap()).unwrap();
+                        let bound = maps.with_surface_textures(vec![gana_core::SurfaceTextures {
+                            emissive: Some(0),
+                            occlusion: Some(gana_core::OcclusionTexture { texture: 1, strength: 1. }),
+                        }; count]).unwrap();
+                        let bound = win.editor.scene.add_asset(gana_core::MeshAsset::new("Smoke maps".into(), bound).unwrap()).unwrap();
+                        win.editor.scene.objects[0].material.as_mut().unwrap().emissive = [1.; 3];
+                        let mut pixels = Vec::new();
+                        for mesh in [unbound, bound] {
+                            win.editor.scene.objects[0].mesh = Some(mesh);
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut image = vec![0u8; width as usize * height as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, image.as_mut_ptr().cast());
+                            pixels.push(image);
+                        }
+                        let red = pixels[0].as_chunks::<4>().0.iter().zip(pixels[1].as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| a[1] > b[1].saturating_add(20) && b[0] > b[1].saturating_add(20)).count();
+                        win.editor.scene.lighting.ambient = 1.;
+                        win.editor.scene.objects[0].material.as_mut().unwrap().emissive = [0.; 3];
+                        let mut ambient = Vec::new();
+                        for mesh in [unbound, bound] {
+                            win.editor.scene.objects[0].mesh = Some(mesh);
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut image = vec![0u8; width as usize * height as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, image.as_mut_ptr().cast());
+                            ambient.push(image);
+                        }
+                        let shaded = ambient[0].as_chunks::<4>().0.iter().zip(ambient[1].as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| a[0] > b[0].saturating_add(20)).count();
+                        println!("Surface map smoke test -- {red} red emission pixels, {shaded} occluded pixels");
+                        if red < 100 || shaded < 100 {
+                            win.smoke_error = Some("Surface maps were not visible".into());
+                        }
+                        win.editor.scene.objects[0].mesh = Some(original_mesh);
                         win.editor.scene.lighting = lighting;
                         win.editor.scene.objects[0].material = Some(original);
                     }

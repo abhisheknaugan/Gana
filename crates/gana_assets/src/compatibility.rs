@@ -80,11 +80,20 @@ fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
         .enumerate()
     {
         let location = format!("Material {i}");
-        if !material["emissiveTexture"].is_null() {
-            add(location.clone(), "Emission texture is not imported".into());
-        }
-        if !material["occlusionTexture"].is_null() {
-            add(location.clone(), "Occlusion texture is not imported".into());
+        for (name, key) in [
+            ("Emissive", "emissiveTexture"),
+            ("Occlusion", "occlusionTexture"),
+        ] {
+            let info = &material[key];
+            if !info.is_null()
+                && (super::opt_num(&info["texCoord"], "texture coordinate set", 0)? != 0
+                    || !info["extensions"].is_null())
+            {
+                add(
+                    location.clone(),
+                    format!("{name} texture requires untransformed UV set zero"),
+                );
+            }
         }
         if material["alphaMode"]
             .as_str()
@@ -108,15 +117,15 @@ mod tests {
 
     #[test]
     fn reports_material_losses_and_required_extensions() {
-        let doc = json::parse(r#"{"asset":{"version":"2.0"},"extensionsRequired":["KHR_test"],"extensionsUsed":["KHR_test","KHR_other"],"materials":[{"emissiveFactor":[0,1,0],"emissiveTexture":{"index":0},"occlusionTexture":{"index":0},"alphaMode":"MASK","doubleSided":true},{}]}"#).unwrap();
+        let doc = json::parse(r#"{"asset":{"version":"2.0"},"extensionsRequired":["KHR_test"],"extensionsUsed":["KHR_test","KHR_other"],"materials":[{"emissiveFactor":[0,1,0],"emissiveTexture":{"index":0,"texCoord":1},"occlusionTexture":{"index":0},"alphaMode":"MASK","doubleSided":true},{}]}"#).unwrap();
         let notices = inspect(&doc).unwrap();
-        assert_eq!(notices.len(), 6);
+        assert_eq!(notices.len(), 5);
         assert_eq!(
             notices
                 .iter()
                 .filter(|n| n.location == "Material 0")
                 .count(),
-            4
+            3
         );
         assert!(notices[0].message.contains("prevents import"));
     }

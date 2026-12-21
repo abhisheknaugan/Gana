@@ -158,6 +158,9 @@ impl Mesh {
                     self.metallic_roughness_textures().to_vec(),
                 )?;
             }
+            if !self.surface_textures().is_empty() {
+                mesh = mesh.with_surface_textures(self.surface_textures().to_vec())?;
+            }
         }
         if !self.vertex_normals().is_empty() {
             mesh =
@@ -229,12 +232,21 @@ mod tests {
                 vec![Some(0)],
             )
             .unwrap()
+            .with_surface_textures(vec![crate::SurfaceTextures {
+                emissive: Some(0),
+                occlusion: Some(crate::OcclusionTexture {
+                    texture: 0,
+                    strength: 0.5,
+                }),
+            }])
+            .unwrap()
             .with_vertex_normals(normals)
             .unwrap();
         let (lod, _) = source.generate_lod(5).unwrap();
         assert_eq!(lod.materials(), source.materials());
         assert_eq!(lod.textures(), source.textures());
         assert_eq!(lod.material_textures(), &[Some(0)]);
+        assert_eq!(lod.surface_textures(), source.surface_textures());
         assert_eq!(lod.triangle_materials().len(), lod.triangles().len());
         for (p, uv) in lod.vertices().iter().zip(lod.texcoords()) {
             assert_eq!(*uv, [p[0] / 20., p[1] / 20.]);

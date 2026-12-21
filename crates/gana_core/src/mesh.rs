@@ -1,4 +1,4 @@
-use crate::{Material, NormalTexture, Scene, Texture, MAX_TEXTURE_BYTES};
+use crate::{Material, NormalTexture, Scene, SurfaceTextures, Texture, MAX_TEXTURE_BYTES};
 use std::{collections::HashSet, sync::Arc};
 
 pub const MAX_VERTICES: usize = 200_000;
@@ -20,6 +20,7 @@ pub struct Mesh {
     material_textures: Vec<Option<u32>>,
     normal_textures: Vec<Option<NormalTexture>>,
     metallic_roughness_textures: Vec<Option<u32>>,
+    surface_textures: Vec<SurfaceTextures>,
 }
 
 impl Mesh {
@@ -39,6 +40,7 @@ impl Mesh {
         heap.vec(&self.material_textures);
         heap.vec(&self.normal_textures);
         heap.vec(&self.metallic_roughness_textures);
+        heap.vec(&self.surface_textures);
     }
 
     /// Supply area-weighted normals for vertices without imported normals.
@@ -92,6 +94,7 @@ impl Mesh {
         result.material_textures = self.material_textures.clone();
         result.normal_textures = self.normal_textures.clone();
         result.metallic_roughness_textures = self.metallic_roughness_textures.clone();
+        result.surface_textures = self.surface_textures.clone();
         Ok(result)
     }
 
@@ -155,6 +158,7 @@ impl Mesh {
             material_textures: Vec::new(),
             normal_textures: Vec::new(),
             metallic_roughness_textures: Vec::new(),
+            surface_textures: Vec::new(),
         })
     }
     pub fn with_materials(
@@ -206,6 +210,7 @@ impl Mesh {
         self.material_textures = material_textures;
         self.normal_textures.clear();
         self.metallic_roughness_textures.clear();
+        self.surface_textures.clear();
         Ok(self)
     }
     /// glTF linear packed texture, with roughness in green and metallic in blue.
@@ -223,6 +228,28 @@ impl Mesh {
             return Err("Invalid metallic-roughness texture data".into());
         }
         self.metallic_roughness_textures = if slots.iter().any(Option::is_some) {
+            slots
+        } else {
+            Vec::new()
+        };
+        Ok(self)
+    }
+    pub fn with_surface_textures(mut self, slots: Vec<SurfaceTextures>) -> Result<Self, String> {
+        if self.textures.is_empty()
+            || slots.len() != self.materials.len()
+            || slots.iter().any(|s| {
+                s.emissive
+                    .is_some_and(|i| i as usize >= self.textures.len())
+                    || s.occlusion.is_some_and(|o| {
+                        o.texture as usize >= self.textures.len()
+                            || !o.strength.is_finite()
+                            || !(0.0..=1.0).contains(&o.strength)
+                    })
+            })
+        {
+            return Err("Invalid surface texture data".into());
+        }
+        self.surface_textures = if slots.iter().any(|s| *s != SurfaceTextures::default()) {
             slots
         } else {
             Vec::new()
@@ -306,6 +333,9 @@ impl Mesh {
     }
     pub fn metallic_roughness_textures(&self) -> &[Option<u32>] {
         &self.metallic_roughness_textures
+    }
+    pub fn surface_textures(&self) -> &[SurfaceTextures] {
+        &self.surface_textures
     }
     pub fn texcoords(&self) -> &[[f32; 2]] {
         &self.texcoords
@@ -481,6 +511,25 @@ impl Mesh {
             byte(0xfb);
             for slot in &self.metallic_roughness_textures {
                 for b in slot.unwrap_or(u32::MAX).to_le_bytes() {
+                    byte(b);
+                }
+            }
+        }
+        if !self.surface_textures.is_empty() {
+            byte(0xfa);
+            for slot in &self.surface_textures {
+                for b in slot.emissive.unwrap_or(u32::MAX).to_le_bytes() {
+                    byte(b);
+                }
+                for b in slot.occlusion.map_or(u32::MAX, |o| o.texture).to_le_bytes() {
+                    byte(b);
+                }
+                for b in slot
+                    .occlusion
+                    .map_or(1., |o| o.strength)
+                    .to_bits()
+                    .to_le_bytes()
+                {
                     byte(b);
                 }
             }

@@ -1,6 +1,7 @@
 use crate::{
     mesh::{MAX_TRIANGLES, MAX_VERTICES},
-    Material, Mesh, MeshAsset, NormalTexture, Texture, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE,
+    Material, Mesh, MeshAsset, NormalTexture, OcclusionTexture, SurfaceTextures, Texture,
+    MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE,
 };
 use std::fmt::Write;
 
@@ -95,6 +96,16 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
         }
+        if let Some(surface) = asset.mesh.surface_textures().get(i) {
+            write!(
+                out,
+                " s {} {} {:08x}",
+                surface.emissive.map_or(-1, i64::from),
+                surface.occlusion.map_or(-1, |o| i64::from(o.texture)),
+                surface.occlusion.map_or(1., |o| o.strength).to_bits()
+            )
+            .map_err(|e| e.to_string())?;
+        }
         write_emissive(out, material)?;
         out.push('\n');
     }
@@ -145,12 +156,14 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
 pub fn decode<'a>(
     header: &str,
     lines: &mut impl Iterator<Item = &'a str>,
-    has_materials: bool,
-    has_textures: bool,
-    has_normals: bool,
-    has_vertex_normals: bool,
-    has_metallic_roughness: bool,
+    version: u32,
 ) -> Result<MeshAsset, String> {
+    let has_materials = version >= 4;
+    let has_textures = version >= 5;
+    let has_normals = version >= 6;
+    let has_vertex_normals = version >= 7;
+    let has_metallic_roughness = version >= 11;
+    let has_surface_textures = version >= 30;
     let invalid = || "Invalid mesh data".to_string();
     let fields: Vec<_> = header.split_whitespace().collect();
     if fields.len()
@@ -216,6 +229,7 @@ pub fn decode<'a>(
     let mut material_textures = Vec::with_capacity(nm);
     let mut normal_textures = Vec::with_capacity(nm);
     let mut metallic_roughness = Vec::with_capacity(nm);
+    let mut surfaces = Vec::with_capacity(nm);
     for _ in 0..nm {
         let mut parts: Vec<_> = lines
             .next()
@@ -230,6 +244,29 @@ pub fn decode<'a>(
         } else {
             None
         };
+        if has_surface_textures && parts.len() >= 5 && parts[parts.len() - 4] == "s" {
+            let data = parts.split_off(parts.len() - 4);
+            let index = |s: &str| -> Result<Option<u32>, String> {
+                let n = s.parse::<i64>().map_err(|_| invalid())?;
+                if n == -1 {
+                    Ok(None)
+                } else if n >= 0 && n < nx as i64 {
+                    Ok(Some(n as u32))
+                } else {
+                    Err(invalid())
+                }
+            };
+            let strength = f32::from_bits(u32::from_str_radix(data[3], 16).map_err(|_| invalid())?);
+            if !strength.is_finite() || !(0.0..=1.0).contains(&strength) {
+                return Err(invalid());
+            }
+            surfaces.push(SurfaceTextures {
+                emissive: index(data[1])?,
+                occlusion: index(data[2])?.map(|texture| OcclusionTexture { texture, strength }),
+            });
+        } else {
+            surfaces.push(SurfaceTextures::default());
+        }
         let material_index = materials.len();
         if nx > 0 {
             if parts.len()
@@ -383,6 +420,9 @@ pub fn decode<'a>(
         }
         if has_metallic_roughness {
             mesh = mesh.with_metallic_roughness_textures(metallic_roughness)?;
+        }
+        if has_surface_textures {
+            mesh = mesh.with_surface_textures(surfaces)?;
         }
     }
     if has_vertex_data {

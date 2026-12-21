@@ -1,5 +1,8 @@
 use crate::{HlodGroup, HlodTree};
-use gana_core::{Affine, Material, Mesh, NormalTexture, Scene, MAX_TRIANGLES, MAX_VERTICES};
+use gana_core::{
+    Affine, Material, Mesh, NormalTexture, OcclusionTexture, Scene, SurfaceTextures, MAX_TRIANGLES,
+    MAX_VERTICES,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -7,6 +10,14 @@ pub struct HlodBakeReport {
     pub objects: usize,
     pub vertices: usize,
     pub triangles: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct MaterialBindings {
+    color: Option<u32>,
+    normal: Option<NormalTexture>,
+    packed: Option<u32>,
+    surface: SurfaceTextures,
 }
 
 fn cube() -> Result<Mesh, String> {
@@ -110,7 +121,7 @@ pub fn bake_hlod_proxy(scene: &Scene, group: &HlodGroup) -> Result<(Mesh, HlodBa
     let mut materials = Vec::new();
     let mut slots = Vec::new();
     let mut textures: Vec<gana_core::Texture> = Vec::new();
-    let mut bindings: Vec<(Option<u32>, Option<NormalTexture>, Option<u32>)> = Vec::new();
+    let mut bindings: Vec<MaterialBindings> = Vec::new();
     let builtin = cube()?;
     for &id in &group.objects {
         if !seen.insert(id) || dynamic.contains(&id) {
@@ -193,7 +204,20 @@ pub fn bake_hlod_proxy(scene: &Scene, group: &HlodGroup) -> Result<(Mesh, HlodBa
                 .copied()
                 .flatten()
                 .map(|t| texture_map[t as usize]);
-            let binding = (color, normal, packed);
+            let surface = mesh.surface_textures().get(i).copied().unwrap_or_default();
+            let surface = SurfaceTextures {
+                emissive: surface.emissive.map(|t| texture_map[t as usize]),
+                occlusion: surface.occlusion.map(|o| OcclusionTexture {
+                    texture: texture_map[o.texture as usize],
+                    strength: o.strength,
+                }),
+            };
+            let binding = MaterialBindings {
+                color,
+                normal,
+                packed,
+                surface,
+            };
             let slot = (0..materials.len())
                 .find(|&j| materials[j] == material && bindings[j] == binding)
                 .unwrap_or_else(|| {
@@ -227,9 +251,10 @@ pub fn bake_hlod_proxy(scene: &Scene, group: &HlodGroup) -> Result<(Mesh, HlodBa
         .with_materials(materials, slots)?;
     if !textures.is_empty() {
         mesh = mesh
-            .with_textures(uv, textures, bindings.iter().map(|b| b.0).collect())?
-            .with_normal_textures(bindings.iter().map(|b| b.1).collect())?
-            .with_metallic_roughness_textures(bindings.iter().map(|b| b.2).collect())?;
+            .with_textures(uv, textures, bindings.iter().map(|b| b.color).collect())?
+            .with_normal_textures(bindings.iter().map(|b| b.normal).collect())?
+            .with_metallic_roughness_textures(bindings.iter().map(|b| b.packed).collect())?
+            .with_surface_textures(bindings.iter().map(|b| b.surface).collect())?;
     }
     Ok((mesh, report))
 }
@@ -298,6 +323,14 @@ mod tests {
             vec![texture.clone()],
             vec![Some(0)],
         )
+        .unwrap()
+        .with_surface_textures(vec![SurfaceTextures {
+            emissive: Some(0),
+            occlusion: Some(OcclusionTexture {
+                texture: 0,
+                strength: 0.4,
+            }),
+        }])
         .unwrap();
         let mut scene = Scene::default();
         let id = scene
@@ -309,6 +342,16 @@ mod tests {
         let (result, _) = bake_hlod_proxy(&scene, &group(vec![1, 2])).unwrap();
         assert_eq!(result.textures(), &[texture]);
         assert_eq!(result.material_textures(), &[Some(0)]);
+        assert_eq!(
+            result.surface_textures(),
+            &[SurfaceTextures {
+                emissive: Some(0),
+                occlusion: Some(OcclusionTexture {
+                    texture: 0,
+                    strength: 0.4
+                }),
+            }]
+        );
         assert_eq!(result.texcoords().len(), 6);
         assert!(bake_hlod_proxy(&scene, &group(vec![1, 1])).is_err());
         assert!(bake_hlod_proxy(&scene, &group(vec![3])).is_err());

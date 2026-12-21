@@ -1,10 +1,10 @@
 use super::digest;
 use gana_core::{
-    Material, Mesh, MeshAsset, NormalTexture, Texture, MAX_TEXTURE_BYTES, MAX_TRIANGLES,
-    MAX_VERTICES,
+    Material, Mesh, MeshAsset, NormalTexture, OcclusionTexture, SurfaceTextures, Texture,
+    MAX_TEXTURE_BYTES, MAX_TRIANGLES, MAX_VERTICES,
 };
 
-const MAGIC: &[u8; 8] = b"GANAIC05";
+const MAGIC: &[u8; 8] = b"GANAIC06";
 pub(super) const MAX_PRODUCT: usize = 64 * 1024 * 1024;
 
 fn word(out: &mut Vec<u8>, v: u32) {
@@ -68,6 +68,12 @@ pub(super) fn encode(asset: &MeshAsset, key: &str) -> Result<Vec<u8>, String> {
     count(&mut data, mesh.metallic_roughness_textures().len());
     for v in mesh.metallic_roughness_textures() {
         word(&mut data, v.unwrap_or(u32::MAX));
+    }
+    count(&mut data, mesh.surface_textures().len());
+    for v in mesh.surface_textures() {
+        word(&mut data, v.emissive.unwrap_or(u32::MAX));
+        word(&mut data, v.occlusion.map_or(u32::MAX, |o| o.texture));
+        word(&mut data, v.occlusion.map_or(1., |o| o.strength).to_bits());
     }
     if data.len() + 88 > MAX_PRODUCT || key.len() != 64 {
         return Err("Invalid or oversized cache product".into());
@@ -173,6 +179,20 @@ pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
+    let n = r.count(4096)?;
+    let mut surfaces = Vec::with_capacity(n);
+    for _ in 0..n {
+        let emissive = r.word()?;
+        let texture = r.word()?;
+        let strength = f32::from_bits(r.word()?);
+        if !strength.is_finite() || !(0.0..=1.0).contains(&strength) {
+            return None;
+        }
+        surfaces.push(SurfaceTextures {
+            emissive: (emissive != u32::MAX).then_some(emissive),
+            occlusion: (texture != u32::MAX).then_some(OcclusionTexture { texture, strength }),
+        });
+    }
     if !r.0.is_empty() {
         return None;
     }
@@ -186,10 +206,14 @@ pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
                 .with_metallic_roughness_textures(metallic_roughness)
                 .ok()?;
         }
+        if !surfaces.is_empty() {
+            mesh = mesh.with_surface_textures(surfaces).ok()?;
+        }
     } else if !uv.is_empty()
         || !slots.is_empty()
         || !normals.is_empty()
         || !metallic_roughness.is_empty()
+        || !surfaces.is_empty()
     {
         return None;
     }

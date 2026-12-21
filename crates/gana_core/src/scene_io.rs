@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 29";
+const HEADER: &str = "gana-scene 30";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
@@ -265,7 +265,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 29,
+        Some(HEADER) => 30,
+        Some("gana-scene 29") => 29,
         Some("gana-scene 28") => 28,
         Some("gana-scene 27") => 27,
         Some("gana-scene 26") => 26,
@@ -527,15 +528,9 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             continue;
         }
         if version >= 3 && line.starts_with("mesh ") {
-            scene.assets.push(mesh_io::decode(
-                line,
-                &mut lines,
-                version >= 4,
-                version >= 5,
-                version >= 6,
-                version >= 7,
-                version >= 11,
-            )?);
+            scene
+                .assets
+                .push(mesh_io::decode(line, &mut lines, version)?);
             continue;
         }
         if version >= 10 && line.starts_with("source ") {
@@ -771,7 +766,7 @@ mod tests {
         let legacy = text
             .lines()
             .map(|line| {
-                if line == "gana-scene 29" {
+                if line == "gana-scene 30" {
                     "gana-scene 28"
                 } else if line.starts_with("object ") {
                     line.split_once(" e ").map_or(line, |(prefix, _)| prefix)

@@ -65,6 +65,11 @@ const FRAGMENT: &str = r#"
 uniform sampler2D base_map;
 uniform sampler2D normal_map;
 uniform sampler2D metallic_roughness_map;
+uniform sampler2D emissive_map;
+uniform sampler2D occlusion_map;
+uniform int has_emissive_map;
+uniform int has_occlusion_map;
+uniform float occlusion_strength;
 uniform int has_metallic_roughness;
 uniform int has_base;
 uniform int has_normal;
@@ -263,7 +268,12 @@ void main() {
     reflected = mix(reflected, (ground + sky) * 0.5, r * r);
     vec3 indirect = ambient * (color * (1.0 - m) * irradiance
         + fresnel_schlick(nv, f0) * reflected * mix(0.25, 1.0, m));
-    vec3 hdr = max(direct + indirect + emissive, vec3(0.0)) * exp2(exposure);
+    float occlusion = 1.0;
+    if (has_occlusion_map != 0)
+        occlusion = mix(1.0, texture2D(occlusion_map, uv).r, occlusion_strength);
+    vec3 emission = emissive;
+    if (has_emissive_map != 0) emission *= srgb_to_linear(texture2D(emissive_map, uv).rgb);
+    vec3 hdr = max(direct + indirect * occlusion + emission, vec3(0.0)) * exp2(exposure);
     // Compress highlights above the knee while preserving their color ratios.
     float peak = max(hdr.r, max(hdr.g, hdr.b));
     if (peak > 0.8) {
@@ -306,6 +316,11 @@ struct Api {
     base_map: i32,
     normal_map: i32,
     metallic_roughness_map: i32,
+    emissive_map: i32,
+    occlusion_map: i32,
+    has_emissive_map: i32,
+    has_occlusion_map: i32,
+    occlusion_strength: i32,
     has_metallic_roughness: i32,
     has_base: i32,
     has_normal: i32,
@@ -481,6 +496,11 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         base_map: loc("base_map"),
         normal_map: loc("normal_map"),
         metallic_roughness_map: loc("metallic_roughness_map"),
+        emissive_map: loc("emissive_map"),
+        occlusion_map: loc("occlusion_map"),
+        has_emissive_map: loc("has_emissive_map"),
+        has_occlusion_map: loc("has_occlusion_map"),
+        occlusion_strength: loc("occlusion_strength"),
         has_metallic_roughness: loc("has_metallic_roughness"),
         has_base: loc("has_base"),
         has_normal: loc("has_normal"),
@@ -642,6 +662,9 @@ pub struct PreviewTextures {
     pub normal: Option<NormalTexture>,
     pub normal_id: Option<u32>,
     pub metallic_roughness_id: Option<u32>,
+    pub emissive_id: Option<u32>,
+    pub occlusion_id: Option<u32>,
+    pub occlusion_strength: f32,
     pub has_base: bool,
 }
 
@@ -686,6 +709,24 @@ pub fn enable_mode(
                 (api.active_texture)(0x84c0);
             }
             (api.uniform1i)(api.metallic_roughness_map, 3);
+            for (unit, id) in [(6, textures.emissive_id), (7, textures.occlusion_id)] {
+                if let Some(id) = id {
+                    (api.active_texture)(0x84c0 + unit);
+                    glBindTexture(0x0de1, id);
+                }
+            }
+            (api.active_texture)(0x84c0);
+            (api.uniform1i)(api.emissive_map, 6);
+            (api.uniform1i)(api.occlusion_map, 7);
+            (api.uniform1i)(
+                api.has_emissive_map,
+                i32::from(textures.emissive_id.is_some()),
+            );
+            (api.uniform1i)(
+                api.has_occlusion_map,
+                i32::from(textures.occlusion_id.is_some()),
+            );
+            (api.uniform1f)(api.occlusion_strength, textures.occlusion_strength);
             (api.uniform1i)(
                 api.has_metallic_roughness,
                 i32::from(textures.metallic_roughness_id.is_some()),

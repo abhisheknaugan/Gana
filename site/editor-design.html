@@ -5,6 +5,7 @@
 <div class="layout"><aside><span class="eyebrow">Documentation</span><nav aria-label="Documentation"><a href="guide.html">Getting started</a><a href="windows-setup.html">Windows setup</a><a href="editor-design.html" aria-current="page">Editor</a><a href="asset-import.html">Asset import</a><a href="architecture.html">Architecture</a><a href="roadmap.html">Roadmap</a><a href="open-source-survey.html">Open-source survey</a></nav></aside>
 <main><h1 id="editor-design">Editor design</h1>
 <p>The material inspector exposes linear RGB emission alongside base color, roughness and metallic factors. Editing a field creates an undoable object override across all material slots.</p>
+<p>Imported emissive and occlusion textures remain attached to their source material slots when an object factor override is applied.</p>
 <p>The editor should be easy to understand and leave most of the screen for the viewport.</p>
 <h2 id="appearance">Appearance</h2>
 <ul>

@@ -1,6 +1,52 @@
 use super::*;
 
 #[test]
+fn surface_maps_survive_import_cache_scene_and_validate_strength() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/normal-quad.gltf");
+    let mut doc = parse_json(&std::fs::read(path).unwrap()).unwrap();
+    let buffers = load_buffers(&doc, None, SourceFiles::Live(Path::new("."))).unwrap();
+    doc["materials"][0]["emissiveTexture"] = json::parse(r#"{"index":0}"#).unwrap();
+    doc["materials"][0]["occlusionTexture"] = json::parse(r#"{"index":0,"strength":0.4}"#).unwrap();
+    let asset = convert(
+        &doc,
+        &buffers,
+        "Surface".into(),
+        SourceFiles::Live(Path::new(".")),
+    )
+    .unwrap();
+    let maps = asset.mesh.surface_textures()[0];
+    assert!(maps.emissive.is_some());
+    assert_eq!(maps.occlusion.unwrap().strength, 0.4);
+    let key = "c".repeat(64);
+    let product = cache_product::encode(&asset, &key).unwrap();
+    assert_eq!(
+        cache_product::decode(&product, &key, "Surface").unwrap(),
+        asset
+    );
+    let mut scene = Scene::default();
+    scene.add_asset(asset.clone()).unwrap();
+    assert_eq!(
+        scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
+        scene
+    );
+    assert!((*asset.mesh)
+        .clone()
+        .with_surface_textures(vec![SurfaceTextures {
+            emissive: Some(u32::MAX),
+            occlusion: None,
+        }])
+        .is_err());
+    doc["materials"][0]["occlusionTexture"]["strength"] = 2.into();
+    assert!(convert(
+        &doc,
+        &buffers,
+        "Invalid".into(),
+        SourceFiles::Live(Path::new("."))
+    )
+    .is_err());
+}
+
+#[test]
 fn emissive_factor_survives_import_cache_and_scene() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/normal-quad.gltf");
     let bytes = std::fs::read(path).unwrap();
@@ -292,7 +338,7 @@ fn reads_version_four_material_scenes() {
     scene.add_asset(import_gltf(&path).unwrap()).unwrap();
     let encoded = scene_io::encode(&scene).unwrap();
     let mut lines = encoded.lines();
-    assert_eq!(lines.next(), Some("gana-scene 29"));
+    assert_eq!(lines.next(), Some("gana-scene 30"));
     let mut legacy = String::from("gana-scene 4\n");
     for line in lines {
         if line.starts_with("lighting ") {

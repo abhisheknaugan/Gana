@@ -670,12 +670,25 @@ fn bind_mesh_material(
         })
         .and_then(|s| texture_id(asset, Some(s as usize), TextureUsage::Data));
     let base_id = texture_id(asset, texture, TextureUsage::Color);
+    let surface = slot
+        .and_then(|s| asset.mesh.surface_textures().get(s as usize))
+        .copied()
+        .unwrap_or_default();
+    let emissive_id = surface
+        .emissive
+        .and_then(|s| texture_id(asset, Some(s as usize), TextureUsage::Color));
+    let occlusion_id = surface
+        .occlusion
+        .and_then(|o| texture_id(asset, Some(o.texture as usize), TextureUsage::Data));
     bind_texture(base_id);
     let shader = normal_preview::enable_mode(
         normal_preview::PreviewTextures {
             normal,
             normal_id,
             metallic_roughness_id,
+            emissive_id,
+            occlusion_id,
+            occlusion_strength: surface.occlusion.map_or(1., |o| o.strength),
             has_base: base_id.is_some(),
         },
         material,

@@ -78,3 +78,17 @@ pub struct NormalTexture {
     pub texture: u32,
     pub scale: f32,
 }
+
+/// glTF occlusion uses the red channel and blends with unoccluded lighting.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OcclusionTexture {
+    pub texture: u32,
+    pub strength: f32,
+}
+
+/// Additional per-material texture bindings using the first UV set.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SurfaceTextures {
+    pub emissive: Option<u32>,
+    pub occlusion: Option<OcclusionTexture>,
+}
