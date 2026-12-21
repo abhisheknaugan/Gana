@@ -11,6 +11,32 @@ pub type Gizmo = (ScreenPoint, [ScreenPoint; 3]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    UiNew,
+    UiOpen,
+    UiSave,
+    UiBind,
+    UiEditScene,
+    UiUnbind,
+    UiPanel,
+    UiLabel,
+    UiButton,
+    UiNext,
+    UiParent,
+    UiDelete,
+    UiLayout,
+    UiText,
+    UiWidth,
+    UiHeight,
+    UiX,
+    UiY,
+    UiPadding,
+    UiGap,
+    UiRed,
+    UiGreen,
+    UiBlue,
+    UiAlpha,
+    UiVisible,
+    UiEnabled,
     PlayScene,
     ExportPlayer,
     PreviewAudio,
@@ -192,7 +218,33 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 179] = [
+pub const COMMANDS: [(Command, &str, &str); 205] = [
+    (Command::UiNew, "New UI document", ""),
+    (Command::UiOpen, "Open UI document", ""),
+    (Command::UiSave, "Save UI document", ""),
+    (Command::UiBind, "Bind UI to scene", ""),
+    (Command::UiEditScene, "Edit scene UI", ""),
+    (Command::UiUnbind, "Remove scene UI", ""),
+    (Command::UiPanel, "Add UI panel", ""),
+    (Command::UiLabel, "Add UI label", ""),
+    (Command::UiButton, "Add UI button", ""),
+    (Command::UiNext, "Select next UI node", ""),
+    (Command::UiParent, "Select UI parent", ""),
+    (Command::UiDelete, "Delete UI node", ""),
+    (Command::UiLayout, "Cycle UI panel layout", ""),
+    (Command::UiText, "Edit UI text", ""),
+    (Command::UiWidth, "Edit UI width", ""),
+    (Command::UiHeight, "Edit UI height", ""),
+    (Command::UiX, "Edit UI X offset", ""),
+    (Command::UiY, "Edit UI Y offset", ""),
+    (Command::UiPadding, "Edit UI padding", ""),
+    (Command::UiGap, "Edit UI gap", ""),
+    (Command::UiRed, "Edit UI red", ""),
+    (Command::UiGreen, "Edit UI green", ""),
+    (Command::UiBlue, "Edit UI blue", ""),
+    (Command::UiAlpha, "Edit UI alpha", ""),
+    (Command::UiVisible, "Toggle UI visibility", ""),
+    (Command::UiEnabled, "Toggle UI enabled", ""),
     (
         Command::SaveNavigationPreview,
         "Save terrain navigation",
@@ -538,6 +590,8 @@ pub enum Field {
     PointLight(usize),
     SpotLight(usize),
     Audio(usize),
+    UiText,
+    UiValue(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -570,6 +624,7 @@ pub struct Editor {
     pub hidden_objects: HashSet<u64>,
     pub world_cell_size: f64,
     pub graph: crate::graph_editor::GraphEditor,
+    pub ui: crate::ui_editor::UiEditor,
     pub physics_debug: bool,
     pub play: Option<gana_runtime::PlaySession>,
     pub play_rig: gana_runtime::CameraRig,
@@ -639,6 +694,7 @@ impl Default for Editor {
             hidden_objects: HashSet::new(),
             world_cell_size: 128.,
             graph: Default::default(),
+            ui: Default::default(),
             physics_debug: false,
             play: None,
             play_rig: Default::default(),
@@ -775,6 +831,39 @@ impl Editor {
         let scale = if larger { 2. } else { 0.5 };
         self.world_cell_size = (self.world_cell_size * scale).clamp(16., 4096.);
         self.status = format!("World cell size: {} units", self.world_cell_size);
+    }
+
+    pub fn bind_ui(&mut self) -> Result<(), String> {
+        let text = self.ui.document.encode()?;
+        if self.scene.visual_ui.as_ref() != Some(&text) {
+            self.checkpoint();
+            self.scene.visual_ui = Some(text);
+        }
+        Ok(())
+    }
+
+    pub fn edit_scene_ui(&mut self) -> Result<(), String> {
+        let text = self
+            .scene
+            .visual_ui
+            .as_deref()
+            .ok_or("Scene has no UI document")?;
+        let document = gana_runtime::UiDocument::decode(text)?;
+        let selected = document
+            .nodes
+            .iter()
+            .find(|n| n.parent.is_none())
+            .ok_or("Missing UI root")?
+            .id;
+        self.ui = crate::ui_editor::UiEditor { document, selected };
+        Ok(())
+    }
+
+    pub fn unbind_ui(&mut self) {
+        if self.scene.visual_ui.is_some() {
+            self.checkpoint();
+            self.scene.visual_ui = None;
+        }
     }
 
     pub fn bind_graph(&mut self) -> Result<(), String> {
@@ -2554,6 +2643,29 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if field == Field::UiText {
+            if let Some(text) = self.ui.text() {
+                self.edit = Some(Edit {
+                    field,
+                    text: text.into(),
+                    replace: true,
+                });
+                self.status = "Edit UI text (Enter to apply)".into();
+            } else {
+                self.status = "Select a UI label or button".into();
+            }
+            return;
+        }
+        if let Field::UiValue(index) = field {
+            let text = self.ui.value(index).unwrap_or(0.).to_string();
+            self.edit = Some(Edit {
+                field,
+                text,
+                replace: true,
+            });
+            self.status = "Edit UI value (Enter to apply)".into();
+            return;
+        }
         if let Field::Audio(channel) = field {
             let Some(index) = self.selected_audio_index() else {
                 self.status = "Select an object with audio first".into();
@@ -2646,7 +2758,9 @@ impl Editor {
                 | Field::Lighting(_)
                 | Field::PointLight(_)
                 | Field::SpotLight(_)
-                | Field::Audio(_) => unreachable!(),
+                | Field::Audio(_)
+                | Field::UiText
+                | Field::UiValue(_) => unreachable!(),
             };
             self.edit = Some(Edit {
                 field,
@@ -2871,8 +2985,13 @@ impl Editor {
                     edit.text.pop();
                 }
             } else if !ch.is_control()
-                && edit.text.len() < 128
-                && (matches!(edit.field, Field::Name | Field::AssetSearch)
+                && edit.text.len()
+                    < if edit.field == Field::UiText {
+                        4096
+                    } else {
+                        128
+                    }
+                && (matches!(edit.field, Field::Name | Field::AssetSearch | Field::UiText)
                     || "0123456789.-+eE".contains(ch))
             {
                 if edit.replace {
@@ -2888,6 +3007,25 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if edit.field == Field::UiText {
+            self.status = match self.ui.set_text(edit.text) {
+                Ok(()) => "UI text updated".into(),
+                Err(error) => error,
+            };
+            return;
+        }
+        if let Field::UiValue(index) = edit.field {
+            self.status = match edit
+                .text
+                .parse::<f32>()
+                .map_err(|_| "Invalid UI value".to_string())
+                .and_then(|value| self.ui.set_value(index, value))
+            {
+                Ok(()) => "UI value updated".into(),
+                Err(error) => error,
+            };
+            return;
+        }
         if let Field::Audio(channel) = edit.field {
             let Some(index) = self.selected_audio_index() else {
                 return;
@@ -3575,6 +3713,33 @@ fn snap_value(value: f32, step: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_ui_binding_and_value_edits_support_undo() {
+        let mut editor = Editor::default();
+        editor
+            .ui
+            .add(gana_runtime::UiContent::Button("Start".into()))
+            .unwrap();
+        editor.begin_edit(Field::UiValue(0));
+        editor.edit_char('2');
+        editor.edit_char('0');
+        editor.commit_edit();
+        assert_eq!(editor.ui.value(0), Some(20.));
+        editor.begin_edit(Field::UiText);
+        editor.edit_char('G');
+        editor.commit_edit();
+        assert_eq!(editor.ui.text(), Some("G"));
+        editor.bind_ui().unwrap();
+        assert!(editor.scene.visual_ui.is_some());
+        editor.undo();
+        assert!(editor.scene.visual_ui.is_none());
+        editor.redo();
+        editor.edit_scene_ui().unwrap();
+        assert_eq!(editor.ui.document.nodes.len(), 2);
+        editor.unbind_ui();
+        assert!(editor.scene.visual_ui.is_none());
+    }
 
     #[test]
     fn terrain_navigation_preview_requires_a_selected_terrain() {

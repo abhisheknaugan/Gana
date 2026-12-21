@@ -37,6 +37,8 @@ mod texture_upload;
 #[cfg(any(windows, test))]
 mod tooltip;
 #[cfg(any(windows, test))]
+mod ui_editor;
+#[cfg(any(windows, test))]
 mod visibility;
 #[cfg(windows)]
 mod windows;

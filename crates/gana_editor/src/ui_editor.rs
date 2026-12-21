@@ -1,0 +1,224 @@
+use gana_runtime::{UiContent, UiDocument, UiLayout, UiLength, UiNode};
+
+/// Editable copy. Binding takes a validated snapshot into the scene.
+pub struct UiEditor {
+    pub document: UiDocument,
+    pub selected: u64,
+}
+
+impl Default for UiEditor {
+    fn default() -> Self {
+        let mut root = UiNode::panel(1, None);
+        root.layout = UiLayout::Column;
+        root.color = [0.; 4];
+        Self {
+            document: UiDocument { nodes: vec![root] },
+            selected: 1,
+        }
+    }
+}
+
+impl UiEditor {
+    pub fn selected_node(&self) -> Option<&UiNode> {
+        self.document.nodes.iter().find(|n| n.id == self.selected)
+    }
+
+    pub fn add(&mut self, content: UiContent) -> Result<u64, String> {
+        let selected = self.selected_node().ok_or("Select a UI node")?;
+        let parent = if matches!(selected.content, UiContent::Panel) {
+            selected.id
+        } else {
+            selected.parent.ok_or("Select a panel")?
+        };
+        let id = self
+            .document
+            .nodes
+            .iter()
+            .map(|n| n.id)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or("UI node ID limit reached")?;
+        let mut node = UiNode::panel(id, Some(parent));
+        node.size = match content {
+            UiContent::Panel => [UiLength::Pixels(300.), UiLength::Pixels(160.)],
+            UiContent::Label(_) => [UiLength::Pixels(240.), UiLength::Pixels(32.)],
+            UiContent::Button(_) => [UiLength::Pixels(160.), UiLength::Pixels(40.)],
+            UiContent::Image(_) => [UiLength::Pixels(128.); 2],
+        };
+        node.color = [0.2, 0.25, 0.32, 1.];
+        node.content = content;
+        self.document.nodes.push(node);
+        if let Err(error) = self.document.validate() {
+            self.document.nodes.pop();
+            return Err(error);
+        }
+        self.selected = id;
+        Ok(id)
+    }
+
+    pub fn next(&mut self) {
+        let nodes = &self.document.nodes;
+        if let Some(index) = nodes.iter().position(|n| n.id == self.selected) {
+            self.selected = nodes[(index + 1) % nodes.len()].id;
+        }
+    }
+
+    pub fn parent(&mut self) {
+        if let Some(parent) = self.selected_node().and_then(|n| n.parent) {
+            self.selected = parent;
+        }
+    }
+
+    pub fn delete(&mut self) -> Result<(), String> {
+        let parent = self
+            .selected_node()
+            .and_then(|n| n.parent)
+            .ok_or("Cannot delete the UI root")?;
+        let mut removed = std::collections::HashSet::from([self.selected]);
+        loop {
+            let before = removed.len();
+            for n in &self.document.nodes {
+                if n.parent.is_some_and(|p| removed.contains(&p)) {
+                    removed.insert(n.id);
+                }
+            }
+            if before == removed.len() {
+                break;
+            }
+        }
+        self.document.nodes.retain(|n| !removed.contains(&n.id));
+        self.selected = parent;
+        Ok(())
+    }
+
+    pub fn cycle_layout(&mut self) -> Result<(), String> {
+        let node = self
+            .document
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == self.selected)
+            .ok_or("Select a UI node")?;
+        if !matches!(node.content, UiContent::Panel) {
+            return Err("Select a UI panel".into());
+        }
+        node.layout = match node.layout {
+            UiLayout::Overlay => UiLayout::Row,
+            UiLayout::Row => UiLayout::Column,
+            UiLayout::Column => UiLayout::Overlay,
+        };
+        Ok(())
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        match &self.selected_node()?.content {
+            UiContent::Label(s) | UiContent::Button(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn set_text(&mut self, text: String) -> Result<(), String> {
+        let node = self
+            .document
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == self.selected)
+            .ok_or("Select a UI node")?;
+        let old = node.content.clone();
+        match &mut node.content {
+            UiContent::Label(s) | UiContent::Button(s) => *s = text,
+            _ => return Err("Select a UI label or button".into()),
+        }
+        if let Err(error) = self.document.validate() {
+            self.document
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == self.selected)
+                .unwrap()
+                .content = old;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn value(&self, field: usize) -> Option<f32> {
+        let node = self.selected_node()?;
+        match field {
+            0 | 1 => match node.size[field] {
+                UiLength::Pixels(v) => Some(v),
+                _ => None,
+            },
+            2 | 3 => Some(node.offset[field - 2]),
+            4 => Some(node.padding),
+            5 => Some(node.gap),
+            6..=9 => Some(node.color[field - 6]),
+            _ => None,
+        }
+    }
+
+    pub fn set_value(&mut self, field: usize, value: f32) -> Result<(), String> {
+        let node = self
+            .document
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == self.selected)
+            .ok_or("Select a UI node")?;
+        let old = node.clone();
+        match field {
+            0 | 1 => node.size[field] = UiLength::Pixels(value),
+            2 | 3 => node.offset[field - 2] = value,
+            4 => node.padding = value,
+            5 => node.gap = value,
+            6..=9 => node.color[field - 6] = value,
+            _ => return Err("Invalid UI field".into()),
+        }
+        if let Err(error) = self.document.validate() {
+            *self
+                .document
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == self.selected)
+                .unwrap() = old;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn toggle(&mut self, enabled: bool) -> Result<(), String> {
+        let node = self
+            .document
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == self.selected)
+            .ok_or("Select a UI node")?;
+        if enabled {
+            node.enabled = !node.enabled;
+        } else {
+            node.visible = !node.visible;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn author_ui_hierarchy_and_validate_edits() {
+        let mut editor = UiEditor::default();
+        let panel = editor.add(UiContent::Panel).unwrap();
+        let button = editor.add(UiContent::Button("Start".into())).unwrap();
+        assert_eq!(editor.selected, button);
+        editor.set_text("Play".into()).unwrap();
+        assert!(editor.set_text("x".repeat(4097)).is_err());
+        assert_eq!(editor.text(), Some("Play"));
+        editor.parent();
+        assert_eq!(editor.selected, panel);
+        editor.cycle_layout().unwrap();
+        editor.delete().unwrap();
+        assert_eq!(editor.document.nodes.len(), 1);
+        assert!(editor.delete().is_err());
+        editor.document.validate().unwrap();
+    }
+}

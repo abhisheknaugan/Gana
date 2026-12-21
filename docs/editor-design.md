@@ -108,3 +108,9 @@ Use Edit audio gain, Edit audio pitch, Edit audio minimum distance or Edit audio
 Search Export world index to save the current scene object bounds as a .gana-index file. Increase world cell size and Decrease world cell size change the export size for this editor session. Export does not create cell scenes.
 
 Search Export world bundle and choose a parent folder. The editor creates a new Gana World directory using the current cell size. Existing directories are never overwritten. The export runs on the editor thread and may take time for large scenes.
+
+## UI documents
+
+Search for New UI document, Add UI panel, Add UI label or Add UI button. New nodes are added under the selected panel or alongside the selected control. Select next UI node and Select UI parent change the selection. Edit UI text, width, height, offsets, padding, gap and color with the corresponding commands. Cycle UI panel layout switches between overlay, row and column.
+
+Open and save standalone .gana-ui documents with the UI document commands. Bind UI to scene stores a validated snapshot with undo support. After further edits, bind again to update the scene. Edit scene UI restores the scene copy. The player display and input integration are still in progress.

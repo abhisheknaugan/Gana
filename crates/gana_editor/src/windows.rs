@@ -845,6 +845,114 @@ fn graph_file(hwnd: Handle, e: &mut Editor, save: bool) {
     }
 }
 
+fn ui_document_command(hwnd: Handle, e: &mut Editor, command: Command) {
+    use gana_runtime::{UiContent, UiDocument};
+    let result = (|| -> Result<String, String> {
+        match command {
+            Command::UiNew | Command::UiOpen | Command::UiEditScene => {
+                let default = crate::ui_editor::UiEditor::default();
+                if e.ui.document != default.document
+                    && e.ui.document.encode().ok() != e.scene.visual_ui
+                    && unsafe {
+                        MessageBoxW(
+                            hwnd,
+                            wide("Replace the current UI document?").as_ptr(),
+                            wide("gana").as_ptr(),
+                            0x24,
+                        )
+                    } != 6
+                {
+                    return Ok("UI document unchanged".into());
+                }
+                if command == Command::UiNew {
+                    e.ui = default;
+                } else if command == Command::UiEditScene {
+                    e.edit_scene_ui()?;
+                } else {
+                    let Some(path) = choose_dialog(
+                        hwnd,
+                        false,
+                        wide("Gana UI (*.gana-ui)\0*.gana-ui\0All files (*.*)\0*.*\0"),
+                        wide("Open UI document"),
+                        "gana-ui",
+                    ) else {
+                        return Ok("Open cancelled".into());
+                    };
+                    if std::fs::metadata(&path)
+                        .map_err(|err| err.to_string())?
+                        .len()
+                        > gana_core::scene_io::MAX_VISUAL_UI_BYTES as u64
+                    {
+                        return Err("UI document is too large".into());
+                    }
+                    let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+                    let document = UiDocument::decode(&text)?;
+                    let selected = document
+                        .nodes
+                        .iter()
+                        .find(|n| n.parent.is_none())
+                        .ok_or("Missing UI root")?
+                        .id;
+                    e.ui = crate::ui_editor::UiEditor { document, selected };
+                }
+                Ok("UI document loaded".into())
+            }
+            Command::UiSave => {
+                let Some(path) = choose_dialog(
+                    hwnd,
+                    true,
+                    wide("Gana UI (*.gana-ui)\0*.gana-ui\0All files (*.*)\0*.*\0"),
+                    wide("Save UI document"),
+                    "gana-ui",
+                ) else {
+                    return Ok("Save cancelled".into());
+                };
+                scene_io::save_text(&path, &e.ui.document.encode()?)?;
+                Ok("UI document saved".into())
+            }
+            Command::UiBind => {
+                e.bind_ui()?;
+                Ok("UI document bound to scene".into())
+            }
+            Command::UiUnbind => {
+                e.unbind_ui();
+                Ok("Scene UI removed".into())
+            }
+            Command::UiPanel | Command::UiLabel | Command::UiButton => {
+                let content = match command {
+                    Command::UiPanel => UiContent::Panel,
+                    Command::UiLabel => UiContent::Label("Label".into()),
+                    _ => UiContent::Button("Button".into()),
+                };
+                let id = e.ui.add(content)?;
+                Ok(format!("Selected UI node {id}"))
+            }
+            Command::UiNext => {
+                e.ui.next();
+                Ok(format!("Selected UI node {}", e.ui.selected))
+            }
+            Command::UiParent => {
+                e.ui.parent();
+                Ok(format!("Selected UI node {}", e.ui.selected))
+            }
+            Command::UiDelete => {
+                e.ui.delete()?;
+                Ok("UI node deleted".into())
+            }
+            Command::UiLayout => {
+                e.ui.cycle_layout()?;
+                Ok("UI layout updated".into())
+            }
+            Command::UiVisible | Command::UiEnabled => {
+                e.ui.toggle(command == Command::UiEnabled)?;
+                Ok("UI node updated".into())
+            }
+            _ => Err("Unknown UI command".into()),
+        }
+    })();
+    e.status = result.unwrap_or_else(|error| error);
+}
+
 fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
     use gana_runtime::{GraphEvent, NodeKind};
     e.graph.active = true;
@@ -999,6 +1107,32 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         e.terrain_hover = None;
     }
     match command {
+        Command::UiNew
+        | Command::UiOpen
+        | Command::UiSave
+        | Command::UiBind
+        | Command::UiEditScene
+        | Command::UiUnbind
+        | Command::UiPanel
+        | Command::UiLabel
+        | Command::UiButton
+        | Command::UiNext
+        | Command::UiParent
+        | Command::UiDelete
+        | Command::UiLayout
+        | Command::UiVisible
+        | Command::UiEnabled => ui_document_command(hwnd, e, command),
+        Command::UiText => e.begin_edit(Field::UiText),
+        Command::UiWidth => e.begin_edit(Field::UiValue(0)),
+        Command::UiHeight => e.begin_edit(Field::UiValue(1)),
+        Command::UiX => e.begin_edit(Field::UiValue(2)),
+        Command::UiY => e.begin_edit(Field::UiValue(3)),
+        Command::UiPadding => e.begin_edit(Field::UiValue(4)),
+        Command::UiGap => e.begin_edit(Field::UiValue(5)),
+        Command::UiRed => e.begin_edit(Field::UiValue(6)),
+        Command::UiGreen => e.begin_edit(Field::UiValue(7)),
+        Command::UiBlue => e.begin_edit(Field::UiValue(8)),
+        Command::UiAlpha => e.begin_edit(Field::UiValue(9)),
         Command::BuildTerrainNavigation => e.build_terrain_navigation(),
         Command::ClearNavigationPreview => e.clear_navigation_preview(),
         Command::SaveNavigationPreview | Command::LoadNavigationPreview => {
