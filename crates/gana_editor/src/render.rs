@@ -1674,6 +1674,21 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             })
             .collect()
     });
+    let mut visible = visible;
+    let selected = if e.play.is_none() && !e.player_mode {
+        e.selected
+    } else {
+        None
+    };
+    let hidden = if e.play.is_none() && !e.player_mode {
+        crate::occlusion::culled(&e.scene, &transforms, &visible, e.camera, vw, vh, selected)
+    } else {
+        Vec::new()
+    };
+    if !hidden.is_empty() {
+        let hidden: std::collections::HashSet<_> = hidden.into_iter().collect();
+        visible.retain(|(i, _)| !hidden.contains(i));
+    }
     let terrain = TERRAIN.with(|cache| {
         cache.borrow_mut().update(
             &e.scene,
@@ -1918,9 +1933,17 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             },
             0.65,
         );
-        if fallback {
-            label(base, left + 8., top + 73., "Direct fallback", 0.65);
-        }
+        let culled = if e.play.is_none() {
+            crate::occlusion::culled_count()
+        } else {
+            0
+        };
+        let detail = if fallback {
+            format!("Direct fallback  /  {culled} culled")
+        } else {
+            format!("Occlusion  /  {culled} culled")
+        };
+        label(base, left + 8., top + 73., &detail, 0.65);
     }
     if crate::terrain_toolbar::visible(e) {
         let title = if let Some(path) = &e.terrain_path {

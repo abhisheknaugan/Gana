@@ -8,6 +8,8 @@ In Ctrl+P, choose Toggle viewport diagnostics to show CPU submission median and 
 
 For repeatable rendering measurements, build the Windows release editor and run `--viewport-profile` from the repository root. Save its output and compare runs with `python tools/compare_viewport_profiles.py baseline.txt candidate.txt`. See the architecture guide for capture commands and measurement limits.
 
+Viewport diagnostics also shows how many objects conservative occlusion removed. The editor uses large opaque built-in cubes as occluders. Launch with `--no-occlusion` to compare the preview with culling disabled.
+
 ## Getting started
 
 Install the stable Rust toolchain using [rustup](https://rustup.rs/), then run these commands from the repository folder.

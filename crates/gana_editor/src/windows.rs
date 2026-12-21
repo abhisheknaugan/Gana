@@ -2894,6 +2894,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some("Mip streaming did not converge".into());
                         }
                     }
+                    if std::env::args().any(|a| a == "--occlusion-smoke-test" || a == "--occlusion-bench") && !win.painted {
+                        let bench = std::env::args().any(|a| a == "--occlusion-bench");
+                        if let Err(error) = crate::occlusion::verify(&mut win.editor, w, h, win.font, bench) {
+                            win.smoke_error = Some(error);
+                        }
+                    }
                     if std::env::args().any(|a| a == "--viewport-profile") && !win.painted {
                         if let Err(error) = crate::viewport_profile::run(&mut win.editor, w, h, win.font) {
                             win.smoke_error = Some(error);
@@ -4865,6 +4871,7 @@ fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
     }
 }
 pub fn run() -> Result<(), String> {
+    crate::occlusion::force_off(std::env::args().any(|a| a == "--no-occlusion"));
     if std::env::args().any(|arg| arg == "--audio-smoke-test") {
         let clip = gana_core::AudioClip::new(48_000, 1, vec![0.; 4_800])?;
         let preview = audio_output::AudioPreview::play(clip)?;
@@ -4920,6 +4927,8 @@ pub fn run() -> Result<(), String> {
     let world_terrain_smoke = std::env::args().any(|a| a == "--world-terrain-smoke-test");
     let navigation_smoke = std::env::args().any(|a| a == "--navigation-smoke-test");
     let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
+    let occlusion_smoke =
+        std::env::args().any(|a| a == "--occlusion-smoke-test" || a == "--occlusion-bench");
     let viewport_profile = std::env::args().any(|a| a == "--viewport-profile");
     let post_bench = std::env::args().any(|a| a == "--post-bench");
     let gpu_timing_bench = std::env::args().any(|a| a == "--gpu-timing-bench");
@@ -5543,7 +5552,8 @@ pub fn run() -> Result<(), String> {
                 return Err(e);
             }
         };
-        let smoke = viewport_profile
+        let smoke = occlusion_smoke
+            || viewport_profile
             || instance_bench
             || instance_smoke
             || buffer_bench

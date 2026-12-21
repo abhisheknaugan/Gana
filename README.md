@@ -36,6 +36,8 @@ A local synthetic Windows release run measured 0.380 ms with viewport diagnostic
 
 A repeatable mixed-scene benchmark measured overview synchronized frame medians of 2.393 and 2.437 ms in two local Windows release runs on NVIDIA OpenGL 4.6. Results are synthetic and hardware-specific. [Profiling details](docs/architecture.md#mixed-scene-viewport-profiling)
 
+A synthetic wall scene measured 1.100 ms with editor occlusion off and 0.725 ms on in a local Windows release run. Results depend on scene layout and hardware. [Occlusion details](docs/architecture.md#viewport-visibility)
+
 ## Where we're headed
 
 [Getting started and documentation](https://abhisheknaugan.github.io/Gana/guide.html)

@@ -1519,6 +1519,31 @@
             "evidence": "crates/gana_editor/src/windows.rs#--viewport-profile"
           }
         ]
+      },
+      {
+        "name": "Editor occlusion culling",
+        "checks": [
+          {
+            "name": "Cull fully covered objects behind opaque cubes",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/occlusion.rs#culled"
+          },
+          {
+            "name": "Preserve transparent occluders and selected objects",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/occlusion.rs#transparent_occluders_and_selected_objects_are_preserved"
+          },
+          {
+            "name": "Compare world pixels for straight and rotated occluders",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--occlusion-smoke-test"
+          },
+          {
+            "name": "Benchmark synchronized occlusion on and off",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--occlusion-bench"
+          }
+        ]
       }
     ]
   },

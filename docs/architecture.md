@@ -120,9 +120,15 @@ Scene format 13 stores up to eight distance thresholds per base mesh. The Window
 
 ## Viewport visibility
 
-The Windows preview tests transformed mesh bounds against six camera planes before drawing. The test uses projected box extents and retains uncertain results. The selected LOD supplies the bounds. Shadow rendering still considers all scene objects, including off-screen shadow casters. The viewport label shows the number of visible objects. Occlusion and GPU-driven culling remain open.
+The Windows preview tests transformed mesh bounds against six camera planes before drawing. The test uses projected box extents and retains uncertain results. The selected LOD supplies the bounds. Shadow rendering still considers all scene objects, including off-screen shadow casters. The viewport label shows the number of objects remaining after culling. GPU-driven culling remains open.
 
 The viewport caches a world-space bounds hierarchy. Each leaf includes bounds for every LOD of the object. Small transform changes refit affected bounds and ancestors. Mesh or chain changes, large edits and every 64 refits rebuild the hierarchy. A failed build falls back to linear testing. The cache compares scene transforms each frame and remains an editor prototype.
+
+The editor also builds a conservative 64x36 screen-depth grid from up to eight large opaque built-in cubes. It marks cells only when all four cell corners lie inside a projected face with a pixel margin. A candidate is removed only when every covered cell has a nearer depth bound. Near-plane crossings, selected objects, terrain and uncertain projections remain visible. Imported meshes can be occludees but never occluders. Shadow passes remain independent. Play and exported player views currently bypass this editor optimization.
+
+The diagnostics overlay reports the culled count. Run `--occlusion-smoke-test` to compare world pixels with culling on and off for straight and rotated walls. The top status label is excluded because its object count changes. Run `--occlusion-bench` for a synchronized release comparison. Use `--no-occlusion` with the editor or `--viewport-profile` to disable the optimization for comparison.
+
+A local NVIDIA OpenGL 4.6 Windows release run with 100 cubes behind a wall measured 1.100 ms synchronized median with culling off and 0.725 ms on over 24 frames each. The rotated wall retained 40 partly visible objects and changed zero compared world pixels. The synthetic result depends on scene layout. Open scenes can incur CPU overhead and need separate measurement.
 
 ## Cached mesh submission
 

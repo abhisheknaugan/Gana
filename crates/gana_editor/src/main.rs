@@ -29,6 +29,8 @@ mod native;
 #[cfg(windows)]
 mod normal_preview;
 #[cfg(any(windows, test))]
+mod occlusion;
+#[cfg(any(windows, test))]
 mod player_export;
 #[cfg(any(windows, test))]
 mod project_registry;
