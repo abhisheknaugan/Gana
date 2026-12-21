@@ -11,6 +11,7 @@ mod cinematic;
 mod clock;
 mod collision;
 mod crash_report;
+mod diagnostics;
 mod dynamic_resolution;
 mod dynamics;
 mod environment;
@@ -75,6 +76,7 @@ pub use cinematic::{CameraInterpolation, CameraKey, CameraSequence, CinematicPos
 pub use clock::{FixedClock, StepPlan};
 pub use collision::{BoxCastHit, BoxCollider, ColliderHit, CollisionWorld, TriggerEvent};
 pub use crash_report::write_crash_report;
+pub use diagnostics::{Diagnostic, DiagnosticLog, Severity};
 pub use dynamic_resolution::{DynamicResolution, ResolutionSettings};
 pub use dynamics::{BoxDynamics, DistanceJoint, DynamicBox};
 pub use environment::{

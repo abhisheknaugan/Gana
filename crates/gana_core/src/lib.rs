@@ -53,7 +53,7 @@ pub use mesh_lod::MeshLodReport;
 pub use morph::{MorphDelta, MorphTarget};
 pub use morph_animation::{MorphAnimation, MorphKey};
 pub use skeleton::{Joint, JointPose, Rotation, Skeleton, SkinWeights};
-pub use sources::AssetSource;
+pub use sources::{AssetSource, MeshDependents};
 pub use surface_motion::{VegetationWind, WaterWave, WaterWaves};
 pub use terrain::{
     Brush, BrushMode, HeightField, TerrainAsset, TerrainChunk, TerrainChunkCache, TerrainChunkGrid,

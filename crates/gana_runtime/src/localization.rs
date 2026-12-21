@@ -92,6 +92,7 @@ impl LocalizationCatalog {
             let rule = self
                 .rules
                 .get(candidate)
+                .or_else(|| self.rules.get(candidate.split('-').next().unwrap()))
                 .copied()
                 .unwrap_or(PluralRule::Other);
             let form = count.map_or(PluralForm::Other, |n| rule.form(n));
@@ -155,6 +156,19 @@ pub fn format_message(template: &str, values: &BTreeMap<String, String>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn regional_entries_inherit_language_plural_rules() {
+        let mut catalog = LocalizationCatalog::new("en-US").unwrap();
+        catalog.set_rule("en", PluralRule::English).unwrap();
+        catalog
+            .insert("en-US", "item", PluralForm::One, "one".into())
+            .unwrap();
+        catalog
+            .insert("en-US", "item", PluralForm::Other, "many".into())
+            .unwrap();
+        assert_eq!(catalog.translate("fr", "item", Some(1)).unwrap(), "one");
+        assert_eq!(catalog.translate("en-US", "item", Some(2)).unwrap(), "many");
+    }
     #[test]
     fn falls_back_by_language_and_formats_named_values() {
         let mut c = LocalizationCatalog::new("en").unwrap();

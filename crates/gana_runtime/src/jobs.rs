@@ -38,6 +38,15 @@ impl<T> Job<T> {
     pub fn wait(self) -> Result<T, JobError> {
         self.result.recv().unwrap_or(Err(JobError::Disconnected))
     }
+
+    /// Poll without blocking. An unfinished job is returned to the caller for later polling.
+    pub fn try_wait(self) -> Result<Result<T, JobError>, Self> {
+        match self.result.try_recv() {
+            Ok(value) => Ok(value),
+            Err(mpsc::TryRecvError::Empty) => Err(self),
+            Err(mpsc::TryRecvError::Disconnected) => Ok(Err(JobError::Disconnected)),
+        }
+    }
 }
 
 pub struct JobPool {
@@ -121,6 +130,24 @@ impl Drop for JobPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polling_preserves_unfinished_jobs() {
+        let pool = JobPool::new(1, 2).unwrap();
+        let (release, wait) = mpsc::channel();
+        let job = pool
+            .submit(move |_| {
+                wait.recv().unwrap();
+                42
+            })
+            .unwrap();
+        let job = match job.try_wait() {
+            Err(job) => job,
+            Ok(_) => panic!("job finished early"),
+        };
+        release.send(()).unwrap();
+        assert_eq!(job.wait(), Ok(42));
+    }
 
     #[test]
     fn jobs_return_results_and_workers_survive_panics() {

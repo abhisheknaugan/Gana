@@ -10,7 +10,52 @@ pub struct AssetSource {
     pub path: String,
 }
 
+/// Scene references affected when a mesh is changed or removed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct MeshDependents {
+    pub objects: Vec<u64>,
+    pub lod_bases: Vec<u64>,
+    pub sources: Vec<u64>,
+}
+
 impl Scene {
+    /// Include objects using a base mesh whose LOD chain references this mesh.
+    pub fn mesh_dependents(&self, mesh: u64) -> Result<MeshDependents, String> {
+        if self.asset(mesh).is_none() {
+            return Err("Missing mesh asset".into());
+        }
+        self.validate_lod_chains()?;
+        let mut bases: Vec<_> = self
+            .lod_chains
+            .iter()
+            .filter(|c| c.levels.iter().any(|l| l.mesh == mesh))
+            .map(|c| c.base)
+            .collect();
+        bases.sort_unstable();
+        let mut objects: Vec<_> = self
+            .objects
+            .iter()
+            .filter(|o| {
+                o.mesh
+                    .is_some_and(|id| id == mesh || bases.binary_search(&id).is_ok())
+            })
+            .map(|o| o.id)
+            .collect();
+        objects.sort_unstable();
+        let mut sources: Vec<_> = self
+            .asset_sources
+            .iter()
+            .filter(|s| s.mesh == mesh)
+            .map(|s| s.id)
+            .collect();
+        sources.sort_unstable();
+        Ok(MeshDependents {
+            objects,
+            lod_bases: bases,
+            sources,
+        })
+    }
+
     pub(crate) fn validate_sources(&self) -> Result<(), String> {
         let mut ids = HashSet::new();
         let mut meshes = HashSet::new();
@@ -118,6 +163,42 @@ mod tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn dependency_report_includes_indirect_lod_instances() {
+        let mut scene = Scene::default();
+        let base = scene.add_asset(triangle(1.)).unwrap();
+        let level = scene.add_asset(triangle(2.)).unwrap();
+        let source = scene.register_source(level, "level.glb".into()).unwrap();
+        scene
+            .add_lod_chain(crate::LodChain {
+                base,
+                levels: vec![crate::LodLevel {
+                    mesh: level,
+                    min_distance: 10.,
+                }],
+            })
+            .unwrap();
+        for (id, mesh) in [(2, base), (1, level)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name: id.to_string(),
+                transform: Transform::default(),
+            });
+        }
+        assert_eq!(
+            scene.mesh_dependents(level).unwrap(),
+            MeshDependents {
+                objects: vec![1, 2],
+                lod_bases: vec![base],
+                sources: vec![source]
+            }
+        );
+        assert!(scene.mesh_dependents(0).is_err());
     }
 
     #[test]

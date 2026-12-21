@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
@@ -25,6 +25,7 @@ pub struct InputMap {
     held: HashSet<u32>,
     jump_pending: bool,
     interact_pending: bool,
+    sticks: BTreeMap<u32, [f32; 2]>,
 }
 
 impl InputMap {
@@ -50,8 +51,32 @@ impl InputMap {
 
     pub fn clear(&mut self) {
         self.held.clear();
+        self.sticks.clear();
         self.jump_pending = false;
         self.interact_pending = false;
+    }
+
+    /// Supply a device's XZ movement stick with a radial dead zone. Disconnect with `remove_stick`.
+    pub fn set_stick(&mut self, device: u32, axes: [f32; 2], dead_zone: f32) -> Result<(), String> {
+        if !axes.iter().all(|v| (-1.0..=1.0).contains(v))
+            || !dead_zone.is_finite()
+            || !(0.0..1.0).contains(&dead_zone)
+        {
+            return Err("Invalid movement stick".into());
+        }
+        let length = axes[0].hypot(axes[1]);
+        let value = if length <= dead_zone {
+            [0.; 2]
+        } else {
+            let magnitude = (length.min(1.) - dead_zone) / (1. - dead_zone);
+            axes.map(|v| v / length * magnitude)
+        };
+        self.sticks.insert(device, value);
+        Ok(())
+    }
+
+    pub fn remove_stick(&mut self, device: u32) {
+        self.sticks.remove(&device);
     }
 
     fn action_down(&self, action: Action) -> bool {
@@ -62,10 +87,14 @@ impl InputMap {
 
     /// Call once per simulation tick. A press between ticks remains queued.
     pub fn tick(&mut self) -> InputFrame {
-        let x = f32::from(u8::from(self.action_down(Action::Right)))
+        let mut x = f32::from(u8::from(self.action_down(Action::Right)))
             - f32::from(u8::from(self.action_down(Action::Left)));
-        let z = f32::from(u8::from(self.action_down(Action::Back)))
+        let mut z = f32::from(u8::from(self.action_down(Action::Back)))
             - f32::from(u8::from(self.action_down(Action::Forward)));
+        for stick in self.sticks.values() {
+            x += stick[0];
+            z += stick[1];
+        }
         let length = x.hypot(z).max(1.);
         InputFrame {
             movement: [x / length, z / length],
@@ -78,6 +107,17 @@ impl InputMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sticks_apply_radial_dead_zones_and_disconnect_cleanly() {
+        let mut input = InputMap::default();
+        input.set_stick(1, [0.1, 0.1], 0.2).unwrap();
+        assert_eq!(input.tick().movement, [0.; 2]);
+        input.set_stick(1, [0.6, 0.], 0.2).unwrap();
+        assert!((input.tick().movement[0] - 0.5).abs() < 1e-6);
+        assert!(input.set_stick(1, [f32::NAN, 0.], 0.).is_err());
+        input.remove_stick(1);
+        assert_eq!(input.tick().movement, [0.; 2]);
+    }
     #[test]
     fn input_queues_edges_and_normalizes_diagonals() {
         let mut input = InputMap::default();

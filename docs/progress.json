@@ -112,6 +112,11 @@
       {
         "name": "Input handling",
         "checks": [
+            {
+              "name": "Support radial movement sticks with device removal",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/input.rs#sticks_apply_radial_dead_zones_and_disconnect_cleanly"
+            },
           {
             "name": "Command navigation is tested",
             "status": "done",
@@ -131,6 +136,11 @@
       {
         "name": "Frame timing",
         "checks": [
+            {
+              "name": "Track issued fixed simulation ticks",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/clock.rs#fixed_clock_is_frame_rate_independent_and_bounds_catchup"
+            },
           {
             "name": "Editor frame clock is wired",
             "status": "done",
@@ -145,6 +155,11 @@
       {
         "name": "Logging and diagnostics",
         "checks": [
+            {
+              "name": "Retain and filter bounded structured diagnostics",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/diagnostics.rs#bounded_log_filters_and_shares_sequence"
+            },
           {
             "name": "Scene decoding rejects invalid data",
             "status": "done",
@@ -198,6 +213,11 @@
       {
         "name": "Task scheduling",
         "checks": [
+            {
+              "name": "Poll CPU jobs without blocking the caller",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/jobs.rs#polling_preserves_unfinished_jobs"
+            },
           {
             "name": "Implement, test and document Task scheduling",
             "status": "todo"
@@ -513,6 +533,11 @@
       {
         "name": "Dependency tracking",
         "checks": [
+            {
+              "name": "Report direct and LOD mesh dependencies",
+              "status": "done",
+              "evidence": "crates/gana_core/src/sources.rs#dependency_report_includes_indirect_lod_instances"
+            },
           {
             "name": "Implement, test and document Dependency tracking",
             "status": "todo"
@@ -2110,6 +2135,11 @@
       {
         "name": "Memory budgets",
         "checks": [
+            {
+              "name": "Enforce independent resource category limits",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/memory.rs#category_budgets_apply_to_growth_and_leave_other_categories_available"
+            },
           {
             "name": "Estimate shared decoded scene allocations",
             "status": "done",
@@ -2817,6 +2847,11 @@
       {
         "name": "Localization",
         "checks": [
+            {
+              "name": "Inherit language plural rules for regional entries",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/localization.rs#regional_entries_inherit_language_plural_rules"
+            },
           {
             "name": "Locale fallback, plurals and named placeholders",
             "status": "done",
