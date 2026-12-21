@@ -1151,6 +1151,36 @@ fn world(
             }
         }
     }
+    if e.play.is_none() && !e.player_mode {
+        if let Some(index) = e.selected_zone_index() {
+            let zone = e.scene.audio_zones[index];
+            if let Some(world) = e.selected.and_then(|i| transforms.get(i)) {
+                let center = V3::from(world.point([0.; 3]));
+                unsafe {
+                    glBegin(LINES);
+                }
+                for (radius, shade) in [(zone.inner_radius, 0.85), (zone.outer_radius, 0.5)] {
+                    color(shade);
+                    for plane in 0..3 {
+                        let circle = |step: usize| {
+                            let (s, c) = (step as f32 * std::f32::consts::TAU / 48.).sin_cos();
+                            let mut offset = [0.; 3];
+                            offset[(plane + 1) % 3] = c * radius;
+                            offset[(plane + 2) % 3] = s * radius;
+                            (center + V3::from(offset)).array()
+                        };
+                        for step in 0..48 {
+                            vertex(circle(step));
+                            vertex(circle(step + 1));
+                        }
+                    }
+                }
+                unsafe {
+                    glEnd();
+                }
+            }
+        }
+    }
     if e.physics_debug || (e.selected.is_some() && e.play.is_none()) {
         let selected = e
             .selected
@@ -2907,6 +2937,50 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                     );
                 }
                 label(base, x + 12., 576., "Ctrl+P to edit physics", 0.6);
+            }
+            let zone = e.scene.audio_zones.iter().find(|z| z.object == o.id);
+            label(base, x + 12., 615., "Audio zone", 0.75);
+            rect(
+                x + 136.,
+                610.,
+                (geometry.panel_width - 148) as f32,
+                26.,
+                0.06,
+            );
+            border(
+                x + 136.,
+                610.,
+                (geometry.panel_width - 148) as f32,
+                26.,
+                0.25,
+            );
+            label(
+                base,
+                x + 141.,
+                615.,
+                if zone.is_some() { "Remove" } else { "Add" },
+                0.95,
+            );
+            if let Some(zone) = zone {
+                for (index, (name, value)) in [
+                    ("Inner radius", zone.inner_radius),
+                    ("Outer radius", zone.outer_radius),
+                    ("Wet level", zone.wet),
+                    ("Feedback", zone.feedback),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let y = 638. + index as f32 * 28.;
+                    label(base, x + 12., y + 5., name, 0.75);
+                    field(
+                        x + 136.,
+                        y,
+                        (geometry.panel_width - 148) as f32,
+                        format!("{value:.3}"),
+                        Field::AudioZone(index),
+                    );
+                }
             }
         }
     } else {

@@ -3082,6 +3082,16 @@
         "name": "Audio zones",
         "checks": [
             {
+            "name": "Display selected audio zone radii in the viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--audio-zone-smoke-test"
+          },
+          {
+            "name": "Edit zone values in the object inspector",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/render.rs#Field::AudioZone"
+          },
+          {
               "name": "Edit zone radii and reverb values with validation",
               "status": "done",
               "evidence": "crates/gana_editor/src/editor.rs#audio_zone_values_validate_and_undo"

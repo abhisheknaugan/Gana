@@ -2683,6 +2683,14 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                         e.begin_edit(Field::Material(channel));
                     }
                 }
+            } else if (610..636).contains(&y) && x >= vw + 136 {
+                e.edit_audio_zone(None);
+            } else if (638..748).contains(&y) && x >= vw + 136 && e.selected_zone_index().is_some()
+            {
+                let row = (y - 638) / 28;
+                if row < 4 && (y - 638) % 28 < 26 {
+                    e.begin_edit(Field::AudioZone(row as usize));
+                }
             } else if (310..336).contains(&y) {
                 e.begin_edit(Field::Name);
             }
@@ -3958,6 +3966,27 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 .into_owned()
                         };
                         println!("Viewport smoke test -- {w}x{h}, OpenGL {version}, error {err}");
+                        if std::env::args().any(|a| a == "--audio-zone-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let zones = win.editor.scene.audio_zones.clone();
+                            let mut images = Vec::new();
+                            for visible in [true, false] {
+                                if !visible { win.editor.scene.audio_zones.clear(); }
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                            }
+                            win.editor.scene.audio_zones = zones;
+                            let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
+                                .filter(|(a,b)| a[..3] != b[..3]).count();
+                            println!("Audio zone smoke - {changed} gizmo pixels changed");
+                            if changed < 100 || glGetError() != 0 {
+                                win.smoke_error = Some("Audio zone gizmo did not render".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--obj-surface-smoke-test") {
                             let original = win.editor.scene.assets[0].clone();
                             let geometry = win.editor.dock.geometry_in(w, h);
@@ -5107,6 +5136,7 @@ pub fn run() -> Result<(), String> {
     let buffer_bench = std::env::args().any(|a| a == "--buffer-bench");
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
     let obj_smoke = std::env::args().any(|a| a == "--obj-smoke-test");
+    let audio_zone_smoke = std::env::args().any(|a| a == "--audio-zone-smoke-test");
     let obj_surface_smoke = std::env::args().any(|a| a == "--obj-surface-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let mip_smoke = std::env::args().any(|a| a == "--mip-stream-smoke-test");
@@ -5563,6 +5593,16 @@ pub fn run() -> Result<(), String> {
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
     }
+    if audio_zone_smoke {
+        editor.edit_audio_zone(None);
+        editor.scene.audio_zones[0].inner_radius = 1.0;
+        editor.scene.audio_zones[0].outer_radius = 2.5;
+        let position = V3(5., 4., 7.);
+        let direction = (V3(0., 0.5, 0.) - position).unit();
+        editor.camera.position = position;
+        editor.camera.yaw = direction.0.atan2(direction.2);
+        editor.camera.pitch = direction.1.asin();
+    }
     if obj_surface_smoke {
         editor.scene = Scene::default();
         editor.selected = None;
@@ -5796,6 +5836,7 @@ pub fn run() -> Result<(), String> {
             || hidden_smoke
             || asset_smoke
             || obj_smoke
+            || audio_zone_smoke
             || obj_surface_smoke
             || texture_smoke
             || mip_smoke

@@ -1321,7 +1321,7 @@ impl Editor {
             .position(|e| e.object == object)
     }
 
-    fn selected_zone_index(&self) -> Option<usize> {
+    pub fn selected_zone_index(&self) -> Option<usize> {
         let object = self.selected.and_then(|i| self.scene.objects.get(i))?.id;
         self.scene
             .audio_zones
