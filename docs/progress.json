@@ -1418,6 +1418,11 @@
             "name": "Render terrain tiles in the Windows viewport",
             "status": "done",
             "evidence": "crates/gana_editor/src/terrain_viewport.rs#tiles_follow_transforms_and_selected_terrain_keeps_source_mesh"
+          },
+          {
+            "name": "Render terrain tile shadows in the Windows viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/render.rs#shadow_geometry_tiles"
           }
         ]
       },

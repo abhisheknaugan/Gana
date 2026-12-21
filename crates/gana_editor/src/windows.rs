@@ -2107,9 +2107,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     render::draw(&win.editor, w, h, win.font);
                     if !win.painted && std::env::args().any(|arg| arg == "--terrain-lod-smoke-test") {
                         let tiles = render::terrain_draw_count();
+                        let shadows = render::terrain_shadow_draw_count();
                         let error = glGetError();
-                        println!("Terrain LOD smoke test - {tiles} tiles, OpenGL error {error}");
-                        if tiles == 0 || error != 0 {
+                        println!("Terrain LOD smoke test - {tiles} tiles, {shadows} shadow tiles, OpenGL error {error}");
+                        if tiles == 0 || (win.editor.scene.lighting.shadows && shadows == 0) || error != 0 {
                             win.smoke_error = Some("Terrain tiles did not render".into());
                         }
                     }

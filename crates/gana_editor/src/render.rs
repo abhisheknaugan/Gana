@@ -32,11 +32,16 @@ thread_local! {
     static LOD_HISTORY: RefCell<gana_runtime::MeshLodSelector> = RefCell::new(Default::default());
     static TERRAIN: RefCell<crate::terrain_viewport::TerrainViewport> = RefCell::new(Default::default());
     static TERRAIN_DRAWS: Cell<usize> = const { Cell::new(0) };
+    static TERRAIN_SHADOW_DRAWS: Cell<usize> = const { Cell::new(0) };
     static LIGHT_HISTORY: RefCell<(LightSelection, LightSelection)> = RefCell::new(Default::default());
 }
 
 pub fn terrain_draw_count() -> usize {
     TERRAIN_DRAWS.with(Cell::get)
+}
+
+pub fn terrain_shadow_draw_count() -> usize {
+    TERRAIN_SHADOW_DRAWS.with(Cell::get)
 }
 
 fn prepare_mips(
@@ -464,10 +469,44 @@ pub fn visibility_key(e: &Editor) -> u64 {
 }
 
 pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine], clip: [f32; 16]) {
+    shadow_geometry_tiles(e, transforms, clip, &BTreeMap::new());
+}
+
+fn depth_mesh(asset: &gana_core::MeshAsset) {
+    if let Some((buffers, _)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
+        mesh_buffer::draw(
+            buffers,
+            mesh_buffer::Run {
+                slot: None,
+                first: 0,
+                count: (asset.mesh.triangles().len() * 3) as i32,
+            },
+        );
+    } else {
+        unsafe {
+            glBegin(0x0004);
+        }
+        for triangle in asset.mesh.triangles() {
+            for &index in triangle {
+                vertex(asset.mesh.vertices()[index as usize]);
+            }
+        }
+        unsafe {
+            glEnd();
+        }
+    }
+}
+
+fn shadow_geometry_tiles(
+    e: &Editor,
+    transforms: &[gana_core::Affine],
+    clip: [f32; 16],
+    terrain: &BTreeMap<usize, Vec<gana_core::MeshAsset>>,
+) {
     instancing::begin_shadow_pass();
     let assets: HashMap<_, _> = e.scene.assets.iter().map(|a| (a.id, a)).collect();
     let groups = instancing::groups(e.scene.objects.iter().enumerate().filter_map(|(i, o)| {
-        if !object_visible(e, o.id) {
+        if terrain.contains_key(&i) || !object_visible(e, o.id) {
             return None;
         }
         let asset = *assets.get(&o.mesh?)?;
@@ -509,6 +548,22 @@ pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine], clip: [f32;
         if drawn[i] || !object_visible(e, object.id) {
             continue;
         }
+        if let Some(tiles) = terrain.get(&i) {
+            unsafe {
+                glPushMatrix();
+                glMultMatrixf(transform.matrix().as_ptr());
+            }
+            for tile in tiles {
+                if shadows::intersects(clip, tile.mesh.bounds(), *transform) {
+                    depth_mesh(tile);
+                    TERRAIN_SHADOW_DRAWS.with(|count| count.set(count.get() + 1));
+                }
+            }
+            unsafe {
+                glPopMatrix();
+            }
+            continue;
+        }
         let asset = object.mesh.and_then(|id| assets.get(&id));
         let bounds = asset.map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
         if !shadows::intersects(clip, bounds, *transform) {
@@ -519,28 +574,7 @@ pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine], clip: [f32;
             glMultMatrixf(transform.matrix().as_ptr());
         }
         if let Some(asset) = asset {
-            if let Some((buffers, _)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
-                mesh_buffer::draw(
-                    buffers,
-                    mesh_buffer::Run {
-                        slot: None,
-                        first: 0,
-                        count: (asset.mesh.triangles().len() * 3) as i32,
-                    },
-                );
-            } else {
-                unsafe {
-                    glBegin(0x0004);
-                }
-                for triangle in asset.mesh.triangles() {
-                    for &index in triangle {
-                        vertex(asset.mesh.vertices()[index as usize]);
-                    }
-                }
-                unsafe {
-                    glEnd();
-                }
-            }
+            depth_mesh(asset);
         } else {
             unsafe {
                 glBegin(QUADS);
@@ -1489,15 +1523,25 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             },
         )
     });
+    TERRAIN_SHADOW_DRAWS.with(|count| count.set(0));
     retain_resources(e, &terrain);
     if e.scene.lighting.shadows {
+        use std::hash::{Hash, Hasher};
+        let mut key = std::collections::hash_map::DefaultHasher::new();
+        visibility_key(e).hash(&mut key);
+        for (index, tiles) in &terrain {
+            index.hash(&mut key);
+            for tile in tiles {
+                tile.id.hash(&mut key);
+            }
+        }
         shadows::update(
             &e.scene,
             &transforms,
             e.camera,
             vw as f32 / vh as f32,
-            visibility_key(e),
-            |clip| shadow_geometry(e, &transforms, clip),
+            key.finish(),
+            |clip| shadow_geometry_tiles(e, &transforms, clip, &terrain),
         );
     }
     unsafe {
