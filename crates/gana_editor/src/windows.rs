@@ -1998,6 +1998,27 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             }
         }
         Command::ShowAudioInspector => e.show_audio_inspector(),
+        Command::PreviewSelectedAudio => {
+            let Some((clip, emitter)) = e.selected_audio_clip() else {
+                e.status = "Select an object with audio first".into();
+                return;
+            };
+            let settings = gana_runtime::VoiceSettings {
+                gain: emitter.gain,
+                pitch: emitter.pitch,
+                ..Default::default()
+            };
+            match audio_output::AudioPreview::play_with_settings(clip.clone(), settings) {
+                Ok(preview) => {
+                    AUDIO_PREVIEW.with(|slot| *slot.borrow_mut() = Some(preview));
+                    unsafe {
+                        SetTimer(hwnd, 7, 100, 0);
+                    }
+                    e.status = "Playing selected audio preview".into();
+                }
+                Err(error) => e.status = format!("Audio preview failed: {error}"),
+            }
+        }
         Command::ToggleAudioTrigger => e.edit_audio(0),
         Command::ToggleAudioLoop => e.edit_audio(1),
         Command::ToggleAudioSpatial => e.edit_audio(2),
@@ -2537,6 +2558,8 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                         412..=437 => e.edit_audio(2),
                         446..=471 => e.cycle_audio_bus(),
                         632..=657 => e.edit_audio(3),
+                        666..=691 => execute(hwnd, e, Command::PreviewSelectedAudio),
+                        700..=725 => execute(hwnd, e, Command::StopAudioPreview),
                         _ => {}
                     }
                     for channel in 0..4 {
@@ -5145,7 +5168,23 @@ pub fn run() -> Result<(), String> {
             return Err("Audio output timed out".into());
         }
         preview.finish()?;
-        println!("Audio output smoke test passed");
+        let clip = gana_core::AudioClip::new(48_000, 1, vec![0.; 4_800])?;
+        let preview = audio_output::AudioPreview::play_with_settings(
+            clip,
+            gana_runtime::VoiceSettings {
+                gain: 0.5,
+                pitch: 2.,
+                ..Default::default()
+            },
+        )?;
+        while !preview.finished() && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !preview.finished() {
+            return Err("Configured audio preview timed out".into());
+        }
+        preview.finish()?;
+        println!("Audio output and configured preview smoke test passed");
         return Ok(());
     }
 

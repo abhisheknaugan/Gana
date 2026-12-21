@@ -181,7 +181,7 @@ Run `cargo run -p gana_editor -- --terrain-smoke-test` on Windows to compare the
 
 Select a root with an imported mesh and children, then search Create HLOD from selected root. Select a member and search Bake selected HLOD proxy to combine its static geometry. Save both the scene and HLOD document. Toggle HLOD preview to compare the distance switch. Baking currently retains all source triangles.
 
-Select an object and choose Audio in the Inspector header to attach or replace a WAV, set playback start, looping, spatial playback and bus, and edit gain, pitch and distance. Remove audio detaches the clip. Use Back to return to object properties. The same page is available through Edit selected audio inspector in command search.
+Select an object and choose Audio in the Inspector header to attach or replace a WAV, set playback start, looping, spatial playback and bus, and edit gain, pitch and distance. Preview audio auditions one pass at the authored gain and pitch without spatial positioning. Stop preview stops playback. Remove audio detaches the clip. Use Back to return to object properties. The same page is available through Edit selected audio inspector in command search.
 
 Select an object and use Add beside Audio zone in the Inspector to attach a reverb zone. Remove clears it. The viewport shows the selected zone's inner and outer radii. Edit the radius, wet level and feedback fields in the Inspector. Use Expand selected audio zone or Contract selected audio zone to change its radius. The zone affects the listener as it enters the area during play. Reverb changes blend over 20 milliseconds by default to soften transitions.
 

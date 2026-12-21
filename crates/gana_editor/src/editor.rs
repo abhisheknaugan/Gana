@@ -52,6 +52,7 @@ pub enum Command {
     StopAudioPreview,
     AttachAudio,
     ShowAudioInspector,
+    PreviewSelectedAudio,
     ToggleAudioTrigger,
     ToggleAudioLoop,
     ToggleAudioSpatial,
@@ -271,7 +272,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 261] = [
+pub const COMMANDS: [(Command, &str, &str); 262] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -350,6 +351,7 @@ pub const COMMANDS: [(Command, &str, &str); 261] = [
         "Edit selected audio inspector",
         "",
     ),
+    (Command::PreviewSelectedAudio, "Preview selected audio", ""),
     (
         Command::ToggleAudioTrigger,
         "Toggle audio interaction start",
@@ -1335,6 +1337,17 @@ impl Editor {
             .audio_zones
             .iter()
             .position(|z| z.object == object)
+    }
+
+    pub fn selected_audio_clip(&self) -> Option<(&gana_core::AudioClip, &gana_core::AudioEmitter)> {
+        let emitter = &self.scene.audio_emitters[self.selected_audio_index()?];
+        let clip = &self
+            .scene
+            .audio_clips
+            .iter()
+            .find(|c| c.id == emitter.clip)?
+            .clip;
+        Some((clip, emitter))
     }
 
     pub fn show_audio_inspector(&mut self) {
@@ -5872,6 +5885,20 @@ mod tests {
         editor.edit_char('\u{8}');
         editor.commit_edit();
         assert_eq!(editor.asset_indices().count(), 3);
+    }
+
+    #[test]
+    fn selected_audio_preview_resolves_embedded_clip() {
+        let mut editor = Editor::default();
+        assert!(editor.selected_audio_clip().is_none());
+        editor
+            .attach_audio(gana_core::AudioClip::new(8_000, 1, vec![0.2; 8]).unwrap())
+            .unwrap();
+        let (clip, emitter) = editor.selected_audio_clip().unwrap();
+        assert_eq!(clip.frames(), 8);
+        assert_eq!(emitter.clip, editor.scene.audio_clips[0].id);
+        editor.edit_audio(3);
+        assert!(editor.selected_audio_clip().is_none());
     }
 
     #[test]

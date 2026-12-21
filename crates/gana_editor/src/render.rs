@@ -2917,6 +2917,8 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                     );
                 }
                 button(632., "Remove audio");
+                button(666., "Preview audio");
+                button(700., "Stop preview");
             } else {
                 label(
                     base,

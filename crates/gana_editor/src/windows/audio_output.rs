@@ -199,9 +199,21 @@ pub struct AudioPreview {
 
 impl AudioPreview {
     pub fn play(clip: AudioClip) -> Result<Self, String> {
-        let frames = (clip.duration() * 48_000.).ceil() as usize;
+        Self::play_with_settings(clip, VoiceSettings::default())
+    }
+
+    /// Audition one pass using the authored gain and pitch.
+    pub fn play_with_settings(clip: AudioClip, settings: VoiceSettings) -> Result<Self, String> {
+        let frames = (clip.duration() * 48_000. / f64::from(settings.pitch)).ceil() as usize;
         let mut mixer = AudioMixer::new(48_000, 8)?;
-        mixer.play(clip, VoiceSettings::default())?;
+        mixer.play(
+            clip,
+            VoiceSettings {
+                looping: false,
+                spatial: None,
+                ..settings
+            },
+        )?;
         Self::start(Source::Preview { mixer, frames })
     }
 

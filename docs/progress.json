@@ -3029,6 +3029,11 @@
               "evidence": "crates/gana_runtime/src/scene_audio.rs#timed_updates_supply_velocity_and_reset_teleports"
             },
           {
+            "name": "Resolve embedded clips for selected audio preview",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#selected_audio_preview_resolves_embedded_clip"
+          },
+          {
             "name": "Open the selected audio emitter inspector",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#audio_inspector_requires_selection_and_closes_on_pick"
