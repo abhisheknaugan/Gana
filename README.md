@@ -38,6 +38,8 @@ A repeatable mixed-scene benchmark measured overview synchronized frame medians 
 
 A synthetic wall scene measured 1.100 ms with editor occlusion off and 0.725 ms on in a local Windows release run. Results depend on scene layout and hardware. [Occlusion details](docs/architecture.md#viewport-visibility)
 
+A Windows editor contact-shading preview is available through command search. It is session-only and uses screen-space depth. [Preview details](docs/architecture.md#viewport-contact-shading)
+
 ## Where we're headed
 
 [Getting started and documentation](https://abhisheknaugan.github.io/Gana/guide.html)

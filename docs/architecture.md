@@ -742,6 +742,14 @@ On OpenGL 3.3 or newer, an optional ring of timestamp queries measures GPU elaps
 
 Run the Windows release editor with `--gpu-timing-bench` to compare diagnostics on and off. A small synthetic PBR scene is warmed before each block, with 20 synchronized frames per setting across two orders. The measurement includes the overlay and driver synchronization. A local NVIDIA OpenGL 4.6.0 run at 1184x741 measured 0.380 ms with diagnostics off and 0.469 ms on. This single run does not establish overhead in production scenes.
 
+## Viewport contact shading
+
+The optional Windows editor preview samples a 24-bit depth texture in the final post-processing pass. It reconstructs view-space positions using the viewport projection and estimates local occlusion from 16 samples within a 0.65-unit radius, limited to 24 pixels. Neighbor depths provide an approximate surface normal. The result darkens scene color before bloom is added. It can also darken direct lighting and emission, so it remains an artistic screen-space approximation. Off-screen geometry is unavailable and depth edges can produce artifacts.
+
+The setting is session-only and off by default. It requests an HDR target even when bloom and FXAA are off. The renderer falls back to the direct preview if target creation fails. Play and exported player views do not use this effect. The depth reconstruction must be updated if the viewport projection changes.
+
+Run `--contact-shading-smoke-test` on Windows to check the effect, restoration and FXAA compatibility. Run `--contact-shading-bench` in a release build for synchronized frame measurements. A local NVIDIA OpenGL 4.6 run on a synthetic corner scene measured 0.533 ms off and 0.708 ms on without FXAA, and 0.616 ms off and 0.620 ms on with FXAA low. Each median used 24 frames. The small scene and variable tails limit conclusions.
+
 ## Mixed scene viewport profiling
 
 Run the Windows release editor with `--viewport-profile` from the repository root. The synthetic scene contains 576 objects, including 144 imported spheres and 432 built-in cubes, four local lights and four material variations. The profiler measures an overview, a close view and an overview with shadows disabled. Each view is warmed for three synchronized frames per block, then measured for 12 frames in each of two opposite-order blocks.

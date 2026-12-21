@@ -28,6 +28,65 @@ uniform float strength;
 uniform int aa_quality;
 uniform int bloom_enabled;
 uniform vec2 scene_texel;
+uniform sampler2D depth_source;
+uniform int contact_enabled;
+float contact_factor;
+
+float view_depth(float d) {
+    const float near_z = 0.05;
+    const float far_z = 5000.0;
+    return (near_z * far_z) / (far_z * (1.0 - d) + near_z * d);
+}
+vec3 view_position(vec2 p, float depth) {
+    float aspect = scene_texel.y / scene_texel.x;
+    return vec3((p * 2.0 - 1.0) * vec2(0.41421356 * aspect, 0.41421356) * depth, depth);
+}
+float contact_shading(vec2 p) {
+    float d = texture2D(depth_source, p).r;
+    if (d >= 0.999999) return 1.0;
+    float z = view_depth(d);
+    vec3 center = view_position(p, z);
+    vec2 dx = vec2(scene_texel.x, 0.0);
+    vec2 dy = vec2(0.0, scene_texel.y);
+    vec2 pr = min(p + dx, vec2(1.0));
+    vec2 pl = max(p - dx, vec2(0.0));
+    vec2 pu = min(p + dy, vec2(1.0));
+    vec2 pd = max(p - dy, vec2(0.0));
+    vec3 right = view_position(pr, view_depth(texture2D(depth_source, pr).r)) - center;
+    vec3 left = center - view_position(pl, view_depth(texture2D(depth_source, pl).r));
+    vec3 up = view_position(pu, view_depth(texture2D(depth_source, pu).r)) - center;
+    vec3 down = center - view_position(pd, view_depth(texture2D(depth_source, pd).r));
+    vec3 nx = abs(right.z) < abs(left.z) ? right : left;
+    vec3 ny = abs(up.z) < abs(down.z) ? up : down;
+    vec3 n = cross(nx, ny);
+    float magnitude = length(n);
+    if (magnitude < 0.0000001) return 1.0;
+    n /= magnitude;
+    if (dot(n, -center) < 0.0) n = -n;
+    const float radius = 0.65;
+    float pixels = clamp(radius / (2.0 * z * 0.41421356 * scene_texel.y), 1.0, 24.0);
+    float total = 0.0;
+    vec2 direction = vec2(1.0, 0.0);
+    for (int i = 0; i < 8; i++) {
+        for (int ring = 0; ring < 2; ring++) {
+            float distance_scale = ring == 0 ? 0.4 : 0.9;
+            vec2 q = p + direction * scene_texel * pixels * distance_scale;
+            if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) {
+                float sample_depth = texture2D(depth_source, q).r;
+                if (sample_depth < 0.999999) {
+                    vec3 delta = view_position(q, view_depth(sample_depth)) - center;
+                    float len = length(delta);
+                    if (len > 0.001 && len < radius) {
+                        total += max(dot(n, delta) / len - 0.08, 0.0) * (1.0 - len / radius);
+                    }
+                }
+            }
+        }
+        direction = vec2(direction.x * 0.70710678 - direction.y * 0.70710678,
+                         direction.x * 0.70710678 + direction.y * 0.70710678);
+    }
+    return clamp(1.0 - total * (2.5 / 16.0), 0.55, 1.0);
+}
 vec3 bright(vec3 c) {
     float peak = max(c.r, max(c.g, c.b));
     float knee = clamp(peak - threshold * 0.75, 0.0, threshold * 0.5);
@@ -47,7 +106,7 @@ vec3 gaussian(vec2 step_uv) {
     return c;
 }
 vec3 display_color(vec2 p, vec3 glow) {
-    vec3 hdr = max(texture2D(source, p).rgb + glow * strength, vec3(0.0));
+    vec3 hdr = max(texture2D(source, p).rgb * contact_factor + glow * strength, vec3(0.0));
     float peak = max(hdr.r, max(hdr.g, hdr.b));
     if (peak > 0.8) {
         float mapped = 0.8 + 0.2 * (1.0 - exp(-(peak - 0.8) / 0.2));
@@ -99,6 +158,7 @@ void main() {
             glow += (texture2D(blur, uv + d * 3.230769).rgb
                    + texture2D(blur, uv - d * 3.230769).rgb) * 0.070270;
         }
+        contact_factor = contact_enabled != 0 ? contact_shading(uv) : 1.0;
         vec3 color = aa_quality == 0 ? display_color(uv, glow) : antialias(uv, glow);
         gl_FragColor = vec4(color, 1.0);
     }
@@ -252,6 +312,7 @@ struct Targets {
     api: Api,
     size: (i32, i32),
     bloom: bool,
+    contact: bool,
     fb: [u32; 3],
     tex: [u32; 3],
     depth: u32,
@@ -265,10 +326,12 @@ struct Targets {
     aa_quality: i32,
     bloom_enabled: i32,
     scene_texel: i32,
+    depth_source: i32,
+    contact_enabled: i32,
 }
 
 impl Targets {
-    unsafe fn new(w: i32, h: i32, bloom: bool) -> Option<Self> {
+    unsafe fn new(w: i32, h: i32, bloom: bool, contact: bool) -> Option<Self> {
         let api = load_api()?;
         let program = api.program()?;
         let mut t = Self {
@@ -281,9 +344,12 @@ impl Targets {
             aa_quality: api.location(program, "aa_quality"),
             bloom_enabled: api.location(program, "bloom_enabled"),
             scene_texel: api.location(program, "scene_texel"),
+            depth_source: api.location(program, "depth_source"),
+            contact_enabled: api.location(program, "contact_enabled"),
             api,
             size: (w, h),
             bloom,
+            contact,
             fb: [0; 3],
             tex: [0; 3],
             depth: 0,
@@ -292,7 +358,11 @@ impl Targets {
         let count = if bloom { 3 } else { 1 };
         (t.api.gen_fb)(count, t.fb.as_mut_ptr());
         glGenTextures(count, t.tex.as_mut_ptr());
-        (t.api.gen_rb)(1, &mut t.depth);
+        if contact {
+            glGenTextures(1, &mut t.depth);
+        } else {
+            (t.api.gen_rb)(1, &mut t.depth);
+        }
         if t.fb[..count as usize].contains(&0)
             || t.tex[..count as usize].contains(&0)
             || t.depth == 0
@@ -300,8 +370,17 @@ impl Targets {
             t.destroy();
             return None;
         }
-        (t.api.bind_rb)(RENDERBUFFER, t.depth);
-        (t.api.storage)(RENDERBUFFER, 0x81a6, w, h);
+        if contact {
+            glBindTexture(TEXTURE, t.depth);
+            glTexParameteri(TEXTURE, 0x2801, 0x2600);
+            glTexParameteri(TEXTURE, 0x2800, 0x2600);
+            glTexParameteri(TEXTURE, 0x2802, 0x812f);
+            glTexParameteri(TEXTURE, 0x2803, 0x812f);
+            glTexImage2D(TEXTURE, 0, 0x81a6, w, h, 0, 0x1902, 0x1405, ptr::null());
+        } else {
+            (t.api.bind_rb)(RENDERBUFFER, t.depth);
+            (t.api.storage)(RENDERBUFFER, 0x81a6, w, h);
+        }
         let mut complete = true;
         for i in 0..count as usize {
             let (width, height) = if i == 0 {
@@ -328,7 +407,11 @@ impl Targets {
             (t.api.bind_fb)(FRAMEBUFFER, t.fb[i]);
             (t.api.attach_texture)(FRAMEBUFFER, COLOR_ATTACHMENT, TEXTURE, t.tex[i], 0);
             if i == 0 {
-                (t.api.attach_rb)(FRAMEBUFFER, 0x8d00, RENDERBUFFER, t.depth);
+                if contact {
+                    (t.api.attach_texture)(FRAMEBUFFER, 0x8d00, TEXTURE, t.depth, 0);
+                } else {
+                    (t.api.attach_rb)(FRAMEBUFFER, 0x8d00, RENDERBUFFER, t.depth);
+                }
             }
             complete &= (t.api.check)(FRAMEBUFFER) == 0x8cd5;
         }
@@ -344,7 +427,11 @@ impl Targets {
     unsafe fn destroy(&self) {
         (self.api.delete_fb)(3, self.fb.as_ptr());
         glDeleteTextures(3, self.tex.as_ptr());
-        (self.api.delete_rb)(1, &self.depth);
+        if self.contact {
+            glDeleteTextures(1, &self.depth);
+        } else {
+            (self.api.delete_rb)(1, &self.depth);
+        }
         (self.api.delete_program)(self.program);
     }
     unsafe fn quad() {
@@ -358,7 +445,7 @@ impl Targets {
 
 thread_local! {
     static TARGETS: RefCell<Option<Targets>> = const { RefCell::new(None) };
-    static FAILED: Cell<Option<(i32,i32,bool)>> = const { Cell::new(None) };
+    static FAILED: Cell<Option<(i32,i32,bool,bool)>> = const { Cell::new(None) };
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -370,11 +457,11 @@ pub fn available() -> bool {
     TARGETS.with(|cell| cell.borrow().is_some())
 }
 
-pub fn begin(w: i32, h: i32, bloom: bool) -> bool {
+pub fn begin(w: i32, h: i32, bloom: bool, contact: bool) -> bool {
     if w < 2
         || h < 2
         || i64::from(w) * i64::from(h) > 16_777_216
-        || FAILED.get() == Some((w, h, bloom))
+        || FAILED.get() == Some((w, h, bloom, contact))
     {
         return false;
     }
@@ -382,14 +469,14 @@ pub fn begin(w: i32, h: i32, bloom: bool) -> bool {
         let mut target = cell.borrow_mut();
         if target
             .as_ref()
-            .is_some_and(|t| t.size != (w, h) || t.bloom != bloom)
+            .is_some_and(|t| t.size != (w, h) || t.bloom != bloom || t.contact != contact)
         {
             target.take().unwrap().destroy();
         }
         if target.is_none() {
-            *target = Targets::new(w, h, bloom);
+            *target = Targets::new(w, h, bloom, contact);
             if target.is_none() {
-                FAILED.set(Some((w, h, bloom)));
+                FAILED.set(Some((w, h, bloom, contact)));
                 return false;
             }
         }
@@ -420,6 +507,12 @@ pub fn finish(x: i32, y: i32, w: i32, h: i32, settings: gana_core::PostProcessin
         (a.use_program)(t.program);
         (a.uniform_i)(t.source, 0);
         (a.uniform_i)(t.blur, 1);
+        (a.uniform_i)(t.depth_source, 2);
+        (a.uniform_i)(t.contact_enabled, i32::from(t.contact));
+        if t.contact {
+            (a.active_texture)(0x84c2);
+            glBindTexture(TEXTURE, t.depth);
+        }
         (a.uniform1)(t.threshold, settings.threshold);
         (a.uniform1)(t.strength, settings.strength);
         (a.uniform_i)(t.bloom_enabled, i32::from(settings.bloom));
@@ -454,6 +547,10 @@ pub fn finish(x: i32, y: i32, w: i32, h: i32, settings: gana_core::PostProcessin
             Targets::quad();
         }
         (a.use_program)(0);
+        if t.contact {
+            (a.active_texture)(0x84c2);
+            glBindTexture(TEXTURE, 0);
+        }
         (a.active_texture)(0x84c1);
         glBindTexture(TEXTURE, 0);
         (a.active_texture)(0x84c0);

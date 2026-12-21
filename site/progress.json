@@ -1544,6 +1544,30 @@
             "evidence": "crates/gana_editor/src/windows.rs#--occlusion-bench"
           }
         ]
+      },
+      {
+        "name": "Viewport contact shading preview",
+        "checks": [
+          {
+            "name": "Reconstruct depth and shade local contacts in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/bloom.rs#contact_shading"
+          },
+          {
+            "name": "Toggle the preview without modifying scene data",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#contact_shading_is_session_only"
+          },
+          {
+            "name": "Verify shading, restoration and FXAA output",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--contact-shading-smoke-test"
+          },
+          {
+            "name": "Production runtime ambient occlusion",
+            "status": "todo"
+          }
+        ]
       }
     ]
   },

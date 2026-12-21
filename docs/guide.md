@@ -10,6 +10,8 @@ For repeatable rendering measurements, build the Windows release editor and run 
 
 Viewport diagnostics also shows how many objects conservative occlusion removed. The editor uses large opaque built-in cubes as occluders. Launch with `--no-occlusion` to compare the preview with culling disabled.
 
+In Ctrl+P, choose Toggle viewport contact shading to preview screen-space contact darkening. It is off by default and applies only to the editor session. The effect can darken emission and has screen-space limitations.
+
 ## Getting started
 
 Install the stable Rust toolchain using [rustup](https://rustup.rs/), then run these commands from the repository folder.

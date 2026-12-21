@@ -2056,6 +2056,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::TogglePhysicsDebug => e.toggle_physics_debug(),
         Command::ToggleBloom => e.toggle_bloom(),
         Command::ToggleViewportDiagnostics => e.toggle_viewport_diagnostics(),
+        Command::ToggleContactShading => e.toggle_contact_shading(),
         Command::New => new_scene(hwnd, e),
         Command::Open => open(hwnd, e),
         Command::Save => {
@@ -2892,6 +2893,103 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         println!("Mip streaming smoke test -- {frames} refinement frames");
                         if !initial_pending || render::pending_texture_uploads() {
                             win.smoke_error = Some("Mip streaming did not converge".into());
+                        }
+                    }
+                    if std::env::args().any(|a| a == "--contact-shading-smoke-test" || a == "--contact-shading-bench") && !win.painted {
+                        win.editor.scene = gana_core::Scene::default();
+                        win.editor.scene.lighting.shadows = false;
+                        win.editor.scene.post_processing.strength = 0.;
+                        win.editor.selected = None;
+                        for (id, position, scale) in [
+                            (1, [0., -0.15, 0.], [12., 0.3, 12.]),
+                            (2, [0., 2., 0.], [9., 4., 0.6]),
+                            (3, [-4.3, 2., 3.], [0.6, 4., 6.]),
+                            (4, [1., 0.7, 2.], [1.4, 1.4, 1.4]),
+                        ] {
+                            win.editor.scene.objects.push(gana_core::SceneObject {
+                                id, parent: None, mesh: None, material: None, name: "Contact test".into(),
+                                transform: gana_core::Transform { position, scale, ..Default::default() },
+                            });
+                        }
+                        let position = V3(5., 4., 7.);
+                        let direction = (V3(0., 1., 0.) - position).unit();
+                        win.editor.camera.position = position;
+                        win.editor.camera.yaw = direction.0.atan2(direction.2);
+                        win.editor.camera.pitch = direction.1.asin();
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let vw = geometry.viewport_width;
+                        let vh = (h - TOP - BOTTOM).max(1);
+                        let mut images = Vec::new();
+                        for enabled in [false, true, false] {
+                            win.editor.contact_shading = enabled;
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                            images.push(pixels);
+                        }
+                        let difference = |a: &[u8], b: &[u8]| {
+                            a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter())
+                                .filter(|(x,y)| x[..3].iter().zip(&y[..3]).any(|(u,v)| u.abs_diff(*v) > 3))
+                                .count()
+                        };
+                        let changed = difference(&images[0], &images[1]);
+                        let restored = difference(&images[0], &images[2]);
+                        println!("Contact shading smoke test -- {changed} changed pixels, {restored} after disable");
+                        if changed < 100 || restored != 0 {
+                            win.smoke_error = Some(format!("Contact shading comparison failed: {changed} changed, {restored} restored"));
+                        }
+                        // Check the depth target with bloom disabled and FXAA enabled.
+                        win.editor.scene.post_processing.bloom = false;
+                        win.editor.scene.post_processing.antialiasing = gana_core::Antialiasing::FxaaLow;
+                        let mut aa_images = Vec::new();
+                        for enabled in [false, true] {
+                            win.editor.contact_shading = enabled;
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                            aa_images.push(pixels);
+                        }
+                        let aa_changed = difference(&aa_images[0], &aa_images[1]);
+                        println!("Contact shading FXAA smoke test -- {aa_changed} changed pixels");
+                        if aa_changed < 100 {
+                            win.smoke_error = Some("Contact shading with FXAA did not change the image".into());
+                        }
+                        // Contact shading also requests a depth target when all other effects are off.
+                        win.editor.scene.post_processing.antialiasing = gana_core::Antialiasing::Off;
+                        render::draw(&win.editor, w, h, win.font);
+                        win.editor.contact_shading = false;
+                        if std::env::args().any(|a| a == "--contact-shading-bench") {
+                            for fxaa in [false, true] {
+                                win.editor.scene.post_processing.antialiasing = if fxaa {
+                                    gana_core::Antialiasing::FxaaLow
+                                } else {
+                                    gana_core::Antialiasing::Off
+                                };
+                                let mut samples = [Vec::new(), Vec::new()];
+                                for round in 0..2 {
+                                    for step in 0..2 {
+                                        let index = if round == 0 { step } else { 1 - step };
+                                        win.editor.contact_shading = index == 1;
+                                        for _ in 0..3 {
+                                            render::draw(&win.editor, w, h, win.font);
+                                            glFinish();
+                                        }
+                                        for _ in 0..12 {
+                                            let start = std::time::Instant::now();
+                                            render::draw(&win.editor, w, h, win.font);
+                                            glFinish();
+                                            samples[index].push(start.elapsed());
+                                        }
+                                    }
+                                }
+                                for (index, samples) in samples.iter().enumerate() {
+                                    if let Some(stats) = crate::viewport_profile::Distribution::from_durations(samples) {
+                                        println!("Contact shading benchmark -- FXAA {fxaa}, enabled {} synchronized p50 {:.3} p95 {:.3} ms, {} samples",
+                                            index == 1, stats.median_ms, stats.p95_ms, stats.samples);
+                                    }
+                                }
+                            }
+                            win.editor.contact_shading = false;
                         }
                     }
                     if std::env::args().any(|a| a == "--occlusion-smoke-test" || a == "--occlusion-bench") && !win.painted {
@@ -4927,6 +5025,8 @@ pub fn run() -> Result<(), String> {
     let world_terrain_smoke = std::env::args().any(|a| a == "--world-terrain-smoke-test");
     let navigation_smoke = std::env::args().any(|a| a == "--navigation-smoke-test");
     let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
+    let contact_smoke = std::env::args()
+        .any(|a| a == "--contact-shading-smoke-test" || a == "--contact-shading-bench");
     let occlusion_smoke =
         std::env::args().any(|a| a == "--occlusion-smoke-test" || a == "--occlusion-bench");
     let viewport_profile = std::env::args().any(|a| a == "--viewport-profile");
@@ -5552,7 +5652,8 @@ pub fn run() -> Result<(), String> {
                 return Err(e);
             }
         };
-        let smoke = occlusion_smoke
+        let smoke = contact_smoke
+            || occlusion_smoke
             || viewport_profile
             || instance_bench
             || instance_smoke

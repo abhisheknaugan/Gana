@@ -84,6 +84,7 @@ pub enum Command {
     TogglePhysicsDebug,
     ToggleBloom,
     ToggleViewportDiagnostics,
+    ToggleContactShading,
     GraphEditor,
     GraphOpen,
     GraphSave,
@@ -269,7 +270,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 259] = [
+pub const COMMANDS: [(Command, &str, &str); 260] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -417,6 +418,11 @@ pub const COMMANDS: [(Command, &str, &str); 259] = [
     (
         Command::ToggleViewportDiagnostics,
         "Toggle viewport diagnostics",
+        "",
+    ),
+    (
+        Command::ToggleContactShading,
+        "Toggle viewport contact shading",
         "",
     ),
     (Command::GraphEditor, "Toggle graph editor", ""),
@@ -828,6 +834,7 @@ pub struct Editor {
     pub ui: crate::ui_editor::UiEditor,
     pub physics_debug: bool,
     pub viewport_diagnostics: bool,
+    pub contact_shading: bool,
     pub play: Option<gana_runtime::PlaySession>,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
@@ -914,6 +921,7 @@ impl Default for Editor {
             ui: Default::default(),
             physics_debug: false,
             viewport_diagnostics: false,
+            contact_shading: false,
             play: None,
             play_rig: Default::default(),
             play_tick: None,
@@ -1035,6 +1043,16 @@ impl Editor {
     pub fn clear_navigation_preview(&mut self) {
         self.navigation_preview = None;
         self.status = "Navigation preview cleared".into();
+    }
+
+    pub fn toggle_contact_shading(&mut self) {
+        self.contact_shading = !self.contact_shading;
+        self.status = if self.contact_shading {
+            "Viewport contact shading on"
+        } else {
+            "Viewport contact shading off"
+        }
+        .into();
     }
 
     pub fn toggle_viewport_diagnostics(&mut self) {
@@ -4741,6 +4759,17 @@ mod tests {
         assert!(editor.scene.box_colliders[0].trigger);
         editor.edit_box_body(0);
         assert!(editor.scene.box_colliders[0].body.is_none());
+    }
+
+    #[test]
+    fn contact_shading_is_session_only() {
+        let mut editor = Editor::default();
+        let scene = editor.scene.clone();
+        editor.toggle_contact_shading();
+        assert!(editor.contact_shading);
+        assert_eq!(editor.scene, scene);
+        editor.toggle_contact_shading();
+        assert!(!editor.contact_shading);
     }
 
     #[test]

@@ -1735,7 +1735,9 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     }
     let post = e.scene.post_processing;
     let (sw, sh) = post.target_size(vw, vh);
-    let hdr = post.needs_hdr_target() && crate::bloom::begin(sw, sh, post.bloom);
+    let contact = e.contact_shading && e.play.is_none() && !e.player_mode;
+    let hdr =
+        (post.needs_hdr_target() || contact) && crate::bloom::begin(sw, sh, post.bloom, contact);
     if !hdr {
         unsafe {
             glViewport(vx, viewport_bottom, vw, vh);
@@ -1768,7 +1770,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             width,
             height,
             bytes,
-            post.needs_hdr_target() && !hdr,
+            (post.needs_hdr_target() || contact) && !hdr,
         )
     });
     scene_ui(e, vx, viewport_bottom, vw, vh, base);
