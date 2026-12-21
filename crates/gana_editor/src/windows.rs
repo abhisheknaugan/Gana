@@ -1009,12 +1009,20 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
                 };
                 if answer == 6 {
                     e.bake_affected_hlod(&summary.stale_hlod);
+                    schedule_hlod_bake(hwnd, e);
                 }
             }
         }
         Err(error) => {
             e.status = error;
         }
+    }
+}
+
+fn schedule_hlod_bake(hwnd: Handle, e: &mut Editor) {
+    if e.hlod_bake_job.is_some() && unsafe { SetTimer(hwnd, 11, 100, 0) } == 0 {
+        e.cancel_hlod_bake();
+        e.status = "Could not start HLOD bake polling".into();
     }
 }
 
@@ -1841,6 +1849,13 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             };
             if answer == 6 {
                 e.bake_all_hlod();
+                schedule_hlod_bake(hwnd, e);
+            }
+        }
+        Command::HlodCancelBake => {
+            e.cancel_hlod_bake();
+            unsafe {
+                KillTimer(hwnd, 11);
             }
         }
         Command::HlodOpen => {
@@ -4111,6 +4126,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             TIMER if wp == 10 => {
                 poll_scene_reimport(hwnd, e);
             }
+            TIMER if wp == 11 => {
+                if !e.poll_hlod_bake() {
+                    unsafe {
+                        KillTimer(hwnd, 11);
+                    }
+                }
+            }
             TIMER if wp == 9 => {
                 poll_project_watch(hwnd, e);
             }
@@ -4598,6 +4620,17 @@ pub fn run() -> Result<(), String> {
             return Err(editor.status.clone());
         }
         editor.hlod_groups[0].min_distance = 5.;
+        editor.bake_all_hlod();
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while editor.poll_hlod_bake() {
+            if Instant::now() >= deadline {
+                return Err("HLOD background bake timed out".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        if !editor.status.starts_with("Baked ") {
+            return Err(editor.status.clone());
+        }
         editor.selected = None;
     }
     let ui_preview_smoke = std::env::args().any(|a| a == "--ui-preview-smoke-test");

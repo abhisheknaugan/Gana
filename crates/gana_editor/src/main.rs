@@ -9,6 +9,8 @@ mod editor;
 #[cfg(any(windows, test))]
 mod graph_editor;
 #[cfg(any(windows, test))]
+mod hlod_bake_job;
+#[cfg(any(windows, test))]
 mod hlod_preview;
 #[cfg(windows)]
 mod instancing;

@@ -90,7 +90,7 @@ pub use graph::{
     Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
 };
 pub use hierarchical_lod::{HlodGroup, HlodProxy, HlodSelection, HlodTree};
-pub use hlod_bake::{bake_hlod_hierarchy_proxy, bake_hlod_proxy, HlodBakeReport};
+pub use hlod_bake::{bake_hlod_hierarchy_proxy, bake_hlod_proxy, HlodBakePlan, HlodBakeReport};
 pub use ik::{solve_two_bone, IkResult};
 pub use input::{Action, InputFrame, InputMap};
 pub use interpolation::{PoseInterpolator, RemotePose};

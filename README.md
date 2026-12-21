@@ -28,6 +28,8 @@ A local Windows synthetic traversal of 144 cells with four built-in cubes per ce
 
 In two local synthetic runs with 1,024 repeated meshes, instanced rendering measured 0.84–0.88 ms versus 3.40–3.53 ms for individual rendering. These were GPU-synchronized Windows preview frames with shadows disabled on NVIDIA OpenGL 4.6. Results vary with hardware and scene complexity. [Benchmark details](docs/architecture.md#instanced-preview) A synthetic terrain query test also measured 55.3 us cached versus 141.30 ms uncached for 1000 repeated queries with 1000 unrelated objects, excluding cache construction. [Terrain query details](docs/architecture.md#cached-terrain-queries)
 
+A synthetic 64-group HLOD bake measured 3.50-3.65 ms with a shared validation plan versus 6.41-6.58 ms with repeated validation on a local Windows run. [Benchmark details](docs/architecture.md#hlod-bake-plan-benchmark)
+
 ## Where we're headed
 
 [Getting started and documentation](https://abhisheknaugan.github.io/Gana/guide.html)

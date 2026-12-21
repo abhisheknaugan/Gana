@@ -2132,6 +2132,16 @@
         "name": "Hierarchical level of detail",
         "checks": [
           {
+            "name": "Stage cancellable HLOD batches without overwriting edits",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#background_hlod_bake_preserves_edits_and_cancellation"
+          },
+          {
+            "name": "Discard partial HLOD bakes on cancellation",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/hlod_bake_job.rs#cancellation_between_groups_discards_the_stage"
+          },
+          {
             "name": "Bake nested HLOD groups from original scene geometry",
             "status": "done",
             "evidence": "crates/gana_runtime/src/hlod_bake.rs#bakes_nested_groups_from_original_objects_independent_of_proxy_order"

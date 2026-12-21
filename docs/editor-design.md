@@ -135,11 +135,11 @@ Select a root with an imported mesh and at least one child. Search for Create HL
 
 Select a group member to increase or decrease its switch distance, remove the group or refresh the proxy transform after moving the root. Use Validate HLOD document to check references. Save the HLOD document separately from the scene. Open HLOD document restores it for the current scene.
 
-Game export includes the current HLOD document beside the scene. Dynamic bodies cannot be grouped. Select a group member and search Bake selected HLOD proxy to combine the group's static geometry. The baked mesh preserves materials and textures. Save the HLOD document and scene after baking. Parent groups with child groups cannot be baked yet. Baking supports undo.
+Game export includes the current HLOD document beside the scene. Dynamic bodies cannot be grouped. Select a group member and search Bake selected HLOD proxy to combine the group's static geometry. The baked mesh preserves materials and textures. Save the HLOD document and scene after baking. Nested groups include their descendants. Baking supports undo.
 
 Select an object and search Toggle selected audio zone to add or remove a spherical reverb zone. Expand selected audio zone and Contract selected audio zone adjust its radii. Zone changes support undo and are saved with the scene.
 
-Search Bake all HLOD proxies to stage up to 64 full-detail bakes together. Selected and batch bakes include original objects from descendant groups, independent of child proxy bake order. Failed batches leave the scene unchanged. After reimport, the editor offers to rebuild affected groups and their ancestors.
+Search Bake all HLOD proxies to stage up to 64 full-detail bakes in the background. Progress appears in the status bar. Cancel HLOD bake discards staged results after the current group finishes. Changes to the scene or HLOD groups during baking cause the result to be rejected so edits are preserved. A successful batch applies in one undo step. Selected and batch bakes include original objects from descendant groups, independent of child proxy bake order. Failed batches leave the scene unchanged. After reimport, the editor offers to rebuild affected groups and their ancestors.
 
 Search Bake simplified HLOD proxy to combine a group and reduce its triangles using the static mesh simplifier. The command leaves the scene unchanged when no safe reduction is available. The status bar reports the source and result triangle counts.
 

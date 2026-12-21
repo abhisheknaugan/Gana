@@ -89,6 +89,7 @@ pub enum Command {
     HlodBake,
     HlodBakeSimplified,
     HlodBakeAll,
+    HlodCancelBake,
     HlodOpen,
     HlodSave,
     HlodToggle,
@@ -264,7 +265,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 254] = [
+pub const COMMANDS: [(Command, &str, &str); 255] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -414,6 +415,7 @@ pub const COMMANDS: [(Command, &str, &str); 254] = [
     (Command::HlodCreate, "Create HLOD from selected root", ""),
     (Command::HlodBake, "Bake selected HLOD proxy", ""),
     (Command::HlodBakeAll, "Bake all HLOD proxies", ""),
+    (Command::HlodCancelBake, "Cancel HLOD bake", ""),
     (
         Command::HlodBakeSimplified,
         "Bake simplified HLOD proxy",
@@ -798,6 +800,7 @@ pub struct Editor {
     pub hlod_groups: Vec<gana_runtime::HlodGroup>,
     pub hlod_preview: bool,
     pub hlod_dirty: bool,
+    pub hlod_bake_job: Option<crate::hlod_bake_job::BakeJob>,
     pub character_preview: Option<Box<crate::character_preview::CharacterPreview>>,
     pub navigation_preview: Option<NavigationPreview>,
     pub world_preview: Option<Box<crate::world_preview::WorldPreview>>,
@@ -880,6 +883,7 @@ impl Default for Editor {
             hlod_groups: Vec::new(),
             hlod_preview: false,
             hlod_dirty: false,
+            hlod_bake_job: None,
             character_preview: None,
             navigation_preview: None,
             world_preview: None,
@@ -2577,21 +2581,11 @@ impl Editor {
     }
 
     pub fn bake_all_hlod(&mut self) {
-        if self.hlod_groups.is_empty() || self.hlod_groups.len() > 64 {
-            self.status =
-                "Bake all requires 1 to 64 groups. Bake larger projects by selection".into();
-            return;
-        }
-        let indices: Vec<_> = (0..self.hlod_groups.len()).collect();
-        self.bake_hlod_groups(&indices, false);
+        let indices = (0..self.hlod_groups.len()).collect();
+        self.start_hlod_bake(indices);
     }
 
     pub fn bake_affected_hlod(&mut self, ids: &std::collections::BTreeSet<u64>) {
-        if ids.is_empty() || ids.len() > 64 {
-            self.status =
-                "Bake affected requires 1 to 64 groups. Bake larger projects by selection".into();
-            return;
-        }
         let indices: Vec<_> = self
             .hlod_groups
             .iter()
@@ -2602,51 +2596,90 @@ impl Editor {
             self.status = "An affected HLOD group no longer exists".into();
             return;
         }
-        self.bake_hlod_groups(&indices, false);
+        self.start_hlod_bake(indices);
+    }
+
+    fn start_hlod_bake(&mut self, indices: Vec<usize>) {
+        if self.hlod_bake_job.is_some() {
+            self.status = "An HLOD bake is already running".into();
+            return;
+        }
+        if self.play.is_some() {
+            self.status = "Stop play mode before baking HLOD proxies".into();
+            return;
+        }
+        match crate::hlod_bake_job::BakeJob::start(&self.scene, &self.hlod_groups, indices) {
+            Ok(job) => {
+                self.hlod_bake_job = Some(job);
+                self.status = "Baking HLOD proxies in background".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn cancel_hlod_bake(&mut self) {
+        if self.hlod_bake_job.take().is_some() {
+            self.status = "HLOD bake cancelled; staged results discarded".into();
+        } else {
+            self.status = "No HLOD bake is running".into();
+        }
+    }
+
+    pub fn poll_hlod_bake(&mut self) -> bool {
+        let Some(job) = self.hlod_bake_job.as_mut() else {
+            return false;
+        };
+        if self.play.is_some() {
+            return true;
+        }
+        let result = match job.poll() {
+            Ok(None) => {
+                if let Some((completed, total)) = job.take_progress() {
+                    self.status = format!("Baking HLOD proxies - {completed}/{total}");
+                }
+                return true;
+            }
+            Ok(Some(result)) if job.matches(&self.scene, &self.hlod_groups) => Ok(result),
+            Ok(Some(_)) => {
+                Err("Scene or HLOD groups changed during baking. Run the bake again".into())
+            }
+            Err(error) => Err(error),
+        };
+        self.hlod_bake_job = None;
+        match result {
+            Ok(result) => self.apply_hlod_bake(result),
+            Err(error) => self.status = format!("HLOD bake cancelled: {error}"),
+        }
+        false
     }
 
     fn bake_hlod_groups(&mut self, indices: &[usize], simplify: bool) {
-        let result = (|| -> Result<(Scene, Vec<gana_runtime::HlodGroup>, usize, usize), String> {
-            let mut scene = self.scene.clone();
-            let mut groups = self.hlod_groups.clone();
-            let mut source_triangles = 0;
-            let mut result_triangles = 0;
-            for &index in indices {
-                let group = &self.hlod_groups[index];
-                let (mut mesh, report) = gana_runtime::bake_hlod_hierarchy_proxy(
-                    &self.scene,
-                    &self.hlod_groups,
-                    group.id,
-                )?;
-                source_triangles += report.triangles;
-                if simplify {
-                    let (reduced, _) = [16, 8, 4, 2, 1]
-                        .into_iter()
-                        .find_map(|cells| mesh.generate_lod(cells).ok())
-                        .ok_or("No safe reduction found for this HLOD proxy")?;
-                    mesh = reduced;
-                }
-                result_triangles += mesh.triangles().len();
-                groups[index].proxy_mesh =
-                    scene.add_asset(MeshAsset::new(format!("HLOD {} proxy", group.id), mesh)?)?;
-            }
-            gana_runtime::HlodTree::new(&scene, &groups)?;
-            Ok((scene, groups, source_triangles, result_triangles))
-        })();
+        let result = if indices.len() == 1 {
+            crate::hlod_bake_job::stage_selected(
+                &self.scene,
+                &self.hlod_groups,
+                indices[0],
+                simplify,
+            )
+        } else {
+            Err("Select one HLOD group".into())
+        };
         match result {
-            Ok((scene, groups, source, result)) => {
-                self.checkpoint();
-                self.scene = scene;
-                self.hlod_groups = groups;
-                self.hlod_dirty = true;
-                self.hlod_preview = true;
-                self.status = format!(
-                    "Baked {} HLOD proxies | {source} to {result} triangles",
-                    indices.len()
-                );
-            }
+            Ok(result) => self.apply_hlod_bake(result),
             Err(error) => self.status = format!("HLOD bake cancelled: {error}"),
         }
+    }
+
+    fn apply_hlod_bake(&mut self, result: crate::hlod_bake_job::BakeResult) {
+        self.checkpoint();
+        self.scene = result.scene;
+        self.hlod_groups = result.groups;
+        self.hlod_dirty = true;
+        self.hlod_preview = true;
+        self.status = format!(
+            "Baked {} HLOD proxies | {} to {} triangles",
+            result.count, result.source_triangles, result.result_triangles
+        );
     }
 
     pub fn edit_hlod(&mut self, factor: Option<f32>) {
@@ -3066,6 +3099,7 @@ impl Editor {
         }
     }
     pub fn replace_scene(&mut self, scene: Scene, path: Option<PathBuf>) {
+        self.hlod_bake_job = None;
         self.scene_reimport = None;
         self.hlod_groups.clear();
         self.hlod_preview = false;
@@ -5538,6 +5572,11 @@ mod tests {
         ];
         let original = editor.hlod_groups.clone();
         editor.bake_all_hlod();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while editor.poll_hlod_bake() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         let baked = editor.hlod_groups.clone();
         assert_ne!(baked[0].proxy_mesh, proxy);
         assert_ne!(baked[1].proxy_mesh, proxy);
@@ -5549,8 +5588,49 @@ mod tests {
         let scene = editor.scene.clone();
         let groups = editor.hlod_groups.clone();
         editor.bake_all_hlod();
+        while editor.poll_hlod_bake() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         assert_eq!(editor.scene, scene);
         assert_eq!(editor.hlod_groups, groups);
+    }
+
+    #[test]
+    fn background_hlod_bake_preserves_edits_and_cancellation() {
+        let mut editor = Editor::default();
+        let mesh = gana_core::Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let proxy = editor
+            .scene
+            .add_asset(MeshAsset::new("Proxy".into(), mesh).unwrap())
+            .unwrap();
+        let id = editor.scene.objects[0].id;
+        editor.hlod_groups.push(gana_runtime::HlodGroup {
+            id: 1,
+            parent: None,
+            objects: vec![id],
+            proxy_mesh: proxy,
+            transform: Default::default(),
+            min_distance: 50.,
+        });
+        editor.bake_all_hlod();
+        editor.scene.objects[0].name = "Edited while baking".into();
+        let expected = editor.scene.clone();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while editor.poll_hlod_bake() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(editor.scene, expected);
+        assert!(editor.status.contains("changed during baking"));
+        editor.bake_all_hlod();
+        editor.cancel_hlod_bake();
+        assert!(!editor.poll_hlod_bake());
+        assert_eq!(editor.scene, expected);
     }
 
     #[test]

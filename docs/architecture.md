@@ -695,7 +695,7 @@ The versioned gana-hlod document stores group IDs, parent IDs, proxy mesh IDs, t
 
 The editor can create a group from a root mesh and its descendants, adjust its distance, refresh its world transform and save a separate document. The root mesh becomes the proxy. Exported games include the document beside the scene and validate it at startup. Preview falls back to original objects when a document becomes invalid, and the validation command reports the error.
 
-The editor can bake a group's static objects and all descendant groups into a combined proxy mesh in the selected group's local space. Baking uses original scene geometry, so results are independent of child proxy bake order. It preserves material factors, texture bindings, normals and mirrored winding. Mesh limits apply. The editor can stage up to 64 proxy bakes together and applies them in one undo step only if all succeed. An optional simplified bake tries progressively coarser static mesh grids and rejects unsafe or ineffective reductions.
+The editor can bake a group's static objects and all descendant groups into a combined proxy mesh in the selected group's local space. Baking uses original scene geometry, so results are independent of child proxy bake order. It preserves material factors, texture bindings, normals and mirrored winding. Mesh limits apply. The editor can stage up to 64 proxy bakes in a worker and applies them in one undo step only if all succeed and the scene and groups still match the original snapshot. Cancellation is checked between groups. HlodBakePlan validates the hierarchy once for the batch. An optional simplified bake tries progressively coarser static mesh grids and rejects unsafe or ineffective reductions.
 
 ## Runtime rendering and simulation helpers
 
@@ -714,3 +714,7 @@ Run `cargo run --release -p gana_assets --example registry_index -- 1000` to com
 ## Asset watch benchmark
 
 Run `cargo run --release -p gana_assets --example asset_watch -- 1000` for a synthetic metadata polling workload. The baseline canonicalizes and stats each file three times. Watch startup includes the initial scan. Detection uses a 50 ms polling interval and two stable observations. A local Windows run measured 141.80 ms median for the baseline scan, 139.90 ms startup and 402.36 ms detection. File creation is excluded. The editor uses a 3 second interval, and real costs depend on the filesystem and number of registered files.
+
+## HLOD bake plan benchmark
+
+Run `cargo run --release -p gana_runtime --example hlod_bake_plan` to compare repeated hierarchy validation with a shared plan. A local Windows synthetic scene with 64 groups and 640 cubes measured 6.58 and 6.41 ms for repeated validation versus 3.65 and 3.50 ms for the shared plan. Each number is the median of five alternating runs. Both paths bake the same triangle count. Scene construction is excluded. Results depend on scene structure and hardware.

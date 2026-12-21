@@ -40,26 +40,47 @@ pub fn bake_hlod_hierarchy_proxy(
     groups: &[HlodGroup],
     group_id: u64,
 ) -> Result<(Mesh, HlodBakeReport), String> {
-    HlodTree::new(scene, groups)?;
-    let mut by_id = BTreeMap::new();
-    let mut children: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
-    for group in groups {
-        by_id.insert(group.id, group);
-        if let Some(parent) = group.parent {
-            children.entry(parent).or_default().push(group.id);
+    HlodBakePlan::new(scene, groups)?.bake(group_id)
+}
+
+/// Validate the hierarchy once for a series of bakes against an immutable scene.
+pub struct HlodBakePlan<'a> {
+    scene: &'a Scene,
+    by_id: BTreeMap<u64, &'a HlodGroup>,
+    children: BTreeMap<u64, Vec<u64>>,
+}
+
+impl<'a> HlodBakePlan<'a> {
+    pub fn new(scene: &'a Scene, groups: &'a [HlodGroup]) -> Result<Self, String> {
+        HlodTree::new(scene, groups)?;
+        let mut by_id = BTreeMap::new();
+        let mut children: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+        for group in groups {
+            by_id.insert(group.id, group);
+            if let Some(parent) = group.parent {
+                children.entry(parent).or_default().push(group.id);
+            }
         }
+        Ok(Self {
+            scene,
+            by_id,
+            children,
+        })
     }
-    let mut combined = (*by_id.get(&group_id).ok_or("Missing HLOD group")?).clone();
-    combined.objects.clear();
-    let mut pending = vec![group_id];
-    while let Some(id) = pending.pop() {
-        combined.objects.extend_from_slice(&by_id[&id].objects);
-        if let Some(ids) = children.get(&id) {
-            pending.extend(ids.iter().copied());
+
+    pub fn bake(&self, group_id: u64) -> Result<(Mesh, HlodBakeReport), String> {
+        let mut combined = (*self.by_id.get(&group_id).ok_or("Missing HLOD group")?).clone();
+        combined.objects.clear();
+        let mut pending = vec![group_id];
+        while let Some(id) = pending.pop() {
+            combined.objects.extend_from_slice(&self.by_id[&id].objects);
+            if let Some(ids) = self.children.get(&id) {
+                pending.extend(ids.iter().copied());
+            }
         }
+        combined.objects.sort_unstable();
+        bake_hlod_proxy(self.scene, &combined)
     }
-    combined.objects.sort_unstable();
-    bake_hlod_proxy(scene, &combined)
 }
 
 /// Combine a group's static objects in proxy-local space. Child groups must be
