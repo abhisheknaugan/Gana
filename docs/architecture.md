@@ -649,7 +649,7 @@ Scene format 26 embeds clips and emitter settings. Older scenes load with no emi
 
 Scene format 27 can embed one versioned UI document. World bundles retain it in global scene data. Play sessions validate the document before starting and expose its layout and input tree. Older scenes load without a UI document.
 
-Windows play renders the retained UI over the scene with viewport clipping, alpha blending, labels and button focus indicators. Image nodes reference texture content IDs in scene mesh assets. Missing images show a placeholder. The current bitmap font renders non-ASCII characters as question marks.
+Windows play renders the retained UI over the scene with viewport clipping, alpha blending, labels and button focus indicators. Image nodes reference texture content IDs in scene mesh assets. Missing images show a placeholder. Windows UI labels and buttons rasterize UTF-16 text through the installed Segoe UI font system. Text textures use a bounded cache. Editor chrome still uses the bitmap font.
 
 Play sessions queue UI focus and click events in arrival order, with a bounded queue. Pointer capture is cancelled on pause. Windows forwards pointer input and Tab/Enter focus actions to the session. Tab releases relative mouse capture when a UI control receives focus.
 

@@ -2611,6 +2611,11 @@
             "evidence": "crates/gana_editor/src/ui_editor.rs#responsive_sizes_and_image_ids_validate_and_undo"
           },
           {
+            "name": "Unicode UI text rendering",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/ui_text.rs#unicode_text_produces_distinct_raster_data"
+          },
+          {
             "name": "Implement, test and document UI designer",
             "status": "todo"
           }

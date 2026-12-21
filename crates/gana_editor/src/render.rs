@@ -201,6 +201,7 @@ fn bind_texture(id: Option<u32>) {
 }
 
 pub fn shutdown() {
+    crate::ui_text::clear();
     drop(MIPS.with(|worker| worker.borrow_mut().take()));
     instancing::shutdown();
     mesh_buffer::shutdown();
@@ -348,11 +349,15 @@ fn scene_ui(e: &Editor, x: i32, bottom: i32, width: i32, height: i32, base: u32)
                     if draw.focused {
                         border(r.x, r.y, r.width, r.height, 1.);
                     }
-                    label(base, r.x + 8., r.y + (r.height - 16.) * 0.5, text, 1.);
+                    if !crate::ui_text::draw(text, r.x + 8., r.y, r.height, [1.; 4]) {
+                        label(base, r.x + 8., r.y + (r.height - 16.) * 0.5, text, 1.);
+                    }
                 }
             }
             gana_runtime::UiContent::Label(text) => {
-                label_rgba(base, r.x, r.y + (r.height - 16.) * 0.5, text, draw.color);
+                if !crate::ui_text::draw(text, r.x, r.y, r.height, draw.color) {
+                    label_rgba(base, r.x, r.y + (r.height - 16.) * 0.5, text, draw.color);
+                }
             }
             gana_runtime::UiContent::Image(id) => {
                 let texture = e.scene.assets.iter().find_map(|asset| {

@@ -48,6 +48,7 @@ struct Window {
     main_hwnd: Handle,
     mouse_look: Option<mouse_look::MouseLook>,
     ui_capture: bool,
+    pending_surrogate: Option<u16>,
     native_panel: Option<detached::Panel>,
     detached_smoke: bool,
     editor: Editor,
@@ -2104,6 +2105,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         return;
                     }
                     render::draw(&win.editor, w, h, win.font);
+                    if !win.painted && std::env::args().any(|arg| arg == "--ui-text-smoke-test") {
+                        let mut pixels = vec![0u8; 220 * 50 * 4];
+                        glReadPixels(0, h - 50, 220, 50, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                        let bright = pixels.as_chunks::<4>().0.iter().filter(|p| p[0] > 100 && p[1] > 100 && p[2] > 100).count();
+                        let error = glGetError();
+                        println!("UI text smoke test: {bright} bright pixels, OpenGL error {error}");
+                        if bright < 30 || error != 0 {
+                            win.smoke_error = Some("UI text did not render".into());
+                        }
+                    }
                     if !win.painted && std::env::args().any(|arg| arg == "--ui-preview-smoke-test") {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let mut pixel = [0u8; 4];
@@ -3761,7 +3772,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             CHAR => {
-                if let Some(ch) = char::from_u32(wp as u32) {
+                if let Some(ch) = crate::ui_text::decode_char(&mut win.pending_surrogate, wp as u16)
+                {
                     if let Some(palette) = &mut e.palette {
                         palette.input(ch);
                     } else if e.graph.active && e.graph.value_edit.is_some() {
@@ -3922,7 +3934,9 @@ pub fn run() -> Result<(), String> {
         editor.ui.active = true;
     }
     let ui_smoke = std::env::args().any(|a| a == "--ui-smoke-test");
-    let player_smoke = ui_smoke || std::env::args().any(|a| a == "--player-smoke-test");
+    let ui_text_smoke = std::env::args().any(|a| a == "--ui-text-smoke-test");
+    let player_smoke =
+        ui_smoke || ui_text_smoke || std::env::args().any(|a| a == "--player-smoke-test");
     let mut args = std::env::args_os().skip(1);
     let mut player_path = None;
     while let Some(arg) = args.next() {
@@ -3950,6 +3964,21 @@ pub fn run() -> Result<(), String> {
     }
     let player_mode = player_path.is_some() || player_smoke;
     if player_mode {
+        if ui_text_smoke {
+            use gana_runtime::{UiContent, UiDocument, UiLength, UiNode};
+            let root = UiNode::panel(1, None);
+            let mut label = UiNode::panel(2, Some(1));
+            label.content = UiContent::Label("ΩéЖ UI".into());
+            label.offset = [20., 5.];
+            label.size = [UiLength::Pixels(200.), UiLength::Pixels(40.)];
+            label.color = [1.; 4];
+            editor.scene.visual_ui = Some(
+                UiDocument {
+                    nodes: vec![root, label],
+                }
+                .encode()?,
+            );
+        }
         if ui_smoke {
             use gana_runtime::{UiDocument, UiLength, UiNode};
             let mut root = UiNode::panel(1, None);
@@ -4431,6 +4460,7 @@ pub fn run() -> Result<(), String> {
                 main_hwnd: hwnd,
                 mouse_look: player_mode.then(|| mouse_look::MouseLook::new(hwnd)),
                 ui_capture: false,
+                pending_surrogate: None,
                 native_panel: None,
                 detached_smoke,
                 editor,
