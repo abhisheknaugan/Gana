@@ -55,6 +55,8 @@ mod ui_editor;
 #[cfg(windows)]
 mod ui_text;
 #[cfg(any(windows, test))]
+mod viewport_profile;
+#[cfg(any(windows, test))]
 mod viewport_stats;
 #[cfg(any(windows, test))]
 mod visibility;

@@ -2894,6 +2894,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some("Mip streaming did not converge".into());
                         }
                     }
+                    if std::env::args().any(|a| a == "--viewport-profile") && !win.painted {
+                        if let Err(error) = crate::viewport_profile::run(&mut win.editor, w, h, win.font) {
+                            win.smoke_error = Some(error);
+                        }
+                    }
                     if win.instance_bench && !win.shadow_buffer_bench && !win.cascade_bench && !win.local_light_bench && !win.uniform_bench && !win.painted {
                         for individual in [false, true] {
                             instancing::force_off(individual);
@@ -4915,6 +4920,7 @@ pub fn run() -> Result<(), String> {
     let world_terrain_smoke = std::env::args().any(|a| a == "--world-terrain-smoke-test");
     let navigation_smoke = std::env::args().any(|a| a == "--navigation-smoke-test");
     let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
+    let viewport_profile = std::env::args().any(|a| a == "--viewport-profile");
     let post_bench = std::env::args().any(|a| a == "--post-bench");
     let gpu_timing_bench = std::env::args().any(|a| a == "--gpu-timing-bench");
     let pbr_smoke =
@@ -5537,7 +5543,8 @@ pub fn run() -> Result<(), String> {
                 return Err(e);
             }
         };
-        let smoke = instance_bench
+        let smoke = viewport_profile
+            || instance_bench
             || instance_smoke
             || buffer_bench
             || buffer_smoke

@@ -736,6 +736,24 @@ On OpenGL 3.3 or newer, an optional ring of timestamp queries measures GPU elaps
 
 Run the Windows release editor with `--gpu-timing-bench` to compare diagnostics on and off. A small synthetic PBR scene is warmed before each block, with 20 synchronized frames per setting across two orders. The measurement includes the overlay and driver synchronization. A local NVIDIA OpenGL 4.6.0 run at 1184x741 measured 0.380 ms with diagnostics off and 0.469 ms on. This single run does not establish overhead in production scenes.
 
+## Mixed scene viewport profiling
+
+Run the Windows release editor with `--viewport-profile` from the repository root. The synthetic scene contains 576 objects, including 144 imported spheres and 432 built-in cubes, four local lights and four material variations. The profiler measures an overview, a close view and an overview with shadows disabled. Each view is warmed for three synchronized frames per block, then measured for 12 frames in each of two opposite-order blocks.
+
+CPU submission includes editor drawing with diagnostics enabled. Synchronized frame time also includes the `glFinish` wait. GPU world and post timings come from delayed timestamp queries on warmed frames and exclude editor UI. The output includes one `GANA_PROFILE` JSON record per view with the window dimensions and encoded OpenGL vendor, renderer and version. GPU fields are null when unavailable.
+
+Capture two runs with PowerShell and compare them from the repository root.
+
+```powershell
+.\target\release\gana_editor.exe --viewport-profile | Out-File -Encoding utf8 baseline.txt
+.\target\release\gana_editor.exe --viewport-profile | Out-File -Encoding utf8 candidate.txt
+python tools/compare_viewport_profiles.py baseline.txt candidate.txt
+```
+
+The comparison rejects mismatched scene versions, views, window dimensions and device identities. Optional `--max-regression-percent 10` fails when any synchronized frame median increases by more than 10%. Repeat measurements before drawing conclusions. Driver scheduling and small sample sizes can affect tails.
+
+Two local Windows release runs on NVIDIA OpenGL 4.6.0 at 1184x741 measured overview frame medians of 2.393 and 2.437 ms, detail medians of 1.428 and 1.449 ms, and shadow-disabled overview medians of 2.456 and 2.541 ms. Overview GPU world medians were 1.326 and 1.345 ms. These synthetic results do not establish production scene performance.
+
 ## Viewport quality benchmark
 
 Run the Windows release editor with `--post-bench` to measure the synthetic PBR smoke scene. The benchmark warms each configuration after resizing, synchronizes with `glFinish` and measures 14 full preview frames in two opposite-order blocks. It includes editor drawing and driver synchronization. Configurations are direct rendering, Performance at 75% scale with FXAA low and bloom off, full-scale FXAA low with bloom off, and full-scale FXAA high with bloom off.

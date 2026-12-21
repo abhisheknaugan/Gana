@@ -1,0 +1,187 @@
+//! Repeatable synthetic viewport profiling for rendering comparisons.
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Distribution {
+    pub median_ms: f64,
+    pub p95_ms: f64,
+    pub samples: usize,
+}
+
+impl Distribution {
+    pub fn from_durations(samples: &[Duration]) -> Option<Self> {
+        if samples.is_empty() {
+            return None;
+        }
+        let mut ms: Vec<_> = samples.iter().map(|d| d.as_secs_f64() * 1000.).collect();
+        ms.sort_by(f64::total_cmp);
+        let n = ms.len();
+        Some(Self {
+            median_ms: (ms[(n - 1) / 2] + ms[n / 2]) * 0.5,
+            p95_ms: ms[(n * 95).div_ceil(100) - 1],
+            samples: n,
+        })
+    }
+}
+
+#[cfg(windows)]
+pub fn run(
+    editor: &mut crate::editor::Editor,
+    width: i32,
+    height: i32,
+    font: u32,
+) -> Result<(), String> {
+    use crate::{gpu_timing, math::V3, native::glFinish, render};
+    use gana_core::{Material, PointLight, Scene, SceneObject, Transform};
+    use std::time::Instant;
+
+    // Hex keeps the driver identity safe inside the JSON record.
+    let device = [0x1f00, 0x1f01, 0x1f02]
+        .map(|key| unsafe {
+            let ptr = crate::native::glGetString(key);
+            if ptr.is_null() {
+                return String::from("unknown");
+            }
+            std::ffi::CStr::from_ptr(ptr.cast())
+                .to_bytes()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        })
+        .join("-");
+    let sphere =
+        gana_assets::import_gltf(std::path::Path::new("examples/assets/smooth-sphere.gltf"))
+            .map_err(|e| format!("Cannot load benchmark sphere: {e}"))?;
+    let mut scene = Scene::default();
+    let sphere_id = scene.add_asset(sphere)?;
+    scene.lighting.shadows = true;
+    for i in 0..24 * 24 {
+        let palette = (i % 4) as usize;
+        let color = [
+            [0.65, 0.25, 0.08, 1.],
+            [0.15, 0.40, 0.65, 1.],
+            [0.35, 0.55, 0.20, 1.],
+            [0.55, 0.50, 0.40, 1.],
+        ][palette];
+        scene.objects.push(SceneObject {
+            id: i + 1,
+            parent: None,
+            mesh: (palette == 0).then_some(sphere_id),
+            material: Some(Material {
+                base_color: color,
+                roughness: 0.2 + palette as f32 * 0.2,
+                metallic: if palette == 0 { 0.65 } else { 0. },
+                ..Material::default()
+            }),
+            name: "Profile object".into(),
+            transform: Transform {
+                position: [(i % 24) as f32 * 2. - 23., 0., (i / 24) as f32 * 2. - 23.],
+                ..Transform::default()
+            },
+        });
+    }
+    for position in [
+        [-12., 4., -12.],
+        [12., 4., -12.],
+        [-12., 4., 12.],
+        [12., 4., 12.],
+    ] {
+        scene.point_lights.push(PointLight {
+            position,
+            color: [1., 0.75, 0.5],
+            intensity: 25.,
+            radius: 12.,
+        });
+    }
+    editor.scene = scene;
+    editor.selected = None;
+    editor.viewport_diagnostics = true;
+    let views = [
+        ("overview", V3(32., 28., 36.), true),
+        ("detail", V3(7., 6., 9.), true),
+        ("overview_no_shadows", V3(32., 28., 36.), false),
+    ];
+    let mut cpu: [Vec<Duration>; 3] = std::array::from_fn(|_| Vec::new());
+    let mut frames: [Vec<Duration>; 3] = std::array::from_fn(|_| Vec::new());
+    let mut gpu_world: [Vec<Duration>; 3] = std::array::from_fn(|_| Vec::new());
+    let mut gpu_post: [Vec<Duration>; 3] = std::array::from_fn(|_| Vec::new());
+    for round in 0..2 {
+        for step in 0..3 {
+            let index = if round == 0 { step } else { 2 - step };
+            let (_, position, shadows) = views[index];
+            let direction = (V3::default() - position).unit();
+            editor.camera.position = position;
+            editor.camera.yaw = direction.0.atan2(direction.2);
+            editor.camera.pitch = direction.1.asin();
+            editor.scene.lighting.shadows = shadows;
+            for _ in 0..3 {
+                render::draw(editor, width, height, font);
+                unsafe { glFinish() };
+            }
+            for _ in 0..12 {
+                let start = Instant::now();
+                render::draw(editor, width, height, font);
+                let submit = start.elapsed();
+                unsafe { glFinish() };
+                frames[index].push(start.elapsed());
+                cpu[index].push(submit);
+                // The resolved timestamp belongs to an earlier warmed frame.
+                if let gpu_timing::Status::Ready(sample) = gpu_timing::status() {
+                    if sample.world_ms.is_finite()
+                        && sample.post_ms.is_finite()
+                        && sample.world_ms >= 0.
+                        && sample.post_ms >= 0.
+                    {
+                        gpu_world[index].push(Duration::from_secs_f64(sample.world_ms / 1000.));
+                        gpu_post[index].push(Duration::from_secs_f64(sample.post_ms / 1000.));
+                    }
+                }
+            }
+        }
+    }
+    for (i, (name, _, _)) in views.iter().enumerate() {
+        let c = Distribution::from_durations(&cpu[i]).ok_or("No CPU samples")?;
+        let f = Distribution::from_durations(&frames[i]).ok_or("No frame samples")?;
+        println!("Viewport profile {name} -- CPU submit p50 {:.3} p95 {:.3} ms, synchronized frame p50 {:.3} p95 {:.3} ms, {} samples",
+            c.median_ms, c.p95_ms, f.median_ms, f.p95_ms, f.samples);
+        let world = Distribution::from_durations(&gpu_world[i]);
+        let post = Distribution::from_durations(&gpu_post[i]);
+        // Fixed scenario names contain only ASCII letters and underscores.
+        let gpu_json = match (world, post) {
+            (Some(world), Some(post)) => format!(
+                r#"{{"world_p50_ms":{:.6},"world_p95_ms":{:.6},"post_p50_ms":{:.6},"post_p95_ms":{:.6},"samples":{}}}"#,
+                world.median_ms, world.p95_ms, post.median_ms, post.p95_ms, world.samples
+            ),
+            _ => "null".into(),
+        };
+        println!(
+            r#"GANA_PROFILE {{"version":1,"scene":"mixed_grid_v1","view":"{name}","width":{width},"height":{height},"device":"{device}","cpu_p50_ms":{:.6},"cpu_p95_ms":{:.6},"frame_p50_ms":{:.6},"frame_p95_ms":{:.6},"samples":{},"gpu":{gpu_json}}}"#,
+            c.median_ms, c.p95_ms, f.median_ms, f.p95_ms, f.samples
+        );
+        match (world, post) {
+            (Some(world), Some(post)) => println!(
+                "Viewport profile {name} -- GPU world p50 {:.3} p95 {:.3} ms, post p50 {:.3} p95 {:.3} ms, {} samples",
+                world.median_ms, world.p95_ms, post.median_ms, post.p95_ms, world.samples
+            ),
+            _ => println!("Viewport profile {name} -- GPU timing unavailable"),
+        }
+    }
+    editor.viewport_diagnostics = false;
+    render::draw(editor, width, height, font);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distributions_handle_empty_even_and_tail_samples() {
+        assert_eq!(Distribution::from_durations(&[]), None);
+        let samples: Vec<_> = (1..=20).rev().map(Duration::from_millis).collect();
+        let result = Distribution::from_durations(&samples).unwrap();
+        assert!((result.median_ms - 10.5).abs() < 0.0001);
+        assert!((result.p95_ms - 19.).abs() < 0.0001);
+        assert_eq!(result.samples, 20);
+    }
+}

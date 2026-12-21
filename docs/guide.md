@@ -6,6 +6,8 @@ In Ctrl+P, choose Edit environment lighting. Adjust the linear sky and ground RG
 
 In Ctrl+P, choose Toggle viewport diagnostics to show CPU submission median and p95, internal resolution and estimated post-processing target memory. The overlay also shows delayed GPU world and post-processing times when OpenGL timestamp queries are available. CPU percentiles use the last 120 frames. Target memory is an estimate and excludes total GPU memory. The overlay is session-only.
 
+For repeatable rendering measurements, build the Windows release editor and run `--viewport-profile` from the repository root. Save its output and compare runs with `python tools/compare_viewport_profiles.py baseline.txt candidate.txt`. See the architecture guide for capture commands and measurement limits.
+
 ## Getting started
 
 Install the stable Rust toolchain using [rustup](https://rustup.rs/), then run these commands from the repository folder.

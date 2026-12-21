@@ -1499,6 +1499,26 @@
             "evidence": "crates/gana_editor/src/windows.rs#--gpu-timing-bench"
           }
         ]
+      },
+      {
+        "name": "Mixed scene viewport profiling",
+        "checks": [
+          {
+            "name": "Measure mixed scene CPU, GPU and synchronized frame timings",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/viewport_profile.rs#run"
+          },
+          {
+            "name": "Compare compatible profile records and reject mismatched devices",
+            "status": "done",
+            "evidence": "tools/test_viewport_profiles.py#test_compare_and_reject_incompatible"
+          },
+          {
+            "name": "Run repeatable overview and detail profiles",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--viewport-profile"
+          }
+        ]
       }
     ]
   },
