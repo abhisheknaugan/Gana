@@ -1,0 +1,104 @@
+use crate::Scene;
+use std::{collections::HashSet, mem::size_of, sync::Arc};
+
+/// Approximate owned heap allocations, excluding allocator and container overhead.
+#[derive(Default)]
+pub(crate) struct HeapEstimate {
+    bytes: u64,
+    shared: HashSet<usize>,
+}
+
+impl HeapEstimate {
+    pub(crate) fn add(&mut self, bytes: usize) {
+        self.bytes = self.bytes.saturating_add(bytes as u64);
+    }
+
+    pub(crate) fn vec<T>(&mut self, values: &Vec<T>) {
+        self.add(values.capacity().saturating_mul(size_of::<T>()));
+    }
+
+    pub(crate) fn shared(&mut self, address: usize, bytes: usize) -> bool {
+        if bytes == 0 || !self.shared.insert(address) {
+            return false;
+        }
+        self.add(bytes);
+        true
+    }
+}
+
+impl Scene {
+    /// Estimate decoded heap bytes. Shared allocations are counted once per scene.
+    /// GPU resources, allocator overhead and temporary loading buffers are excluded.
+    pub fn estimated_heap_bytes(&self) -> u64 {
+        let mut h = HeapEstimate::default();
+        h.vec(&self.objects);
+        for object in &self.objects {
+            h.add(object.name.capacity());
+        }
+        h.vec(&self.assets);
+        for asset in &self.assets {
+            h.add(asset.name.capacity());
+            if h.shared(Arc::as_ptr(&asset.mesh) as usize, size_of::<crate::Mesh>()) {
+                asset.mesh.account_heap(&mut h);
+            }
+        }
+        h.vec(&self.asset_sources);
+        for source in &self.asset_sources {
+            h.add(source.path.capacity());
+        }
+        h.vec(&self.prefab_links);
+        for link in &self.prefab_links {
+            h.add(link.path.capacity());
+            h.vec(&link.members);
+        }
+        h.vec(&self.lod_chains);
+        for chain in &self.lod_chains {
+            h.vec(&chain.levels);
+        }
+        h.vec(&self.point_lights);
+        h.vec(&self.spot_lights);
+        h.vec(&self.terrains);
+        for terrain in &self.terrains {
+            terrain.field.account_heap(&mut h);
+        }
+        h.vec(&self.box_colliders);
+        h.vec(&self.mesh_ray_colliders);
+        h.vec(&self.audio_clips);
+        for clip in &self.audio_clips {
+            let samples = clip.clip.samples();
+            h.shared(samples.as_ptr() as usize, std::mem::size_of_val(samples));
+        }
+        h.vec(&self.audio_emitters);
+        if let Some(graph) = &self.visual_graph {
+            h.add(graph.capacity());
+        }
+        if let Some(ui) = &self.visual_ui {
+            h.add(ui.capacity());
+        }
+        h.bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Mesh, MeshAsset};
+
+    #[test]
+    fn shared_mesh_allocations_are_counted_once() {
+        let mesh = Mesh::new(vec![[0.; 3]; 1000], vec![[0, 1, 2]]).unwrap();
+        let asset = MeshAsset::new("mesh".into(), mesh).unwrap();
+        let mut scene = Scene {
+            assets: vec![asset.clone()],
+            ..Default::default()
+        };
+        let single = scene.estimated_heap_bytes();
+        scene.assets.push(asset);
+        let shared = scene.estimated_heap_bytes();
+        scene.assets[1].mesh = Arc::new((*scene.assets[1].mesh).clone());
+        let separate = scene.estimated_heap_bytes();
+        assert!(shared >= single);
+        assert!(shared - single < 1024);
+        assert!(separate - shared >= 12_000);
+    }
+}

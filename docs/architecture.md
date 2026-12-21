@@ -656,3 +656,7 @@ Play sessions queue UI focus and click events in arrival order, with a bounded q
 The On UI click graph event targets a button ID. Play validates each reference against the scene UI and processes clicks in arrival order on the next simulation tick. Clicks survive frames with no simulation step. Graph state and signals commit with the simulation step.
 
 Visual graphs can set visibility on a UI node using a boolean input. Hiding a panel hides its descendants and prevents their input. Visibility changes apply after a successful simulation step.
+
+## Decoded world memory budget
+
+StreamedWorld can limit estimated resident cell heap allocations. The estimate counts shared mesh, texture, terrain and audio allocations once per scene. The loader learns each cell estimate after its first decode and checks the budget before installation. Global data, GPU memory, allocator overhead and transient IO or decode buffers are outside this limit. The Windows world preview uses the medium decoded budget and shows estimated usage and excluded cells.

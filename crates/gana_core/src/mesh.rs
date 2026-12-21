@@ -23,6 +23,24 @@ pub struct Mesh {
 }
 
 impl Mesh {
+    pub(crate) fn account_heap(&self, heap: &mut crate::memory::HeapEstimate) {
+        heap.vec(&self.vertices);
+        heap.vec(&self.triangles);
+        heap.vec(&self.shades);
+        heap.vec(&self.face_normals);
+        heap.vec(&self.vertex_normals);
+        heap.vec(&self.materials);
+        heap.vec(&self.triangle_materials);
+        heap.vec(&self.texcoords);
+        heap.vec(&self.textures);
+        for texture in &self.textures {
+            texture.account_heap(heap);
+        }
+        heap.vec(&self.material_textures);
+        heap.vec(&self.normal_textures);
+        heap.vec(&self.metallic_roughness_textures);
+    }
+
     /// Supply area-weighted normals for vertices without imported normals.
     pub fn smooth_normals(&self) -> Vec<[f32; 3]> {
         let mut normals = vec![[0.; 3]; self.vertices.len()];

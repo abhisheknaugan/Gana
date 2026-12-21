@@ -1,7 +1,7 @@
 use crate::editor::Editor;
 use crate::math::Camera;
 use gana_core::{Affine, HeightField, Scene, SceneObject, TerrainRenderCache, Transform};
-use gana_runtime::{StreamConfig, StreamedWorld, WorldBundle};
+use gana_runtime::{QualityTier, StreamConfig, StreamedWorld, WorldBundle};
 use std::collections::HashSet;
 
 struct TerrainInstance {
@@ -23,7 +23,7 @@ pub struct WorldPreview {
 
 impl WorldPreview {
     pub fn new(bundle: WorldBundle, camera: Camera) -> Result<Self, String> {
-        let world = StreamedWorld::new(
+        let world = StreamedWorld::with_memory_budget(
             bundle,
             StreamConfig {
                 load_distance: 256.,
@@ -31,6 +31,7 @@ impl WorldPreview {
                 max_resident: 32,
                 max_in_flight: 4,
             },
+            QualityTier::Medium.settings().world_decoded_bytes,
         )?;
         let source = world.snapshot()?;
         let mut view = Editor::default();
@@ -137,8 +138,10 @@ impl WorldPreview {
             format!("World cell {}, {}: {error} | Esc to close", cell.x, cell.z)
         } else {
             format!(
-                "World preview | {} cells | right drag to fly | Esc to close",
-                self.world.cells().len()
+                "World preview | {} cells | {:.1} MiB estimated | {} budget excluded | Esc to close",
+                self.world.cells().len(),
+                self.world.resident_estimated_bytes() as f64 / (1024. * 1024.),
+                self.world.budget_excluded().len()
             )
         };
         let status_changed = self.view.status != status;

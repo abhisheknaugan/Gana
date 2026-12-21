@@ -12,6 +12,7 @@ mod light_probes;
 mod lighting;
 mod lod_chain;
 mod material;
+mod memory;
 mod mesh;
 mod mesh_io;
 mod mesh_lod;

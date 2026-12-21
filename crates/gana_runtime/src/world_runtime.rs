@@ -21,8 +21,11 @@ pub struct StreamedWorld {
     store: WorldCellStore,
     config: StreamConfig,
     byte_budget: Option<u64>,
+    memory_budget: Option<u64>,
     file_sizes: BTreeMap<CellCoord, u64>,
+    memory_sizes: BTreeMap<CellCoord, u64>,
     resident_sizes: BTreeMap<CellCoord, u64>,
+    resident_memory: BTreeMap<CellCoord, u64>,
     budget_excluded: BTreeSet<CellCoord>,
     cells: BTreeMap<CellCoord, Scene>,
     owners: HashMap<u64, CellCoord>,
@@ -31,7 +34,7 @@ pub struct StreamedWorld {
 
 impl StreamedWorld {
     pub fn new(bundle: WorldBundle, config: StreamConfig) -> Result<Self, String> {
-        Self::with_budget(bundle, config, None)
+        Self::with_budget(bundle, config, None, None)
     }
 
     /// Limit resident serialized cell bytes. Decoded scene and GPU memory are separate.
@@ -43,13 +46,26 @@ impl StreamedWorld {
         if max_bytes == 0 {
             return Err("World byte budget must be positive".into());
         }
-        Self::with_budget(bundle, config, Some(max_bytes))
+        Self::with_budget(bundle, config, Some(max_bytes), None)
+    }
+
+    /// Limit estimated decoded cell heap bytes. Global, GPU and transient IO memory are excluded.
+    pub fn with_memory_budget(
+        bundle: WorldBundle,
+        config: StreamConfig,
+        max_bytes: u64,
+    ) -> Result<Self, String> {
+        if max_bytes == 0 {
+            return Err("World memory budget must be positive".into());
+        }
+        Self::with_budget(bundle, config, None, Some(max_bytes))
     }
 
     fn with_budget(
         bundle: WorldBundle,
         config: StreamConfig,
         byte_budget: Option<u64>,
+        memory_budget: Option<u64>,
     ) -> Result<Self, String> {
         let streamer = WorldStreamer::for_catalog(&bundle.catalog, config)?;
         let store = bundle.store;
@@ -65,8 +81,11 @@ impl StreamedWorld {
             store,
             config,
             byte_budget,
+            memory_budget,
             file_sizes: BTreeMap::new(),
+            memory_sizes: BTreeMap::new(),
             resident_sizes: BTreeMap::new(),
+            resident_memory: BTreeMap::new(),
             budget_excluded: BTreeSet::new(),
             cells: BTreeMap::new(),
             owners: HashMap::new(),
@@ -85,6 +104,13 @@ impl StreamedWorld {
         self.resident_sizes.values().sum()
     }
 
+    pub fn resident_estimated_bytes(&self) -> u64 {
+        self.resident_memory
+            .values()
+            .copied()
+            .fold(0, u64::saturating_add)
+    }
+
     pub fn budget_excluded(&self) -> &BTreeSet<CellCoord> {
         &self.budget_excluded
     }
@@ -98,13 +124,14 @@ impl StreamedWorld {
     pub fn retry_failed(&mut self) {
         self.failed.clear();
         self.file_sizes.clear();
+        self.memory_sizes.clear();
     }
 
     fn select_budget(&mut self, observer: [f64; 2]) -> Result<(), String> {
         self.budget_excluded.clear();
-        let Some(budget) = self.byte_budget else {
+        if self.byte_budget.is_none() && self.memory_budget.is_none() {
             return Ok(());
-        };
+        }
         let mut candidates = Vec::new();
         for cell in self.catalog.near(observer, self.config.unload_distance)? {
             let Some(bounds) = self.catalog.coverage(cell) else {
@@ -127,22 +154,30 @@ impl StreamedWorld {
             }
         }
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let mut available = budget;
+        let mut available = self.byte_budget.unwrap_or(u64::MAX);
+        let mut memory_available = self.memory_budget.unwrap_or(u64::MAX);
         for (_, cell) in candidates {
-            let size = self.resident_sizes.get(&cell).copied().or_else(|| {
-                self.file_sizes.get(&cell).copied().or_else(|| {
-                    let size = self.store.serialized_size(cell).ok()?;
-                    self.file_sizes.insert(cell, size);
-                    Some(size)
+            let size = self.byte_budget.and_then(|_| {
+                self.resident_sizes.get(&cell).copied().or_else(|| {
+                    self.file_sizes.get(&cell).copied().or_else(|| {
+                        let size = self.store.serialized_size(cell).ok()?;
+                        self.file_sizes.insert(cell, size);
+                        Some(size)
+                    })
                 })
             });
+            let memory = self
+                .resident_memory
+                .get(&cell)
+                .or_else(|| self.memory_sizes.get(&cell))
+                .copied()
+                .unwrap_or(0);
             // Let the loader report missing or invalid files.
-            if let Some(size) = size {
-                if size > available {
-                    self.budget_excluded.insert(cell);
-                } else {
-                    available -= size;
-                }
+            if size.is_some_and(|size| size > available) || memory > memory_available {
+                self.budget_excluded.insert(cell);
+            } else {
+                available = available.saturating_sub(size.unwrap_or(0));
+                memory_available = memory_available.saturating_sub(memory);
             }
         }
         Ok(())
@@ -166,8 +201,12 @@ impl StreamedWorld {
             match result.outcome {
                 LoadOutcome::Loaded((scene, bytes)) => {
                     self.file_sizes.insert(request.cell, bytes);
+                    let memory = scene.estimated_heap_bytes();
+                    self.memory_sizes.insert(request.cell, memory);
                     if self.byte_budget.is_some_and(|limit| {
                         bytes > limit.saturating_sub(self.resident_serialized_bytes())
+                    }) || self.memory_budget.is_some_and(|limit| {
+                        memory > limit.saturating_sub(self.resident_estimated_bytes())
                     }) {
                         self.streamer.complete(request, false);
                         continue;
@@ -175,6 +214,7 @@ impl StreamedWorld {
                     let valid = scene.point_lights.is_empty()
                         && scene.spot_lights.is_empty()
                         && scene.visual_graph.is_none()
+                        && scene.visual_ui.is_none()
                         && scene
                             .objects
                             .iter()
@@ -191,6 +231,7 @@ impl StreamedWorld {
                     }
                     if self.streamer.complete(request, true) {
                         self.resident_sizes.insert(request.cell, bytes);
+                        self.resident_memory.insert(request.cell, memory);
                         for object in &scene.objects {
                             self.owners.insert(object.id, request.cell);
                         }
@@ -221,6 +262,7 @@ impl StreamedWorld {
                     if self.streamer.complete(request, true) {
                         if let Some(scene) = self.cells.remove(&request.cell) {
                             self.resident_sizes.remove(&request.cell);
+                            self.resident_memory.remove(&request.cell);
                             for object in scene.objects {
                                 self.owners.remove(&object.id);
                             }
@@ -243,6 +285,122 @@ mod tests {
     use super::*;
     use gana_core::{SceneObject, Transform};
     use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn decoded_memory_budget_evicts_far_cells_and_rejects_oversized_cells() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-memory-budget-{nonce}"));
+        let scene = Scene {
+            objects: [1., 11., 21.]
+                .into_iter()
+                .enumerate()
+                .map(|(i, x)| SceneObject {
+                    id: i as u64 + 1,
+                    parent: None,
+                    mesh: None,
+                    material: None,
+                    name: "Cell".into(),
+                    transform: Transform {
+                        position: [x, 0., 1.],
+                        ..Default::default()
+                    },
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let bundle = WorldBundle::export_new(&root, &scene, 10.).unwrap();
+        let cells = [0, 1, 2].map(|x| CellCoord { x, z: 0 });
+        let budget = cells
+            .iter()
+            .map(|&c| bundle.store.load(c).unwrap().estimated_heap_bytes())
+            .max()
+            .unwrap();
+        let config = StreamConfig {
+            load_distance: 30.,
+            unload_distance: 40.,
+            max_resident: 3,
+            max_in_flight: 2,
+        };
+        let mut world = StreamedWorld::with_memory_budget(bundle, config, budget).unwrap();
+        for (position, expected) in [([1., 1.], cells[0]), ([21., 1.], cells[2])] {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let update = world.update(position).unwrap();
+                assert!(update.failed.is_empty());
+                assert!(world.resident_estimated_bytes() <= budget);
+                if world.cells().contains_key(&expected) && world.budget_excluded().len() == 2 {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        }
+        world.shutdown().unwrap();
+        let bundle = WorldBundle::open(&root).unwrap();
+        let mut tiny = StreamedWorld::with_memory_budget(bundle, config, 1).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            tiny.update([1., 1.]).unwrap();
+            assert!(tiny.cells().is_empty());
+            if tiny.budget_excluded().len() == 3 {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        tiny.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn streamed_cells_reject_global_ui_documents() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-cell-ui-{nonce}"));
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Cell".into(),
+                transform: Transform::default(),
+            }],
+            ..Default::default()
+        };
+        let bundle = WorldBundle::export_new(&root, &scene, 10.).unwrap();
+        let cell = CellCoord { x: 0, z: 0 };
+        let mut payload = bundle.store.load(cell).unwrap();
+        payload.visual_ui = Some("gana-ui 1\n".into());
+        bundle.store.save(cell, &payload).unwrap();
+        let mut world = StreamedWorld::new(
+            bundle,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 5.,
+                max_resident: 1,
+                max_in_flight: 1,
+            },
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let update = world.update([1., 1.]).unwrap();
+            assert!(world.cells().is_empty());
+            if !update.failed.is_empty() {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        world.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn byte_budget_prefers_near_cells_and_releases_space_on_move() {

@@ -2044,6 +2044,16 @@
         "name": "Memory budgets",
         "checks": [
           {
+            "name": "Estimate shared decoded scene allocations",
+            "status": "done",
+            "evidence": "crates/gana_core/src/memory.rs#shared_mesh_allocations_are_counted_once"
+          },
+          {
+            "name": "Budget resident decoded world cells",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_runtime.rs#decoded_memory_budget_evicts_far_cells_and_rejects_oversized_cells"
+          },
+          {
             "name": "Implement, test and document Memory budgets",
             "status": "todo"
           }

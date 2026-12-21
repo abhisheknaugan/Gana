@@ -14,6 +14,7 @@ pub struct QualitySettings {
     pub shadow: ShadowQuality,
     pub texture_bytes: usize,
     pub world_serialized_bytes: u64,
+    pub world_decoded_bytes: u64,
     pub streaming: StreamConfig,
     pub resolution: ResolutionSettings,
 }
@@ -29,6 +30,7 @@ impl QualityTier {
             shadow,
             texture_bytes: texture_mb * 1024 * 1024,
             world_serialized_bytes: world_mb * 1024 * 1024,
+            world_decoded_bytes: world_mb * 2 * 1024 * 1024,
             streaming: StreamConfig {
                 load_distance: distance,
                 unload_distance: distance * 1.25,
@@ -61,5 +63,8 @@ mod tests {
             .windows(2)
             .all(|p| p[0].texture_bytes < p[1].texture_bytes
                 && p[0].world_serialized_bytes < p[1].world_serialized_bytes));
+        assert!(tiers
+            .windows(2)
+            .all(|p| p[0].world_decoded_bytes < p[1].world_decoded_bytes));
     }
 }

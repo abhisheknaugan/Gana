@@ -20,6 +20,10 @@ pub const MAX_TEXTURE_SIDE: u32 = 1024;
 pub const MAX_TEXTURE_BYTES: usize = 8 * 1024 * 1024;
 
 impl Texture {
+    pub(crate) fn account_heap(&self, heap: &mut crate::memory::HeapEstimate) {
+        heap.shared(self.pixels.as_ptr() as usize, self.pixels.len());
+    }
+
     pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Result<Self, String> {
         if width == 0
             || height == 0

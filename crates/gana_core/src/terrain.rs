@@ -43,6 +43,23 @@ pub struct TerrainAsset {
     pub field: HeightField,
 }
 
+impl HeightField {
+    pub(crate) fn account_heap(&self, heap: &mut crate::memory::HeapEstimate) {
+        heap.shared(
+            self.heights.as_ptr() as usize,
+            std::mem::size_of_val(&*self.heights),
+        );
+        if let Some(paint) = &self.paint {
+            heap.shared(paint.as_ptr() as usize, std::mem::size_of_val(&**paint));
+        }
+        for layer in self.layers.iter().flatten() {
+            if heap.shared(Arc::as_ptr(layer) as usize, std::mem::size_of::<Texture>()) {
+                layer.account_heap(heap);
+            }
+        }
+    }
+}
+
 /// A hit against the rendered heightfield triangles, in world coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TerrainHit {
