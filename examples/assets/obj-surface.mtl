@@ -5,3 +5,5 @@ Pr 0.6
 map_Kd paving.png
 map_Ke obj-emission.png
 norm obj-normal.png
+map_Pr obj-roughness.png
+map_Pm obj-metallic.png

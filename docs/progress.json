@@ -515,6 +515,11 @@
             "evidence": "crates/gana_editor/src/windows.rs#--obj-surface-smoke-test"
           },
           {
+            "name": "Pack OBJ roughness and metallic maps",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#obj_pbr_maps_pack_linear_channels_and_invalidate_cache"
+          },
+          {
             "name": "Cache converted OBJ products",
             "status": "done",
             "evidence": "crates/gana_assets/src/obj.rs#obj_cache_tracks_source_material_and_texture_changes"

@@ -58,7 +58,7 @@ pub fn inspect_obj_dependencies(path: &Path) -> Result<Vec<DependencyInspection>
         let prefix = library.rsplit_once('/').map(|(dir, _)| dir);
         for line in data.lines() {
             let (op, arg) = statement(line);
-            if matches!(op, "map_Kd" | "map_Ke" | "norm") {
+            if matches!(op, "map_Kd" | "map_Ke" | "norm" | "map_Pr" | "map_Pm") {
                 relative(arg)?;
                 let name = prefix.map_or_else(|| arg.to_owned(), |dir| format!("{dir}/{arg}"));
                 paths.insert(name);
@@ -167,7 +167,8 @@ pub(super) fn snapshot_obj(bytes: &[u8], base: &Path) -> Result<BTreeMap<String,
             .lines()
             .filter_map(|line| {
                 let (op, arg) = statement(line);
-                matches!(op, "map_Kd" | "map_Ke" | "norm").then(|| arg.to_owned())
+                matches!(op, "map_Kd" | "map_Ke" | "norm" | "map_Pr" | "map_Pm")
+                    .then(|| arg.to_owned())
             })
             .collect();
         for map in maps {
@@ -260,13 +261,16 @@ pub fn inspect_obj_compatibility(path: &Path) -> Result<Vec<ImportNotice>, Strin
         for (i, line) in data.lines().enumerate() {
             let (op, arg) = statement(line);
             let location = format!("{library}, line {}", i + 1);
-            if matches!(op, "map_Kd" | "map_Ke" | "norm") && arg.starts_with('-') {
+            if matches!(op, "map_Kd" | "map_Ke" | "norm" | "map_Pr" | "map_Pm")
+                && arg.starts_with('-')
+            {
                 add(
                     location,
                     "map-options".into(),
                     "MTL texture options are unsupported".into(),
                 );
-            } else if (op.starts_with("map_") && !matches!(op, "map_Kd" | "map_Ke"))
+            } else if (op.starts_with("map_")
+                && !matches!(op, "map_Kd" | "map_Ke" | "map_Pr" | "map_Pm"))
                 || matches!(
                     op,
                     "bump" | "disp" | "decal" | "refl" | "Tr" | "Tf" | "Ni" | "Ks"
@@ -416,7 +420,16 @@ struct ObjMaterials {
     slots: Vec<Option<u32>>,
     emissive: Vec<Option<u32>>,
     normals: Vec<Option<NormalTexture>>,
+    pbr: Vec<PbrMaps>,
     texture_ids: BTreeMap<String, u32>,
+}
+
+#[derive(Default)]
+struct PbrMaps {
+    roughness: Option<String>,
+    metallic: Option<String>,
+    roughness_factor: bool,
+    metallic_factor: bool,
 }
 
 impl ObjMaterials {
@@ -426,6 +439,7 @@ impl ObjMaterials {
             slots: vec![None],
             emissive: vec![None],
             normals: vec![None],
+            pbr: vec![PbrMaps::default()],
             ..Self::default()
         }
     }
@@ -475,6 +489,7 @@ impl ObjMaterials {
                 self.slots.push(None);
                 self.emissive.push(None);
                 self.normals.push(None);
+                self.pbr.push(PbrMaps::default());
                 current = Some(i);
             } else if let Some(i) = current {
                 match op {
@@ -486,14 +501,17 @@ impl ObjMaterials {
                             return Err("Invalid MTL shininess".into());
                         }
                         self.materials[i].roughness = (2. / (ns + 2.)).sqrt().clamp(0., 1.);
+                        self.pbr[i].roughness_factor = true;
                     }
                     "Pr" => {
                         let [v] = values(arg)?;
                         self.materials[i].roughness = v;
+                        self.pbr[i].roughness_factor = true;
                     }
                     "Pm" => {
                         let [v] = values(arg)?;
                         self.materials[i].metallic = v;
+                        self.pbr[i].metallic_factor = true;
                     }
                     "d" => {
                         let [v] = values(arg)?;
@@ -501,6 +519,23 @@ impl ObjMaterials {
                     }
                     "map_Kd" => self.slots[i] = Some(self.texture(files, library, arg)?),
                     "map_Ke" => self.emissive[i] = Some(self.texture(files, library, arg)?),
+                    "map_Pr" | "map_Pm" => {
+                        if arg.starts_with('-') {
+                            return Err("MTL texture options are unsupported".into());
+                        }
+                        let name = child_name(library, arg)?;
+                        if !Path::new(&name)
+                            .extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+                        {
+                            return Err("Only PNG MTL textures are supported".into());
+                        }
+                        if op == "map_Pr" {
+                            self.pbr[i].roughness = Some(name);
+                        } else {
+                            self.pbr[i].metallic = Some(name);
+                        }
+                    }
                     // The common norm extension explicitly denotes a tangent-space normal map.
                     // Height maps declared with bump or map_Bump are not treated as normals.
                     "norm" => {
@@ -514,6 +549,67 @@ impl ObjMaterials {
             }
         }
         Ok(())
+    }
+
+    fn pack_pbr(&mut self, files: ObjFiles<'_>) -> Result<Vec<Option<u32>>, String> {
+        let mut packed = BTreeMap::new();
+        let mut slots = vec![None; self.materials.len()];
+        for (i, maps) in self.pbr.iter().enumerate() {
+            if maps.roughness.is_none() && maps.metallic.is_none() {
+                continue;
+            }
+            if maps.roughness.is_some() && !maps.roughness_factor {
+                self.materials[i].roughness = 1.;
+            }
+            if maps.metallic.is_some() && !maps.metallic_factor {
+                self.materials[i].metallic = 1.;
+            }
+            let key = (maps.roughness.clone(), maps.metallic.clone());
+            if let Some(&id) = packed.get(&key) {
+                slots[i] = Some(id);
+                continue;
+            }
+            let read = |name: &Option<String>| -> Result<Option<Texture>, String> {
+                name.as_ref()
+                    .map(|name| png::decode(&files.read(name, MAX_FILE)?))
+                    .transpose()
+            };
+            let rough = read(&maps.roughness)?;
+            let metal = read(&maps.metallic)?;
+            let shape = rough.as_ref().or(metal.as_ref()).ok_or("Missing PBR map")?;
+            if rough
+                .as_ref()
+                .zip(metal.as_ref())
+                .is_some_and(|(a, b)| a.width() != b.width() || a.height() != b.height())
+            {
+                return Err("MTL roughness and metallic maps must have matching dimensions".into());
+            }
+            let mut pixels = Vec::with_capacity(shape.pixels().len());
+            for n in (0..shape.pixels().len()).step_by(4) {
+                pixels.extend_from_slice(&[
+                    255,
+                    rough.as_ref().map_or(255, |t| t.pixels()[n]),
+                    metal.as_ref().map_or(255, |t| t.pixels()[n]),
+                    255,
+                ]);
+            }
+            let texture = Texture::new(shape.width(), shape.height(), pixels)?;
+            if self
+                .textures
+                .iter()
+                .map(|t| t.pixels().len())
+                .sum::<usize>()
+                .saturating_add(texture.pixels().len())
+                > gana_core::MAX_TEXTURE_BYTES
+            {
+                return Err("OBJ texture budget exceeded".into());
+            }
+            let id = self.textures.len() as u32;
+            self.textures.push(texture);
+            packed.insert(key, id);
+            slots[i] = Some(id);
+        }
+        Ok(slots)
     }
 }
 
@@ -643,6 +739,8 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
         materials.slots[i].is_some()
             || materials.emissive[i].is_some()
             || materials.normals[i].is_some()
+            || materials.pbr[i].roughness.is_some()
+            || materials.pbr[i].metallic.is_some()
     }) {
         return Err("Textured OBJ faces require UV coordinates".into());
     }
@@ -676,12 +774,14 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
             }
         }
     }
+    let pbr = materials.pack_pbr(files)?;
     let mut mesh = Mesh::new(vertices, triangles)?.with_materials(materials.materials, slots)?;
     if has_normals {
         mesh = mesh.with_vertex_normals(vertex_normals)?;
     }
     if !materials.textures.is_empty() {
         mesh = mesh.with_textures(texcoords, materials.textures, materials.slots)?;
+        mesh = mesh.with_metallic_roughness_textures(pbr)?;
         mesh = mesh.with_normal_textures(materials.normals)?;
         let surface = materials
             .emissive
@@ -929,6 +1029,78 @@ mod tests {
             scene
         );
         dir.write(&source.replace("f 1/1 2/2 3/3", "f 1 2 3"));
+        assert!(import_obj(&path).is_err());
+    }
+
+    #[test]
+    fn obj_pbr_maps_pack_linear_channels_and_invalidate_cache() {
+        use super::super::{import_obj_cached, CacheState};
+        let dir = Temp::new();
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+        for name in [
+            "obj-surface.obj",
+            "obj-surface.mtl",
+            "paving.png",
+            "obj-normal.png",
+            "obj-emission.png",
+            "obj-roughness.png",
+            "obj-metallic.png",
+        ] {
+            std::fs::copy(examples.join(name), dir.0.join(name)).unwrap();
+        }
+        let path = dir.0.join("obj-surface.obj");
+        let cache = dir.0.join("cache");
+        let first = import_obj_cached(&path, &cache).unwrap();
+        let mesh = &first.asset.mesh;
+        let id = mesh.metallic_roughness_textures()[1].unwrap() as usize;
+        let pixels = mesh.textures()[id].pixels();
+        assert_eq!(&pixels[..4], &[255, 45, 220, 255]);
+        assert_eq!(&pixels[4..8], &[255, 190, 25, 255]);
+        assert_eq!(mesh.materials()[1].metallic, 1.);
+        assert_eq!(
+            import_obj_cached(&path, &cache).unwrap().state,
+            CacheState::Hit
+        );
+        std::fs::copy(
+            dir.0.join("obj-metallic.png"),
+            dir.0.join("obj-roughness.png"),
+        )
+        .unwrap();
+        let changed = import_obj_cached(&path, &cache).unwrap();
+        assert_eq!(changed.state, CacheState::Built);
+        assert_ne!(changed.asset.id, first.asset.id);
+        // A valid one-pixel grayscale PNG must not be silently resized.
+        let small: &[u8] = &[
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 0, 0, 0, 0, 58, 126, 155, 85, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 168, 7, 0,
+            0, 129, 0, 128, 211, 148, 83, 74, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ];
+        std::fs::write(dir.0.join("obj-roughness.png"), small).unwrap();
+        assert!(import_obj_cached(&path, &cache)
+            .unwrap_err()
+            .contains("matching dimensions"));
+    }
+
+    #[test]
+    fn single_pbr_map_uses_neutral_other_channel_and_explicit_factor() {
+        let dir = Temp::new();
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+        std::fs::copy(examples.join("obj-metallic.png"), dir.0.join("metal.png")).unwrap();
+        std::fs::write(
+            dir.0.join("model.mtl"),
+            "newmtl A\nPm 0.4\nmap_Pm metal.png\nnewmtl B\nmap_Pm metal.png\n",
+        )
+        .unwrap();
+        let path = dir.write("mtllib model.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl A\nf 1/1 2/2 3/3\n");
+        let asset = import_obj(&path).unwrap();
+        let mesh = &asset.mesh;
+        let slots = mesh.metallic_roughness_textures();
+        assert_eq!(slots[1], slots[2]);
+        let id = slots[1].unwrap() as usize;
+        assert_eq!(&mesh.textures()[id].pixels()[..4], &[255, 255, 220, 255]);
+        assert_eq!(mesh.materials()[1].metallic, 0.4);
+        assert_eq!(mesh.materials()[2].metallic, 1.);
+        dir.write("mtllib model.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl A\nf 1 2 3\n");
         assert!(import_obj(&path).is_err());
     }
 }

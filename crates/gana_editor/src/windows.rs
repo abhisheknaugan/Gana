@@ -3964,13 +3964,15 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             let vw = geometry.viewport_width;
                             let vh = (h - TOP - BOTTOM).max(1);
                             let mut images = Vec::new();
-                            for mode in 0..3 {
+                            for mode in 0..4 {
                                 let mut mesh = (*original.mesh).clone();
                                 let count = mesh.materials().len();
                                 if mode == 1 {
                                     mesh = mesh.with_normal_textures(vec![None; count]).unwrap();
                                 } else if mode == 2 {
                                     mesh = mesh.with_surface_textures(vec![gana_core::SurfaceTextures::default(); count]).unwrap();
+                                } else if mode == 3 {
+                                    mesh = mesh.with_metallic_roughness_textures(vec![None; count]).unwrap();
                                 }
                                 let asset = gana_core::MeshAsset::new(original.name.clone(), mesh).unwrap();
                                 for object in &mut win.editor.scene.objects {
@@ -3989,8 +3991,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 .zip(b.as_chunks::<4>().0.iter()).filter(|(a, b)| a[..3] != b[..3]).count();
                             let normal = changed(&images[0], &images[1]);
                             let emissive = changed(&images[0], &images[2]);
-                            println!("OBJ surface smoke - {normal} normal and {emissive} emission pixels changed");
-                            if normal < 100 || emissive < 100 || glGetError() != 0 {
+                            let pbr = changed(&images[0], &images[3]);
+                            println!("OBJ surface smoke - {normal} normal, {emissive} emission and {pbr} PBR pixels changed");
+                            if normal < 100 || emissive < 100 || pbr < 100 || glGetError() != 0 {
                                 win.smoke_error = Some("OBJ surface maps did not render".into());
                             }
                         }
