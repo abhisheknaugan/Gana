@@ -4,7 +4,7 @@ Select an object and open its material inspector to edit Emission R, G and B fro
 
 In Ctrl+P, choose Edit environment lighting. Adjust the linear sky and ground RGB values, reflection strength from 0 to 4, and the sky background toggle. Daylight, Sunset and Night apply color presets while retaining the background setting. Changes support undo and are saved with the scene. Ambient in Scene lighting controls the strength of the environment contribution. Reflections use the procedural sky and ground, not surrounding objects.
 
-In Ctrl+P, choose Toggle viewport diagnostics to show CPU submission median and p95, internal resolution and estimated post-processing target memory. The overlay is session-only and updates from the last 120 frames. It does not measure GPU time or total GPU memory.
+In Ctrl+P, choose Toggle viewport diagnostics to show CPU submission median and p95, internal resolution and estimated post-processing target memory. The overlay also shows delayed GPU world and post-processing times when OpenGL timestamp queries are available. CPU percentiles use the last 120 frames. Target memory is an estimate and excludes total GPU memory. The overlay is session-only.
 
 ## Getting started
 

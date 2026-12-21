@@ -9,6 +9,8 @@ mod dock;
 #[cfg(any(windows, test))]
 mod editor;
 #[cfg(any(windows, test))]
+mod gpu_timing;
+#[cfg(any(windows, test))]
 mod graph_editor;
 #[cfg(any(windows, test))]
 mod hlod_bake_job;

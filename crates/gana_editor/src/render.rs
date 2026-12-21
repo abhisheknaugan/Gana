@@ -218,6 +218,7 @@ fn bind_texture(id: Option<u32>) {
 }
 
 pub fn shutdown() {
+    crate::gpu_timing::shutdown();
     crate::bloom::shutdown();
     crate::ui_text::clear();
     drop(MIPS.with(|worker| worker.borrow_mut().take()));
@@ -1584,6 +1585,10 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     let timing = (e.viewport_diagnostics && !e.player_mode).then(std::time::Instant::now);
     if DIAGNOSTICS_ACTIVE.replace(timing.is_some()) && timing.is_none() {
         VIEWPORT_HISTORY.with(|history| *history.borrow_mut() = Default::default());
+        crate::gpu_timing::shutdown();
+    }
+    if timing.is_some() {
+        crate::gpu_timing::begin();
     }
     UPLOAD.with(|budget| budget.borrow_mut().begin_frame());
     MIPS.with(|worker| {
@@ -1725,8 +1730,14 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         sky_background(e.camera, vw, vh, e.scene.lighting);
     }
     world(e, &transforms, &visible, &terrain, hlod.as_ref(), &frustum);
+    if timing.is_some() {
+        crate::gpu_timing::world_end();
+    }
     if hdr {
         crate::bloom::finish(vx, viewport_bottom, vw, vh, e.scene.post_processing);
+    }
+    if timing.is_some() {
+        crate::gpu_timing::end();
     }
     let diagnostics = timing.map(|start| {
         let snapshot =
@@ -1860,10 +1871,10 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     );
     if let Some((snapshot, width, height, bytes, fallback)) = diagnostics {
         let left = vx as f32 + 14.;
-        let top = (h - BOTTOM - 94).max(TOP + 30) as f32;
+        let top = (h - BOTTOM - 112).max(TOP + 30) as f32;
         let panel_width = 310.0_f32.min((vw - 28).max(1) as f32);
-        rect(left, top, panel_width, 80., 0.025);
-        border(left, top, panel_width, 80., 0.25);
+        rect(left, top, panel_width, 98., 0.025);
+        border(left, top, panel_width, 98., 0.25);
         label(
             base,
             left + 8.,
@@ -1897,13 +1908,19 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             base,
             left + 8.,
             top + 56.,
-            if fallback {
-                "Direct fallback"
-            } else {
-                "GPU time not measured"
+            &match crate::gpu_timing::status() {
+                crate::gpu_timing::Status::Ready(sample) => format!(
+                    "GPU world {:.2}  post {:.2} ms",
+                    sample.world_ms, sample.post_ms
+                ),
+                crate::gpu_timing::Status::Pending => "GPU timing pending".into(),
+                crate::gpu_timing::Status::Unavailable => "GPU timing unavailable".into(),
             },
             0.65,
         );
+        if fallback {
+            label(base, left + 8., top + 73., "Direct fallback", 0.65);
+        }
     }
     if crate::terrain_toolbar::visible(e) {
         let title = if let Some(path) = &e.terrain_path {

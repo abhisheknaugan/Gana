@@ -1474,6 +1474,31 @@
             "evidence": "crates/gana_editor/src/windows.rs#Viewport diagnostics smoke test"
           }
         ]
+      },
+      {
+        "name": "Viewport GPU timing",
+        "checks": [
+          {
+            "name": "Measure world and post passes with nonblocking timestamp queries",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/gpu_timing.rs#world_end"
+          },
+          {
+            "name": "Handle timestamp wrapping and avoid reusing pending slots",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/gpu_timing.rs#ring_never_reuses_pending_queries"
+          },
+          {
+            "name": "Verify GPU timing on the Windows preview",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#GPU timing smoke test"
+          },
+          {
+            "name": "Benchmark diagnostics overhead in the Windows preview",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--gpu-timing-bench"
+          }
+        ]
       }
     ]
   },

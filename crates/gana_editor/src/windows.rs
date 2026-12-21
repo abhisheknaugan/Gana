@@ -3574,7 +3574,43 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             .filter(|(a,b)| a[..3].iter().zip(&b[..3]).any(|(x,y)| x.abs_diff(*y) > 10)).count();
                         println!("Viewport diagnostics smoke test -- {overlay} overlay pixels");
                         if overlay < 100 { win.smoke_error = Some("Viewport diagnostics overlay was not visible".into()); }
+                        glFinish();
+                        render::draw(&win.editor, w, h, win.font);
+                        glFinish();
+                        match crate::gpu_timing::status() {
+                            crate::gpu_timing::Status::Ready(sample)
+                                if sample.world_ms.is_finite() && sample.post_ms.is_finite()
+                                    && sample.world_ms >= 0. && sample.post_ms >= 0. => {
+                                println!("GPU timing smoke test -- world {:.3} ms post {:.3} ms", sample.world_ms, sample.post_ms);
+                            }
+                            crate::gpu_timing::Status::Unavailable => println!("GPU timing smoke test -- unavailable on this OpenGL context"),
+                            status => win.smoke_error = Some(format!("GPU timing did not resolve: {status:?}")),
+                        }
                         win.editor.viewport_diagnostics = diagnostics;
+                        if std::env::args().any(|a| a == "--gpu-timing-bench") {
+                            let mut times: [Vec<f64>; 2] = std::array::from_fn(|_| Vec::new());
+                            for round in 0..2 {
+                                for step in 0..2 {
+                                    let index = if round == 0 { step } else { 1 - step };
+                                    win.editor.viewport_diagnostics = index == 1;
+                                    for _ in 0..3 {
+                                        render::draw(&win.editor, w, h, win.font);
+                                    }
+                                    glFinish();
+                                    for _ in 0..10 {
+                                        let start = std::time::Instant::now();
+                                        render::draw(&win.editor, w, h, win.font);
+                                        glFinish();
+                                        times[index].push(start.elapsed().as_secs_f64() * 1000.);
+                                    }
+                                }
+                            }
+                            for (index, samples) in times.iter_mut().enumerate() {
+                                samples.sort_by(f64::total_cmp);
+                                println!("GPU timing benchmark -- diagnostics {}, synchronized frame median {:.3} ms, {} frames", index == 1, samples[samples.len()/2], samples.len());
+                            }
+                            win.editor.viewport_diagnostics = diagnostics;
+                        }
                         if std::env::args().any(|a| a == "--post-bench") {
                             let mut times: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::new());
                             let configs = [
@@ -4880,7 +4916,9 @@ pub fn run() -> Result<(), String> {
     let navigation_smoke = std::env::args().any(|a| a == "--navigation-smoke-test");
     let environment_smoke = std::env::args().any(|a| a == "--environment-smoke-test");
     let post_bench = std::env::args().any(|a| a == "--post-bench");
-    let pbr_smoke = post_bench || std::env::args().any(|a| a == "--pbr-smoke-test");
+    let gpu_timing_bench = std::env::args().any(|a| a == "--gpu-timing-bench");
+    let pbr_smoke =
+        post_bench || gpu_timing_bench || std::env::args().any(|a| a == "--pbr-smoke-test");
     let lighting_smoke = std::env::args().any(|a| a == "--lighting-smoke-test");
     let cascade_bench = std::env::args().any(|a| a == "--cascade-bench");
     let cascade_smoke = std::env::args().any(|a| a == "--cascade-smoke-test");
