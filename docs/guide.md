@@ -1,6 +1,6 @@
 # Gana guide
 
-Select an object and open its material inspector to edit Emission R, G and B from 0 to 1. The surface remains visible without direct light. Save the scene to keep the override. Static glTF emissive and occlusion textures are imported automatically using UV set zero. Emissive textures multiply the emission factor. Occlusion affects ambient lighting. Bloom is not yet supported.
+Select an object and open its material inspector to edit Emission R, G and B from 0 to 1. The surface remains visible without direct light. Save the scene to keep the override. Static glTF emissive and occlusion textures are imported automatically using UV set zero. Emissive textures multiply the emission factor. Occlusion affects ambient lighting. Viewport bloom is enabled by default on supported Windows OpenGL hardware. Press Ctrl+P and run Toggle viewport bloom to compare it with the direct preview. Bloom is an editor session setting and does not light nearby objects.
 
 ## Getting started
 

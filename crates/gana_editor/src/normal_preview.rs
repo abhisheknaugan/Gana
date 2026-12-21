@@ -75,6 +75,7 @@ uniform int has_base;
 uniform int has_normal;
 uniform vec4 base_color;
 uniform vec3 emissive;
+uniform int linear_output;
 uniform float roughness;
 uniform float metallic;
 uniform float normal_scale;
@@ -274,6 +275,10 @@ void main() {
     vec3 emission = emissive;
     if (has_emissive_map != 0) emission *= srgb_to_linear(texture2D(emissive_map, uv).rgb);
     vec3 hdr = max(direct + indirect * occlusion + emission, vec3(0.0)) * exp2(exposure);
+    if (linear_output != 0) {
+        gl_FragColor = vec4(hdr, 1.0);
+        return;
+    }
     // Compress highlights above the knee while preserving their color ratios.
     float peak = max(hdr.r, max(hdr.g, hdr.b));
     if (peak > 0.8) {
@@ -326,6 +331,7 @@ struct Api {
     has_normal: i32,
     base_color: i32,
     emissive: i32,
+    linear_output: i32,
     roughness: i32,
     metallic: i32,
     normal_scale: i32,
@@ -506,6 +512,7 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         has_normal: loc("has_normal"),
         base_color: loc("base_color"),
         emissive: loc("emissive"),
+        linear_output: loc("linear_output"),
         roughness: loc("roughness"),
         metallic: loc("metallic"),
         normal_scale: loc("normal_scale"),
@@ -698,6 +705,7 @@ pub fn enable_mode(
         let Some(api) = api else { return false };
         unsafe {
             (api.use_program)(api.program);
+            (api.uniform1i)(api.linear_output, i32::from(crate::bloom::linear_output()));
             if let Some(id) = textures.normal_id {
                 (api.active_texture)(0x84c1);
                 glBindTexture(0x0de1, id);

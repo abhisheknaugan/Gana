@@ -218,6 +218,7 @@ fn bind_texture(id: Option<u32>) {
 }
 
 pub fn shutdown() {
+    crate::bloom::shutdown();
     crate::ui_text::clear();
     drop(MIPS.with(|worker| worker.borrow_mut().take()));
     instancing::shutdown();
@@ -247,6 +248,15 @@ const LINES: u32 = 1;
 const QUADS: u32 = 7;
 
 fn color(c: f32) {
+    let c = if crate::bloom::linear_output() {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    } else {
+        c
+    };
     unsafe {
         glColor3f(c, c, c);
     }
@@ -1643,10 +1653,16 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             |clip| shadow_geometry_tiles(e, &transforms, clip, &terrain, hlod.as_ref()),
         );
     }
-    unsafe {
-        glViewport(vx, viewport_bottom, vw, vh);
+    let bloom = e.bloom_preview && crate::bloom::begin(vw, vh);
+    if !bloom {
+        unsafe {
+            glViewport(vx, viewport_bottom, vw, vh);
+        }
     }
     world(e, &transforms, &visible, &terrain, hlod.as_ref(), &frustum);
+    if bloom {
+        crate::bloom::finish(vx, viewport_bottom, vw, vh);
+    }
     scene_ui(e, vx, viewport_bottom, vw, vh, base);
     if e.player_mode {
         unsafe {

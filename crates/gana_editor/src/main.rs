@@ -1,5 +1,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
+#[cfg(windows)]
+mod bloom;
 #[cfg(any(windows, test))]
 mod character_preview;
 #[cfg(any(windows, test))]

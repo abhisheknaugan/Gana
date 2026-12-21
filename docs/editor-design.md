@@ -4,6 +4,8 @@ The material inspector exposes linear RGB emission alongside base color, roughne
 
 Imported emissive and occlusion textures remain attached to their source material slots when an object factor override is applied.
 
+The Windows viewport previews HDR bloom and tone mapping. Toggle viewport bloom is available in command search. The effect stays behind the editor panels and scene UI.
+
 The editor should be easy to understand and leave most of the screen for the viewport.
 
 ## Appearance

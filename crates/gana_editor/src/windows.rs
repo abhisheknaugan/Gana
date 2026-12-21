@@ -2054,6 +2054,13 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::DecreaseBoxMass => e.edit_box_body(2),
         Command::ToggleBoxBounce => e.edit_box_body(3),
         Command::TogglePhysicsDebug => e.toggle_physics_debug(),
+        Command::ToggleBloom => {
+            e.bloom_preview = !e.bloom_preview;
+            e.status = format!(
+                "Viewport bloom {}",
+                if e.bloom_preview { "on" } else { "off" }
+            );
+        }
         Command::New => new_scene(hwnd, e),
         Command::Open => open(hwnd, e),
         Command::Save => {
@@ -3401,6 +3408,26 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some("Surface maps were not visible".into());
                         }
                         win.editor.scene.objects[0].mesh = Some(original_mesh);
+                        win.editor.scene.lighting.ambient = 0.;
+                        win.editor.scene.lighting.intensity = 0.;
+                        win.editor.scene.lighting.exposure = 3.;
+                        win.editor.scene.objects[0].material.as_mut().unwrap().emissive = [1., 0., 0.];
+                        let mut bloom_images = Vec::new();
+                        let bloom_enabled = win.editor.bloom_preview;
+                        for enabled in [false, true] {
+                            win.editor.bloom_preview = enabled;
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut image = vec![0u8; width as usize * height as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, image.as_mut_ptr().cast());
+                            bloom_images.push(image);
+                        }
+                        let halo = bloom_images[0].as_chunks::<4>().0.iter().zip(bloom_images[1].as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| a[0].abs_diff(a[1]) < 4 && b[0] > a[0].saturating_add(8)).count();
+                        println!("Bloom smoke test -- {halo} halo pixels");
+                        if !crate::bloom::available() || halo < 100 {
+                            win.smoke_error = Some("HDR bloom halo was not visible".into());
+                        }
+                        win.editor.bloom_preview = bloom_enabled;
                         win.editor.scene.lighting = lighting;
                         win.editor.scene.objects[0].material = Some(original);
                     }

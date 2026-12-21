@@ -82,6 +82,7 @@ pub enum Command {
     DecreaseBoxMass,
     ToggleBoxBounce,
     TogglePhysicsDebug,
+    ToggleBloom,
     GraphEditor,
     GraphOpen,
     GraphSave,
@@ -265,7 +266,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 255] = [
+pub const COMMANDS: [(Command, &str, &str); 256] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -409,6 +410,7 @@ pub const COMMANDS: [(Command, &str, &str); 255] = [
     (Command::DecreaseBoxMass, "Decrease box mass", ""),
     (Command::ToggleBoxBounce, "Toggle box bounce", ""),
     (Command::TogglePhysicsDebug, "Toggle physics debug", ""),
+    (Command::ToggleBloom, "Toggle viewport bloom", ""),
     (Command::GraphEditor, "Toggle graph editor", ""),
     (Command::GraphOpen, "Open graph", ""),
     (Command::GraphSave, "Save graph", ""),
@@ -809,6 +811,7 @@ pub struct Editor {
     pub graph: crate::graph_editor::GraphEditor,
     pub ui: crate::ui_editor::UiEditor,
     pub physics_debug: bool,
+    pub bloom_preview: bool,
     pub play: Option<gana_runtime::PlaySession>,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
@@ -892,6 +895,7 @@ impl Default for Editor {
             graph: Default::default(),
             ui: Default::default(),
             physics_debug: false,
+            bloom_preview: true,
             play: None,
             play_rig: Default::default(),
             play_tick: None,

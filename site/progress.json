@@ -1329,6 +1329,36 @@
             "status": "todo"
           }
         ]
+      },
+      {
+        "name": "HDR viewport bloom",
+        "checks": [
+          {
+            "name": "Render into floating-point viewport target",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/bloom.rs#Targets"
+          },
+          {
+            "name": "Extract and blur highlights at half resolution",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/bloom.rs#gaussian"
+          },
+          {
+            "name": "Composite before editor UI",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/render.rs#bloom::finish"
+          },
+          {
+            "name": "Toggle bloom in command search",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#ToggleBloom"
+          },
+          {
+            "name": "Verify visible bloom with GPU pixels",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#Bloom smoke test"
+          }
+        ]
       }
     ]
   },
