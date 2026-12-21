@@ -3095,6 +3095,33 @@ impl Editor {
                     .map(|&object| gana_core::BoxCollider { object, ..*c })
             })
             .collect();
+        let particles: Vec<_> = self
+            .scene
+            .particle_emitters
+            .iter()
+            .filter_map(|e| {
+                remap
+                    .get(&e.object)
+                    .map(|&object| gana_core::SceneParticleEmitter {
+                        object,
+                        ..e.clone()
+                    })
+            })
+            .collect();
+        let total_capacity: usize = self
+            .scene
+            .particle_emitters
+            .iter()
+            .chain(&particles)
+            .map(|e| e.settings.capacity)
+            .sum();
+        if self.scene.particle_emitters.len() + particles.len()
+            > gana_core::MAX_SCENE_PARTICLE_EMITTERS
+            || total_capacity > gana_core::MAX_SCENE_PARTICLES
+        {
+            self.status = "Scene particle limit reached".into();
+            return;
+        }
         let audio: Vec<_> = self
             .scene
             .audio_emitters
@@ -3156,6 +3183,7 @@ impl Editor {
         self.scene.box_colliders.extend(colliders);
         self.scene.mesh_ray_colliders.extend(mesh_colliders);
         self.scene.audio_emitters.extend(audio);
+        self.scene.particle_emitters.extend(particles);
         self.scene.prefab_links.extend(links);
         self.reveal_selection();
         self.status = "Hierarchy duplicated".into();
@@ -3179,6 +3207,9 @@ impl Editor {
                 .audio_emitters
                 .retain(|e| !ids.contains(&e.object));
             self.scene.audio_zones.retain(|z| !ids.contains(&z.object));
+            self.scene
+                .particle_emitters
+                .retain(|e| !ids.contains(&e.object));
             Self::prune_audio(&mut self.scene);
             self.scene.prune_prefab_links();
             self.selected = None;
@@ -4794,6 +4825,32 @@ mod tests {
         let count = editor.scene.objects.len();
         editor.scatter_on_terrain();
         assert_eq!(editor.scene.objects.len(), count + 1);
+    }
+
+    #[test]
+    fn particle_components_follow_duplicate_delete_and_undo() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        let object = editor.scene.objects[editor.selected.unwrap()].id;
+        editor
+            .scene
+            .particle_emitters
+            .push(gana_core::SceneParticleEmitter {
+                object,
+                seed: 7,
+                autostart: true,
+                settings: Default::default(),
+            });
+        let original = editor.scene.clone();
+        editor.duplicate();
+        assert_eq!(editor.scene.particle_emitters.len(), 2);
+        editor.scene.validate_particles().unwrap();
+        editor.delete();
+        assert_eq!(editor.scene, original);
+        editor.undo();
+        assert_eq!(editor.scene.particle_emitters.len(), 2);
+        editor.redo();
+        assert_eq!(editor.scene, original);
     }
 
     #[test]

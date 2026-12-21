@@ -47,6 +47,9 @@ impl WorldSceneCells {
                 .extend(cell.audio_emitters.iter().cloned());
             result.audio_zones.extend(cell.audio_zones.iter().copied());
             result
+                .particle_emitters
+                .extend(cell.particle_emitters.iter().cloned());
+            result
                 .mesh_ray_colliders
                 .extend(cell.mesh_ray_colliders.iter().copied());
             for clip in &cell.audio_clips {
@@ -105,6 +108,7 @@ impl WorldSceneCells {
         result.validate_box_colliders()?;
         result.validate_mesh_ray_colliders()?;
         result.validate_audio()?;
+        result.validate_particles()?;
         result.validate_prefab_links()?;
         Ok(result)
     }
@@ -118,6 +122,7 @@ impl WorldSceneCells {
         scene.validate_box_colliders()?;
         scene.validate_mesh_ray_colliders()?;
         scene.validate_audio()?;
+        scene.validate_particles()?;
         scene.validate_terrains()?;
         scene.validate_prefab_links()?;
         let index = WorldPartition::from_scene(scene, cell_size)?;
@@ -172,6 +177,16 @@ impl WorldSceneCells {
                 .get_mut(cell)
                 .ok_or("Missing world cell")?
                 .audio_emitters
+                .push(emitter.clone());
+        }
+        for emitter in &scene.particle_emitters {
+            let cell = owners
+                .get(&emitter.object)
+                .ok_or("Missing particle emitter owner")?;
+            cells
+                .get_mut(cell)
+                .ok_or("Missing world cell")?
+                .particle_emitters
                 .push(emitter.clone());
         }
         for zone in &scene.audio_zones {
@@ -237,6 +252,7 @@ impl WorldSceneCells {
             cell.validate_box_colliders()?;
             cell.validate_mesh_ray_colliders()?;
             cell.validate_audio()?;
+            cell.validate_particles()?;
             cell.validate_terrains()?;
             cell.validate_prefab_links()?;
         }

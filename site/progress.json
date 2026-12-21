@@ -3161,6 +3161,11 @@
               "evidence": "crates/gana_runtime/src/particles.rs#particles_inherit_emitter_motion"
             },
           {
+      "name": "Save and partition validated scene particle emitters",
+      "status": "done",
+      "evidence": "crates/gana_core/src/particles.rs#particle_scene_round_trips_and_partitions"
+    },
+    {
       "name": "Order transparent particle instances by view depth",
       "status": "done",
       "evidence": "crates/gana_runtime/src/particles.rs#transparent_instances_sort_by_view_depth_without_mutating_simulation"

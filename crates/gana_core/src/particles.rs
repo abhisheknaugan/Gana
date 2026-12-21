@@ -1,0 +1,161 @@
+//! Scene-owned particle settings shared by authoring and runtime systems.
+use std::collections::HashSet;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParticleSettings {
+    pub capacity: usize,
+    pub rate: f32,
+    pub lifetime: [f32; 2],
+    pub speed: [f32; 2],
+    pub direction: [f32; 3],
+    pub cone_radians: f32,
+    pub gravity: [f32; 3],
+    pub drag: f32,
+    pub size: [f32; 2],
+    pub color_start: [f32; 4],
+    pub color_end: [f32; 4],
+}
+impl Default for ParticleSettings {
+    fn default() -> Self {
+        Self {
+            capacity: 4096,
+            rate: 40.,
+            lifetime: [0.5, 1.5],
+            speed: [1., 3.],
+            direction: [0., 1., 0.],
+            cone_radians: 0.4,
+            gravity: [0., -9.81, 0.],
+            drag: 0.,
+            size: [0.1, 0.01],
+            color_start: [1.; 4],
+            color_end: [1., 1., 1., 0.],
+        }
+    }
+}
+impl ParticleSettings {
+    pub fn validate(&self) -> Result<(), String> {
+        let range = |r: [f32; 2]| r.iter().all(|v| v.is_finite()) && r[0] >= 0. && r[1] >= r[0];
+        if !(1..=100_000).contains(&self.capacity)
+            || !self.rate.is_finite()
+            || !(0. ..=1e6).contains(&self.rate)
+            || !range(self.lifetime)
+            || self.lifetime[0] < 1e-4
+            || self.lifetime[1] > 3600.
+            || !range(self.speed)
+            || self.speed[1] > 1e5
+            || !self
+                .direction
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= 1e5)
+            || self
+                .direction
+                .iter()
+                .map(|v| f64::from(*v).powi(2))
+                .sum::<f64>()
+                <= 1e-12
+            || !self.cone_radians.is_finite()
+            || !(0. ..=std::f32::consts::PI).contains(&self.cone_radians)
+            || !self.gravity.iter().all(|v| v.is_finite() && v.abs() <= 1e5)
+            || !self.drag.is_finite()
+            || !(0. ..=100.).contains(&self.drag)
+            || !self
+                .size
+                .iter()
+                .all(|v| v.is_finite() && (0. ..=1e4).contains(v))
+            || !self
+                .color_start
+                .iter()
+                .chain(&self.color_end)
+                .all(|v| v.is_finite() && (0. ..=1.).contains(v))
+        {
+            return Err("Invalid particle emitter settings".into());
+        }
+        Ok(())
+    }
+}
+
+/// One particle emitter attached to a scene object.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneParticleEmitter {
+    pub object: u64,
+    pub seed: u64,
+    pub autostart: bool,
+    pub settings: ParticleSettings,
+}
+
+pub const MAX_SCENE_PARTICLE_EMITTERS: usize = 256;
+pub const MAX_SCENE_PARTICLES: usize = 1_000_000;
+
+impl crate::Scene {
+    pub fn validate_particles(&self) -> Result<(), String> {
+        if self.particle_emitters.len() > MAX_SCENE_PARTICLE_EMITTERS {
+            return Err("Too many scene particle emitters".into());
+        }
+        let objects: HashSet<_> = self.objects.iter().map(|o| o.id).collect();
+        let mut seen = HashSet::new();
+        let mut capacity = 0usize;
+        for emitter in &self.particle_emitters {
+            emitter.settings.validate()?;
+            if !objects.contains(&emitter.object) || !seen.insert(emitter.object) {
+                return Err("Invalid or duplicate particle emitter object".into());
+            }
+            capacity = capacity
+                .checked_add(emitter.settings.capacity)
+                .ok_or("Particle capacity overflow")?;
+        }
+        if capacity > MAX_SCENE_PARTICLES {
+            return Err("Scene particle capacity exceeded".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        scene_io, ParticleSettings, Scene, SceneObject, SceneParticleEmitter, WorldSceneCells,
+    };
+
+    #[test]
+    fn particle_scene_round_trips_and_partitions() {
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            name: "Effect".into(),
+            parent: None,
+            mesh: None,
+            material: None,
+            transform: Default::default(),
+        });
+        scene.particle_emitters.push(SceneParticleEmitter {
+            object: 1,
+            seed: 42,
+            autostart: true,
+            settings: ParticleSettings {
+                rate: 12.5,
+                ..Default::default()
+            },
+        });
+        let encoded = scene_io::encode(&scene).unwrap();
+        assert!(encoded.starts_with("gana-scene 34"));
+        assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
+        let split = WorldSceneCells::split(&scene, 32.).unwrap();
+        assert!(split.global.particle_emitters.is_empty());
+        let combined = WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
+        assert_eq!(combined.particle_emitters, scene.particle_emitters);
+        scene
+            .particle_emitters
+            .push(scene.particle_emitters[0].clone());
+        assert!(scene.validate_particles().is_err());
+        scene.particle_emitters.pop();
+        scene.particle_emitters[0].settings.rate = f32::NAN;
+        assert!(scene_io::encode(&scene).is_err());
+    }
+
+    #[test]
+    fn particle_records_reject_invalid_values_and_old_versions() {
+        let mut scene = Scene::default();
+        assert!(crate::scene_particle_io::decode_line("particle-emitter 1", &mut scene).is_err());
+        assert!(scene_io::decode("gana-scene 33\nparticle-emitter 1\n").is_err());
+    }
+}

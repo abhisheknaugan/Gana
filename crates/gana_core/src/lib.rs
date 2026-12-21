@@ -18,9 +18,11 @@ mod mesh_io;
 mod mesh_lod;
 mod morph;
 mod morph_animation;
+mod particles;
 pub mod prefab;
 mod scene_audio_io;
 pub mod scene_io;
+mod scene_particle_io;
 mod skeleton;
 mod sources;
 mod surface_motion;
@@ -53,6 +55,9 @@ pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
 pub use mesh_lod::MeshLodReport;
 pub use morph::{MorphDelta, MorphTarget};
 pub use morph_animation::{MorphAnimation, MorphKey};
+pub use particles::{
+    ParticleSettings, SceneParticleEmitter, MAX_SCENE_PARTICLES, MAX_SCENE_PARTICLE_EMITTERS,
+};
 pub use skeleton::{Joint, JointPose, Rotation, Skeleton, SkinWeights};
 pub use sources::{AssetSource, MeshDependents};
 pub use surface_motion::{VegetationWind, WaterWave, WaterWaves};
@@ -158,6 +163,7 @@ pub struct Scene {
     pub audio_clips: Vec<SceneAudioClip>,
     pub audio_emitters: Vec<AudioEmitter>,
     pub audio_zones: Vec<SceneAudioZone>,
+    pub particle_emitters: Vec<SceneParticleEmitter>,
     pub player_start: Option<PlayerStart>,
     pub player_hud: PlayerHud,
     /// Optional versioned visual graph and editor layout, validated by the runtime.

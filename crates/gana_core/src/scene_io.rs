@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 33";
+const HEADER: &str = "gana-scene 34";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
@@ -76,6 +76,7 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     scene.validate_box_colliders()?;
     scene.validate_mesh_ray_colliders()?;
     scene.validate_audio()?;
+    scene.validate_particles()?;
     scene.validate_prefab_links()?;
     scene.lighting.validate()?;
     scene.post_processing.validate()?;
@@ -93,6 +94,7 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     }
     let mut out = format!("{HEADER}\n");
     crate::scene_audio_io::encode(scene, &mut out)?;
+    crate::scene_particle_io::encode(scene, &mut out)?;
     if scene.player_hud != crate::PlayerHud::default() {
         writeln!(
             &mut out,
@@ -284,7 +286,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 33,
+        Some(HEADER) => 34,
+        Some("gana-scene 33") => 33,
         Some("gana-scene 32") => 32,
         Some("gana-scene 31") => 31,
         Some("gana-scene 30") => 30,
@@ -326,6 +329,10 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     let mut has_hud = false;
     while let Some(line) = lines.next() {
         if line.trim().is_empty() {
+            continue;
+        }
+        if version >= 34 && line.starts_with("particle-emitter ") {
+            crate::scene_particle_io::decode_line(line, &mut scene)?;
             continue;
         }
         if (version >= 26
@@ -804,6 +811,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     scene.validate_box_colliders()?;
     scene.validate_mesh_ray_colliders()?;
     scene.validate_audio()?;
+    scene.validate_particles()?;
     scene.validate_prefab_links()?;
     Ok(scene)
 }
@@ -848,7 +856,7 @@ mod tests {
                 !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
             })
             .map(|line| {
-                if line == "gana-scene 33" {
+                if line == "gana-scene 34" {
                     "gana-scene 28"
                 } else if line.starts_with("object ") {
                     line.split_once(" e ").map_or(line, |(prefix, _)| prefix)
@@ -1055,7 +1063,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 unknown 1")).is_err());
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 fxaa-high NaN")).is_err());
         let v32 = encoded
-            .replace("gana-scene 33", "gana-scene 32")
+            .replace("gana-scene 34", "gana-scene 32")
             .replace(line, "post-processing 0 2.5 1.2");
         let legacy_post = decode(&v32).unwrap().post_processing;
         assert!(!legacy_post.bloom);
@@ -1065,7 +1073,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "")).is_err());
         assert!(decode(&format!("{encoded}\n{line}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 33", "gana-scene 31")
+            .replace("gana-scene 34", "gana-scene 31")
             .replace(line, "");
         assert_eq!(decode(&legacy).unwrap().post_processing, Default::default());
         scene.post_processing.strength = -1.;
@@ -1088,7 +1096,7 @@ mod tests {
         assert!(decode(&encoded.replace(env, "")).is_err());
         assert!(decode(&format!("{encoded}\n{env}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 33", "gana-scene 30")
+            .replace("gana-scene 34", "gana-scene 30")
             .replace(env, "")
             .lines()
             .filter(|line| !line.starts_with("post-processing "))

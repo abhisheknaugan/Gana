@@ -17,69 +17,7 @@ fn unit(a: V) -> Option<V> {
     (n.is_finite() && n > 1e-6).then(|| mul(a, 1. / n))
 }
 
-#[derive(Clone, Debug)]
-pub struct EmitterSettings {
-    pub capacity: usize,
-    pub rate: f32,
-    pub lifetime: [f32; 2],
-    pub speed: [f32; 2],
-    pub direction: V,
-    pub cone_radians: f32,
-    pub gravity: V,
-    pub drag: f32,
-    pub size: [f32; 2],
-    pub color_start: [f32; 4],
-    pub color_end: [f32; 4],
-}
-impl Default for EmitterSettings {
-    fn default() -> Self {
-        Self {
-            capacity: 4096,
-            rate: 40.,
-            lifetime: [0.5, 1.5],
-            speed: [1., 3.],
-            direction: [0., 1., 0.],
-            cone_radians: 0.4,
-            gravity: [0., -9.81, 0.],
-            drag: 0.,
-            size: [0.1, 0.01],
-            color_start: [1.; 4],
-            color_end: [1., 1., 1., 0.],
-        }
-    }
-}
-impl EmitterSettings {
-    fn validate(&self) -> Result<(), String> {
-        let range = |r: [f32; 2]| r.iter().all(|v| v.is_finite()) && r[0] >= 0. && r[1] >= r[0];
-        if !(1..=100_000).contains(&self.capacity)
-            || !self.rate.is_finite()
-            || !(0. ..=1e6).contains(&self.rate)
-            || !range(self.lifetime)
-            || self.lifetime[0] < 1e-4
-            || self.lifetime[1] > 3600.
-            || !range(self.speed)
-            || self.speed[1] > 1e5
-            || unit(self.direction).is_none()
-            || !self.cone_radians.is_finite()
-            || !(0. ..=std::f32::consts::PI).contains(&self.cone_radians)
-            || !self.gravity.iter().all(|v| v.is_finite() && v.abs() <= 1e5)
-            || !self.drag.is_finite()
-            || !(0. ..=100.).contains(&self.drag)
-            || !self
-                .size
-                .iter()
-                .all(|v| v.is_finite() && (0. ..=1e4).contains(v))
-            || !self
-                .color_start
-                .iter()
-                .chain(&self.color_end)
-                .all(|v| v.is_finite() && (0. ..=1.).contains(v))
-        {
-            return Err("Invalid particle emitter settings".into());
-        }
-        Ok(())
-    }
-}
+pub use gana_core::ParticleSettings as EmitterSettings;
 
 #[derive(Clone, Copy, Debug)]
 struct Particle {
