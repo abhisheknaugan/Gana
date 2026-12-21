@@ -291,6 +291,96 @@ impl TerrainChunkGrid {
         self.cells.ilog2()
     }
 
+    /// Maximum height deviation at fine-grid vertices for each chunk LOD.
+    /// Recompute after height edits and cache the result for screen-space selection.
+    pub fn lod_errors(
+        &self,
+        field: &HeightField,
+        coordinate: [usize; 2],
+    ) -> Result<Vec<f32>, String> {
+        if field.dimensions() != (self.width, self.depth, self.spacing) {
+            return Err("Terrain dimensions do not match".into());
+        }
+        let [start, end] = self.range(coordinate).ok_or("Invalid terrain chunk")?;
+        let height = |x, z| field.heights()[z * self.width + x];
+        let mut errors = vec![0.; self.max_lod() as usize + 1];
+        for lod in 1..=self.max_lod() {
+            let step = 1usize << lod;
+            let mut error = 0f32;
+            for z in start[1]..=end[1] {
+                for x in start[0]..=end[0] {
+                    let x0 = (start[0] + (x - start[0]) / step * step).min(end[0] - 1);
+                    let z0 = (start[1] + (z - start[1]) / step * step).min(end[1] - 1);
+                    let x1 = (start[0] + ((x - start[0]) / step + 1) * step).min(end[0]);
+                    let z1 = (start[1] + ((z - start[1]) / step + 1) * step).min(end[1]);
+                    // At the outer edge use the preceding coarse cell.
+                    let x0 = if x == end[0] {
+                        start[0] + (x - start[0] - 1) / step * step
+                    } else {
+                        x0
+                    };
+                    let z0 = if z == end[1] {
+                        start[1] + (z - start[1] - 1) / step * step
+                    } else {
+                        z0
+                    };
+                    let tx = (x - x0) as f32 / (x1 - x0) as f32;
+                    let tz = (z - z0) as f32 / (z1 - z0) as f32;
+                    let (a, b, c, d) = (
+                        height(x0, z0),
+                        height(x1, z0),
+                        height(x0, z1),
+                        height(x1, z1),
+                    );
+                    let interpolated = if tx + tz <= 1. {
+                        a + (b - a) * tx + (c - a) * tz
+                    } else {
+                        d + (c - d) * (1. - tx) + (b - d) * (1. - tz)
+                    };
+                    error = error.max((height(x, z) - interpolated).abs());
+                }
+            }
+            errors[lod as usize] = error;
+        }
+        Ok(errors)
+    }
+
+    /// Select the coarsest LOD within a projected pixel error, with a 10% dead band.
+    pub fn screen_lod(
+        &self,
+        errors: &[f32],
+        distance: f32,
+        vertical_fov: f32,
+        viewport_height: u32,
+        max_pixels: f32,
+        previous: u32,
+    ) -> Result<u32, String> {
+        if errors.len() != self.max_lod() as usize + 1
+            || errors.iter().any(|v| !v.is_finite() || *v < 0.)
+            || !distance.is_finite()
+            || distance < 0.
+            || !vertical_fov.is_finite()
+            || !(0.001..std::f32::consts::PI).contains(&vertical_fov)
+            || viewport_height == 0
+            || !max_pixels.is_finite()
+            || max_pixels <= 0.
+        {
+            return Err("Invalid terrain screen LOD settings".into());
+        }
+        if distance == 0. {
+            return Ok(0);
+        }
+        let focal = viewport_height as f32 / (2. * (vertical_fov * 0.5).tan());
+        let mut selected = 0;
+        for (lod, &error) in errors.iter().enumerate().skip(1) {
+            let threshold = max_pixels * if lod as u32 > previous { 0.9 } else { 1.1 };
+            if error * focal / distance <= threshold {
+                selected = lod as u32;
+            }
+        }
+        Ok(selected)
+    }
+
     /// Include neighboring tiles when an edit changes edge normals.
     pub fn affected(&self, bounds: [[usize; 2]; 2]) -> Vec<[usize; 2]> {
         if bounds[0][0] > bounds[1][0]
@@ -419,6 +509,23 @@ impl TerrainChunkGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_error_lod_preserves_terrain_detail_until_distant() {
+        let mut heights = vec![0.; 9 * 9];
+        heights[4 * 9 + 3] = 2.;
+        let field = HeightField::new(9, 9, 1., heights).unwrap();
+        let grid = TerrainChunkGrid::new(&field, 8).unwrap();
+        let errors = grid.lod_errors(&field, [0, 0]).unwrap();
+        assert_eq!(errors[0], 0.);
+        assert!(errors[1] >= 2.);
+        assert_eq!(grid.screen_lod(&errors, 1., 1., 1080, 2., 0).unwrap(), 0);
+        assert_eq!(
+            grid.screen_lod(&errors, 10_000., 1., 1080, 2., 0).unwrap(),
+            3
+        );
+        assert!(grid.screen_lod(&errors, 1., 0., 1080, 2., 0).is_err());
+    }
 
     #[test]
     fn render_cache_retains_meshes_and_refreshes_changed_surfaces() {

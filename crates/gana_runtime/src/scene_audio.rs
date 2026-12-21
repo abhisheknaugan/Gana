@@ -6,6 +6,7 @@ use std::collections::HashMap;
 struct Emitter {
     config: AudioEmitter,
     position: [f32; 3],
+    velocity: [f32; 3],
     voice: Option<VoiceHandle>,
 }
 
@@ -40,6 +41,7 @@ impl SceneAudio {
                 .map(|config| Emitter {
                     config: config.clone(),
                     position: positions[&config.object],
+                    velocity: [0.; 3],
                     voice: None,
                 })
                 .collect(),
@@ -79,7 +81,7 @@ impl SceneAudio {
             looping: config.looping,
             spatial: config.spatial.then_some(SpatialSource {
                 position: emitter.position,
-                velocity: [0.; 3],
+                velocity: emitter.velocity,
                 min_distance: config.min_distance,
                 max_distance: config.max_distance,
             }),
@@ -119,6 +121,22 @@ impl SceneAudio {
 
     /// Refresh positions for moving objects. The scene must retain all emitter objects.
     pub fn update_positions(&mut self, scene: &Scene) -> Result<(), String> {
+        self.update_positions_inner(scene, None)
+    }
+
+    /// Refresh positions and derive velocity for spatial Doppler. Teleports above 1000 units/s reset velocity.
+    pub fn update_positions_timed(&mut self, scene: &Scene, seconds: f32) -> Result<(), String> {
+        if !seconds.is_finite() || seconds <= 0. {
+            return Err("Invalid audio update time".into());
+        }
+        self.update_positions_inner(scene, Some(seconds))
+    }
+
+    fn update_positions_inner(
+        &mut self,
+        scene: &Scene,
+        seconds: Option<f32>,
+    ) -> Result<(), String> {
         let transforms = scene.world_transforms()?;
         let positions: HashMap<_, _> = scene
             .objects
@@ -150,7 +168,17 @@ impl SceneAudio {
             .collect::<Result<Vec<_>, String>>()?;
         self.mixer.set_zones(zones)?;
         for emitter in &mut self.emitters {
-            emitter.position = positions[&emitter.config.object];
+            let position = positions[&emitter.config.object];
+            let velocity = seconds.map_or([0.; 3], |dt| {
+                std::array::from_fn(|i| (position[i] - emitter.position[i]) / dt)
+            });
+            let speed = velocity[0].hypot(velocity[1]).hypot(velocity[2]);
+            emitter.velocity = if speed.is_finite() && speed <= 1000. {
+                velocity
+            } else {
+                [0.; 3]
+            };
+            emitter.position = position;
             if let Some(handle) = emitter.voice {
                 if self.mixer.update(handle, Self::settings(emitter)).is_err() {
                     emitter.voice = None;
@@ -225,6 +253,19 @@ mod tests {
         assert!(!audio.interact(1).unwrap());
         scene.objects.clear();
         assert!(audio.update_positions(&scene).is_err());
+    }
+
+    #[test]
+    fn timed_updates_supply_velocity_and_reset_teleports() {
+        let mut scene = scene();
+        let mut audio = SceneAudio::new(&scene, 8_000).unwrap();
+        scene.objects[0].transform.position[0] = 2.;
+        audio.update_positions_timed(&scene, 0.5).unwrap();
+        assert_eq!(audio.emitters[0].velocity, [4., 0., 0.]);
+        assert!(audio.update_positions_timed(&scene, 0.).is_err());
+        scene.objects[0].transform.position[0] = 2000.;
+        audio.update_positions_timed(&scene, 0.5).unwrap();
+        assert_eq!(audio.emitters[0].velocity, [0.; 3]);
     }
 
     #[test]

@@ -111,6 +111,8 @@ struct Voice {
     clip: AudioClip,
     settings: VoiceSettings,
     cursor: f64,
+    gain: f32,
+    ramp_remaining: u32,
 }
 struct Slot {
     generation: u32,
@@ -129,6 +131,7 @@ pub struct AudioMixer {
     wet: f32,
     feedback: f32,
     zones: Vec<AudioZone>,
+    gain_ramp_frames: u32,
 }
 
 impl AudioMixer {
@@ -152,6 +155,7 @@ impl AudioMixer {
             wet: 0.,
             feedback: 0.35,
             zones: Vec::new(),
+            gain_ramp_frames: 0,
         })
     }
     pub fn set_listener(&mut self, mut listener: Listener) -> Result<(), String> {
@@ -168,6 +172,15 @@ impl AudioMixer {
             return Err("Invalid master gain".into());
         }
         self.master = gain;
+        Ok(())
+    }
+
+    /// Smooth subsequent voice gain changes over this duration. Zero disables smoothing.
+    pub fn set_gain_ramp(&mut self, seconds: f32) -> Result<(), String> {
+        if !seconds.is_finite() || !(0. ..=1.).contains(&seconds) {
+            return Err("Invalid gain ramp duration".into());
+        }
+        self.gain_ramp_frames = (seconds * self.rate as f32).round() as u32;
         Ok(())
     }
     pub fn set_bus(&mut self, bus: AudioBus, gain: f32) -> Result<(), String> {
@@ -229,6 +242,8 @@ impl AudioMixer {
             clip,
             settings,
             cursor: 0.,
+            gain: settings.gain,
+            ramp_remaining: 0,
         });
         Ok(VoiceHandle {
             slot: index,
@@ -253,7 +268,14 @@ impl AudioMixer {
             .get_mut(handle.slot)
             .filter(|s| s.generation == handle.generation)
             .ok_or("Stale audio voice")?;
-        slot.voice.as_mut().ok_or("Audio voice has ended")?.settings = settings;
+        let voice = slot.voice.as_mut().ok_or("Audio voice has ended")?;
+        if voice.settings.gain != settings.gain {
+            voice.ramp_remaining = self.gain_ramp_frames;
+            if voice.ramp_remaining == 0 {
+                voice.gain = settings.gain;
+            }
+        }
+        voice.settings = settings;
         Ok(())
     }
     /// Fill interleaved stereo frames. Sources are linearly resampled.
@@ -282,7 +304,7 @@ impl AudioMixer {
                 continue;
             };
             let settings = voice.settings;
-            let mut gain = settings.gain * self.buses[settings.bus.index()];
+            let mut gain = self.buses[settings.bus.index()];
             let mut pan = 0.;
             let mut doppler = 1.;
             if let Some(source) = settings.spatial {
@@ -329,17 +351,22 @@ impl AudioMixer {
                 let read = |channel: usize| {
                     samples[i * channels + channel] * (1. - t) + samples[j * channels + channel] * t
                 };
+                if voice.ramp_remaining > 0 {
+                    voice.gain += (settings.gain - voice.gain) / voice.ramp_remaining as f32;
+                    voice.ramp_remaining -= 1;
+                }
+                let voice_gain = gain * voice.gain;
                 if settings.spatial.is_some() || channels == 1 {
                     let mono = if channels == 1 {
                         read(0)
                     } else {
                         (read(0) + read(1)) * 0.5
                     };
-                    frame[0] += mono * gain * left;
-                    frame[1] += mono * gain * right;
+                    frame[0] += mono * voice_gain * left;
+                    frame[1] += mono * voice_gain * right;
                 } else {
-                    frame[0] += read(0) * gain * left * std::f32::consts::SQRT_2;
-                    frame[1] += read(1) * gain * right * std::f32::consts::SQRT_2;
+                    frame[0] += read(0) * voice_gain * left * std::f32::consts::SQRT_2;
+                    frame[1] += read(1) * voice_gain * right * std::f32::consts::SQRT_2;
                 }
                 voice.cursor += step;
             }
@@ -365,6 +392,30 @@ impl AudioMixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn voice_gain_ramps_without_restarting_on_position_updates() {
+        let mut mixer = AudioMixer::new(8_000, 1).unwrap();
+        mixer.set_gain_ramp(0.001).unwrap();
+        let settings = VoiceSettings {
+            looping: true,
+            ..Default::default()
+        };
+        let handle = mixer
+            .play(AudioClip::new(8_000, 1, vec![1.]).unwrap(), settings)
+            .unwrap();
+        let muted = VoiceSettings {
+            gain: 0.,
+            ..settings
+        };
+        mixer.update(handle, muted).unwrap();
+        let mut output = [0.; 8];
+        mixer.render(&mut output).unwrap();
+        assert!(output[0] > output[6] && output[6] > 0.);
+        mixer.update(handle, muted).unwrap();
+        mixer.render(&mut output).unwrap();
+        assert!(output[6].abs() < 1e-6);
+        assert!(mixer.set_gain_ramp(f32::NAN).is_err());
+    }
     #[test]
     fn listener_zone_controls_reverb_tail() {
         let mut mixer = AudioMixer::new(8_000, 1).unwrap();

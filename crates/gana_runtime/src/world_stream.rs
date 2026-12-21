@@ -1,6 +1,17 @@
 use gana_core::{CellCoord, PartitionBounds, WorldCellCatalog, WorldPartition};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) fn distance_to_observers(bounds: PartitionBounds, observers: &[[f64; 2]]) -> f64 {
+    observers
+        .iter()
+        .map(|p| {
+            let dx = (bounds.min[0] - p[0]).max(0.).max(p[0] - bounds.max[0]);
+            let dz = (bounds.min[1] - p[1]).max(0.).max(p[1] - bounds.max[1]);
+            dx.hypot(dz)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StreamConfig {
     pub load_distance: f64,
@@ -132,16 +143,44 @@ impl WorldStreamer {
         observer: [f64; 2],
         excluded: &BTreeSet<CellCoord>,
     ) -> Result<StreamPlan, String> {
+        self.plan_catalog_observers_excluding(catalog, &[observer], excluded)
+    }
+
+    /// Plan a shared resident set around up to 64 observers, such as local players.
+    pub fn plan_catalog_observers(
+        &mut self,
+        catalog: &WorldCellCatalog,
+        observers: &[[f64; 2]],
+    ) -> Result<StreamPlan, String> {
+        self.plan_catalog_observers_excluding(catalog, observers, &BTreeSet::new())
+    }
+
+    pub(crate) fn plan_catalog_observers_excluding(
+        &mut self,
+        catalog: &WorldCellCatalog,
+        observers: &[[f64; 2]],
+        excluded: &BTreeSet<CellCoord>,
+    ) -> Result<StreamPlan, String> {
         if self.cell_size != catalog.cell_size() {
             return Err("Partition cell size changed".into());
         }
-        let cells = catalog
-            .near(observer, self.config.unload_distance)?
-            .into_iter()
-            .filter(|cell| !excluded.contains(cell))
-            .filter_map(|cell| catalog.coverage(cell).map(|bounds| (cell, bounds)))
-            .collect();
-        self.plan_bounds(cells, observer)
+        if observers.is_empty() || observers.len() > 64 {
+            return Err("Invalid world observers".into());
+        }
+        let mut cells = BTreeMap::new();
+        for &observer in observers {
+            for cell in catalog.near(observer, self.config.unload_distance)? {
+                if !excluded.contains(&cell) {
+                    if let Some(bounds) = catalog.coverage(cell) {
+                        cells.insert(cell, bounds);
+                    }
+                }
+            }
+        }
+        let mut next = self.clone();
+        let plan = next.plan_inner(cells.into_iter().collect(), observers)?;
+        *self = next;
+        Ok(plan)
     }
 
     fn plan_bounds(
@@ -150,7 +189,7 @@ impl WorldStreamer {
         observer: [f64; 2],
     ) -> Result<StreamPlan, String> {
         let mut next = self.clone();
-        let result = next.plan_inner(cells, observer)?;
+        let result = next.plan_inner(cells, &[observer])?;
         *self = next;
         Ok(result)
     }
@@ -158,17 +197,11 @@ impl WorldStreamer {
     fn plan_inner(
         &mut self,
         cells: Vec<(CellCoord, PartitionBounds)>,
-        observer: [f64; 2],
+        observers: &[[f64; 2]],
     ) -> Result<StreamPlan, String> {
         let mut candidates = Vec::new();
         for (cell, bounds) in cells {
-            let dx = (bounds.min[0] - observer[0])
-                .max(0.)
-                .max(observer[0] - bounds.max[0]);
-            let dz = (bounds.min[1] - observer[1])
-                .max(0.)
-                .max(observer[1] - bounds.max[1]);
-            let distance = dx.hypot(dz);
+            let distance = distance_to_observers(bounds, observers);
             let retained = self.retains(cell);
             let limit = if retained {
                 self.config.unload_distance
@@ -256,6 +289,44 @@ impl WorldStreamer {
 mod tests {
     use super::*;
     use gana_core::PartitionBounds;
+
+    #[test]
+    fn multiple_observers_share_slots_and_preserve_hysteresis() {
+        let cells = [0, 2, 4].map(|x| CellCoord { x, z: 0 });
+        let coverage = cells
+            .into_iter()
+            .map(|c| {
+                let x = f64::from(c.x) * 10. + 1.;
+                (c, PartitionBounds::new([x, 1.], [x + 1., 2.]).unwrap())
+            })
+            .collect();
+        let catalog = WorldCellCatalog::new(10., coverage).unwrap();
+        let mut stream = WorldStreamer::for_catalog(
+            &catalog,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 4.,
+                max_resident: 2,
+                max_in_flight: 2,
+            },
+        )
+        .unwrap();
+        let plan = stream
+            .plan_catalog_observers(&catalog, &[[1., 1.], [41., 1.], [1., 1.]])
+            .unwrap();
+        assert_eq!(plan.requests.len(), 2);
+        assert!(plan.requests.iter().all(|r| r.cell != cells[1]));
+        for request in plan.requests {
+            assert!(stream.complete(request, true));
+        }
+        assert!(stream
+            .plan_catalog_observers(&catalog, &[[5., 1.], [45., 1.]])
+            .unwrap()
+            .requests
+            .is_empty());
+        assert!(stream.plan_catalog_observers(&catalog, &[]).is_err());
+        assert_eq!(stream.resident().count(), 2);
+    }
 
     #[test]
     fn catalog_streams_owner_when_child_overhang_is_near() {

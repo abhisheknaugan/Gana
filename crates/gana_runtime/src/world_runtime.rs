@@ -153,23 +153,27 @@ impl StreamedWorld {
         self.memory_sizes.clear();
     }
 
-    fn select_budget(&mut self, observer: [f64; 2]) -> Result<(), String> {
+    fn select_budget(&mut self, observers: &[[f64; 2]]) -> Result<(), String> {
+        if observers.is_empty()
+            || observers.len() > 64
+            || observers.iter().flatten().any(|v| !v.is_finite())
+        {
+            return Err("Invalid world observers".into());
+        }
         self.budget_excluded.clear();
         if self.byte_budget.is_none() && self.memory_budget.is_none() {
             return Ok(());
         }
         let mut candidates = Vec::new();
-        for cell in self.catalog.near(observer, self.config.unload_distance)? {
+        let mut nearby = BTreeSet::new();
+        for &observer in observers {
+            nearby.extend(self.catalog.near(observer, self.config.unload_distance)?);
+        }
+        for cell in nearby {
             let Some(bounds) = self.catalog.coverage(cell) else {
                 continue;
             };
-            let dx = (bounds.min[0] - observer[0])
-                .max(0.)
-                .max(observer[0] - bounds.max[0]);
-            let dz = (bounds.min[1] - observer[1])
-                .max(0.)
-                .max(observer[1] - bounds.max[1]);
-            let distance = dx.hypot(dz);
+            let distance = crate::world_stream::distance_to_observers(bounds, observers);
             let limit = if self.streamer.retains(cell) {
                 self.config.unload_distance
             } else {
@@ -211,11 +215,16 @@ impl StreamedWorld {
 
     /// Call from the owning thread. File IO runs on the loader thread.
     pub fn update(&mut self, observer: [f64; 2]) -> Result<WorldUpdate, String> {
-        self.select_budget(observer)?;
+        self.update_observers(&[observer])
+    }
+
+    /// Stream one shared world around multiple observers within the same budgets.
+    pub fn update_observers(&mut self, observers: &[[f64; 2]]) -> Result<WorldUpdate, String> {
+        self.select_budget(observers)?;
         let excluded = self.failed.union(&self.budget_excluded).copied().collect();
-        let plan = self
-            .streamer
-            .plan_catalog_excluding(&self.catalog, observer, &excluded)?;
+        let plan =
+            self.streamer
+                .plan_catalog_observers_excluding(&self.catalog, observers, &excluded)?;
         let mut update = WorldUpdate::default();
         for request in plan.cancelled {
             if request.action == StreamAction::Load {
@@ -388,6 +397,31 @@ mod tests {
             std::thread::yield_now();
         }
         tiny.shutdown().unwrap();
+        let bundle = WorldBundle::open(&root).unwrap();
+        let mut shared = StreamedWorld::new(
+            bundle,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 4.,
+                max_resident: 2,
+                max_in_flight: 2,
+            },
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let update = shared.update_observers(&[[1., 1.], [21., 1.]]).unwrap();
+            assert!(update.failed.is_empty());
+            if shared.cells().len() == 2 {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(shared.cells().contains_key(&cells[0]));
+        assert!(shared.cells().contains_key(&cells[2]));
+        assert!(shared.update_observers(&[[f64::NAN, 0.]]).is_err());
+        shared.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 

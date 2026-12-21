@@ -57,6 +57,7 @@ pub struct VirtualTextureCache {
     textures: BTreeMap<u64, VirtualTextureInfo>,
     resident: BTreeMap<TexturePage, Resident>,
     requested: BTreeSet<TexturePage>,
+    priorities: BTreeMap<TexturePage, f32>,
     free: BTreeSet<usize>,
     frame: u64,
 }
@@ -70,6 +71,7 @@ impl VirtualTextureCache {
             textures: BTreeMap::new(),
             resident: BTreeMap::new(),
             requested: BTreeSet::new(),
+            priorities: BTreeMap::new(),
             free: (0..slots).collect(),
             frame: 0,
         })
@@ -97,6 +99,7 @@ impl VirtualTextureCache {
     pub fn unregister(&mut self, id: u64) -> Vec<usize> {
         self.textures.remove(&id);
         self.requested.retain(|p| p.texture != id);
+        self.priorities.retain(|p, _| p.texture != id);
         let pages: Vec<_> = self
             .resident
             .keys()
@@ -117,7 +120,15 @@ impl VirtualTextureCache {
     }
 
     /// Request a page and its ancestors. Existing ancestors provide a fallback.
-    pub fn request(&mut self, mut page: TexturePage) -> bool {
+    pub fn request(&mut self, page: TexturePage) -> bool {
+        self.request_with_priority(page, 0.)
+    }
+
+    /// Prioritize a page and its ancestors, for example by projected screen coverage.
+    pub fn request_with_priority(&mut self, mut page: TexturePage, priority: f32) -> bool {
+        if !priority.is_finite() || priority < 0. {
+            return false;
+        }
         let Some(info) = self.textures.get(&page.texture).copied() else {
             return false;
         };
@@ -129,6 +140,10 @@ impl VirtualTextureCache {
                 r.used = self.frame;
             } else if self.requested.len() < 65536 {
                 self.requested.insert(page);
+                self.priorities
+                    .entry(page)
+                    .and_modify(|p| *p = p.max(priority))
+                    .or_insert(priority);
             }
             if page.mip == info.root() {
                 break;
@@ -173,6 +188,22 @@ impl VirtualTextureCache {
         pages
     }
 
+    /// Highest priority first, with ancestors first when priorities match.
+    pub fn pending_prioritized(&self, limit: usize) -> Vec<TexturePage> {
+        let mut pages: Vec<_> = self.requested.iter().copied().collect();
+        pages.sort_by(|a, b| {
+            self.priorities
+                .get(b)
+                .copied()
+                .unwrap_or(0.)
+                .total_cmp(&self.priorities.get(a).copied().unwrap_or(0.))
+                .then(b.mip.cmp(&a.mip))
+                .then(a.cmp(b))
+        });
+        pages.truncate(limit);
+        pages
+    }
+
     /// Call when a physical upload can be installed. Roots are never evicted.
     pub fn install(&mut self, page: TexturePage) -> Option<PageInstall> {
         if !self.requested.contains(&page) || !self.textures.get(&page.texture)?.contains(page) {
@@ -193,6 +224,7 @@ impl VirtualTextureCache {
             (slot, Some(old))
         };
         self.requested.remove(&page);
+        self.priorities.remove(&page);
         self.resident.insert(
             page,
             Resident {
@@ -207,6 +239,41 @@ impl VirtualTextureCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prioritized_requests_keep_ancestors_ahead_of_children() {
+        let mut cache = VirtualTextureCache::new(8).unwrap();
+        assert!(cache.register(
+            1,
+            VirtualTextureInfo {
+                width: 128,
+                height: 128,
+                tile: 32
+            }
+        ));
+        let low = TexturePage {
+            texture: 1,
+            mip: 0,
+            x: 0,
+            y: 0,
+        };
+        let high = TexturePage { x: 3, y: 3, ..low };
+        assert!(cache.request_with_priority(low, 1.));
+        assert!(cache.request_with_priority(high, 10.));
+        assert!(!cache.request_with_priority(low, f32::NAN));
+        let pages = cache.pending_prioritized(8);
+        assert_eq!(pages[0].mip, 2);
+        assert_eq!(
+            pages[1],
+            TexturePage {
+                mip: 1,
+                x: 1,
+                y: 1,
+                ..high
+            }
+        );
+        assert_eq!(pages[2], high);
+        assert_eq!(*pages.last().unwrap(), low);
+    }
 
     #[test]
     fn fallback_and_eviction_preserve_roots() {

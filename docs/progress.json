@@ -1348,6 +1348,11 @@
       {
         "name": "Terrain level of detail",
         "checks": [
+            {
+              "name": "Measure terrain error and select LOD by projected pixels",
+              "status": "done",
+              "evidence": "crates/gana_core/src/terrain_chunks.rs#screen_error_lod_preserves_terrain_detail_until_distant"
+            },
           {
             "name": "Implement, test and document Terrain level of detail",
             "status": "todo"
@@ -1985,6 +1990,11 @@
       {
         "name": "Background streaming",
         "checks": [
+            {
+              "name": "Stream shared cells around multiple observers",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/world_stream.rs#multiple_observers_share_slots_and_preserve_hysteresis"
+            },
           {
             "name": "Limit resident serialized cell bytes",
             "status": "done",
@@ -2579,6 +2589,11 @@
       {
         "name": "Spatial audio",
         "checks": [
+            {
+              "name": "Derive spatial source velocity from timed scene updates",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/scene_audio.rs#timed_updates_supply_velocity_and_reset_teleports"
+            },
           {
             "name": "Scene audio emitters round-trip and play on interaction",
             "status": "done",
@@ -2613,6 +2628,11 @@
       {
         "name": "Audio mixing",
         "checks": [
+            {
+              "name": "Smooth voice gain changes over configurable ramps",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/audio.rs#voice_gain_ramps_without_restarting_on_position_updates"
+            },
           {
             "name": "Bus gains, master gain and feedback reverb",
             "status": "done",
@@ -2651,6 +2671,16 @@
       {
         "name": "Particle systems",
         "checks": [
+            {
+              "name": "Calculate conservative bounds for particle culling",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/particles.rs#particle_bounds_include_quad_corners"
+            },
+            {
+              "name": "Inherit emitter velocity for moving effects",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/particles.rs#particles_inherit_emitter_motion"
+            },
           {
             "name": "Bounded deterministic CPU particle emitters",
             "status": "done",
@@ -3167,6 +3197,11 @@
       {
         "name": "Virtual texturing",
         "checks": [
+            {
+              "name": "Prioritize requested pages and their ancestors",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/virtual_texture.rs#prioritized_requests_keep_ancestors_ahead_of_children"
+            },
           {
             "name": "Tiled page residency and fallback",
             "status": "done",

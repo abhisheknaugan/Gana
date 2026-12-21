@@ -133,7 +133,7 @@ impl ParticleEmitter {
         self.random = x;
         (x >> 40) as f32 / 16_777_216.
     }
-    fn spawn(&mut self, origin: V) {
+    fn spawn(&mut self, origin: V, inherited_velocity: V) {
         let axis = unit(self.settings.direction).unwrap();
         let helper = if axis[1].abs() < 0.9 {
             [0., 1., 0.]
@@ -155,25 +155,48 @@ impl ParticleEmitter {
             + self.random() * (self.settings.lifetime[1] - self.settings.lifetime[0]);
         self.particles.push(Particle {
             position: origin,
-            velocity: mul(dir, speed),
+            velocity: add(mul(dir, speed), inherited_velocity),
             age: 0.,
             lifetime,
         });
     }
     pub fn burst(&mut self, count: usize, origin: V) -> Result<usize, String> {
-        if !origin.iter().all(|v| v.is_finite() && v.abs() <= 1e9) {
+        self.burst_with_velocity(count, origin, [0.; 3])
+    }
+
+    /// Spawn particles inheriting the emitter's world-space velocity.
+    pub fn burst_with_velocity(
+        &mut self,
+        count: usize,
+        origin: V,
+        velocity: V,
+    ) -> Result<usize, String> {
+        if !origin.iter().all(|v| v.is_finite() && v.abs() <= 1e9)
+            || !velocity.iter().all(|v| v.is_finite() && v.abs() <= 1e5)
+        {
             return Err("Invalid emitter position".into());
         }
         let count = count.min(self.settings.capacity - self.particles.len());
         for _ in 0..count {
-            self.spawn(origin);
+            self.spawn(origin, velocity);
         }
         Ok(count)
     }
     pub fn advance(&mut self, elapsed: f64, origin: V) -> Result<ParticleStep, String> {
+        self.advance_with_velocity(elapsed, origin, [0.; 3])
+    }
+
+    /// Integrate existing particles and inherit velocity for newly emitted particles.
+    pub fn advance_with_velocity(
+        &mut self,
+        elapsed: f64,
+        origin: V,
+        velocity: V,
+    ) -> Result<ParticleStep, String> {
         if !elapsed.is_finite()
             || elapsed < 0.
             || !origin.iter().all(|v| v.is_finite() && v.abs() <= 1e9)
+            || !velocity.iter().all(|v| v.is_finite() && v.abs() <= 1e5)
         {
             return Err("Invalid particle step".into());
         }
@@ -201,7 +224,7 @@ impl ParticleEmitter {
                 self.emission += f64::from(self.settings.rate) * DT;
                 let requested = self.emission.floor() as usize;
                 self.emission -= requested as f64;
-                result.spawned += self.burst(requested, origin)?;
+                result.spawned += self.burst_with_velocity(requested, origin, velocity)?;
             }
             self.accumulator = (self.accumulator - DT).max(0.);
             result.steps += 1;
@@ -221,11 +244,63 @@ impl ParticleEmitter {
             }
         }));
     }
+
+    /// Conservative world bounds for camera-facing particle quads, or None when empty.
+    pub fn bounds(&self) -> Option<[V; 2]> {
+        let mut bounds: Option<[V; 2]> = None;
+        for particle in &self.particles {
+            let t = (particle.age / particle.lifetime).clamp(0., 1.);
+            let size = self.settings.size[0] * (1. - t) + self.settings.size[1] * t;
+            let radius = size * std::f32::consts::FRAC_1_SQRT_2;
+            let b = bounds.get_or_insert([particle.position, particle.position]);
+            for i in 0..3 {
+                b[0][i] = b[0][i].min(particle.position[i] - radius);
+                b[1][i] = b[1][i].max(particle.position[i] + radius);
+            }
+        }
+        bounds
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn particles_inherit_emitter_motion() {
+        let settings = EmitterSettings {
+            rate: 0.,
+            gravity: [0.; 3],
+            ..Default::default()
+        };
+        let mut a = ParticleEmitter::new(settings.clone(), 42).unwrap();
+        let mut b = ParticleEmitter::new(settings, 42).unwrap();
+        a.burst(1, [0.; 3]).unwrap();
+        b.burst_with_velocity(1, [0.; 3], [12., 0., 0.]).unwrap();
+        a.advance(1. / 120., [0.; 3]).unwrap();
+        b.advance(1. / 120., [0.; 3]).unwrap();
+        let (mut x, mut y) = (Vec::new(), Vec::new());
+        a.instances(&mut x);
+        b.instances(&mut y);
+        assert!((y[0].position[0] - x[0].position[0] - 0.1).abs() < 1e-6);
+        assert!(a.burst_with_velocity(1, [0.; 3], [f32::NAN; 3]).is_err());
+    }
+
+    #[test]
+    fn particle_bounds_include_quad_corners() {
+        let mut emitter = ParticleEmitter::new(
+            EmitterSettings {
+                size: [2., 2.],
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        assert!(emitter.bounds().is_none());
+        emitter.burst(1, [3., 4., 5.]).unwrap();
+        let [min, max] = emitter.bounds().unwrap();
+        assert!(min[0] < 2. && max[0] > 4.);
+        assert!(min[2] < 4. && max[2] > 6.);
+    }
     #[test]
     fn deterministic_fixed_steps_and_bounded_capacity() {
         let config = EmitterSettings {
