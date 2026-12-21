@@ -60,6 +60,9 @@ pub enum Command {
     EditAudioMaxDistance,
     CycleAudioBus,
     RemoveAudio,
+    ToggleAudioZone,
+    ExpandAudioZone,
+    ContractAudioZone,
     SetPlayerStart,
     ClearPlayerStart,
     TogglePlayerCrosshair,
@@ -82,6 +85,7 @@ pub enum Command {
     GraphOpen,
     GraphSave,
     HlodCreate,
+    HlodBake,
     HlodOpen,
     HlodSave,
     HlodToggle,
@@ -239,7 +243,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 226] = [
+pub const COMMANDS: [(Command, &str, &str); 230] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -334,6 +338,13 @@ pub const COMMANDS: [(Command, &str, &str); 226] = [
     ),
     (Command::CycleAudioBus, "Cycle audio bus", ""),
     (Command::RemoveAudio, "Remove selected audio", ""),
+    (Command::ToggleAudioZone, "Toggle selected audio zone", ""),
+    (Command::ExpandAudioZone, "Expand selected audio zone", ""),
+    (
+        Command::ContractAudioZone,
+        "Contract selected audio zone",
+        "",
+    ),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
     (
@@ -368,6 +379,7 @@ pub const COMMANDS: [(Command, &str, &str); 226] = [
     (Command::GraphOpen, "Open graph", ""),
     (Command::GraphSave, "Save graph", ""),
     (Command::HlodCreate, "Create HLOD from selected root", ""),
+    (Command::HlodBake, "Bake selected HLOD proxy", ""),
     (Command::HlodOpen, "Open HLOD document", ""),
     (Command::HlodSave, "Save HLOD document", ""),
     (Command::HlodToggle, "Toggle HLOD preview", ""),
@@ -723,8 +735,13 @@ pub struct Editor {
     pub terrain_wavelength: f32,
     pub terrain_path: Option<TerrainPath>,
     pub path_half_width: f32,
-    undo: Vec<Scene>,
-    redo: Vec<Scene>,
+    undo: Vec<EditSnapshot>,
+    redo: Vec<EditSnapshot>,
+}
+
+struct EditSnapshot {
+    scene: Scene,
+    hlod_groups: Vec<gana_runtime::HlodGroup>,
 }
 
 pub struct NavigationPreview {
@@ -1012,6 +1029,46 @@ impl Editor {
             }
             Err(error) => self.status = error,
         }
+    }
+
+    pub fn edit_audio_zone(&mut self, factor: Option<f32>) {
+        let Some(id) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id)
+        else {
+            self.status = "Select an audio zone object first".into();
+            return;
+        };
+        let mut next = self.scene.clone();
+        let index = next.audio_zones.iter().position(|z| z.object == id);
+        match (index, factor) {
+            (Some(i), Some(factor)) => {
+                next.audio_zones[i].inner_radius *= factor;
+                next.audio_zones[i].outer_radius *= factor;
+            }
+            (Some(i), None) => {
+                next.audio_zones.remove(i);
+            }
+            (None, None) => next.audio_zones.push(gana_core::SceneAudioZone {
+                object: id,
+                inner_radius: 2.,
+                outer_radius: 10.,
+                wet: 0.6,
+                feedback: 0.35,
+            }),
+            (None, Some(_)) => {
+                self.status = "Selected object has no audio zone".into();
+                return;
+            }
+        }
+        if let Err(error) = next.validate_audio() {
+            self.status = error;
+            return;
+        }
+        self.checkpoint();
+        self.scene = next;
+        self.status = "Audio zone updated".into();
     }
 
     pub fn attach_audio(&mut self, clip: gana_core::AudioClip) -> Result<(), String> {
@@ -1401,7 +1458,10 @@ impl Editor {
     }
 
     pub fn checkpoint(&mut self) {
-        self.undo.push(self.scene.clone());
+        self.undo.push(EditSnapshot {
+            scene: self.scene.clone(),
+            hlod_groups: self.hlod_groups.clone(),
+        });
         if self.undo.len() > 100 {
             self.undo.remove(0);
         }
@@ -1437,7 +1497,12 @@ impl Editor {
             .and_then(|i| self.scene.objects.get(i))
             .map(|o| o.id);
         if let Some(old) = self.undo.pop() {
-            self.redo.push(std::mem::replace(&mut self.scene, old));
+            let groups_changed = self.hlod_groups != old.hlod_groups;
+            self.redo.push(EditSnapshot {
+                scene: std::mem::replace(&mut self.scene, old.scene),
+                hlod_groups: std::mem::replace(&mut self.hlod_groups, old.hlod_groups),
+            });
+            self.hlod_dirty |= groups_changed;
             self.dirty = true;
             self.normalize_selection();
             self.selected =
@@ -1452,7 +1517,12 @@ impl Editor {
             .and_then(|i| self.scene.objects.get(i))
             .map(|o| o.id);
         if let Some(next) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.scene, next));
+            let groups_changed = self.hlod_groups != next.hlod_groups;
+            self.undo.push(EditSnapshot {
+                scene: std::mem::replace(&mut self.scene, next.scene),
+                hlod_groups: std::mem::replace(&mut self.hlod_groups, next.hlod_groups),
+            });
+            self.hlod_dirty |= groups_changed;
             self.dirty = true;
             self.normalize_selection();
             self.selected =
@@ -2302,10 +2372,58 @@ impl Editor {
         };
         match crate::hlod_preview::group_from_selection(&self.scene, root, 50., &self.hlod_groups) {
             Ok(group) => {
+                self.checkpoint();
                 self.hlod_groups.push(group);
                 self.hlod_dirty = true;
                 self.hlod_preview = true;
                 self.status = "HLOD group created | save the HLOD document".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn bake_hlod(&mut self) {
+        let result = (|| -> Result<(Scene, Vec<gana_runtime::HlodGroup>, String), String> {
+            let id = self
+                .selected
+                .and_then(|i| self.scene.objects.get(i))
+                .ok_or("Select an HLOD member first")?
+                .id;
+            let index = self
+                .hlod_groups
+                .iter()
+                .position(|g| g.objects.contains(&id))
+                .ok_or("Selection is not in an HLOD group")?;
+            let group = &self.hlod_groups[index];
+            if self.hlod_groups.iter().any(|g| g.parent == Some(group.id)) {
+                return Err(
+                    "Bake leaf HLOD groups first; parent baking is not supported yet".into(),
+                );
+            }
+            let (mesh, report) = gana_runtime::bake_hlod_proxy(&self.scene, group)?;
+            let mut scene = self.scene.clone();
+            let proxy =
+                scene.add_asset(MeshAsset::new(format!("HLOD {} proxy", group.id), mesh)?)?;
+            let mut groups = self.hlod_groups.clone();
+            groups[index].proxy_mesh = proxy;
+            gana_runtime::HlodTree::new(&scene, &groups)?;
+            Ok((
+                scene,
+                groups,
+                format!(
+                    "HLOD baked | {} objects, {} triangles",
+                    report.objects, report.triangles
+                ),
+            ))
+        })();
+        match result {
+            Ok((scene, groups, status)) => {
+                self.checkpoint();
+                self.scene = scene;
+                self.hlod_groups = groups;
+                self.hlod_dirty = true;
+                self.hlod_preview = true;
+                self.status = status;
             }
             Err(error) => self.status = error,
         }
@@ -2341,6 +2459,7 @@ impl Editor {
         }
         match gana_runtime::HlodTree::new(&self.scene, &groups) {
             Ok(_) => {
+                self.checkpoint();
                 self.hlod_groups = groups;
                 self.hlod_dirty = true;
                 self.status = "HLOD document changed | save to keep changes".into();
@@ -2350,19 +2469,24 @@ impl Editor {
     }
 
     pub fn refresh_hlod(&mut self) {
-        let Some(object) = self.selected.and_then(|i| self.scene.objects.get(i)) else {
+        let Some(object) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .cloned()
+        else {
             self.status = "Select the HLOD root first".into();
             return;
         };
-        let Some(group) = self.hlod_groups.iter_mut().find(|g| {
-            g.objects.contains(&object.id)
-                && object.parent.is_none()
-                && object.mesh == Some(g.proxy_mesh)
-        }) else {
+        let Some(index) = self
+            .hlod_groups
+            .iter()
+            .position(|g| g.objects.contains(&object.id) && object.parent.is_none())
+        else {
             self.status = "Selection is not an HLOD proxy root".into();
             return;
         };
-        group.transform = object.transform.clone();
+        self.checkpoint();
+        self.hlod_groups[index].transform = object.transform;
         self.hlod_dirty = true;
         self.status = "HLOD proxy transform refreshed | save the document".into();
     }
@@ -2644,6 +2768,7 @@ impl Editor {
             self.scene
                 .audio_emitters
                 .retain(|e| !ids.contains(&e.object));
+            self.scene.audio_zones.retain(|z| !ids.contains(&z.object));
             Self::prune_audio(&mut self.scene);
             self.scene.prune_prefab_links();
             self.selected = None;
@@ -3720,7 +3845,10 @@ impl Editor {
                 self.scene = d.original;
                 self.status = error;
             } else if self.scene != d.original {
-                self.undo.push(d.original);
+                self.undo.push(EditSnapshot {
+                    scene: d.original,
+                    hlod_groups: self.hlod_groups.clone(),
+                });
                 if self.undo.len() > 100 {
                     self.undo.remove(0);
                 }

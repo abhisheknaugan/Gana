@@ -689,6 +689,18 @@ The Windows viewport and player also render terrain tiles with distance-based de
 
 HlodTree validates nested groups of scene objects and world-space proxy meshes. A distant parent proxy replaces its entire subtree for rendering. Nearer groups can select their own proxies independently. Selection uses a 10% hysteresis band and leaves scene and simulation state unchanged.
 
-The versioned gana-hlod document stores group IDs, parent IDs, proxy mesh IDs, transforms, distance thresholds and member object IDs. Encoding and decoding validate references against the scene. Dynamic bodies cannot be grouped. A proxy is suppressed when any member is hidden by gameplay. Proxy geometry is supplied by the author. The Windows viewport and player render selected proxies in both color and shadow passes. Automatic proxy generation remains open.
+The versioned gana-hlod document stores group IDs, parent IDs, proxy mesh IDs, transforms, distance thresholds and member object IDs. Encoding and decoding validate references against the scene. Dynamic bodies cannot be grouped. A proxy is suppressed when any member is hidden by gameplay. The Windows viewport and player render selected proxies in both color and shadow passes.
 
 The editor can create a group from a root mesh and its descendants, adjust its distance, refresh its world transform and save a separate document. The root mesh becomes the proxy. Exported games include the document beside the scene and validate it at startup. Preview falls back to original objects when a document becomes invalid, and the validation command reports the error.
+
+The editor can bake a leaf group's static objects into a combined proxy mesh in proxy-local space. Baking preserves material factors, texture bindings, normals and mirrored winding. The result is bounded by the mesh limits and supports undo. It combines geometry without reducing triangle count. Nested parent baking and automatic simplification remain open.
+
+## Runtime rendering and simulation helpers
+
+RenderBatcher groups visible imported meshes by selected LOD, material override and winding, and splits them at the caller's instance limit. It produces submission data for a renderer. Built-in cubes and terrain use separate paths. LightClusters builds conservative point and spot light lists for a bounded world-space grid. The Windows preview still uses its existing light selection and draw paths. A production renderer must consume the new data to use these helpers.
+
+SceneSimulationLod refreshes registered objects' world positions before each fixed tick. It remains opt-in for work that tolerates delayed updates. RouteNavigator combines a navigation agent with waypoint waits and route modes. AnimationPoseLod reduces pose sampling frequency by distance while advancing playback and events every update. Reset its cache when changing the clip or skeleton.
+
+## Scene audio zones
+
+Scene format 28 stores spherical reverb zones attached to objects. SceneAudio updates zone centers from world transforms. Radii are measured in world units. The mixer selects the strongest overlapping zone. World cells keep each zone with its owning object. Older scenes load without zones.

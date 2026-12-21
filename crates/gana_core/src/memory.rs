@@ -69,6 +69,7 @@ impl Scene {
             h.shared(samples.as_ptr() as usize, std::mem::size_of_val(samples));
         }
         h.vec(&self.audio_emitters);
+        h.vec(&self.audio_zones);
         if let Some(graph) = &self.visual_graph {
             h.add(graph.capacity());
         }

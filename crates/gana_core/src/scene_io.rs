@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 27";
+const HEADER: &str = "gana-scene 28";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
@@ -265,7 +265,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 27,
+        Some(HEADER) => 28,
+        Some("gana-scene 27") => 27,
         Some("gana-scene 26") => 26,
         Some("gana-scene 25") => 25,
         Some("gana-scene 24") => 24,
@@ -301,7 +302,9 @@ pub fn decode(text: &str) -> Result<Scene, String> {
         if line.trim().is_empty() {
             continue;
         }
-        if version >= 26 && (line.starts_with("audio-clip ") || line.starts_with("audio-emitter "))
+        if (version >= 26
+            && (line.starts_with("audio-clip ") || line.starts_with("audio-emitter ")))
+            || (version >= 28 && line.starts_with("audio-zone "))
         {
             crate::scene_audio_io::decode_line(line, &mut scene)?;
             continue;

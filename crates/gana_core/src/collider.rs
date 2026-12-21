@@ -154,7 +154,7 @@ mod tests {
         let legacy = current
             .lines()
             .map(|line| {
-                if line == "gana-scene 27" {
+                if line == "gana-scene 28" {
                     "gana-scene 19"
                 } else if line.starts_with("prefab-member ") {
                     line.rsplit_once(' ').unwrap().0

@@ -117,11 +117,39 @@ impl AudioEmitter {
 pub const MAX_SCENE_AUDIO_SAMPLES: usize = 2_000_000;
 pub const MAX_AUDIO_EMITTERS: usize = 1024;
 
+/// Spherical reverb zone centered on a scene object. Radii are world units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneAudioZone {
+    pub object: u64,
+    pub inner_radius: f32,
+    pub outer_radius: f32,
+    pub wet: f32,
+    pub feedback: f32,
+}
+
+impl SceneAudioZone {
+    pub fn validate(self) -> Result<(), String> {
+        if self.object == 0
+            || !self.inner_radius.is_finite()
+            || !self.outer_radius.is_finite()
+            || self.inner_radius < 0.
+            || self.outer_radius <= self.inner_radius
+            || self.outer_radius > 1e6
+            || !(0. ..=1.).contains(&self.wet)
+            || !(0. ..=0.95).contains(&self.feedback)
+        {
+            return Err("Invalid scene audio zone".into());
+        }
+        Ok(())
+    }
+}
+
 impl crate::Scene {
     pub fn validate_audio(&self) -> Result<(), String> {
         use std::collections::HashSet;
         if self.audio_clips.len() > MAX_AUDIO_EMITTERS
             || self.audio_emitters.len() > MAX_AUDIO_EMITTERS
+            || self.audio_zones.len() > 128
         {
             return Err("Too many scene audio entries".into());
         }
@@ -139,6 +167,13 @@ impl crate::Scene {
             return Err("Scene audio sample limit exceeded".into());
         }
         let objects: HashSet<_> = self.objects.iter().map(|o| o.id).collect();
+        let mut zones = HashSet::new();
+        for zone in &self.audio_zones {
+            zone.validate()?;
+            if !objects.contains(&zone.object) || !zones.insert(zone.object) {
+                return Err("Invalid or duplicate audio zone reference".into());
+            }
+        }
         let mut emitters = HashSet::new();
         for emitter in &self.audio_emitters {
             emitter.validate()?;

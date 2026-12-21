@@ -45,6 +45,7 @@ impl WorldSceneCells {
             result
                 .audio_emitters
                 .extend(cell.audio_emitters.iter().cloned());
+            result.audio_zones.extend(cell.audio_zones.iter().copied());
             result
                 .mesh_ray_colliders
                 .extend(cell.mesh_ray_colliders.iter().copied());
@@ -172,6 +173,14 @@ impl WorldSceneCells {
                 .ok_or("Missing world cell")?
                 .audio_emitters
                 .push(emitter.clone());
+        }
+        for zone in &scene.audio_zones {
+            let cell = owners.get(&zone.object).ok_or("Missing audio zone owner")?;
+            cells
+                .get_mut(cell)
+                .ok_or("Missing world cell")?
+                .audio_zones
+                .push(*zone);
         }
         for link in &scene.prefab_links {
             let cell = owners.get(&link.root).ok_or("Missing prefab owner")?;

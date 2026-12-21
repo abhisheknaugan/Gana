@@ -1,5 +1,6 @@
 //! Editor-independent simulation systems.
 mod animation;
+mod animation_lod;
 mod animation_machine;
 mod audio;
 mod behavior;
@@ -17,10 +18,12 @@ mod fragments;
 mod graph;
 mod graph_io;
 mod hierarchical_lod;
+mod hlod_bake;
 mod ik;
 mod input;
 mod interpolation;
 mod jobs;
+mod light_clusters;
 mod localization;
 mod memory;
 mod mesh_collision;
@@ -35,11 +38,14 @@ mod particles;
 mod perception;
 mod prediction;
 mod quality;
+mod render_batches;
 mod replication;
 mod retarget;
 mod root_motion;
+mod route_navigation;
 mod save_game;
 mod scene_audio;
+mod scene_simulation;
 mod session;
 mod simulation_lod;
 mod skinning;
@@ -56,6 +62,7 @@ mod world_store;
 mod world_stream;
 
 pub use animation::{blend_poses, AnimationPlayer, PlaybackMode};
+pub use animation_lod::{AnimationPoseLod, PoseLodSettings};
 pub use animation_machine::{AnimationMachine, AnimationState, Condition, Transition};
 pub use audio::{
     AudioBus, AudioMixer, AudioZone, Listener, SpatialSource, VoiceHandle, VoiceSettings,
@@ -79,10 +86,12 @@ pub use graph::{
     Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
 };
 pub use hierarchical_lod::{HlodGroup, HlodProxy, HlodSelection, HlodTree};
+pub use hlod_bake::{bake_hlod_proxy, HlodBakeReport};
 pub use ik::{solve_two_bone, IkResult};
 pub use input::{Action, InputFrame, InputMap};
 pub use interpolation::{PoseInterpolator, RemotePose};
 pub use jobs::{CancelToken, Job, JobError, JobPool};
+pub use light_clusters::{ClusterLight, LightClusters};
 pub use localization::{format_message, LocalizationCatalog, PluralForm, PluralRule};
 pub use memory::{MemoryKind, MemoryReservation, MemorySnapshot, MemoryTracker, MemoryUsage};
 pub use mesh_collision::MeshCollision;
@@ -98,14 +107,17 @@ pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, Particle
 pub use perception::{hear, Noise, SeenTarget, SenseTarget, SightSensor, SightSettings};
 pub use prediction::PredictionBuffer;
 pub use quality::{QualitySettings, QualityTier};
+pub use render_batches::{RenderBatch, RenderBatcher, RenderInstance};
 pub use replication::{
     ComponentChange, ComponentId, EntityId, ReplicaStore, ReplicationDelta, ReplicationSender,
     ReplicationWorld,
 };
 pub use retarget::Retargeter;
 pub use root_motion::{root_motion, RootMotion};
+pub use route_navigation::RouteNavigator;
 pub use save_game::{migrate_save, SaveStore};
 pub use scene_audio::SceneAudio;
+pub use scene_simulation::SceneSimulationLod;
 pub use session::PlaySession;
 pub use simulation_lod::{SimulationLod, SimulationLodConfig, SimulationStep, SimulationTier};
 pub use skinning::{skin_vertices, SkinnedVertices};

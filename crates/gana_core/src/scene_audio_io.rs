@@ -1,5 +1,7 @@
 //! Embedded scene audio records. Samples preserve their exact f32 bits.
-use crate::{AudioClip, AudioEmitter, AudioStart, Scene, SceneAudioBus, SceneAudioClip};
+use crate::{
+    AudioClip, AudioEmitter, AudioStart, Scene, SceneAudioBus, SceneAudioClip, SceneAudioZone,
+};
 use std::fmt::Write;
 
 pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
@@ -42,6 +44,14 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
             u8::from(emitter.spatial),
             emitter.min_distance,
             emitter.max_distance
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for zone in &scene.audio_zones {
+        writeln!(
+            out,
+            "audio-zone {} {} {} {} {}",
+            zone.object, zone.inner_radius, zone.outer_radius, zone.wet, zone.feedback
         )
         .map_err(|e| e.to_string())?;
     }
@@ -112,6 +122,20 @@ pub(crate) fn decode_line(line: &str, scene: &mut Scene) -> Result<(), String> {
         };
         emitter.validate()?;
         scene.audio_emitters.push(emitter);
+    } else if parts.first() == Some(&"audio-zone") {
+        if parts.len() != 6 || scene.audio_zones.len() >= 128 {
+            return Err("Invalid audio zone record".into());
+        }
+        let number = |s: &str| s.parse::<f32>().map_err(|_| "Invalid audio zone number");
+        let zone = SceneAudioZone {
+            object: parts[1].parse().map_err(|_| "Invalid audio zone object")?,
+            inner_radius: number(parts[2])?,
+            outer_radius: number(parts[3])?,
+            wet: number(parts[4])?,
+            feedback: number(parts[5])?,
+        };
+        zone.validate()?;
+        scene.audio_zones.push(zone);
     } else {
         return Err("Invalid audio record".into());
     }
@@ -158,6 +182,30 @@ mod tests {
                 .audio_emitters
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn zones_round_trip_and_follow_world_cells() {
+        let mut scene = scene();
+        scene.audio_zones.push(SceneAudioZone {
+            object: 1,
+            inner_radius: 2.,
+            outer_radius: 10.,
+            wet: 0.6,
+            feedback: 0.35,
+        });
+        let encoded = scene_io::encode(&scene).unwrap();
+        assert!(encoded.starts_with("gana-scene 28"));
+        assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
+        let split = crate::WorldSceneCells::split(&scene, 32.).unwrap();
+        let combined =
+            crate::WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
+        assert_eq!(combined.audio_zones, scene.audio_zones);
+        scene.audio_zones[0].outer_radius = f32::NAN;
+        assert!(scene.validate_audio().is_err());
+        scene.audio_zones[0].outer_radius = 10.;
+        scene.audio_zones[0].object = 99;
+        assert!(scene.validate_audio().is_err());
     }
 
     #[test]

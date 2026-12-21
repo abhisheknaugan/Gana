@@ -876,6 +876,11 @@
       {
         "name": "Preview local light selection",
         "checks": [
+            {
+              "name": "Build bounded runtime light clusters",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/light_clusters.rs#assigns_intersecting_lights_and_rejects_outside_queries"
+            },
           {
             "name": "Cull local light influence outside the view",
             "status": "done",
@@ -1125,6 +1130,11 @@
       {
         "name": "GPU instancing",
         "checks": [
+            {
+              "name": "Prepare runtime batches by mesh, material and winding",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/render_batches.rs#separates_mirrored_overrides_and_limits_batches"
+            },
           {
             "name": "Group repeated static meshes for instanced preview draws",
             "status": "done",
@@ -2047,6 +2057,11 @@
         "name": "Hierarchical level of detail",
         "checks": [
             {
+              "name": "Bake static leaf proxies with texture bindings",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/hlod_bake.rs#preserves_texture_bindings_and_rejects_invalid_members"
+            },
+            {
               "name": "Select nested HLOD proxies with hysteresis",
               "status": "done",
               "evidence": "crates/gana_runtime/src/hierarchical_lod.rs#nested_proxies_hide_only_their_subtrees_and_use_hysteresis"
@@ -2119,6 +2134,11 @@
         "name": "Distance-based simulation",
         "checks": [
             {
+              "name": "Schedule registered scene objects using world transforms",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/scene_simulation.rs#follows_parent_motion_and_requires_explicit_removal"
+            },
+            {
               "name": "Schedule scalable tasks with distance hysteresis and a tick budget",
               "status": "done",
               "evidence": "crates/gana_runtime/src/simulation_lod.rs#budget_is_fair_and_invalid_inputs_leave_state_unchanged"
@@ -2186,6 +2206,11 @@
       {
         "name": "Animation playback",
         "checks": [
+            {
+              "name": "Reduce pose sampling by distance while preserving events",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/animation_lod.rs#skips_pose_work_without_losing_events_and_resamples_on_tier_change"
+            },
           {
             "name": "Windows character preview with playback controls",
             "status": "done",
@@ -2396,6 +2421,11 @@
       {
         "name": "Waypoints",
         "checks": [
+            {
+              "name": "Follow waypoint routes over the navigation surface",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/route_navigation.rs#follows_route_and_stops_at_completion"
+            },
           {
             "name": "Looping and ping pong waypoint routes",
             "status": "done",
@@ -2507,6 +2537,11 @@
       {
         "name": "Audio zones",
         "checks": [
+            {
+              "name": "Save object-attached zones and partition them with world cells",
+              "status": "done",
+              "evidence": "crates/gana_core/src/scene_audio_io.rs#zones_round_trip_and_follow_world_cells"
+            },
           {
             "name": "Listener based reverb zones",
             "status": "done",

@@ -36,8 +36,8 @@ pub use animation::{
     AnimationClip, AnimationEvent, AnimationTrack, Interpolation, Keyframe, TrackProperty,
 };
 pub use audio::{
-    AudioClip, AudioEmitter, AudioStart, SceneAudioBus, SceneAudioClip, MAX_AUDIO_EMITTERS,
-    MAX_SCENE_AUDIO_SAMPLES,
+    AudioClip, AudioEmitter, AudioStart, SceneAudioBus, SceneAudioClip, SceneAudioZone,
+    MAX_AUDIO_EMITTERS, MAX_SCENE_AUDIO_SAMPLES,
 };
 pub use collider::{BoxBody, BoxCollider};
 pub use decal::{project_decal, DecalGeometry};
@@ -155,6 +155,7 @@ pub struct Scene {
     pub mesh_ray_colliders: Vec<u64>,
     pub audio_clips: Vec<SceneAudioClip>,
     pub audio_emitters: Vec<AudioEmitter>,
+    pub audio_zones: Vec<SceneAudioZone>,
     pub player_start: Option<PlayerStart>,
     pub player_hud: PlayerHud,
     /// Optional versioned visual graph and editor layout, validated by the runtime.

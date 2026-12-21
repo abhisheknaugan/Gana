@@ -1,5 +1,5 @@
 //! Scene audio playback independent of the editor and output device.
-use crate::{AudioBus, AudioMixer, Listener, SpatialSource, VoiceHandle, VoiceSettings};
+use crate::{AudioBus, AudioMixer, AudioZone, Listener, SpatialSource, VoiceHandle, VoiceSettings};
 use gana_core::{AudioEmitter, AudioStart, Scene, SceneAudioBus};
 use std::collections::HashMap;
 
@@ -14,6 +14,7 @@ pub struct SceneAudio {
     mixer: AudioMixer,
     clips: HashMap<u64, gana_core::AudioClip>,
     emitters: Vec<Emitter>,
+    zones: Vec<gana_core::SceneAudioZone>,
 }
 
 impl SceneAudio {
@@ -42,7 +43,21 @@ impl SceneAudio {
                     voice: None,
                 })
                 .collect(),
+            zones: scene.audio_zones.clone(),
         };
+        audio.mixer.set_zones(
+            audio
+                .zones
+                .iter()
+                .map(|z| AudioZone {
+                    center: positions[&z.object],
+                    inner_radius: z.inner_radius,
+                    outer_radius: z.outer_radius,
+                    wet: z.wet,
+                    feedback: z.feedback,
+                })
+                .collect(),
+        )?;
         for i in 0..audio.emitters.len() {
             if audio.emitters[i].config.start == AudioStart::SceneStart {
                 audio.start(i)?;
@@ -118,6 +133,22 @@ impl SceneAudio {
         {
             return Err("Missing audio emitter object".into());
         }
+        let zones = self
+            .zones
+            .iter()
+            .map(|z| {
+                Ok(AudioZone {
+                    center: *positions
+                        .get(&z.object)
+                        .ok_or("Missing audio zone object")?,
+                    inner_radius: z.inner_radius,
+                    outer_radius: z.outer_radius,
+                    wet: z.wet,
+                    feedback: z.feedback,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        self.mixer.set_zones(zones)?;
         for emitter in &mut self.emitters {
             emitter.position = positions[&emitter.config.object];
             if let Some(handle) = emitter.voice {
@@ -192,6 +223,28 @@ mod tests {
         audio.render(&mut out).unwrap();
         assert!(out[0] > 0.);
         assert!(!audio.interact(1).unwrap());
+        scene.objects.clear();
+        assert!(audio.update_positions(&scene).is_err());
+    }
+
+    #[test]
+    fn scene_zones_follow_object_transforms() {
+        let mut scene = scene();
+        scene.audio_emitters[0].start = AudioStart::SceneStart;
+        scene.audio_zones.push(gana_core::SceneAudioZone {
+            object: 1,
+            inner_radius: 1.,
+            outer_radius: 2.,
+            wet: 1.,
+            feedback: 0.,
+        });
+        let mut audio = SceneAudio::new(&scene, 8_000).unwrap();
+        let mut output = vec![0.; 1200];
+        audio.render(&mut output).unwrap();
+        let delay = (8_000_f32 * 0.071) as usize * 2;
+        assert!(output[delay] > 0.);
+        scene.objects[0].transform.position[0] = 20.;
+        audio.update_positions(&scene).unwrap();
         scene.objects.clear();
         assert!(audio.update_positions(&scene).is_err());
     }

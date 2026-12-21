@@ -131,4 +131,6 @@ Select a root with an imported mesh and at least one child. Search for Create HL
 
 Select a group member to increase or decrease its switch distance, remove the group or refresh the proxy transform after moving the root. Use Validate HLOD document to check references. Save the HLOD document separately from the scene. Open HLOD document restores it for the current scene.
 
-Game export includes the current HLOD document beside the scene. Dynamic bodies cannot be grouped. Proxy geometry and its materials come from the chosen root mesh. Automatic proxy generation remains planned.
+Game export includes the current HLOD document beside the scene. Dynamic bodies cannot be grouped. Select a group member and search Bake selected HLOD proxy to combine the group's static geometry. The baked mesh preserves materials and textures. Save the HLOD document and scene after baking. Parent groups with child groups cannot be baked yet. Baking supports undo.
+
+Select an object and search Toggle selected audio zone to add or remove a spherical reverb zone. Expand selected audio zone and Contract selected audio zone adjust its radii. Zone changes support undo and are saved with the scene.

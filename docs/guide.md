@@ -148,3 +148,9 @@ Click + Terrain in the top bar. With a terrain selected, use Raise, Lower, Smoot
 Import heightmap creates terrain from a binary PGM file. Export heightmap writes the selected terrain as 16-bit PGM. Dimensions must be between 2 and 257 samples per side. External files without Gana comments use one-unit spacing and heights from 0 to 100. PGM files contain heights only; scene files also save paint layers.
 
 Run `cargo run -p gana_editor -- --terrain-smoke-test` on Windows to compare the viewport before and after sculpting, painting and layer image changes.
+
+## HLOD and audio zones
+
+Select a root with an imported mesh and children, then search Create HLOD from selected root. Select a member and search Bake selected HLOD proxy to combine its static geometry. Save both the scene and HLOD document. Toggle HLOD preview to compare the distance switch. Baking currently retains all source triangles.
+
+Select an object and search Toggle selected audio zone to attach a reverb zone. Use Expand selected audio zone or Contract selected audio zone to change its radius. The zone affects the listener as it enters the area during play.

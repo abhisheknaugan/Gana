@@ -1406,6 +1406,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::GraphOpen => graph_file(hwnd, e, false),
         Command::GraphSave => graph_file(hwnd, e, true),
         Command::HlodCreate => e.create_hlod(),
+        Command::HlodBake => e.bake_hlod(),
         Command::HlodOpen => {
             hlod_file(hwnd, e, false);
         }
@@ -1534,6 +1535,9 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::EditAudioMaxDistance => e.begin_edit(Field::Audio(3)),
         Command::CycleAudioBus => e.cycle_audio_bus(),
         Command::RemoveAudio => e.edit_audio(3),
+        Command::ToggleAudioZone => e.edit_audio_zone(None),
+        Command::ExpandAudioZone => e.edit_audio_zone(Some(1.5)),
+        Command::ContractAudioZone => e.edit_audio_zone(Some(1. / 1.5)),
         Command::StopAudioPreview => {
             AUDIO_PREVIEW.with(|slot| {
                 slot.borrow_mut().take();
