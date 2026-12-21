@@ -13,6 +13,14 @@ pub type Gizmo = (ScreenPoint, [ScreenPoint; 3]);
 pub enum Command {
     UiNew,
     UiPreview,
+    UiImage,
+    UiImageId,
+    UiWidthFill,
+    UiHeightFill,
+    UiWidthFraction,
+    UiHeightFraction,
+    UiAnchorX,
+    UiAnchorY,
     UiOpen,
     UiSave,
     UiBind,
@@ -221,7 +229,15 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 208] = [
+pub const COMMANDS: [(Command, &str, &str); 216] = [
+    (Command::UiImage, "Add UI image from selection", ""),
+    (Command::UiImageId, "Edit UI image ID", ""),
+    (Command::UiWidthFill, "Fill UI width", ""),
+    (Command::UiHeightFill, "Fill UI height", ""),
+    (Command::UiWidthFraction, "Edit UI width fraction", ""),
+    (Command::UiHeightFraction, "Edit UI height fraction", ""),
+    (Command::UiAnchorX, "Edit UI X anchor", ""),
+    (Command::UiAnchorY, "Edit UI Y anchor", ""),
     (Command::UiPreview, "Toggle UI preview", ""),
     (Command::GraphAddUiClick, "Add graph UI click event", ""),
     (Command::GraphRunUiClick, "Run graph UI click", ""),
@@ -597,6 +613,7 @@ pub enum Field {
     SpotLight(usize),
     Audio(usize),
     UiText,
+    UiImageId,
     UiValue(usize),
 }
 
@@ -2644,9 +2661,22 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
-        if matches!(field, Field::UiText | Field::UiValue(_)) {
+        if matches!(field, Field::UiText | Field::UiImageId | Field::UiValue(_)) {
             self.ui.active = true;
             self.graph.active = false;
+        }
+        if field == Field::UiImageId {
+            if let Some(id) = self.ui.image() {
+                self.edit = Some(Edit {
+                    field,
+                    text: id.to_string(),
+                    replace: true,
+                });
+                self.status = "Edit texture ID (Enter to apply)".into();
+            } else {
+                self.status = "Select a UI image".into();
+            }
+            return;
         }
         if field == Field::UiText {
             if let Some(text) = self.ui.text() {
@@ -2765,6 +2795,7 @@ impl Editor {
                 | Field::SpotLight(_)
                 | Field::Audio(_)
                 | Field::UiText
+                | Field::UiImageId
                 | Field::UiValue(_) => unreachable!(),
             };
             self.edit = Some(Edit {
@@ -3012,6 +3043,18 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if edit.field == Field::UiImageId {
+            self.status = match edit
+                .text
+                .parse::<u64>()
+                .map_err(|_| "Invalid texture ID".to_string())
+                .and_then(|id| self.ui.set_image(id))
+            {
+                Ok(()) => "UI image updated".into(),
+                Err(error) => error,
+            };
+            return;
+        }
         if edit.field == Field::UiText {
             self.status = match self.ui.set_text(edit.text) {
                 Ok(()) => "UI text updated".into(),

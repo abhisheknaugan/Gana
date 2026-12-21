@@ -274,6 +274,32 @@ impl UiEditor {
         }
     }
 
+    pub fn image(&self) -> Option<u64> {
+        match self.selected_node()?.content {
+            UiContent::Image(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn set_image(&mut self, id: u64) -> Result<(), String> {
+        if id == 0 {
+            return Err("Enter a positive texture ID".into());
+        }
+        let before = self.snapshot();
+        let node = self
+            .document
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == self.selected)
+            .ok_or("Select a UI node")?;
+        if !matches!(node.content, UiContent::Image(_)) {
+            return Err("Select a UI image".into());
+        }
+        node.content = UiContent::Image(id);
+        self.record(before);
+        Ok(())
+    }
+
     pub fn set_text(&mut self, text: String) -> Result<(), String> {
         let before = self.snapshot();
         let node = self
@@ -311,6 +337,11 @@ impl UiEditor {
             4 => Some(node.padding),
             5 => Some(node.gap),
             6..=9 => Some(node.color[field - 6]),
+            10 | 11 => Some(node.anchor[field - 10]),
+            12 | 13 => match node.size[field - 12] {
+                UiLength::Fraction(v) => Some(v),
+                _ => Some(0.5),
+            },
             _ => None,
         }
     }
@@ -330,6 +361,8 @@ impl UiEditor {
             4 => node.padding = value,
             5 => node.gap = value,
             6..=9 => node.color[field - 6] = value,
+            10 | 11 => node.anchor[field - 10] = value,
+            12 | 13 => node.size[field - 12] = UiLength::Fraction(value),
             _ => return Err("Invalid UI field".into()),
         }
         if let Err(error) = self.document.validate() {
@@ -358,6 +391,22 @@ impl UiEditor {
         } else {
             node.visible = !node.visible;
         }
+        self.record(before);
+        Ok(())
+    }
+
+    pub fn fill(&mut self, axis: usize) -> Result<(), String> {
+        if axis > 1 {
+            return Err("Invalid UI axis".into());
+        }
+        let before = self.snapshot();
+        let node = self
+            .document
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == self.selected)
+            .ok_or("Select a UI node")?;
+        node.size[axis] = UiLength::Fill;
         self.record(before);
         Ok(())
     }
@@ -416,5 +465,23 @@ mod tests {
         editor.drag_to([80., 70.]);
         editor.end_drag(true);
         assert_eq!(editor.value(2), Some(30.));
+    }
+
+    #[test]
+    fn responsive_sizes_and_image_ids_validate_and_undo() {
+        let mut editor = UiEditor::default();
+        editor.add(UiContent::Image(123)).unwrap();
+        editor.fill(0).unwrap();
+        assert_eq!(editor.selected_node().unwrap().size[0], UiLength::Fill);
+        editor.set_value(12, 0.5).unwrap();
+        editor.set_value(10, 0.25).unwrap();
+        assert!(editor.set_value(13, 1.1).is_err());
+        assert!(editor.set_value(11, f32::NAN).is_err());
+        assert!(editor.set_image(0).is_err());
+        editor.set_image(u64::MAX).unwrap();
+        assert_eq!(editor.image(), Some(u64::MAX));
+        assert!(editor.undo());
+        assert_eq!(editor.image(), Some(123));
+        editor.layout_preview(400., 200.).unwrap();
     }
 }

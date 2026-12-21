@@ -856,6 +856,9 @@ fn ui_document_command(hwnd: Handle, e: &mut Editor, command: Command) {
             | Command::UiPanel
             | Command::UiLabel
             | Command::UiButton
+            | Command::UiImage
+            | Command::UiWidthFill
+            | Command::UiHeightFill
             | Command::UiNext
             | Command::UiParent
             | Command::UiDelete
@@ -940,6 +943,21 @@ fn ui_document_command(hwnd: Handle, e: &mut Editor, command: Command) {
                 };
                 let id = e.ui.add(content)?;
                 Ok(format!("Selected UI node {id}"))
+            }
+            Command::UiImage => {
+                let texture = e
+                    .selected
+                    .and_then(|i| e.scene.objects.get(i))
+                    .and_then(|o| o.mesh)
+                    .and_then(|id| e.scene.assets.iter().find(|a| a.id == id))
+                    .and_then(|a| a.mesh.textures().first())
+                    .ok_or("Select a scene object with a texture first")?;
+                let id = e.ui.add(UiContent::Image(texture.content_id()))?;
+                Ok(format!("Selected UI image {id}"))
+            }
+            Command::UiWidthFill | Command::UiHeightFill => {
+                e.ui.fill(usize::from(command == Command::UiHeightFill))?;
+                Ok("UI size updated".into())
             }
             Command::UiNext => {
                 e.ui.next();
@@ -1155,6 +1173,11 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             }
             .into();
         }
+        Command::UiImageId => e.begin_edit(Field::UiImageId),
+        Command::UiWidthFraction => e.begin_edit(Field::UiValue(12)),
+        Command::UiHeightFraction => e.begin_edit(Field::UiValue(13)),
+        Command::UiAnchorX => e.begin_edit(Field::UiValue(10)),
+        Command::UiAnchorY => e.begin_edit(Field::UiValue(11)),
         Command::UiNew
         | Command::UiOpen
         | Command::UiSave
@@ -1164,6 +1187,9 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::UiPanel
         | Command::UiLabel
         | Command::UiButton
+        | Command::UiImage
+        | Command::UiWidthFill
+        | Command::UiHeightFill
         | Command::UiNext
         | Command::UiParent
         | Command::UiDelete

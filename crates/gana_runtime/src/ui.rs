@@ -139,6 +139,7 @@ impl UiTree {
         let mut ids = HashMap::new();
         for (i, n) in nodes.iter().enumerate() {
             if n.id == 0
+                || matches!(n.content, UiContent::Image(0))
                 || ids.insert(n.id, i).is_some()
                 || !n.size.iter().all(|v| v.valid())
                 || !n

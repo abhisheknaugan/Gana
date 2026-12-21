@@ -120,3 +120,5 @@ Select a UI button, then search for Add graph UI click event. Connect its execut
 UI editing opens a visual preview over the viewport. Click a visible node to select it. Toggle UI preview hides or restores the overlay. Changes refresh the preview immediately. The preview uses the current viewport size.
 
 Drag a selected UI node in the preview to change its offset. Escape cancels the drag. Ctrl+Z and Ctrl+Y undo and redo UI document edits while the preview is active. Toggle UI preview off to return to scene undo.
+
+Fill UI width and Fill UI height use the remaining space in a row or column. Edit UI width fraction and Edit UI height fraction accept values from 0 to 1. X and Y anchors apply inside overlay panels. Add UI image from selection uses the first texture of the selected scene mesh. Edit UI image ID accepts a decimal texture content ID.
