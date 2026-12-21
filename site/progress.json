@@ -1322,6 +1322,11 @@
       {
         "name": "Vegetation placement",
         "checks": [
+            {
+              "name": "Vary terrain scatter size and rotation reproducibly",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#scatter_variation_is_repeatable_and_keeps_objects_on_surface"
+            },
           {
             "name": "Scatter shared mesh objects onto terrain with undo",
             "status": "done",

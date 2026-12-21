@@ -177,6 +177,9 @@ pub enum Command {
     ScatterFlatter,
     ScatterMoreSpacing,
     ScatterLessSpacing,
+    ScatterVariationUp,
+    ScatterVariationDown,
+    ScatterNextSeed,
     GenerateTerrainHills,
     NextTerrainSeed,
     TerrainAmplitudeUp,
@@ -245,7 +248,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 235] = [
+pub const COMMANDS: [(Command, &str, &str); 238] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -495,6 +498,17 @@ pub const COMMANDS: [(Command, &str, &str); 235] = [
     ),
     (Command::ScatterMoreSpacing, "Increase scatter spacing", ""),
     (Command::ScatterLessSpacing, "Decrease scatter spacing", ""),
+    (
+        Command::ScatterVariationUp,
+        "Increase scatter variation",
+        "",
+    ),
+    (
+        Command::ScatterVariationDown,
+        "Decrease scatter variation",
+        "",
+    ),
+    (Command::ScatterNextSeed, "Change scatter seed", ""),
     (
         Command::GenerateTerrainHills,
         "Replace terrain with hills",
@@ -750,6 +764,8 @@ pub struct Editor {
     pub scatter_radius: f32,
     pub scatter_slope: f32,
     pub scatter_spacing: f32,
+    pub scatter_variation: f32,
+    pub scatter_seed: u64,
     pub terrain_seed: u64,
     pub terrain_amplitude: f32,
     pub terrain_wavelength: f32,
@@ -828,6 +844,8 @@ impl Default for Editor {
             scatter_radius: 8.,
             scatter_slope: 90.,
             scatter_spacing: 0.,
+            scatter_variation: 0.,
+            scatter_seed: 0,
             terrain_seed: 0,
             terrain_amplitude: 8.,
             terrain_wavelength: 32.,
@@ -2091,6 +2109,12 @@ impl Editor {
         );
     }
 
+    pub fn adjust_scatter_variation(&mut self, increase: bool) {
+        let delta = if increase { 0.1 } else { -0.1 };
+        self.scatter_variation = (self.scatter_variation + delta).clamp(0., 0.5);
+        self.status = format!("Scatter variation {:.0}%", self.scatter_variation * 100.);
+    }
+
     /// Place shared-mesh copies around a selected leaf object on the terrain.
     pub fn scatter_on_terrain(&mut self) {
         let result = (|| -> Result<Vec<SceneObject>, String> {
@@ -2167,7 +2191,9 @@ impl Editor {
             for n in 0..count {
                 let radius =
                     self.scatter_radius.clamp(1., 1000.) * ((n as f32 + 0.5) / count as f32).sqrt();
-                let angle = n as f32 * 2.3999632 + (root.id % 97) as f32;
+                let angle = n as f32 * 2.3999632
+                    + (root.id % 97) as f32
+                    + (self.scatter_seed % 65536) as f32 * 0.618034;
                 let dx = radius * angle.cos();
                 let dz = radius * angle.sin();
                 let origin = [center[0] + dx, top + 1., center[2] + dz];
@@ -2195,6 +2221,42 @@ impl Editor {
                 copy.name = self.unique_name(&format!("{} scatter {:02}", root.name, n + 1));
                 for (p, d) in copy.transform.position.iter_mut().zip(offset) {
                     *p += d;
+                }
+                if self.scatter_variation > 0. {
+                    let random = |salt: u64| {
+                        let mut x = self.scatter_seed
+                            ^ root.id.rotate_left(17)
+                            ^ (n as u64).wrapping_mul(0x9e3779b97f4a7c15)
+                            ^ salt;
+                        x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+                        x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+                        ((x ^ (x >> 31)) >> 40) as f32 / 16_777_216.
+                    };
+                    let scale = 1. + (random(1) * 2. - 1.) * self.scatter_variation;
+                    copy.transform.scale = copy.transform.scale.map(|v| v * scale);
+                    copy.transform.rotation[1] +=
+                        (random(2) * 2. - 1.) * 180. * self.scatter_variation;
+                    let parent = if let Some(id) = root.parent {
+                        let p = self
+                            .scene
+                            .objects
+                            .iter()
+                            .position(|o| o.id == id)
+                            .ok_or("Missing parent")?;
+                        world[p]
+                    } else {
+                        Affine::default()
+                    };
+                    let placed = parent.compose(Affine::from_transform(&copy.transform));
+                    let bottom = (0..8)
+                        .map(|corner| {
+                            placed.point(std::array::from_fn(|a| bounds[(corner >> a) & 1][a]))[1]
+                        })
+                        .fold(f32::INFINITY, f32::min);
+                    let correction = inverse.vector([0., hit.position[1] - bottom, 0.]);
+                    for (p, d) in copy.transform.position.iter_mut().zip(correction) {
+                        *p += d;
+                    }
                 }
                 if !copy.transform.position.iter().all(|v| v.is_finite()) {
                     return Err("Position overflow".into());
@@ -4189,6 +4251,50 @@ mod tests {
         assert!(
             (editor.scene.world_transforms().unwrap()[child].translation[1] - 0.5).abs() < 0.0001
         );
+    }
+
+    #[test]
+    fn scatter_variation_is_repeatable_and_keeps_objects_on_surface() {
+        let mut editor = Editor::default();
+        editor.add_terrain();
+        editor.add_cube();
+        let source = editor.selected.unwrap();
+        editor.scene.objects[source].transform.position = [0., 4., 0.];
+        editor.adjust_scatter_variation(true);
+        editor.scatter_variation = 0.5;
+        let before = editor.scene.clone();
+        editor.scatter_on_terrain();
+        let scattered = editor.scene.clone();
+        let worlds = scattered.world_transforms().unwrap();
+        for (object, world) in scattered.objects[before.objects.len()..]
+            .iter()
+            .zip(&worlds[before.objects.len()..])
+        {
+            assert_ne!(
+                object.transform.scale,
+                before.objects[source].transform.scale
+            );
+            let bottom = (0..8)
+                .map(|i| {
+                    world.point(std::array::from_fn(|a| {
+                        if i & (1 << a) == 0 {
+                            -0.5
+                        } else {
+                            0.5
+                        }
+                    }))[1]
+                })
+                .fold(f32::INFINITY, f32::min);
+            assert!(bottom.abs() < 0.001);
+        }
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.scatter_on_terrain();
+        assert_eq!(editor.scene, scattered);
+        editor.undo();
+        editor.scatter_seed += 1;
+        editor.scatter_on_terrain();
+        assert_ne!(editor.scene, scattered);
     }
 
     #[test]

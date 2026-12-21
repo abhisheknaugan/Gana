@@ -1625,6 +1625,12 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ScatterFlatter => e.adjust_scatter_rule(true, false),
         Command::ScatterMoreSpacing => e.adjust_scatter_rule(false, true),
         Command::ScatterLessSpacing => e.adjust_scatter_rule(false, false),
+        Command::ScatterVariationUp => e.adjust_scatter_variation(true),
+        Command::ScatterVariationDown => e.adjust_scatter_variation(false),
+        Command::ScatterNextSeed => {
+            e.scatter_seed = e.scatter_seed.wrapping_add(1);
+            e.status = format!("Scatter seed: {}", e.scatter_seed);
+        }
         Command::GenerateTerrainHills => e.generate_terrain_hills(),
         Command::NextTerrainSeed => {
             e.terrain_seed = e.terrain_seed.wrapping_add(1);

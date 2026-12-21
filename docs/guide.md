@@ -158,3 +158,5 @@ Select an object and search Toggle selected audio zone to attach a reverb zone. 
 Use Bake simplified HLOD proxy to reduce a leaf group's triangles where a safe reduction is available. A failed reduction leaves the scene unchanged. Save the scene and HLOD document after baking.
 
 For a selected audio zone, search Edit audio zone inner radius, outer radius, wet level or feedback. Enter a value and press Enter to apply it. Invalid values leave the zone unchanged.
+
+For terrain scatter, use Increase scatter variation and Decrease scatter variation to vary copy size and rotation. Change scatter seed selects a different repeatable arrangement. Copies are positioned against the terrain after scaling.
