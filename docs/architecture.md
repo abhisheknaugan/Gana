@@ -775,3 +775,5 @@ Two local Windows release runs on NVIDIA OpenGL 4.6.0 at 1184x741 measured overv
 Run the Windows release editor with `--post-bench` to measure the synthetic PBR smoke scene. The benchmark warms each configuration after resizing, synchronizes with `glFinish` and measures 14 full preview frames in two opposite-order blocks. It includes editor drawing and driver synchronization. Configurations are direct rendering, Performance at 75% scale with FXAA low and bloom off, full-scale FXAA low with bloom off, and full-scale FXAA high with bloom off.
 
 Two local runs on NVIDIA OpenGL 4.6.0 621.14 with an 1184x741 editor window measured medians of 0.315/0.352 ms direct, 0.353/0.358 ms Performance, 0.380/0.354 ms FXAA low and 0.353/0.394 ms FXAA high. This small scene is too light and the results too variable to establish a performance advantage. Measure representative worlds on target hardware before selecting a default.
+
+The editor contact-shading preview accepts session-only radius and strength uniforms. Its depth-based approximation affects the composited scene color, including emission. It remains excluded from play and player rendering.

@@ -2548,7 +2548,16 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                             e.set_render_quality(quality);
                         }
                     }
-                    if (618..644).contains(&y) && x >= vw + 12 {
+                    if (610..636).contains(&y) && x >= vw + 136 {
+                        e.toggle_contact_shading();
+                    }
+                    for index in 0..2 {
+                        let top = 644 + index as i32 * 34;
+                        if (top..top + 26).contains(&y) && x >= vw + 136 {
+                            e.begin_edit(Field::Contact(index));
+                        }
+                    }
+                    if (719..741).contains(&y) && x >= vw + 12 {
                         e.show_lighting();
                     }
                     return;
@@ -2942,6 +2951,23 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         println!("Contact shading smoke test -- {changed} changed pixels, {restored} after disable");
                         if changed < 100 || restored != 0 {
                             win.smoke_error = Some(format!("Contact shading comparison failed: {changed} changed, {restored} restored"));
+                        }
+                        let settings = win.editor.contact_settings;
+                        let mut tuned = Vec::new();
+                        win.editor.contact_shading = true;
+                        for values in [[0.65, 0.0], [1.5, 2.0]] {
+                            win.editor.contact_settings = values;
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                            tuned.push(pixels);
+                        }
+                        win.editor.contact_settings = settings;
+                        let zero = difference(&images[0], &tuned[0]);
+                        let adjusted = difference(&images[1], &tuned[1]);
+                        println!("Contact controls smoke - {zero} zero-strength differences, {adjusted} adjusted differences");
+                        if zero != 0 || adjusted < 100 {
+                            win.smoke_error = Some("Contact shading controls did not affect rendering as expected".into());
                         }
                         // Check the depth target with bloom disabled and FXAA enabled.
                         win.editor.scene.post_processing.bloom = false;

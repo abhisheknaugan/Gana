@@ -788,6 +788,7 @@ pub enum Field {
     Lighting(usize),
     Environment(usize),
     PostProcessing(usize),
+    Contact(usize),
     PointLight(usize),
     SpotLight(usize),
     Audio(usize),
@@ -835,6 +836,7 @@ pub struct Editor {
     pub physics_debug: bool,
     pub viewport_diagnostics: bool,
     pub contact_shading: bool,
+    pub contact_settings: [f32; 2],
     pub play: Option<gana_runtime::PlaySession>,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
@@ -922,6 +924,7 @@ impl Default for Editor {
             physics_debug: false,
             viewport_diagnostics: false,
             contact_shading: false,
+            contact_settings: [0.65, 1.0],
             play: None,
             play_rig: Default::default(),
             play_tick: None,
@@ -1053,6 +1056,20 @@ impl Editor {
             "Viewport contact shading off"
         }
         .into();
+    }
+
+    pub fn set_contact_setting(&mut self, index: usize, value: f32) -> Result<(), String> {
+        let range = match index {
+            0 => 0.1..=2.0,
+            1 => 0.0..=2.0,
+            _ => return Err("Invalid contact shading field".into()),
+        };
+        if !value.is_finite() || !range.contains(&value) {
+            return Err("Contact shading value is outside its range".into());
+        }
+        self.contact_settings[index] = value;
+        self.status = "Viewport contact shading updated".into();
+        Ok(())
     }
 
     pub fn toggle_viewport_diagnostics(&mut self) {
@@ -3318,6 +3335,16 @@ impl Editor {
             }
             return;
         }
+        if let Field::Contact(index) = field {
+            if let Some(value) = self.contact_settings.get(index) {
+                self.edit = Some(Edit {
+                    field,
+                    text: format!("{value:.3}"),
+                    replace: true,
+                });
+            }
+            return;
+        }
         if let Field::PostProcessing(index) = field {
             let post = self.scene.post_processing;
             if let Some(value) = [post.threshold, post.strength, post.render_scale].get(index) {
@@ -3369,6 +3396,7 @@ impl Editor {
                 | Field::Lighting(_)
                 | Field::Environment(_)
                 | Field::PostProcessing(_)
+                | Field::Contact(_)
                 | Field::PointLight(_)
                 | Field::SpotLight(_)
                 | Field::Audio(_)
@@ -3824,6 +3852,17 @@ impl Editor {
                 }
                 Ok(_) => {}
                 Err(error) => self.status = error,
+            }
+            return;
+        }
+        if let Field::Contact(index) = edit.field {
+            let result = edit
+                .text
+                .parse::<f32>()
+                .map_err(|_| "Invalid contact shading value".to_string())
+                .and_then(|value| self.set_contact_setting(index, value));
+            if let Err(error) = result {
+                self.status = error;
             }
             return;
         }
@@ -4770,6 +4809,21 @@ mod tests {
         assert_eq!(editor.scene, scene);
         editor.toggle_contact_shading();
         assert!(!editor.contact_shading);
+    }
+
+    #[test]
+    fn contact_settings_validate_and_remain_outside_scene_data() {
+        let mut e = Editor::default();
+        let scene = e.scene.clone();
+        e.begin_edit(Field::Contact(0));
+        e.edit.as_mut().unwrap().text = "1.2".into();
+        e.commit_edit();
+        assert_eq!(e.contact_settings[0], 1.2);
+        assert!(e.set_contact_setting(1, f32::NAN).is_err());
+        assert!(e.set_contact_setting(0, 0.0).is_err());
+        assert!(e.set_contact_setting(2, 1.0).is_err());
+        e.set_contact_setting(1, 0.0).unwrap();
+        assert_eq!(e.scene, scene);
     }
 
     #[test]

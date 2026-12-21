@@ -1599,6 +1599,11 @@
         "name": "Viewport contact shading preview",
         "checks": [
           {
+            "name": "Tune contact radius and strength in the viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#contact_settings_validate_and_remain_outside_scene_data"
+          },
+          {
             "name": "Reconstruct depth and shade local contacts in the editor",
             "status": "done",
             "evidence": "crates/gana_editor/src/bloom.rs#contact_shading"

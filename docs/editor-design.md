@@ -10,7 +10,7 @@ The Windows viewport previews HDR bloom and tone mapping. Toggle viewport bloom 
 
 Toggle viewport diagnostics enables a compact overlay with CPU submission timings, delayed GPU world and post-processing timings where available, internal resolution and estimated target memory. It stays outside scene data and is hidden during exported player rendering.
 
-Toggle viewport contact shading enables a session-only preview of depth-based contact darkening. It is off by default and excluded from play and player rendering.
+Toggle viewport contact shading enables a session-only preview of depth-based contact darkening. It is off by default and excluded from play and player rendering. Edit post processing exposes the contact toggle, radius from 0.1 to 2 world units and strength from 0 to 2. These settings stay in the editor session and do not change the scene.
 
 The editor should be easy to understand and leave most of the screen for the viewport.
 

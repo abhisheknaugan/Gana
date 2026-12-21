@@ -9,7 +9,7 @@
 <p>In Ctrl+P, choose Toggle viewport diagnostics to show CPU submission median and p95, internal resolution and estimated post-processing target memory. The overlay also shows delayed GPU world and post-processing times when OpenGL timestamp queries are available. CPU percentiles use the last 120 frames. Target memory is an estimate and excludes total GPU memory. The overlay is session-only.</p>
 <p>For repeatable rendering measurements, build the Windows release editor and run <code>--viewport-profile</code> from the repository root. Save its output and compare runs with <code>python tools/compare_viewport_profiles.py baseline.txt candidate.txt</code>. See the architecture guide for capture commands and measurement limits.</p>
 <p>Viewport diagnostics also shows how many objects conservative occlusion removed. The editor uses large opaque built-in cubes as occluders. Launch with <code>--no-occlusion</code> to compare the preview with culling disabled.</p>
-<p>In Ctrl+P, choose Toggle viewport contact shading to preview screen-space contact darkening. It is off by default and applies only to the editor session. The effect can darken emission and has screen-space limitations.</p>
+<p>In Ctrl+P, choose Toggle viewport contact shading to preview screen-space contact darkening. It is off by default and applies only to the editor session. The effect can darken emission and has screen-space limitations. In Edit post processing, adjust Contact preview, Radius and Strength. These controls apply only to the current editor session.</p>
 <h2 id="getting-started">Getting started</h2>
 <p>Install the stable Rust toolchain using <a href="https://rustup.rs/">rustup</a>, then run these commands from the repository folder.</p>
 <pre><code>cargo test --workspace

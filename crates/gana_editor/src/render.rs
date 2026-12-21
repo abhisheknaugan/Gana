@@ -1751,7 +1751,14 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         crate::gpu_timing::world_end();
     }
     if hdr {
-        crate::bloom::finish(vx, viewport_bottom, vw, vh, e.scene.post_processing);
+        crate::bloom::finish(
+            vx,
+            viewport_bottom,
+            vw,
+            vh,
+            e.scene.post_processing,
+            e.contact_settings,
+        );
     }
     if timing.is_some() {
         crate::gpu_timing::end();
@@ -2493,7 +2500,40 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             border(left, 572., 72., 26., if active { 0.8 } else { 0.25 });
             label(base, left + 4., 577., name, 0.95);
         }
-        label(base, x + 12., 623., "Scene light settings", 0.75);
+        label(base, x + 12., 615., "Contact preview", 0.75);
+        rect(
+            x + 136.,
+            610.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.06,
+        );
+        border(
+            x + 136.,
+            610.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.25,
+        );
+        label(
+            base,
+            x + 141.,
+            615.,
+            if e.contact_shading { "On" } else { "Off" },
+            0.95,
+        );
+        for (index, name) in ["Radius", "Strength"].into_iter().enumerate() {
+            let y = 644. + index as f32 * 34.;
+            label(base, x + 12., y + 5., name, 0.75);
+            field(
+                x + 136.,
+                y,
+                (geometry.panel_width - 148) as f32,
+                format!("{:.3}", e.contact_settings[index]),
+                Field::Contact(index),
+            );
+        }
+        label(base, x + 12., 724., "Scene light settings", 0.75);
     } else if e.lighting_view && e.environment_view {
         label(base, x + 12., 300., "Linear RGB", 0.65);
         for (index, (name, value)) in [

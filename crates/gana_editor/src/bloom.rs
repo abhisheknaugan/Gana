@@ -30,6 +30,8 @@ uniform int bloom_enabled;
 uniform vec2 scene_texel;
 uniform sampler2D depth_source;
 uniform int contact_enabled;
+uniform float contact_radius;
+uniform float contact_strength;
 float contact_factor;
 
 float view_depth(float d) {
@@ -63,7 +65,7 @@ float contact_shading(vec2 p) {
     if (magnitude < 0.0000001) return 1.0;
     n /= magnitude;
     if (dot(n, -center) < 0.0) n = -n;
-    const float radius = 0.65;
+    float radius = contact_radius;
     float pixels = clamp(radius / (2.0 * z * 0.41421356 * scene_texel.y), 1.0, 24.0);
     float total = 0.0;
     vec2 direction = vec2(1.0, 0.0);
@@ -85,7 +87,7 @@ float contact_shading(vec2 p) {
         direction = vec2(direction.x * 0.70710678 - direction.y * 0.70710678,
                          direction.x * 0.70710678 + direction.y * 0.70710678);
     }
-    return clamp(1.0 - total * (2.5 / 16.0), 0.55, 1.0);
+    return clamp(1.0 - total * (2.5 / 16.0) * contact_strength, 0.55, 1.0);
 }
 vec3 bright(vec3 c) {
     float peak = max(c.r, max(c.g, c.b));
@@ -328,6 +330,8 @@ struct Targets {
     scene_texel: i32,
     depth_source: i32,
     contact_enabled: i32,
+    contact_radius: i32,
+    contact_strength: i32,
 }
 
 impl Targets {
@@ -346,6 +350,8 @@ impl Targets {
             scene_texel: api.location(program, "scene_texel"),
             depth_source: api.location(program, "depth_source"),
             contact_enabled: api.location(program, "contact_enabled"),
+            contact_radius: api.location(program, "contact_radius"),
+            contact_strength: api.location(program, "contact_strength"),
             api,
             size: (w, h),
             bloom,
@@ -491,7 +497,14 @@ pub fn begin(w: i32, h: i32, bloom: bool, contact: bool) -> bool {
     })
 }
 
-pub fn finish(x: i32, y: i32, w: i32, h: i32, settings: gana_core::PostProcessing) {
+pub fn finish(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    settings: gana_core::PostProcessing,
+    contact: [f32; 2],
+) {
     if !ACTIVE.replace(false) {
         return;
     }
@@ -509,6 +522,8 @@ pub fn finish(x: i32, y: i32, w: i32, h: i32, settings: gana_core::PostProcessin
         (a.uniform_i)(t.blur, 1);
         (a.uniform_i)(t.depth_source, 2);
         (a.uniform_i)(t.contact_enabled, i32::from(t.contact));
+        (a.uniform1)(t.contact_radius, contact[0]);
+        (a.uniform1)(t.contact_strength, contact[1]);
         if t.contact {
             (a.active_texture)(0x84c2);
             glBindTexture(TEXTURE, t.depth);
