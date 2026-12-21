@@ -84,6 +84,9 @@ uniform float light_intensity;
 uniform float ambient;
 uniform float exposure;
 uniform vec3 view_up;
+uniform vec3 environment_sky;
+uniform vec3 environment_ground;
+uniform float environment_reflection;
 uniform int point_count;
 uniform vec4 point_position[4];
 uniform vec4 point_color[4];
@@ -259,16 +262,16 @@ void main() {
                 * spot_color[i].rgb * spot_color[i].a * attenuation * edge;
         }
     }
-    // A neutral sky and ground approximation in world space.
+    // Analytic world-oriented environment. Rough surfaces average the reflection.
     vec3 up = normalize(view_up);
-    vec3 ground = vec3(0.42, 0.39, 0.36);
-    vec3 sky = vec3(0.90, 0.96, 1.0);
+    vec3 ground = environment_ground;
+    vec3 sky = environment_sky;
     vec3 irradiance = mix(ground, sky, clamp(dot(n, up) * 0.5 + 0.5, 0.0, 1.0));
     vec3 reflection = reflect(-view, n);
     vec3 reflected = mix(ground, sky, clamp(dot(reflection, up) * 0.5 + 0.5, 0.0, 1.0));
     reflected = mix(reflected, (ground + sky) * 0.5, r * r);
     vec3 indirect = ambient * (color * (1.0 - m) * irradiance
-        + fresnel_schlick(nv, f0) * reflected * mix(0.25, 1.0, m));
+        + fresnel_schlick(nv, f0) * reflected * mix(0.25, 1.0, m) * environment_reflection);
     float occlusion = 1.0;
     if (has_occlusion_map != 0)
         occlusion = mix(1.0, texture2D(occlusion_map, uv).r, occlusion_strength);
@@ -340,6 +343,9 @@ struct Api {
     ambient: i32,
     exposure: i32,
     view_up: i32,
+    environment_sky: i32,
+    environment_ground: i32,
+    environment_reflection: i32,
     point_count: i32,
     point_position: [i32; 4],
     point_color: [i32; 4],
@@ -521,6 +527,9 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         ambient: loc("ambient"),
         exposure: loc("exposure"),
         view_up: loc("view_up"),
+        environment_sky: loc("environment_sky"),
+        environment_ground: loc("environment_ground"),
+        environment_reflection: loc("environment_reflection"),
         point_count: loc("point_count"),
         point_position: std::array::from_fn(|i| loc(&format!("point_position[{i}]"))),
         point_color: std::array::from_fn(|i| loc(&format!("point_color[{i}]"))),
@@ -789,6 +798,15 @@ pub fn enable_mode(
                 (api.uniform1f)(api.light_intensity, light.intensity);
                 (api.uniform1f)(api.ambient, light.ambient);
                 (api.uniform1f)(api.exposure, light.exposure);
+                let env = light.environment;
+                (api.uniform3f)(api.environment_sky, env.sky[0], env.sky[1], env.sky[2]);
+                (api.uniform3f)(
+                    api.environment_ground,
+                    env.ground[0],
+                    env.ground[1],
+                    env.ground[2],
+                );
+                (api.uniform1f)(api.environment_reflection, env.reflection);
                 api.last_light = Some(light);
             }
             (api.uniform1i)(api.shadow_map, 2);

@@ -244,6 +244,7 @@ pub enum Command {
     ApplyPrefab,
     TogglePrefabAutoSync,
     SceneLighting,
+    EnvironmentLighting,
     AddPointLight,
     EditPointLights,
     NextPointLight,
@@ -266,7 +267,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 256] = [
+pub const COMMANDS: [(Command, &str, &str); 257] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -663,6 +664,11 @@ pub const COMMANDS: [(Command, &str, &str); 256] = [
     (Command::ApplyPrefab, "Apply prefab overrides to file", ""),
     (Command::TogglePrefabAutoSync, "Toggle prefab auto sync", ""),
     (Command::SceneLighting, "Scene lighting", ""),
+    (
+        Command::EnvironmentLighting,
+        "Edit environment lighting",
+        "",
+    ),
     (Command::AddPointLight, "Add point light", ""),
     (Command::EditPointLights, "Edit point lights", ""),
     (Command::NextPointLight, "Next point light", ""),
@@ -766,6 +772,7 @@ pub enum Field {
     Value(usize, usize),
     Material(usize),
     Lighting(usize),
+    Environment(usize),
     PointLight(usize),
     SpotLight(usize),
     Audio(usize),
@@ -842,6 +849,7 @@ pub struct Editor {
     pub prefab_auto_sync: bool,
     pub material_view: bool,
     pub lighting_view: bool,
+    pub environment_view: bool,
     pub point_light_index: Option<usize>,
     pub spot_light_index: Option<usize>,
     pub spot_cone_page: bool,
@@ -926,6 +934,7 @@ impl Default for Editor {
             prefab_auto_sync: true,
             material_view: false,
             lighting_view: false,
+            environment_view: false,
             point_light_index: None,
             spot_light_index: None,
             spot_cone_page: false,
@@ -3271,6 +3280,16 @@ impl Editor {
             }
             return;
         }
+        if let Field::Environment(index) = field {
+            if let Some(value) = self.scene.lighting.environment.values().get(index) {
+                self.edit = Some(Edit {
+                    field,
+                    text: format!("{value:.3}"),
+                    replace: true,
+                });
+            }
+            return;
+        }
         if let Field::Lighting(index) = field {
             let mut values = self.scene.lighting.values().to_vec();
             values.push(self.scene.lighting.exposure);
@@ -3299,6 +3318,7 @@ impl Editor {
                 }
                 Field::AssetSearch
                 | Field::Lighting(_)
+                | Field::Environment(_)
                 | Field::PointLight(_)
                 | Field::SpotLight(_)
                 | Field::Audio(_)
@@ -3335,7 +3355,29 @@ impl Editor {
             self.status = "Material override cleared".into();
         }
     }
+    pub fn show_environment(&mut self) {
+        self.show_lighting();
+        self.environment_view = true;
+        self.status = "Environment lighting".into();
+    }
+    pub fn toggle_environment_background(&mut self) {
+        let mut environment = self.scene.lighting.environment;
+        environment.background = !environment.background;
+        self.set_environment(environment);
+    }
+    pub fn environment_preset(&mut self, mut environment: gana_core::EnvironmentLighting) {
+        environment.background = self.scene.lighting.environment.background;
+        self.set_environment(environment);
+    }
+    pub fn set_environment(&mut self, environment: gana_core::EnvironmentLighting) {
+        if environment.validate().is_ok() && self.scene.lighting.environment != environment {
+            self.checkpoint();
+            self.scene.lighting.environment = environment;
+            self.status = "Environment lighting updated".into();
+        }
+    }
     pub fn show_lighting(&mut self) {
+        self.environment_view = false;
         self.lighting_view = true;
         self.point_light_index = None;
         self.spot_light_index = None;
@@ -3358,6 +3400,7 @@ impl Editor {
         }
         self.checkpoint();
         self.scene.point_lights.push(light);
+        self.environment_view = false;
         self.lighting_view = true;
         self.material_view = false;
         self.spot_light_index = None;
@@ -3370,6 +3413,7 @@ impl Editor {
             self.status = "Add a point light first".into();
             return;
         }
+        self.environment_view = false;
         self.lighting_view = true;
         self.material_view = false;
         self.spot_light_index = None;
@@ -3422,6 +3466,7 @@ impl Editor {
         self.spot_light_index = Some(self.scene.spot_lights.len() - 1);
         self.point_light_index = None;
         self.spot_cone_page = false;
+        self.environment_view = false;
         self.lighting_view = true;
         self.material_view = false;
         self.edit = None;
@@ -3436,6 +3481,7 @@ impl Editor {
         self.spot_light_index =
             Some(self.spot_light_index.unwrap_or(0) % self.scene.spot_lights.len());
         self.point_light_index = None;
+        self.environment_view = false;
         self.lighting_view = true;
         self.material_view = false;
         self.edit = None;
@@ -3705,6 +3751,24 @@ impl Editor {
             }
             return;
         }
+        if let Field::Environment(index) = edit.field {
+            let mut values = self.scene.lighting.environment.values();
+            let result = edit
+                .text
+                .parse::<f32>()
+                .map_err(|_| "Invalid environment value".to_string())
+                .and_then(|value| {
+                    *values.get_mut(index).ok_or("Invalid environment field")? = value;
+                    let mut environment = gana_core::EnvironmentLighting::from_values(values)?;
+                    environment.background = self.scene.lighting.environment.background;
+                    Ok(environment)
+                });
+            match result {
+                Ok(environment) => self.set_environment(environment),
+                Err(error) => self.status = error,
+            }
+            return;
+        }
         if let Field::Lighting(index) = edit.field {
             let mut values = self.scene.lighting.values();
             let result = edit
@@ -3723,6 +3787,7 @@ impl Editor {
                         light.exposure = self.scene.lighting.exposure;
                         light
                     };
+                    light.environment = self.scene.lighting.environment;
                     light.shadows = self.scene.lighting.shadows;
                     light.shadow_quality = self.scene.lighting.shadow_quality;
                     Ok(light)
@@ -5390,6 +5455,33 @@ mod tests {
         e.undo();
         e.undo();
         assert_eq!(e.scene.lighting.exposure, 0.);
+    }
+
+    #[test]
+    fn environment_edits_survive_light_changes_and_undo() {
+        let mut e = Editor::default();
+        e.show_environment();
+        assert!(e.environment_view);
+        e.set_environment(gana_core::EnvironmentLighting::sunset());
+        e.begin_edit(Field::Lighting(3));
+        e.edit.as_mut().unwrap().text = "3".into();
+        e.commit_edit();
+        assert_eq!(
+            e.scene.lighting.environment,
+            gana_core::EnvironmentLighting::sunset()
+        );
+        e.begin_edit(Field::Environment(6));
+        e.edit.as_mut().unwrap().text = "9".into();
+        e.commit_edit();
+        assert_eq!(e.scene.lighting.environment.reflection, 1.);
+        e.begin_edit(Field::Environment(6));
+        e.edit.as_mut().unwrap().text = "2".into();
+        e.commit_edit();
+        assert_eq!(e.scene.lighting.environment.reflection, 2.);
+        e.undo();
+        assert_eq!(e.scene.lighting.environment.reflection, 1.);
+        e.show_lighting();
+        assert!(!e.environment_view);
     }
 
     #[test]

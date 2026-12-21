@@ -1359,6 +1359,36 @@
             "evidence": "crates/gana_editor/src/windows.rs#Bloom smoke test"
           }
         ]
+      },
+      {
+        "name": "Procedural environment lighting",
+        "checks": [
+          {
+            "name": "Persist environment colors and reflection settings",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#environment_lighting_round_trips_and_validates"
+          },
+          {
+            "name": "Shade diffuse and specular environment response",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/normal_preview.rs#environment_reflection"
+          },
+          {
+            "name": "Edit environment values and presets with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#environment_edits_survive_light_changes_and_undo"
+          },
+          {
+            "name": "Draw camera-oriented sky background",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/render.rs#sky_background"
+          },
+          {
+            "name": "Verify environment reflections and sky pixels",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#Sky background smoke test"
+          }
+        ]
       }
     ]
   },

@@ -835,6 +835,57 @@ fn draw_instances(
     true
 }
 
+// Camera-oriented, translation-independent gradient matching the PBR environment.
+fn sky_background(camera: crate::math::Camera, width: i32, height: i32, light: SceneLighting) {
+    let (right, up, forward) = camera.basis();
+    let t = (45.0_f32.to_radians() * 0.5).tan();
+    let aspect = width as f32 / height.max(1) as f32;
+    let env = light.environment;
+    let hdr = crate::bloom::linear_output();
+    let exposure = light.exposure.exp2();
+    unsafe {
+        glDisable(DEPTH_TEST);
+        glDepthMask(0);
+        glMatrixMode(PROJECTION);
+        glPushMatrix();
+        glLoadIdentity();
+        glMatrixMode(MODELVIEW);
+        glPushMatrix();
+        glLoadIdentity();
+        for row in 0..12 {
+            glBegin(0x0005);
+            for col in 0..=16 {
+                for r in [row, row + 1] {
+                    let x = col as f32 / 8. - 1.;
+                    let y = r as f32 / 6. - 1.;
+                    let direction = (forward + right * (x * t * aspect) + up * (y * t)).unit();
+                    let blend = (direction.1 * 0.5 + 0.5).clamp(0., 1.);
+                    let rgb: [f32; 3] = std::array::from_fn(|i| {
+                        let c = ((env.ground[i] * (1. - blend) + env.sky[i] * blend) * exposure)
+                            .min(1.);
+                        if hdr {
+                            c
+                        } else if c <= 0.0031308 {
+                            12.92 * c
+                        } else {
+                            1.055 * c.powf(1. / 2.4) - 0.055
+                        }
+                    });
+                    glColor3f(rgb[0], rgb[1], rgb[2]);
+                    glVertex3f(x, y, 0.);
+                }
+            }
+            glEnd();
+        }
+        glPopMatrix();
+        glMatrixMode(PROJECTION);
+        glPopMatrix();
+        glMatrixMode(MODELVIEW);
+        glDepthMask(1);
+        glEnable(DEPTH_TEST);
+    }
+}
+
 fn world(
     e: &Editor,
     transforms: &[gana_core::Affine],
@@ -1659,6 +1710,9 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             glViewport(vx, viewport_bottom, vw, vh);
         }
     }
+    if e.scene.lighting.environment.background {
+        sky_background(e.camera, vw, vh, e.scene.lighting);
+    }
     world(e, &transforms, &visible, &terrain, hlod.as_ref(), &frustum);
     if bloom {
         crate::bloom::finish(vx, viewport_bottom, vw, vh);
@@ -2181,7 +2235,10 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             base,
             x + 12.,
             272.,
-            if e.spot_light_index
+            if e.environment_view {
+                "Environment"
+            } else if e
+                .spot_light_index
                 .is_some_and(|i| i < e.scene.spot_lights.len())
             {
                 "Spot light"
@@ -2241,7 +2298,65 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
         let clipped: String = text.chars().take((fw / 8.) as usize).collect();
         label(base, fx + 5., fy + 5., &clipped, 0.95);
     };
-    if let Some(i) = e
+    if e.lighting_view && e.environment_view {
+        label(base, x + 12., 300., "Linear RGB", 0.65);
+        for (index, (name, value)) in [
+            "Sky R",
+            "Sky G",
+            "Sky B",
+            "Ground R",
+            "Ground G",
+            "Ground B",
+            "Reflection",
+        ]
+        .into_iter()
+        .zip(e.scene.lighting.environment.values())
+        .enumerate()
+        {
+            let y = 326. + index as f32 * 34.;
+            label(base, x + 12., y + 5., name, 0.75);
+            field(
+                x + 136.,
+                y,
+                (geometry.panel_width - 148) as f32,
+                format!("{value:.3}"),
+                Field::Environment(index),
+            );
+        }
+        label(base, x + 12., 555., "Sky background", 0.75);
+        rect(
+            x + 136.,
+            550.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.06,
+        );
+        border(
+            x + 136.,
+            550.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.25,
+        );
+        label(
+            base,
+            x + 141.,
+            555.,
+            if e.scene.lighting.environment.background {
+                "On"
+            } else {
+                "Off"
+            },
+            0.95,
+        );
+        for (i, name) in ["Daylight", "Sunset", "Night"].into_iter().enumerate() {
+            let left = x + 12. + i as f32 * 78.;
+            rect(left, 584., 72., 26., 0.06);
+            border(left, 584., 72., 26., 0.25);
+            label(base, left + 6., 589., name, 0.95);
+        }
+        label(base, x + 12., 623., "Scene light settings", 0.75);
+    } else if let Some(i) = e
         .spot_light_index
         .filter(|&i| e.lighting_view && i < e.scene.spot_lights.len())
     {
@@ -2427,6 +2542,22 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             },
             0.95,
         );
+        label(base, x + 12., 686., "Environment", 0.75);
+        rect(
+            x + 136.,
+            681.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.06,
+        );
+        border(
+            x + 136.,
+            681.,
+            (geometry.panel_width - 148) as f32,
+            26.,
+            0.25,
+        );
+        label(base, x + 141., 686., "Edit", 0.95);
         label(base, x + 12., 616., "Point lights", 0.75);
         rect(
             x + 136.,

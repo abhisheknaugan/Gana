@@ -15,6 +15,78 @@ impl ShadowQuality {
     }
 }
 
+/// Linear RGB colors for the procedural environment and its specular response.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnvironmentLighting {
+    pub sky: [f32; 3],
+    pub ground: [f32; 3],
+    pub reflection: f32,
+    pub background: bool,
+}
+
+impl Default for EnvironmentLighting {
+    fn default() -> Self {
+        Self {
+            sky: [0.90, 0.96, 1.0],
+            ground: [0.42, 0.39, 0.36],
+            reflection: 1.0,
+            background: false,
+        }
+    }
+}
+
+impl EnvironmentLighting {
+    pub fn sunset() -> Self {
+        Self {
+            sky: [1.0, 0.48, 0.22],
+            ground: [0.28, 0.16, 0.12],
+            reflection: 1.0,
+            background: false,
+        }
+    }
+    pub fn night() -> Self {
+        Self {
+            sky: [0.12, 0.22, 0.55],
+            ground: [0.035, 0.045, 0.09],
+            reflection: 1.0,
+            background: false,
+        }
+    }
+    pub fn values(self) -> [f32; 7] {
+        [
+            self.sky[0],
+            self.sky[1],
+            self.sky[2],
+            self.ground[0],
+            self.ground[1],
+            self.ground[2],
+            self.reflection,
+        ]
+    }
+    pub fn from_values(v: [f32; 7]) -> Result<Self, String> {
+        let env = Self {
+            sky: [v[0], v[1], v[2]],
+            ground: [v[3], v[4], v[5]],
+            reflection: v[6],
+            background: false,
+        };
+        env.validate()?;
+        Ok(env)
+    }
+    pub fn validate(self) -> Result<(), String> {
+        if !self
+            .sky
+            .iter()
+            .chain(self.ground.iter())
+            .all(|v| (0.0..=1.0).contains(v))
+            || !(0.0..=4.0).contains(&self.reflection)
+        {
+            return Err("Environment RGB must be 0 to 1 and reflection strength 0 to 4".into());
+        }
+        Ok(())
+    }
+}
+
 /// Scene-wide directional light. Direction points from surfaces toward the light.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneLighting {
@@ -25,6 +97,7 @@ pub struct SceneLighting {
     pub exposure: f32,
     pub shadows: bool,
     pub shadow_quality: ShadowQuality,
+    pub environment: EnvironmentLighting,
 }
 
 impl Default for SceneLighting {
@@ -36,6 +109,7 @@ impl Default for SceneLighting {
             exposure: 0.,
             shadows: true,
             shadow_quality: ShadowQuality::default(),
+            environment: EnvironmentLighting::default(),
         }
     }
 }
@@ -57,11 +131,13 @@ impl SceneLighting {
             exposure: 0.,
             shadows: true,
             shadow_quality: ShadowQuality::default(),
+            environment: EnvironmentLighting::default(),
         };
         light.validate()?;
         Ok(light)
     }
     pub fn validate(self) -> Result<(), String> {
+        self.environment.validate()?;
         if !self
             .direction
             .iter()

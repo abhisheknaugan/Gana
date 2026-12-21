@@ -6,7 +6,7 @@ The levels below define the intended scope and order. A feature is complete when
 
 ## Current progress
 
-Static glTF materials preserve emissive RGB factors and emissive and occlusion textures. Edit Emission R, G and B in the material inspector. Emission appears in the viewport without direct lighting. Occlusion attenuates ambient lighting. LODs and HLOD proxies retain both maps. The Windows viewport adds HDR bloom and tone mapping. Illumination of nearby surfaces and production runtime post-processing remain open.
+Static glTF materials preserve emissive RGB factors and emissive and occlusion textures. Edit Emission R, G and B in the material inspector. Emission appears in the viewport without direct lighting. Occlusion attenuates ambient lighting. LODs and HLOD proxies retain both maps. The Windows viewport adds HDR bloom and tone mapping. Editable procedural sky and ground lighting supplies roughness-dependent reflections and an optional sky background. Image-based lighting, local reflections and reflection probes remain open. Illumination of nearby surfaces and production runtime post-processing remain open.
 
 Inspect source dependencies in the Windows editor to see static glTF compatibility notices for material features, extensions and animated geometry. Inspection reads the document without converting it. Notices cover declared content, including unused materials, and do not guarantee a successful import.
 

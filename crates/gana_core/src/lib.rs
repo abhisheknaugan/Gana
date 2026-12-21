@@ -44,7 +44,8 @@ pub use decal::{project_decal, DecalGeometry};
 pub use depth_pyramid::{DepthPyramid, ScreenBounds};
 pub use light_probes::{LightProbe, ProbeGrid};
 pub use lighting::{
-    PointLight, SceneLighting, ShadowQuality, SpotLight, MAX_POINT_LIGHTS, MAX_SPOT_LIGHTS,
+    EnvironmentLighting, PointLight, SceneLighting, ShadowQuality, SpotLight, MAX_POINT_LIGHTS,
+    MAX_SPOT_LIGHTS,
 };
 pub use lod_chain::{LodChain, LodLevel};
 pub use material::{Material, NormalTexture, OcclusionTexture, SurfaceTextures};

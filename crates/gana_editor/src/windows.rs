@@ -2262,6 +2262,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             }
         }
         Command::SceneLighting => e.show_lighting(),
+        Command::EnvironmentLighting => e.show_environment(),
         Command::AddPointLight => e.add_point_light(),
         Command::EditPointLights => e.show_point_lights(),
         Command::NextPointLight => e.next_point_light(),
@@ -2490,6 +2491,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 if e.lighting_view {
                     match x - vw {
                         0..=185 => e.lighting_view = false,
+                        190..=239 if e.environment_view => e.set_environment(Default::default()),
                         190..=239
                             if e.point_light_index.is_some() || e.spot_light_index.is_some() =>
                         {
@@ -2508,6 +2510,35 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     }
                 }
             } else if e.lighting_view {
+                if e.environment_view {
+                    for channel in 0..7 {
+                        let top = 326 + channel as i32 * 34;
+                        if (top..top + 26).contains(&y) && x >= vw + 136 {
+                            e.begin_edit(Field::Environment(channel));
+                        }
+                    }
+                    if (584..610).contains(&y) {
+                        let preset = match x - vw {
+                            12..=83 => Some(gana_core::EnvironmentLighting::default()),
+                            90..=161 => Some(gana_core::EnvironmentLighting::sunset()),
+                            168..=239 => Some(gana_core::EnvironmentLighting::night()),
+                            _ => None,
+                        };
+                        if let Some(preset) = preset {
+                            e.environment_preset(preset);
+                        }
+                    }
+                    if (550..576).contains(&y) && x >= vw + 136 {
+                        e.toggle_environment_background();
+                    }
+                    if (618..644).contains(&y) && x >= vw + 12 {
+                        e.show_lighting();
+                    }
+                    return;
+                }
+                if (681..707).contains(&y) && x >= vw + 136 {
+                    e.show_environment();
+                }
                 if e.spot_light_index
                     .is_some_and(|i| i < e.scene.spot_lights.len())
                 {
@@ -3408,6 +3439,39 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some("Surface maps were not visible".into());
                         }
                         win.editor.scene.objects[0].mesh = Some(original_mesh);
+                        win.editor.scene.lighting.ambient = 1.;
+                        win.editor.scene.lighting.intensity = 0.;
+                        win.editor.scene.lighting.exposure = 0.;
+                        win.editor.scene.objects[0].material = Some(gana_core::Material {
+                            metallic: 1., roughness: 0.15, ..Default::default()
+                        });
+                        let mut environments = Vec::new();
+                        for (color, reflection) in [([1., 0., 0.], 1.), ([0., 0., 1.], 1.), ([0., 0., 1.], 0.)] {
+                            win.editor.scene.lighting.environment = gana_core::EnvironmentLighting {
+                                sky: color, ground: color, reflection, background: false,
+                            };
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut image = vec![0u8; width as usize * height as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, image.as_mut_ptr().cast());
+                            environments.push(image);
+                        }
+                        let colored = environments[0].as_chunks::<4>().0.iter().zip(environments[1].as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| a[0] > b[0].saturating_add(15) && b[2] > a[2].saturating_add(15)).count();
+                        let reflected = environments[1].as_chunks::<4>().0.iter().zip(environments[2].as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| a[2] > b[2].saturating_add(15)).count();
+                        println!("Environment smoke test -- {colored} colored pixels, {reflected} reflection pixels");
+                        if colored < 100 || reflected < 100 {
+                            win.smoke_error = Some("Environment reflections were not visible".into());
+                        }
+                        win.editor.scene.lighting.environment.background = true;
+                        render::draw(&win.editor, w, h, win.font);
+                        let mut sky = vec![0u8; width as usize * height as usize * 4];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, sky.as_mut_ptr().cast());
+                        let sky_pixels = sky.as_chunks::<4>().0.iter().zip(environments[2].as_chunks::<4>().0.iter())
+                            .filter(|(a,b)| a[2] > b[2].saturating_add(30)).count();
+                        println!("Sky background smoke test -- {sky_pixels} blue pixels");
+                        if sky_pixels < 1000 { win.smoke_error = Some("Sky background was not visible".into()); }
+                        win.editor.scene.lighting.environment = lighting.environment;
                         win.editor.scene.lighting.ambient = 0.;
                         win.editor.scene.lighting.intensity = 0.;
                         win.editor.scene.lighting.exposure = 3.;

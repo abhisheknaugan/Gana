@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 30";
+const HEADER: &str = "gana-scene 31";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
@@ -140,6 +140,13 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         scene.lighting.exposure
     )
     .map_err(|e| e.to_string())?;
+    let [sr, sg, sb, gr, gg, gb, reflection] = scene.lighting.environment.values();
+    writeln!(
+        &mut out,
+        "environment-light {sr} {sg} {sb} {gr} {gg} {gb} {reflection} {}",
+        u8::from(scene.lighting.environment.background)
+    )
+    .map_err(|e| e.to_string())?;
     for light in &scene.point_lights {
         let [x, y, z, r, g, b, intensity, radius] = light.values();
         writeln!(
@@ -265,7 +272,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 30,
+        Some(HEADER) => 31,
+        Some("gana-scene 30") => 30,
         Some("gana-scene 29") => 29,
         Some("gana-scene 28") => 28,
         Some("gana-scene 27") => 27,
@@ -299,6 +307,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     };
     let mut scene = Scene::default();
     let mut has_lighting = false;
+    let mut has_environment = false;
     let mut has_hud = false;
     while let Some(line) = lines.next() {
         if line.trim().is_empty() {
@@ -420,7 +429,9 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             for (value, part) in values.iter_mut().zip(&parts) {
                 *value = part.parse().map_err(|_| "Invalid scene lighting")?;
             }
+            let environment = scene.lighting.environment;
             scene.lighting = SceneLighting::from_values(values)?;
+            scene.lighting.environment = environment;
             if version >= 9 {
                 scene.lighting.shadows = match parts[5] {
                     "0" => false,
@@ -439,6 +450,27 @@ pub fn decode(text: &str) -> Result<Scene, String> {
                 scene.lighting.validate()?;
             }
             has_lighting = true;
+            continue;
+        }
+        if version >= 31 && line.starts_with("environment-light ") {
+            if has_environment {
+                return Err("Duplicate environment lighting".into());
+            }
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            if parts.len() != 8 {
+                return Err("Invalid environment lighting".into());
+            }
+            let mut values = [0.; 7];
+            for (value, part) in values.iter_mut().zip(&parts[..7]) {
+                *value = part.parse().map_err(|_| "Invalid environment lighting")?;
+            }
+            scene.lighting.environment = crate::EnvironmentLighting::from_values(values)?;
+            scene.lighting.environment.background = match parts[7] {
+                "0" => false,
+                "1" => true,
+                _ => return Err("Invalid environment background".into()),
+            };
+            has_environment = true;
             continue;
         }
         if version >= 15 && line.starts_with("point-light ") {
@@ -716,6 +748,9 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             return Err("Scene has too many objects".into());
         }
     }
+    if version >= 31 && !has_environment {
+        return Err("Missing environment lighting".into());
+    }
     if version >= 8 && !has_lighting {
         return Err("Missing scene lighting".into());
     }
@@ -765,8 +800,9 @@ mod tests {
         assert_eq!(decode(&text).unwrap(), scene);
         let legacy = text
             .lines()
+            .filter(|line| !line.starts_with("environment-light "))
             .map(|line| {
-                if line == "gana-scene 30" {
+                if line == "gana-scene 31" {
                     "gana-scene 28"
                 } else if line.starts_with("object ") {
                     line.split_once(" e ").map_or(line, |(prefix, _)| prefix)
@@ -948,6 +984,32 @@ mod tests {
         scene
             .point_lights
             .resize(crate::MAX_POINT_LIGHTS + 1, Default::default());
+        assert!(encode(&scene).is_err());
+    }
+
+    #[test]
+    fn environment_lighting_round_trips_and_validates() {
+        let mut scene = Scene::default();
+        scene.lighting.environment = crate::EnvironmentLighting::sunset();
+        scene.lighting.environment.reflection = 2.5;
+        scene.lighting.environment.background = true;
+        let encoded = encode(&scene).unwrap();
+        assert_eq!(decode(&encoded).unwrap(), scene);
+        let env = encoded
+            .lines()
+            .find(|line| line.starts_with("environment-light "))
+            .unwrap();
+        assert!(decode(&encoded.replace(env, "environment-light 0 0 0 0 0 0 NaN")).is_err());
+        assert!(decode(&encoded.replace(env, "")).is_err());
+        assert!(decode(&format!("{encoded}\n{env}\n")).is_err());
+        let legacy = encoded
+            .replace("gana-scene 31", "gana-scene 30")
+            .replace(env, "");
+        assert_eq!(
+            decode(&legacy).unwrap().lighting.environment,
+            Default::default()
+        );
+        scene.lighting.environment.sky[0] = f32::INFINITY;
         assert!(encode(&scene).is_err());
     }
 
