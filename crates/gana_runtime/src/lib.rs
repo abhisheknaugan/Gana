@@ -104,7 +104,7 @@ pub use skinning::{skin_vertices, SkinnedVertices};
 pub use terrain_collision::TerrainCollision;
 pub use timeline::{CinematicTimeline, TimelineEvent, TimelinePlayer};
 pub use transport::{DatagramPeer, DatagramSocket, Delivery};
-pub use ui::{UiContent, UiDraw, UiEvent, UiLayout, UiLength, UiNode, UiRect, UiTree};
+pub use ui::{UiContent, UiDraw, UiEvent, UiInput, UiLayout, UiLength, UiNode, UiRect, UiTree};
 pub use ui_io::UiDocument;
 pub use virtual_texture::{PageInstall, TexturePage, VirtualTextureCache, VirtualTextureInfo};
 pub use waypoints::{RouteGoal, RouteMode, Waypoint, WaypointRoute};

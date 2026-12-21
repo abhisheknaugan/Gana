@@ -47,6 +47,7 @@ const RAW_INPUT: u32 = 0x00ff;
 struct Window {
     main_hwnd: Handle,
     mouse_look: Option<mouse_look::MouseLook>,
+    ui_capture: bool,
     native_panel: Option<detached::Panel>,
     detached_smoke: bool,
     editor: Editor,
@@ -2798,7 +2799,78 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 return true;
             }
         }
+        if win.ui_capture && (e.play.as_ref().is_none_or(|play| play.paused()) || msg == KILL_FOCUS)
+        {
+            win.ui_capture = false;
+            if let Some(play) = e.play.as_mut() {
+                play.ui_input(gana_runtime::UiInput::CancelPointer);
+            }
+            ReleaseCapture();
+        }
         if e.play.is_some() {
+            if win.ui_capture && (msg == KILL_FOCUS || msg == CAPTURE_CHANGED) {
+                win.ui_capture = false;
+                if let Some(play) = e.play.as_mut() {
+                    play.ui_input(gana_runtime::UiInput::CancelPointer);
+                }
+            }
+            if msg == DOWN || (msg == UP && win.ui_capture) {
+                let mouse_captured = win.mouse_look.as_ref().is_some_and(|m| m.captured());
+                if !mouse_captured {
+                    let (x, y) = xy(lp);
+                    let (w, h) = dimensions(hwnd);
+                    let geometry = e.dock.geometry_in(w, h);
+                    let (left, top, width, height) = if e.player_mode {
+                        (0, 0, w, h)
+                    } else {
+                        (
+                            geometry.viewport_x,
+                            TOP,
+                            geometry.viewport_width,
+                            h - TOP - BOTTOM,
+                        )
+                    };
+                    let point = [(x - left) as f32, (y - top) as f32];
+                    let inside = x >= left && x < left + width && y >= top && y < top + height;
+                    if let Some(play) = e.play.as_mut() {
+                        if msg == DOWN && inside {
+                            if let Some(event) =
+                                play.ui_input(gana_runtime::UiInput::PointerDown(point))
+                            {
+                                win.ui_capture = true;
+                                SetCapture(hwnd);
+                                e.status = format!("UI {event:?}");
+                                invalidate(hwnd);
+                                return true;
+                            }
+                        } else if msg == UP && win.ui_capture {
+                            let event = play.ui_input(gana_runtime::UiInput::PointerUp(point));
+                            win.ui_capture = false;
+                            ReleaseCapture();
+                            if let Some(event) = event {
+                                e.status = format!("UI {event:?}");
+                            }
+                            invalidate(hwnd);
+                            return true;
+                        }
+                    }
+                }
+            }
+            if msg == KEY && lp & (1 << 30) == 0 && (wp == 9 || wp == 13) {
+                let input = if wp == 9 {
+                    gana_runtime::UiInput::FocusNext
+                } else {
+                    gana_runtime::UiInput::Activate
+                };
+                if let Some(event) = e.play.as_mut().and_then(|play| play.ui_input(input)) {
+                    if let Some(mouse) = win.mouse_look.as_mut() {
+                        mouse.release();
+                    }
+                    e.status = format!("UI {event:?}");
+                    invalidate(hwnd);
+                    return true;
+                }
+            }
             if e.player_mode {
                 if let Some(mouse) = win.mouse_look.as_mut() {
                     if msg == DOWN && e.play.as_ref().is_some_and(|p| !p.paused()) {
@@ -4178,6 +4250,7 @@ pub fn run() -> Result<(), String> {
             *s.borrow_mut() = Some(Window {
                 main_hwnd: hwnd,
                 mouse_look: player_mode.then(|| mouse_look::MouseLook::new(hwnd)),
+                ui_capture: false,
                 native_panel: None,
                 detached_smoke,
                 editor,

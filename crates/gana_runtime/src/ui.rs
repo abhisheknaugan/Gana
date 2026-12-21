@@ -110,6 +110,15 @@ pub enum UiEvent {
     Focus(u64),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UiInput {
+    PointerDown([f32; 2]),
+    PointerUp([f32; 2]),
+    FocusNext,
+    Activate,
+    CancelPointer,
+}
+
 /// Retained UI layout and input. Node order determines sibling draw order.
 pub struct UiTree {
     nodes: Vec<UiNode>,
@@ -231,6 +240,10 @@ impl UiTree {
     }
     pub fn draws(&self) -> &[UiDraw] {
         &self.draws
+    }
+
+    pub fn cancel_pointer(&mut self) {
+        self.capture = None;
     }
 
     fn update_focus(&mut self) {

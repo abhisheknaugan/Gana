@@ -5,9 +5,10 @@ use crate::{
 };
 use crate::{Graph, GraphEvent, GraphState, Program};
 use gana_core::Scene;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 const MAX_PENDING_TRIGGERS: usize = 65_536;
+const MAX_UI_EVENTS: usize = 1024;
 
 /// A play session owns a scene snapshot and never changes the editor scene.
 pub struct PlaySession {
@@ -29,6 +30,7 @@ pub struct PlaySession {
     mesh_collision: crate::MeshCollision,
     graph: Option<(Program, GraphState)>,
     ui: Option<crate::UiTree>,
+    ui_events: VecDeque<crate::UiEvent>,
     graph_signals: Vec<u32>,
     audio_interactions: Vec<u64>,
 }
@@ -61,6 +63,7 @@ impl PlaySession {
                 .transpose()?
                 .map(|document| document.tree())
                 .transpose()?,
+            ui_events: VecDeque::new(),
             graph_signals: Vec::new(),
             audio_interactions: Vec::new(),
         };
@@ -161,6 +164,35 @@ impl PlaySession {
 
     pub fn ui(&self) -> Option<&crate::UiTree> {
         self.ui.as_ref()
+    }
+
+    /// Apply input to the scene UI and queue resulting events in arrival order.
+    pub fn ui_input(&mut self, input: crate::UiInput) -> Option<crate::UiEvent> {
+        if self.paused && input != crate::UiInput::CancelPointer {
+            return None;
+        }
+        let ui = self.ui.as_mut()?;
+        let event = match input {
+            crate::UiInput::PointerDown(p) => ui.pointer_down(p),
+            crate::UiInput::PointerUp(p) => ui.pointer_up(p),
+            crate::UiInput::FocusNext => ui.focus_next(),
+            crate::UiInput::Activate => ui.activate_focus(),
+            crate::UiInput::CancelPointer => {
+                ui.cancel_pointer();
+                None
+            }
+        };
+        if let Some(event) = event {
+            if self.ui_events.len() == MAX_UI_EVENTS {
+                self.ui_events.pop_front();
+            }
+            self.ui_events.push_back(event);
+        }
+        event
+    }
+
+    pub fn drain_ui_events(&mut self) -> impl Iterator<Item = crate::UiEvent> + '_ {
+        self.ui_events.drain(..)
     }
 
     /// Replace static mesh ray colliders after validating all selected objects.
@@ -461,6 +493,9 @@ impl PlaySession {
     pub fn set_paused(&mut self, paused: bool) {
         if self.paused != paused {
             self.paused = paused;
+            if paused {
+                self.ui_input(crate::UiInput::CancelPointer);
+            }
             self.clock.reset();
             self.input.clear();
             self.previous = self.character.position;
@@ -624,6 +659,41 @@ mod tests {
             ..Default::default()
         };
         assert!(PlaySession::new(&invalid, [0.; 3]).is_err());
+    }
+
+    #[test]
+    fn scene_ui_input_queues_clicks_and_cancels_on_pause() {
+        use crate::{UiContent, UiDocument, UiEvent, UiInput, UiLength, UiNode};
+        let root = UiNode::panel(1, None);
+        let mut button = UiNode::panel(2, Some(1));
+        button.content = UiContent::Button("Play".into());
+        button.size = [UiLength::Pixels(50.); 2];
+        let scene = Scene {
+            visual_ui: Some(
+                UiDocument {
+                    nodes: vec![root, button],
+                }
+                .encode()
+                .unwrap(),
+            ),
+            ..Default::default()
+        };
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        play.ui_mut().unwrap().layout(100., 100.).unwrap();
+        assert_eq!(
+            play.ui_input(UiInput::PointerDown([10., 10.])),
+            Some(UiEvent::Focus(2))
+        );
+        play.set_paused(true);
+        assert_eq!(play.ui_input(UiInput::PointerUp([10., 10.])), None);
+        play.set_paused(false);
+        assert_eq!(play.ui_input(UiInput::PointerUp([10., 10.])), None);
+        assert_eq!(play.ui_input(UiInput::FocusNext), Some(UiEvent::Focus(2)));
+        assert_eq!(play.ui_input(UiInput::Activate), Some(UiEvent::Click(2)));
+        assert_eq!(
+            play.drain_ui_events().collect::<Vec<_>>(),
+            vec![UiEvent::Focus(2), UiEvent::Focus(2), UiEvent::Click(2)]
+        );
     }
     use crate::Action;
 

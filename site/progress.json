@@ -2586,6 +2586,11 @@
             "evidence": "crates/gana_editor/src/windows.rs#--ui-smoke-test"
           },
           {
+            "name": "Play UI pointer and keyboard input",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#scene_ui_input_queues_clicks_and_cancels_on_pause"
+          },
+          {
             "name": "Implement, test and document UI designer",
             "status": "todo"
           }
