@@ -785,3 +785,5 @@ The runtime particle pool uses fixed simulation steps and a seeded random sequen
 Particle instance extraction can sort by camera view depth for alpha blending while preserving simulation order. Equal depths retain their original order. Sorting uses additional temporary memory. The runtime example particle_order_bench measures extraction and sorting on a synthetic 20,000-particle workload.
 
 Scene format 34 adds validated object-attached particle settings, seed and autostart state. Settings live in the core so authoring and runtime share the same constraints. World cells retain emitters with their owning objects. Older scenes load without emitters. The scene limit is 256 emitters and one million total particle slots.
+
+SceneParticles creates a runtime snapshot of scene emitters. Advance samples object world positions and derives bounded velocity for inherited motion. It supports start, stop, restart and bursts by object ID. Changes to settings require a new snapshot. Instance extraction is available to renderers.

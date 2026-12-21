@@ -3161,6 +3161,11 @@
               "evidence": "crates/gana_runtime/src/particles.rs#particles_inherit_emitter_motion"
             },
           {
+      "name": "Play scene particle emitters from world transforms",
+      "status": "done",
+      "evidence": "crates/gana_runtime/src/scene_particles.rs#scene_particles_follow_objects_and_respect_start_and_restart"
+    },
+    {
       "name": "Save and partition validated scene particle emitters",
       "status": "done",
       "evidence": "crates/gana_core/src/particles.rs#particle_scene_round_trips_and_partitions"
