@@ -4,12 +4,25 @@ use crate::{
 };
 use gana_core::{CellCoord, Scene, WorldCellCatalog};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Default)]
 pub struct WorldUpdate {
     pub loaded: Vec<CellCoord>,
     pub unloaded: Vec<CellCoord>,
     pub failed: Vec<(CellCoord, String)>,
+    /// Time from submission through installation for each loaded cell.
+    pub load_latencies: Vec<(CellCoord, Duration)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorldDiagnostics {
+    pub resident_cells: usize,
+    pub pending_loads: usize,
+    pub excluded_cells: usize,
+    pub failed_cells: usize,
+    pub serialized_bytes: u64,
+    pub estimated_bytes: u64,
 }
 
 /// Owns the active cell scenes and installs only results with current stream tickets.
@@ -30,6 +43,7 @@ pub struct StreamedWorld {
     cells: BTreeMap<CellCoord, Scene>,
     owners: HashMap<u64, CellCoord>,
     failed: BTreeSet<CellCoord>,
+    submitted: HashMap<u64, Instant>,
 }
 
 impl StreamedWorld {
@@ -90,6 +104,7 @@ impl StreamedWorld {
             cells: BTreeMap::new(),
             owners: HashMap::new(),
             failed: BTreeSet::new(),
+            submitted: HashMap::new(),
         })
     }
 
@@ -109,6 +124,17 @@ impl StreamedWorld {
             .values()
             .copied()
             .fold(0, u64::saturating_add)
+    }
+
+    pub fn diagnostics(&self) -> WorldDiagnostics {
+        WorldDiagnostics {
+            resident_cells: self.cells.len(),
+            pending_loads: self.loader.pending_count(),
+            excluded_cells: self.budget_excluded.len(),
+            failed_cells: self.failed.len(),
+            serialized_bytes: self.resident_serialized_bytes(),
+            estimated_bytes: self.resident_estimated_bytes(),
+        }
     }
 
     pub fn budget_excluded(&self) -> &BTreeSet<CellCoord> {
@@ -194,10 +220,12 @@ impl StreamedWorld {
         for request in plan.cancelled {
             if request.action == StreamAction::Load {
                 self.loader.cancel(request.ticket);
+                self.submitted.remove(&request.ticket);
             }
         }
         while let Some(result) = self.loader.poll() {
             let request = result.request;
+            let submitted = self.submitted.remove(&request.ticket);
             match result.outcome {
                 LoadOutcome::Loaded((scene, bytes)) => {
                     self.file_sizes.insert(request.cell, bytes);
@@ -237,6 +265,9 @@ impl StreamedWorld {
                         }
                         self.cells.insert(request.cell, scene);
                         update.loaded.push(request.cell);
+                        if let Some(start) = submitted {
+                            update.load_latencies.push((request.cell, start.elapsed()));
+                        }
                     }
                 }
                 LoadOutcome::Failed(error) => {
@@ -253,9 +284,12 @@ impl StreamedWorld {
         for request in plan.requests {
             match request.action {
                 StreamAction::Load => {
+                    let submitted = Instant::now();
                     if let Err(error) = self.loader.submit(request) {
                         self.streamer.complete(request, false);
                         update.failed.push((request.cell, error));
+                    } else {
+                        self.submitted.insert(request.ticket, submitted);
                     }
                 }
                 StreamAction::Unload => {
@@ -330,7 +364,9 @@ mod tests {
             loop {
                 let update = world.update(position).unwrap();
                 assert!(update.failed.is_empty());
+                assert_eq!(update.loaded.len(), update.load_latencies.len());
                 assert!(world.resident_estimated_bytes() <= budget);
+                assert_eq!(world.diagnostics().resident_cells, world.cells().len());
                 if world.cells().contains_key(&expected) && world.budget_excluded().len() == 2 {
                     break;
                 }

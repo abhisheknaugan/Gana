@@ -227,3 +227,5 @@ The runtime supports fixed-distance constraints between dynamic box centers. The
 The visual graph runtime supports typed connections, start and tick events, numeric variables, arithmetic, branches and signals. Graph files are versioned and validated. The editor supports node placement, connections and graph files, and can run a graph during play. Scene files store one graph and its layout. Per-object graphs, loops and debugging remain open.
 
 The core now indexes horizontal world bounds in deterministic cells. Scene loading, background streaming and renderer integration remain open.
+
+World streaming now reports load latency and resident memory diagnostics. A synthetic disk-backed traversal benchmark emits comparable JSON. Production rendering and representative large-world performance budgets remain open.

@@ -25,6 +25,13 @@ def read_metrics(path):
     return result
 
 
+def check_workload(baseline_path, candidate_path):
+    baseline = json.loads(Path(baseline_path).read_text(encoding="utf-8"))
+    candidate = json.loads(Path(candidate_path).read_text(encoding="utf-8"))
+    if baseline.get("workload") != candidate.get("workload"):
+        raise ValueError("Benchmark workloads differ")
+
+
 def compare(baseline, candidate, relative=0.05, absolute=0.0):
     if not math.isfinite(relative) or not math.isfinite(absolute) or min(relative, absolute) < 0:
         raise ValueError("Tolerances must be finite and nonnegative")
@@ -50,6 +57,7 @@ def main():
     parser.add_argument("--absolute", type=float, default=0.0)
     args = parser.parse_args()
     try:
+        check_workload(args.baseline, args.candidate)
         rows = compare(read_metrics(args.baseline), read_metrics(args.candidate),
                        args.relative, args.absolute)
     except (OSError, ValueError, TypeError) as error:

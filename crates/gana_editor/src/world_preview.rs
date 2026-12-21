@@ -137,11 +137,13 @@ impl WorldPreview {
         let status = if let Some((cell, error)) = update.failed.last() {
             format!("World cell {}, {}: {error} | Esc to close", cell.x, cell.z)
         } else {
+            let diagnostics = self.world.diagnostics();
             format!(
-                "World preview | {} cells | {:.1} MiB estimated | {} budget excluded | Esc to close",
-                self.world.cells().len(),
-                self.world.resident_estimated_bytes() as f64 / (1024. * 1024.),
-                self.world.budget_excluded().len()
+                "World preview | {} cells | {} pending | {:.1} MiB estimated | {} budget excluded | Esc to close",
+                diagnostics.resident_cells,
+                diagnostics.pending_loads,
+                diagnostics.estimated_bytes as f64 / (1024. * 1024.),
+                diagnostics.excluded_cells
             )
         };
         let status_changed = self.view.status != status;

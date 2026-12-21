@@ -660,3 +660,9 @@ Visual graphs can set visibility on a UI node using a boolean input. Hiding a pa
 ## Decoded world memory budget
 
 StreamedWorld can limit estimated resident cell heap allocations. The estimate counts shared mesh, texture, terrain and audio allocations once per scene. The loader learns each cell estimate after its first decode and checks the budget before installation. Global data, GPU memory, allocator overhead and transient IO or decode buffers are outside this limit. The Windows world preview uses the medium decoded budget and shows estimated usage and excluded cells.
+
+## World streaming measurements
+
+World updates report successful submission-to-install latencies. Diagnostics expose resident, pending, excluded and failed cell counts alongside serialized and estimated resident bytes. Pending loads include completed results awaiting installation.
+
+Run `cargo run --release -p gana_runtime --example world_traversal -- --side 12 --objects 4 --budget-kib 1024` for a synthetic disk-backed serpentine traversal. The workload creates a temporary bundle, walks each cell and emits JSON compatible with `tools/compare_benchmarks.py`. The workload fields must match for meaningful comparisons. Update timing includes planning and polling, with up to 65,536 recent samples. The benchmark sleeps 100 microseconds between polls and reports load latency through installation. Bundle generation is outside the timed interval. Results depend on filesystem caching, hardware and scheduler behavior. The scene uses built-in cubes and does not measure rendering or GPU memory.

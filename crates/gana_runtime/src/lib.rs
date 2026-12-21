@@ -109,6 +109,6 @@ pub use ui_io::UiDocument;
 pub use virtual_texture::{PageInstall, TexturePage, VirtualTextureCache, VirtualTextureInfo};
 pub use waypoints::{RouteGoal, RouteMode, Waypoint, WaypointRoute};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
-pub use world_runtime::{StreamedWorld, WorldUpdate};
+pub use world_runtime::{StreamedWorld, WorldDiagnostics, WorldUpdate};
 pub use world_store::{WorldBundle, WorldCellStore};
 pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, WorldStreamer};

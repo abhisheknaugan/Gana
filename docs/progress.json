@@ -3188,6 +3188,11 @@
       {
         "name": "Large-world benchmarks",
         "checks": [
+            {
+              "name": "Measure disk-backed world traversal and compare workloads",
+              "status": "done",
+              "evidence": "crates/gana_runtime/examples/world_traversal.rs#nearest_rank_percentile_handles_empty_and_unsorted_samples"
+            },
           {
             "name": "Implement, test and document Large-world benchmarks",
             "status": "todo"

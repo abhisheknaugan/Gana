@@ -34,6 +34,11 @@ pub struct WorldLoader<T> {
 }
 
 impl<T: Send + 'static> WorldLoader<T> {
+    /// Outstanding requests, including completed results not yet polled.
+    pub fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+
     pub fn new(
         capacity: usize,
         mut load: impl FnMut(StreamRequest) -> Result<T, String> + Send + 'static,

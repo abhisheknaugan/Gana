@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from compare_benchmarks import compare, read_metrics
+from compare_benchmarks import check_workload, compare, read_metrics
 
 
 class BenchmarkComparisonTests(unittest.TestCase):
@@ -29,3 +29,13 @@ class BenchmarkComparisonTests(unittest.TestCase):
             }}}), encoding="utf-8")
             with self.assertRaises(ValueError):
                 read_metrics(path)
+
+    def test_workload_must_match(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = Path(directory) / "first.json"
+            second = Path(directory) / "second.json"
+            first.write_text(json.dumps({"workload": {"side": 12}}), encoding="utf-8")
+            second.write_text(json.dumps({"workload": {"side": 16}}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                check_workload(first, second)
+            check_workload(first, first)
