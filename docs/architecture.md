@@ -515,6 +515,10 @@ The runtime UI tree supports anchored, row and column layouts, clipping, pointer
 
 Buttons expose focus and click events. Disabled and hidden subtrees are excluded from interaction.
 
+## UI documents
+
+`UiDocument` validates and round-trips retained UI trees in the versioned `gana-ui 1` format. It preserves node order, layout, visibility, colors and UTF-8 text. Input is limited to 4 MB, 16,384 nodes and 4,096 bytes per text value. Invalid hierarchies and nonfinite values are rejected. Editor authoring and player rendering still need integration.
+
 ## Camera sequences
 
 Camera sequences sample position, quaternion rotation and vertical field of view from validated keyframes.

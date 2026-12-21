@@ -24,7 +24,7 @@ impl UiRect {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UiLength {
     Pixels(f32),
     Fraction(f32),
@@ -52,14 +52,14 @@ pub enum UiLayout {
     Row,
     Column,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum UiContent {
     Panel,
     Label(String),
     Button(String),
     Image(u64),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct UiNode {
     pub id: u64,
     pub parent: Option<u64>,

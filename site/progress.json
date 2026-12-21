@@ -2565,6 +2565,11 @@
             "status": "done",
             "evidence": "crates/gana_runtime/src/ui.rs#row_layout_clips_and_captures_buttons"
           },
+            {
+              "name": "Versioned UI document serialization",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/ui_io.rs#documents_round_trip_and_reject_invalid_data"
+            },
           {
             "name": "Implement, test and document UI designer",
             "status": "todo"
