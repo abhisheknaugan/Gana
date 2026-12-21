@@ -40,6 +40,28 @@ impl SceneSimulationLod {
         Ok(())
     }
 
+    /// Reconcile an explicit set of scene objects, retaining schedules for existing objects.
+    /// Invalid IDs or duplicates leave the current registration unchanged.
+    pub fn set_objects(&mut self, scene: &Scene, ids: &[u64]) -> Result<(), String> {
+        let positions = positions(scene)?;
+        let wanted: BTreeSet<_> = ids.iter().copied().collect();
+        if wanted.len() != ids.len()
+            || wanted
+                .iter()
+                .any(|id| *id == 0 || !positions.contains_key(id))
+        {
+            return Err("Invalid or duplicate simulation object".into());
+        }
+        for id in self.objects.difference(&wanted) {
+            self.scheduler.remove(*id);
+        }
+        for id in wanted.difference(&self.objects) {
+            self.scheduler.insert(*id, positions[id])?;
+        }
+        self.objects = wanted;
+        Ok(())
+    }
+
     pub fn remove(&mut self, id: u64) -> bool {
         self.objects.remove(&id);
         self.scheduler.remove(id)
@@ -99,5 +121,31 @@ mod tests {
         assert!(lod.advance(&scene, [0., 0.]).is_err());
         assert!(lod.remove(2));
         assert!(lod.advance(&scene, [0., 0.]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn reconciles_registered_objects_without_resetting_existing_schedules() {
+        let mut scene = Scene::default();
+        for id in 1..=2 {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: id.to_string(),
+                transform: Transform::default(),
+            });
+        }
+        let mut lod = SceneSimulationLod::new(SimulationLodConfig::default()).unwrap();
+        lod.set_objects(&scene, &[1]).unwrap();
+        assert_eq!(lod.advance(&scene, [0., 0.]).unwrap().len(), 1);
+        assert!(lod.set_objects(&scene, &[2, 3]).is_err());
+        assert!(lod.set_objects(&scene, &[1, 1]).is_err());
+        assert_eq!(lod.tier(1), Some(SimulationTier::Full));
+        lod.set_objects(&scene, &[1, 2]).unwrap();
+        let steps = lod.advance(&scene, [0., 0.]).unwrap();
+        assert_eq!(steps.len(), 2);
+        lod.set_objects(&scene, &[2]).unwrap();
+        assert_eq!(lod.tier(1), None);
     }
 }

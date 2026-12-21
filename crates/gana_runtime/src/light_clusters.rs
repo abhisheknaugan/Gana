@@ -6,6 +6,14 @@ pub enum ClusterLight {
     Spot(usize),
 }
 
+/// Compact light lists in x-major cell order. The high bit identifies a spot light.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PackedLightClusters {
+    /// One offset per cell plus a final end offset.
+    pub offsets: Vec<u32>,
+    pub indices: Vec<u32>,
+}
+
 /// Conservative world-space light lists for a bounded grid. Spots use their range sphere.
 pub struct LightClusters {
     origin: [f32; 3],
@@ -15,6 +23,22 @@ pub struct LightClusters {
 }
 
 impl LightClusters {
+    /// Produce contiguous buffers suitable for upload alongside the light arrays.
+    pub fn pack(&self) -> PackedLightClusters {
+        let mut offsets = Vec::with_capacity(self.cells.len() + 1);
+        let mut indices = Vec::new();
+        for cell in &self.cells {
+            // Construction limits the total reference count to eight million.
+            offsets.push(indices.len() as u32);
+            indices.extend(cell.iter().map(|light| match *light {
+                ClusterLight::Point(i) => i as u32,
+                ClusterLight::Spot(i) => (i as u32) | (1 << 31),
+            }));
+        }
+        offsets.push(indices.len() as u32);
+        PackedLightClusters { offsets, indices }
+    }
+
     pub fn build(
         origin: [f32; 3],
         cell_size: f32,
@@ -157,5 +181,22 @@ mod tests {
         assert!(grid.at([3.; 3]).is_none());
         assert!(grid.at([f32::NAN; 3]).is_none());
         assert!(LightClusters::build([0.; 3], 0., [1; 3], &[], &[]).is_err());
+    }
+
+    #[test]
+    fn packed_lists_preserve_cell_order_and_light_types() {
+        let point = PointLight {
+            position: [0.5; 3],
+            radius: 0.4,
+            ..Default::default()
+        };
+        let spot = SpotLight {
+            point,
+            ..Default::default()
+        };
+        let grid = LightClusters::build([0.; 3], 1., [2, 1, 1], &[point], &[spot]).unwrap();
+        let packed = grid.pack();
+        assert_eq!(packed.offsets, [0, 2, 2]);
+        assert_eq!(packed.indices, [0, 1 << 31]);
     }
 }

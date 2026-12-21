@@ -107,7 +107,10 @@ pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, Particle
 pub use perception::{hear, Noise, SeenTarget, SenseTarget, SightSensor, SightSettings};
 pub use prediction::PredictionBuffer;
 pub use quality::{QualitySettings, QualityTier};
-pub use render_batches::{RenderBatch, RenderBatcher, RenderInstance};
+pub use render_batches::{
+    InstanceBufferKey, InstanceBufferUpdate, InstanceUploadTracker, RenderBatch, RenderBatcher,
+    RenderInstance,
+};
 pub use replication::{
     ComponentChange, ComponentId, EntityId, ReplicaStore, ReplicationDelta, ReplicationSender,
     ReplicationWorld,

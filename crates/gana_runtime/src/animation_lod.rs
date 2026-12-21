@@ -23,6 +23,7 @@ pub struct AnimationPoseLod {
     pose: Vec<JointPose>,
     tier: Option<usize>,
     skipped: u32,
+    hysteresis: f32,
 }
 
 impl AnimationPoseLod {
@@ -38,7 +39,33 @@ impl AnimationPoseLod {
             pose: Vec::new(),
             tier: None,
             skipped: 0,
+            hysteresis: 0.,
         })
+    }
+
+    /// Set a distance margin around each boundary to prevent rapid tier switching.
+    pub fn set_hysteresis(&mut self, margin: f32) -> Result<(), String> {
+        let [near, far] = self.settings.distances;
+        if !margin.is_finite() || margin < 0. || margin >= near || margin * 2. >= far - near {
+            return Err("Invalid animation LOD hysteresis".into());
+        }
+        self.hysteresis = margin;
+        Ok(())
+    }
+
+    fn select_tier(&self, distance: f32) -> usize {
+        let [near, far] = self.settings.distances;
+        let h = self.hysteresis;
+        match self.tier {
+            Some(0) if distance < near + h => 0,
+            Some(1) if distance < near - h => 0,
+            Some(1) if distance < far + h => 1,
+            Some(2) if distance >= far - h => 2,
+            Some(2) if distance >= near - h => 1,
+            _ if distance < near => 0,
+            _ if distance < far => 1,
+            _ => 2,
+        }
     }
 
     pub fn reset(&mut self) {
@@ -63,13 +90,7 @@ impl AnimationPoseLod {
         if !distance.is_finite() || distance < 0. {
             return Err("Invalid animation distance".into());
         }
-        let tier = if distance < self.settings.distances[0] {
-            0
-        } else if distance < self.settings.distances[1] {
-            1
-        } else {
-            2
-        };
+        let tier = self.select_tier(distance);
         let mut next = player.clone();
         let events = next.advance_with_events(elapsed, clip)?;
         let sample = self.tier != Some(tier) || self.skipped >= self.settings.intervals[tier] - 1;
@@ -89,6 +110,26 @@ impl AnimationPoseLod {
 mod tests {
     use super::*;
     use gana_core::{AnimationTrack, Interpolation, Joint, Keyframe, TrackProperty};
+
+    #[test]
+    fn hysteresis_retains_tiers_until_crossing_the_margin() {
+        let mut lod = AnimationPoseLod::new(PoseLodSettings::default()).unwrap();
+        lod.set_hysteresis(2.).unwrap();
+        lod.tier = Some(0);
+        assert_eq!(lod.select_tier(21.), 0);
+        assert_eq!(lod.select_tier(22.), 1);
+        lod.tier = Some(1);
+        assert_eq!(lod.select_tier(19.), 1);
+        assert_eq!(lod.select_tier(17.), 0);
+        assert_eq!(lod.select_tier(61.), 1);
+        assert_eq!(lod.select_tier(63.), 2);
+        lod.tier = Some(2);
+        assert_eq!(lod.select_tier(59.), 2);
+        assert_eq!(lod.select_tier(57.), 1);
+        assert_eq!(lod.select_tier(0.), 0);
+        assert!(lod.set_hysteresis(f32::NAN).is_err());
+        assert!(lod.set_hysteresis(25.).is_err());
+    }
 
     #[test]
     fn skips_pose_work_without_losing_events_and_resamples_on_tier_change() {

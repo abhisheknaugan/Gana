@@ -877,6 +877,11 @@
         "name": "Preview local light selection",
         "checks": [
             {
+              "name": "Pack cluster light lists into contiguous upload buffers",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/light_clusters.rs#packed_lists_preserve_cell_order_and_light_types"
+            },
+            {
               "name": "Build bounded runtime light clusters",
               "status": "done",
               "evidence": "crates/gana_runtime/src/light_clusters.rs#assigns_intersecting_lights_and_rejects_outside_queries"
@@ -1130,6 +1135,11 @@
       {
         "name": "GPU instancing",
         "checks": [
+            {
+              "name": "Track changed instance upload ranges and removed buffers",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/render_batches.rs#upload_tracker_reports_changed_ranges_and_removals"
+            },
             {
               "name": "Prepare runtime batches by mesh, material and winding",
               "status": "done",
@@ -2144,6 +2154,11 @@
         "name": "Distance-based simulation",
         "checks": [
             {
+              "name": "Reconcile scene simulation registrations without resetting existing schedules",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/scene_simulation.rs#reconciles_registered_objects_without_resetting_existing_schedules"
+            },
+            {
               "name": "Schedule registered scene objects using world transforms",
               "status": "done",
               "evidence": "crates/gana_runtime/src/scene_simulation.rs#follows_parent_motion_and_requires_explicit_removal"
@@ -2216,6 +2231,11 @@
       {
         "name": "Animation playback",
         "checks": [
+            {
+              "name": "Stabilize pose LOD transitions with configurable distance margins",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/animation_lod.rs#hysteresis_retains_tiers_until_crossing_the_margin"
+            },
             {
               "name": "Reduce pose sampling by distance while preserving events",
               "status": "done",

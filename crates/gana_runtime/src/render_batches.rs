@@ -1,6 +1,7 @@
 use crate::MeshLodSelector;
 use gana_core::{Affine, Material, Scene};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderInstance {
@@ -15,6 +16,84 @@ pub struct RenderBatch {
     pub material: Option<Material>,
     pub mirrored: bool,
     pub instances: Vec<RenderInstance>,
+}
+
+/// Identifies a batch buffer across frames. Chunk distinguishes batches split by the instance limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct InstanceBufferKey {
+    pub mesh: u64,
+    pub material: Option<[u32; 6]>,
+    pub mirrored: bool,
+    pub chunk: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum InstanceBufferUpdate {
+    Write {
+        key: InstanceBufferKey,
+        length: usize,
+        ranges: Vec<Range<usize>>,
+    },
+    Remove(InstanceBufferKey),
+}
+
+/// Tracks changed instance slots for a renderer. Ranges refer to the current batch's instances.
+#[derive(Default)]
+pub struct InstanceUploadTracker {
+    previous: BTreeMap<InstanceBufferKey, Vec<RenderInstance>>,
+}
+
+impl InstanceUploadTracker {
+    pub fn clear(&mut self) {
+        self.previous.clear();
+    }
+
+    pub fn update(&mut self, batches: &[RenderBatch]) -> Vec<InstanceBufferUpdate> {
+        let mut next = BTreeMap::new();
+        let mut chunks = BTreeMap::new();
+        let mut updates = Vec::new();
+        for batch in batches {
+            let group = (
+                batch.mesh,
+                batch.material.map(|m| m.factors().map(f32::to_bits)),
+                batch.mirrored,
+            );
+            let chunk = chunks.entry(group).or_insert(0);
+            let key = InstanceBufferKey {
+                mesh: group.0,
+                material: group.1,
+                mirrored: group.2,
+                chunk: *chunk,
+            };
+            *chunk += 1;
+            let old = self.previous.get(&key);
+            let mut ranges = Vec::new();
+            let mut start = None;
+            for (i, instance) in batch.instances.iter().enumerate() {
+                if old.and_then(|v| v.get(i)) != Some(instance) {
+                    start.get_or_insert(i);
+                } else if let Some(begin) = start.take() {
+                    ranges.push(begin..i);
+                }
+            }
+            if let Some(begin) = start {
+                ranges.push(begin..batch.instances.len());
+            }
+            if old.is_none_or(|v| v.len() != batch.instances.len()) || !ranges.is_empty() {
+                updates.push(InstanceBufferUpdate::Write {
+                    key,
+                    length: batch.instances.len(),
+                    ranges,
+                });
+            }
+            next.insert(key, batch.instances.clone());
+        }
+        for key in self.previous.keys().filter(|key| !next.contains_key(key)) {
+            updates.push(InstanceBufferUpdate::Remove(*key));
+        }
+        self.previous = next;
+        updates
+    }
 }
 
 #[derive(Default)]
@@ -94,6 +173,56 @@ impl RenderBatcher {
 mod tests {
     use super::*;
     use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+    #[test]
+    fn upload_tracker_reports_changed_ranges_and_removals() {
+        let mut batches = vec![RenderBatch {
+            mesh: 1,
+            material: None,
+            mirrored: false,
+            instances: (0..4)
+                .map(|object| RenderInstance {
+                    object,
+                    world: Affine::default(),
+                })
+                .collect(),
+        }];
+        let mut tracker = InstanceUploadTracker::default();
+        let key = InstanceBufferKey {
+            mesh: 1,
+            material: None,
+            mirrored: false,
+            chunk: 0,
+        };
+        assert_eq!(
+            tracker.update(&batches),
+            [InstanceBufferUpdate::Write {
+                key,
+                length: 4,
+                ranges: std::iter::once(0..4).collect()
+            }]
+        );
+        assert!(tracker.update(&batches).is_empty());
+        batches[0].instances[1].world.translation[0] = 1.;
+        batches[0].instances[3].world.translation[0] = 2.;
+        assert_eq!(
+            tracker.update(&batches),
+            [InstanceBufferUpdate::Write {
+                key,
+                length: 4,
+                ranges: vec![1..2, 3..4]
+            }]
+        );
+        batches[0].instances.pop();
+        assert_eq!(
+            tracker.update(&batches),
+            [InstanceBufferUpdate::Write {
+                key,
+                length: 3,
+                ranges: vec![]
+            }]
+        );
+        assert_eq!(tracker.update(&[]), [InstanceBufferUpdate::Remove(key)]);
+    }
     #[test]
     fn separates_mirrored_overrides_and_limits_batches() {
         let mut scene = Scene::default();
