@@ -1,11 +1,26 @@
 use gana_runtime::{UiContent, UiDocument, UiLayout, UiLength, UiNode, UiTree};
 
+#[derive(Clone)]
+struct Snapshot {
+    document: UiDocument,
+    selected: u64,
+}
+
+struct Drag {
+    before: Snapshot,
+    start: [f32; 2],
+    offset: [f32; 2],
+}
+
 /// Editable copy. Binding takes a validated snapshot into the scene.
 pub struct UiEditor {
     pub document: UiDocument,
     pub selected: u64,
     pub active: bool,
     preview: Option<UiTree>,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    drag: Option<Drag>,
 }
 
 impl Default for UiEditor {
@@ -18,6 +33,9 @@ impl Default for UiEditor {
             selected: 1,
             active: false,
             preview: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            drag: None,
         }
     }
 }
@@ -36,7 +54,99 @@ impl UiEditor {
             selected,
             active: true,
             preview: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            drag: None,
         })
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            document: self.document.clone(),
+            selected: self.selected,
+        }
+    }
+
+    fn record(&mut self, before: Snapshot) {
+        if before.document == self.document {
+            return;
+        }
+        if self.undo.len() == 32 {
+            self.undo.remove(0);
+        }
+        self.undo.push(before);
+        self.redo.clear();
+        self.preview = None;
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.document = snapshot.document;
+        self.selected = snapshot.selected;
+        self.preview = None;
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(previous) = self.undo.pop() else {
+            return false;
+        };
+        self.redo.push(self.snapshot());
+        self.restore(previous);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push(self.snapshot());
+        self.restore(next);
+        true
+    }
+
+    pub fn begin_drag(&mut self, point: [f32; 2]) -> bool {
+        if self.drag.is_some() || self.select_at(point).is_none() {
+            return false;
+        }
+        let Some(node) = self.selected_node().filter(|node| node.parent.is_some()) else {
+            return false;
+        };
+        self.drag = Some(Drag {
+            before: self.snapshot(),
+            start: point,
+            offset: node.offset,
+        });
+        true
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    pub fn drag_to(&mut self, point: [f32; 2]) {
+        let Some(drag) = &self.drag else { return };
+        if !point.iter().all(|v| v.is_finite()) {
+            return;
+        }
+        if let Some(node) = self
+            .document
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == self.selected)
+        {
+            node.offset = std::array::from_fn(|i| {
+                (drag.offset[i] + point[i] - drag.start[i]).clamp(-1e6, 1e6)
+            });
+            self.preview = None;
+        }
+    }
+
+    pub fn end_drag(&mut self, cancel: bool) {
+        let Some(drag) = self.drag.take() else { return };
+        if cancel {
+            self.restore(drag.before);
+        } else {
+            self.record(drag.before);
+        }
     }
 
     pub fn layout_preview(&mut self, width: f32, height: f32) -> Result<(), String> {
@@ -62,6 +172,7 @@ impl UiEditor {
     }
 
     pub fn add(&mut self, content: UiContent) -> Result<u64, String> {
+        let before = self.snapshot();
         let selected = self.selected_node().ok_or("Select a UI node")?;
         let parent = if matches!(selected.content, UiContent::Panel) {
             selected.id
@@ -95,7 +206,7 @@ impl UiEditor {
             return Err(error);
         }
         self.selected = id;
-        self.preview = None;
+        self.record(before);
         Ok(id)
     }
 
@@ -113,6 +224,7 @@ impl UiEditor {
     }
 
     pub fn delete(&mut self) -> Result<(), String> {
+        let before = self.snapshot();
         let parent = self
             .selected_node()
             .and_then(|n| n.parent)
@@ -131,11 +243,12 @@ impl UiEditor {
         }
         self.document.nodes.retain(|n| !removed.contains(&n.id));
         self.selected = parent;
-        self.preview = None;
+        self.record(before);
         Ok(())
     }
 
     pub fn cycle_layout(&mut self) -> Result<(), String> {
+        let before = self.snapshot();
         let node = self
             .document
             .nodes
@@ -150,7 +263,7 @@ impl UiEditor {
             UiLayout::Row => UiLayout::Column,
             UiLayout::Column => UiLayout::Overlay,
         };
-        self.preview = None;
+        self.record(before);
         Ok(())
     }
 
@@ -162,6 +275,7 @@ impl UiEditor {
     }
 
     pub fn set_text(&mut self, text: String) -> Result<(), String> {
+        let before = self.snapshot();
         let node = self
             .document
             .nodes
@@ -182,7 +296,7 @@ impl UiEditor {
                 .content = old;
             return Err(error);
         }
-        self.preview = None;
+        self.record(before);
         Ok(())
     }
 
@@ -202,6 +316,7 @@ impl UiEditor {
     }
 
     pub fn set_value(&mut self, field: usize, value: f32) -> Result<(), String> {
+        let before = self.snapshot();
         let node = self
             .document
             .nodes
@@ -226,11 +341,12 @@ impl UiEditor {
                 .unwrap() = old;
             return Err(error);
         }
-        self.preview = None;
+        self.record(before);
         Ok(())
     }
 
     pub fn toggle(&mut self, enabled: bool) -> Result<(), String> {
+        let before = self.snapshot();
         let node = self
             .document
             .nodes
@@ -242,7 +358,7 @@ impl UiEditor {
         } else {
             node.visible = !node.visible;
         }
-        self.preview = None;
+        self.record(before);
         Ok(())
     }
 }
@@ -279,5 +395,26 @@ mod tests {
         assert!(editor.preview().is_none());
         editor.layout_preview(500., 300.).unwrap();
         assert_eq!(editor.select_at([80., 10.]), Some(1));
+    }
+
+    #[test]
+    fn drag_is_one_undo_step_and_cancel_restores_document() {
+        let mut editor = UiEditor::default();
+        editor.add(UiContent::Button("Play".into())).unwrap();
+        editor.layout_preview(500., 300.).unwrap();
+        assert!(editor.begin_drag([10., 10.]));
+        editor.drag_to([20., 20.]);
+        editor.drag_to([40., 30.]);
+        editor.end_drag(false);
+        assert_eq!(editor.value(2), Some(30.));
+        assert_eq!(editor.value(3), Some(20.));
+        assert!(editor.undo());
+        assert_eq!(editor.value(2), Some(0.));
+        assert!(editor.redo());
+        editor.layout_preview(500., 300.).unwrap();
+        assert!(editor.begin_drag([40., 30.]));
+        editor.drag_to([80., 70.]);
+        editor.end_drag(true);
+        assert_eq!(editor.value(2), Some(30.));
     }
 }

@@ -118,3 +118,5 @@ Open and save standalone .gana-ui documents with the UI document commands. Bind 
 Select a UI button, then search for Add graph UI click event. Connect its execution output to an action and bind both the UI and graph to the scene. Run graph UI click previews the selected button event. The graph value editor can change the button ID.
 
 UI editing opens a visual preview over the viewport. Click a visible node to select it. Toggle UI preview hides or restores the overlay. Changes refresh the preview immediately. The preview uses the current viewport size.
+
+Drag a selected UI node in the preview to change its offset. Escape cancels the drag. Ctrl+Z and Ctrl+Y undo and redo UI document edits while the preview is active. Toggle UI preview off to return to scene undo.

@@ -2601,6 +2601,11 @@
             "evidence": "crates/gana_editor/src/ui_editor.rs#preview_selects_visible_nodes_and_refreshes_after_edits"
           },
           {
+            "name": "UI preview dragging and undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/ui_editor.rs#drag_is_one_undo_step_and_cancel_restores_document"
+          },
+          {
             "name": "Implement, test and document UI designer",
             "status": "todo"
           }

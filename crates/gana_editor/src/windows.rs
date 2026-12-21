@@ -1506,6 +1506,22 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::BrushSmaller => e.adjust_terrain_brush(1. / 1.5),
         Command::Duplicate => e.duplicate(),
         Command::Delete => e.delete(),
+        Command::Undo if e.ui.active => {
+            e.status = if e.ui.undo() {
+                "UI edit undone"
+            } else {
+                "No UI edits to undo"
+            }
+            .into();
+        }
+        Command::Redo if e.ui.active => {
+            e.status = if e.ui.redo() {
+                "UI edit redone"
+            } else {
+                "No UI edits to redo"
+            }
+            .into();
+        }
         Command::Undo => e.undo(),
         Command::Redo => e.redo(),
         Command::Focus => e.focus(),
@@ -3017,6 +3033,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.toggle_play_pause();
             }
         }
+        if msg == KEY && wp == 27 && e.ui.dragging() {
+            e.ui.end_drag(true);
+            ReleaseCapture();
+            e.status = "UI drag cancelled".into();
+            invalidate(hwnd);
+            return true;
+        }
+        if msg == KEY && e.ui.dragging() {
+            return true;
+        }
         match msg {
             PANEL_SYNC => {}
             PANEL_CLOSE => {
@@ -3055,9 +3081,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         .contains(&x)
                     && (TOP..h - BOTTOM).contains(&y)
                 {
-                    if let Some(id) =
-                        e.ui.select_at([(x - geometry.viewport_x) as f32, (y - TOP) as f32])
-                    {
+                    e.commit_edit();
+                    let point = [(x - geometry.viewport_x) as f32, (y - TOP) as f32];
+                    if e.ui.begin_drag(point) {
+                        SetCapture(hwnd);
+                        e.status = format!("Selected UI node {} (drag to move)", e.ui.selected);
+                        invalidate(hwnd);
+                    } else if let Some(id) = e.ui.select_at(point) {
                         e.status = format!("Selected UI node {id}");
                         invalidate(hwnd);
                     }
@@ -3170,6 +3200,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             UP => {
+                if e.ui.dragging() {
+                    e.ui.end_drag(false);
+                    ReleaseCapture();
+                    e.status = "UI node moved".into();
+                }
                 if e.graph.dragging() {
                     e.graph.end_drag();
                     ReleaseCapture();
@@ -3228,6 +3263,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             MOVE => {
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
+                if e.ui.dragging() {
+                    let geometry = e.dock.geometry_in(w, h);
+                    e.ui.drag_to([(x - geometry.viewport_x) as f32, (y - TOP) as f32]);
+                    invalidate(hwnd);
+                    return true;
+                }
                 if e.graph.dragging() {
                     let geometry = e.dock.geometry_in(w, h);
                     e.graph
@@ -3362,6 +3403,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             CAPTURE_CHANGED | KILL_FOCUS => {
+                e.ui.end_drag(true);
                 e.graph.end_drag();
                 win.terrain_stroke = None;
                 if let Some((original, _, _)) = win.float_drag.take() {
@@ -3604,6 +3646,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         e.graph.redo();
                     } else {
                         e.graph.undo();
+                    }
+                } else if e.ui.active && e.edit.is_none() && ctrl && (wp == 90 || wp == 89) {
+                    if wp == 89 || shift {
+                        e.ui.redo();
+                    } else {
+                        e.ui.undo();
                     }
                 } else if e.graph.active && !ctrl {
                     match wp {
