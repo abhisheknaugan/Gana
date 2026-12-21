@@ -3161,6 +3161,11 @@
               "evidence": "crates/gana_runtime/src/particles.rs#particles_inherit_emitter_motion"
             },
           {
+      "name": "Restart deterministic emitters and drain stopped effects",
+      "status": "done",
+      "evidence": "crates/gana_runtime/src/particles.rs#restart_replays_seed_and_stop_drains_particles"
+    },
+    {
             "name": "Bounded deterministic CPU particle emitters",
             "status": "done",
             "evidence": "crates/gana_runtime/src/particles.rs#deterministic_fixed_steps_and_bounded_capacity"

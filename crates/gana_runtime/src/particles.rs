@@ -107,6 +107,7 @@ pub struct ParticleStep {
 pub struct ParticleEmitter {
     settings: EmitterSettings,
     particles: Vec<Particle>,
+    seed: u64,
     random: u64,
     emission: f64,
     accumulator: f64,
@@ -119,12 +120,36 @@ impl ParticleEmitter {
         Ok(Self {
             settings,
             particles: Vec::with_capacity(capacity),
+            seed: seed.max(1),
             random: seed.max(1),
             emission: 0.,
             accumulator: 0.,
             emitting: true,
         })
     }
+    /// Stop spawning new particles. Existing particles continue to age and drain.
+    pub fn stop(&mut self) {
+        self.emitting = false;
+    }
+
+    /// Resume emission without disturbing live particles or the random sequence.
+    pub fn resume(&mut self) {
+        self.emitting = true;
+    }
+
+    /// Clear the pool and restart the original deterministic sequence.
+    pub fn restart(&mut self) {
+        self.particles.clear();
+        self.random = self.seed;
+        self.emission = 0.;
+        self.accumulator = 0.;
+        self.emitting = true;
+    }
+
+    pub fn live_count(&self) -> usize {
+        self.particles.len()
+    }
+
     fn random(&mut self) -> f32 {
         let mut x = self.random;
         x ^= x << 13;
@@ -265,6 +290,38 @@ impl ParticleEmitter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restart_replays_seed_and_stop_drains_particles() {
+        let mut emitter = ParticleEmitter::new(
+            EmitterSettings {
+                rate: 120.,
+                lifetime: [0.05, 0.05],
+                ..Default::default()
+            },
+            42,
+        )
+        .unwrap();
+        emitter.advance(0.025, [0.; 3]).unwrap();
+        let mut original = Vec::new();
+        emitter.instances(&mut original);
+        assert!(!original.is_empty());
+        emitter.stop();
+        let count = emitter.live_count();
+        let step = emitter.advance(0.01, [0.; 3]).unwrap();
+        assert_eq!(step.spawned, 0);
+        assert!(emitter.live_count() <= count);
+        emitter.advance(0.1, [0.; 3]).unwrap();
+        assert_eq!(emitter.live_count(), 0);
+        emitter.restart();
+        emitter.advance(0.025, [0.; 3]).unwrap();
+        let mut replay = Vec::new();
+        emitter.instances(&mut replay);
+        assert_eq!(original, replay);
+        emitter.stop();
+        emitter.resume();
+        assert!(emitter.emitting);
+    }
+
     #[test]
     fn particles_inherit_emitter_motion() {
         let settings = EmitterSettings {

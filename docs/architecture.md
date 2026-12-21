@@ -777,3 +777,7 @@ Run the Windows release editor with `--post-bench` to measure the synthetic PBR 
 Two local runs on NVIDIA OpenGL 4.6.0 621.14 with an 1184x741 editor window measured medians of 0.315/0.352 ms direct, 0.353/0.358 ms Performance, 0.380/0.354 ms FXAA low and 0.353/0.394 ms FXAA high. This small scene is too light and the results too variable to establish a performance advantage. Measure representative worlds on target hardware before selecting a default.
 
 The editor contact-shading preview accepts session-only radius and strength uniforms. Its depth-based approximation affects the composited scene color, including emission. It remains excluded from play and player rendering.
+
+## Particle emitter lifecycle
+
+The runtime particle pool uses fixed simulation steps and a seeded random sequence. Stop prevents new emission while existing particles drain. Resume retains the sequence and fractional emission. Restart clears the pool and timing state and replays the original seed. These controls are runtime APIs; scene authoring and rendering integration remain open.
