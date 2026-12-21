@@ -613,7 +613,7 @@ The Windows player captures relative mouse movement after a click. Escape releas
 
 ## Graph visibility
 
-A Set visibility node takes an object ID and a boolean. During play it changes the object's rendering and shadow casting. Colliders remain active. Missing object IDs are rejected when the graph starts.
+A Set visibility node takes an object ID and a boolean. During play it changes the object's rendering and shadow casting. Colliders remain active and can block rays. Hidden objects do not receive targeted interaction events. Missing object IDs are rejected when the graph starts.
 
 ## Player interaction
 
@@ -625,7 +625,7 @@ Toggle mesh ray collider registers an imported static mesh for ray queries. The 
 
 ## Object interaction
 
-On interact with object runs when the player presses E while looking at that object's box or mesh ray collider within three metres. Terrain can block the ray. Set the object ID in the graph node.
+On interact with object runs when the player presses E while looking at a visible object's box or mesh ray collider within three metres. Terrain and closer colliders can block the ray. Set the object ID in the graph node.
 
 ## Player HUD
 

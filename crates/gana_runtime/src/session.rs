@@ -256,7 +256,9 @@ impl PlaySession {
             if interact {
                 emitted.extend(program.run(GraphEvent::Interact, state)?);
                 if let Some(target) = self.interaction_target(feet)? {
-                    emitted.extend(program.run(GraphEvent::InteractObject(target), state)?);
+                    if state.object_visible(target) {
+                        emitted.extend(program.run(GraphEvent::InteractObject(target), state)?);
+                    }
                 }
             }
             if signals.len() + emitted.len() > MAX_PENDING_TRIGGERS {
@@ -658,7 +660,7 @@ mod tests {
 
     #[test]
     fn object_interaction_requires_a_visible_in_reach_collider() {
-        use crate::{ExecLink, ExecPort, GraphNode, NodeKind};
+        use crate::{DataLink, ExecLink, ExecPort, GraphNode, NodeKind};
         use gana_core::{BoxCollider, SceneObject, Transform};
         let mut scene = Scene::default();
         scene.objects.push(SceneObject {
@@ -696,7 +698,7 @@ mod tests {
             }],
             data: vec![],
         };
-        let graph = Graph::decode(&graph.encode().unwrap()).unwrap();
+        let mut graph = Graph::decode(&graph.encode().unwrap()).unwrap();
         let mut play =
             PlaySession::new_with_colliders(&scene, [0.; 3], &scene.box_colliders).unwrap();
         play.attach_graph(&graph).unwrap();
@@ -714,6 +716,39 @@ mod tests {
         play.advance(1. / 60.).unwrap();
         assert!(play.drain_graph_signals().is_empty());
         assert!(play.set_view_direction(0., f32::NAN).is_err());
+        graph.nodes.extend([
+            GraphNode {
+                id: 3,
+                kind: NodeKind::Start,
+            },
+            GraphNode {
+                id: 4,
+                kind: NodeKind::SetVisible(1),
+            },
+            GraphNode {
+                id: 5,
+                kind: NodeKind::Bool(false),
+            },
+        ]);
+        graph.exec.push(ExecLink {
+            from: 3,
+            port: ExecPort::Next,
+            to: 4,
+        });
+        graph.data.push(DataLink {
+            from: 5,
+            to: 4,
+            input: 0,
+        });
+        play.attach_graph(&graph).unwrap();
+        play.set_view_direction(0., 0.).unwrap();
+        assert!(!play.object_visible(1));
+        assert_eq!(play.interaction_target([0.; 3]).unwrap(), Some(1));
+        assert!(!play.interaction_prompt().unwrap());
+        play.input().set_key(69, false);
+        play.input().set_key(69, true);
+        play.advance(1. / 60.).unwrap();
+        assert!(play.drain_graph_signals().is_empty());
     }
 
     #[test]

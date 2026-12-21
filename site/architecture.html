@@ -327,13 +327,13 @@
 <h2 id="standalone-mouse-look">Standalone mouse look</h2>
 <p>The Windows player captures relative mouse movement after a click. Escape releases the mouse, and a second press closes the player. Focus loss and pause release capture. Right-drag remains available if raw input registration fails.</p>
 <h2 id="graph-visibility">Graph visibility</h2>
-<p>A Set visibility node takes an object ID and a boolean. During play it changes the object&#x27;s rendering and shadow casting. Colliders remain active. Missing object IDs are rejected when the graph starts.</p>
+<p>A Set visibility node takes an object ID and a boolean. During play it changes the object&#x27;s rendering and shadow casting. Colliders remain active and can block rays. Hidden objects do not receive targeted interaction events. Missing object IDs are rejected when the graph starts.</p>
 <h2 id="player-interaction">Player interaction</h2>
 <p>The On interact node runs once when the player presses E. A press between simulation ticks is queued. Connect it to actions such as Set visibility. The event is global to the scene.</p>
 <h2 id="authored-mesh-ray-colliders">Authored mesh ray colliders</h2>
 <p>Toggle mesh ray collider registers an imported static mesh for ray queries. The setting saves with the scene and loads into play. Mesh ray colliders do not provide character or rigid body collision. Use box colliders for those cases.</p>
 <h2 id="object-interaction">Object interaction</h2>
-<p>On interact with object runs when the player presses E while looking at that object&#x27;s box or mesh ray collider within three metres. Terrain can block the ray. Set the object ID in the graph node.</p>
+<p>On interact with object runs when the player presses E while looking at a visible object&#x27;s box or mesh ray collider within three metres. Terrain and closer colliders can block the ray. Set the object ID in the graph node.</p>
 <h2 id="player-hud">Player HUD</h2>
 <p>The standalone player shows a crosshair and an interaction prompt for targeted graph events. Both overlays can be toggled in the editor and are saved with the scene.</p>
 <h2 id="windows-audio-preview">Windows audio preview</h2>
