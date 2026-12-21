@@ -505,6 +505,16 @@
             "evidence": "crates/gana_assets/src/obj.rs#compatibility_reports_ignored_geometry_and_material_features"
           },
           {
+            "name": "Import OBJ emissive and tangent normal maps",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#obj_surface_maps_survive_cache_and_scene_and_require_uvs"
+          },
+          {
+            "name": "Compare rendered OBJ surface maps",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--obj-surface-smoke-test"
+          },
+          {
             "name": "Cache converted OBJ products",
             "status": "done",
             "evidence": "crates/gana_assets/src/obj.rs#obj_cache_tracks_source_material_and_texture_changes"

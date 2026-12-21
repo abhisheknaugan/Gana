@@ -1,0 +1,7 @@
+newmtl Surface
+Kd 0.7 0.7 0.7
+Ke 0.3 0.1 0.02
+Pr 0.6
+map_Kd paving.png
+map_Ke obj-emission.png
+norm obj-normal.png

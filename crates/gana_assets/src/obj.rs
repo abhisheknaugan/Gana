@@ -3,7 +3,7 @@ use super::{
     digest, png, read_file, source_name, DependencyInspection, ImportNotice, MAX_FILE,
     MAX_TRIANGLES, MAX_VERTICES,
 };
-use gana_core::{Material, Mesh, MeshAsset, Texture};
+use gana_core::{Material, Mesh, MeshAsset, NormalTexture, SurfaceTextures, Texture};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 
@@ -58,7 +58,7 @@ pub fn inspect_obj_dependencies(path: &Path) -> Result<Vec<DependencyInspection>
         let prefix = library.rsplit_once('/').map(|(dir, _)| dir);
         for line in data.lines() {
             let (op, arg) = statement(line);
-            if op == "map_Kd" {
+            if matches!(op, "map_Kd" | "map_Ke" | "norm") {
                 relative(arg)?;
                 let name = prefix.map_or_else(|| arg.to_owned(), |dir| format!("{dir}/{arg}"));
                 paths.insert(name);
@@ -167,7 +167,7 @@ pub(super) fn snapshot_obj(bytes: &[u8], base: &Path) -> Result<BTreeMap<String,
             .lines()
             .filter_map(|line| {
                 let (op, arg) = statement(line);
-                (op == "map_Kd").then(|| arg.to_owned())
+                matches!(op, "map_Kd" | "map_Ke" | "norm").then(|| arg.to_owned())
             })
             .collect();
         for map in maps {
@@ -260,13 +260,13 @@ pub fn inspect_obj_compatibility(path: &Path) -> Result<Vec<ImportNotice>, Strin
         for (i, line) in data.lines().enumerate() {
             let (op, arg) = statement(line);
             let location = format!("{library}, line {}", i + 1);
-            if op == "map_Kd" && arg.starts_with('-') {
+            if matches!(op, "map_Kd" | "map_Ke" | "norm") && arg.starts_with('-') {
                 add(
                     location,
                     "map-options".into(),
-                    "Diffuse texture options are unsupported".into(),
+                    "MTL texture options are unsupported".into(),
                 );
-            } else if (op.starts_with("map_") && op != "map_Kd")
+            } else if (op.starts_with("map_") && !matches!(op, "map_Kd" | "map_Ke"))
                 || matches!(
                     op,
                     "bump" | "disp" | "decal" | "refl" | "Tr" | "Tf" | "Ni" | "Ks"
@@ -414,6 +414,8 @@ struct ObjMaterials {
     materials: Vec<Material>,
     textures: Vec<Texture>,
     slots: Vec<Option<u32>>,
+    emissive: Vec<Option<u32>>,
+    normals: Vec<Option<NormalTexture>>,
     texture_ids: BTreeMap<String, u32>,
 }
 
@@ -422,8 +424,40 @@ impl ObjMaterials {
         Self {
             materials: vec![Material::default()],
             slots: vec![None],
+            emissive: vec![None],
+            normals: vec![None],
             ..Self::default()
         }
+    }
+    fn texture(&mut self, files: ObjFiles<'_>, library: &str, arg: &str) -> Result<u32, String> {
+        if arg.starts_with('-') {
+            return Err("MTL texture options are unsupported".into());
+        }
+        let image = child_name(library, arg)?;
+        if !Path::new(&image)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+        {
+            return Err("Only PNG MTL textures are supported".into());
+        }
+        if let Some(&id) = self.texture_ids.get(&image) {
+            return Ok(id);
+        }
+        let texture = png::decode(&files.read(&image, MAX_FILE)?)?;
+        if self
+            .textures
+            .iter()
+            .map(|t| t.pixels().len())
+            .sum::<usize>()
+            .saturating_add(texture.pixels().len())
+            > gana_core::MAX_TEXTURE_BYTES
+        {
+            return Err("OBJ texture budget exceeded".into());
+        }
+        let id = self.textures.len() as u32;
+        self.textures.push(texture);
+        self.texture_ids.insert(image, id);
+        Ok(id)
     }
     fn load(&mut self, files: ObjFiles<'_>, library: &str) -> Result<(), String> {
         let data = String::from_utf8(files.read(library, 4 * 1024 * 1024)?)
@@ -439,6 +473,8 @@ impl ObjMaterials {
                 self.names.insert(arg.into(), i);
                 self.materials.push(Material::default());
                 self.slots.push(None);
+                self.emissive.push(None);
+                self.normals.push(None);
                 current = Some(i);
             } else if let Some(i) = current {
                 match op {
@@ -463,37 +499,15 @@ impl ObjMaterials {
                         let [v] = values(arg)?;
                         self.materials[i].base_color[3] = v;
                     }
-                    "map_Kd" => {
-                        if arg.starts_with('-') {
-                            return Err("MTL texture options are unsupported".into());
-                        }
-                        let image = child_name(library, arg)?;
-                        if !Path::new(&image)
-                            .extension()
-                            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
-                        {
-                            return Err("Only PNG MTL diffuse textures are supported".into());
-                        }
-                        let id = if let Some(&id) = self.texture_ids.get(&image) {
-                            id
-                        } else {
-                            let texture = png::decode(&files.read(&image, MAX_FILE)?)?;
-                            if self
-                                .textures
-                                .iter()
-                                .map(|t| t.pixels().len())
-                                .sum::<usize>()
-                                .saturating_add(texture.pixels().len())
-                                > gana_core::MAX_TEXTURE_BYTES
-                            {
-                                return Err("OBJ texture budget exceeded".into());
-                            }
-                            let id = self.textures.len() as u32;
-                            self.textures.push(texture);
-                            self.texture_ids.insert(image, id);
-                            id
-                        };
-                        self.slots[i] = Some(id);
+                    "map_Kd" => self.slots[i] = Some(self.texture(files, library, arg)?),
+                    "map_Ke" => self.emissive[i] = Some(self.texture(files, library, arg)?),
+                    // The common norm extension explicitly denotes a tangent-space normal map.
+                    // Height maps declared with bump or map_Bump are not treated as normals.
+                    "norm" => {
+                        self.normals[i] = Some(NormalTexture {
+                            texture: self.texture(files, library, arg)?,
+                            scale: 1.,
+                        })
                     }
                     _ => {}
                 }
@@ -625,10 +639,11 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
         };
         parse().map_err(|e| format!("OBJ line {}: {e}", line_no + 1))?;
     }
-    if missing_uv_materials
-        .iter()
-        .any(|&i| materials.slots[i].is_some())
-    {
+    if missing_uv_materials.iter().any(|&i| {
+        materials.slots[i].is_some()
+            || materials.emissive[i].is_some()
+            || materials.normals[i].is_some()
+    }) {
         return Err("Textured OBJ faces require UV coordinates".into());
     }
     // Accumulate area-weighted normals by source position and smoothing group.
@@ -667,6 +682,16 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
     }
     if !materials.textures.is_empty() {
         mesh = mesh.with_textures(texcoords, materials.textures, materials.slots)?;
+        mesh = mesh.with_normal_textures(materials.normals)?;
+        let surface = materials
+            .emissive
+            .into_iter()
+            .map(|emissive| SurfaceTextures {
+                emissive,
+                occlusion: None,
+            })
+            .collect();
+        mesh = mesh.with_surface_textures(surface)?;
     }
     MeshAsset::new(source_name(path), mesh)
 }
@@ -868,5 +893,42 @@ mod tests {
         let sample =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/courtyard.obj");
         assert!(inspect_obj_compatibility(&sample).unwrap().is_empty());
+    }
+
+    #[test]
+    fn obj_surface_maps_survive_cache_and_scene_and_require_uvs() {
+        use super::super::{import_obj_cached, CacheState};
+        let dir = Temp::new();
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+        std::fs::copy(examples.join("paving.png"), dir.0.join("surface.png")).unwrap();
+        std::fs::write(
+            dir.0.join("model.mtl"),
+            "newmtl Glow\nKe 0.2 0.4 0.8\nmap_Ke surface.png\nnorm surface.png\n",
+        )
+        .unwrap();
+        let source = "mtllib model.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Glow\nf 1/1 2/2 3/3\n";
+        let path = dir.write(source);
+        let cache = dir.0.join("cache");
+        let built = import_obj_cached(&path, &cache).unwrap();
+        assert_eq!(built.state, CacheState::Built);
+        let mesh = &built.asset.mesh;
+        assert_eq!(mesh.textures().len(), 1);
+        assert_eq!(mesh.surface_textures()[1].emissive, Some(0));
+        assert_eq!(mesh.normal_textures()[1].unwrap().texture, 0);
+        let hit = import_obj_cached(&path, &cache).unwrap();
+        assert_eq!(hit.state, CacheState::Hit);
+        assert_eq!(hit.asset, built.asset);
+        assert!(inspect_obj_dependencies(&path)
+            .unwrap()
+            .iter()
+            .any(|d| d.uri == "surface.png"));
+        let mut scene = gana_core::Scene::default();
+        scene.add_asset(hit.asset).unwrap();
+        assert_eq!(
+            gana_core::scene_io::decode(&gana_core::scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
+        dir.write(&source.replace("f 1/1 2/2 3/3", "f 1 2 3"));
+        assert!(import_obj(&path).is_err());
     }
 }

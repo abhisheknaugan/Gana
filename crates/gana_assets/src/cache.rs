@@ -222,7 +222,7 @@ pub fn import_obj_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, 
     let bytes = read_file(path, MAX_FILE)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let files = super::obj::snapshot_obj(&bytes, base)?;
-    let (key, dependencies) = key(&bytes, path, &files, "gana-obj-conversion-2");
+    let (key, dependencies) = key(&bytes, path, &files, "gana-obj-conversion-3");
     let product = cache_dir.join(&key[..2]).join(format!("{key}.gana-import"));
     let name = source_name(path);
     if let Some(asset) = read_product(&product, &key, &name) {

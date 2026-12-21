@@ -3932,6 +3932,42 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 .into_owned()
                         };
                         println!("Viewport smoke test -- {w}x{h}, OpenGL {version}, error {err}");
+                        if std::env::args().any(|a| a == "--obj-surface-smoke-test") {
+                            let original = win.editor.scene.assets[0].clone();
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let mut images = Vec::new();
+                            for mode in 0..3 {
+                                let mut mesh = (*original.mesh).clone();
+                                let count = mesh.materials().len();
+                                if mode == 1 {
+                                    mesh = mesh.with_normal_textures(vec![None; count]).unwrap();
+                                } else if mode == 2 {
+                                    mesh = mesh.with_surface_textures(vec![gana_core::SurfaceTextures::default(); count]).unwrap();
+                                }
+                                let asset = gana_core::MeshAsset::new(original.name.clone(), mesh).unwrap();
+                                for object in &mut win.editor.scene.objects {
+                                    object.mesh = Some(asset.id);
+                                }
+                                win.editor.scene.assets[0] = asset;
+                                for _ in 0..16 {
+                                    render::draw(&win.editor, w, h, win.font);
+                                    if !render::pending_texture_uploads() { break; }
+                                }
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                            }
+                            let changed = |a: &[u8], b: &[u8]| a.as_chunks::<4>().0.iter()
+                                .zip(b.as_chunks::<4>().0.iter()).filter(|(a, b)| a[..3] != b[..3]).count();
+                            let normal = changed(&images[0], &images[1]);
+                            let emissive = changed(&images[0], &images[2]);
+                            println!("OBJ surface smoke - {normal} normal and {emissive} emission pixels changed");
+                            if normal < 100 || emissive < 100 || glGetError() != 0 {
+                                win.smoke_error = Some("OBJ surface maps did not render".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--obj-smoke-test") {
                             let assets = &win.editor.scene.assets;
                             let valid = assets.len() == 1
@@ -5042,6 +5078,7 @@ pub fn run() -> Result<(), String> {
     let buffer_bench = std::env::args().any(|a| a == "--buffer-bench");
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
     let obj_smoke = std::env::args().any(|a| a == "--obj-smoke-test");
+    let obj_surface_smoke = std::env::args().any(|a| a == "--obj-surface-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let mip_smoke = std::env::args().any(|a| a == "--mip-stream-smoke-test");
     let normal_smoke = std::env::args().any(|a| a == "--normal-smoke-test");
@@ -5497,6 +5534,20 @@ pub fn run() -> Result<(), String> {
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
     }
+    if obj_surface_smoke {
+        editor.scene = Scene::default();
+        editor.selected = None;
+        let asset =
+            gana_assets::import_obj(std::path::Path::new("examples/assets/obj-surface.obj"))?;
+        editor.import_asset(asset);
+        editor.scene.lighting.shadows = false;
+        editor.scene.lighting.direction = [0.7, 0.2, 1.];
+        let position = V3(2., 1., 5.);
+        let direction = (V3(0., 0., 0.) - position).unit();
+        editor.camera.position = position;
+        editor.camera.yaw = direction.0.atan2(direction.2);
+        editor.camera.pitch = direction.1.asin();
+    }
     if texture_smoke || mip_smoke {
         let asset =
             gana_assets::import_gltf(std::path::Path::new("examples/assets/textured-quad.gltf"))?;
@@ -5716,6 +5767,7 @@ pub fn run() -> Result<(), String> {
             || hidden_smoke
             || asset_smoke
             || obj_smoke
+            || obj_surface_smoke
             || texture_smoke
             || mip_smoke
             || normal_smoke
