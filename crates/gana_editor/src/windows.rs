@@ -4044,6 +4044,25 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 .into_owned()
                         };
                         println!("Viewport smoke test -- {w}x{h}, OpenGL {version}, error {err}");
+                        if std::env::args().any(|a| a == "--particle-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let mut images = Vec::new();
+                            for visible in [true, false] {
+                                if !visible { win.editor.particle_instances.clear(); }
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                            }
+                            let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
+                                .filter(|(a,b)| a[..3] != b[..3]).count();
+                            println!("Particle smoke - {changed} pixels changed");
+                            if changed < 100 || glGetError() != 0 {
+                                win.smoke_error = Some("Particle quads did not render".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--audio-zone-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
@@ -4867,6 +4886,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     }
                 }
                 e.update_play_camera();
+                if !e.play.as_ref().is_some_and(|p| p.paused()) {
+                    e.advance_particles(elapsed);
+                }
                 update_scene_audio(e, elapsed as f32);
             }
             TIMER if wp == 1 => {
@@ -5231,6 +5253,7 @@ pub fn run() -> Result<(), String> {
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
     let obj_smoke = std::env::args().any(|a| a == "--obj-smoke-test");
     let audio_zone_smoke = std::env::args().any(|a| a == "--audio-zone-smoke-test");
+    let particle_smoke = std::env::args().any(|a| a == "--particle-smoke-test");
     let obj_surface_smoke = std::env::args().any(|a| a == "--obj-surface-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let mip_smoke = std::env::args().any(|a| a == "--mip-stream-smoke-test");
@@ -5687,6 +5710,23 @@ pub fn run() -> Result<(), String> {
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
     }
+    if particle_smoke {
+        editor.start_play();
+        if editor.play.is_none() {
+            return Err("Could not start particle smoke session".into());
+        }
+        editor.camera.position = V3(0., 1., 6.);
+        let direction = (V3(0., 1., 0.) - editor.camera.position).unit();
+        editor.camera.yaw = direction.0.atan2(direction.2);
+        editor.camera.pitch = direction.1.asin();
+        editor
+            .particle_instances
+            .push(gana_runtime::ParticleInstance {
+                position: [0., 1., 2.],
+                size: 1.5,
+                color: [1., 0.1, 0.1, 0.8],
+            });
+    }
     if audio_zone_smoke {
         editor.edit_audio_zone(None);
         editor.scene.audio_zones[0].inner_radius = 1.0;
@@ -5931,6 +5971,7 @@ pub fn run() -> Result<(), String> {
             || asset_smoke
             || obj_smoke
             || audio_zone_smoke
+            || particle_smoke
             || obj_surface_smoke
             || texture_smoke
             || mip_smoke

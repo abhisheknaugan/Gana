@@ -50,4 +50,4 @@ The Windows editor's Audio inspector exposes WAV attachment, playback settings a
 
 The particle runtime provides seeded CPU emitters with stop, resume and restart controls, conservative bounds and optional camera-depth ordering. Scene integration remains in development.
 
-Scene format 34 stores particle emitter settings with their objects. The runtime can play scene particle emitters from their world transforms. Editor authoring and rendering remain in development.
+Scene format 34 stores particle emitter settings with their objects. The runtime can play scene particle emitters from their world transforms. Windows play renders camera-facing particle quads. Editor authoring and production GPU particles remain in development.

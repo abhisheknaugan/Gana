@@ -3161,6 +3161,11 @@
               "evidence": "crates/gana_runtime/src/particles.rs#particles_inherit_emitter_motion"
             },
           {
+      "name": "Render scene particles as depth-sorted camera-facing quads in Windows play",
+      "status": "done",
+      "evidence": "crates/gana_editor/src/windows.rs#--particle-smoke-test"
+    },
+    {
       "name": "Play scene particle emitters from world transforms",
       "status": "done",
       "evidence": "crates/gana_runtime/src/scene_particles.rs#scene_particles_follow_objects_and_respect_start_and_restart"

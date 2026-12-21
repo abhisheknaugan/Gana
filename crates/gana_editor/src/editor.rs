@@ -852,6 +852,8 @@ pub struct Editor {
     pub contact_shading: bool,
     pub contact_settings: [f32; 2],
     pub play: Option<gana_runtime::PlaySession>,
+    pub scene_particles: Option<gana_runtime::SceneParticles>,
+    pub particle_instances: Vec<gana_runtime::ParticleInstance>,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
     saved_camera: Option<Camera>,
@@ -941,6 +943,8 @@ impl Default for Editor {
             contact_shading: false,
             contact_settings: [0.65, 1.0],
             play: None,
+            scene_particles: None,
+            particle_instances: Vec::new(),
             play_rig: Default::default(),
             play_tick: None,
             saved_camera: None,
@@ -1174,7 +1178,7 @@ impl Editor {
         if self.play.is_some() {
             return;
         }
-        let result = (|| -> Result<gana_runtime::PlaySession, String> {
+        let result = (|| -> Result<(gana_runtime::PlaySession, Option<gana_runtime::SceneParticles>), String> {
             if self.hlod_preview {
                 gana_runtime::HlodTree::new(&self.scene, &self.hlod_groups)?;
             }
@@ -1220,10 +1224,15 @@ impl Editor {
                 .player_start
                 .map_or((self.camera.yaw, self.camera.pitch), |s| (s.yaw, s.pitch));
             play.set_view_direction(yaw, pitch)?;
-            Ok(play)
+            let particles = if self.scene.particle_emitters.is_empty() {
+                None
+            } else {
+                Some(gana_runtime::SceneParticles::new(&self.scene)?)
+            };
+            Ok((play, particles))
         })();
         match result {
-            Ok(play) => {
+            Ok((play, particles)) => {
                 self.graph.active = false;
                 self.ui.active = false;
                 self.saved_camera = Some(self.camera);
@@ -1232,6 +1241,8 @@ impl Editor {
                     self.camera.pitch = start.pitch;
                 }
                 self.play = Some(play);
+                self.scene_particles = particles;
+                self.particle_instances.clear();
                 self.play_tick = Some(std::time::Instant::now());
                 self.update_play_camera();
                 self.status =
@@ -1516,6 +1527,15 @@ impl Editor {
         .into();
     }
 
+    pub fn advance_particles(&mut self, seconds: f64) {
+        if let (Some(play), Some(particles)) = (&self.play, &mut self.scene_particles) {
+            match particles.advance(play.scene(), seconds) {
+                Ok(_) => particles.instances(&mut self.particle_instances),
+                Err(error) => self.status = format!("Particle playback failed: {error}"),
+            }
+        }
+    }
+
     pub fn update_play_camera(&mut self) {
         if let Some(play) = &self.play {
             match play.camera_pose(&self.play_rig, self.camera.yaw, self.camera.pitch) {
@@ -1551,7 +1571,9 @@ impl Editor {
 
     pub fn step_play(&mut self) {
         if let Some(play) = &mut self.play {
-            match play.step_once() {
+            let result = play.step_once();
+            let stepped = result.is_ok();
+            match result {
                 Ok(()) => {
                     self.status = "Play stepped".into();
                     let events = play.drain_trigger_events();
@@ -1574,11 +1596,16 @@ impl Editor {
                 Err(error) => self.status = error,
             }
             self.update_play_camera();
+            if stepped {
+                self.advance_particles(1. / 60.);
+            }
         }
     }
 
     pub fn stop_play(&mut self) {
         if self.play.take().is_some() {
+            self.scene_particles = None;
+            self.particle_instances.clear();
             self.play_tick = None;
             self.play_rig = Default::default();
             if let Some(camera) = self.saved_camera.take() {
@@ -4825,6 +4852,31 @@ mod tests {
         let count = editor.scene.objects.len();
         editor.scatter_on_terrain();
         assert_eq!(editor.scene.objects.len(), count + 1);
+    }
+
+    #[test]
+    fn play_extracts_scene_particles_and_clears_on_stop() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        let object = editor.scene.objects[editor.selected.unwrap()].id;
+        editor
+            .scene
+            .particle_emitters
+            .push(gana_core::SceneParticleEmitter {
+                object,
+                seed: 1,
+                autostart: true,
+                settings: gana_core::ParticleSettings {
+                    rate: 120.,
+                    ..Default::default()
+                },
+            });
+        editor.start_play();
+        assert!(editor.play.is_some());
+        editor.advance_particles(0.1);
+        assert!(!editor.particle_instances.is_empty());
+        editor.stop_play();
+        assert!(editor.scene_particles.is_none() && editor.particle_instances.is_empty());
     }
 
     #[test]

@@ -1151,6 +1151,46 @@ fn world(
             }
         }
     }
+    if e.play.is_some() && !e.particle_instances.is_empty() {
+        // Camera-facing alpha quads, sorted across emitters.
+        let mut particles = e.particle_instances.clone();
+        let eye = e.camera.position;
+        let depth = |p: &gana_runtime::ParticleInstance| (V3::from(p.position) - eye).dot(forward);
+        particles.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
+        unsafe {
+            glDisable(TEXTURE_2D);
+            glEnable(0x0be2);
+            glBlendFunc(0x0302, 0x0303);
+            glDepthMask(0);
+            glBegin(QUADS);
+        }
+        for particle in &particles {
+            let center = V3::from(particle.position);
+            let r = right * (particle.size * 0.5);
+            let u = up * (particle.size * 0.5);
+            unsafe {
+                glColor4f(
+                    particle.color[0],
+                    particle.color[1],
+                    particle.color[2],
+                    particle.color[3],
+                );
+            }
+            for corner in [
+                center - r - u,
+                center + r - u,
+                center + r + u,
+                center - r + u,
+            ] {
+                vertex(corner.array());
+            }
+        }
+        unsafe {
+            glEnd();
+            glDepthMask(1);
+            glDisable(0x0be2);
+        }
+    }
     if e.play.is_none() && !e.player_mode {
         if let Some(index) = e.selected_zone_index() {
             let zone = e.scene.audio_zones[index];
