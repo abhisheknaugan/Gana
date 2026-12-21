@@ -1997,6 +1997,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 }
             }
         }
+        Command::ShowAudioInspector => e.show_audio_inspector(),
         Command::ToggleAudioTrigger => e.edit_audio(0),
         Command::ToggleAudioLoop => e.edit_audio(1),
         Command::ToggleAudioSpatial => e.edit_audio(2),
@@ -2483,6 +2484,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 e.selected = Some(index);
                 e.lighting_view = false;
                 e.material_view = false;
+                e.audio_view = false;
                 e.terrain_brush = None;
                 e.terrain_paint = None;
                 e.terrain_hover = None;
@@ -2490,7 +2492,11 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             }
         } else if geometry.inspector_x.is_some() && (!split || on_inspector) && y >= 266 {
             if (266..300).contains(&y) {
-                if e.lighting_view {
+                if e.audio_view {
+                    if (0..=239).contains(&(x - vw)) {
+                        e.audio_view = false;
+                    }
+                } else if e.lighting_view {
                     match x - vw {
                         0..=185 => e.lighting_view = false,
                         190..=239 if e.post_view => e.set_post_processing(Default::default()),
@@ -2506,10 +2512,38 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 } else {
                     match x - vw {
                         0..=112 => e.material_view = false,
-                        114..=185 => e.material_view = true,
-                        190..=239 if e.material_view => e.reset_material(),
-                        190..=239 => e.show_lighting(),
+                        114..=183 => e.material_view = true,
+                        184..=259 => {
+                            let local = x - vw;
+                            if e.material_view {
+                                if (190..=239).contains(&local) {
+                                    e.reset_material();
+                                }
+                            } else if local < 224 {
+                                e.show_lighting();
+                            } else {
+                                e.show_audio_inspector();
+                            }
+                        }
                         _ => {}
+                    }
+                }
+            } else if e.audio_view {
+                if x >= vw + 12 {
+                    match y {
+                        310..=335 => execute(hwnd, e, Command::AttachAudio),
+                        344..=369 => e.edit_audio(0),
+                        378..=403 => e.edit_audio(1),
+                        412..=437 => e.edit_audio(2),
+                        446..=471 => e.cycle_audio_bus(),
+                        632..=657 => e.edit_audio(3),
+                        _ => {}
+                    }
+                    for channel in 0..4 {
+                        let top = 488 + channel as i32 * 34;
+                        if (top..top + 26).contains(&y) && x >= vw + 136 {
+                            e.begin_edit(Field::Audio(channel));
+                        }
                     }
                 }
             } else if e.lighting_view {

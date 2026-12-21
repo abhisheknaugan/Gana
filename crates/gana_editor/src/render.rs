@@ -2384,7 +2384,10 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
     } else {
         "Inspector"
     };
-    if e.lighting_view {
+    if e.audio_view {
+        label(base, x + 12., 272., "Audio emitter", 1.);
+        label(base, x + 194., 272., "Back", 0.8);
+    } else if e.lighting_view {
         label(
             base,
             x + 12.,
@@ -2440,11 +2443,14 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
         );
         label(
             base,
-            x + 194.,
+            x + if e.material_view { 194. } else { 184. },
             272.,
             if e.material_view { "Reset" } else { "Light" },
             0.8,
         );
+        if !e.material_view {
+            label(base, x + 224., 272., "Audio", 0.8);
+        }
     }
     let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
         let editing = e.edit.as_ref().filter(|v| v.field == id);
@@ -2851,7 +2857,76 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             0.95,
         );
     } else if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
-        if e.material_view {
+        if e.audio_view {
+            let emitter = e.selected_audio_index().map(|i| &e.scene.audio_emitters[i]);
+            let button = |y: f32, text: &str| {
+                rect(x + 12., y, (geometry.panel_width - 24) as f32, 26., 0.06);
+                border(x + 12., y, (geometry.panel_width - 24) as f32, 26., 0.25);
+                label(base, x + 17., y + 5., text, 0.95);
+            };
+            button(
+                310.,
+                if emitter.is_some() {
+                    "Replace WAV"
+                } else {
+                    "Attach WAV"
+                },
+            );
+            if let Some(emitter) = emitter {
+                button(
+                    344.,
+                    match emitter.start {
+                        gana_core::AudioStart::SceneStart => "Start: Scene",
+                        gana_core::AudioStart::Interact => "Start: Interaction",
+                    },
+                );
+                button(
+                    378.,
+                    if emitter.looping {
+                        "Loop: On"
+                    } else {
+                        "Loop: Off"
+                    },
+                );
+                button(
+                    412.,
+                    if emitter.spatial {
+                        "Spatial: On"
+                    } else {
+                        "Spatial: Off"
+                    },
+                );
+                button(446., &format!("Bus: {:?}", emitter.bus));
+                for (index, (name, value)) in [
+                    ("Gain", emitter.gain),
+                    ("Pitch", emitter.pitch),
+                    ("Min distance", emitter.min_distance),
+                    ("Max distance", emitter.max_distance),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let y = 488. + index as f32 * 34.;
+                    label(base, x + 12., y + 5., name, 0.75);
+                    field(
+                        x + 136.,
+                        y,
+                        (geometry.panel_width - 148) as f32,
+                        format!("{value:.3}"),
+                        Field::Audio(index),
+                    );
+                }
+                button(632., "Remove audio");
+            } else {
+                label(
+                    base,
+                    x + 12.,
+                    350.,
+                    "Attach a WAV to configure playback",
+                    0.65,
+                );
+            }
+        } else if e.material_view {
             let material = e.object_material(o);
             label(
                 base,

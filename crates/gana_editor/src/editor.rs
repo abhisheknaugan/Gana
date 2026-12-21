@@ -51,6 +51,7 @@ pub enum Command {
     PreviewAudio,
     StopAudioPreview,
     AttachAudio,
+    ShowAudioInspector,
     ToggleAudioTrigger,
     ToggleAudioLoop,
     ToggleAudioSpatial,
@@ -270,7 +271,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 260] = [
+pub const COMMANDS: [(Command, &str, &str); 261] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -344,6 +345,11 @@ pub const COMMANDS: [(Command, &str, &str); 260] = [
     (Command::PreviewAudio, "Preview WAV audio", ""),
     (Command::StopAudioPreview, "Stop audio preview", ""),
     (Command::AttachAudio, "Attach WAV to selection", ""),
+    (
+        Command::ShowAudioInspector,
+        "Edit selected audio inspector",
+        "",
+    ),
     (
         Command::ToggleAudioTrigger,
         "Toggle audio interaction start",
@@ -865,6 +871,7 @@ pub struct Editor {
     pub project_registry: crate::project_registry::ProjectRegistry,
     pub scene_reimport: Option<crate::scene_reimport::ReimportJob>,
     pub prefab_auto_sync: bool,
+    pub audio_view: bool,
     pub material_view: bool,
     pub lighting_view: bool,
     pub environment_view: bool,
@@ -953,6 +960,7 @@ impl Default for Editor {
             project_registry: Default::default(),
             scene_reimport: None,
             prefab_auto_sync: true,
+            audio_view: false,
             material_view: false,
             lighting_view: false,
             environment_view: false,
@@ -1313,7 +1321,7 @@ impl Editor {
         scene.audio_clips.retain(|c| used.contains(&c.id));
     }
 
-    fn selected_audio_index(&self) -> Option<usize> {
+    pub fn selected_audio_index(&self) -> Option<usize> {
         let object = self.selected.and_then(|i| self.scene.objects.get(i))?.id;
         self.scene
             .audio_emitters
@@ -1327,6 +1335,21 @@ impl Editor {
             .audio_zones
             .iter()
             .position(|z| z.object == object)
+    }
+
+    pub fn show_audio_inspector(&mut self) {
+        if self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .is_none()
+        {
+            self.status = "Select an object first".into();
+            return;
+        }
+        self.lighting_view = false;
+        self.material_view = false;
+        self.audio_view = true;
+        self.status = "Audio inspector".into();
     }
 
     pub fn cycle_audio_bus(&mut self) {
@@ -1817,6 +1840,7 @@ impl Editor {
                 self.terrain_hover = None;
                 self.lighting_view = false;
                 self.material_view = false;
+                self.audio_view = false;
                 self.reveal_selection();
                 self.status = "Water surface added".into();
             }
@@ -1858,6 +1882,7 @@ impl Editor {
                 self.selected = Some(index);
                 self.lighting_view = false;
                 self.material_view = false;
+                self.audio_view = false;
                 self.terrain_brush = None;
                 self.terrain_paint = None;
                 self.terrain_hover = None;
@@ -1895,6 +1920,7 @@ impl Editor {
         self.terrain_paint = None;
         self.lighting_view = false;
         self.material_view = false;
+        self.audio_view = false;
         self.terrain_hover = None;
         self.status = format!("Terrain {mode:?} -- click to sculpt, Esc to exit");
     }
@@ -3486,6 +3512,7 @@ impl Editor {
         self.point_light_index = None;
         self.spot_light_index = None;
         self.material_view = false;
+        self.audio_view = false;
         self.edit = None;
         self.status = "Scene lighting".into();
     }
@@ -3507,6 +3534,7 @@ impl Editor {
         self.environment_view = false;
         self.lighting_view = true;
         self.material_view = false;
+        self.audio_view = false;
         self.spot_light_index = None;
         self.point_light_index = Some(self.scene.point_lights.len() - 1);
         self.status = "Point light added".into();
@@ -3520,6 +3548,7 @@ impl Editor {
         self.environment_view = false;
         self.lighting_view = true;
         self.material_view = false;
+        self.audio_view = false;
         self.spot_light_index = None;
         self.point_light_index =
             Some(self.point_light_index.unwrap_or(0) % self.scene.point_lights.len());
@@ -3573,6 +3602,7 @@ impl Editor {
         self.environment_view = false;
         self.lighting_view = true;
         self.material_view = false;
+        self.audio_view = false;
         self.edit = None;
         self.status = "Spot light added".into();
     }
@@ -3588,6 +3618,7 @@ impl Editor {
         self.environment_view = false;
         self.lighting_view = true;
         self.material_view = false;
+        self.audio_view = false;
         self.edit = None;
         self.status = "Spot lights".into();
     }
@@ -4437,6 +4468,7 @@ impl Editor {
         self.terrain_paint = None;
         self.terrain_hover = None;
         self.material_view = false;
+        self.audio_view = false;
         let ray = self.camera.ray(p.0, p.1, w, h);
         self.selected = self
             .scene
@@ -5840,6 +5872,22 @@ mod tests {
         editor.edit_char('\u{8}');
         editor.commit_edit();
         assert_eq!(editor.asset_indices().count(), 3);
+    }
+
+    #[test]
+    fn audio_inspector_requires_selection_and_closes_on_pick() {
+        let mut editor = Editor {
+            selected: None,
+            ..Default::default()
+        };
+        editor.show_audio_inspector();
+        assert!(!editor.audio_view);
+        editor.selected = Some(0);
+        editor.show_audio_inspector();
+        assert!(editor.audio_view);
+        assert!(!editor.material_view && !editor.lighting_view);
+        editor.pick((0., 0.), 800., 600.);
+        assert!(!editor.audio_view);
     }
 
     #[test]

@@ -3029,6 +3029,11 @@
               "evidence": "crates/gana_runtime/src/scene_audio.rs#timed_updates_supply_velocity_and_reset_teleports"
             },
           {
+            "name": "Open the selected audio emitter inspector",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#audio_inspector_requires_selection_and_closes_on_pick"
+          },
+          {
             "name": "Scene audio emitters round-trip and play on interaction",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#audio_interaction_works_without_a_graph"
