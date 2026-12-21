@@ -788,4 +788,4 @@ Scene format 34 adds validated object-attached particle settings, seed and autos
 
 SceneParticles creates a runtime snapshot of scene emitters. Advance samples object world positions and derives bounded velocity for inherited motion. It supports start, stop, restart and bursts by object ID. Changes to settings require a new snapshot. Instance extraction is available to renderers.
 
-Windows play and the exported player extract scene particle instances and render camera-facing alpha quads in back-to-front order. This is a CPU simulation and immediate-mode preview path. GPU simulation, textured particles and production batching remain open.
+Windows play and the exported player extract scene particle instances and render camera-facing alpha quads in back-to-front order. The FX inspector exposes validated setup, motion and color fields through the shared particle settings. This is a CPU simulation and immediate-mode preview path. GPU simulation, textured particles and production batching remain open.

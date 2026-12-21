@@ -3161,6 +3161,11 @@
               "evidence": "crates/gana_runtime/src/particles.rs#particles_inherit_emitter_motion"
             },
           {
+      "name": "Edit particle setup, motion and color in the visual inspector",
+      "status": "done",
+      "evidence": "crates/gana_editor/src/editor.rs#particle_inspector_edits_color_and_motion_with_undo"
+    },
+    {
       "name": "Author particle emitters and basic settings through command search",
       "status": "done",
       "evidence": "crates/gana_editor/src/editor.rs#particle_authoring_validates_and_supports_undo"

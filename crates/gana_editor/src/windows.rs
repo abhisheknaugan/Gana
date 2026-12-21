@@ -2012,6 +2012,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::ShowAudioInspector => e.show_audio_inspector(),
         Command::NextEmbeddedAudio => e.next_embedded_audio(),
+        Command::ShowParticleInspector => e.show_particle_inspector(),
         Command::ToggleParticleEmitter => e.toggle_particle_emitter(),
         Command::ToggleParticleAutostart => e.toggle_particle_autostart(),
         Command::EditParticle(channel) => e.begin_edit(Field::Particle(channel)),
@@ -2523,6 +2524,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 e.lighting_view = false;
                 e.material_view = false;
                 e.audio_view = false;
+                e.particle_page = None;
                 e.terrain_brush = None;
                 e.terrain_paint = None;
                 e.terrain_hover = None;
@@ -2530,7 +2532,11 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             }
         } else if geometry.inspector_x.is_some() && (!split || on_inspector) && y >= 266 {
             if (266..300).contains(&y) {
-                if e.audio_view {
+                if e.particle_page.is_some() {
+                    if (0..=239).contains(&(x - vw)) {
+                        e.particle_page = None;
+                    }
+                } else if e.audio_view {
                     if (0..=239).contains(&(x - vw)) {
                         e.audio_view = false;
                     }
@@ -2547,23 +2553,44 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                         190..=239 => e.reset_lighting(),
                         _ => {}
                     }
-                } else {
+                } else if e.material_view {
                     match x - vw {
                         0..=112 => e.material_view = false,
-                        114..=183 => e.material_view = true,
-                        184..=259 => {
-                            let local = x - vw;
-                            if e.material_view {
-                                if (190..=239).contains(&local) {
-                                    e.reset_material();
-                                }
-                            } else if local < 224 {
-                                e.show_lighting();
-                            } else {
-                                e.show_audio_inspector();
-                            }
-                        }
+                        190..=239 => e.reset_material(),
                         _ => {}
+                    }
+                } else {
+                    match x - vw {
+                        0..=75 => {}
+                        76..=111 => e.material_view = true,
+                        112..=155 => e.show_lighting(),
+                        156..=203 => e.show_audio_inspector(),
+                        204..=259 => e.show_particle_inspector(),
+                        _ => {}
+                    }
+                }
+            } else if let Some(page) = e.particle_page {
+                let local = x - vw;
+                if (12..geometry.panel_width - 12).contains(&local) {
+                    if (310..336).contains(&y) {
+                        let width = (geometry.panel_width - 32) as f32 / 3.;
+                        let tab = ((local as f32 - 12.) / (width + 4.)) as usize;
+                        if tab < 3 {
+                            e.particle_page = Some(tab);
+                        }
+                    } else if (344..370).contains(&y) {
+                        e.toggle_particle_emitter();
+                    } else if (378..404).contains(&y) {
+                        e.toggle_particle_autostart();
+                    } else if local >= 136 && e.selected_particle_index().is_some() {
+                        let (start, count) = match page {
+                            0 => (0, 9),
+                            1 => (9, 8),
+                            _ => (17, 8),
+                        };
+                        if (418..418 + count * 28).contains(&y) && (y - 418) % 28 < 26 {
+                            e.begin_edit(Field::Particle((start + (y - 418) / 28) as usize));
+                        }
                     }
                 }
             } else if e.audio_view {
@@ -4047,6 +4074,34 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 .into_owned()
                         };
                         println!("Viewport smoke test -- {w}x{h}, OpenGL {version}, error {err}");
+                        if std::env::args().any(|a| a == "--particle-inspector-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let ix = geometry.inspector_x.or(geometry.panel_x);
+                            let mut images = Vec::new();
+                            if let Some(ix) = ix {
+                                let offset = if geometry.inspector_x.is_some() && geometry.panel_x != geometry.inspector_x {
+                                    geometry.inspector_offset
+                                } else { 0 };
+                                let width = (geometry.panel_width - 32) as f32 / 3.;
+                                for page in 0..3 {
+                                    click(hwnd, &mut win.editor, ix + 15 + (page as f32 * (width + 4.)) as i32, 320 + offset, w, h);
+                                    if win.editor.particle_page != Some(page) {
+                                        win.smoke_error = Some("Particle inspector tab click failed".into());
+                                    }
+                                    render::draw(&win.editor, w, h, win.font);
+                                    let mut pixels = vec![0u8; w as usize * h as usize * 4];
+                                    glReadPixels(0, 0, w, h, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                    images.push(pixels);
+                                }
+                                let distinct = images.windows(2).all(|pair| pair[0] != pair[1]);
+                                println!("Particle inspector smoke - three distinct pages: {distinct}");
+                                if !distinct || glGetError() != 0 {
+                                    win.smoke_error = Some("Particle inspector did not render".into());
+                                }
+                            } else {
+                                win.smoke_error = Some("Particle inspector is hidden".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--particle-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
@@ -5257,6 +5312,7 @@ pub fn run() -> Result<(), String> {
     let obj_smoke = std::env::args().any(|a| a == "--obj-smoke-test");
     let audio_zone_smoke = std::env::args().any(|a| a == "--audio-zone-smoke-test");
     let particle_smoke = std::env::args().any(|a| a == "--particle-smoke-test");
+    let particle_inspector_smoke = std::env::args().any(|a| a == "--particle-inspector-smoke-test");
     let obj_surface_smoke = std::env::args().any(|a| a == "--obj-surface-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let mip_smoke = std::env::args().any(|a| a == "--mip-stream-smoke-test");
@@ -5713,6 +5769,11 @@ pub fn run() -> Result<(), String> {
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
     }
+    if particle_inspector_smoke {
+        editor.add_cube();
+        editor.toggle_particle_emitter();
+        editor.show_particle_inspector();
+    }
     if particle_smoke {
         editor.start_play();
         if editor.play.is_none() {
@@ -5975,6 +6036,7 @@ pub fn run() -> Result<(), String> {
             || obj_smoke
             || audio_zone_smoke
             || particle_smoke
+            || particle_inspector_smoke
             || obj_surface_smoke
             || texture_smoke
             || mip_smoke

@@ -195,4 +195,4 @@ For terrain scatter, use Increase scatter variation and Decrease scatter variati
 
 ## Scene particles
 
-Select an object and search Toggle selected particle emitter to add or remove an effect. Toggle particle autostart controls whether it emits when Play begins. Edit particle emission rate, Edit particle capacity and Edit particle seed accept values in command search. Press Enter to apply. Play shows camera-facing quads. These edits support undo. Additional particle settings are currently available through the scene API.
+Select an object and search Toggle selected particle emitter to add or remove an effect. Toggle particle autostart controls whether it emits when Play begins. Edit particle emission rate, Edit particle capacity and Edit particle seed accept values in command search. Press Enter to apply. Play shows camera-facing quads. These edits support undo. Select FX in the inspector to open Setup, Motion and Color. Click a value to edit it, then press Enter to apply. Invalid values are rejected and edits support undo.

@@ -2424,7 +2424,10 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
     } else {
         "Inspector"
     };
-    if e.audio_view {
+    if e.particle_page.is_some() {
+        label(base, x + 12., 272., "Particles", 1.);
+        label(base, x + 194., 272., "Back", 0.8);
+    } else if e.audio_view {
         label(base, x + 12., 272., "Audio emitter", 1.);
         label(base, x + 194., 272., "Back", 0.8);
     } else if e.lighting_view {
@@ -2466,31 +2469,16 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             },
             0.8,
         );
+    } else if e.material_view {
+        label(base, x + 12., 272., inspector, 0.6);
+        label(base, x + 120., 272., "Material", 1.);
+        label(base, x + 194., 272., "Reset", 0.8);
     } else {
-        label(
-            base,
-            x + 12.,
-            272.,
-            inspector,
-            if e.material_view { 0.6 } else { 1. },
-        );
-        label(
-            base,
-            x + 120.,
-            272.,
-            "Material",
-            if e.material_view { 1. } else { 0.6 },
-        );
-        label(
-            base,
-            x + if e.material_view { 194. } else { 184. },
-            272.,
-            if e.material_view { "Reset" } else { "Light" },
-            0.8,
-        );
-        if !e.material_view {
-            label(base, x + 224., 272., "Audio", 0.8);
-        }
+        label(base, x + 12., 272., "Object", 1.);
+        label(base, x + 76., 272., "Mat", 0.6);
+        label(base, x + 112., 272., "Light", 0.8);
+        label(base, x + 156., 272., "Audio", 0.8);
+        label(base, x + 208., 272., "FX", 0.8);
     }
     let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
         let editing = e.edit.as_ref().filter(|v| v.field == id);
@@ -2897,7 +2885,74 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             0.95,
         );
     } else if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
-        if e.audio_view {
+        if let Some(page) = e.particle_page {
+            let button = |bx: f32, by: f32, width: f32, text: &str, active: bool| {
+                rect(bx, by, width, 26., 0.06);
+                border(bx, by, width, 26., if active { 0.8 } else { 0.25 });
+                label(base, bx + 5., by + 5., text, 0.95);
+            };
+            let width = (geometry.panel_width - 32) as f32 / 3.;
+            for (i, title) in ["Setup", "Motion", "Color"].into_iter().enumerate() {
+                button(
+                    x + 12. + i as f32 * (width + 4.),
+                    310.,
+                    width,
+                    title,
+                    page == i,
+                );
+            }
+            let emitter = e
+                .selected_particle_index()
+                .map(|i| &e.scene.particle_emitters[i]);
+            button(
+                x + 12.,
+                344.,
+                (geometry.panel_width - 24) as f32,
+                if emitter.is_some() {
+                    "Remove emitter"
+                } else {
+                    "Add emitter"
+                },
+                false,
+            );
+            if let Some(emitter) = emitter {
+                button(
+                    x + 12.,
+                    378.,
+                    (geometry.panel_width - 24) as f32,
+                    if emitter.autostart {
+                        "Autostart: On"
+                    } else {
+                        "Autostart: Off"
+                    },
+                    false,
+                );
+                let range = match page {
+                    0 => 0..9,
+                    1 => 9..17,
+                    _ => 17..25,
+                };
+                for (row, channel) in range.enumerate() {
+                    let y = 418. + row as f32 * 28.;
+                    label(
+                        base,
+                        x + 12.,
+                        y + 5.,
+                        crate::particle_fields::LABELS[channel],
+                        0.75,
+                    );
+                    if let Some(value) = crate::particle_fields::value(emitter, channel) {
+                        field(
+                            x + 136.,
+                            y,
+                            (geometry.panel_width - 148) as f32,
+                            value,
+                            Field::Particle(channel),
+                        );
+                    }
+                }
+            }
+        } else if e.audio_view {
             let emitter = e.selected_audio_index().map(|i| &e.scene.audio_emitters[i]);
             let button = |y: f32, text: &str| {
                 rect(x + 12., y, (geometry.panel_width - 24) as f32, 26., 0.06);

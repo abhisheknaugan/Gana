@@ -54,6 +54,7 @@ pub enum Command {
     ShowAudioInspector,
     PreviewSelectedAudio,
     NextEmbeddedAudio,
+    ShowParticleInspector,
     ToggleParticleEmitter,
     ToggleParticleAutostart,
     EditParticle(usize),
@@ -276,7 +277,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 268] = [
+pub const COMMANDS: [(Command, &str, &str); 269] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -359,6 +360,11 @@ pub const COMMANDS: [(Command, &str, &str); 268] = [
     (
         Command::NextEmbeddedAudio,
         "Use next embedded audio clip",
+        "",
+    ),
+    (
+        Command::ShowParticleInspector,
+        "Edit selected particle inspector",
         "",
     ),
     (
@@ -898,6 +904,7 @@ pub struct Editor {
     pub project_registry: crate::project_registry::ProjectRegistry,
     pub scene_reimport: Option<crate::scene_reimport::ReimportJob>,
     pub prefab_auto_sync: bool,
+    pub particle_page: Option<usize>,
     pub audio_view: bool,
     pub material_view: bool,
     pub lighting_view: bool,
@@ -989,6 +996,7 @@ impl Default for Editor {
             project_registry: Default::default(),
             scene_reimport: None,
             prefab_auto_sync: true,
+            particle_page: None,
             audio_view: false,
             material_view: false,
             lighting_view: false,
@@ -1374,12 +1382,28 @@ impl Editor {
     }
 
     /// Assign the next embedded clip to the selected object, preserving emitter settings.
-    fn selected_particle_index(&self) -> Option<usize> {
+    pub fn selected_particle_index(&self) -> Option<usize> {
         let id = self.selected.and_then(|i| self.scene.objects.get(i))?.id;
         self.scene
             .particle_emitters
             .iter()
             .position(|e| e.object == id)
+    }
+
+    pub fn show_particle_inspector(&mut self) {
+        if self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .is_none()
+        {
+            self.status = "Select an object first".into();
+            return;
+        }
+        self.lighting_view = false;
+        self.material_view = false;
+        self.audio_view = false;
+        self.particle_page = Some(0);
+        self.status = "Particle inspector".into();
     }
 
     pub fn toggle_particle_emitter(&mut self) {
@@ -1501,6 +1525,7 @@ impl Editor {
         }
         self.lighting_view = false;
         self.material_view = false;
+        self.particle_page = None;
         self.audio_view = true;
         self.status = "Audio inspector".into();
     }
@@ -2010,6 +2035,7 @@ impl Editor {
                 self.lighting_view = false;
                 self.material_view = false;
                 self.audio_view = false;
+                self.particle_page = None;
                 self.reveal_selection();
                 self.status = "Water surface added".into();
             }
@@ -2052,6 +2078,7 @@ impl Editor {
                 self.lighting_view = false;
                 self.material_view = false;
                 self.audio_view = false;
+                self.particle_page = None;
                 self.terrain_brush = None;
                 self.terrain_paint = None;
                 self.terrain_hover = None;
@@ -2090,6 +2117,7 @@ impl Editor {
         self.lighting_view = false;
         self.material_view = false;
         self.audio_view = false;
+        self.particle_page = None;
         self.terrain_hover = None;
         self.status = format!("Terrain {mode:?} -- click to sculpt, Esc to exit");
     }
@@ -3483,14 +3511,9 @@ impl Editor {
                 return;
             };
             let emitter = &self.scene.particle_emitters[index];
-            let text = match channel {
-                0 => emitter.settings.rate.to_string(),
-                1 => emitter.settings.capacity.to_string(),
-                2 => emitter.seed.to_string(),
-                _ => {
-                    self.status = "Invalid particle field".into();
-                    return;
-                }
+            let Some(text) = crate::particle_fields::value(emitter, channel) else {
+                self.status = "Invalid particle field".into();
+                return;
             };
             self.edit = Some(Edit {
                 field,
@@ -3737,6 +3760,7 @@ impl Editor {
         self.spot_light_index = None;
         self.material_view = false;
         self.audio_view = false;
+        self.particle_page = None;
         self.edit = None;
         self.status = "Scene lighting".into();
     }
@@ -3759,6 +3783,7 @@ impl Editor {
         self.lighting_view = true;
         self.material_view = false;
         self.audio_view = false;
+        self.particle_page = None;
         self.spot_light_index = None;
         self.point_light_index = Some(self.scene.point_lights.len() - 1);
         self.status = "Point light added".into();
@@ -3773,6 +3798,7 @@ impl Editor {
         self.lighting_view = true;
         self.material_view = false;
         self.audio_view = false;
+        self.particle_page = None;
         self.spot_light_index = None;
         self.point_light_index =
             Some(self.point_light_index.unwrap_or(0) % self.scene.point_lights.len());
@@ -3827,6 +3853,7 @@ impl Editor {
         self.lighting_view = true;
         self.material_view = false;
         self.audio_view = false;
+        self.particle_page = None;
         self.edit = None;
         self.status = "Spot light added".into();
     }
@@ -3843,6 +3870,7 @@ impl Editor {
         self.lighting_view = true;
         self.material_view = false;
         self.audio_view = false;
+        self.particle_page = None;
         self.edit = None;
         self.status = "Spot lights".into();
     }
@@ -3993,40 +4021,22 @@ impl Editor {
                 return;
             };
             let mut next = self.scene.particle_emitters[index].clone();
-            let result = match channel {
-                0 => edit
-                    .text
-                    .parse::<f32>()
-                    .map(|v| next.settings.rate = v)
-                    .map_err(|_| "Invalid particle rate".to_string()),
-                1 => edit
-                    .text
-                    .parse::<usize>()
-                    .map(|v| next.settings.capacity = v)
-                    .map_err(|_| "Invalid particle capacity".to_string()),
-                2 => edit
-                    .text
-                    .parse::<u64>()
-                    .map(|v| next.seed = v)
-                    .map_err(|_| "Invalid particle seed".to_string()),
-                _ => Err("Invalid particle field".into()),
-            }
-            .and_then(|()| next.settings.validate())
-            .and_then(|()| {
-                let other: usize = self
-                    .scene
-                    .particle_emitters
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| *i != index)
-                    .map(|(_, e)| e.settings.capacity)
-                    .sum();
-                if other + next.settings.capacity > gana_core::MAX_SCENE_PARTICLES {
-                    Err("Scene particle limit reached".into())
-                } else {
-                    Ok(())
-                }
-            });
+            let result =
+                crate::particle_fields::apply(&mut next, channel, &edit.text).and_then(|()| {
+                    let other: usize = self
+                        .scene
+                        .particle_emitters
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i != index)
+                        .map(|(_, e)| e.settings.capacity)
+                        .sum();
+                    if other + next.settings.capacity > gana_core::MAX_SCENE_PARTICLES {
+                        Err("Scene particle limit reached".into())
+                    } else {
+                        Ok(())
+                    }
+                });
             match result {
                 Ok(()) if next != self.scene.particle_emitters[index] => {
                     self.checkpoint();
@@ -4743,6 +4753,7 @@ impl Editor {
         self.terrain_hover = None;
         self.material_view = false;
         self.audio_view = false;
+        self.particle_page = None;
         let ray = self.camera.ray(p.0, p.1, w, h);
         self.selected = self
             .scene
@@ -5035,6 +5046,34 @@ mod tests {
         assert_eq!(editor.scene.particle_emitters[0], original);
         editor.toggle_particle_emitter();
         assert!(editor.scene.particle_emitters.is_empty());
+    }
+
+    #[test]
+    fn particle_inspector_edits_color_and_motion_with_undo() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        editor.toggle_particle_emitter();
+        editor.show_particle_inspector();
+        assert_eq!(editor.particle_page, Some(0));
+        let original = editor.scene.particle_emitters[0].clone();
+        editor.begin_edit(Field::Particle(12));
+        for ch in "2".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(editor.scene.particle_emitters[0].settings.gravity[0], 2.);
+        editor.begin_edit(Field::Particle(17));
+        for ch in "0.25".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(
+            editor.scene.particle_emitters[0].settings.color_start[0],
+            0.25
+        );
+        editor.undo();
+        editor.undo();
+        assert_eq!(editor.scene.particle_emitters[0], original);
     }
 
     #[test]
