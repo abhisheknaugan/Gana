@@ -13,7 +13,7 @@ pub struct PrefabMember {
     pub template: u64,
     pub object: u64,
     pub parent: Option<u64>,
-    pub baseline: [u64; 5],
+    pub baseline: [u64; 6],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +50,36 @@ pub(crate) fn collider_hash(collider: Option<&crate::BoxCollider>) -> u64 {
     }
 }
 
-fn property_hashes(object: &crate::SceneObject, collider: Option<&crate::BoxCollider>) -> [u64; 5] {
+pub(crate) fn particle_hash(emitter: Option<&crate::SceneParticleEmitter>) -> u64 {
+    let Some(e) = emitter else {
+        return hash([0]);
+    };
+    let s = &e.settings;
+    hash(
+        std::iter::once(1)
+            .chain(e.seed.to_le_bytes())
+            .chain([u8::from(e.autostart)])
+            .chain((s.capacity as u64).to_le_bytes())
+            .chain(
+                [s.rate, s.cone_radians, s.drag]
+                    .into_iter()
+                    .chain(s.lifetime)
+                    .chain(s.speed)
+                    .chain(s.direction)
+                    .chain(s.gravity)
+                    .chain(s.size)
+                    .chain(s.color_start)
+                    .chain(s.color_end)
+                    .flat_map(|v| v.to_bits().to_le_bytes()),
+            ),
+    )
+}
+
+fn property_hashes(
+    object: &crate::SceneObject,
+    collider: Option<&crate::BoxCollider>,
+    emitter: Option<&crate::SceneParticleEmitter>,
+) -> [u64; 6] {
     let transform = object
         .transform
         .position
@@ -86,13 +115,18 @@ fn property_hashes(object: &crate::SceneObject, collider: Option<&crate::BoxColl
         hash(mesh),
         hash(material),
         collider_hash(collider),
+        particle_hash(emitter),
     ]
 }
 
-fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 5] {
+fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 6] {
     property_hashes(
         object,
         scene.box_colliders.iter().find(|c| c.object == object.id),
+        scene
+            .particle_emitters
+            .iter()
+            .find(|e| e.object == object.id),
     )
 }
 
@@ -151,7 +185,7 @@ impl Scene {
                 objects.get(&member.object).ok_or("Missing prefab object")?,
                 self,
             );
-            count += (0..5)
+            count += (0..6)
                 .filter(|&i| !(member.object == root && i == 1) && hashes[i] != member.baseline[i])
                 .count();
         }
@@ -172,6 +206,7 @@ impl Prefab {
         self.scene.hierarchy_order()?;
         self.scene.validate_assets()?;
         self.scene.validate_box_colliders()?;
+        self.scene.validate_particles()?;
         if self
             .scene
             .objects
@@ -193,6 +228,13 @@ impl Prefab {
             let mut object = scene.objects[i].clone();
             if let Some(collider) = scene.box_colliders.iter().find(|c| c.object == object.id) {
                 result.box_colliders.push(*collider);
+            }
+            if let Some(emitter) = scene
+                .particle_emitters
+                .iter()
+                .find(|e| e.object == object.id)
+            {
+                result.particle_emitters.push(emitter.clone());
             }
             if object.id == root {
                 object.parent = None;
@@ -279,6 +321,12 @@ impl Prefab {
                 ..*collider
             });
         }
+        for emitter in &self.scene.particle_emitters {
+            next.particle_emitters.push(crate::SceneParticleEmitter {
+                object: remap[&emitter.object],
+                ..emitter.clone()
+            });
+        }
         let mut root_id = None;
         for object in &self.scene.objects {
             let mut copy = object.clone();
@@ -293,6 +341,7 @@ impl Prefab {
         next.world_transforms()?;
         next.validate_assets()?;
         next.validate_box_colliders()?;
+        next.validate_particles()?;
         *scene = next;
         root_id.ok_or_else(|| "Missing prefab root".into())
     }
@@ -390,8 +439,13 @@ impl Prefab {
                 .iter()
                 .find(|c| c.object == member.object)
                 .copied();
+            let emitter = next
+                .particle_emitters
+                .iter()
+                .find(|e| e.object == member.object)
+                .cloned();
             let object = &mut next.objects[indices[&member.object]];
-            let current = property_hashes(object, collider.as_ref());
+            let current = property_hashes(object, collider.as_ref(), emitter.as_ref());
             let keep = |i: usize| !revert && current[i] != member.baseline[i];
             if keep(0) {
                 preserved += 1;
@@ -431,11 +485,29 @@ impl Prefab {
                     });
                 }
             }
+            if keep(5) {
+                preserved += 1;
+            } else {
+                next.particle_emitters.retain(|e| e.object != member.object);
+                if let Some(emitter) = self
+                    .scene
+                    .particle_emitters
+                    .iter()
+                    .find(|e| e.object == member.template)
+                {
+                    next.particle_emitters.push(crate::SceneParticleEmitter {
+                        object: member.object,
+                        ..emitter.clone()
+                    });
+                }
+            }
             member.baseline = scene_hashes(template, &self.scene);
         }
         next.world_transforms()?;
         next.validate_assets()?;
         next.validate_prefab_links()?;
+        next.validate_box_colliders()?;
+        next.validate_particles()?;
         *scene = next;
         Ok(preserved)
     }
@@ -469,6 +541,7 @@ impl Prefab {
         captured.prefab_links.clear();
         captured.objects.clear();
         captured.box_colliders.clear();
+        captured.particle_emitters.clear();
         for member in &link.members {
             let mut object = (*objects.get(&member.object).ok_or("Missing prefab object")?).clone();
             if member
@@ -489,6 +562,18 @@ impl Prefab {
                     object: member.template,
                     ..*collider
                 });
+            }
+            if let Some(emitter) = scene
+                .particle_emitters
+                .iter()
+                .find(|e| e.object == member.object)
+            {
+                captured
+                    .particle_emitters
+                    .push(crate::SceneParticleEmitter {
+                        object: member.template,
+                        ..emitter.clone()
+                    });
             }
             object.parent = member.parent;
             if member.object == root {
@@ -534,6 +619,126 @@ mod tests {
             },
         }
     }
+    #[test]
+    fn particle_prefabs_capture_sync_and_preserve_overrides() {
+        let mut source = Scene {
+            objects: vec![object(7, None, 0.), object(9, Some(7), 2.)],
+            ..Scene::default()
+        };
+        source.particle_emitters.push(crate::SceneParticleEmitter {
+            object: 9,
+            seed: 42,
+            autostart: true,
+            settings: Default::default(),
+        });
+        let prefab = Prefab::from_scene(&source, 7).unwrap();
+        let prefab = Prefab::decode(&prefab.encode().unwrap()).unwrap();
+        let mut scene = Scene::default();
+        let first = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "fx.prefab".into())
+            .unwrap();
+        let second = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "fx.prefab".into())
+            .unwrap();
+        assert_eq!(scene.particle_emitters.len(), 2);
+        scene
+            .particle_emitters
+            .iter_mut()
+            .find(|e| e.object == first + 1)
+            .unwrap()
+            .seed = 99;
+        assert_eq!(scene.prefab_override_count(first).unwrap(), 1);
+        let updated = prefab.apply_linked(&scene, first).unwrap();
+        scene
+            .particle_emitters
+            .iter_mut()
+            .find(|e| e.object == second + 1)
+            .unwrap()
+            .seed = 123;
+        assert_eq!(updated.sync_linked(&mut scene, second, false).unwrap(), 1);
+        assert_eq!(
+            scene
+                .particle_emitters
+                .iter()
+                .find(|e| e.object == second + 1)
+                .unwrap()
+                .seed,
+            123
+        );
+        updated.sync_linked(&mut scene, second, true).unwrap();
+        assert_eq!(
+            scene
+                .particle_emitters
+                .iter()
+                .find(|e| e.object == second + 1)
+                .unwrap()
+                .seed,
+            99
+        );
+        let encoded = scene_io::encode(&scene).unwrap();
+        assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
+        let legacy = encoded
+            .lines()
+            .map(|line| {
+                if line == "gana-scene 35" {
+                    "gana-scene 34"
+                } else if line.starts_with("prefab-member ") {
+                    line.rsplit_once(' ').unwrap().0
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let migrated = scene_io::decode(&legacy).unwrap();
+        assert_eq!(migrated.prefab_override_count(second).unwrap(), 1);
+    }
+
+    #[test]
+    fn linked_particle_add_remove_and_capacity_are_atomic() {
+        let source = Scene {
+            objects: vec![object(1, None, 0.)],
+            ..Scene::default()
+        };
+        let empty = Prefab::from_scene(&source, 1).unwrap();
+        let mut scene = Scene::default();
+        let root = empty
+            .instantiate_linked(&mut scene, Transform::default(), "fx.prefab".into())
+            .unwrap();
+        let mut changed = source.clone();
+        changed.particle_emitters.push(crate::SceneParticleEmitter {
+            object: 1,
+            seed: 1,
+            autostart: true,
+            settings: crate::ParticleSettings {
+                capacity: 100_000,
+                ..Default::default()
+            },
+        });
+        let added = Prefab::from_scene(&changed, 1).unwrap();
+        added.sync_linked(&mut scene, root, false).unwrap();
+        assert_eq!(scene.particle_emitters.len(), 1);
+        empty.sync_linked(&mut scene, root, false).unwrap();
+        assert!(scene.particle_emitters.is_empty());
+
+        // Fill the budget with independent objects, then reject a sync that exceeds it.
+        for id in 100..110 {
+            scene.objects.push(object(id, None, 0.));
+            scene.particle_emitters.push(crate::SceneParticleEmitter {
+                object: id,
+                seed: id,
+                autostart: true,
+                settings: crate::ParticleSettings {
+                    capacity: 100_000,
+                    ..Default::default()
+                },
+            });
+        }
+        let before = scene.clone();
+        assert!(added.sync_linked(&mut scene, root, false).is_err());
+        assert_eq!(scene, before);
+    }
+
     #[test]
     fn linked_prefabs_preserve_overrides_and_round_trip() {
         let source = Scene {

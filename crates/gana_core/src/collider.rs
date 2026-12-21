@@ -157,10 +157,10 @@ mod tests {
                 !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
             })
             .map(|line| {
-                if line == "gana-scene 34" {
+                if line == "gana-scene 35" {
                     "gana-scene 19"
                 } else if line.starts_with("prefab-member ") {
-                    line.rsplit_once(' ').unwrap().0
+                    line.rsplitn(3, ' ').last().unwrap()
                 } else {
                     line
                 }

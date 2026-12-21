@@ -3161,6 +3161,11 @@
               "evidence": "crates/gana_runtime/src/particles.rs#particles_inherit_emitter_motion"
             },
           {
+      "name": "Capture and synchronize particle components in linked prefabs",
+      "status": "done",
+      "evidence": "crates/gana_core/src/prefab.rs#particle_prefabs_capture_sync_and_preserve_overrides"
+    },
+    {
       "name": "Edit particle setup, motion and color in the visual inspector",
       "status": "done",
       "evidence": "crates/gana_editor/src/editor.rs#particle_inspector_edits_color_and_motion_with_undo"
