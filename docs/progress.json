@@ -2543,6 +2543,11 @@
         "name": "Audio zones",
         "checks": [
             {
+              "name": "Edit zone radii and reverb values with validation",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#audio_zone_values_validate_and_undo"
+            },
+            {
               "name": "Save object-attached zones and partition them with world cells",
               "status": "done",
               "evidence": "crates/gana_core/src/scene_audio_io.rs#zones_round_trip_and_follow_world_cells"

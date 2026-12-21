@@ -63,6 +63,7 @@ pub enum Command {
     ToggleAudioZone,
     ExpandAudioZone,
     ContractAudioZone,
+    EditAudioZone(usize),
     SetPlayerStart,
     ClearPlayerStart,
     TogglePlayerCrosshair,
@@ -244,7 +245,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 231] = [
+pub const COMMANDS: [(Command, &str, &str); 235] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -346,6 +347,18 @@ pub const COMMANDS: [(Command, &str, &str); 231] = [
         "Contract selected audio zone",
         "",
     ),
+    (
+        Command::EditAudioZone(0),
+        "Edit audio zone inner radius",
+        "",
+    ),
+    (
+        Command::EditAudioZone(1),
+        "Edit audio zone outer radius",
+        "",
+    ),
+    (Command::EditAudioZone(2), "Edit audio zone wet level", ""),
+    (Command::EditAudioZone(3), "Edit audio zone feedback", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
     (
@@ -658,6 +671,7 @@ pub enum Field {
     PointLight(usize),
     SpotLight(usize),
     Audio(usize),
+    AudioZone(usize),
     UiText,
     UiImageId,
     UiValue(usize),
@@ -1131,6 +1145,14 @@ impl Editor {
             .audio_emitters
             .iter()
             .position(|e| e.object == object)
+    }
+
+    fn selected_zone_index(&self) -> Option<usize> {
+        let object = self.selected.and_then(|i| self.scene.objects.get(i))?.id;
+        self.scene
+            .audio_zones
+            .iter()
+            .position(|z| z.object == object)
     }
 
     pub fn cycle_audio_bus(&mut self) {
@@ -2943,6 +2965,28 @@ impl Editor {
             self.status = "Edit UI value (Enter to apply)".into();
             return;
         }
+        if let Field::AudioZone(channel) = field {
+            let Some(index) = self.selected_zone_index() else {
+                self.status = "Select an object with an audio zone first".into();
+                return;
+            };
+            let z = self.scene.audio_zones[index];
+            let Some(value) = [z.inner_radius, z.outer_radius, z.wet, z.feedback]
+                .get(channel)
+                .copied()
+            else {
+                self.status = "Invalid audio zone field".into();
+                return;
+            };
+            let text = value.to_string();
+            self.status = format!("Audio zone value: {text} (Enter to apply)");
+            self.edit = Some(Edit {
+                field,
+                text,
+                replace: true,
+            });
+            return;
+        }
         if let Field::Audio(channel) = field {
             let Some(index) = self.selected_audio_index() else {
                 self.status = "Select an object with audio first".into();
@@ -3036,6 +3080,7 @@ impl Editor {
                 | Field::PointLight(_)
                 | Field::SpotLight(_)
                 | Field::Audio(_)
+                | Field::AudioZone(_)
                 | Field::UiText
                 | Field::UiImageId
                 | Field::UiValue(_) => unreachable!(),
@@ -3278,7 +3323,7 @@ impl Editor {
                 }
                 edit.text.push(ch);
             }
-            if matches!(edit.field, Field::Audio(_)) {
+            if matches!(edit.field, Field::Audio(_) | Field::AudioZone(_)) {
                 self.status = format!("Audio value: {} (Enter to apply)", edit.text);
             }
         }
@@ -3314,6 +3359,37 @@ impl Editor {
                 Ok(()) => "UI value updated".into(),
                 Err(error) => error,
             };
+            return;
+        }
+        if let Field::AudioZone(channel) = edit.field {
+            let Some(index) = self.selected_zone_index() else {
+                return;
+            };
+            let mut zone = self.scene.audio_zones[index];
+            let result = edit
+                .text
+                .parse::<f32>()
+                .map_err(|_| "Invalid audio zone value".to_string())
+                .and_then(|value| {
+                    let field = match channel {
+                        0 => &mut zone.inner_radius,
+                        1 => &mut zone.outer_radius,
+                        2 => &mut zone.wet,
+                        3 => &mut zone.feedback,
+                        _ => return Err("Invalid audio zone field".into()),
+                    };
+                    *field = value;
+                    zone.validate()
+                });
+            match result {
+                Ok(()) if zone != self.scene.audio_zones[index] => {
+                    self.checkpoint();
+                    self.scene.audio_zones[index] = zone;
+                    self.status = "Audio zone updated".into();
+                }
+                Ok(()) => {}
+                Err(error) => self.status = error,
+            }
             return;
         }
         if let Field::Audio(channel) = edit.field {
@@ -5172,6 +5248,23 @@ mod tests {
         editor.edit_char('\u{8}');
         editor.commit_edit();
         assert_eq!(editor.asset_indices().count(), 3);
+    }
+
+    #[test]
+    fn audio_zone_values_validate_and_undo() {
+        let mut editor = Editor::default();
+        editor.edit_audio_zone(None);
+        let original = editor.scene.audio_zones[0];
+        editor.begin_edit(Field::AudioZone(2));
+        editor.edit_char('0');
+        editor.commit_edit();
+        assert_eq!(editor.scene.audio_zones[0].wet, 0.);
+        editor.undo();
+        assert_eq!(editor.scene.audio_zones[0], original);
+        editor.begin_edit(Field::AudioZone(1));
+        editor.edit_char('1');
+        editor.commit_edit();
+        assert_eq!(editor.scene.audio_zones[0], original);
     }
 
     #[test]

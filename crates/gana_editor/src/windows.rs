@@ -1539,6 +1539,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleAudioZone => e.edit_audio_zone(None),
         Command::ExpandAudioZone => e.edit_audio_zone(Some(1.5)),
         Command::ContractAudioZone => e.edit_audio_zone(Some(1. / 1.5)),
+        Command::EditAudioZone(channel) => e.begin_edit(Field::AudioZone(channel)),
         Command::StopAudioPreview => {
             AUDIO_PREVIEW.with(|slot| {
                 slot.borrow_mut().take();
