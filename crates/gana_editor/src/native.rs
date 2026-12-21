@@ -261,6 +261,7 @@ extern "system" {
     pub fn glDrawArrays(mode: u32, first: i32, count: i32);
     pub fn glDrawElements(mode: u32, count: i32, kind: u32, indices: *const c_void);
     pub fn glColor3f(r: f32, g: f32, b: f32);
+    pub fn glColor4f(r: f32, g: f32, b: f32, a: f32);
     pub fn glTexCoord2f(s: f32, t: f32);
     pub fn glNormal3f(x: f32, y: f32, z: f32);
     pub fn glGenTextures(n: i32, textures: *mut u32);

@@ -113,4 +113,4 @@ Search Export world bundle and choose a parent folder. The editor creates a new 
 
 Search for New UI document, Add UI panel, Add UI label or Add UI button. New nodes are added under the selected panel or alongside the selected control. Select next UI node and Select UI parent change the selection. Edit UI text, width, height, offsets, padding, gap and color with the corresponding commands. Cycle UI panel layout switches between overlay, row and column.
 
-Open and save standalone .gana-ui documents with the UI document commands. Bind UI to scene stores a validated snapshot with undo support. After further edits, bind again to update the scene. Edit scene UI restores the scene copy. The player display and input integration are still in progress.
+Open and save standalone .gana-ui documents with the UI document commands. Bind UI to scene stores a validated snapshot with undo support. After further edits, bind again to update the scene. Edit scene UI restores the scene copy. Bound documents render in the Windows play viewport and standalone player. Input integration is in progress.

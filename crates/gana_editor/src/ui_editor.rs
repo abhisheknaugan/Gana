@@ -47,6 +47,9 @@ impl UiEditor {
             UiContent::Image(_) => [UiLength::Pixels(128.); 2],
         };
         node.color = [0.2, 0.25, 0.32, 1.];
+        if matches!(content, UiContent::Label(_)) {
+            node.color = [1.; 4];
+        }
         node.content = content;
         self.document.nodes.push(node);
         if let Err(error) = self.document.validate() {

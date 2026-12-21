@@ -648,3 +648,5 @@ Scene format 26 embeds clips and emitter settings. Older scenes load with no emi
 ## Scene UI documents
 
 Scene format 27 can embed one versioned UI document. World bundles retain it in global scene data. Play sessions validate the document before starting and expose its layout and input tree. Older scenes load without a UI document.
+
+Windows play renders the retained UI over the scene with viewport clipping, alpha blending, labels and button focus indicators. Image nodes reference texture content IDs in scene mesh assets. Missing images show a placeholder. The current bitmap font renders non-ASCII characters as question marks.

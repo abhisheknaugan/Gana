@@ -116,6 +116,7 @@ pub struct UiTree {
     children: Vec<Vec<usize>>,
     root: usize,
     draws: Vec<UiDraw>,
+    viewport: Option<[f32; 2]>,
     focus: Option<u64>,
     capture: Option<u64>,
     enabled_ids: std::collections::HashSet<u64>,
@@ -182,6 +183,7 @@ impl UiTree {
             children,
             root,
             draws: Vec::new(),
+            viewport: None,
             focus: None,
             capture: None,
             enabled_ids: std::collections::HashSet::new(),
@@ -196,6 +198,9 @@ impl UiTree {
             || height > 1e6
         {
             return Err("Invalid UI viewport".into());
+        }
+        if self.viewport == Some([width, height]) {
+            return Ok(&self.draws);
         }
         self.draws.clear();
         self.enabled_ids.clear();
@@ -221,7 +226,17 @@ impl UiTree {
         for d in &mut self.draws {
             d.focused = self.focus == Some(d.id);
         }
+        self.viewport = Some([width, height]);
         Ok(&self.draws)
+    }
+    pub fn draws(&self) -> &[UiDraw] {
+        &self.draws
+    }
+
+    fn update_focus(&mut self) {
+        for draw in &mut self.draws {
+            draw.focused = self.focus == Some(draw.id);
+        }
     }
     fn place(&mut self, i: usize, rect: UiRect, clip: UiRect, enabled: bool) {
         let n = &self.nodes[i];
@@ -329,6 +344,7 @@ impl UiTree {
         self.capture = self.hit(point);
         if let Some(id) = self.capture {
             self.focus = Some(id);
+            self.update_focus();
             return Some(UiEvent::Focus(id));
         }
         None
@@ -353,6 +369,7 @@ impl UiTree {
             .and_then(|id| buttons.iter().position(|&v| v == id))
             .map_or(0, |i| (i + 1) % buttons.len());
         self.focus = Some(buttons[next]);
+        self.update_focus();
         Some(UiEvent::Focus(buttons[next]))
     }
     pub fn activate_focus(&self) -> Option<UiEvent> {

@@ -1928,6 +1928,17 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 if let Some(win) = slot.as_mut() {
                     wglMakeCurrent(win.dc, win.rc);
                     let (w, h) = dimensions(hwnd);
+                    if let Some(ui) = win.editor.play.as_mut().and_then(|play| play.ui_mut()) {
+                        let width = if win.editor.player_mode {
+                            w
+                        } else {
+                            win.editor.dock.geometry_in(w, h).viewport_width
+                        };
+                        let height = if win.editor.player_mode { h } else { (h - TOP - BOTTOM).max(1) };
+                        if let Err(error) = ui.layout(width.max(1) as f32, height.max(1) as f32) {
+                            win.editor.status = error;
+                        }
+                    }
                     if let Some(preview) = &mut win.editor.character_preview {
                         preview.view.camera = win.editor.camera;
                         if preview.upload_pending {
@@ -1981,6 +1992,15 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         return;
                     }
                     render::draw(&win.editor, w, h, win.font);
+                    if !win.painted && std::env::args().any(|arg| arg == "--ui-smoke-test") {
+                        let mut pixel = [0u8; 4];
+                        glReadPixels(40, h - 40, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+                        let error = glGetError();
+                        println!("UI render smoke test: pixel {pixel:?}, OpenGL error {error}");
+                        if pixel[0] < 220 || pixel[1] > 30 || pixel[2] > 30 || error != 0 {
+                            win.smoke_error = Some("Scene UI did not render the expected color".into());
+                        }
+                    }
                     if !win.painted && std::env::args().any(|arg| arg == "--mip-stream-smoke-test") {
                         let mut frames = 0;
                         let initial_pending = render::pending_texture_uploads();
@@ -3650,7 +3670,8 @@ pub fn run() -> Result<(), String> {
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
-    let player_smoke = std::env::args().any(|a| a == "--player-smoke-test");
+    let ui_smoke = std::env::args().any(|a| a == "--ui-smoke-test");
+    let player_smoke = ui_smoke || std::env::args().any(|a| a == "--player-smoke-test");
     let mut args = std::env::args_os().skip(1);
     let mut player_path = None;
     while let Some(arg) = args.next() {
@@ -3678,6 +3699,21 @@ pub fn run() -> Result<(), String> {
     }
     let player_mode = player_path.is_some() || player_smoke;
     if player_mode {
+        if ui_smoke {
+            use gana_runtime::{UiDocument, UiLength, UiNode};
+            let mut root = UiNode::panel(1, None);
+            root.color = [0.; 4];
+            let mut panel = UiNode::panel(2, Some(1));
+            panel.offset = [20., 20.];
+            panel.size = [UiLength::Pixels(80.); 2];
+            panel.color = [1., 0., 0., 1.];
+            editor.scene.visual_ui = Some(
+                UiDocument {
+                    nodes: vec![root, panel],
+                }
+                .encode()?,
+            );
+        }
         if let Some(path) = player_path {
             let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
             let mut text = String::new();

@@ -268,6 +268,9 @@ fn border(x: f32, y: f32, w: f32, h: f32, c: f32) {
     line(x, y + h, x, y, c);
 }
 fn label(base: u32, x: f32, y: f32, s: &str, c: f32) {
+    label_rgba(base, x, y, s, [c, c, c, 1.]);
+}
+fn label_rgba(base: u32, x: f32, y: f32, s: &str, color: [f32; 4]) {
     if base == 0 {
         return;
     }
@@ -281,11 +284,102 @@ fn label(base: u32, x: f32, y: f32, s: &str, c: f32) {
             }
         })
         .collect();
-    color(c);
     unsafe {
+        glColor4f(color[0], color[1], color[2], color[3]);
         glRasterPos2f(x, y + 15.);
         glListBase(base.wrapping_sub(32));
         glCallLists(bytes.len() as i32, 0x1401, bytes.as_ptr().cast());
+    }
+}
+
+fn scene_ui(e: &Editor, x: i32, bottom: i32, width: i32, height: i32, base: u32) {
+    let Some(ui) = e.play.as_ref().and_then(|play| play.ui()) else {
+        return;
+    };
+    if width <= 0 || height <= 0 || ui.draws().is_empty() {
+        return;
+    }
+    unsafe {
+        glViewport(x, bottom, width, height);
+        glDisable(DEPTH_TEST);
+        glMatrixMode(PROJECTION);
+        glLoadIdentity();
+        glOrtho(0., width as f64, height as f64, 0., -1., 1.);
+        glMatrixMode(MODELVIEW);
+        glLoadIdentity();
+        glEnable(SCISSOR);
+        glEnable(0x0be2); // blending
+        glBlendFunc(0x0302, 0x0303);
+    }
+    for draw in ui.draws() {
+        let clip = draw.clip;
+        let left = clip.x.floor().clamp(0., width as f32) as i32;
+        let top = clip.y.floor().clamp(0., height as f32) as i32;
+        let right = (clip.x + clip.width).ceil().clamp(0., width as f32) as i32;
+        let low = (clip.y + clip.height).ceil().clamp(0., height as f32) as i32;
+        if right <= left || low <= top {
+            continue;
+        }
+        let r = draw.rect;
+        unsafe {
+            glScissor(x + left, bottom + height - low, right - left, low - top);
+            glColor4f(draw.color[0], draw.color[1], draw.color[2], draw.color[3]);
+        }
+        match &draw.content {
+            gana_runtime::UiContent::Panel | gana_runtime::UiContent::Button(_) => {
+                unsafe {
+                    glBegin(QUADS);
+                    for (a, b) in [
+                        (r.x, r.y),
+                        (r.x + r.width, r.y),
+                        (r.x + r.width, r.y + r.height),
+                        (r.x, r.y + r.height),
+                    ] {
+                        glVertex3f(a, b, 0.);
+                    }
+                    glEnd();
+                }
+                if let gana_runtime::UiContent::Button(text) = &draw.content {
+                    if draw.focused {
+                        border(r.x, r.y, r.width, r.height, 1.);
+                    }
+                    label(base, r.x + 8., r.y + (r.height - 16.) * 0.5, text, 1.);
+                }
+            }
+            gana_runtime::UiContent::Label(text) => {
+                label_rgba(base, r.x, r.y + (r.height - 16.) * 0.5, text, draw.color);
+            }
+            gana_runtime::UiContent::Image(id) => {
+                let texture = e.scene.assets.iter().find_map(|asset| {
+                    let slot = asset
+                        .mesh
+                        .textures()
+                        .iter()
+                        .position(|t| t.content_id() == *id)?;
+                    texture_id(asset, Some(slot), TextureUsage::Color)
+                });
+                if let Some(texture) = texture {
+                    unsafe {
+                        glEnable(TEXTURE_2D);
+                        glBindTexture(TEXTURE_2D, texture);
+                        glColor4f(1., 1., 1., draw.color[3]);
+                        glBegin(QUADS);
+                        for (u, v) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
+                            glTexCoord2f(u, v);
+                            glVertex3f(r.x + u * r.width, r.y + v * r.height, 0.);
+                        }
+                        glEnd();
+                        glDisable(TEXTURE_2D);
+                    }
+                } else {
+                    label(base, r.x + 4., r.y + 4., "Missing image", 1.);
+                }
+            }
+        }
+    }
+    unsafe {
+        glDisable(SCISSOR);
+        glDisable(0x0be2);
     }
 }
 fn button(base: u32, x: f32, w: f32, text: &str, active: bool) {
@@ -1364,6 +1458,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glViewport(vx, viewport_bottom, vw, vh);
     }
     world(e, &transforms, &visible, &frustum);
+    scene_ui(e, vx, viewport_bottom, vw, vh, base);
     if e.player_mode {
         unsafe {
             glDisable(DEPTH_TEST);

@@ -159,6 +159,10 @@ impl PlaySession {
         self.ui.as_mut()
     }
 
+    pub fn ui(&self) -> Option<&crate::UiTree> {
+        self.ui.as_ref()
+    }
+
     /// Replace static mesh ray colliders after validating all selected objects.
     pub fn set_mesh_colliders(&mut self, objects: &[u64]) -> Result<(), String> {
         if objects

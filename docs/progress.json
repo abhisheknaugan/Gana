@@ -2581,6 +2581,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#scene_ui_binding_and_value_edits_support_undo"
           },
           {
+            "name": "Windows scene UI rendering",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--ui-smoke-test"
+          },
+          {
             "name": "Implement, test and document UI designer",
             "status": "todo"
           }
