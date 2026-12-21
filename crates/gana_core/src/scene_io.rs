@@ -6,8 +6,9 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 26";
+const HEADER: &str = "gana-scene 27";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
+pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -17,6 +18,16 @@ fn validate_visual_graph(text: &str) -> Result<(), String> {
         || text.lines().next() != Some("gana-graph 1")
     {
         return Err("Invalid scene visual graph".into());
+    }
+    Ok(())
+}
+
+fn validate_visual_ui(text: &str) -> Result<(), String> {
+    if text.len() > MAX_VISUAL_UI_BYTES
+        || !text.is_ascii()
+        || text.lines().next() != Some("gana-ui 1")
+    {
+        return Err("Invalid scene UI document".into());
     }
     Ok(())
 }
@@ -104,6 +115,14 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         validate_visual_graph(graph)?;
         out.push_str("visual-graph ");
         for byte in graph.bytes() {
+            write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
+    }
+    if let Some(ui) = &scene.visual_ui {
+        validate_visual_ui(ui)?;
+        out.push_str("visual-ui ");
+        for byte in ui.bytes() {
             write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
         }
         out.push('\n');
@@ -246,7 +265,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 26,
+        Some(HEADER) => 27,
+        Some("gana-scene 26") => 26,
         Some("gana-scene 25") => 25,
         Some("gana-scene 24") => 24,
         Some("gana-scene 23") => 23,
@@ -328,6 +348,33 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             };
             start.validate()?;
             scene.player_start = Some(start);
+            continue;
+        }
+        if version >= 27 && line.starts_with("visual-ui ") {
+            if scene.visual_ui.is_some() {
+                return Err("Duplicate scene UI document".into());
+            }
+            let hex = &line["visual-ui ".len()..];
+            if hex.len() > MAX_VISUAL_UI_BYTES * 2
+                || hex.len() % 2 != 0
+                || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err("Invalid scene UI document".into());
+            }
+            let bytes: Result<Vec<_>, _> = hex
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    u8::from_str_radix(std::str::from_utf8(pair).map_err(|_| ())?, 16)
+                        .map_err(|_| ())
+                })
+                .collect();
+            let ui = String::from_utf8(bytes.map_err(|_| "Invalid scene UI document")?)
+                .map_err(|_| "Invalid scene UI document")?;
+            validate_visual_ui(&ui)?;
+            scene.visual_ui = Some(ui);
             continue;
         }
         if version >= 22 && line.starts_with("visual-graph ") {
@@ -718,7 +765,7 @@ mod tests {
             .filter(|l| !l.starts_with("player-hud "))
             .collect::<Vec<_>>()
             .join("\n")
-            .replace("gana-scene 26", "gana-scene 24");
+            .replace("gana-scene 27", "gana-scene 24");
         assert_eq!(
             decode(&legacy).unwrap().player_hud,
             crate::PlayerHud::default()
@@ -748,7 +795,7 @@ mod tests {
             .filter(|l| !l.starts_with("player-start "))
             .collect::<Vec<_>>()
             .join("\n")
-            .replace("gana-scene 26", "gana-scene 22");
+            .replace("gana-scene 27", "gana-scene 22");
         assert!(decode(&legacy).unwrap().player_start.is_none());
         let mut invalid = scene;
         invalid.player_start.as_mut().unwrap().pitch = 2.;
@@ -771,8 +818,33 @@ mod tests {
         assert!(decode(&text.replace(record, "visual-graph zz")).is_err());
         let legacy = encode(&Scene::default())
             .unwrap()
-            .replace("gana-scene 26", "gana-scene 21");
+            .replace("gana-scene 27", "gana-scene 21");
         assert!(decode(&legacy).unwrap().visual_graph.is_none());
+    }
+
+    #[test]
+    fn scene_ui_round_trips_and_rejects_invalid_records() {
+        let scene = Scene {
+            visual_ui: Some("gana-ui 1\n".into()),
+            ..Default::default()
+        };
+        let text = encode(&scene).unwrap();
+        assert_eq!(decode(&text).unwrap(), scene);
+        let record = text
+            .lines()
+            .find(|line| line.starts_with("visual-ui "))
+            .unwrap();
+        assert!(decode(&format!("{text}{record}\n")).is_err());
+        assert!(decode(&text.replace(record, "visual-ui zz")).is_err());
+        let legacy = encode(&Scene::default())
+            .unwrap()
+            .replace("gana-scene 27", "gana-scene 26");
+        assert!(decode(&legacy).unwrap().visual_ui.is_none());
+        assert!(encode(&Scene {
+            visual_ui: Some("invalid".into()),
+            ..Default::default()
+        })
+        .is_err());
     }
 
     #[test]
@@ -811,7 +883,7 @@ mod tests {
         assert!(decode(
             &encode(&Scene::default())
                 .unwrap()
-                .replace("gana-scene 26", "gana-scene 15")
+                .replace("gana-scene 27", "gana-scene 15")
         )
         .unwrap()
         .spot_lights

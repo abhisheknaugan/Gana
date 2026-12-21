@@ -158,6 +158,8 @@ pub struct Scene {
     pub player_hud: PlayerHud,
     /// Optional versioned visual graph and editor layout, validated by the runtime.
     pub visual_graph: Option<String>,
+    /// Optional versioned UI document, validated by the runtime.
+    pub visual_ui: Option<String>,
 }
 
 impl Scene {

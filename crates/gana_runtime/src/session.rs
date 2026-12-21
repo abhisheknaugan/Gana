@@ -28,6 +28,7 @@ pub struct PlaySession {
     terrain: TerrainCollision,
     mesh_collision: crate::MeshCollision,
     graph: Option<(Program, GraphState)>,
+    ui: Option<crate::UiTree>,
     graph_signals: Vec<u32>,
     audio_interactions: Vec<u64>,
 }
@@ -53,6 +54,13 @@ impl PlaySession {
             terrain: TerrainCollision::new(scene)?,
             mesh_collision: crate::MeshCollision::default(),
             graph: None,
+            ui: scene
+                .visual_ui
+                .as_deref()
+                .map(crate::UiDocument::decode)
+                .transpose()?
+                .map(|document| document.tree())
+                .transpose()?,
             graph_signals: Vec::new(),
             audio_interactions: Vec::new(),
         };
@@ -144,6 +152,11 @@ impl PlaySession {
     /// The simulation snapshot, including the current positions of dynamic boxes.
     pub fn scene(&self) -> &Scene {
         &self.scene
+    }
+
+    /// Access the scene UI for layout and input during play.
+    pub fn ui_mut(&mut self) -> Option<&mut crate::UiTree> {
+        self.ui.as_mut()
     }
 
     /// Replace static mesh ray colliders after validating all selected objects.
@@ -590,6 +603,24 @@ impl PlaySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_ui_is_validated_and_available_in_play() {
+        let document = crate::UiDocument {
+            nodes: vec![crate::UiNode::panel(1, None)],
+        };
+        let scene = Scene {
+            visual_ui: Some(document.encode().unwrap()),
+            ..Default::default()
+        };
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        assert_eq!(play.ui_mut().unwrap().layout(800., 600.).unwrap().len(), 1);
+        let invalid = Scene {
+            visual_ui: Some("gana-ui 1\n".into()),
+            ..Default::default()
+        };
+        assert!(PlaySession::new(&invalid, [0.; 3]).is_err());
+    }
     use crate::Action;
 
     #[test]

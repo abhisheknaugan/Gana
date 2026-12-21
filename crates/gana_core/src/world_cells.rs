@@ -37,6 +37,7 @@ impl WorldSceneCells {
             if !cell.point_lights.is_empty()
                 || !cell.spot_lights.is_empty()
                 || cell.visual_graph.is_some()
+                || cell.visual_ui.is_some()
             {
                 return Err("World cell contains global data".into());
             }
@@ -235,6 +236,7 @@ impl WorldSceneCells {
             point_lights: scene.point_lights.clone(),
             spot_lights: scene.spot_lights.clone(),
             visual_graph: scene.visual_graph.clone(),
+            visual_ui: scene.visual_ui.clone(),
             player_start: scene.player_start,
             player_hud: scene.player_hud,
             ..Default::default()
@@ -343,6 +345,7 @@ mod tests {
                 object(3, None, 15.),
             ],
             visual_graph: Some("gana-graph 1\nnode 1 start\n".into()),
+            visual_ui: Some("gana-ui 1\n".into()),
             ..Default::default()
         };
         let split = WorldSceneCells::split(&scene, 10.).unwrap();
@@ -356,5 +359,9 @@ mod tests {
         assert_eq!(split.coverage[&first].max[0], 21.5);
         assert_eq!(split.global.visual_graph, scene.visual_graph);
         assert!(split.cells[&first].visual_graph.is_none());
+        assert_eq!(split.global.visual_ui, scene.visual_ui);
+        assert!(split.cells[&first].visual_ui.is_none());
+        let combined = WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
+        assert_eq!(combined.visual_ui, scene.visual_ui);
     }
 }

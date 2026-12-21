@@ -644,3 +644,7 @@ Preview WAV audio opens a file and plays it through the engine mixer and Windows
 Scenes store bounded PCM clips and one audio emitter per object. Emitters can start when play begins or when the player interacts with a visible object. The runtime mixes clips through effects, music and voice buses, with optional spatial attenuation and looping. The Windows play session supplies the audio output device and pauses playback with the session.
 
 Scene format 26 embeds clips and emitter settings. Older scenes load with no emitters. World cells retain the clips referenced by their emitters and deduplicate shared clips when combined.
+
+## Scene UI documents
+
+Scene format 27 can embed one versioned UI document. World bundles retain it in global scene data. Play sessions validate the document before starting and expose its layout and input tree. Older scenes load without a UI document.

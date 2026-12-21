@@ -2407,16 +2407,16 @@
       {
         "name": "Spatial audio",
         "checks": [
-            {
-              "name": "Scene audio emitters round-trip and play on interaction",
-              "status": "done",
-              "evidence": "crates/gana_runtime/src/session.rs#audio_interaction_works_without_a_graph"
-            },
-            {
-              "name": "Edit scene audio values and bus with undo",
-              "status": "done",
-              "evidence": "crates/gana_editor/src/editor.rs#audio_values_validate_and_support_undo"
-            },
+          {
+            "name": "Scene audio emitters round-trip and play on interaction",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#audio_interaction_works_without_a_graph"
+          },
+          {
+            "name": "Edit scene audio values and bus with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#audio_values_validate_and_support_undo"
+          },
           {
             "name": "Windows WAV preview output",
             "status": "done",
@@ -2565,11 +2565,16 @@
             "status": "done",
             "evidence": "crates/gana_runtime/src/ui.rs#row_layout_clips_and_captures_buttons"
           },
-            {
-              "name": "Versioned UI document serialization",
-              "status": "done",
-              "evidence": "crates/gana_runtime/src/ui_io.rs#documents_round_trip_and_reject_invalid_data"
-            },
+          {
+            "name": "Versioned UI document serialization",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/ui_io.rs#documents_round_trip_and_reject_invalid_data"
+          },
+          {
+            "name": "Scene UI loading and validation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#scene_ui_is_validated_and_available_in_play"
+          },
           {
             "name": "Implement, test and document UI designer",
             "status": "todo"
