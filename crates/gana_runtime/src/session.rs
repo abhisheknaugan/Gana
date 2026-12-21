@@ -342,6 +342,18 @@ impl PlaySession {
             pitch,
         )
     }
+    pub fn interaction_prompt(&self) -> Result<bool, String> {
+        if !self.scene.player_hud.interaction_prompt {
+            return Ok(false);
+        }
+        let Some((program, _)) = &self.graph else {
+            return Ok(false);
+        };
+        Ok(self
+            .interaction_target(self.render_position())?
+            .is_some_and(|id| self.object_visible(id) && program.handles_object_interaction(id)))
+    }
+
     /// The closest collider within reach along the first-person view.
     pub fn interaction_target(&self, feet: [f32; 3]) -> Result<Option<u64>, String> {
         let Some(yaw) = self.view_yaw else {
@@ -597,6 +609,7 @@ mod tests {
         play.attach_graph(&graph).unwrap();
         play.set_view_direction(0., 0.).unwrap();
         assert_eq!(play.interaction_target([0.; 3]).unwrap(), Some(1));
+        assert!(play.interaction_prompt().unwrap());
         play.input().bind(69, Action::Interact);
         play.input().set_key(69, true);
         play.advance(1. / 60.).unwrap();
@@ -604,6 +617,7 @@ mod tests {
         play.input().set_key(69, false);
         play.input().set_key(69, true);
         play.set_view_direction(std::f32::consts::PI, 0.).unwrap();
+        assert!(!play.interaction_prompt().unwrap());
         play.advance(1. / 60.).unwrap();
         assert!(play.drain_graph_signals().is_empty());
         assert!(play.set_view_direction(0., f32::NAN).is_err());

@@ -15,6 +15,8 @@ pub enum Command {
     ExportPlayer,
     SetPlayerStart,
     ClearPlayerStart,
+    TogglePlayerCrosshair,
+    ToggleInteractionPrompt,
     PausePlay,
     StopPlay,
     StepPlay,
@@ -178,7 +180,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 165] = [
+pub const COMMANDS: [(Command, &str, &str); 167] = [
     (
         Command::SaveNavigationPreview,
         "Save terrain navigation",
@@ -209,6 +211,16 @@ pub const COMMANDS: [(Command, &str, &str); 165] = [
     (Command::ExportPlayer, "Export playable game", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
+    (
+        Command::TogglePlayerCrosshair,
+        "Toggle player crosshair",
+        "",
+    ),
+    (
+        Command::ToggleInteractionPrompt,
+        "Toggle interaction prompt",
+        "",
+    ),
     (Command::PausePlay, "Pause or resume play", ""),
     (Command::StopPlay, "Stop play", "Esc"),
     (Command::StepPlay, "Step play", "."),
@@ -819,6 +831,26 @@ impl Editor {
             }
             Err(error) => self.status = error,
         }
+    }
+
+    pub fn toggle_player_hud(&mut self, prompt: bool) {
+        self.checkpoint();
+        let enabled = if prompt {
+            self.scene.player_hud.interaction_prompt = !self.scene.player_hud.interaction_prompt;
+            self.scene.player_hud.interaction_prompt
+        } else {
+            self.scene.player_hud.crosshair = !self.scene.player_hud.crosshair;
+            self.scene.player_hud.crosshair
+        };
+        self.status = format!(
+            "{} {}",
+            if prompt {
+                "Interaction prompt"
+            } else {
+                "Crosshair"
+            },
+            if enabled { "on" } else { "off" }
+        );
     }
 
     pub fn set_player_start(&mut self, clear: bool) {

@@ -95,6 +95,22 @@ pub struct SceneObject {
     pub transform: Transform,
 }
 
+/// Basic overlays displayed by the standalone player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayerHud {
+    pub crosshair: bool,
+    pub interaction_prompt: bool,
+}
+
+impl Default for PlayerHud {
+    fn default() -> Self {
+        Self {
+            crosshair: true,
+            interaction_prompt: true,
+        }
+    }
+}
+
 /// Feet position and view angles used when a play session starts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlayerStart {
@@ -133,6 +149,7 @@ pub struct Scene {
     /// Static mesh objects used for ray queries.
     pub mesh_ray_colliders: Vec<u64>,
     pub player_start: Option<PlayerStart>,
+    pub player_hud: PlayerHud,
     /// Optional versioned visual graph and editor layout, validated by the runtime.
     pub visual_graph: Option<String>,
 }

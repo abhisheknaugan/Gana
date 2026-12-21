@@ -287,6 +287,12 @@ impl Graph {
 }
 
 impl Program {
+    pub fn handles_object_interaction(&self, object: u64) -> bool {
+        self.nodes
+            .values()
+            .any(|kind| *kind == NodeKind::InteractObject(object))
+    }
+
     fn evaluate(
         &self,
         id: u32,

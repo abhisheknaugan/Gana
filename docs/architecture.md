@@ -626,3 +626,7 @@ Toggle mesh ray collider registers an imported static mesh for ray queries. The 
 ## Object interaction
 
 On interact with object runs when the player presses E while looking at that object's box or mesh ray collider within three metres. Terrain can block the ray. Set the object ID in the graph node.
+
+## Player HUD
+
+The standalone player shows a crosshair and an interaction prompt for targeted graph events. Both overlays can be toggled in the editor and are saved with the scene.

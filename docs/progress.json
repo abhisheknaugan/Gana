@@ -2560,6 +2560,11 @@
         "name": "Menus and HUDs",
         "checks": [
           {
+            "name": "Player crosshair and interaction prompt",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#player_hud_round_trips_and_defaults_for_old_scenes"
+          },
+          {
             "name": "Focusable buttons and click events",
             "status": "done",
             "evidence": "crates/gana_runtime/src/ui.rs#row_layout_clips_and_captures_buttons"

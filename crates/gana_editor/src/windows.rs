@@ -1102,6 +1102,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 }
             }
         }
+        Command::TogglePlayerCrosshair => e.toggle_player_hud(false),
+        Command::ToggleInteractionPrompt => e.toggle_player_hud(true),
         Command::SetPlayerStart => e.set_player_start(false),
         Command::ClearPlayerStart => e.set_player_start(true),
         Command::ExportPlayer => {

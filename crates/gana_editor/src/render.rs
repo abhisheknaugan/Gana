@@ -1365,6 +1365,35 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     }
     world(e, &transforms, &visible, &frustum);
     if e.player_mode {
+        unsafe {
+            glDisable(DEPTH_TEST);
+            glViewport(0, 0, w, h);
+            glMatrixMode(PROJECTION);
+            glLoadIdentity();
+            glOrtho(0., w as f64, h as f64, 0., -1., 1.);
+            glMatrixMode(MODELVIEW);
+            glLoadIdentity();
+        }
+        let cx = w as f32 * 0.5;
+        let cy = h as f32 * 0.5;
+        if e.scene.player_hud.crosshair {
+            rect(cx - 7., cy - 2., 5., 4., 0.02);
+            rect(cx + 2., cy - 2., 5., 4., 0.02);
+            rect(cx - 2., cy - 7., 4., 5., 0.02);
+            rect(cx - 2., cy + 2., 4., 5., 0.02);
+            rect(cx - 6., cy - 1., 4., 2., 1.);
+            rect(cx + 2., cy - 1., 4., 2., 1.);
+            rect(cx - 1., cy - 6., 2., 4., 1.);
+            rect(cx - 1., cy + 2., 2., 4., 1.);
+        }
+        if e.play
+            .as_ref()
+            .is_some_and(|p| p.interaction_prompt().unwrap_or(false))
+        {
+            rect(cx - 55., cy + 22., 110., 28., 0.025);
+            border(cx - 55., cy + 22., 110., 28., 0.35);
+            label(base, cx - 43., cy + 27., "E  Interact", 1.);
+        }
         return;
     }
     draw_navigation(e, &transforms);

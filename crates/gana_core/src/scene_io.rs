@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 24";
+const HEADER: &str = "gana-scene 25";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
@@ -79,6 +79,15 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         light.validate()?;
     }
     let mut out = format!("{HEADER}\n");
+    if scene.player_hud != crate::PlayerHud::default() {
+        writeln!(
+            &mut out,
+            "player-hud {} {}",
+            u8::from(scene.player_hud.crosshair),
+            u8::from(scene.player_hud.interaction_prompt)
+        )
+        .map_err(|e| e.to_string())?;
+    }
     if let Some(start) = scene.player_start {
         start.validate()?;
         let [x, y, z] = start.position;
@@ -235,7 +244,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 24,
+        Some(HEADER) => 25,
+        Some("gana-scene 24") => 24,
         Some("gana-scene 23") => 23,
         Some("gana-scene 22") => 22,
         Some("gana-scene 21") => 21,
@@ -263,8 +273,25 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     };
     let mut scene = Scene::default();
     let mut has_lighting = false;
+    let mut has_hud = false;
     while let Some(line) = lines.next() {
         if line.trim().is_empty() {
+            continue;
+        }
+        if version >= 25 && line.starts_with("player-hud ") {
+            let parts: Vec<_> = line.split_whitespace().collect();
+            if has_hud
+                || parts.len() != 3
+                || !matches!(parts[1], "0" | "1")
+                || !matches!(parts[2], "0" | "1")
+            {
+                return Err("Invalid or duplicate player HUD".into());
+            }
+            scene.player_hud = crate::PlayerHud {
+                crosshair: parts[1] == "1",
+                interaction_prompt: parts[2] == "1",
+            };
+            has_hud = true;
             continue;
         }
         if version >= 24 && line.starts_with("mesh-ray-collider ") {
@@ -665,6 +692,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn player_hud_round_trips_and_defaults_for_old_scenes() {
+        let scene = Scene {
+            player_hud: crate::PlayerHud {
+                crosshair: false,
+                interaction_prompt: true,
+            },
+            ..Default::default()
+        };
+        let text = encode(&scene).unwrap();
+        assert_eq!(decode(&text).unwrap(), scene);
+        assert!(decode(&text.replace("player-hud 0 1", "player-hud 2 1")).is_err());
+        assert!(decode(&format!("{text}\nplayer-hud 1 1")).is_err());
+        let legacy = text
+            .lines()
+            .filter(|l| !l.starts_with("player-hud "))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace("gana-scene 25", "gana-scene 24");
+        assert_eq!(
+            decode(&legacy).unwrap().player_hud,
+            crate::PlayerHud::default()
+        );
+    }
+
+    #[test]
     fn player_start_round_trips_and_rejects_invalid_data() {
         let scene = Scene {
             player_start: Some(crate::PlayerStart {
@@ -687,7 +739,7 @@ mod tests {
             .filter(|l| !l.starts_with("player-start "))
             .collect::<Vec<_>>()
             .join("\n")
-            .replace("gana-scene 24", "gana-scene 22");
+            .replace("gana-scene 25", "gana-scene 22");
         assert!(decode(&legacy).unwrap().player_start.is_none());
         let mut invalid = scene;
         invalid.player_start.as_mut().unwrap().pitch = 2.;
@@ -710,7 +762,7 @@ mod tests {
         assert!(decode(&text.replace(record, "visual-graph zz")).is_err());
         let legacy = encode(&Scene::default())
             .unwrap()
-            .replace("gana-scene 24", "gana-scene 21");
+            .replace("gana-scene 25", "gana-scene 21");
         assert!(decode(&legacy).unwrap().visual_graph.is_none());
     }
 
@@ -750,7 +802,7 @@ mod tests {
         assert!(decode(
             &encode(&Scene::default())
                 .unwrap()
-                .replace("gana-scene 24", "gana-scene 15")
+                .replace("gana-scene 25", "gana-scene 15")
         )
         .unwrap()
         .spot_lights
