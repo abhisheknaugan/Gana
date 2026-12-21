@@ -64,6 +64,28 @@ impl<'a> NavAgent<'a> {
         self.path.as_ref()
     }
 
+    pub fn set_speed(&mut self, speed: f32) -> Result<(), String> {
+        if !speed.is_finite() || speed <= 0. {
+            return Err("Invalid navigation speed".into());
+        }
+        self.speed = speed;
+        Ok(())
+    }
+
+    /// Remaining distance along the current path, measured in world space.
+    pub fn remaining_distance(&self) -> Option<f32> {
+        let path = self.path.as_ref()?;
+        let mut previous = self.position;
+        let mut distance = 0.;
+        for &point in path.points.iter().skip(self.next) {
+            distance += (point[0] - previous[0])
+                .hypot(point[1] - previous[1])
+                .hypot(point[2] - previous[2]);
+            previous = point;
+        }
+        Some(distance)
+    }
+
     pub(super) fn check_mesh(&self, obstacles: &NavObstacles<'_>) -> Result<(), String> {
         if !std::ptr::eq(self.mesh, obstacles.mesh)
             || !Arc::ptr_eq(&self.obstacles_id, &obstacles.identity)
@@ -363,5 +385,24 @@ mod tests {
         let [x, y, z] = agent.position();
         let (surface, _) = field.surface_at(x, z).unwrap();
         assert!((y - surface).abs() < 1e-5);
+    }
+
+    #[test]
+    fn speed_changes_preserve_path_and_report_remaining_distance() {
+        let mesh = NavMesh::new(
+            vec![[0., 0., 0.], [0., 0., 4.], [4., 0., 4.], [4., 0., 0.]],
+            vec![vec![0, 1, 2, 3]],
+        )
+        .unwrap();
+        let obstacles = NavObstacles::new(&mesh);
+        let mut agent = NavAgent::new(&obstacles, [1., 0., 1.], 1., 0.1).unwrap();
+        agent.set_target([3., 0., 1.], &obstacles).unwrap();
+        assert_eq!(agent.remaining_distance(), Some(2.));
+        agent.set_speed(2.).unwrap();
+        assert!(agent.set_speed(f32::NAN).is_err());
+        agent.advance(0.5, &obstacles).unwrap();
+        assert_eq!(agent.remaining_distance(), Some(1.));
+        agent.stop();
+        assert_eq!(agent.remaining_distance(), None);
     }
 }

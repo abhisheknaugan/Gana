@@ -16,6 +16,16 @@ pub enum RouteGoal {
     Complete,
 }
 
+/// Runtime state for resuming the same authored route after a save or stream-out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RouteCheckpoint {
+    pub index: usize,
+    pub forward: bool,
+    pub wait: f64,
+    pub arrived: bool,
+    pub complete: bool,
+}
+
 pub struct WaypointRoute {
     points: Vec<Waypoint>,
     mode: RouteMode,
@@ -27,6 +37,36 @@ pub struct WaypointRoute {
     tolerance: f32,
 }
 impl WaypointRoute {
+    pub fn checkpoint(&self) -> RouteCheckpoint {
+        RouteCheckpoint {
+            index: self.index,
+            forward: self.forward,
+            wait: self.wait,
+            arrived: self.arrived,
+            complete: self.complete,
+        }
+    }
+
+    /// Restore state against the same route definition. Invalid state leaves the route untouched.
+    pub fn restore(&mut self, state: RouteCheckpoint) -> Result<(), String> {
+        if state.index >= self.points.len()
+            || !state.wait.is_finite()
+            || state.wait < 0.
+            || state.wait > self.points[state.index].wait
+            || (!state.arrived && state.wait != 0.)
+            || (state.complete
+                && (self.mode != RouteMode::Once || state.index != self.points.len() - 1))
+        {
+            return Err("Invalid route checkpoint".into());
+        }
+        self.index = state.index;
+        self.forward = state.forward;
+        self.wait = state.wait;
+        self.arrived = state.arrived;
+        self.complete = state.complete;
+        Ok(())
+    }
+
     pub fn new(points: Vec<Waypoint>, mode: RouteMode, tolerance: f32) -> Result<Self, String> {
         if points.is_empty()
             || points.len() > 100_000
@@ -114,6 +154,37 @@ impl WaypointRoute {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checkpoints_resume_waits_and_reject_invalid_state() {
+        let points = vec![
+            Waypoint {
+                position: [0.; 3],
+                wait: 2.,
+            },
+            Waypoint {
+                position: [1., 0., 0.],
+                wait: 0.,
+            },
+        ];
+        let mut route = WaypointRoute::new(points, RouteMode::Once, 0.1).unwrap();
+        route.update([0.; 3], 0.5).unwrap();
+        let saved = route.checkpoint();
+        route.update([0.; 3], 2.).unwrap();
+        route.restore(saved).unwrap();
+        assert_eq!(route.update([0.; 3], 1.).unwrap(), RouteGoal::Waiting);
+        let before = route.checkpoint();
+        assert!(route
+            .restore(RouteCheckpoint {
+                index: 99,
+                ..before
+            })
+            .is_err());
+        assert_eq!(route.checkpoint(), before);
+        assert_eq!(
+            route.update([0.; 3], 0.5).unwrap(),
+            RouteGoal::Move([1., 0., 0.])
+        );
+    }
     #[test]
     fn ping_pong_waits_and_reverses() {
         let points = (0..3)

@@ -2318,6 +2318,11 @@
       {
         "name": "Animation events",
         "checks": [
+            {
+              "name": "Deliver destination events during state machine crossfades",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/animation_machine.rs#state_machine_emits_destination_events_once_during_fade"
+            },
           {
             "name": "Loop-aware forward and reverse event delivery",
             "status": "done",
@@ -2429,6 +2434,11 @@
       {
         "name": "Pathfinding",
         "checks": [
+            {
+              "name": "Adjust agent speed and measure remaining path distance",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/navigation_agent.rs#speed_changes_preserve_path_and_report_remaining_distance"
+            },
           {
             "name": "Advance surface-following agents with replanning",
             "status": "done",
@@ -2462,6 +2472,11 @@
       {
         "name": "Crowd movement",
         "checks": [
+            {
+              "name": "Stop and change speed for individual crowd members",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/navigation_crowd.rs#crowd_steering_is_deterministic_and_avoids_head_on_motion"
+            },
           {
             "name": "Steer nearby agents with bounded neighbor queries",
             "status": "done",
@@ -2482,6 +2497,11 @@
         "name": "Waypoints",
         "checks": [
             {
+              "name": "Save and restore route progress and waits",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/waypoints.rs#checkpoints_resume_waits_and_reject_invalid_state"
+            },
+            {
               "name": "Follow waypoint routes over the navigation surface",
               "status": "done",
               "evidence": "crates/gana_runtime/src/route_navigation.rs#follows_route_and_stops_at_completion"
@@ -2500,6 +2520,11 @@
       {
         "name": "Perception",
         "checks": [
+            {
+              "name": "Select visible targets deterministically and forget removed entities",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/perception.rs#selects_visible_targets_and_forgets_removed_entities"
+            },
           {
             "name": "Sight cones, occlusion and hearing queries",
             "status": "done",
@@ -2514,6 +2539,11 @@
       {
         "name": "Behavior trees",
         "checks": [
+            {
+              "name": "Inspect node execution state for debugging",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/behavior.rs#sequence_waits_and_aborts_running_action"
+            },
           {
             "name": "Validated bounded behavior tree execution",
             "status": "done",
@@ -2819,6 +2849,11 @@
       {
         "name": "Camera sequencing",
         "checks": [
+            {
+              "name": "Interpolate camera positions across uneven key times",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/cinematic.rs#cubic_camera_respects_uneven_key_times"
+            },
           {
             "name": "Interpolate camera transforms and field of view",
             "status": "done",

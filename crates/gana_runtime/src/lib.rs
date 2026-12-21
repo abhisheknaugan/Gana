@@ -68,7 +68,9 @@ pub use animation_machine::{AnimationMachine, AnimationState, Condition, Transit
 pub use audio::{
     AudioBus, AudioMixer, AudioZone, Listener, SpatialSource, VoiceHandle, VoiceSettings,
 };
-pub use behavior::{BehaviorContext, BehaviorNode, BehaviorStatus, BehaviorTree};
+pub use behavior::{
+    BehaviorContext, BehaviorNode, BehaviorNodeDebug, BehaviorStatus, BehaviorTree,
+};
 pub use behavior_lod::{BehaviorLod, EntityBehaviorContext};
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
@@ -132,7 +134,7 @@ pub use transport::{DatagramPeer, DatagramSocket, Delivery};
 pub use ui::{UiContent, UiDraw, UiEvent, UiInput, UiLayout, UiLength, UiNode, UiRect, UiTree};
 pub use ui_io::UiDocument;
 pub use virtual_texture::{PageInstall, TexturePage, VirtualTextureCache, VirtualTextureInfo};
-pub use waypoints::{RouteGoal, RouteMode, Waypoint, WaypointRoute};
+pub use waypoints::{RouteCheckpoint, RouteGoal, RouteMode, Waypoint, WaypointRoute};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
 pub use world_runtime::{StreamedWorld, WorldDiagnostics, WorldUpdate};
 pub use world_store::{WorldBundle, WorldCellStore};

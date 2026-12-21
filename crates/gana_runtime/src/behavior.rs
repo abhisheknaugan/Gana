@@ -31,6 +31,17 @@ struct State {
     last: Option<BehaviorStatus>,
 }
 
+/// Read-only execution state for a behavior debugger.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BehaviorNodeDebug {
+    pub node: usize,
+    pub status: Option<BehaviorStatus>,
+    pub active: bool,
+    pub child_cursor: usize,
+    pub repeats: u32,
+    pub waited: f64,
+}
+
 /// A validated, memoryful behavior tree. Node zero is the root.
 pub struct BehaviorTree {
     nodes: Vec<BehaviorNode>,
@@ -76,6 +87,20 @@ impl BehaviorTree {
     }
     pub fn status(&self, node: usize) -> Option<BehaviorStatus> {
         self.states.get(node).and_then(|s| s.last)
+    }
+    pub fn debug_nodes(&self) -> Vec<BehaviorNodeDebug> {
+        self.states
+            .iter()
+            .enumerate()
+            .map(|(node, s)| BehaviorNodeDebug {
+                node,
+                status: s.last,
+                active: s.active,
+                child_cursor: s.cursor,
+                repeats: s.repeats,
+                waited: s.waited,
+            })
+            .collect()
     }
     pub fn reset(&mut self, context: &mut impl BehaviorContext) {
         for (i, state) in self.states.iter_mut().enumerate() {
@@ -229,10 +254,13 @@ mod tests {
         let mut ctx = Context::default();
         assert_eq!(tree.tick(0.5, &mut ctx).unwrap(), BehaviorStatus::Running);
         assert_eq!(ctx.calls, 0);
+        assert_eq!(tree.debug_nodes()[2].waited, 0.5);
         tree.tick(0.5, &mut ctx).unwrap();
         assert_eq!(ctx.calls, 1);
+        assert!(tree.debug_nodes()[3].active);
         tree.reset(&mut ctx);
         assert_eq!(ctx.aborted, 1);
+        assert!(tree.debug_nodes().iter().all(|n| n.status.is_none()));
     }
     #[test]
     fn rejects_cycles_and_bounds_repeats() {

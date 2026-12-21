@@ -79,6 +79,24 @@ impl<'a> NavCrowd<'a> {
         self.agents.get(&id).map(|m| &m.agent)
     }
 
+    /// Stop one crowd member without removing its avoidance radius.
+    pub fn stop(&mut self, id: u64) -> Result<(), String> {
+        self.agents
+            .get_mut(&id)
+            .ok_or("Unknown crowd agent")?
+            .agent
+            .stop();
+        Ok(())
+    }
+
+    pub fn set_speed(&mut self, id: u64, speed: f32) -> Result<(), String> {
+        self.agents
+            .get_mut(&id)
+            .ok_or("Unknown crowd agent")?
+            .agent
+            .set_speed(speed)
+    }
+
     pub fn set_target(
         &mut self,
         id: u64,
@@ -283,6 +301,13 @@ mod tests {
             .unwrap();
         crowd.set_target(1, [2., 0., 0.25], &obstacles).unwrap();
         crowd.set_target(2, [-2., 0., 0.25], &obstacles).unwrap();
+        crowd.set_speed(1, 2.).unwrap();
+        assert!(crowd.set_speed(1, -1.).is_err());
+        crowd.stop(1).unwrap();
+        assert_eq!(crowd.agent(1).unwrap().state(), crate::NavAgentState::Idle);
+        assert!(crowd.stop(99).is_err());
+        crowd.set_speed(1, 1.).unwrap();
+        crowd.set_target(1, [2., 0., 0.25], &obstacles).unwrap();
         let mut moved = 0;
         for _ in 0..150 {
             moved += crowd.advance(0.1, &obstacles).unwrap().moved;

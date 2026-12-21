@@ -1,5 +1,5 @@
 use crate::{blend_poses, AnimationPlayer, PlaybackMode};
-use gana_core::{AnimationClip, JointPose, Skeleton};
+use gana_core::{AnimationClip, AnimationEvent, JointPose, Skeleton};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug)]
@@ -132,10 +132,22 @@ impl AnimationMachine {
         }
     }
     pub fn advance(&mut self, dt: f64) -> Result<(), String> {
+        self.advance_inner(dt, false).map(|_| ())
+    }
+
+    /// Emit events from the destination state during a crossfade. Source events are suppressed.
+    pub fn advance_with_events(&mut self, dt: f64) -> Result<Vec<AnimationEvent>, String> {
+        self.advance_inner(dt, true)
+    }
+
+    fn advance_inner(&mut self, dt: f64, emit: bool) -> Result<Vec<AnimationEvent>, String> {
         if !dt.is_finite() || dt < 0. {
             return Err("Invalid animation delta".into());
         }
-        if self.fade.is_none() {
+        let mut current = self.current;
+        let mut player = self.player.clone();
+        let mut fade = self.fade.clone();
+        if fade.is_none() {
             if let Some(t) = self
                 .transitions
                 .iter()
@@ -143,31 +155,39 @@ impl AnimationMachine {
             {
                 let next = t.to;
                 let duration = t.fade_seconds;
-                let player = Self::player_for(&self.states[next])?;
                 if duration > 0. {
-                    self.fade = Some(Fade {
+                    fade = Some(Fade {
                         from: self.current,
                         player: self.player.clone(),
                         elapsed: 0.,
                         duration,
                     });
                 }
-                self.current = next;
-                self.player = player;
+                current = next;
+                player = Self::player_for(&self.states[next])?;
             }
         }
+        let clip = &self.clips[self.states[current].clip];
+        let events = if emit {
+            player.advance_with_events(dt, clip)?
+        } else {
+            player.advance(dt, clip)?;
+            Vec::new()
+        };
+        if let Some(active) = &mut fade {
+            active
+                .player
+                .advance(dt, &self.clips[self.states[active.from].clip])?;
+            active.elapsed = (active.elapsed + dt).min(active.duration);
+            if active.elapsed >= active.duration {
+                fade = None;
+            }
+        }
+        self.current = current;
+        self.player = player;
+        self.fade = fade;
         self.triggers.clear();
-        self.player
-            .advance(dt, &self.clips[self.states[self.current].clip])?;
-        if let Some(fade) = &mut self.fade {
-            fade.player
-                .advance(dt, &self.clips[self.states[fade.from].clip])?;
-            fade.elapsed = (fade.elapsed + dt).min(fade.duration);
-            if fade.elapsed >= fade.duration {
-                self.fade = None;
-            }
-        }
-        Ok(())
+        Ok(events)
     }
     pub fn sample(&self, skeleton: &Skeleton) -> Result<Vec<JointPose>, String> {
         let pose = self
@@ -231,5 +251,51 @@ mod tests {
         assert_eq!(m.sample(&s).unwrap()[0].translation[0], 2.);
         m.advance(0.5).unwrap();
         assert_eq!(m.sample(&s).unwrap()[0].translation[0], 4.);
+    }
+
+    #[test]
+    fn state_machine_emits_destination_events_once_during_fade() {
+        let destination = AnimationClip::new(
+            "walk".into(),
+            1,
+            vec![AnimationTrack::new(
+                0,
+                TrackProperty::Translation,
+                Interpolation::Linear,
+                vec![
+                    Keyframe::new(0., [0.; 4]),
+                    Keyframe::new(2., [1., 0., 0., 0.]),
+                ],
+            )
+            .unwrap()],
+        )
+        .unwrap()
+        .with_events(vec![AnimationEvent {
+            time: 0.5,
+            name: "step".into(),
+        }])
+        .unwrap();
+        let states = (0..2)
+            .map(|i| AnimationState {
+                name: i.to_string(),
+                clip: i,
+                speed: 1.,
+                mode: PlaybackMode::Loop,
+            })
+            .collect();
+        let transition = Transition {
+            from: 0,
+            to: 1,
+            conditions: vec![Condition::Trigger("go".into())],
+            fade_seconds: 1.,
+        };
+        let mut machine =
+            AnimationMachine::new(vec![clip(0.), destination], states, vec![transition], 0)
+                .unwrap();
+        machine.trigger("go".into());
+        assert!(machine.advance_with_events(f64::NAN).is_err());
+        assert_eq!(machine.advance_with_events(0.5).unwrap()[0].name, "step");
+        assert_eq!(machine.current_state(), "1");
+        assert!(machine.advance_with_events(0.5).unwrap().is_empty());
     }
 }
