@@ -63,6 +63,7 @@ pub fn title(kind: NodeKind) -> String {
         NodeKind::Emit(v) => format!("Signal {v}"),
         NodeKind::SetVisible(v) => format!("Set visible {v}"),
         NodeKind::SetUiVisible(v) => format!("Set UI visible {v}"),
+        NodeKind::PlaySceneCinematic => "Play scene cinematic".into(),
     }
 }
 

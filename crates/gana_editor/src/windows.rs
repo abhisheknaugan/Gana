@@ -1651,6 +1651,7 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
     let kind = match command {
         Command::GraphAddUiClick => Some(NodeKind::UiClick(ui_button.unwrap())),
         Command::GraphAddUiVisible => Some(NodeKind::SetUiVisible(ui_node.unwrap())),
+        Command::GraphAddSceneCinematic => Some(NodeKind::PlaySceneCinematic),
         Command::GraphAddStart => Some(NodeKind::Start),
         Command::GraphAddTick => Some(NodeKind::Tick),
         Command::GraphAddInteract => Some(NodeKind::Interact),
@@ -2016,6 +2017,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphAddObjectInteract
         | Command::GraphAddUiClick
         | Command::GraphAddUiVisible
+        | Command::GraphAddSceneCinematic
         | Command::GraphRunUiClick
         | Command::GraphAddTickCount
         | Command::GraphAddEveryTicks

@@ -258,3 +258,5 @@ Cinematic playback emits markers at time zero on its first positive advance. See
 Scene cinematic data is stored globally and remains independent of temporary camera key editing until explicitly bound.
 
 Bind cinematic timeline to scene copies the validated temporary track into the scene with undo support. Edit scene cinematic timeline loads the bound track into the temporary editor. Remove scene cinematic timeline removes the binding.
+
+The Play scene cinematic graph action uses an execution input and output. The bound scene timeline supplies its camera track.

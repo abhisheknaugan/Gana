@@ -39,6 +39,7 @@ pub enum NodeKind {
     SetNumber(u16),
     SetVisible(u64),
     SetUiVisible(u64),
+    PlaySceneCinematic,
     Branch,
     Emit(u32),
 }
@@ -78,6 +79,7 @@ impl NodeKind {
             Self::SetNumber(_)
                 | Self::SetVisible(_)
                 | Self::SetUiVisible(_)
+                | Self::PlaySceneCinematic
                 | Self::Branch
                 | Self::Emit(_)
                 | Self::EveryTicks(_)
@@ -94,6 +96,7 @@ impl NodeKind {
             | Self::SetNumber(_)
             | Self::SetVisible(_)
             | Self::SetUiVisible(_)
+            | Self::PlaySceneCinematic
             | Self::Emit(_)
             | Self::EveryTicks(_)
             | Self::AfterTicks(_) => port == ExecPort::Next,
@@ -152,6 +155,7 @@ pub struct GraphState {
     ticks: u64,
     visibility: BTreeMap<u64, bool>,
     ui_visibility: BTreeMap<u64, bool>,
+    cinematic_requested: bool,
 }
 
 impl Default for GraphState {
@@ -161,11 +165,15 @@ impl Default for GraphState {
             ticks: 0,
             visibility: BTreeMap::new(),
             ui_visibility: BTreeMap::new(),
+            cinematic_requested: false,
         }
     }
 }
 
 impl GraphState {
+    pub(crate) fn take_cinematic_request(&mut self) -> bool {
+        std::mem::take(&mut self.cinematic_requested)
+    }
     pub fn object_visible(&self, id: u64) -> bool {
         self.visibility.get(&id).copied().unwrap_or(true)
     }
@@ -460,6 +468,7 @@ impl Program {
                             ExecPort::False
                         };
                     }
+                    NodeKind::PlaySceneCinematic => next_state.cinematic_requested = true,
                     NodeKind::Emit(signal) => signals.push(signal),
                     NodeKind::EveryTicks(period)
                         if next_state.ticks == 0

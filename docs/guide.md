@@ -246,3 +246,5 @@ Scene format 44 supports an optional embedded cinematic document. Older scenes l
 Runtime integrations can call PlaySession::start_scene_cinematic to start an embedded timeline. A scene without a timeline returns an error. Playback does not start automatically.
 
 Use Bind cinematic timeline to scene in Ctrl+P after authoring a track. Save the scene to preserve it. Edit scene cinematic timeline loads it for changes. Bind again to save changes. Play scene cinematic timeline previews the saved binding.
+
+Add graph play scene cinematic in Ctrl+P creates a graph action. Connect an execution event to it and bind a cinematic timeline to the scene. Each execution restarts the timeline.

@@ -36,6 +36,7 @@ impl Graph {
                 NodeKind::SetNumber(v) => format!("set {v}"),
                 NodeKind::SetVisible(v) => format!("set-visible {v}"),
                 NodeKind::SetUiVisible(v) => format!("set-ui-visible {v}"),
+                NodeKind::PlaySceneCinematic => "play-scene-cinematic".into(),
                 NodeKind::Branch => "branch".into(),
                 NodeKind::Emit(v) => format!("emit {v}"),
             };
@@ -107,6 +108,7 @@ impl Graph {
                         ["not"] => NodeKind::Not,
                         ["and"] => NodeKind::And,
                         ["or"] => NodeKind::Or,
+                        ["play-scene-cinematic"] => NodeKind::PlaySceneCinematic,
                         ["branch"] => NodeKind::Branch,
                         ["emit", v] => NodeKind::Emit(number(v)?),
                         _ => return Err(invalid()),

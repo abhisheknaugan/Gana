@@ -412,6 +412,9 @@ impl PlaySession {
     pub fn attach_graph(&mut self, graph: &Graph) -> Result<(), String> {
         let program = graph.compile()?;
         for node in &graph.nodes {
+            if node.kind == crate::NodeKind::PlaySceneCinematic && self.scene_cinematic.is_none() {
+                return Err("Graph requires a scene cinematic".into());
+            }
             if let crate::NodeKind::SetUiVisible(id) = node.kind {
                 if !self.ui.as_ref().is_some_and(|ui| ui.has_node(id)) {
                     return Err(format!("Graph references missing UI node {id}"));
@@ -431,6 +434,7 @@ impl PlaySession {
         }
         let mut state = GraphState::default();
         let signals = program.run(GraphEvent::Start, &mut state)?;
+        let play_cinematic = state.take_cinematic_request();
         let ui = self
             .scene
             .visual_ui
@@ -444,6 +448,9 @@ impl PlaySession {
         self.graph_signals = signals;
         self.pending_ui_clicks.clear();
         self.apply_ui_visibility();
+        if play_cinematic {
+            self.start_scene_cinematic(false)?;
+        }
         Ok(())
     }
 
@@ -671,6 +678,21 @@ impl PlaySession {
             .map_or_else(Vec::new, |c| std::mem::take(&mut c.events))
     }
 
+    fn plan_requested_cinematic(&self, elapsed: f64) -> Result<SessionCinematic, String> {
+        let timeline = self
+            .scene_cinematic
+            .clone()
+            .ok_or("Scene has no cinematic timeline")?;
+        let mut player = crate::TimelinePlayer::default();
+        player.playing = true;
+        let events = player.advance(elapsed, &timeline)?;
+        Ok(SessionCinematic {
+            timeline,
+            player,
+            events,
+        })
+    }
+
     fn plan_cinematic(
         &self,
         seconds: f64,
@@ -873,6 +895,7 @@ impl PlaySession {
         let ui_clicks: Vec<_> = self.pending_ui_clicks.iter().copied().collect();
         let mut audio_interactions = self.audio_interactions.clone();
         let mut previous = self.previous;
+        let mut cinematic_request_step = None;
         for step in 0..plan.steps {
             let frame = Self::input_frame(&mut input, self.view_yaw);
             if let Some(id) = self.audio_interaction(frame.interact_pressed, character.position)? {
@@ -888,6 +911,12 @@ impl PlaySession {
                 character.position,
                 if step == 0 { &ui_clicks } else { &[] },
             )?;
+            if graph_state
+                .as_mut()
+                .is_some_and(GraphState::take_cinematic_request)
+            {
+                cinematic_request_step = Some(step);
+            }
             if let Some(bodies) = &mut dynamics {
                 self.step_dynamics(
                     bodies,
@@ -914,8 +943,17 @@ impl PlaySession {
                 plan.step_seconds as f32,
             )?;
         }
+        let requested_cinematic = cinematic_request_step
+            .map(|step| {
+                self.plan_requested_cinematic(f64::from(plan.steps - step - 1) * plan.step_seconds)
+            })
+            .transpose()?;
         self.clock = clock;
-        self.commit_cinematic(cinematic);
+        if let Some(cinematic) = requested_cinematic {
+            self.cinematic = Some(cinematic);
+        } else {
+            self.commit_cinematic(cinematic);
+        }
         self.water_ticks = water_ticks;
         self.character = character;
         self.input = input;
@@ -984,6 +1022,14 @@ impl PlaySession {
             )?;
         }
         self.step_character(&mut character, dynamic.as_ref(), frame, 1. / 60.)?;
+        let requested_cinematic = if graph_state
+            .as_mut()
+            .is_some_and(GraphState::take_cinematic_request)
+        {
+            Some(self.plan_requested_cinematic(0.)?)
+        } else {
+            None
+        };
         self.previous = self.character.position;
         self.character = character;
         self.input = input;
@@ -999,7 +1045,11 @@ impl PlaySession {
         self.audio_interactions = audio_interactions;
         self.apply_bodies();
         self.water_ticks = water_ticks;
-        self.commit_cinematic(cinematic);
+        if let Some(cinematic) = requested_cinematic {
+            self.cinematic = Some(cinematic);
+        } else {
+            self.commit_cinematic(cinematic);
+        }
         self.alpha = 1.;
         Ok(())
     }
@@ -1008,6 +1058,88 @@ impl PlaySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_plays_scene_cinematic_on_simulation_tick() {
+        use crate::{
+            CameraInterpolation, CameraKey, CameraSequence, CinematicTimeline, ExecLink, ExecPort,
+            GraphNode, NodeKind, TimelineEvent,
+        };
+        let camera = CameraSequence::new(
+            vec![
+                CameraKey {
+                    time: 0.,
+                    position: [0.; 3],
+                    rotation: Default::default(),
+                    vertical_fov: 60.,
+                },
+                CameraKey {
+                    time: 1.,
+                    position: [60., 0., 0.],
+                    rotation: Default::default(),
+                    vertical_fov: 60.,
+                },
+            ],
+            CameraInterpolation::Linear,
+        )
+        .unwrap();
+        let timeline = CinematicTimeline::new(
+            camera,
+            vec![TimelineEvent {
+                time: 0.,
+                name: "cue".into(),
+            }],
+            1.,
+        )
+        .unwrap();
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::Tick,
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::EveryTicks(2),
+                },
+                GraphNode {
+                    id: 3,
+                    kind: NodeKind::PlaySceneCinematic,
+                },
+            ],
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 2,
+                },
+                ExecLink {
+                    from: 2,
+                    port: ExecPort::Next,
+                    to: 3,
+                },
+            ],
+            data: vec![],
+        };
+        let encoded = graph.encode().unwrap();
+        assert_eq!(Graph::decode(&encoded).unwrap(), graph);
+        let mut missing = PlaySession::new(&Scene::default(), [0.; 3]).unwrap();
+        assert!(missing.attach_graph(&graph).is_err());
+        let scene = Scene {
+            cinematic_timeline: Some(timeline.encode().unwrap()),
+            visual_graph: Some(encoded),
+            ..Default::default()
+        };
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        assert!(play.cinematic_pose().unwrap().is_none());
+        play.advance(3. / 60.).unwrap();
+        let pose = play.cinematic_pose().unwrap().unwrap();
+        assert!((pose.position[0] - 1.).abs() < 0.001);
+        assert_eq!(play.drain_cinematic_events()[0].name, "cue");
+        play.set_paused(true);
+        play.step_once().unwrap();
+        assert!(play.cinematic_pose().unwrap().unwrap().position[0].abs() < 0.001);
+    }
 
     #[test]
     fn scene_cinematic_validates_on_load_and_starts_on_request() {

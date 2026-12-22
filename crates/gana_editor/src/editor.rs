@@ -171,6 +171,7 @@ pub enum Command {
     GraphAddInteract,
     GraphAddObjectInteract,
     GraphAddUiClick,
+    GraphAddSceneCinematic,
     GraphAddUiVisible,
     GraphRunUiClick,
     GraphAddTickCount,
@@ -349,7 +350,12 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 381] = [
+pub static COMMANDS: [(Command, &str, &str); 382] = [
+    (
+        Command::GraphAddSceneCinematic,
+        "Add graph play scene cinematic",
+        "",
+    ),
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",

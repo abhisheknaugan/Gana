@@ -387,3 +387,5 @@ Scene format 44 preserves an optional cinematic document across scene saves and 
 The runtime validates embedded cinematics on session creation and can start them on request. Automatic gameplay triggers remain open.
 
 Editor commands bind, edit, remove and preview the scene cinematic with undo for binding changes.
+
+Visual graphs can start the bound scene cinematic through an execution action.
