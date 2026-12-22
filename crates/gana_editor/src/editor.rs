@@ -99,6 +99,7 @@ pub enum Command {
     EditAudioZone(usize),
     SetPlayerStart,
     ClearPlayerStart,
+    ToggleCameraSequencePlayback,
     EditCameraSequence(usize),
     SaveCameraSequence,
     LoadCameraSequence,
@@ -335,7 +336,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 357] = [
+pub static COMMANDS: [(Command, &str, &str); 358] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -632,6 +633,11 @@ pub static COMMANDS: [(Command, &str, &str); 357] = [
     (Command::EditAudioZone(3), "Edit audio zone feedback", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
+    (
+        Command::ToggleCameraSequencePlayback,
+        "Toggle camera sequence playback",
+        "",
+    ),
     (
         Command::EditCameraSequence(0),
         "Preview camera sequence at time",
@@ -1202,7 +1208,14 @@ pub struct WaterPreview {
     pub paused: bool,
 }
 
+pub struct CameraPlayback {
+    sequence: gana_runtime::CameraSequence,
+    saved: Camera,
+    time: f64,
+}
+
 pub struct Editor {
+    pub camera_playback: Option<CameraPlayback>,
     pub player_mode: bool,
     pub hlod_groups: Vec<gana_runtime::HlodGroup>,
     pub hlod_preview: bool,
@@ -1338,6 +1351,7 @@ impl Default for Editor {
             water_wave_index: 0,
             particle_instances: Vec::new(),
             particle_batches: Vec::new(),
+            camera_playback: None,
             camera_preview_time: 0.,
             camera_keys: Vec::new(),
             camera_interpolation: gana_runtime::CameraInterpolation::Linear,
@@ -1578,6 +1592,7 @@ impl Editor {
     }
 
     pub fn start_play(&mut self) {
+        self.stop_camera_playback();
         self.water_preview = None;
         if self.play.is_some() {
             return;
@@ -2273,6 +2288,67 @@ impl Editor {
                 self.status = format!("Camera key captured | {:.1}s", key.time);
             }
             Err(error) => self.status = error,
+        }
+    }
+
+    pub fn toggle_camera_playback(&mut self) {
+        if self.camera_playback.is_some() {
+            self.stop_camera_playback();
+            return;
+        }
+        if self.play.is_some() {
+            self.status = "Stop Play before previewing a camera sequence".into();
+            return;
+        }
+        let result =
+            gana_runtime::CameraSequence::new(self.camera_keys.clone(), self.camera_interpolation);
+        match result {
+            Ok(sequence) if sequence.duration() > 0. => {
+                let saved = self.camera;
+                self.camera_playback = Some(CameraPlayback {
+                    sequence,
+                    saved,
+                    time: 0.,
+                });
+                self.advance_camera_playback(0.);
+                self.status = "Camera sequence playing".into();
+            }
+            Ok(_) => self.status = "Camera sequence needs a positive duration".into(),
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn stop_camera_playback(&mut self) {
+        if let Some(playback) = self.camera_playback.take() {
+            self.camera = playback.saved;
+            self.status = "Camera sequence playback stopped".into();
+        }
+    }
+
+    pub fn advance_camera_playback(&mut self, seconds: f64) {
+        if !seconds.is_finite() || seconds < 0. {
+            return;
+        }
+        let Some(playback) = &mut self.camera_playback else {
+            return;
+        };
+        playback.time += seconds;
+        if playback.time >= playback.sequence.duration() {
+            self.stop_camera_playback();
+            return;
+        }
+        match playback.sequence.sample(playback.time) {
+            Ok(pose) => {
+                let direction = V3::from(pose.rotation.rotate_vector([0., 0., 1.]));
+                self.camera.position = V3::from(pose.position);
+                self.camera.yaw = direction.0.atan2(direction.2);
+                self.camera.pitch = direction.1.clamp(-1., 1.).asin();
+                self.camera_preview_time = playback.time;
+            }
+            Err(error) => {
+                self.stop_camera_playback();
+                self.status = error;
+            }
         }
     }
 
@@ -7485,6 +7561,29 @@ mod tests {
         assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
         editor.delete();
         assert!(editor.scene.mesh_ray_colliders.is_empty());
+    }
+
+    #[test]
+    fn camera_sequence_playback_restores_editor_view() {
+        let mut editor = Editor::default();
+        editor.camera.position = V3(0., 0., 0.);
+        editor.capture_camera_key();
+        editor.camera.position = V3(10., 0., 0.);
+        editor.capture_camera_key();
+        let original = editor.camera;
+        editor.toggle_camera_playback();
+        editor.advance_camera_playback(0.5);
+        assert_eq!(editor.camera.position, V3(5., 0., 0.));
+        editor.advance_camera_playback(f64::NAN);
+        assert!(editor.camera_playback.is_some());
+        editor.advance_camera_playback(0.5);
+        assert!(editor.camera_playback.is_none());
+        assert_eq!(editor.camera.position, original.position);
+        editor.toggle_camera_playback();
+        editor.start_play();
+        assert!(editor.camera_playback.is_none());
+        editor.stop_play();
+        assert_eq!(editor.camera.position, original.position);
     }
 
     #[test]

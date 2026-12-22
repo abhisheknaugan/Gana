@@ -3811,6 +3811,11 @@
             "name": "Scrub and validate camera sequence key values",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#camera_sequence_numeric_edits_validate_and_scrub"
+          },
+          {
+            "name": "Preview camera sequence playback in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#camera_sequence_playback_restores_editor_view"
           }
         ]
       },

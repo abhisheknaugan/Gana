@@ -2163,6 +2163,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleInteractionPrompt => e.toggle_player_hud(true),
         Command::SetPlayerStart => e.set_player_start(false),
         Command::ClearPlayerStart => e.set_player_start(true),
+        Command::ToggleCameraSequencePlayback => e.toggle_camera_playback(),
         Command::EditCameraSequence(channel) => e.begin_edit(Field::CameraSequence(channel)),
         Command::SaveCameraSequence => camera_sequence_dialog(hwnd, e, true),
         Command::LoadCameraSequence => camera_sequence_dialog(hwnd, e, false),
@@ -5617,6 +5618,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 poll_prefabs(e, &mut win.prefab_files, &mut win.prefab_checked);
                 let dt = win.tick.elapsed().as_secs_f32().min(0.05);
                 win.tick = Instant::now();
+                if e.camera_playback.is_some() {
+                    e.advance_camera_playback(f64::from(dt));
+                    invalidate(hwnd);
+                    return true;
+                }
                 if e.particle_preview
                     .as_ref()
                     .is_some_and(|preview| !preview.paused)

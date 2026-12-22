@@ -361,3 +361,5 @@ CameraSequence encodes and decodes a versioned standalone camera file with time,
 Ctrl+P can capture camera sequence keys from the editor view, cycle interpolation, preview the midpoint and clear the temporary sequence. Scene persistence and full playback remain open.
 
 Use Preview camera sequence at time to scrub in seconds. Edit last camera key time and Edit last camera key field of view change the final key after validation. The viewport still uses a fixed field of view.
+
+Toggle camera sequence playback in Ctrl+P to preview the track in the editor. Playback restores the previous view on completion or when toggled off. Play mode stops the preview. The preview uses a fixed viewport field of view and ignores roll.

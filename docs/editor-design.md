@@ -234,3 +234,5 @@ Capture camera sequence key records the editor view at one-second intervals in a
 Save camera sequence and Load camera sequence in Ctrl+P use standalone .gana-camera files. Loading validates the entire file before replacing the current keys. These files are independent of the scene save.
 
 Use Preview camera sequence at time to scrub in seconds. Edit last camera key time and Edit last camera key field of view change the final key after validation. The viewport still uses a fixed field of view.
+
+Toggle camera sequence playback in Ctrl+P to preview the track in the editor. Playback restores the previous view on completion or when toggled off. Play mode stops the preview. The preview uses a fixed viewport field of view and ignores roll.
