@@ -279,6 +279,16 @@ extern "system" {
         kind: u32,
         pixels: *const c_void,
     );
+    pub fn glCopyTexSubImage2D(
+        target: u32,
+        level: i32,
+        xoffset: i32,
+        yoffset: i32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    );
     pub fn glLineWidth(width: f32);
     pub fn glPolygonOffset(factor: f32, units: f32);
     pub fn glBlendFunc(source: u32, destination: u32);

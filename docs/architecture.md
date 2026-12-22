@@ -892,9 +892,9 @@ Scene format 41 stores optional box buoyancy settings. Older scenes load with bu
 
 WaterSurfaceIndex.submerged_fraction clips segments against finite water volumes and merges overlapping intervals. Vertical local segments use an exact wave height. Other segments use 16 subdivisions and bisection to approximate wave crossings. Box buoyancy uses this fraction, including when the box extends below the water volume. Narrow crossings between samples can be missed.
 
-Windows water defaults to 0.65 opacity in the rendering pass. Explicit object material overrides retain their own opacity. Water is sorted with other transparent objects and the default surface does not cast shadows. Object-center sorting can still produce artifacts at intersections. Refraction remains open.
+Windows water defaults to 0.65 opacity in the rendering pass. Explicit object material overrides retain their own opacity. Water is sorted with other transparent objects and the default surface does not cast shadows. Object-center sorting can still produce artifacts at intersections. Depth-aware refraction remains open.
 
-The Windows water shader uses a dielectric Fresnel approximation with a 0.02 normal-incidence reflectance. Viewing angle increases the default opacity toward grazing angles. The shader uses the existing analytic sky and ground lighting. Explicit zero and full opacity remain unchanged. Screen-space reflections and refraction remain open.
+The Windows water shader uses a dielectric Fresnel approximation with a 0.02 normal-incidence reflectance. Viewing angle increases the default opacity toward grazing angles. The shader uses the existing analytic sky and ground lighting. Explicit zero and full opacity remain unchanged. Screen-space reflections and depth-aware refraction remain open.
 
 Scene format 42 optionally stores a validated water wave field shared by the scene. Older scenes use the gentle preset. World splitting preserves the field in global scene data. Wave directions are normalized on input.
 
@@ -907,3 +907,5 @@ The editor can select, add and remove individual waves in the shared field. Ampl
 The Windows water inspector exposes the same scene-wide wave controls and selected-surface preview.
 
 Water previews can pause and step by 1/60 second without changing the scene. The Windows preview timer stops while paused.
+
+The Windows water pass copies the opaque viewport into a reusable floating-point texture before transparent drawing. The water shader offsets the sample by the eye-space normal, up to eight pixels. It composites the captured color with the shaded surface. Explicit zero and full opacity bypass refraction. If capture is unavailable, water uses ordinary alpha blending. The copy includes on-screen opaque geometry only. Transparent objects behind water, off-screen content and intersecting surfaces can produce artifacts. This is a screen-space approximation, with no depth-aware ray tracing or screen-space reflections.

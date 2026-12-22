@@ -67,6 +67,8 @@ mod viewport_stats;
 #[cfg(any(windows, test))]
 mod visibility;
 #[cfg(windows)]
+mod water_refraction;
+#[cfg(windows)]
 mod windows;
 #[cfg(any(windows, test))]
 mod world_preview;

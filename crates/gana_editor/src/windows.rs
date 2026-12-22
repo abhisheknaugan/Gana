@@ -4425,6 +4425,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
                                 images.push(pixels);
                             }
+                            crate::water_refraction::set_distortion_pixels(8.);
                             let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
                                 .filter(|(a,b)| a[..3] != b[..3]).count();
                             println!("Decal smoke - {changed} pixels changed");
@@ -4443,6 +4444,25 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 if pixels < 50 || glGetError() != 0 {
                                     win.smoke_error = Some("Decal projector overlay did not render".into());
                                 }
+                            }
+                        }
+                        if std::env::args().any(|a| a == "--water-refraction-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let mut images = Vec::new();
+                            for distortion in [0., 8.] {
+                                crate::water_refraction::set_distortion_pixels(distortion);
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                            }
+                            let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
+                                .filter(|(a, b)| a[..3] != b[..3]).count();
+                            println!("Water refraction smoke - {changed} changed pixels");
+                            if changed < 100 || glGetError() != 0 {
+                                win.smoke_error = Some("Water refraction did not render".into());
                             }
                         }
                         if std::env::args().any(|a| a == "--water-alpha-smoke-test") {
@@ -5818,6 +5838,7 @@ pub fn run() -> Result<(), String> {
     let view_decal_smoke = std::env::args().any(|a| a == "--view-decal-smoke-test");
     let water_wave_smoke = std::env::args().any(|a| a == "--water-wave-smoke-test");
     let water_alpha_smoke = std::env::args().any(|a| a == "--water-alpha-smoke-test");
+    let water_refraction_smoke = std::env::args().any(|a| a == "--water-refraction-smoke-test");
     let water_play_smoke = std::env::args().any(|a| a == "--water-play-smoke-test");
     let particle_sprite_smoke = std::env::args().any(|a| a == "--particle-sprite-smoke-test");
     let particle_preview_smoke = std::env::args().any(|a| a == "--particle-preview-smoke-test");
@@ -6353,7 +6374,7 @@ pub fn run() -> Result<(), String> {
             editor.selected = Some(index);
         }
     }
-    if water_alpha_smoke {
+    if water_alpha_smoke || water_refraction_smoke {
         editor.add_cube();
         let index = editor.selected.ok_or("Could not select smoke cube")?;
         editor.scene.objects[index].transform.position = [0., 0.1, 0.];
@@ -6698,6 +6719,7 @@ pub fn run() -> Result<(), String> {
             || view_decal_smoke
             || water_wave_smoke
             || water_alpha_smoke
+            || water_refraction_smoke
             || water_play_smoke
             || particle_sprite_smoke
             || particle_preview_smoke

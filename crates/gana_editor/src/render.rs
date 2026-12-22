@@ -262,6 +262,7 @@ fn soft_particle_texture() -> u32 {
 }
 
 pub fn shutdown() {
+    crate::water_refraction::clear();
     SOFT_PARTICLE_TEXTURE.with(|texture| {
         let id = texture.replace(0);
         if id != 0 {
@@ -798,6 +799,7 @@ fn draw_water_preview(
     material: Material,
     light: SceneLighting,
     shadow: Option<shadows::Binding>,
+    refraction: Option<crate::water_refraction::Capture>,
 ) {
     let shader = normal_preview::enable(
         normal_preview::PreviewTextures::default(),
@@ -807,7 +809,7 @@ fn draw_water_preview(
         false,
     );
     if shader {
-        normal_preview::set_water_surface();
+        normal_preview::set_water_surface(refraction);
     }
     unsafe {
         glBegin(0x0004);
@@ -1178,8 +1180,16 @@ fn world(
         (V3::from(transforms[*i].point(center)) - e.camera.position).dot(forward)
     };
     transparent.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
+    let opaque_count = opaque.len();
+    let needs_refraction = transparent
+        .iter()
+        .any(|(i, _)| e.render_scene().objects[*i].mesh == Some(gana_core::water_mesh_id()));
     opaque.extend(transparent);
-    for (i, asset) in opaque {
+    let mut refraction = None;
+    for (order, (i, asset)) in opaque.into_iter().enumerate() {
+        if order == opaque_count && needs_refraction {
+            refraction = crate::water_refraction::capture();
+        }
         if drawn[i] {
             continue;
         }
@@ -1203,21 +1213,21 @@ fn world(
                 e.render_scene().objects[i].material,
                 preview.mesh.materials()[0],
             );
-            draw_water_preview(&preview.mesh, material, light, shadow);
+            draw_water_preview(&preview.mesh, material, light, shadow, refraction);
         } else if let Some(mesh) = play_water_mesh
             .as_ref()
             .filter(|_| e.render_scene().objects[i].mesh == Some(gana_core::water_mesh_id()))
         {
             let material =
                 water_render_material(e.render_scene().objects[i].material, mesh.materials()[0]);
-            draw_water_preview(mesh, material, light, shadow);
+            draw_water_preview(mesh, material, light, shadow, refraction);
         } else if e.render_scene().objects[i].mesh == Some(gana_core::water_mesh_id()) {
             if let Some(asset) = asset {
                 let material = water_render_material(
                     e.render_scene().objects[i].material,
                     asset.mesh.materials()[0],
                 );
-                draw_water_preview(&asset.mesh, material, light, shadow);
+                draw_water_preview(&asset.mesh, material, light, shadow, refraction);
             }
         } else if let Some(tiles) = terrain.get(&i) {
             for tile in tiles {

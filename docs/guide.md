@@ -206,3 +206,5 @@ Use Select next water wave to cycle through the scene's waves. The status bar sh
 Select a water surface and click Water at the top of the inspector, or search Show water wave inspector. The panel provides presets, wave selection, add and remove controls, preview and numeric fields. The wave field is shared across the scene.
 
 Pause freezes the selected water preview. Step advances it by 1/60 second while paused. Resume continues playback. These controls leave the scene unchanged.
+
+Windows water refracts the visible opaque scene beneath it. Position opaque objects below the surface to see the distortion. Transparent objects and off-screen geometry are not included in the refraction.

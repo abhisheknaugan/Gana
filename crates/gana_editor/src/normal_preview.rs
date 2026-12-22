@@ -77,6 +77,10 @@ uniform vec4 base_color;
 uniform vec3 emissive;
 uniform int linear_output;
 uniform int water_surface;
+uniform sampler2D water_background;
+uniform int water_refraction;
+uniform vec4 water_viewport;
+uniform float water_distortion;
 uniform float roughness;
 uniform float metallic;
 uniform float normal_scale;
@@ -188,6 +192,16 @@ vec3 direct_brdf(vec3 n, vec3 view, vec3 light, vec3 color, vec3 f0, float r, fl
     vec3 lambert = (1.0 - f) * (1.0 - m) * color / PI;
     return (lambert + specular) * nl * PI;
 }
+vec4 water_composite(vec3 color, float alpha, vec3 normal) {
+    if (water_surface == 0 || water_refraction == 0 || alpha <= 0.0 || alpha >= 1.0)
+        return vec4(color, alpha);
+    vec2 size = water_viewport.zw;
+    vec2 uv = (gl_FragCoord.xy - water_viewport.xy) / size;
+    vec2 border = 0.5 / size;
+    vec2 displaced = clamp(uv + normal.xy * water_distortion / size, border, 1.0 - border);
+    vec3 background = texture2D(water_background, displaced).rgb;
+    return vec4(mix(background, color, alpha), 1.0);
+}
 void main() {
     vec3 n = normalize(eye_normal);
     if (has_normal != 0) {
@@ -289,7 +303,7 @@ void main() {
     if (has_emissive_map != 0) emission *= srgb_to_linear(texture2D(emissive_map, uv).rgb);
     vec3 hdr = max(direct + indirect * occlusion + emission, vec3(0.0)) * exp2(exposure);
     if (linear_output != 0) {
-        gl_FragColor = vec4(hdr, alpha);
+        gl_FragColor = water_composite(hdr, alpha, n);
         return;
     }
     // Compress highlights above the knee while preserving their color ratios.
@@ -298,7 +312,7 @@ void main() {
         float mapped = 0.8 + 0.2 * (1.0 - exp(-(peak - 0.8) / 0.2));
         hdr *= mapped / peak;
     }
-    gl_FragColor = vec4(linear_to_srgb(clamp(hdr, 0.0, 1.0)), alpha);
+    gl_FragColor = water_composite(linear_to_srgb(clamp(hdr, 0.0, 1.0)), alpha, n);
 }
 "#;
 
@@ -346,6 +360,10 @@ struct Api {
     emissive: i32,
     linear_output: i32,
     water_surface: i32,
+    water_background: i32,
+    water_refraction: i32,
+    water_viewport: i32,
+    water_distortion: i32,
     roughness: i32,
     metallic: i32,
     normal_scale: i32,
@@ -531,6 +549,10 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         emissive: loc("emissive"),
         linear_output: loc("linear_output"),
         water_surface: loc("water_surface"),
+        water_background: loc("water_background"),
+        water_refraction: loc("water_refraction"),
+        water_viewport: loc("water_viewport"),
+        water_distortion: loc("water_distortion"),
         roughness: loc("roughness"),
         metallic: loc("metallic"),
         normal_scale: loc("normal_scale"),
@@ -874,11 +896,21 @@ pub fn water_surface_supported() -> bool {
 }
 
 /// Set the water shading mode for the currently enabled non-instanced preview.
-pub fn set_water_surface() {
+pub fn set_water_surface(capture: Option<crate::water_refraction::Capture>) {
     API.with(|cell| {
         if let Some(Some(api)) = cell.borrow().as_ref() {
             unsafe {
                 (api.uniform1i)(api.water_surface, 1);
+                (api.uniform1i)(api.water_refraction, i32::from(capture.is_some()));
+                if let Some(capture) = capture {
+                    (api.active_texture)(0x84c8);
+                    glBindTexture(0x0de1, capture.texture);
+                    (api.active_texture)(0x84c0);
+                    (api.uniform1i)(api.water_background, 8);
+                    let [x, y, w, h] = capture.viewport;
+                    (api.uniform4f)(api.water_viewport, x, y, w, h);
+                    (api.uniform1f)(api.water_distortion, capture.distortion_pixels);
+                }
             }
         }
     });
