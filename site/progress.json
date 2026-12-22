@@ -2206,6 +2206,11 @@
             "name": "Display the authored camera frustum in the editor",
             "status": "done",
             "evidence": "crates/gana_editor/src/math.rs#camera_frustum_gizmo_keeps_shape_at_vertical_pitch"
+          },
+          {
+            "name": "Verify camera marker in the Windows viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--scene-camera-smoke-test"
           }
         ]
       },

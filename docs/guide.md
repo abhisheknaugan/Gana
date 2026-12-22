@@ -214,3 +214,5 @@ Foreground depth checks reduce color bleeding around water edges. Intersections 
 Windows water can reflect visible opaque objects using screen-space depth. Reflections fade near the viewport edge and fall back to the environment when no hit is found.
 
 The viewport Performance, Balanced and Quality presets use 8, 12 and 16 water reflection samples. Lower budgets can miss more reflected detail.
+
+To check the authored camera marker on Windows, run cargo run -p gana_editor -- --scene-camera-smoke-test. The test compares viewport pixels with and without the marker.
