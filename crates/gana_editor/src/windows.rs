@@ -2230,6 +2230,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::SaveCinematicTimeline => cinematic_timeline_dialog(hwnd, e, true),
         Command::LoadCinematicTimeline => cinematic_timeline_dialog(hwnd, e, false),
         Command::ToggleCameraSequencePlayback => e.toggle_camera_playback(),
+        Command::RemoveSelectedCameraKey => e.remove_selected_camera_key(),
         Command::EditCameraSequence(channel) => e.begin_edit(Field::CameraSequence(channel)),
         Command::SaveCameraSequence => camera_sequence_dialog(hwnd, e, true),
         Command::LoadCameraSequence => camera_sequence_dialog(hwnd, e, false),

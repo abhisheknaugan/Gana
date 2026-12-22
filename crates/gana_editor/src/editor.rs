@@ -109,6 +109,7 @@ pub enum Command {
     StopCinematicCamera,
     ToggleCameraSequencePlayback,
     EditCameraSequence(usize),
+    RemoveSelectedCameraKey,
     SaveCameraSequence,
     LoadCameraSequence,
     CaptureCameraKey,
@@ -344,7 +345,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 367] = [
+pub static COMMANDS: [(Command, &str, &str); 372] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -684,6 +685,31 @@ pub static COMMANDS: [(Command, &str, &str); 367] = [
     (
         Command::EditCameraSequence(3),
         "Edit last camera key roll degrees",
+        "",
+    ),
+    (
+        Command::EditCameraSequence(4),
+        "Select camera key number",
+        "",
+    ),
+    (
+        Command::EditCameraSequence(5),
+        "Edit selected camera key time",
+        "",
+    ),
+    (
+        Command::EditCameraSequence(6),
+        "Edit selected camera key field of view",
+        "",
+    ),
+    (
+        Command::EditCameraSequence(7),
+        "Edit selected camera key roll degrees",
+        "",
+    ),
+    (
+        Command::RemoveSelectedCameraKey,
+        "Remove selected camera key",
         "",
     ),
     (
@@ -1298,6 +1324,7 @@ pub struct Editor {
     pub particle_batches: Vec<gana_runtime::ParticleBatch>,
     pub camera_preview_time: f64,
     pub camera_keys: Vec<gana_runtime::CameraKey>,
+    pub camera_key_index: Option<usize>,
     pub cinematic_markers: Vec<gana_runtime::TimelineEvent>,
     pub cinematic_duration: f64,
     cinematic_return_angles: Option<(f32, f32, f32, f32)>,
@@ -1408,6 +1435,7 @@ impl Default for Editor {
             camera_playback: None,
             camera_preview_time: 0.,
             camera_keys: Vec::new(),
+            camera_key_index: None,
             cinematic_markers: Vec::new(),
             cinematic_duration: 0.,
             cinematic_return_angles: None,
@@ -2340,6 +2368,7 @@ impl Editor {
         match result {
             Ok(key) => {
                 self.camera_keys.push(key);
+                self.camera_key_index = Some(self.camera_keys.len() - 1);
                 self.status = format!("Camera key captured | {:.1}s", key.time);
             }
             Err(error) => self.status = error,
@@ -2402,6 +2431,32 @@ impl Editor {
                 self.status = error;
             }
         }
+    }
+
+    pub fn remove_selected_camera_key(&mut self) {
+        let Some(index) = self
+            .camera_key_index
+            .filter(|&i| i < self.camera_keys.len())
+        else {
+            self.status = "Select a camera key first".into();
+            return;
+        };
+        if self.camera_keys.len() <= 1 {
+            self.status = "Keep at least one camera key".into();
+            return;
+        }
+        if index == self.camera_keys.len() - 1
+            && self
+                .cinematic_markers
+                .iter()
+                .any(|marker| marker.time > self.camera_keys[index - 1].time)
+        {
+            self.status = "Move cinematic markers before removing the last key".into();
+            return;
+        }
+        self.camera_keys.remove(index);
+        self.camera_key_index = Some(index.min(self.camera_keys.len() - 1));
+        self.status = "Camera key removed".into();
     }
 
     pub fn add_cinematic_marker(&mut self) {
@@ -2477,6 +2532,7 @@ impl Editor {
     pub fn load_cinematic_timeline(&mut self, text: &str) -> Result<(), String> {
         let timeline = gana_runtime::CinematicTimeline::decode(text)?;
         self.camera_keys = timeline.camera().keys().to_vec();
+        self.camera_key_index = Some(0);
         self.camera_interpolation = timeline.camera().interpolation();
         self.cinematic_markers = timeline.events().to_vec();
         self.cinematic_duration = timeline.duration();
@@ -2493,6 +2549,7 @@ impl Editor {
     pub fn load_camera_sequence(&mut self, text: &str) -> Result<(), String> {
         let sequence = gana_runtime::CameraSequence::decode(text)?;
         self.camera_keys = sequence.keys().to_vec();
+        self.camera_key_index = Some(0);
         self.cinematic_markers.clear();
         self.cinematic_duration = 0.;
         self.camera_preview_time = 0.;
@@ -2537,6 +2594,7 @@ impl Editor {
 
     pub fn clear_camera_sequence(&mut self) {
         self.camera_keys.clear();
+        self.camera_key_index = None;
         self.cinematic_markers.clear();
         self.cinematic_duration = 0.;
         self.camera_preview_time = 0.;
@@ -5076,15 +5134,25 @@ impl Editor {
             return;
         }
         if let Field::CameraSequence(channel) = field {
-            let Some(key) = self.camera_keys.last() else {
+            let Some(last) = self.camera_keys.last() else {
                 self.status = "Capture or load a camera sequence first".into();
                 return;
             };
+            let index = self
+                .camera_key_index
+                .unwrap_or(self.camera_keys.len() - 1)
+                .min(self.camera_keys.len() - 1);
+            let key = if channel >= 5 {
+                &self.camera_keys[index]
+            } else {
+                last
+            };
             let value = match channel {
                 0 => self.camera_preview_time.min(key.time),
-                1 => key.time,
-                2 => f64::from(key.vertical_fov),
-                3 => {
+                2 | 6 => f64::from(key.vertical_fov),
+                4 => (index + 1) as f64,
+                1 | 5 => key.time,
+                3 | 7 => {
                     let mut camera = Camera::default();
                     camera.apply_cinematic_pose(gana_runtime::CinematicPose {
                         position: key.position,
@@ -5758,16 +5826,42 @@ impl Editor {
                 self.preview_camera_sequence_at(value);
                 return;
             }
+            if channel == 4 {
+                if !value.is_finite()
+                    || value.fract() != 0.
+                    || value < 1.
+                    || value > self.camera_keys.len() as f64
+                {
+                    self.status = "Invalid camera key number".into();
+                    return;
+                }
+                let index = value as usize - 1;
+                self.camera_key_index = Some(index);
+                self.preview_camera_sequence_at(self.camera_keys[index].time);
+                self.status = format!("Camera key selected | {}", index + 1);
+                return;
+            }
             let mut keys = self.camera_keys.clone();
-            let Some(key) = keys.last_mut() else {
+            if keys.is_empty() {
                 self.status = "Capture or load a camera sequence first".into();
                 return;
+            }
+            let index = if channel >= 5 {
+                self.camera_key_index
+                    .unwrap_or(keys.len() - 1)
+                    .min(keys.len() - 1)
+            } else {
+                keys.len() - 1
             };
+            let channel = if channel >= 5 { channel - 4 } else { channel };
+            let last = keys.len() - 1;
+            let key = &mut keys[index];
             match channel {
-                1 if self
-                    .cinematic_markers
-                    .iter()
-                    .all(|marker| marker.time <= value) =>
+                1 if index != last
+                    || self
+                        .cinematic_markers
+                        .iter()
+                        .all(|marker| marker.time <= value) =>
                 {
                     key.time = value
                 }
@@ -7788,6 +7882,36 @@ mod tests {
         assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
         editor.delete();
         assert!(editor.scene.mesh_ray_colliders.is_empty());
+    }
+
+    #[test]
+    fn selected_camera_keys_edit_and_remove_without_reordering() {
+        let mut editor = Editor::default();
+        for x in 0..3 {
+            editor.camera.position = V3(x as f32, 0., 0.);
+            editor.capture_camera_key();
+        }
+        editor.begin_edit(Field::CameraSequence(4));
+        editor.edit.as_mut().unwrap().text = "2".into();
+        editor.commit_edit();
+        assert_eq!(editor.camera_key_index, Some(1));
+        assert_eq!(editor.camera.position, V3(1., 0., 0.));
+        editor.begin_edit(Field::CameraSequence(6));
+        editor.edit.as_mut().unwrap().text = "80".into();
+        editor.commit_edit();
+        assert_eq!(editor.camera_keys[1].vertical_fov, 80.);
+        assert_eq!(editor.camera_keys[2].vertical_fov, 45.);
+        editor.begin_edit(Field::CameraSequence(5));
+        editor.edit.as_mut().unwrap().text = "3".into();
+        editor.commit_edit();
+        assert_eq!(editor.camera_keys[1].time, 1.);
+        editor.remove_selected_camera_key();
+        assert_eq!(editor.camera_keys.len(), 2);
+        assert_eq!(editor.camera_keys[1].time, 2.);
+        editor.begin_edit(Field::CameraSequence(4));
+        editor.edit.as_mut().unwrap().text = "0".into();
+        editor.commit_edit();
+        assert_eq!(editor.camera_key_index, Some(1));
     }
 
     #[test]

@@ -234,3 +234,5 @@ On Windows, cargo run -p gana_editor -- --cinematic-smoke-test compares rendered
 Edit last camera key roll degrees in Ctrl+P rotates the final key around its forward axis. Values from -180 to 180 degrees are accepted. The key position and forward direction remain unchanged.
 
 The Windows cinematic smoke test also compares separate roll and field-of-view changes at a fixed camera position. Run cargo run -p gana_editor -- --cinematic-smoke-test.
+
+Select camera key number in Ctrl+P uses a one-based index and moves the preview to that key. Edit selected camera key time, field of view or roll degrees, or remove the selected key. Time edits preserve key order and at least one key must remain.

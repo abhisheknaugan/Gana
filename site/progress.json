@@ -3815,6 +3815,11 @@
             "evidence": "crates/gana_editor/src/windows.rs#Cinematic lens smoke"
           },
           {
+            "name": "Select and edit individual cinematic camera keys",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#selected_camera_keys_edit_and_remove_without_reordering"
+          },
+          {
             "name": "Sample camera keys with linear or smooth interpolation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"
