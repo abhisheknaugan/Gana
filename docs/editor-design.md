@@ -229,15 +229,15 @@ Edit scene camera X, Y, Z, yaw degrees and pitch degrees in Ctrl+P to adjust the
 
 The editor displays the authored camera as a wireframe frustum outside Play. The marker uses a 16:9 view for illustration.
 
-Capture camera sequence key records the editor view at one-second intervals in a temporary sequence. Preview camera sequence midpoint samples the track. Cycle camera sequence interpolation selects linear, smooth or cubic. Clear camera sequence discards the temporary keys. The preview currently uses the editor's fixed field of view and does not preserve roll.
+Capture camera sequence key records the editor view at one-second intervals in a temporary sequence. Preview camera sequence midpoint samples the track. Cycle camera sequence interpolation selects linear, smooth or cubic. Clear camera sequence discards the temporary keys. The preview applies the sampled field of view and does not preserve roll.
 
 Save camera sequence and Load camera sequence in Ctrl+P use standalone .gana-camera files. Loading validates the entire file before replacing the current keys. These files are independent of the scene save.
 
-Use Preview camera sequence at time to scrub in seconds. Edit last camera key time and Edit last camera key field of view change the final key after validation. The viewport still uses a fixed field of view.
+Use Preview camera sequence at time to scrub in seconds. Edit last camera key time and Edit last camera key field of view change the final key after validation. The viewport applies the sampled field of view.
 
-Toggle camera sequence playback in Ctrl+P to preview the track in the editor. Playback restores the previous view on completion or when toggled off. Play mode stops the preview. The preview uses a fixed viewport field of view and ignores roll.
+Toggle camera sequence playback in Ctrl+P to preview the track in the editor. Playback restores the previous view on completion or when toggled off. Play mode stops the preview. The preview uses the sampled field of view and ignores roll.
 
-PlaySession can start a cinematic timeline, pause or seek it, drain crossed markers and stop the camera override. It advances with fixed simulation steps and holds the final pose until stopped. The full runtime pose includes roll and field of view. The Windows viewport currently renders position and forward direction.
+PlaySession can start a cinematic timeline, pause or seek it, drain crossed markers and stop the camera override. It advances with fixed simulation steps and holds the final pose until stopped. The full runtime pose includes roll and field of view. The Windows viewport renders position, forward direction and vertical field of view.
 
 Add cinematic marker at preview time creates a named cue on the camera track. Edit last cinematic marker name or time and Remove last cinematic marker in Ctrl+P. Marker times must stay within the camera sequence. Loading or clearing a camera sequence clears its temporary markers.
 

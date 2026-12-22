@@ -35,7 +35,7 @@ impl Projection {
             right,
             up,
             forward,
-            tangent: (crate::math::Frustum::FOV.to_radians() * 0.5).tan(),
+            tangent: camera.tangent(),
             aspect: width as f32 / height as f32,
         })
     }
@@ -392,6 +392,7 @@ mod tests {
             position: V3::default(),
             yaw: 0.,
             pitch: 0.,
+            vertical_fov: 45.,
         }
     }
 

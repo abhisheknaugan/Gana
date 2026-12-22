@@ -219,9 +219,9 @@ To check the authored camera marker on Windows, run cargo run -p gana_editor -- 
 
 Use Capture camera sequence key in Ctrl+P to record the current view. Move the view and capture again to add another second. Preview camera sequence midpoint samples the track. Save camera sequence and Load camera sequence save or reopen a standalone .gana-camera file. The sequence is separate from the scene file.
 
-Use Preview camera sequence at time to scrub in seconds. Edit last camera key time and Edit last camera key field of view change the final key after validation. The viewport still uses a fixed field of view.
+Use Preview camera sequence at time to scrub in seconds. Edit last camera key time and Edit last camera key field of view change the final key after validation. The viewport applies the sampled field of view.
 
-Toggle camera sequence playback in Ctrl+P to preview the track in the editor. Playback restores the previous view on completion or when toggled off. Play mode stops the preview. The preview uses a fixed viewport field of view and ignores roll.
+Toggle camera sequence playback in Ctrl+P to preview the track in the editor. Playback restores the previous view on completion or when toggled off. Play mode stops the preview. The preview uses the sampled field of view and ignores roll.
 
 Add cinematic marker at preview time creates a named cue on the camera track. Edit last cinematic marker name or time and Remove last cinematic marker in Ctrl+P. Marker times must stay within the camera sequence. Loading or clearing a camera sequence clears its temporary markers.
 

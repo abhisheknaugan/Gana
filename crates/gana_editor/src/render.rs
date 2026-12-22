@@ -1075,6 +1075,7 @@ fn world(
                 position: V3::from(camera.position),
                 yaw: camera.yaw,
                 pitch: camera.pitch,
+                vertical_fov: 45.,
             };
             unsafe {
                 glBegin(LINES);
@@ -1997,7 +1998,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glEnable(DEPTH_TEST);
         glMatrixMode(PROJECTION);
         glLoadIdentity();
-        let t = f64::from(Frustum::NEAR) * (f64::from(Frustum::FOV).to_radians() * 0.5).tan();
+        let t = f64::from(Frustum::NEAR) * f64::from(e.camera.tangent());
         let aspect = vw as f64 / vh as f64;
         glFrustum(
             -t * aspect,

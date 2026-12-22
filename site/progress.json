@@ -3795,6 +3795,11 @@
             "evidence": "crates/gana_editor/src/windows.rs#--cinematic-smoke-test"
           },
           {
+            "name": "Apply cinematic field of view to viewport projection",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/math.rs#camera_fov_controls_projection_rays_and_frustum"
+          },
+          {
             "name": "Sample camera keys with linear or smooth interpolation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"

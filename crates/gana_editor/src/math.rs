@@ -71,6 +71,7 @@ pub struct Camera {
     pub position: V3,
     pub yaw: f32,
     pub pitch: f32,
+    pub vertical_fov: f32,
 }
 impl Default for Camera {
     fn default() -> Self {
@@ -80,6 +81,7 @@ impl Default for Camera {
             position,
             yaw: d.0.atan2(d.2),
             pitch: d.1.asin(),
+            vertical_fov: Frustum::FOV,
         }
     }
 }
@@ -91,7 +93,7 @@ impl Camera {
         let right = V3(-c, 0., s);
         let up = right.cross(forward);
         let depth = 0.8;
-        let height = depth * (Frustum::FOV.to_radians() * 0.5).tan();
+        let height = depth * self.tangent();
         let width = height * (16. / 9.);
         let center = self.position + forward * depth;
         let corners = [
@@ -113,6 +115,9 @@ impl Camera {
         let (s, c) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
         V3(s * cp, sp, c * cp)
+    }
+    pub fn tangent(self) -> f32 {
+        (self.vertical_fov.to_radians() * 0.5).tan()
     }
     pub fn basis(self) -> (V3, V3, V3) {
         let f = self.forward();
@@ -144,7 +149,7 @@ impl Camera {
     }
     pub fn ray(self, x: f32, y: f32, width: f32, height: f32) -> V3 {
         let (r, u, f) = self.basis();
-        let t = (45.0_f32.to_radians() * 0.5).tan();
+        let t = self.tangent();
         let nx = 2. * x / width.max(1.) - 1.;
         let ny = 1. - 2. * y / height.max(1.);
         (f + r * (nx * t * width / height.max(1.)) + u * (ny * t)).unit()
@@ -156,7 +161,7 @@ impl Camera {
         if z < 0.05 || width <= 0. || height <= 0. {
             return None;
         }
-        let t = (45.0_f32.to_radians() * 0.5).tan();
+        let t = self.tangent();
         Some((
             (1. + d.dot(r) / (z * t * width / height)) * width * 0.5,
             (1. - d.dot(u) / (z * t)) * height * 0.5,
@@ -177,7 +182,7 @@ impl Frustum {
 
     pub fn new(camera: Camera, aspect: f32) -> Self {
         let (right, up, forward) = camera.basis();
-        let height = (Self::FOV.to_radians() * 0.5).tan();
+        let height = camera.tangent();
         let width = height * aspect;
         Self {
             origin: camera.position,
@@ -267,6 +272,25 @@ pub fn segment_distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> (f32, f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_fov_controls_projection_rays_and_frustum() {
+        let mut camera = Camera {
+            position: V3::default(),
+            yaw: 0.,
+            pitch: 0.,
+            vertical_fov: 45.,
+        };
+        let point = V3(0., 6., 10.);
+        let narrow = camera.project(point, 800., 800.).unwrap().1;
+        assert!(!Frustum::new(camera, 1.).intersects_sphere(point, 0.));
+        camera.vertical_fov = 90.;
+        let wide = camera.project(point, 800., 800.).unwrap().1;
+        assert!(wide > narrow);
+        assert!(Frustum::new(camera, 1.).intersects_sphere(point, 0.));
+        let ray = camera.ray(400., wide, 800., 800.);
+        assert!((ray - point.unit()).length() < 1e-5);
+    }
     use gana_core::Transform;
     #[test]
     fn camera_frustum_gizmo_keeps_shape_at_vertical_pitch() {
@@ -274,6 +298,7 @@ mod tests {
             position: V3(2., 3., 4.),
             yaw: 0.7,
             pitch: std::f32::consts::FRAC_PI_2,
+            vertical_fov: 45.,
         };
         let lines = camera.frustum_lines();
         for line in &lines[..4] {
@@ -290,6 +315,7 @@ mod tests {
             position: V3::default(),
             yaw: 0.,
             pitch: 0.,
+            vertical_fov: 45.,
         };
         let frustum = Frustum::new(camera, 1.);
         let bounds = [[-0.5; 3], [0.5; 3]];

@@ -93,6 +93,7 @@ mod tests {
             position: V3::default(),
             yaw: 0.,
             pitch: 0.,
+            vertical_fov: 45.,
         };
         let frustum = Frustum::new(camera, 1.);
         let instances: Vec<_> = [[0., 0., 2.], [100., 0., 1.], [0., 0., 4.]]

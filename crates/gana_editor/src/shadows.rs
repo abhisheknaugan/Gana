@@ -258,7 +258,7 @@ fn cascade_clip(
     if !aspect.is_finite() || aspect <= 0. || size <= 0 || far <= near {
         return None;
     }
-    let tangent = (Frustum::FOV.to_radians() * 0.5).tan();
+    let tangent = camera.tangent();
     let midpoint = (near + far) * 0.5;
     let center = camera.position + camera.forward() * midpoint;
     // A sphere around the slice keeps the projection size stable as the camera rotates.
@@ -393,7 +393,7 @@ pub fn update(
         let mut input = DefaultHasher::new();
         geometry_key.hash(&mut input);
         if maps.len() > 1 {
-            for v in camera.position.array().into_iter().chain([camera.yaw, camera.pitch, aspect]) {
+            for v in camera.position.array().into_iter().chain([camera.yaw, camera.pitch, camera.vertical_fov, aspect]) {
                 v.to_bits().hash(&mut input);
             }
         }

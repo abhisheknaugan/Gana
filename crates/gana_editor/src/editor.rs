@@ -1295,7 +1295,7 @@ pub struct Editor {
     pub camera_keys: Vec<gana_runtime::CameraKey>,
     pub cinematic_markers: Vec<gana_runtime::TimelineEvent>,
     pub cinematic_duration: f64,
-    cinematic_return_angles: Option<(f32, f32)>,
+    cinematic_return_angles: Option<(f32, f32, f32)>,
     pub camera_interpolation: gana_runtime::CameraInterpolation,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
@@ -2324,7 +2324,7 @@ impl Editor {
                 time,
                 position: self.camera.position.array(),
                 rotation,
-                vertical_fov: 45.,
+                vertical_fov: self.camera.vertical_fov,
             };
             let mut validation = Vec::new();
             if let Some(previous) = self.camera_keys.last() {
@@ -2395,6 +2395,7 @@ impl Editor {
                 self.camera.position = V3::from(pose.position);
                 self.camera.yaw = direction.0.atan2(direction.2);
                 self.camera.pitch = direction.1.clamp(-1., 1.).asin();
+                self.camera.vertical_fov = pose.vertical_fov;
                 self.camera_preview_time = playback.time;
             }
             Err(error) => {
@@ -2452,7 +2453,8 @@ impl Editor {
         };
         self.start_play();
         if let Some(play) = &mut self.play {
-            self.cinematic_return_angles = Some((self.camera.yaw, self.camera.pitch));
+            self.cinematic_return_angles =
+                Some((self.camera.yaw, self.camera.pitch, self.camera.vertical_fov));
             play.start_cinematic(timeline, false);
             self.update_play_camera();
             self.status = "Cinematic playing".into();
@@ -2462,9 +2464,10 @@ impl Editor {
     pub fn stop_cinematic_camera(&mut self) {
         if let Some(play) = &mut self.play {
             play.stop_cinematic();
-            if let Some((yaw, pitch)) = self.cinematic_return_angles.take() {
+            if let Some((yaw, pitch, fov)) = self.cinematic_return_angles.take() {
                 self.camera.yaw = yaw;
                 self.camera.pitch = pitch;
+                self.camera.vertical_fov = fov;
             }
             self.update_play_camera();
             self.status = "Cinematic camera stopped".into();
@@ -2519,6 +2522,7 @@ impl Editor {
                 self.camera.position = V3::from(pose.position);
                 self.camera.yaw = direction.0.atan2(direction.2);
                 self.camera.pitch = direction.1.clamp(-1., 1.).asin();
+                self.camera.vertical_fov = pose.vertical_fov;
                 self.status = format!("Camera sequence preview | {time:.2}s");
             }
             Err(error) => self.status = error,
@@ -2602,9 +2606,10 @@ impl Editor {
             match play.camera_pose(&self.play_rig, self.camera.yaw, self.camera.pitch) {
                 Ok(pose) => {
                     self.camera.position = V3::from(pose.position);
-                    if play.cinematic_pose().ok().flatten().is_some() {
+                    if let Some(cinematic) = play.cinematic_pose().ok().flatten() {
                         self.camera.yaw = pose.forward[0].atan2(pose.forward[2]);
                         self.camera.pitch = pose.forward[1].clamp(-1., 1.).asin();
+                        self.camera.vertical_fov = cinematic.vertical_fov;
                     } else if self.play_rig.mode == gana_runtime::CameraMode::Scene {
                         if let Some(camera) = self.scene.scene_camera {
                             self.camera.yaw = camera.yaw;
@@ -7762,6 +7767,25 @@ mod tests {
         assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
         editor.delete();
         assert!(editor.scene.mesh_ray_colliders.is_empty());
+    }
+
+    #[test]
+    fn cinematic_preview_applies_and_restores_camera_fov() {
+        let mut editor = Editor::default();
+        editor.camera.vertical_fov = 50.;
+        editor.capture_camera_key();
+        editor.camera.vertical_fov = 90.;
+        editor.capture_camera_key();
+        editor.preview_camera_sequence_at(0.5);
+        assert_eq!(editor.camera.vertical_fov, 70.);
+        editor.start_cinematic_play();
+        let play = editor.play.as_mut().unwrap();
+        play.seek_cinematic(1.).unwrap();
+        editor.update_play_camera();
+        assert_eq!(editor.camera.vertical_fov, 90.);
+        editor.stop_cinematic_camera();
+        assert_eq!(editor.camera.vertical_fov, 70.);
+        editor.stop_play();
     }
 
     #[test]

@@ -360,11 +360,11 @@ CameraSequence encodes and decodes a versioned standalone camera file with time,
 
 Ctrl+P can capture camera sequence keys from the editor view, cycle interpolation, preview the midpoint and clear the temporary sequence. Scene persistence and full playback remain open.
 
-Use Preview camera sequence at time to scrub in seconds. Edit last camera key time and Edit last camera key field of view change the final key after validation. The viewport still uses a fixed field of view.
+Use Preview camera sequence at time to scrub in seconds. Edit last camera key time and Edit last camera key field of view change the final key after validation. The viewport applies the sampled field of view.
 
-Toggle camera sequence playback in Ctrl+P to preview the track in the editor. Playback restores the previous view on completion or when toggled off. Play mode stops the preview. The preview uses a fixed viewport field of view and ignores roll.
+Toggle camera sequence playback in Ctrl+P to preview the track in the editor. Playback restores the previous view on completion or when toggled off. Play mode stops the preview. The preview uses the sampled field of view and ignores roll.
 
-PlaySession can start a cinematic timeline, pause or seek it, drain crossed markers and stop the camera override. It advances with fixed simulation steps and holds the final pose until stopped. The full runtime pose includes roll and field of view. The Windows viewport currently renders position and forward direction.
+PlaySession can start a cinematic timeline, pause or seek it, drain crossed markers and stop the camera override. It advances with fixed simulation steps and holds the final pose until stopped. The full runtime pose includes roll and field of view. The Windows viewport renders position, forward direction and vertical field of view.
 
 CinematicTimeline encodes a versioned text document containing duration, UTF-8 marker names encoded as hex and an embedded camera sequence. Decoding accepts LF and CRLF and validates size, names and times. The document is limited to 32 MB.
 

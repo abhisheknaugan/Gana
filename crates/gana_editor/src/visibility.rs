@@ -304,6 +304,7 @@ mod tests {
                 position: V3::default(),
                 yaw: 0.,
                 pitch: 0.,
+                vertical_fov: 45.,
             },
             1.,
         );
@@ -372,6 +373,7 @@ mod tests {
                 position: V3::default(),
                 yaw: 0.,
                 pitch: 0.,
+                vertical_fov: 45.,
             },
             1.,
         );
