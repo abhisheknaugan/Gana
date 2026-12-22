@@ -126,7 +126,7 @@ pub use root_motion::{root_motion, RootMotion};
 pub use route_navigation::RouteNavigator;
 pub use save_game::{migrate_save, SaveStore};
 pub use scene_audio::SceneAudio;
-pub use scene_particles::SceneParticles;
+pub use scene_particles::{ParticleBatch, SceneParticles};
 pub use scene_simulation::SceneSimulationLod;
 pub use session::PlaySession;
 pub use simulation_lod::{SimulationLod, SimulationLodConfig, SimulationStep, SimulationTier};

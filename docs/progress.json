@@ -3211,7 +3211,12 @@
             "evidence": "crates/gana_runtime/src/particles.rs#deterministic_fixed_steps_and_bounded_capacity"
           },
           {
-            "name": "Implement, test and document Particle systems",
+            "name": "Extract conservative particle bounds with reusable instance ranges",
+      "status": "done",
+      "evidence": "crates/gana_runtime/src/scene_particles.rs#extracted_batches_match_instances_and_omit_empty_emitters"
+    },
+    {
+      "name": "Implement, test and document Particle systems",
             "status": "todo"
           }
         ]

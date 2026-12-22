@@ -196,6 +196,11 @@ impl ParticleEmitter {
     }
     pub fn instances(&self, output: &mut Vec<ParticleInstance>) {
         output.clear();
+        self.append_instances(output);
+    }
+
+    /// Append extracted instances without replacing existing entries.
+    pub fn append_instances(&self, output: &mut Vec<ParticleInstance>) {
         output.extend(self.particles.iter().map(|p| {
             let t = (p.age / p.lifetime).clamp(0., 1.);
             ParticleInstance {

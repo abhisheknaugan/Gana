@@ -160,3 +160,5 @@ Search Bake simplified HLOD proxy to combine a group and reduce its triangles us
 Smoke modes request an initial paint even when the editor is launched hidden. This lets automated runs exercise the OpenGL preview and exit without waiting for a visible window. Run `cargo run -p gana_editor -- --smoke-test` for the viewport or use a feature smoke flag such as `--hlod-smoke-test`. A successful exit verifies the checks implemented by that flag.
 
 The object inspector includes an Audio zone section. Add or remove a zone and edit its inner radius, outer radius, wet level and feedback. The selected zone draws two world-space spherical outlines in the editor viewport. Parent transforms move the center. Radius values remain in world units, matching runtime listener blending. The outlines are hidden during play and in exported player views.
+
+During Play, offscreen particle emitters are culled from drawing using live particle bounds. They continue simulating and can reappear when the camera returns.

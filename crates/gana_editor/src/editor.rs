@@ -877,6 +877,7 @@ pub struct Editor {
     pub play: Option<gana_runtime::PlaySession>,
     pub scene_particles: Option<gana_runtime::SceneParticles>,
     pub particle_instances: Vec<gana_runtime::ParticleInstance>,
+    pub particle_batches: Vec<gana_runtime::ParticleBatch>,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
     saved_camera: Option<Camera>,
@@ -969,6 +970,7 @@ impl Default for Editor {
             play: None,
             scene_particles: None,
             particle_instances: Vec::new(),
+            particle_batches: Vec::new(),
             play_rig: Default::default(),
             play_tick: None,
             saved_camera: None,
@@ -1273,6 +1275,7 @@ impl Editor {
                 self.play = Some(play);
                 self.scene_particles = particles;
                 self.particle_instances.clear();
+                self.particle_batches.clear();
                 self.play_tick = Some(std::time::Instant::now());
                 self.update_play_camera();
                 self.status =
@@ -1639,7 +1642,10 @@ impl Editor {
     pub fn advance_particles(&mut self, seconds: f64) {
         if let (Some(play), Some(particles)) = (&self.play, &mut self.scene_particles) {
             match particles.advance(play.scene(), seconds) {
-                Ok(_) => particles.instances(&mut self.particle_instances),
+                Ok(_) => particles.instances_with_bounds(
+                    &mut self.particle_instances,
+                    &mut self.particle_batches,
+                ),
                 Err(error) => self.status = format!("Particle playback failed: {error}"),
             }
         }
@@ -1715,6 +1721,7 @@ impl Editor {
         if self.play.take().is_some() {
             self.scene_particles = None;
             self.particle_instances.clear();
+            self.particle_batches.clear();
             self.play_tick = None;
             self.play_rig = Default::default();
             if let Some(camera) = self.saved_camera.take() {

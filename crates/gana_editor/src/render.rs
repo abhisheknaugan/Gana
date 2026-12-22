@@ -1155,7 +1155,12 @@ fn world(
     }
     if e.play.is_some() && !e.particle_instances.is_empty() {
         // Camera-facing alpha quads, sorted across emitters.
-        let mut particles = e.particle_instances.clone();
+        let mut particles = Vec::new();
+        for batch in &e.particle_batches {
+            if frustum.intersects(batch.bounds, gana_core::Affine::default()) {
+                particles.extend_from_slice(&e.particle_instances[batch.range.clone()]);
+            }
+        }
         let eye = e.camera.position;
         let depth = |p: &gana_runtime::ParticleInstance| (V3::from(p.position) - eye).dot(forward);
         particles.sort_by(|a, b| depth(b).total_cmp(&depth(a)));

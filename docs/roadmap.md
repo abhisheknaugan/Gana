@@ -249,3 +249,5 @@ A repeatable streamed-gameplay test now exercises navigation, animation, physics
 A provisional Windows Ryzen 9 7900X budget checks median results for repeated synthetic world traversal runs. Representative GPU, full-game and cross-hardware budgets remain open.
 
 Windows play rendering now reads the simulation snapshot consistently and hides selection handles. Full renderer parity across platforms remains open.
+
+Windows play skips offscreen particle batches before sorting and drawing. Particle simulation and extraction still run offscreen. GPU particle simulation and textured particles remain open.

@@ -5824,6 +5824,11 @@ pub fn run() -> Result<(), String> {
                 size: 1.5,
                 color: [1., 0.1, 0.1, 0.8],
             });
+        editor.particle_batches.push(gana_runtime::ParticleBatch {
+            object: 0,
+            bounds: [[-1., 0., 1.], [1., 2., 3.]],
+            range: 0..1,
+        });
     }
     if audio_zone_smoke {
         editor.edit_audio_zone(None);

@@ -10,10 +10,17 @@ struct Effect {
     emitter: ParticleEmitter,
 }
 
+/// A contiguous range of extracted instances and its conservative world bounds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParticleBatch {
+    pub object: u64,
+    pub bounds: [[f32; 3]; 2],
+    pub range: std::ops::Range<usize>,
+}
+
 /// A snapshot of scene emitter settings. Transform changes are sampled on advance.
 pub struct SceneParticles {
     effects: Vec<Effect>,
-    scratch: Vec<ParticleInstance>,
 }
 
 impl SceneParticles {
@@ -42,10 +49,7 @@ impl SceneParticles {
                 emitter,
             });
         }
-        Ok(Self {
-            effects,
-            scratch: Vec::new(),
-        })
+        Ok(Self { effects })
     }
 
     /// Update transforms and advance each effect. Settings changes require a new snapshot.
@@ -130,12 +134,33 @@ impl SceneParticles {
             .burst_with_velocity(count, effect.position, effect.velocity)
     }
 
+    /// Extract instances and per-emitter bounds in matching ranges. Empty emitters are omitted.
+    /// Both output buffers are replaced and can be reused across frames.
+    pub fn instances_with_bounds(
+        &self,
+        output: &mut Vec<ParticleInstance>,
+        batches: &mut Vec<ParticleBatch>,
+    ) {
+        output.clear();
+        batches.clear();
+        for effect in &self.effects {
+            if let Some(bounds) = effect.emitter.bounds() {
+                let start = output.len();
+                effect.emitter.append_instances(output);
+                batches.push(ParticleBatch {
+                    object: effect.object,
+                    bounds,
+                    range: start..output.len(),
+                });
+            }
+        }
+    }
+
     /// Extract all instances for a renderer. The caller owns the output buffer.
-    pub fn instances(&mut self, output: &mut Vec<ParticleInstance>) {
+    pub fn instances(&self, output: &mut Vec<ParticleInstance>) {
         output.clear();
         for effect in &self.effects {
-            effect.emitter.instances(&mut self.scratch);
-            output.extend_from_slice(&self.scratch);
+            effect.emitter.append_instances(output);
         }
     }
 }
@@ -170,6 +195,37 @@ mod tests {
                 },
             }],
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn extracted_batches_match_instances_and_omit_empty_emitters() {
+        let mut scene = scene();
+        let mut other = scene.objects[0].clone();
+        other.id = 2;
+        other.transform.position = [100., 0., 0.];
+        scene.objects.push(other);
+        let mut config = scene.particle_emitters[0].clone();
+        config.object = 2;
+        scene.particle_emitters.push(config);
+        let mut particles = SceneParticles::new(&scene).unwrap();
+        particles.burst(1, 2).unwrap();
+        let (mut instances, mut batches) = (Vec::new(), Vec::new());
+        particles.instances_with_bounds(&mut instances, &mut batches);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].object, 1);
+        assert_eq!(batches[0].range, 0..2);
+        particles.burst(2, 1).unwrap();
+        particles.instances_with_bounds(&mut instances, &mut batches);
+        assert_eq!(batches[1].range, 2..3);
+        assert!(batches[1].bounds[0][0] > 99.);
+        for batch in &batches {
+            for instance in &instances[batch.range.clone()] {
+                for axis in 0..3 {
+                    assert!(instance.position[axis] >= batch.bounds[0][axis]);
+                    assert!(instance.position[axis] <= batch.bounds[1][axis]);
+                }
+            }
         }
     }
 
