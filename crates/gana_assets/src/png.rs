@@ -31,7 +31,7 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
-/// Decode non-interlaced, 8-bit PNG images into bounded RGBA8 storage.
+/// Decode non-interlaced 8-bit or 16-bit PNG images into bounded RGBA8 storage.
 pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
     if bytes.len() > 8 * 1024 * 1024 {
         return Err("PNG file exceeds the 8 MB limit".into());
@@ -77,10 +77,14 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
                     6 => 4,
                     _ => return Err("Unsupported PNG color type".into()),
                 };
-                if data[8] != 8 || data[10..13] != [0, 0, 0] {
-                    return Err("Only non-interlaced 8-bit PNG images are supported".into());
+                let depth = data[8];
+                if !matches!(depth, 8 | 16)
+                    || (data[9] == 3 && depth != 8)
+                    || data[10..13] != [0, 0, 0]
+                {
+                    return Err("Only non-interlaced 8-bit or 16-bit PNG images are supported, with 8-bit palettes".into());
                 }
-                header = Some((w, h, data[9], channels));
+                header = Some((w, h, data[9], channels * usize::from(depth / 8), depth));
             }
             b"PLTE" => {
                 if !palette.is_empty() || data.is_empty() || data.len() > 768 || data.len() % 3 != 0
@@ -118,7 +122,7 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
         }
         pos = end;
     }
-    let (w, h, color, channels) = header.ok_or("Missing PNG header")?;
+    let (w, h, color, channels, depth) = header.ok_or("Missing PNG header")?;
     if !ended || compressed.is_empty() {
         return Err("Incomplete PNG image".into());
     }
@@ -168,24 +172,26 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
         }
     }
     let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
-    for p in scan.chunks_exact(channels) {
+    for raw_pixel in scan.chunks_exact(channels) {
+        let mut samples = [0u8; 4];
+        let bytes_per_sample = usize::from(depth / 8);
+        for (sample, bytes) in samples
+            .iter_mut()
+            .zip(raw_pixel.chunks_exact(bytes_per_sample))
+        {
+            *sample = bytes[0];
+        }
+        let p = samples;
+        let transparent = match color {
+            0 if depth == 16 => transparency.as_slice() == &raw_pixel[..2],
+            2 if depth == 16 => transparency.as_slice() == &raw_pixel[..6],
+            0 => transparency == [0, p[0]],
+            2 => transparency == [0, p[0], 0, p[1], 0, p[2]],
+            _ => false,
+        };
         let rgba = match color {
-            0 => [
-                p[0],
-                p[0],
-                p[0],
-                if transparency == [0, p[0]] { 0 } else { 255 },
-            ],
-            2 => [
-                p[0],
-                p[1],
-                p[2],
-                if transparency == [0, p[0], 0, p[1], 0, p[2]] {
-                    0
-                } else {
-                    255
-                },
-            ],
+            0 => [p[0], p[0], p[0], if transparent { 0 } else { 255 }],
+            2 => [p[0], p[1], p[2], if transparent { 0 } else { 255 }],
             3 => {
                 let i = p[0] as usize;
                 let rgb = palette
@@ -218,6 +224,42 @@ mod tests {
         out.extend(data);
         out.extend(crc32(&out[start..]).to_be_bytes());
     }
+    #[test]
+    fn decodes_sixteen_bit_samples_and_transparency_after_unfiltering() {
+        let image = |color: u8, width: u32, row: Vec<u8>, transparent: &[u8]| {
+            let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+            let mut header = Vec::new();
+            header.extend(width.to_be_bytes());
+            header.extend(1u32.to_be_bytes());
+            header.extend([16, color, 0, 0, 0]);
+            chunk(&mut image, b"IHDR", &header);
+            if !transparent.is_empty() {
+                chunk(&mut image, b"tRNS", transparent);
+            }
+            chunk(&mut image, b"IDAT", &compress_to_vec_zlib(&row, 6));
+            chunk(&mut image, b"IEND", &[]);
+            decode(&image).unwrap()
+        };
+        // Sub filter uses the full byte stride of a 16-bit RGBA pixel.
+        let rgba = image(
+            6,
+            2,
+            vec![
+                1, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x10, 0x01, 0x10, 0x01, 0x10,
+                0x01, 0x10, 0x01,
+            ],
+            &[],
+        );
+        assert_eq!(
+            rgba.pixels(),
+            &[0x12, 0x56, 0x9a, 0xde, 0x22, 0x66, 0xaa, 0xee]
+        );
+        let gray = image(0, 2, vec![0, 0x12, 0x34, 0x12, 0x35], &[0x12, 0x34]);
+        assert_eq!(gray.pixels(), &[0x12, 0x12, 0x12, 0, 0x12, 0x12, 0x12, 255]);
+        let rgb = image(2, 1, vec![0, 1, 2, 3, 4, 5, 6], &[1, 2, 3, 4, 5, 6]);
+        assert_eq!(rgb.pixels(), &[1, 3, 5, 0]);
+    }
+
     #[test]
     fn terrain_png_import_checks_layer_dimensions() {
         let path =

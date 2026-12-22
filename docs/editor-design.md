@@ -203,7 +203,7 @@ Rotate decal projector positive or negative X, Y or Z in Ctrl+P turns a frozen p
 
 Bake frozen decal projector requires a frozen pose and a selected source mesh. After baking, Select object parent returns to the source for another projection. Selection navigation does not change the scene.
 
-Import decal PNG texture opens a PNG file for subsequent bakes. The importer accepts non-interlaced 8-bit images up to 1024 pixels per side and 8 MB. Decal textures are embedded in baked meshes. Failed imports leave the previous selection intact.
+Import decal PNG texture opens a PNG file for subsequent bakes. The importer accepts non-interlaced 8-bit or 16-bit images up to 1024 pixels per side and 8 MB. Decal textures are embedded in baked meshes. Failed imports leave the previous selection intact.
 
 Import particle sprite PNG in Ctrl+P assigns an embedded image to the selected emitter, up to 256 by 256 pixels. Clear custom particle sprite restores the procedural choice. Toggle particle sprite also clears the custom image. Scene format 39 stores the image and older scenes retain their procedural sprites. The Windows preview uses the shared texture upload cache.
 

@@ -682,6 +682,11 @@
             "evidence": "crates/gana_assets/src/png.rs#decodes_all_scanline_filters_and_rejects_corruption"
           },
           {
+            "name": "Decode 16-bit PNG samples into RGBA8",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/png.rs#decodes_sixteen_bit_samples_and_transparency_after_unfiltering"
+          },
+          {
             "name": "Broader texture format support",
             "status": "todo"
           }
