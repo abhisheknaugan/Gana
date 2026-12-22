@@ -4211,6 +4211,11 @@
             "evidence": "crates/gana_runtime/src/multiplayer_world.rs#shared_world_steps_once_for_multiple_players"
           },
           {
+            "name": "Dispatch shared graph interactions per player press",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_world.rs#shared_interactions_dispatch_once_per_player_press"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }

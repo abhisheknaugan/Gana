@@ -574,10 +574,10 @@ impl PlaySession {
         &self,
         state: &mut Option<GraphState>,
         signals: &mut Vec<u32>,
-        interact: bool,
-        feet: [f32; 3],
+        interaction: (bool, [f32; 3]),
         ui_clicks: &[u64],
         cinematic_markers: &[u64],
+        world_interactions: usize,
     ) -> Result<(), String> {
         if let (Some((program, _)), Some(state)) = (&self.graph, state) {
             let mut emitted = program.run(GraphEvent::Tick, state)?;
@@ -587,12 +587,20 @@ impl PlaySession {
             for &id in ui_clicks {
                 emitted.extend(program.run(GraphEvent::UiClick(id), state)?);
             }
-            if interact {
+            if interaction.0 {
                 emitted.extend(program.run(GraphEvent::Interact, state)?);
-                if let Some(target) = self.interaction_target(feet)? {
+                if let Some(target) = self.interaction_target(interaction.1)? {
                     if state.object_visible(target) {
                         emitted.extend(program.run(GraphEvent::InteractObject(target), state)?);
                     }
+                }
+            }
+            for _ in 0..world_interactions {
+                emitted.extend(program.run(GraphEvent::Interact, state)?);
+                if signals.len() + emitted.len() > MAX_PENDING_TRIGGERS {
+                    return Err(
+                        "Too many pending graph signals; drain signals before advancing".into(),
+                    );
                 }
             }
             if signals.len() + emitted.len() > MAX_PENDING_TRIGGERS {
@@ -959,7 +967,7 @@ impl PlaySession {
     }
 
     pub fn advance(&mut self, elapsed: f64) -> Result<StepPlan, String> {
-        self.advance_inner(elapsed, None)
+        self.advance_inner(elapsed, None, 0)
     }
 
     /// Advance one server-owned fixed tick using validated world-space input.
@@ -968,13 +976,21 @@ impl PlaySession {
         if self.paused || !x.is_finite() || !z.is_finite() || x.hypot(z) > 1.0001 {
             return Err("Invalid network tick or paused session".into());
         }
-        self.advance_inner(1. / 60., Some(frame))
+        self.advance_inner(1. / 60., Some(frame), 0)
+    }
+
+    pub(crate) fn advance_world_tick(&mut self, interactions: usize) -> Result<StepPlan, String> {
+        if self.paused || interactions > 1024 {
+            return Err("Invalid shared world tick".into());
+        }
+        self.advance_inner(1. / 60., Some(crate::InputFrame::default()), interactions)
     }
 
     fn advance_inner(
         &mut self,
         elapsed: f64,
         network: Option<crate::InputFrame>,
+        world_interactions: usize,
     ) -> Result<StepPlan, String> {
         if self.paused {
             return Ok(StepPlan {
@@ -1013,10 +1029,10 @@ impl PlaySession {
             self.tick_graph(
                 &mut graph_state,
                 &mut graph_signals,
-                frame.interact_pressed,
-                character.position,
+                (frame.interact_pressed, character.position),
                 if step == 0 { &ui_clicks } else { &[] },
                 &cinematic_markers,
+                if step == 0 { world_interactions } else { 0 },
             )?;
             if graph_state
                 .as_mut()
@@ -1114,10 +1130,10 @@ impl PlaySession {
         self.tick_graph(
             &mut graph_state,
             &mut graph_signals,
-            frame.interact_pressed,
-            character.position,
+            (frame.interact_pressed, character.position),
             &ui_clicks,
             &cinematic_markers,
+            0,
         )?;
         if let Some(bodies) = &mut dynamics {
             self.step_dynamics(bodies, 1. / 60., self.water_seconds())?;

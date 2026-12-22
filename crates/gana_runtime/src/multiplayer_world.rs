@@ -1,6 +1,6 @@
 use crate::{
-    BoxCollider, Character, InputFrame, InputInbox, NetworkInput, PlaySession, PlayerId,
-    PlayerSnapshot, PlayerState,
+    BoxCollider, Character, InputInbox, NetworkInput, PlaySession, PlayerId, PlayerSnapshot,
+    PlayerState,
 };
 use gana_core::Scene;
 use std::collections::BTreeMap;
@@ -25,6 +25,7 @@ pub struct MultiplayerWorld {
 pub struct WorldStep {
     pub tick: u64,
     pub players: Vec<(PlayerId, PlayerSnapshot)>,
+    pub interacting_players: Vec<PlayerId>,
     pub graph_signals: Vec<u32>,
     pub triggers: Vec<crate::TriggerEvent>,
     pub cinematic_events: Vec<crate::TimelineEvent>,
@@ -78,8 +79,12 @@ impl MultiplayerWorld {
         let tick = self.tick.checked_add(1).ok_or("World tick exhausted")?;
         let mut players = self.players.clone();
         let mut snapshots = Vec::with_capacity(players.len());
+        let mut interacting_players = Vec::new();
         for (&id, player) in &mut players {
             let input = player.input.tick();
+            if input.interact_pressed {
+                interacting_players.push(id);
+            }
             self.session
                 .step_world_character(&mut player.character, input)?;
             let state = PlayerState {
@@ -89,12 +94,13 @@ impl MultiplayerWorld {
             };
             snapshots.push((id, PlayerSnapshot::from(&state)));
         }
-        self.session.advance_network_tick(InputFrame::default())?;
+        self.session.advance_world_tick(interacting_players.len())?;
         self.players = players;
         self.tick = tick;
         Ok(WorldStep {
             tick,
             players: snapshots,
+            interacting_players,
             graph_signals: self.session.drain_graph_signals(),
             triggers: self.session.drain_trigger_events(),
             cinematic_events: self.session.drain_cinematic_events(),
@@ -106,7 +112,7 @@ impl MultiplayerWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ExecLink, ExecPort, Graph, GraphNode, NodeKind};
+    use crate::{ExecLink, ExecPort, Graph, GraphNode, InputFrame, NodeKind};
 
     #[test]
     fn shared_world_steps_once_for_multiple_players() {
@@ -166,5 +172,51 @@ mod tests {
             )
             .is_err());
         assert_eq!(world.tick().unwrap().players.len(), 1);
+    }
+
+    #[test]
+    fn shared_interactions_dispatch_once_per_player_press() {
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::Interact,
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::Emit(9),
+                },
+            ],
+            exec: vec![ExecLink {
+                from: 1,
+                port: ExecPort::Next,
+                to: 2,
+            }],
+            data: vec![],
+        };
+        let scene = Scene {
+            visual_graph: Some(graph.encode().unwrap()),
+            ..Default::default()
+        };
+        let mut world = MultiplayerWorld::new(&scene, &[], 2).unwrap();
+        for id in [PlayerId(2), PlayerId(1)] {
+            world.join(id, [0.; 3]).unwrap();
+            world
+                .receive(
+                    id,
+                    NetworkInput {
+                        sequence: 1,
+                        frame: InputFrame {
+                            interact_pressed: true,
+                            ..Default::default()
+                        },
+                    },
+                )
+                .unwrap();
+        }
+        let step = world.tick().unwrap();
+        assert_eq!(step.interacting_players, [PlayerId(1), PlayerId(2)]);
+        assert_eq!(step.graph_signals, [9, 9]);
+        assert!(world.tick().unwrap().graph_signals.is_empty());
     }
 }

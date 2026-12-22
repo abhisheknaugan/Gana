@@ -306,3 +306,5 @@ Use PlayerPrediction::predict to obtain the input to send. Pass newer decoded Pl
 The predicted_player_reconciles_over_udp_server test demonstrates the input, authority, snapshot and reconciliation flow over loopback UDP.
 
 Create a MultiplayerWorld with the scene colliders, join players by ID, feed each player's NetworkInput and call tick at 60 Hz. WorldStep returns per-player snapshots and shared events.
+
+WorldStep::interacting_players lists players who pressed interact on that tick. Generic On interact graph events run once per press.
