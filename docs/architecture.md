@@ -865,3 +865,5 @@ Import decal PNG texture opens a PNG file for subsequent bakes. The importer acc
 Import particle sprite PNG in Ctrl+P assigns an embedded image to the selected emitter, up to 256 by 256 pixels. Clear custom particle sprite restores the procedural choice. Toggle particle sprite also clears the custom image. Scene format 39 stores the image and older scenes retain their procedural sprites. The Windows preview uses the shared texture upload cache.
 
 Custom sprite tests check invalid image data, size limits, prefab hashes and runtime texture identity. The Windows sprite smoke test checks visible colored pixels from a custom texture.
+
+Scene format 40 stores each distinct particle sprite image once and references it from later emitters. Loaded emitters share the decoded pixels. Version 39 inline images remain supported. References must follow their image definition.

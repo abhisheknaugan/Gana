@@ -1,9 +1,10 @@
 //! Versioned scene particle records.
 use crate::{ParticleSettings, Scene, SceneParticleEmitter, MAX_SCENE_PARTICLE_EMITTERS};
-use std::fmt::Write;
+use std::{collections::HashMap, fmt::Write};
 
 pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
     scene.validate_particles()?;
+    let mut textures: HashMap<u64, crate::Texture> = HashMap::new();
     for emitter in &scene.particle_emitters {
         let s = &emitter.settings;
         write!(
@@ -30,15 +31,24 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
             write!(out, " {value}").map_err(|e| e.to_string())?;
         }
         if let Some(texture) = &s.sprite_texture {
-            if out.len().saturating_add(texture.pixels().len() * 2 + 32)
-                > crate::scene_io::MAX_SCENE_BYTES
-            {
-                return Err("Scene exceeds the 32 MB limit".into());
-            }
-            write!(out, " texture:{}:{}:", texture.width(), texture.height())
-                .map_err(|e| e.to_string())?;
-            for byte in texture.pixels() {
-                write!(out, "{byte:02x}").map_err(|e| e.to_string())?;
+            let id = texture.content_id();
+            if let Some(existing) = textures.get(&id) {
+                if existing != texture {
+                    return Err("Particle texture ID collision".into());
+                }
+                write!(out, " texture-ref:{id:016x}").map_err(|e| e.to_string())?;
+            } else {
+                if out.len().saturating_add(texture.pixels().len() * 2 + 32)
+                    > crate::scene_io::MAX_SCENE_BYTES
+                {
+                    return Err("Scene exceeds the 32 MB limit".into());
+                }
+                write!(out, " texture:{}:{}:", texture.width(), texture.height())
+                    .map_err(|e| e.to_string())?;
+                for byte in texture.pixels() {
+                    write!(out, "{byte:02x}").map_err(|e| e.to_string())?;
+                }
+                textures.insert(id, texture.clone());
             }
         }
         if s.sprite == crate::ParticleSprite::Soft {
@@ -55,7 +65,12 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn decode_line(line: &str, scene: &mut Scene, version: u32) -> Result<(), String> {
+pub(crate) fn decode_line(
+    line: &str,
+    scene: &mut Scene,
+    version: u32,
+    textures: &mut HashMap<u64, crate::Texture>,
+) -> Result<(), String> {
     let p: Vec<_> = line.split_whitespace().collect();
     if p.len() < 28 || p.len() > 32 {
         return Err("Invalid particle record length".into());
@@ -97,7 +112,26 @@ pub(crate) fn decode_line(line: &str, scene: &mut Scene, version: u32) -> Result
                     .map_err(|_| "Invalid sprite hex")
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            sprite_texture = Some(crate::Texture::new(width, height, pixels)?);
+            let texture = crate::Texture::new(width, height, pixels)?;
+            let id = texture.content_id();
+            if textures.get(&id).is_some_and(|old| old != &texture) {
+                return Err("Particle texture ID collision".into());
+            }
+            textures.insert(id, texture.clone());
+            sprite_texture = Some(texture);
+        } else if version >= 40 && sprite_texture.is_none() && token.starts_with("texture-ref:") {
+            let id = &token[12..];
+            if id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("Invalid particle texture reference".into());
+            }
+            let id =
+                u64::from_str_radix(id, 16).map_err(|_| "Invalid particle texture reference")?;
+            sprite_texture = Some(
+                textures
+                    .get(&id)
+                    .ok_or("Unknown particle texture reference")?
+                    .clone(),
+            );
         } else if version >= 37 && inherit_velocity.is_none() && token.starts_with("inherit:") {
             inherit_velocity = Some(
                 token[8..]

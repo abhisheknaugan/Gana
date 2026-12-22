@@ -3291,6 +3291,11 @@
       "evidence": "crates/gana_core/src/particles.rs#custom_sprite_rejects_invalid_data_and_changes_prefab_hash"
     },
     {
+      "name": "Share repeated particle sprite images in scene files",
+      "status": "done",
+      "evidence": "crates/gana_core/src/particles.rs#repeated_particle_textures_are_shared_in_scene_files"
+    },
+    {
       "name": "Implement, test and document Particle systems",
             "status": "todo"
           }

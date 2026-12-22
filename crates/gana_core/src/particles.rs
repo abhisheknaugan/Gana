@@ -167,7 +167,7 @@ mod tests {
             },
         });
         let encoded = scene_io::encode(&scene).unwrap();
-        assert!(encoded.starts_with("gana-scene 39"));
+        assert!(encoded.starts_with("gana-scene 40"));
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
         let split = WorldSceneCells::split(&scene, 32.).unwrap();
         assert!(split.global.particle_emitters.is_empty());
@@ -180,6 +180,54 @@ mod tests {
         scene.particle_emitters.pop();
         scene.particle_emitters[0].settings.rate = f32::NAN;
         assert!(scene_io::encode(&scene).is_err());
+    }
+
+    #[test]
+    fn repeated_particle_textures_are_shared_in_scene_files() {
+        let mut scene = Scene::default();
+        for id in 1..=3 {
+            scene.objects.push(SceneObject {
+                id,
+                name: format!("Effect {id}"),
+                parent: None,
+                mesh: None,
+                material: None,
+                transform: Default::default(),
+            });
+            scene.particle_emitters.push(SceneParticleEmitter {
+                object: id,
+                seed: id,
+                autostart: true,
+                settings: ParticleSettings {
+                    sprite_texture: Some(crate::Texture::new(1, 1, vec![1, 2, 3, 4]).unwrap()),
+                    ..Default::default()
+                },
+            });
+        }
+        let text = scene_io::encode(&scene).unwrap();
+        assert_eq!(text.matches("texture:1:1:01020304").count(), 1);
+        assert_eq!(text.matches("texture-ref:").count(), 2);
+        let decoded = scene_io::decode(&text).unwrap();
+        assert_eq!(decoded, scene);
+        let pixels = |i: usize| {
+            decoded.particle_emitters[i]
+                .settings
+                .sprite_texture
+                .as_ref()
+                .unwrap()
+                .pixels()
+                .as_ptr()
+        };
+        assert_eq!(pixels(0), pixels(1));
+        assert!(scene_io::decode(&text.replace("texture-ref:", "texture-ref:0")).is_err());
+        assert!(scene_io::decode(&text.replace("gana-scene 40", "gana-scene 39")).is_err());
+        let mut single = scene.clone();
+        single.objects.truncate(1);
+        single.particle_emitters.truncate(1);
+        let legacy = scene_io::encode(&single)
+            .unwrap()
+            .replace("gana-scene 40", "gana-scene 39");
+        assert_eq!(scene_io::decode(&legacy).unwrap(), single);
     }
 
     #[test]
@@ -249,7 +297,7 @@ mod tests {
         assert_ne!(soft_hash, crate::prefab::particle_hash(Some(&square)));
         let encoded = scene_io::encode(&scene).unwrap();
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
-        let legacy = encoded.replace("gana-scene 39", "gana-scene 35");
+        let legacy = encoded.replace("gana-scene 40", "gana-scene 35");
         assert!(scene_io::decode(&legacy).is_err());
         let legacy = legacy.replace(" soft\n", "\n");
         assert_eq!(
@@ -284,7 +332,7 @@ mod tests {
         });
         let encoded = scene_io::encode(&scene).unwrap();
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
-        let legacy = encoded.replace("gana-scene 39", "gana-scene 37");
+        let legacy = encoded.replace("gana-scene 40", "gana-scene 37");
         assert!(scene_io::decode(&legacy).is_err());
         let legacy = legacy.replace(" radius:2.5", "");
         assert_eq!(
@@ -326,7 +374,7 @@ mod tests {
         let encoded = scene_io::encode(&scene).unwrap();
         assert!(encoded.contains("inherit:0.25"));
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
-        let old = encoded.replace("gana-scene 39", "gana-scene 36");
+        let old = encoded.replace("gana-scene 40", "gana-scene 36");
         assert!(scene_io::decode(&old).is_err());
         let old = old.replace(" inherit:0.25", "");
         assert_eq!(
@@ -341,9 +389,13 @@ mod tests {
     #[test]
     fn particle_records_reject_invalid_values_and_old_versions() {
         let mut scene = Scene::default();
-        assert!(
-            crate::scene_particle_io::decode_line("particle-emitter 1", &mut scene, 36).is_err()
-        );
+        assert!(crate::scene_particle_io::decode_line(
+            "particle-emitter 1",
+            &mut scene,
+            36,
+            &mut Default::default()
+        )
+        .is_err());
         assert!(scene_io::decode("gana-scene 33\nparticle-emitter 1\n").is_err());
     }
 }
