@@ -3345,6 +3345,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#frozen_decal_rotation_is_reversible_and_preserves_position"
           },
           {
+            "name": "Bake frozen projectors and return to the source",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#frozen_decal_bakes_after_camera_moves_and_parent_can_be_selected"
+          },
+          {
             "name": "Implement, test and document Decals",
             "status": "todo"
           }

@@ -65,6 +65,8 @@ pub enum Command {
     ReleaseDecalProjector,
     NudgeDecalProjector(usize, bool),
     RotateDecalProjector(usize, bool),
+    BakeFrozenDecal,
+    SelectObjectParent,
     EditDecalTint(usize),
     ResetDecalTint,
     EditDecalSurface(usize),
@@ -298,7 +300,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 308] = [
+pub const COMMANDS: [(Command, &str, &str); 310] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -490,6 +492,8 @@ pub const COMMANDS: [(Command, &str, &str); 308] = [
         "Rotate decal projector positive Z",
         "",
     ),
+    (Command::BakeFrozenDecal, "Bake frozen decal projector", ""),
+    (Command::SelectObjectParent, "Select object parent", ""),
     (
         Command::ShowParticleInspector,
         "Edit selected particle inspector",
@@ -3411,6 +3415,29 @@ impl Editor {
         self.status = "View decal size reset".into();
     }
 
+    pub fn select_object_parent(&mut self) {
+        let parent = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .and_then(|object| object.parent);
+        let Some(index) = parent.and_then(|id| self.scene.objects.iter().position(|o| o.id == id))
+        else {
+            self.status = "Selected object has no parent".into();
+            return;
+        };
+        self.selected = Some(index);
+        self.reveal_selection();
+        self.status = "Parent object selected".into();
+    }
+
+    pub fn bake_frozen_decal(&mut self) {
+        if self.frozen_decal_projector.is_none() {
+            self.status = "Freeze the decal projector first".into();
+            return;
+        }
+        self.bake_view_decal();
+    }
+
     pub fn bake_view_decal(&mut self) {
         let result = (|| -> Result<Scene, String> {
             if self.scene.objects.len() >= 100_000 {
@@ -6010,6 +6037,33 @@ mod tests {
         }
         editor.release_decal_projector();
         assert!(editor.frozen_decal_projector.is_none());
+    }
+
+    #[test]
+    fn frozen_decal_bakes_after_camera_moves_and_parent_can_be_selected() {
+        let mut editor = Editor::default();
+        let mesh = gana_core::Mesh::new(
+            vec![[-2., -2., 0.], [2., -2., 0.], [0., 2., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        editor.import_asset(MeshAsset::new("Wall".into(), mesh).unwrap());
+        editor.camera.position = V3(0., 0., 5.);
+        editor.camera.yaw = std::f32::consts::PI;
+        editor.camera.pitch = 0.;
+        let source = editor.selected.unwrap();
+        editor.bake_frozen_decal();
+        assert_eq!(editor.selected, Some(source));
+        editor.freeze_decal_projector();
+        editor.camera.position.0 = 100.;
+        editor.bake_frozen_decal();
+        assert_ne!(editor.selected, Some(source));
+        assert_eq!(
+            editor.scene.objects[editor.selected.unwrap()].parent,
+            Some(editor.scene.objects[source].id)
+        );
+        editor.select_object_parent();
+        assert_eq!(editor.selected, Some(source));
     }
 
     #[test]

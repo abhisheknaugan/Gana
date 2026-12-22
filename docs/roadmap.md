@@ -291,3 +291,5 @@ Edit decal surface offset and Edit decal minimum facing in Ctrl+P control the ne
 Freeze view decal projector in Ctrl+P holds its pose while the camera moves. Move decal projector left, right, up, down, forward or backward nudges it by 0.1 world units along its local axes. Bake decal at view center uses the frozen projector on the selected mesh. Release view decal projector returns to camera tracking. The pose is session-only.
 
 Rotate decal projector positive or negative X, Y or Z in Ctrl+P turns a frozen projector by 15 degrees around its local axes. The position stays fixed.
+
+Bake frozen decal projector requires a frozen pose and a selected source mesh. After baking, Select object parent returns to the source for another projection. Selection navigation does not change the scene.
