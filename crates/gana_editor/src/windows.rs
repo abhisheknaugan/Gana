@@ -2245,6 +2245,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleInteractionPrompt => e.toggle_player_hud(true),
         Command::SetPlayerStart => e.set_player_start(false),
         Command::ClearPlayerStart => e.set_player_start(true),
+        Command::EditCinematicDuration => e.begin_edit(Field::CinematicDuration),
+        Command::PreviewCinematicTime => e.begin_edit(Field::CinematicPreviewTime),
         Command::SelectCinematicMarker => e.begin_edit(Field::CinematicMarkerSelection),
         Command::RemoveSelectedCinematicMarker => e.remove_selected_cinematic_marker(),
         Command::EditSelectedCinematicMarkerName => {

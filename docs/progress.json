@@ -3865,6 +3865,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#selected_cinematic_markers_edit_and_remove_independently"
           },
           {
+            "name": "Edit cinematic duration and preview held poses",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#cinematic_duration_supports_camera_holds_and_late_markers"
+          },
+          {
             "name": "Implement, test and document Cinematic timeline",
             "status": "todo"
           }

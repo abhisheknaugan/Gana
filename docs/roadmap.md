@@ -393,3 +393,5 @@ Visual graphs can start the bound scene cinematic through an execution action.
 Game export validates the embedded cinematic and has a scene-to-runtime graph playback round-trip test.
 
 Individual cinematic markers can be selected, edited and removed in the editor.
+
+The editor supports explicit cinematic duration and preview of held camera poses with late markers.

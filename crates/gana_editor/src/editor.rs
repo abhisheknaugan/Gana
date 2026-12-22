@@ -99,6 +99,8 @@ pub enum Command {
     EditAudioZone(usize),
     SetPlayerStart,
     ClearPlayerStart,
+    EditCinematicDuration,
+    PreviewCinematicTime,
     SelectCinematicMarker,
     RemoveSelectedCinematicMarker,
     EditSelectedCinematicMarkerName,
@@ -354,7 +356,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 386] = [
+pub static COMMANDS: [(Command, &str, &str); 388] = [
     (
         Command::GraphAddSceneCinematic,
         "Add graph play scene cinematic",
@@ -656,6 +658,16 @@ pub static COMMANDS: [(Command, &str, &str); 386] = [
     (Command::EditAudioZone(3), "Edit audio zone feedback", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
+    (
+        Command::EditCinematicDuration,
+        "Edit cinematic duration",
+        "",
+    ),
+    (
+        Command::PreviewCinematicTime,
+        "Preview cinematic at time",
+        "",
+    ),
     (
         Command::SelectCinematicMarker,
         "Select cinematic marker number",
@@ -1324,6 +1336,8 @@ pub enum Field {
     CameraSequence(usize),
     CinematicMarkerName,
     CinematicMarkerTime,
+    CinematicDuration,
+    CinematicPreviewTime,
     CinematicMarkerSelection,
     SelectedCinematicMarkerName,
     SelectedCinematicMarkerTime,
@@ -2530,10 +2544,12 @@ impl Editor {
             return;
         }
         if index == self.camera_keys.len() - 1
-            && self
-                .cinematic_markers
-                .iter()
-                .any(|marker| marker.time > self.camera_keys[index - 1].time)
+            && self.cinematic_markers.iter().any(|marker| {
+                marker.time
+                    > self.camera_keys[index - 1]
+                        .time
+                        .max(self.cinematic_duration)
+            })
         {
             self.status = "Move cinematic markers before removing the last key".into();
             return;
@@ -2543,16 +2559,44 @@ impl Editor {
         self.status = "Camera key removed".into();
     }
 
+    fn cinematic_time_limit(&self) -> f64 {
+        let duration = self
+            .cinematic_duration
+            .max(self.camera_keys.last().map_or(0., |key| key.time));
+        if duration > 0. {
+            duration
+        } else {
+            1.
+        }
+    }
+
+    pub fn preview_cinematic_at(&mut self, time: f64) {
+        let result = self.cinematic_timeline().and_then(|timeline| {
+            if !time.is_finite() || time < 0. || time > timeline.duration() {
+                return Err("Cinematic preview time is outside the timeline".into());
+            }
+            timeline.sample(time)
+        });
+        match result {
+            Ok(pose) => {
+                self.camera_preview_time = time;
+                self.camera.apply_cinematic_pose(pose);
+                self.status = format!("Cinematic preview | {time:.2}s");
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
     pub fn add_cinematic_marker(&mut self) {
-        let Some(key) = self.camera_keys.last() else {
+        if self.camera_keys.is_empty() {
             self.status = "Capture or load a camera sequence first".into();
             return;
-        };
+        }
         if self.cinematic_markers.len() >= 65_536 {
             self.status = "Cinematic marker limit reached".into();
             return;
         }
-        let time = self.camera_preview_time.min(key.time);
+        let time = self.camera_preview_time.min(self.cinematic_time_limit());
         self.cinematic_markers.push(gana_runtime::TimelineEvent {
             time,
             name: format!("Cue {}", self.cinematic_markers.len() + 1),
@@ -5276,6 +5320,28 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if matches!(
+            field,
+            Field::CinematicDuration | Field::CinematicPreviewTime
+        ) {
+            if self.camera_keys.is_empty() {
+                self.status = "Capture or load a camera sequence first".into();
+                return;
+            }
+            let value = if field == Field::CinematicDuration {
+                self.cinematic_timeline()
+                    .map_or(self.cinematic_time_limit(), |t| t.duration())
+            } else {
+                self.camera_preview_time
+            };
+            self.edit = Some(Edit {
+                field,
+                text: value.to_string(),
+                replace: true,
+            });
+            self.status = "Enter cinematic time in seconds".into();
+            return;
+        }
         if field == Field::CinematicMarkerSelection {
             if self.cinematic_markers.is_empty() {
                 self.status = "Add a cinematic marker first".into();
@@ -5681,6 +5747,8 @@ impl Editor {
                 | Field::CameraSequence(_)
                 | Field::CinematicMarkerName
                 | Field::CinematicMarkerTime
+                | Field::CinematicDuration
+                | Field::CinematicPreviewTime
                 | Field::CinematicMarkerSelection
                 | Field::SelectedCinematicMarkerName
                 | Field::SelectedCinematicMarkerTime
@@ -6011,6 +6079,33 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        let cinematic_limit = self.cinematic_time_limit();
+        if matches!(
+            edit.field,
+            Field::CinematicDuration | Field::CinematicPreviewTime
+        ) {
+            let Ok(value) = edit.text.parse::<f64>() else {
+                self.status = "Invalid cinematic time".into();
+                return;
+            };
+            if edit.field == Field::CinematicPreviewTime {
+                self.preview_cinematic_at(value);
+            } else if !value.is_finite()
+                || value <= 0.
+                || self.camera_keys.last().is_none_or(|key| value < key.time)
+                || self
+                    .cinematic_markers
+                    .iter()
+                    .any(|marker| marker.time > value)
+            {
+                self.status = "Duration must cover all camera keys and markers".into();
+            } else {
+                self.cinematic_duration = value;
+                self.camera_preview_time = self.camera_preview_time.min(value);
+                self.status = format!("Cinematic duration | {value:.2}s");
+            }
+            return;
+        }
         if edit.field == Field::CinematicMarkerSelection {
             let index = edit
                 .text
@@ -6043,7 +6138,7 @@ impl Editor {
                 }
                 marker.name = edit.text;
             } else {
-                let limit = self.camera_keys.last().map_or(0., |key| key.time);
+                let limit = cinematic_limit;
                 let Ok(time) = edit.text.parse::<f64>() else {
                     self.status = "Invalid cinematic marker time".into();
                     return;
@@ -6072,7 +6167,7 @@ impl Editor {
                 }
                 marker.name = edit.text;
             } else {
-                let limit = self.camera_keys.last().map_or(0., |key| key.time);
+                let limit = cinematic_limit;
                 let Ok(time) = edit.text.parse::<f64>() else {
                     self.status = "Invalid cinematic marker time".into();
                     return;
@@ -6130,7 +6225,7 @@ impl Editor {
                     || self
                         .cinematic_markers
                         .iter()
-                        .all(|marker| marker.time <= value) =>
+                        .all(|marker| marker.time <= value.max(self.cinematic_duration)) =>
                 {
                     key.time = value
                 }
@@ -8388,6 +8483,38 @@ mod tests {
             restored.cinematic_timeline().unwrap().encode().unwrap(),
             text
         );
+    }
+
+    #[test]
+    fn cinematic_duration_supports_camera_holds_and_late_markers() {
+        let mut editor = Editor::default();
+        editor.camera.position = V3(0., 0., 0.);
+        editor.capture_camera_key();
+        editor.camera.position = V3(10., 0., 0.);
+        editor.capture_camera_key();
+        editor.begin_edit(Field::CinematicDuration);
+        editor.edit.as_mut().unwrap().text = "3".into();
+        editor.commit_edit();
+        editor.preview_cinematic_at(2.5);
+        assert_eq!(editor.camera.position, V3(10., 0., 0.));
+        editor.add_cinematic_marker();
+        assert_eq!(editor.cinematic_markers[0].time, 2.5);
+        editor.begin_edit(Field::CinematicDuration);
+        editor.edit.as_mut().unwrap().text = "2".into();
+        editor.commit_edit();
+        assert_eq!(editor.cinematic_duration, 3.);
+        editor.begin_edit(Field::SelectedCinematicMarkerTime);
+        editor.edit.as_mut().unwrap().text = "2.75".into();
+        editor.commit_edit();
+        assert_eq!(editor.cinematic_markers[0].time, 2.75);
+        let text = editor.cinematic_timeline().unwrap().encode().unwrap();
+        let mut restored = Editor::default();
+        restored.load_cinematic_timeline(&text).unwrap();
+        assert_eq!(restored.cinematic_duration, 3.);
+        restored.preview_cinematic_at(3.);
+        assert_eq!(restored.camera.position, V3(10., 0., 0.));
+        restored.preview_cinematic_at(4.);
+        assert_eq!(restored.camera_preview_time, 3.);
     }
 
     #[test]

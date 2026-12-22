@@ -262,3 +262,5 @@ Bind cinematic timeline to scene copies the validated temporary track into the s
 The Play scene cinematic graph action uses an execution input and output. The bound scene timeline supplies its camera track.
 
 Cinematic marker selection is session-only. Marker edits use the selected index without reordering the temporary track. Encoding sorts events by time.
+
+Cinematic duration can extend beyond the camera track. The camera holds its final pose until the timeline ends.
