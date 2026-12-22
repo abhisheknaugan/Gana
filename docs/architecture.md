@@ -981,3 +981,5 @@ MultiplayerWorld steps each character against the same start-of-tick scene colli
 Shared world ticks dispatch generic graph interactions in player ID order. WorldStep identifies the players whose interaction edges were consumed. Directional object and audio targeting remain separate.
 
 MultiplayerWorld accepts validated per-player view directions for interaction raycasts. Visible, reachable objects receive graph and audio interactions. View direction is supplied by the server caller and is not yet in NetworkInput.
+
+PlayerCommand adds bounded quantized yaw and pitch to NetworkInput. MultiplayerWorld accepts a view only when the associated input sequence is newer.

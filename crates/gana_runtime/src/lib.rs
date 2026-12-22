@@ -118,7 +118,7 @@ pub use navigation::{
     NavObstacles, NavPath, NavPoint,
 };
 pub use network_debug::NetworkStats;
-pub use network_input::{InputInbox, NetworkInput};
+pub use network_input::{InputInbox, NetworkInput, PlayerCommand};
 pub use network_session::{ConnectionKey, PlayerId, SessionEvent, SessionHost, SessionSettings};
 pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, ParticleStep};
 pub use perception::{hear, Noise, SeenTarget, SenseTarget, SightSensor, SightSettings};

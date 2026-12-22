@@ -4221,6 +4221,11 @@
             "evidence": "crates/gana_runtime/src/multiplayer_world.rs#shared_view_rays_trigger_only_visible_in_reach_objects_and_audio"
           },
           {
+            "name": "Serialize sequenced player view commands",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/network_input.rs#player_command_round_trips_view_and_rejects_invalid_angles"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }

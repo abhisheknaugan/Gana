@@ -453,3 +453,5 @@ A shared world coordinates multiple player inputs and snapshots. Inter-player co
 Shared multiplayer ticks dispatch generic interaction events per player.
 
 Shared player view rays can trigger object graphs and audio.
+
+Player commands carry validated view angles for shared interaction raycasts.

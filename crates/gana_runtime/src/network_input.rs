@@ -47,6 +47,50 @@ impl NetworkInput {
     }
 }
 
+/// Input and view direction for server-side interaction rays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerCommand {
+    pub input: NetworkInput,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+impl PlayerCommand {
+    pub fn encode(self) -> Result<Vec<u8>, String> {
+        if !self.yaw.is_finite()
+            || !self.pitch.is_finite()
+            || self.yaw.abs() > std::f32::consts::PI
+            || self.pitch.abs() > std::f32::consts::FRAC_PI_2
+        {
+            return Err("Invalid player view".into());
+        }
+        let mut bytes = b"GPC1".to_vec();
+        bytes.extend(self.input.encode()?);
+        for (angle, limit) in [
+            (self.yaw, std::f32::consts::PI),
+            (self.pitch, std::f32::consts::FRAC_PI_2),
+        ] {
+            bytes.extend(((angle / limit * 32767.).round() as i16).to_le_bytes());
+        }
+        Ok(bytes)
+    }
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() != 25 || &bytes[..4] != b"GPC1" {
+            return Err("Invalid player command".into());
+        }
+        let input = NetworkInput::decode(&bytes[4..21])?;
+        let yaw = i16::from_le_bytes(bytes[21..23].try_into().unwrap());
+        let pitch = i16::from_le_bytes(bytes[23..25].try_into().unwrap());
+        if yaw == i16::MIN || pitch == i16::MIN {
+            return Err("Invalid player view".into());
+        }
+        Ok(Self {
+            input,
+            yaw: f32::from(yaw) / 32767. * std::f32::consts::PI,
+            pitch: f32::from(pitch) / 32767. * std::f32::consts::FRAC_PI_2,
+        })
+    }
+}
+
 /// Keeps the newest input per client. Edges survive until the next server tick.
 #[derive(Clone)]
 pub struct InputInbox {
@@ -134,5 +178,27 @@ mod tests {
                 ..decoded
             })
             .is_err());
+    }
+
+    #[test]
+    fn player_command_round_trips_view_and_rejects_invalid_angles() {
+        let command = PlayerCommand {
+            input: NetworkInput {
+                sequence: 2,
+                frame: InputFrame::default(),
+            },
+            yaw: 1.,
+            pitch: -0.5,
+        };
+        let decoded = PlayerCommand::decode(&command.encode().unwrap()).unwrap();
+        assert_eq!(decoded.input, command.input);
+        assert!((decoded.yaw - command.yaw).abs() < 0.0001);
+        assert!((decoded.pitch - command.pitch).abs() < 0.0001);
+        assert!(PlayerCommand {
+            pitch: f32::NAN,
+            ..command
+        }
+        .encode()
+        .is_err());
     }
 }

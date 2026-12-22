@@ -1,6 +1,6 @@
 use crate::{
-    BoxCollider, Character, InputInbox, NetworkInput, PlaySession, PlayerId, PlayerSnapshot,
-    PlayerState,
+    BoxCollider, Character, InputInbox, NetworkInput, PlaySession, PlayerCommand, PlayerId,
+    PlayerSnapshot, PlayerState,
 };
 use gana_core::Scene;
 use std::collections::BTreeMap;
@@ -73,6 +73,21 @@ impl MultiplayerWorld {
     }
     pub fn player(&self, id: PlayerId) -> Option<&Character> {
         self.players.get(&id).map(|p| &p.character)
+    }
+
+    /// Apply a view only when its associated input is newer.
+    pub fn receive_command(
+        &mut self,
+        id: PlayerId,
+        command: PlayerCommand,
+    ) -> Result<bool, String> {
+        command.encode()?;
+        let player = self.players.get_mut(&id).ok_or("Unknown world player")?;
+        let accepted = player.input.receive(command.input)?;
+        if accepted {
+            player.view = Some([command.yaw, command.pitch]);
+        }
+        Ok(accepted)
     }
 
     /// Set the server-validated view used for this player's interaction rays.
@@ -319,6 +334,37 @@ mod tests {
         world
             .set_view_direction(PlayerId(2), std::f32::consts::PI, 0.)
             .unwrap();
+        assert!(!world
+            .receive_command(
+                PlayerId(1),
+                PlayerCommand {
+                    input: NetworkInput {
+                        sequence: 1,
+                        frame: InputFrame::default()
+                    },
+                    yaw: std::f32::consts::PI,
+                    pitch: 0.,
+                }
+            )
+            .unwrap());
+        assert_eq!(world.players[&PlayerId(1)].view, Some([0., 0.]));
+        let command = PlayerCommand {
+            input: NetworkInput {
+                sequence: 2,
+                frame: InputFrame {
+                    interact_pressed: true,
+                    ..Default::default()
+                },
+            },
+            yaw: 0.,
+            pitch: 0.,
+        };
+        assert!(world
+            .receive_command(
+                PlayerId(1),
+                PlayerCommand::decode(&command.encode().unwrap()).unwrap()
+            )
+            .unwrap());
         assert!(world.set_view_direction(PlayerId(1), f32::NAN, 0.).is_err());
         let step = world.tick().unwrap();
         assert_eq!(step.graph_signals, [5]);

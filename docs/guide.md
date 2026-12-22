@@ -310,3 +310,5 @@ Create a MultiplayerWorld with the scene colliders, join players by ID, feed eac
 WorldStep::interacting_players lists players who pressed interact on that tick. Generic On interact graph events run once per press.
 
 Set each player's view using MultiplayerWorld::set_view_direction before processing an interaction. Without a view, only the generic interaction event runs.
+
+Encode PlayerCommand for directional interactions. Decode it and call MultiplayerWorld::receive_command for the authenticated player.
