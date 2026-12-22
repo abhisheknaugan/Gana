@@ -99,6 +99,10 @@ pub enum Command {
     EditAudioZone(usize),
     SetPlayerStart,
     ClearPlayerStart,
+    AddCinematicMarker,
+    RemoveCinematicMarker,
+    EditCinematicMarkerName,
+    EditCinematicMarkerTime,
     ToggleCameraSequencePlayback,
     EditCameraSequence(usize),
     SaveCameraSequence,
@@ -336,7 +340,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 358] = [
+pub static COMMANDS: [(Command, &str, &str); 362] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -633,6 +637,26 @@ pub static COMMANDS: [(Command, &str, &str); 358] = [
     (Command::EditAudioZone(3), "Edit audio zone feedback", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
+    (
+        Command::AddCinematicMarker,
+        "Add cinematic marker at preview time",
+        "",
+    ),
+    (
+        Command::RemoveCinematicMarker,
+        "Remove last cinematic marker",
+        "",
+    ),
+    (
+        Command::EditCinematicMarkerName,
+        "Edit last cinematic marker name",
+        "",
+    ),
+    (
+        Command::EditCinematicMarkerTime,
+        "Edit last cinematic marker time",
+        "",
+    ),
     (
         Command::ToggleCameraSequencePlayback,
         "Toggle camera sequence playback",
@@ -1168,6 +1192,8 @@ pub enum Field {
     DecalSurface(usize),
     SceneCamera(usize),
     CameraSequence(usize),
+    CinematicMarkerName,
+    CinematicMarkerTime,
     UiText,
     UiImageId,
     UiValue(usize),
@@ -1247,6 +1273,7 @@ pub struct Editor {
     pub particle_batches: Vec<gana_runtime::ParticleBatch>,
     pub camera_preview_time: f64,
     pub camera_keys: Vec<gana_runtime::CameraKey>,
+    pub cinematic_markers: Vec<gana_runtime::TimelineEvent>,
     pub camera_interpolation: gana_runtime::CameraInterpolation,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
@@ -1354,6 +1381,7 @@ impl Default for Editor {
             camera_playback: None,
             camera_preview_time: 0.,
             camera_keys: Vec::new(),
+            cinematic_markers: Vec::new(),
             camera_interpolation: gana_runtime::CameraInterpolation::Linear,
             play_rig: Default::default(),
             play_tick: None,
@@ -2352,6 +2380,32 @@ impl Editor {
         }
     }
 
+    pub fn add_cinematic_marker(&mut self) {
+        let Some(key) = self.camera_keys.last() else {
+            self.status = "Capture or load a camera sequence first".into();
+            return;
+        };
+        if self.cinematic_markers.len() >= 65_536 {
+            self.status = "Cinematic marker limit reached".into();
+            return;
+        }
+        let time = self.camera_preview_time.min(key.time);
+        self.cinematic_markers.push(gana_runtime::TimelineEvent {
+            time,
+            name: format!("Cue {}", self.cinematic_markers.len() + 1),
+        });
+        self.status = format!("Cinematic marker added at {time:.2}s");
+    }
+
+    pub fn remove_cinematic_marker(&mut self) {
+        self.status = if self.cinematic_markers.pop().is_some() {
+            "Last cinematic marker removed"
+        } else {
+            "No cinematic markers"
+        }
+        .into();
+    }
+
     pub fn encode_camera_sequence(&self) -> Result<String, String> {
         gana_runtime::CameraSequence::new(self.camera_keys.clone(), self.camera_interpolation)?
             .encode()
@@ -2360,6 +2414,7 @@ impl Editor {
     pub fn load_camera_sequence(&mut self, text: &str) -> Result<(), String> {
         let sequence = gana_runtime::CameraSequence::decode(text)?;
         self.camera_keys = sequence.keys().to_vec();
+        self.cinematic_markers.clear();
         self.camera_preview_time = 0.;
         self.camera_interpolation = sequence.interpolation();
         self.status = format!("Camera sequence loaded | {} keys", self.camera_keys.len());
@@ -2405,6 +2460,7 @@ impl Editor {
 
     pub fn clear_camera_sequence(&mut self) {
         self.camera_keys.clear();
+        self.cinematic_markers.clear();
         self.camera_preview_time = 0.;
         self.status = "Camera sequence cleared".into();
     }
@@ -4919,6 +4975,26 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if matches!(
+            field,
+            Field::CinematicMarkerName | Field::CinematicMarkerTime
+        ) {
+            let Some(marker) = self.cinematic_markers.last() else {
+                self.status = "Add a cinematic marker first".into();
+                return;
+            };
+            self.edit = Some(Edit {
+                field,
+                text: if field == Field::CinematicMarkerName {
+                    marker.name.clone()
+                } else {
+                    marker.time.to_string()
+                },
+                replace: true,
+            });
+            self.status = "Edit cinematic marker (Enter to apply)".into();
+            return;
+        }
         if let Field::CameraSequence(channel) = field {
             let Some(key) = self.camera_keys.last() else {
                 self.status = "Capture or load a camera sequence first".into();
@@ -5230,6 +5306,8 @@ impl Editor {
                 | Field::AudioZone(_)
                 | Field::DecalSurface(_)
                 | Field::CameraSequence(_)
+                | Field::CinematicMarkerName
+                | Field::CinematicMarkerTime
                 | Field::SceneCamera(_)
                 | Field::DecalTint(_)
                 | Field::ViewDecalSize(_)
@@ -5535,8 +5613,10 @@ impl Editor {
                     } else {
                         128
                     }
-                && (matches!(edit.field, Field::Name | Field::AssetSearch | Field::UiText)
-                    || "0123456789.-+eE".contains(ch))
+                && (matches!(
+                    edit.field,
+                    Field::Name | Field::AssetSearch | Field::UiText | Field::CinematicMarkerName
+                ) || "0123456789.-+eE".contains(ch))
             {
                 if edit.replace {
                     edit.text.clear();
@@ -5551,6 +5631,35 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if matches!(
+            edit.field,
+            Field::CinematicMarkerName | Field::CinematicMarkerTime
+        ) {
+            let Some(marker) = self.cinematic_markers.last_mut() else {
+                self.status = "Add a cinematic marker first".into();
+                return;
+            };
+            if edit.field == Field::CinematicMarkerName {
+                if edit.text.trim().is_empty() || edit.text.len() > 4096 {
+                    self.status = "Invalid cinematic marker name".into();
+                    return;
+                }
+                marker.name = edit.text;
+            } else {
+                let limit = self.camera_keys.last().map_or(0., |key| key.time);
+                let Ok(time) = edit.text.parse::<f64>() else {
+                    self.status = "Invalid cinematic marker time".into();
+                    return;
+                };
+                if !time.is_finite() || time < 0. || time > limit {
+                    self.status = "Cinematic marker time is outside the camera sequence".into();
+                    return;
+                }
+                marker.time = time;
+            }
+            self.status = "Cinematic marker updated".into();
+            return;
+        }
         if let Field::CameraSequence(channel) = edit.field {
             let Ok(value) = edit.text.parse::<f64>() else {
                 self.status = "Invalid camera sequence value".into();
@@ -5566,7 +5675,17 @@ impl Editor {
                 return;
             };
             match channel {
-                1 => key.time = value,
+                1 if self
+                    .cinematic_markers
+                    .iter()
+                    .all(|marker| marker.time <= value) =>
+                {
+                    key.time = value
+                }
+                1 => {
+                    self.status = "Camera key cannot precede a cinematic marker".into();
+                    return;
+                }
                 2 => key.vertical_fov = value as f32,
                 _ => {
                     self.status = "Invalid camera sequence field".into();
@@ -7564,6 +7683,30 @@ mod tests {
         assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
         editor.delete();
         assert!(editor.scene.mesh_ray_colliders.is_empty());
+    }
+
+    #[test]
+    fn cinematic_marker_edits_validate_against_camera_duration() {
+        let mut editor = Editor::default();
+        editor.capture_camera_key();
+        editor.capture_camera_key();
+        editor.preview_camera_sequence_at(0.5);
+        editor.add_cinematic_marker();
+        assert_eq!(editor.cinematic_markers[0].time, 0.5);
+        editor.begin_edit(Field::CinematicMarkerName);
+        editor.edit.as_mut().unwrap().text = "Door".into();
+        editor.commit_edit();
+        assert_eq!(editor.cinematic_markers[0].name, "Door");
+        editor.begin_edit(Field::CinematicMarkerTime);
+        editor.edit.as_mut().unwrap().text = "2".into();
+        editor.commit_edit();
+        assert_eq!(editor.cinematic_markers[0].time, 0.5);
+        editor.begin_edit(Field::CameraSequence(1));
+        editor.edit.as_mut().unwrap().text = "0.25".into();
+        editor.commit_edit();
+        assert_eq!(editor.camera_keys[1].time, 1.);
+        editor.remove_cinematic_marker();
+        assert!(editor.cinematic_markers.is_empty());
     }
 
     #[test]

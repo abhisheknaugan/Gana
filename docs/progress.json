@@ -3775,6 +3775,11 @@
             "evidence": "crates/gana_runtime/src/timeline.rs#cinematic_timeline_file_round_trips_markers_and_camera"
           },
           {
+            "name": "Edit cinematic markers in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#cinematic_marker_edits_validate_against_camera_duration"
+          },
+          {
             "name": "Sample camera keys with linear or smooth interpolation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"
