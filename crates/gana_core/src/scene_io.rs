@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 35";
+const HEADER: &str = "gana-scene 36";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
@@ -286,7 +286,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 35,
+        Some(HEADER) => 36,
+        Some("gana-scene 35") => 35,
         Some("gana-scene 34") => 34,
         Some("gana-scene 33") => 33,
         Some("gana-scene 32") => 32,
@@ -333,7 +334,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             continue;
         }
         if version >= 34 && line.starts_with("particle-emitter ") {
-            crate::scene_particle_io::decode_line(line, &mut scene)?;
+            crate::scene_particle_io::decode_line(line, &mut scene, version)?;
             continue;
         }
         if (version >= 26
@@ -870,7 +871,7 @@ mod tests {
                 !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
             })
             .map(|line| {
-                if line == "gana-scene 35" {
+                if line == "gana-scene 36" {
                     "gana-scene 28"
                 } else if line.starts_with("object ") {
                     line.split_once(" e ").map_or(line, |(prefix, _)| prefix)
@@ -1077,7 +1078,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 unknown 1")).is_err());
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 fxaa-high NaN")).is_err());
         let v32 = encoded
-            .replace("gana-scene 35", "gana-scene 32")
+            .replace("gana-scene 36", "gana-scene 32")
             .replace(line, "post-processing 0 2.5 1.2");
         let legacy_post = decode(&v32).unwrap().post_processing;
         assert!(!legacy_post.bloom);
@@ -1087,7 +1088,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "")).is_err());
         assert!(decode(&format!("{encoded}\n{line}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 35", "gana-scene 31")
+            .replace("gana-scene 36", "gana-scene 31")
             .replace(line, "");
         assert_eq!(decode(&legacy).unwrap().post_processing, Default::default());
         scene.post_processing.strength = -1.;
@@ -1110,7 +1111,7 @@ mod tests {
         assert!(decode(&encoded.replace(env, "")).is_err());
         assert!(decode(&format!("{encoded}\n{env}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 35", "gana-scene 30")
+            .replace("gana-scene 36", "gana-scene 30")
             .replace(env, "")
             .lines()
             .filter(|line| !line.starts_with("post-processing "))

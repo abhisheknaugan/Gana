@@ -3,6 +3,22 @@ use crate::math::{Frustum, V3};
 use gana_core::Affine;
 use gana_runtime::{ParticleBatch, ParticleInstance};
 
+/// White radial alpha sprite for soft camera-facing particles.
+pub fn soft_sprite_pixels() -> Vec<u8> {
+    const SIZE: usize = 64;
+    let mut pixels = Vec::with_capacity(SIZE * SIZE * 4);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = (x as f32 + 0.5) * (2. / SIZE as f32) - 1.;
+            let dy = (y as f32 + 0.5) * (2. / SIZE as f32) - 1.;
+            let t = (1. - (dx * dx + dy * dy).sqrt()).clamp(0., 1.);
+            let alpha = t * t * (3. - 2. * t);
+            pixels.extend_from_slice(&[255, 255, 255, (alpha * 255.).round() as u8]);
+        }
+    }
+    pixels
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParticleViewStats {
     pub visible_batches: usize,
@@ -62,6 +78,16 @@ mod tests {
     use crate::math::Camera;
 
     #[test]
+    fn soft_sprite_has_transparent_edges_and_symmetric_alpha() {
+        let pixels = soft_sprite_pixels();
+        let alpha = |x: usize, y: usize| pixels[(y * 64 + x) * 4 + 3];
+        assert_eq!(alpha(0, 0), 0);
+        assert!(alpha(31, 31) > 240);
+        assert_eq!(alpha(15, 20), alpha(48, 43));
+        assert!(alpha(15, 20) < alpha(31, 31));
+    }
+
+    #[test]
     fn culls_batches_and_sorts_visible_instances_across_emitters() {
         let camera = Camera {
             position: V3::default(),
@@ -72,6 +98,7 @@ mod tests {
         let instances: Vec<_> = [[0., 0., 2.], [100., 0., 1.], [0., 0., 4.]]
             .into_iter()
             .map(|position| ParticleInstance {
+                sprite: gana_core::ParticleSprite::Square,
                 position,
                 size: 0.1,
                 color: [1.; 4],

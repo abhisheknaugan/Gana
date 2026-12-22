@@ -71,7 +71,8 @@ pub(crate) fn particle_hash(emitter: Option<&crate::SceneParticleEmitter>) -> u6
                     .chain(s.color_start)
                     .chain(s.color_end)
                     .flat_map(|v| v.to_bits().to_le_bytes()),
-            ),
+            )
+            .chain((s.sprite == crate::ParticleSprite::Soft).then_some(1)),
     )
 }
 
@@ -680,7 +681,7 @@ mod tests {
         let legacy = encoded
             .lines()
             .map(|line| {
-                if line == "gana-scene 35" {
+                if line == "gana-scene 36" {
                     "gana-scene 34"
                 } else if line.starts_with("prefab-member ") {
                     line.rsplit_once(' ').unwrap().0

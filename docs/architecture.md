@@ -825,3 +825,7 @@ The Windows particle inspector invokes the same temporary preview operations as 
 Temporary particle previews support pausing and single stepping at 1/60 second. Pause and step target the selected emitter and do not change scene data.
 
 Preview toggling switches between selected emitters. Paused previews do not request continuous redraws.
+
+## Particle sprites
+
+Scene format 36 adds an optional soft sprite to particle emitter settings. Older records use square quads. Linked prefab baselines track the sprite choice while preserving existing square hashes. The Windows renderer uses a shared procedural radial alpha texture for soft particles. The Color tab in the particle inspector exposes the choice. Arbitrary sprite textures and GPU simulation remain open.

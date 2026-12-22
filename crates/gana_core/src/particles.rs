@@ -1,8 +1,16 @@
 //! Scene-owned particle settings shared by authoring and runtime systems.
 use std::collections::HashSet;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParticleSprite {
+    #[default]
+    Square,
+    Soft,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParticleSettings {
+    pub sprite: ParticleSprite,
     pub capacity: usize,
     pub rate: f32,
     pub lifetime: [f32; 2],
@@ -18,6 +26,7 @@ pub struct ParticleSettings {
 impl Default for ParticleSettings {
     fn default() -> Self {
         Self {
+            sprite: ParticleSprite::Square,
             capacity: 4096,
             rate: 40.,
             lifetime: [0.5, 1.5],
@@ -137,7 +146,7 @@ mod tests {
             },
         });
         let encoded = scene_io::encode(&scene).unwrap();
-        assert!(encoded.starts_with("gana-scene 35"));
+        assert!(encoded.starts_with("gana-scene 36"));
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
         let split = WorldSceneCells::split(&scene, 32.).unwrap();
         assert!(split.global.particle_emitters.is_empty());
@@ -153,9 +162,48 @@ mod tests {
     }
 
     #[test]
+    fn soft_sprite_round_trips_and_legacy_defaults_to_square() {
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            name: "Effect".into(),
+            parent: None,
+            mesh: None,
+            material: None,
+            transform: Default::default(),
+        });
+        scene.particle_emitters.push(SceneParticleEmitter {
+            object: 1,
+            seed: 42,
+            autostart: true,
+            settings: ParticleSettings {
+                sprite: crate::ParticleSprite::Soft,
+                ..Default::default()
+            },
+        });
+        let soft_hash = crate::prefab::particle_hash(Some(&scene.particle_emitters[0]));
+        let mut square = scene.particle_emitters[0].clone();
+        square.settings.sprite = crate::ParticleSprite::Square;
+        assert_ne!(soft_hash, crate::prefab::particle_hash(Some(&square)));
+        let encoded = scene_io::encode(&scene).unwrap();
+        assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
+        let legacy = encoded.replace("gana-scene 36", "gana-scene 35");
+        assert!(scene_io::decode(&legacy).is_err());
+        let legacy = legacy.replace(" soft\n", "\n");
+        assert_eq!(
+            scene_io::decode(&legacy).unwrap().particle_emitters[0]
+                .settings
+                .sprite,
+            crate::ParticleSprite::Square
+        );
+    }
+
+    #[test]
     fn particle_records_reject_invalid_values_and_old_versions() {
         let mut scene = Scene::default();
-        assert!(crate::scene_particle_io::decode_line("particle-emitter 1", &mut scene).is_err());
+        assert!(
+            crate::scene_particle_io::decode_line("particle-emitter 1", &mut scene, 36).is_err()
+        );
         assert!(scene_io::decode("gana-scene 33\nparticle-emitter 1\n").is_err());
     }
 }

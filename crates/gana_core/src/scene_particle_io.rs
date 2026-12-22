@@ -29,17 +29,22 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
         {
             write!(out, " {value}").map_err(|e| e.to_string())?;
         }
+        if s.sprite == crate::ParticleSprite::Soft {
+            out.push_str(" soft");
+        }
         out.push('\n');
     }
     Ok(())
 }
 
-pub(crate) fn decode_line(line: &str, scene: &mut Scene) -> Result<(), String> {
+pub(crate) fn decode_line(line: &str, scene: &mut Scene, version: u32) -> Result<(), String> {
     let p: Vec<_> = line.split_whitespace().collect();
-    if p.len() != 28
-        || p[0] != "particle-emitter"
-        || scene.particle_emitters.len() >= MAX_SCENE_PARTICLE_EMITTERS
-    {
+    let sprite = match p.len() {
+        28 => crate::ParticleSprite::Square,
+        29 if version >= 36 && p[28] == "soft" => crate::ParticleSprite::Soft,
+        _ => return Err("Invalid particle sprite".into()),
+    };
+    if p[0] != "particle-emitter" || scene.particle_emitters.len() >= MAX_SCENE_PARTICLE_EMITTERS {
         return Err("Invalid particle emitter record".into());
     }
     let object = p[1].parse().map_err(|_| "Invalid particle object")?;
@@ -50,11 +55,12 @@ pub(crate) fn decode_line(line: &str, scene: &mut Scene) -> Result<(), String> {
         _ => return Err("Invalid particle start flag".into()),
     };
     let capacity = p[4].parse().map_err(|_| "Invalid particle capacity")?;
-    let v: Vec<f32> = p[5..]
+    let v: Vec<f32> = p[5..28]
         .iter()
         .map(|v| v.parse().map_err(|_| "Invalid particle value".to_string()))
         .collect::<Result<_, _>>()?;
     let settings = ParticleSettings {
+        sprite,
         capacity,
         rate: v[0],
         lifetime: [v[1], v[2]],

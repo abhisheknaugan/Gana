@@ -3261,6 +3261,11 @@
       "evidence": "crates/gana_runtime/src/scene_particles.rs#extracted_batches_match_instances_and_omit_empty_emitters"
     },
     {
+      "name": "Author and render soft particle sprites in Windows",
+      "status": "done",
+      "evidence": "crates/gana_editor/src/windows.rs#--particle-sprite-smoke-test"
+    },
+    {
       "name": "Implement, test and document Particle systems",
             "status": "todo"
           }

@@ -57,6 +57,7 @@ pub enum Command {
     ShowParticleInspector,
     ToggleParticleEmitter,
     ToggleParticleAutostart,
+    ToggleParticleSprite,
     ToggleParticlePreview,
     RestartParticlePreview,
     BurstParticlePreview,
@@ -282,7 +283,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 274] = [
+pub const COMMANDS: [(Command, &str, &str); 275] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -382,6 +383,7 @@ pub const COMMANDS: [(Command, &str, &str); 274] = [
         "Toggle particle autostart",
         "",
     ),
+    (Command::ToggleParticleSprite, "Toggle particle sprite", ""),
     (
         Command::ToggleParticlePreview,
         "Toggle selected particle preview",
@@ -1669,6 +1671,20 @@ impl Editor {
                 }
             }
         }
+    }
+
+    pub fn toggle_particle_sprite(&mut self) {
+        let Some(index) = self.selected_particle_index() else {
+            self.status = "Select an object with particles first".into();
+            return;
+        };
+        self.checkpoint();
+        let sprite = &mut self.scene.particle_emitters[index].settings.sprite;
+        *sprite = match *sprite {
+            gana_core::ParticleSprite::Square => gana_core::ParticleSprite::Soft,
+            gana_core::ParticleSprite::Soft => gana_core::ParticleSprite::Square,
+        };
+        self.status = format!("Particle sprite {:?}", sprite);
     }
 
     pub fn toggle_particle_autostart(&mut self) {
@@ -5275,6 +5291,28 @@ mod tests {
         assert_eq!(editor.scene.objects[index].transform.position[1], 2.);
         editor.stop_play();
         assert!(std::ptr::eq(editor.render_scene(), &editor.scene));
+    }
+
+    #[test]
+    fn particle_sprite_toggle_is_undoable() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        editor.toggle_particle_emitter();
+        editor.toggle_particle_sprite();
+        assert_eq!(
+            editor.scene.particle_emitters[0].settings.sprite,
+            gana_core::ParticleSprite::Soft
+        );
+        editor.undo();
+        assert_eq!(
+            editor.scene.particle_emitters[0].settings.sprite,
+            gana_core::ParticleSprite::Square
+        );
+        editor.redo();
+        assert_eq!(
+            editor.scene.particle_emitters[0].settings.sprite,
+            gana_core::ParticleSprite::Soft
+        );
     }
 
     #[test]

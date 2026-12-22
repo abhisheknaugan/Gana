@@ -259,3 +259,5 @@ The Windows editor can preview the selected particle emitter without entering Pl
 Selected particle preview, restart and burst are available directly in the Windows particle inspector.
 
 The particle inspector supports pausing and single stepping temporary previews.
+
+The Windows particle inspector now offers square and soft radial sprites. Custom sprite textures and GPU particle simulation remain open.

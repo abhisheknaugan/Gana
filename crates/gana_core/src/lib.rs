@@ -56,7 +56,8 @@ pub use mesh_lod::MeshLodReport;
 pub use morph::{MorphDelta, MorphTarget};
 pub use morph_animation::{MorphAnimation, MorphKey};
 pub use particles::{
-    ParticleSettings, SceneParticleEmitter, MAX_SCENE_PARTICLES, MAX_SCENE_PARTICLE_EMITTERS,
+    ParticleSettings, ParticleSprite, SceneParticleEmitter, MAX_SCENE_PARTICLES,
+    MAX_SCENE_PARTICLE_EMITTERS,
 };
 pub use skeleton::{Joint, JointPose, Rotation, Skeleton, SkinWeights};
 pub use sources::{AssetSource, MeshDependents};

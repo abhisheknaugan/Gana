@@ -2014,6 +2014,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::NextEmbeddedAudio => e.next_embedded_audio(),
         Command::ShowParticleInspector => e.show_particle_inspector(),
         Command::ToggleParticleEmitter => e.toggle_particle_emitter(),
+        Command::ToggleParticleSprite => e.toggle_particle_sprite(),
         Command::ToggleParticleAutostart => e.toggle_particle_autostart(),
         Command::ToggleParticlePreview => e.toggle_particle_preview(),
         Command::RestartParticlePreview => e.restart_particle_preview(),
@@ -2602,6 +2603,11 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                             2 => e.burst_particle_preview(),
                             _ => {}
                         }
+                    } else if page == 2
+                        && (680..706).contains(&y)
+                        && e.selected_particle_index().is_some()
+                    {
+                        e.toggle_particle_sprite();
                     } else if local >= 136 && e.selected_particle_index().is_some() {
                         let (start, count) = match page {
                             0 => (0, 9),
@@ -4162,6 +4168,27 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 win.smoke_error = Some("Particle inspector is hidden".into());
                             }
                         }
+                        if std::env::args().any(|a| a == "--particle-sprite-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let original = win.editor.particle_instances.clone();
+                            let mut images = Vec::new();
+                            for sprite in [gana_core::ParticleSprite::Square, gana_core::ParticleSprite::Soft] {
+                                for p in &mut win.editor.particle_instances { p.sprite = sprite; }
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                            }
+                            win.editor.particle_instances = original;
+                            let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
+                                .filter(|(a,b)| a[..3] != b[..3]).count();
+                            println!("Particle sprite smoke - {changed} pixels changed");
+                            if changed < 100 || glGetError() != 0 {
+                                win.smoke_error = Some("Soft particle sprite did not render".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--particle-preview-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
@@ -5407,6 +5434,7 @@ pub fn run() -> Result<(), String> {
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
     let obj_smoke = std::env::args().any(|a| a == "--obj-smoke-test");
     let audio_zone_smoke = std::env::args().any(|a| a == "--audio-zone-smoke-test");
+    let particle_sprite_smoke = std::env::args().any(|a| a == "--particle-sprite-smoke-test");
     let particle_preview_smoke = std::env::args().any(|a| a == "--particle-preview-smoke-test");
     let particle_smoke = std::env::args().any(|a| a == "--particle-smoke-test");
     let particle_inspector_smoke = std::env::args().any(|a| a == "--particle-inspector-smoke-test");
@@ -5883,7 +5911,7 @@ pub fn run() -> Result<(), String> {
         editor.toggle_particle_emitter();
         editor.show_particle_inspector();
     }
-    if particle_preview_smoke {
+    if particle_preview_smoke || particle_sprite_smoke {
         editor.add_cube();
         editor.toggle_particle_emitter();
         editor.scene.particle_emitters[0].settings.size = [2., 2.];
@@ -5910,6 +5938,7 @@ pub fn run() -> Result<(), String> {
         editor
             .particle_instances
             .push(gana_runtime::ParticleInstance {
+                sprite: gana_core::ParticleSprite::Square,
                 position: [0., 1., 2.],
                 size: 1.5,
                 color: [1., 0.1, 0.1, 0.8],
@@ -5922,6 +5951,7 @@ pub fn run() -> Result<(), String> {
         editor
             .particle_instances
             .push(gana_runtime::ParticleInstance {
+                sprite: gana_core::ParticleSprite::Square,
                 position: [10000., 0., 0.],
                 size: 1.,
                 color: [1.; 4],
@@ -6176,6 +6206,7 @@ pub fn run() -> Result<(), String> {
             || asset_smoke
             || obj_smoke
             || audio_zone_smoke
+            || particle_sprite_smoke
             || particle_preview_smoke
             || particle_smoke
             || particle_inspector_smoke

@@ -26,6 +26,7 @@ struct GpuTexture {
     blocked: bool,
 }
 thread_local! {
+    static SOFT_PARTICLE_TEXTURE: Cell<u32> = const { Cell::new(0) };
     static PARTICLE_VIEW: RefCell<crate::particle_view::ParticleView> = RefCell::new(Default::default());
     static TEXTURES: RefCell<HashMap<(u64, TextureUsage), GpuTexture>> = RefCell::new(HashMap::new());
     static UPLOAD: RefCell<UploadBudget> = RefCell::new(UploadBudget::new(8 * 1024 * 1024));
@@ -222,7 +223,49 @@ fn bind_texture(id: Option<u32>) {
     }
 }
 
+fn soft_particle_texture() -> u32 {
+    SOFT_PARTICLE_TEXTURE.with(|texture| {
+        if texture.get() != 0 {
+            return texture.get();
+        }
+        let pixels = crate::particle_view::soft_sprite_pixels();
+        let mut id = 0;
+        unsafe {
+            glGenTextures(1, &mut id);
+            if id == 0 {
+                return 0;
+            }
+            glBindTexture(TEXTURE_2D, id);
+            glTexParameteri(TEXTURE_2D, 0x2801, 0x2601);
+            glTexParameteri(TEXTURE_2D, 0x2800, 0x2601);
+            glTexParameteri(TEXTURE_2D, 0x2802, 0x812f);
+            glTexParameteri(TEXTURE_2D, 0x2803, 0x812f);
+            glTexImage2D(
+                TEXTURE_2D,
+                0,
+                0x8058,
+                64,
+                64,
+                0,
+                0x1908,
+                0x1401,
+                pixels.as_ptr().cast(),
+            );
+        }
+        texture.set(id);
+        id
+    })
+}
+
 pub fn shutdown() {
+    SOFT_PARTICLE_TEXTURE.with(|texture| {
+        let id = texture.replace(0);
+        if id != 0 {
+            unsafe {
+                glDeleteTextures(1, &id);
+            }
+        }
+    });
     crate::gpu_timing::shutdown();
     crate::bloom::shutdown();
     crate::ui_text::clear();
@@ -1178,9 +1221,34 @@ fn world(
                 glEnable(0x0be2);
                 glBlendFunc(0x0302, 0x0303);
                 glDepthMask(0);
+            }
+            let mut bound = gana_core::ParticleSprite::Square;
+            unsafe {
                 glBegin(QUADS);
             }
             for particle in view.instances() {
+                if particle.sprite != bound {
+                    unsafe {
+                        glEnd();
+                    }
+                    bound = particle.sprite;
+                    if bound == gana_core::ParticleSprite::Soft {
+                        let soft_texture = soft_particle_texture();
+                        unsafe {
+                            if soft_texture != 0 {
+                                glEnable(TEXTURE_2D);
+                                glBindTexture(TEXTURE_2D, soft_texture);
+                            }
+                        }
+                    } else {
+                        unsafe {
+                            glDisable(TEXTURE_2D);
+                        }
+                    }
+                    unsafe {
+                        glBegin(QUADS);
+                    }
+                }
                 let center = V3::from(particle.position);
                 let r = right * (particle.size * 0.5);
                 let u = up * (particle.size * 0.5);
@@ -1192,17 +1260,22 @@ fn world(
                         particle.color[3],
                     );
                 }
-                for corner in [
-                    center - r - u,
-                    center + r - u,
-                    center + r + u,
-                    center - r + u,
+                for (corner, uv) in [
+                    (center - r - u, [0., 0.]),
+                    (center + r - u, [1., 0.]),
+                    (center + r + u, [1., 1.]),
+                    (center - r + u, [0., 1.]),
                 ] {
+                    unsafe {
+                        glTexCoord2f(uv[0], uv[1]);
+                    }
                     vertex(corner.array());
                 }
             }
             unsafe {
                 glEnd();
+                glDisable(TEXTURE_2D);
+                glBindTexture(TEXTURE_2D, 0);
                 glDepthMask(1);
                 glDisable(0x0be2);
             }
@@ -3023,6 +3096,18 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                             Field::Particle(channel),
                         );
                     }
+                }
+                if page == 2 {
+                    button(
+                        x + 12.,
+                        680.,
+                        (geometry.panel_width - 24) as f32,
+                        match emitter.settings.sprite {
+                            gana_core::ParticleSprite::Square => "Sprite: Square",
+                            gana_core::ParticleSprite::Soft => "Sprite: Soft",
+                        },
+                        false,
+                    );
                 }
             }
         } else if e.audio_view {
