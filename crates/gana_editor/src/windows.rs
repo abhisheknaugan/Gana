@@ -2177,6 +2177,13 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::AddCube => e.add_cube(),
         Command::AddTerrain => e.add_terrain(),
         Command::AddWater => e.add_water(),
+        Command::GentleWaterWaves => e.edit_water_waves(0),
+        Command::RoughWaterWaves => e.edit_water_waves(1),
+        Command::FlatWaterWaves => e.edit_water_waves(2),
+        Command::IncreaseWaterWaveHeight => e.edit_water_waves(3),
+        Command::DecreaseWaterWaveHeight => e.edit_water_waves(4),
+        Command::IncreaseWaterWaveSpeed => e.edit_water_waves(5),
+        Command::DecreaseWaterWaveSpeed => e.edit_water_waves(6),
         Command::ToggleWaterWaves => {
             e.toggle_water_preview();
             if e.water_preview.is_some() {

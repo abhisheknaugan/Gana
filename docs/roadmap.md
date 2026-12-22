@@ -308,9 +308,9 @@ Scene.water_wave_at samples the existing WaterWaves field in each water object's
 
 water_wave_mesh samples the same wave field into an upward-facing grid with analytic normals. The caller selects 1 to 128 segments per side. The mesh is a transient rendering result and does not retain the planar water identity.
 
-The Windows editor can preview a selected water surface with Toggle selected water wave preview in Ctrl+P. The preview uses a fixed two-wave preset and a transient 24-segment grid. It stops on edits, undo, redo and Play. The scene retains its planar water identity and the preview settings are not saved. The default Windows water preview is translucent and does not cast a shadow.
+The Windows editor can preview a selected water surface with Toggle selected water wave preview in Ctrl+P. The preview uses the scene wave field and a transient 24-segment grid. It stops on edits, undo, redo and Play. The scene retains its planar water identity and the preview settings are not saved. The default Windows water preview is translucent and does not cast a shadow.
 
-PlaySession uses the shared gentle wave preset for water queries. Wave time advances only by successful fixed simulation ticks, including explicit paused steps. Session callers can replace the wave field without changing the scene. The runtime exposes the wave field and time for rendering integrations. Full fluid simulation remains open.
+PlaySession uses the scene wave field for water queries. Wave time advances only by successful fixed simulation ticks, including explicit paused steps. Session callers can replace the wave field without changing the scene. The runtime exposes the wave field and time for rendering integrations. Full fluid simulation remains open.
 
 The Windows play and exported-player renderer samples the play session's wave field and simulation time. Visible water instances share one transient local mesh per draw. Pausing freezes the waves and stepping advances them. The default surface is translucent and does not cast a shadow.
 
@@ -331,3 +331,5 @@ Windows water defaults to 0.65 opacity in the rendering pass. Explicit object ma
 The Windows water shader uses a dielectric Fresnel approximation with a 0.02 normal-incidence reflectance. Viewing angle increases the default opacity toward grazing angles. The shader uses the existing analytic sky and ground lighting. Explicit zero and full opacity remain unchanged. Screen-space reflections and refraction remain open.
 
 Scene format 42 optionally stores a validated water wave field shared by the scene. Older scenes use the gentle preset. World splitting preserves the field in global scene data. Wave directions are normalized on input.
+
+Ctrl+P provides gentle, rough and flat water presets plus wave height and speed adjustments. These controls edit the shared scene field, support undo and redo, and affect both editor preview and play. PlaySession can still override its field without changing the scene.

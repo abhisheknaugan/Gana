@@ -1845,6 +1845,16 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Edit scene wave presets, height and speed",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#water_wave_presets_are_undoable_and_drive_preview"
+          },
+          {
+            "name": "Use saved wave fields during play",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_uses_scene_water_waves"
+          },
+          {
             "name": "Save scene water wave fields",
             "status": "done",
             "evidence": "crates/gana_core/src/scene_io.rs#custom_water_waves_round_trip_and_validate"

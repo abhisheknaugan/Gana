@@ -195,6 +195,13 @@ pub enum Command {
     AddTerrain,
     AddWater,
     ToggleWaterWaves,
+    GentleWaterWaves,
+    RoughWaterWaves,
+    FlatWaterWaves,
+    IncreaseWaterWaveHeight,
+    DecreaseWaterWaveHeight,
+    IncreaseWaterWaveSpeed,
+    DecreaseWaterWaveSpeed,
     ImportHeightmap,
     ExportHeightmap,
     SculptRaise,
@@ -308,7 +315,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 318] = [
+pub const COMMANDS: [(Command, &str, &str); 325] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -732,6 +739,29 @@ pub const COMMANDS: [(Command, &str, &str); 318] = [
         "Toggle selected water wave preview",
         "",
     ),
+    (Command::GentleWaterWaves, "Use gentle water waves", ""),
+    (Command::RoughWaterWaves, "Use rough water waves", ""),
+    (Command::FlatWaterWaves, "Use flat water", ""),
+    (
+        Command::IncreaseWaterWaveHeight,
+        "Increase water wave height",
+        "",
+    ),
+    (
+        Command::DecreaseWaterWaveHeight,
+        "Decrease water wave height",
+        "",
+    ),
+    (
+        Command::IncreaseWaterWaveSpeed,
+        "Increase water wave speed",
+        "",
+    ),
+    (
+        Command::DecreaseWaterWaveSpeed,
+        "Decrease water wave speed",
+        "",
+    ),
     (Command::ImportHeightmap, "Import heightmap", ""),
     (Command::ExportHeightmap, "Export heightmap", ""),
     (Command::SculptRaise, "Sculpt terrain raise", ""),
@@ -1070,11 +1100,6 @@ pub struct WaterPreview {
     pub object: u64,
     pub seconds: f64,
     pub mesh: gana_core::Mesh,
-}
-
-fn preview_waves() -> &'static gana_core::WaterWaves {
-    static WAVES: std::sync::OnceLock<gana_core::WaterWaves> = std::sync::OnceLock::new();
-    WAVES.get_or_init(gana_core::WaterWaves::gentle)
 }
 
 pub struct Editor {
@@ -2506,6 +2531,49 @@ impl Editor {
         }
     }
 
+    /// Edit the shared scene wave field. Actions select presets or scale the current field.
+    pub fn edit_water_waves(&mut self, action: u8) {
+        let result = (|| -> Result<gana_core::WaterWaves, String> {
+            match action {
+                0 => Ok(gana_core::WaterWaves::gentle()),
+                1 => {
+                    let mut waves = gana_core::WaterWaves::gentle().waves().to_vec();
+                    for wave in &mut waves {
+                        wave.amplitude *= 3.;
+                        wave.speed *= 1.5;
+                    }
+                    gana_core::WaterWaves::new(waves)
+                }
+                2 => gana_core::WaterWaves::new(Vec::new()),
+                3..=6 => {
+                    let mut waves = self.scene.water_waves.waves().to_vec();
+                    if waves.is_empty() {
+                        return Err("Select a wave preset first".into());
+                    }
+                    for wave in &mut waves {
+                        match action {
+                            3 => wave.amplitude = (wave.amplitude * 1.5).clamp(-1e4, 1e4),
+                            4 => wave.amplitude *= 2. / 3.,
+                            5 => wave.speed = (wave.speed * 1.5).clamp(-1e4, 1e4),
+                            _ => wave.speed *= 2. / 3.,
+                        }
+                    }
+                    gana_core::WaterWaves::new(waves)
+                }
+                _ => Err("Invalid water wave action".into()),
+            }
+        })();
+        match result {
+            Ok(waves) if waves != self.scene.water_waves => {
+                self.checkpoint();
+                self.scene.water_waves = waves;
+                self.status = "Scene water waves updated".into();
+            }
+            Ok(_) => self.status = "Water waves unchanged".into(),
+            Err(error) => self.status = error,
+        }
+    }
+
     pub fn toggle_water_preview(&mut self) {
         if self.water_preview.take().is_some() {
             self.status = "Water wave preview stopped".into();
@@ -2523,7 +2591,7 @@ impl Editor {
             self.status = "Select a water surface first".into();
             return;
         };
-        match gana_core::water_wave_mesh(preview_waves(), 0., 24) {
+        match gana_core::water_wave_mesh(&self.scene.water_waves, 0., 24) {
             Ok(mesh) => {
                 self.water_preview = Some(WaterPreview {
                     object: object.id,
@@ -2544,7 +2612,7 @@ impl Editor {
             return;
         }
         let time = preview.seconds + seconds;
-        match gana_core::water_wave_mesh(preview_waves(), time, 24) {
+        match gana_core::water_wave_mesh(&self.scene.water_waves, time, 24) {
             Ok(mesh) => {
                 preview.seconds = time;
                 preview.mesh = mesh;
@@ -6862,6 +6930,32 @@ mod tests {
         assert!(editor.scene.player_start.is_none());
         editor.undo();
         assert_eq!(editor.scene.player_start, Some(start));
+    }
+
+    #[test]
+    fn water_wave_presets_are_undoable_and_drive_preview() {
+        let mut editor = Editor::default();
+        editor.add_water();
+        editor.edit_water_waves(2);
+        editor.toggle_water_preview();
+        let flat = editor
+            .water_preview
+            .as_ref()
+            .unwrap()
+            .mesh
+            .vertices()
+            .to_vec();
+        editor.edit_water_waves(1);
+        assert!(editor.water_preview.is_none());
+        editor.toggle_water_preview();
+        assert_ne!(editor.water_preview.as_ref().unwrap().mesh.vertices(), flat);
+        editor.undo();
+        assert!(editor.scene.water_waves.waves().is_empty());
+        editor.redo();
+        assert_eq!(editor.scene.water_waves.waves().len(), 2);
+        let before = editor.scene.water_waves.waves()[0].amplitude;
+        editor.edit_water_waves(3);
+        assert!(editor.scene.water_waves.waves()[0].amplitude > before);
     }
 
     #[test]

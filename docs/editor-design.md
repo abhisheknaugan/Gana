@@ -211,10 +211,12 @@ Scene format 40 stores each distinct particle sprite image once and references i
 
 The particle inspector Color tab provides shape, Import and Clear buttons. Import opens the PNG picker. Clear restores the procedural sprite without changing other emitter settings.
 
-The Windows editor can preview a selected water surface with Toggle selected water wave preview in Ctrl+P. The preview uses a fixed two-wave preset and a transient 24-segment grid. It stops on edits, undo, redo and Play. The scene retains its planar water identity and the preview settings are not saved. The default Windows water preview is translucent and does not cast a shadow.
+The Windows editor can preview a selected water surface with Toggle selected water wave preview in Ctrl+P. The preview uses the scene wave field and a transient 24-segment grid. It stops on edits, undo, redo and Play. The scene retains its planar water identity and the preview settings are not saved. The default Windows water preview is translucent and does not cast a shadow.
 
 The Windows play and exported-player renderer samples the play session's wave field and simulation time. Visible water instances share one transient local mesh per draw. Pausing freezes the waves and stepping advances them. The default surface is translucent and does not cast a shadow.
 
 Select a dynamic box and use Toggle box buoyancy in Ctrl+P to enable water forces. Increase or Decrease box water density ratio changes the ratio by 0.25. Toggle box water drag switches between zero and 2 per second. These edits support undo and save with the scene.
 
 Windows water defaults to 0.65 opacity in the rendering pass. Explicit object material overrides retain their own opacity. Water is sorted with other transparent objects and the default surface does not cast shadows. Object-center sorting can still produce artifacts at intersections. Refraction remains open.
+
+Ctrl+P provides gentle, rough and flat water presets plus wave height and speed adjustments. These controls edit the shared scene field, support undo and redo, and affect both editor preview and play. PlaySession can still override its field without changing the scene.

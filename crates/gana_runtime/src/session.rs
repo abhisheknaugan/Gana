@@ -46,7 +46,7 @@ impl PlaySession {
             scene: scene.clone(),
             clock: FixedClock::new(60., 8)?,
             water_ticks: 0,
-            water_waves: gana_core::WaterWaves::gentle(),
+            water_waves: scene.water_waves.clone(),
             water_index: Some(gana_core::WaterSurfaceIndex::new(scene)?),
             input: InputMap::default(),
             character: Character::new(spawn)?,
@@ -1459,6 +1459,16 @@ mod tests {
         play.advance(1. / 60.).unwrap();
         let after = play.water_at([0., 2.5, 0.]).unwrap().unwrap().surface[1];
         assert!(after < before);
+    }
+
+    #[test]
+    fn play_uses_scene_water_waves() {
+        let scene = Scene {
+            water_waves: gana_core::WaterWaves::new(vec![]).unwrap(),
+            ..Default::default()
+        };
+        let play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        assert_eq!(play.water_waves(), &scene.water_waves);
     }
 
     #[test]
