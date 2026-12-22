@@ -4176,6 +4176,11 @@
             "evidence": "crates/gana_runtime/src/server_peers.rs#snapshot_round_trips_through_server_udp_router"
           },
           {
+            "name": "Validate sequenced input and expire held movement",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/network_input.rs#input_codec_and_inbox_bound_replay_and_held_movement"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }

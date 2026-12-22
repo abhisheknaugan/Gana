@@ -435,3 +435,5 @@ Snapshot channels stream large replication deltas with bounded transport backpre
 The server peer router supports externally authenticated admission and bounded UDP polling.
 
 A loopback integration test verifies snapshot delivery and acknowledgement through the UDP server router.
+
+Network input has a bounded codec and per-client replay and idle handling.

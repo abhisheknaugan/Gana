@@ -963,3 +963,5 @@ SnapshotSender pumps one acknowledged snapshot at a time into a bounded reliable
 ServerPeers binds a UDP socket and routes bounded traffic to externally authenticated connections. Admission requires a verified address and a fresh unpredictable session ID. The transport does not provide encryption or cryptographic packet authentication.
 
 ServerPeers can pump a SnapshotSender for a specific connection. Application acknowledgements are routed back to that sender by the caller.
+
+NetworkInput encodes a sequence, quantized movement and button edges. InputInbox rejects excessive sequence gaps, ignores old samples and expires held movement after a bounded number of server ticks.
