@@ -48,7 +48,7 @@ fn add_scaled(a: V, b: V, t: f32) -> V {
     std::array::from_fn(|i| a[i] + b[i] * t)
 }
 
-fn unit(v: V) -> Option<V> {
+pub(crate) fn unit(v: V) -> Option<V> {
     let length = dot(v, v).sqrt();
     (length.is_finite() && length > 1e-10).then(|| v.map(|x| x / length))
 }
@@ -72,7 +72,7 @@ fn closest_segment(p: V, a: V, b: V) -> V {
     add_scaled(a, edge, t.clamp(0., 1.))
 }
 
-fn closest_triangle(p: V, triangle: [V; 3]) -> V {
+pub(crate) fn closest_triangle(p: V, triangle: [V; 3]) -> V {
     let [a, b, c] = triangle;
     if let Some(n) = unit(cross(sub(b, a), sub(c, a))) {
         let projected = add_scaled(p, n, -dot(sub(p, a), n));
@@ -107,7 +107,7 @@ fn sweep_root(offset: V, velocity: V, radius: f32, limit: f32) -> Option<f32> {
     (t >= 0. && t <= limit).then_some(t)
 }
 
-fn sweep_triangle(
+pub(crate) fn sweep_triangle(
     origin: V,
     direction: V,
     radius: f32,

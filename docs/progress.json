@@ -2273,6 +2273,11 @@
             "name": "Sphere casts respect transformed boxes and trigger filters",
             "status": "done",
             "evidence": "crates/gana_runtime/src/collision.rs#sphere_cast_respects_transforms_and_triggers"
+          },
+          {
+            "name": "Sweep spheres against scaled static mesh edges",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/mesh_collision.rs#sphere_cast_uses_world_radius_on_scaled_mesh_edges"
           }
         ]
       },

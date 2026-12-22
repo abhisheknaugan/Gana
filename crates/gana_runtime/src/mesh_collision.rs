@@ -1,5 +1,6 @@
 //! Static triangle mesh ray queries with shared local-space bounds hierarchies.
-use crate::ColliderHit;
+use crate::collision::{closest_triangle, sweep_triangle, unit};
+use crate::{ColliderHit, SphereCastHit};
 use gana_core::{Affine, Scene};
 use std::{collections::HashMap, sync::Arc};
 
@@ -60,7 +61,63 @@ struct Tree {
     nodes: Vec<Node>,
 }
 
+struct SphereQuery {
+    origin: V,
+    direction: V,
+    radius: f32,
+    max: f32,
+}
+
 impl Tree {
+    fn sphere(&self, instance: &Instance, query: &SphereQuery) -> Option<(f32, V, V)> {
+        let SphereQuery {
+            origin,
+            direction,
+            radius,
+            max,
+        } = *query;
+        let local_origin = instance.inverse.point(origin);
+        let local_direction = instance.inverse.vector(direction);
+        let axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(|v| instance.inverse.vector(v));
+        // Project the inverse-transformed sphere onto each local axis.
+        let expansion: V =
+            std::array::from_fn(|i| radius * axes.iter().map(|v| v[i] * v[i]).sum::<f32>().sqrt());
+        let mut best: Option<(f32, V, V)> = None;
+        let mut stack = vec![0];
+        while let Some(i) = stack.pop() {
+            let node = &self.nodes[i];
+            let bounds = [
+                sub(node.bounds[0], expansion),
+                std::array::from_fn(|i| node.bounds[1][i] + expansion[i]),
+            ];
+            let limit = best.map_or(max, |h| h.0);
+            if !ray_box(bounds, local_origin, local_direction, limit) {
+                continue;
+            }
+            if let Some([left, right]) = node.children {
+                stack.push(right);
+                stack.push(left);
+            } else {
+                for triangle in &self.triangles[node.range.clone()] {
+                    let points = triangle.points.map(|p| instance.world.point(p));
+                    let position = closest_triangle(origin, points);
+                    let offset = sub(origin, position);
+                    let hit = if dot(offset, offset) < radius * radius {
+                        Some((0., position, unit(offset).unwrap_or(direction.map(|v| -v))))
+                    } else {
+                        sweep_triangle(origin, direction, radius, points, best.map_or(max, |h| h.0))
+                    };
+                    if let Some(hit) = hit {
+                        if best.is_none_or(|h| hit.0 < h.0) {
+                            best = Some(hit);
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+
     fn new(mesh: &gana_core::Mesh) -> Option<Self> {
         let mut triangles = Vec::new();
         for face in mesh.triangles() {
@@ -157,6 +214,7 @@ impl Tree {
 
 struct Instance {
     object: u64,
+    world: Affine,
     inverse: Affine,
     normal: Affine,
     tree: Arc<Tree>,
@@ -202,12 +260,62 @@ impl MeshCollision {
             };
             instances.push(Instance {
                 object: id,
+                world,
                 inverse,
                 normal,
                 tree,
             });
         }
         Ok(Self { instances })
+    }
+
+    /// Sweep against two-sided mesh surfaces. Initial surface penetration returns distance zero.
+    pub fn cast_sphere(
+        &self,
+        origin: V,
+        radius: f32,
+        direction: V,
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Option<SphereCastHit>, String> {
+        let length = dot(direction, direction).sqrt();
+        if !origin.iter().chain(&direction).all(|v| v.is_finite())
+            || !length.is_finite()
+            || length < 1e-8
+            || !(0.001..=1000.).contains(&radius)
+            || !max.is_finite()
+            || max < 0.
+        {
+            return Err("Invalid mesh sphere cast".into());
+        }
+        let direction = direction.map(|v| v / length);
+        let mut best: Option<SphereCastHit> = None;
+        for instance in &self.instances {
+            if exclude == Some(instance.object) {
+                continue;
+            }
+            let query = SphereQuery {
+                origin,
+                direction,
+                radius,
+                max: best.map_or(max, |h| h.distance),
+            };
+            let Some((distance, position, normal)) = instance.tree.sphere(instance, &query) else {
+                continue;
+            };
+            if best.is_none_or(|h| {
+                distance < h.distance || (distance == h.distance && instance.object < h.object)
+            }) {
+                best = Some(SphereCastHit {
+                    object: instance.object,
+                    distance,
+                    position,
+                    normal,
+                    center: std::array::from_fn(|i| origin[i] + direction[i] * distance),
+                });
+            }
+        }
+        Ok(best)
     }
 
     /// Two-sided raycast. The returned normal faces against the ray.
@@ -318,6 +426,34 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(world.raycast([0., 0., 0.], [0.; 3], 1., None).is_err());
+    }
+
+    #[test]
+    fn sphere_cast_uses_world_radius_on_scaled_mesh_edges() {
+        let world = MeshCollision::from_scene(&scene(), &[1, 2]).unwrap();
+        let hit = world
+            .cast_sphere([-0.15, 0.5, 0.], 0.2, [0., 0., 2.], 10., None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.object, 1);
+        assert!((hit.distance - (2. - 0.0175_f32.sqrt())).abs() < 1e-4);
+        assert!((hit.normal[0] + 0.75).abs() < 1e-4);
+        let overlap = world
+            .cast_sphere([0.5, 0.5, 1.9], 0.2, [0., 0., 1.], 1., None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(overlap.distance, 0.);
+        assert_eq!(
+            world
+                .cast_sphere([0.5, 0.5, 0.], 0.2, [0., 0., 1.], 10., Some(1))
+                .unwrap()
+                .unwrap()
+                .object,
+            2
+        );
+        assert!(world
+            .cast_sphere([0.; 3], -1., [0., 0., 1.], 1., None)
+            .is_err());
     }
 
     #[test]

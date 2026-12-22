@@ -542,8 +542,16 @@ impl PlaySession {
                 .map(|i| (pose.position[i] - eye[i]) * back[i])
                 .sum::<f32>()
                 .max(0.);
-            if let Some(hit) = self.mesh_collision.raycast(eye, back, distance, None)? {
-                let distance = (hit.distance - rig.collision_padding).max(0.);
+            let obstruction = if rig.collision_padding >= 0.001 {
+                self.mesh_collision
+                    .cast_sphere(eye, rig.collision_padding, back, distance, None)?
+                    .map(|hit| hit.distance)
+            } else {
+                self.mesh_collision
+                    .raycast(eye, back, distance, None)?
+                    .map(|hit| hit.distance)
+            };
+            if let Some(distance) = obstruction {
                 pose.position = std::array::from_fn(|i| eye[i] + back[i] * distance);
             }
         }
