@@ -427,3 +427,5 @@ Standalone package verification checks cross-platform path safety and manifest s
 The editor and player can opt into local panic reports through environment settings.
 
 Session membership enforces heartbeat and reconnect deadlines.
+
+A bounded headless scene runner supports editor-independent simulation. Network server integration remains open.

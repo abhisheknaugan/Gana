@@ -18,6 +18,7 @@ mod environment;
 mod fragments;
 mod graph;
 mod graph_io;
+mod headless;
 mod hierarchical_lod;
 mod hlod_bake;
 mod ik;
@@ -93,6 +94,7 @@ pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
     Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
 };
+pub use headless::{run_headless, HeadlessReport, MAX_HEADLESS_TICKS};
 pub use hierarchical_lod::{HlodGroup, HlodProxy, HlodSelection, HlodTree};
 pub use hlod_bake::{bake_hlod_hierarchy_proxy, bake_hlod_proxy, HlodBakePlan, HlodBakeReport};
 pub use ik::{solve_two_bone, IkResult};

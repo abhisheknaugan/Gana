@@ -4142,6 +4142,11 @@
         "name": "Dedicated server",
         "checks": [
           {
+            "name": "Run bounded editor-independent headless scene simulation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/headless.rs#headless_scene_runs_graph_and_bounds_work"
+          },
+          {
             "name": "Implement, test and document Dedicated server",
             "status": "todo"
           }

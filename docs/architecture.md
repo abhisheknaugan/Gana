@@ -955,3 +955,5 @@ Package verification rejects duplicate manifest keys, unsafe cross-platform path
 An explicit startup option installs a process-wide panic hook that writes a bounded local report and calls the previous hook. Backtraces are separately opt-in.
 
 Session heartbeats cannot revive timed-out connections. Disconnected slots remain reserved until the reconnect deadline, and stale connections cannot release them. Tick the host to collect expiry events before admitting a new connection.
+
+The headless runner loads a scene into PlaySession and advances fixed ticks without a renderer. It drains event queues each tick. Network admission and remote clients are not part of this runner.
