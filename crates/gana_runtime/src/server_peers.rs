@@ -1,0 +1,233 @@
+use crate::{
+    ConnectionKey, DatagramPeer, DatagramSocket, Delivery, PlayerId, SessionEvent, SessionHost,
+    SessionSettings,
+};
+use std::{collections::BTreeMap, net::SocketAddr};
+
+const MAX_RECEIVES: usize = 256;
+const MAX_SENDS_PER_PEER: usize = 64;
+
+struct Peer {
+    key: ConnectionKey,
+    address: SocketAddr,
+    session: u64,
+    transport: DatagramPeer,
+}
+
+#[derive(Default)]
+pub struct ServerPoll {
+    pub events: Vec<SessionEvent>,
+    pub messages: Vec<(ConnectionKey, Delivery)>,
+    pub rejected_packets: usize,
+}
+
+/// Routes UDP packets for externally authenticated clients. The caller must
+/// authenticate identities and issue fresh unpredictable session IDs before admission.
+pub struct ServerPeers {
+    socket: DatagramSocket,
+    host: SessionHost,
+    peers: BTreeMap<PlayerId, Peer>,
+}
+
+impl ServerPeers {
+    pub fn bind(address: SocketAddr, settings: SessionSettings) -> Result<Self, String> {
+        let host = SessionHost::new(settings)?;
+        let socket = DatagramSocket::bind(address).map_err(|e| e.to_string())?;
+        Ok(Self {
+            socket,
+            host,
+            peers: BTreeMap::new(),
+        })
+    }
+
+    pub fn local_addr(&self) -> Result<SocketAddr, String> {
+        self.socket.local_addr().map_err(|e| e.to_string())
+    }
+
+    /// Call only after authenticating the identity and verifying its address.
+    pub fn admit_authenticated(
+        &mut self,
+        identity: u64,
+        address: SocketAddr,
+        session: u64,
+        now: f64,
+    ) -> Result<SessionEvent, String> {
+        if self
+            .peers
+            .values()
+            .any(|p| p.address == address || p.session == session)
+        {
+            return Err("Address or session already connected".into());
+        }
+        let transport = DatagramPeer::new(session)?;
+        let event = self.host.join(identity, now)?;
+        let key = match event {
+            SessionEvent::Joined(key) | SessionEvent::Reconnected(key) => key,
+            _ => unreachable!(),
+        };
+        self.peers.insert(
+            key.player,
+            Peer {
+                key,
+                address,
+                session,
+                transport,
+            },
+        );
+        Ok(event)
+    }
+
+    pub fn queue_reliable(&mut self, key: ConnectionKey, data: &[u8]) -> Result<(), String> {
+        self.peer_mut(key)?.transport.queue_reliable(data)
+    }
+
+    fn peer_mut(&mut self, key: ConnectionKey) -> Result<&mut Peer, String> {
+        self.peers
+            .get_mut(&key.player)
+            .filter(|p| p.key == key)
+            .ok_or_else(|| "Stale connection".into())
+    }
+
+    /// Poll expiry, receive bounded traffic and flush outgoing packets.
+    pub fn poll(&mut self, now: f64) -> Result<ServerPoll, String> {
+        let mut result = ServerPoll {
+            events: self.host.tick(now)?,
+            ..Default::default()
+        };
+        for event in &result.events {
+            match event {
+                SessionEvent::Disconnected(id) | SessionEvent::Left(id) => {
+                    self.peers.remove(id);
+                }
+                _ => {}
+            }
+        }
+        let mut buffer = [0u8; 65535];
+        for _ in 0..MAX_RECEIVES {
+            let Some((size, address)) = self
+                .socket
+                .receive(&mut buffer)
+                .map_err(|e| e.to_string())?
+            else {
+                break;
+            };
+            let Some(peer) = self.peers.values_mut().find(|p| p.address == address) else {
+                result.rejected_packets += 1;
+                continue;
+            };
+            let Ok(deliveries) = peer.transport.receive(&buffer[..size], now) else {
+                result.rejected_packets += 1;
+                continue;
+            };
+            self.host.heartbeat(peer.key, now)?;
+            result
+                .messages
+                .extend(deliveries.into_iter().map(|d| (peer.key, d)));
+        }
+        let mut failed = Vec::new();
+        for peer in self.peers.values_mut() {
+            for _ in 0..MAX_SENDS_PER_PEER {
+                match peer.transport.poll_send(now) {
+                    Ok(Some(packet)) => {
+                        self.socket
+                            .send(&packet, peer.address)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Ok(None) => break,
+                    Err(_) => {
+                        failed.push(peer.key);
+                        break;
+                    }
+                }
+            }
+        }
+        for key in failed {
+            self.peers.remove(&key.player);
+            result.events.push(self.host.disconnect(key, now)?);
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn routes_authenticated_peers_and_rejects_stale_connections() {
+        let mut server = ServerPeers::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            SessionSettings {
+                capacity: 2,
+                timeout: 2.,
+                reconnect_grace: 3.,
+            },
+        )
+        .unwrap();
+        let client = DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let stranger = DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let SessionEvent::Joined(key) = server
+            .admit_authenticated(7, client.local_addr().unwrap(), 91, 0.)
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert!(server
+            .admit_authenticated(8, client.local_addr().unwrap(), 92, 0.)
+            .is_err());
+        stranger
+            .send(b"unknown", server.local_addr().unwrap())
+            .unwrap();
+        let mut transport = DatagramPeer::new(91).unwrap();
+        transport.queue_reliable(b"hello").unwrap();
+        client
+            .send(
+                &transport.poll_send(0.).unwrap().unwrap(),
+                server.local_addr().unwrap(),
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut rejected = 0;
+        let mut received = false;
+        while Instant::now() < deadline && (!received || rejected == 0) {
+            let poll = server.poll(0.1).unwrap();
+            rejected += poll.rejected_packets;
+            for (sender, delivery) in poll.messages {
+                assert_eq!(sender, key);
+                assert_eq!(delivery, Delivery::Reliable(b"hello".to_vec()));
+                received = true;
+            }
+            std::thread::yield_now();
+        }
+        assert!(received && rejected > 0);
+        server.queue_reliable(key, b"reply").unwrap();
+        server.poll(0.2).unwrap();
+        let mut buffer = [0u8; 2048];
+        let mut reply = false;
+        while Instant::now() < deadline && !reply {
+            if let Some((n, _)) = client.receive(&mut buffer).unwrap() {
+                reply = transport
+                    .receive(&buffer[..n], 0.2)
+                    .unwrap()
+                    .contains(&Delivery::Reliable(b"reply".to_vec()));
+            }
+            std::thread::yield_now();
+        }
+        assert!(reply);
+        assert_eq!(
+            server.poll(2.1).unwrap().events,
+            [SessionEvent::Disconnected(key.player)]
+        );
+        assert!(server.queue_reliable(key, b"stale").is_err());
+        let SessionEvent::Reconnected(new_key) = server
+            .admit_authenticated(7, client.local_addr().unwrap(), 92, 2.2)
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(key.player, new_key.player);
+        assert_ne!(key.generation, new_key.generation);
+        assert!(server.queue_reliable(key, b"stale").is_err());
+    }
+}

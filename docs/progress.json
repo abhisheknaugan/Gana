@@ -4147,6 +4147,11 @@
             "evidence": "crates/gana_runtime/src/headless.rs#headless_scene_runs_graph_and_bounds_work"
           },
           {
+            "name": "Route admitted UDP peers with bounded polling",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/server_peers.rs#routes_authenticated_peers_and_rejects_stale_connections"
+          },
+          {
             "name": "Implement, test and document Dedicated server",
             "status": "todo"
           }

@@ -959,3 +959,5 @@ Session heartbeats cannot revive timed-out connections. Disconnected slots remai
 The headless runner loads a scene into PlaySession and advances fixed ticks without a renderer. It drains event queues each tick. Network admission and remote clients are not part of this runner.
 
 SnapshotSender pumps one acknowledged snapshot at a time into a bounded reliable window. SnapshotReceiver reassembles and applies it before returning an application acknowledgement. Callers must authenticate peers and route reliable payloads.
+
+ServerPeers binds a UDP socket and routes bounded traffic to externally authenticated connections. Admission requires a verified address and a fresh unpredictable session ID. The transport does not provide encryption or cryptographic packet authentication.
