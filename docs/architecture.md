@@ -809,3 +809,5 @@ Scene particle extraction can return contiguous per-emitter instance ranges with
 The Windows particle view reuses its instance buffer, sorts visible particles across emitters and reports visible instances and culled batches. The camera view does not alter simulation.
 
 Windows play advances particles by the fixed clock's simulated time. Dropped catch-up time and the fractional render remainder do not advance particles. Single stepping advances one simulation tick. During catch-up, emitter transforms are sampled from the resulting scene.
+
+The editor can run a temporary selected-emitter preview using SceneParticles. The preview forces emission in its snapshot, leaves authored autostart unchanged and stops on scene checkpoints, undo, redo or entry into Play.

@@ -3211,7 +3211,12 @@
             "evidence": "crates/gana_runtime/src/particles.rs#deterministic_fixed_steps_and_bounded_capacity"
           },
           {
-            "name": "Advance Windows play particles using simulated fixed-clock time",
+            "name": "Preview a selected particle emitter without changing the scene",
+      "status": "done",
+      "evidence": "crates/gana_editor/src/editor.rs#selected_particle_preview_is_temporary_and_stops_on_edits"
+    },
+    {
+      "name": "Advance Windows play particles using simulated fixed-clock time",
       "status": "done",
       "evidence": "crates/gana_runtime/src/clock.rs#simulated_seconds_excludes_remainder_and_dropped_time"
     },

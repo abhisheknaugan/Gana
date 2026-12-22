@@ -2015,6 +2015,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ShowParticleInspector => e.show_particle_inspector(),
         Command::ToggleParticleEmitter => e.toggle_particle_emitter(),
         Command::ToggleParticleAutostart => e.toggle_particle_autostart(),
+        Command::ToggleParticlePreview => e.toggle_particle_preview(),
         Command::EditParticle(channel) => e.begin_edit(Field::Particle(channel)),
         Command::PreviewSelectedAudio => {
             let Some((clip, emitter)) = e.selected_audio_clip() else {
@@ -4983,6 +4984,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 poll_prefabs(e, &mut win.prefab_files, &mut win.prefab_checked);
                 let dt = win.tick.elapsed().as_secs_f32().min(0.05);
                 win.tick = Instant::now();
+                if e.particle_preview.is_some() {
+                    e.advance_particle_preview(f64::from(dt));
+                    invalidate(hwnd);
+                }
                 if e.right_drag.is_some() {
                     let down = |k: i32| if GetAsyncKeyState(k) < 0 { 1. } else { 0. };
                     let v = V3(

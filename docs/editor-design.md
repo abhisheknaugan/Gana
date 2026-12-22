@@ -164,3 +164,5 @@ The object inspector includes an Audio zone section. Add or remove a zone and ed
 During Play, offscreen particle emitters are culled from drawing using live particle bounds. They continue simulating and can reappear when the camera returns.
 
 Enable viewport diagnostics during Play to see the visible particle count and the number of culled emitter batches.
+
+Select an object with particles and search Toggle selected particle preview in Ctrl+P. The selected emitter previews in the viewport even when autostart is off. Toggle again to stop. Scene edits and entering Play stop the preview.

@@ -1159,7 +1159,7 @@ fn world(
             }
         }
     }
-    if e.play.is_some() && !e.particle_instances.is_empty() {
+    if (e.play.is_some() || e.particle_preview.is_some()) && !e.particle_instances.is_empty() {
         // Camera-facing alpha quads, sorted across emitters.
         PARTICLE_VIEW.with(|view| {
             let mut view = view.borrow_mut();

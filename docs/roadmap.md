@@ -253,3 +253,5 @@ Windows play rendering now reads the simulation snapshot consistently and hides 
 Windows play skips offscreen particle batches before sorting and drawing. Particle simulation and extraction still run offscreen. GPU particle simulation and textured particles remain open.
 
 Particle playback in Windows play follows the fixed simulation clock, including its catch-up limit. Per-tick emitter transform interpolation remains open.
+
+The Windows editor can preview the selected particle emitter without entering Play. The temporary preview stops when scene edits begin.
