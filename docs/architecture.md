@@ -957,3 +957,5 @@ An explicit startup option installs a process-wide panic hook that writes a boun
 Session heartbeats cannot revive timed-out connections. Disconnected slots remain reserved until the reconnect deadline, and stale connections cannot release them. Tick the host to collect expiry events before admitting a new connection.
 
 The headless runner loads a scene into PlaySession and advances fixed ticks without a renderer. It drains event queues each tick. Network admission and remote clients are not part of this runner.
+
+SnapshotSender pumps one acknowledged snapshot at a time into a bounded reliable window. SnapshotReceiver reassembles and applies it before returning an application acknowledgement. Callers must authenticate peers and route reliable payloads.

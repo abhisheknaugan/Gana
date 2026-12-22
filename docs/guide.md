@@ -286,3 +286,5 @@ Set GANA_CRASH_REPORT_DIR to a local folder before starting the editor or export
 Call SessionHost::tick regularly to collect disconnect and leave events. A heartbeat at or after the timeout is rejected. Reconnect before the grace deadline.
 
 Run cargo run -p gana_runtime --bin gana_headless -- SCENE [TICKS] for a bounded headless simulation. The default is 600 ticks. This command does not accept network clients.
+
+For each authenticated peer, call SnapshotSender::begin, then pump as transport acknowledgements free space. Deliver reliable fragments to SnapshotReceiver::receive and return its acknowledgement to the sender.

@@ -174,15 +174,19 @@ impl DatagramPeer {
             stats: NetworkStats::default(),
         })
     }
-    pub fn queue_reliable(&mut self, data: &[u8]) -> Result<(), String> {
-        if self.failed
-            || data.len() > MAX_PAYLOAD
-            || self.pending.len() >= WINDOW
-            || self
+    /// Whether another reliable message can be queued without exceeding the window.
+    pub fn reliable_available(&self) -> Result<bool, String> {
+        if self.failed || self.next_send == u64::MAX {
+            return Err("Reliable transport unavailable".into());
+        }
+        Ok(self.pending.len() < WINDOW
+            && self
                 .pending
                 .front()
-                .is_some_and(|p| self.next_send - p.id >= WINDOW as u64)
-        {
+                .is_none_or(|p| self.next_send - p.id < WINDOW as u64))
+    }
+    pub fn queue_reliable(&mut self, data: &[u8]) -> Result<(), String> {
+        if data.len() > MAX_PAYLOAD || !self.reliable_available()? {
             return Err("Reliable send queue unavailable".into());
         }
         let id = self.next_send;

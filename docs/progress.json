@@ -4161,6 +4161,11 @@
             "evidence": "crates/gana_runtime/src/replication.rs#deltas_use_acknowledged_baseline_and_apply_atomically"
           },
           {
+            "name": "Stream large snapshots through a bounded reliable window",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/snapshot_channel.rs#large_snapshot_streams_with_loss_and_uses_acknowledged_baseline"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }
