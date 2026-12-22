@@ -250,6 +250,7 @@ impl StreamedWorld {
                     }
                     let valid = scene.point_lights.is_empty()
                         && scene.spot_lights.is_empty()
+                        && scene.cinematic_timeline.is_none()
                         && scene.visual_graph.is_none()
                         && scene.visual_ui.is_none()
                         && scene
@@ -447,6 +448,53 @@ mod tests {
         let cell = CellCoord { x: 0, z: 0 };
         let mut payload = bundle.store.load(cell).unwrap();
         payload.visual_ui = Some("gana-ui 1\n".into());
+        bundle.store.save(cell, &payload).unwrap();
+        let mut world = StreamedWorld::new(
+            bundle,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 5.,
+                max_resident: 1,
+                max_in_flight: 1,
+            },
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let update = world.update([1., 1.]).unwrap();
+            assert!(world.cells().is_empty());
+            if !update.failed.is_empty() {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        world.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn streamed_cells_reject_global_documents() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-cell-ui-{nonce}"));
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Cell".into(),
+                transform: Transform::default(),
+            }],
+            ..Default::default()
+        };
+        let bundle = WorldBundle::export_new(&root, &scene, 10.).unwrap();
+        let cell = CellCoord { x: 0, z: 0 };
+        let mut payload = bundle.store.load(cell).unwrap();
+        payload.cinematic_timeline = Some("gana-cinematic 1\n".into());
         bundle.store.save(cell, &payload).unwrap();
         let mut world = StreamedWorld::new(
             bundle,

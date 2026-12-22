@@ -242,3 +242,5 @@ Edit selected camera key X, Y, Z, yaw degrees or pitch degrees in Ctrl+P to adju
 Cinematic playback emits markers at time zero on its first positive advance. Seeking emits no markers and suppresses the initial cue. Loop boundaries emit the end markers followed by the next loop's zero-time markers.
 
 Scene format 44 supports an optional embedded cinematic document. Older scenes load without one.
+
+Runtime integrations can call PlaySession::start_scene_cinematic to start an embedded timeline. A scene without a timeline returns an error. Playback does not start automatically.

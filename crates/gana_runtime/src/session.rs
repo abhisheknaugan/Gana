@@ -43,6 +43,7 @@ pub struct PlaySession {
     pending_ui_clicks: VecDeque<u64>,
     graph_signals: Vec<u32>,
     audio_interactions: Vec<u64>,
+    scene_cinematic: Option<crate::CinematicTimeline>,
     cinematic: Option<SessionCinematic>,
 }
 
@@ -81,6 +82,11 @@ impl PlaySession {
             pending_ui_clicks: VecDeque::new(),
             graph_signals: Vec::new(),
             audio_interactions: Vec::new(),
+            scene_cinematic: scene
+                .cinematic_timeline
+                .as_deref()
+                .map(crate::CinematicTimeline::decode)
+                .transpose()?,
             cinematic: None,
         };
         scene.validate_mesh_ray_colliders()?;
@@ -614,6 +620,16 @@ impl PlaySession {
     pub fn character(&self) -> &Character {
         &self.character
     }
+    /// Start the timeline embedded in the scene. It never starts implicitly.
+    pub fn start_scene_cinematic(&mut self, looping: bool) -> Result<(), String> {
+        let timeline = self
+            .scene_cinematic
+            .clone()
+            .ok_or("Scene has no cinematic timeline")?;
+        self.start_cinematic(timeline, looping);
+        Ok(())
+    }
+
     /// Start a cinematic camera override. It holds its final pose until stopped.
     pub fn start_cinematic(&mut self, timeline: crate::CinematicTimeline, looping: bool) {
         let mut player = crate::TimelinePlayer::default();
@@ -992,6 +1008,58 @@ impl PlaySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_cinematic_validates_on_load_and_starts_on_request() {
+        use crate::{
+            CameraInterpolation, CameraKey, CameraSequence, CinematicTimeline, TimelineEvent,
+        };
+        let camera = CameraSequence::new(
+            vec![CameraKey {
+                time: 0.,
+                position: [2., 3., 4.],
+                rotation: Default::default(),
+                vertical_fov: 60.,
+            }],
+            CameraInterpolation::Linear,
+        )
+        .unwrap();
+        let timeline = CinematicTimeline::new(
+            camera,
+            vec![TimelineEvent {
+                time: 0.,
+                name: "opening".into(),
+            }],
+            1.,
+        )
+        .unwrap();
+        let scene = Scene {
+            cinematic_timeline: Some(timeline.encode().unwrap()),
+            ..Default::default()
+        };
+        let scene =
+            gana_core::scene_io::decode(&gana_core::scene_io::encode(&scene).unwrap()).unwrap();
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        assert!(play.cinematic_pose().unwrap().is_none());
+        play.start_scene_cinematic(false).unwrap();
+        assert_eq!(
+            play.cinematic_pose().unwrap().unwrap().position,
+            [2., 3., 4.]
+        );
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.drain_cinematic_events()[0].name, "opening");
+        play.stop_cinematic();
+        play.start_scene_cinematic(true).unwrap();
+        assert!(PlaySession::new(&Scene::default(), [0.; 3])
+            .unwrap()
+            .start_scene_cinematic(false)
+            .is_err());
+        let invalid = Scene {
+            cinematic_timeline: Some("gana-cinematic 1\n".into()),
+            ..Default::default()
+        };
+        assert!(PlaySession::new(&invalid, [0.; 3]).is_err());
+    }
 
     #[test]
     fn session_cinematic_uses_simulated_time_and_restores_camera() {

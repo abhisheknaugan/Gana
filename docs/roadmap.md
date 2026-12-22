@@ -383,3 +383,5 @@ Edit selected camera key X, Y, Z, yaw degrees or pitch degrees in Ctrl+P to adju
 Cinematic playback emits markers at time zero on its first positive advance. Seeking emits no markers and suppresses the initial cue. Loop boundaries emit the end markers followed by the next loop's zero-time markers.
 
 Scene format 44 preserves an optional cinematic document across scene saves and world partitioning. Runtime playback and editor binding are separate integration steps.
+
+The runtime validates embedded cinematics on session creation and can start them on request. Automatic gameplay triggers remain open.

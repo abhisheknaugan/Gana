@@ -10,6 +10,7 @@ pub struct TimelineEvent {
     pub name: String,
 }
 
+#[derive(Clone, Debug)]
 pub struct CinematicTimeline {
     camera: CameraSequence,
     events: Vec<TimelineEvent>,

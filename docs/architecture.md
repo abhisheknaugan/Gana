@@ -927,3 +927,5 @@ CinematicTimeline encodes a versioned text document containing duration, UTF-8 m
 Cinematic playback emits markers at time zero on its first positive advance. Seeking emits no markers and suppresses the initial cue. Loop boundaries emit the end markers followed by the next loop's zero-time markers.
 
 Scene format 44 can store an optional cinematic document in global scene data. Core checks its size, encoding and header. Runtime decoding validates the full timeline. Streamed world cells keep the document in the global scene only.
+
+PlaySession decodes the optional scene timeline on creation and rejects invalid data. start_scene_cinematic starts the validated track explicitly. Streaming rejects cinematic documents in cell payloads.
