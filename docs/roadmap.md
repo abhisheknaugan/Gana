@@ -340,4 +340,4 @@ Scene format 42 optionally stores a validated water wave field shared by the sce
 
 Ctrl+P provides gentle, rough and flat water presets plus wave height and speed adjustments. These controls edit the shared scene field, support undo and redo, and affect both editor preview and play. PlaySession can still override its field without changing the scene.
 
-Third-person follow cameras sweep their collision padding as a sphere against static and moving boxes, including corners. If the starting sphere overlaps a box, the camera stays at the eye position. Terrain still uses a ray and padding. Mesh camera obstruction remains open.
+Third-person follow cameras sweep their collision padding as a sphere against static and moving boxes, including corners. If the starting sphere overlaps a box, the camera stays at the eye position. Terrain still uses a ray and padding. Registered static meshes also shorten the follow camera using a center ray and padding. Mesh sphere sweeps and authored cameras remain open.

@@ -526,14 +526,28 @@ impl PlaySession {
         } else {
             None
         };
-        rig.pose_cached(
+        let mut pose = rig.pose_cached(
             &self.scene,
             &self.terrain,
             [self.colliders.as_ref(), dynamic.as_ref()],
             self.render_position(),
             yaw,
             pitch,
-        )
+        )?;
+        if rig.mode == crate::CameraMode::ThirdPerson {
+            let feet = self.render_position();
+            let eye = [feet[0], feet[1] + rig.eye_height, feet[2]];
+            let back = pose.forward.map(|v| -v);
+            let distance = (0..3)
+                .map(|i| (pose.position[i] - eye[i]) * back[i])
+                .sum::<f32>()
+                .max(0.);
+            if let Some(hit) = self.mesh_collision.raycast(eye, back, distance, None)? {
+                let distance = (hit.distance - rig.collision_padding).max(0.);
+                pose.position = std::array::from_fn(|i| eye[i] + back[i] * distance);
+            }
+        }
+        Ok(pose)
     }
     pub fn interaction_prompt(&self) -> Result<bool, String> {
         if !self.scene.player_hud.interaction_prompt {
@@ -1769,5 +1783,39 @@ mod tests {
         };
         let pose = play.camera_pose(&rig, 0., 0.).unwrap();
         assert!((pose.position[2] + 1.3).abs() < 0.001);
+    }
+
+    #[test]
+    fn follow_camera_avoids_registered_meshes() {
+        use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+        let mut scene = Scene::default();
+        let mesh = Mesh::new(
+            vec![[-2., 0., 0.], [2., 0., 0.], [0., 4., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let id = scene
+            .add_asset(MeshAsset::new("Wall".into(), mesh).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(id),
+            material: None,
+            name: "Wall".into(),
+            transform: Transform {
+                position: [0., 0., -2.],
+                ..Default::default()
+            },
+        });
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        let rig = crate::CameraRig {
+            mode: crate::CameraMode::ThirdPerson,
+            ..Default::default()
+        };
+        assert_eq!(play.camera_pose(&rig, 0., 0.).unwrap().position[2], -4.);
+        play.set_mesh_colliders(&[1]).unwrap();
+        let pose = play.camera_pose(&rig, 0., 0.).unwrap();
+        assert!((pose.position[2] + 1.8).abs() < 0.001);
     }
 }
