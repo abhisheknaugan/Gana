@@ -504,8 +504,8 @@ impl PlaySession {
             .as_ref()
             .or(live_index.as_ref())
             .ok_or("Missing water index")?;
-        dynamics.step_with_water(world, &self.terrain, dt, &|point| {
-            index.water_wave_at(point, water_seconds, &self.water_waves)
+        dynamics.step_with_water_segments(world, &self.terrain, dt, &|bottom, top| {
+            index.submerged_fraction(bottom, top, water_seconds, &self.water_waves)
         })
     }
 
@@ -1364,6 +1364,44 @@ mod tests {
         play.advance(1. / 60.).unwrap();
         let next = play.dynamics.as_ref().unwrap().body(2).unwrap().velocity[1];
         assert!((rising - next - 20. / 60.).abs() < 1e-5);
+    }
+
+    #[test]
+    fn buoyancy_handles_boxes_crossing_water_bottom() {
+        use gana_core::{BoxBody, BoxCollider, MeshAsset, SceneObject, WaterWaves};
+        let mut scene = Scene::default();
+        let water = scene
+            .add_asset(MeshAsset::new("Water".into(), gana_core::water_mesh().unwrap()).unwrap())
+            .unwrap();
+        for (id, mesh, position) in [(1, Some(water), [0.; 3]), (2, None, [0., -1., 0.])] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh,
+                material: None,
+                name: "Object".into(),
+                transform: gana_core::Transform {
+                    position,
+                    ..Default::default()
+                },
+            });
+        }
+        let collider = BoxCollider {
+            object: 2,
+            half_extents: [0.25, 0.75, 0.25],
+            trigger: false,
+            body: Some(BoxBody {
+                buoyancy: Some(gana_core::Buoyancy {
+                    density_ratio: 3.,
+                    drag: 0.,
+                }),
+                ..Default::default()
+            }),
+        };
+        let mut play = PlaySession::new_with_colliders(&scene, [10., 1., 0.], &[collider]).unwrap();
+        play.set_water_waves(WaterWaves::new(vec![]).unwrap());
+        play.advance(1. / 60.).unwrap();
+        assert!(play.scene.objects[1].transform.position[1] > -1.);
     }
 
     #[test]

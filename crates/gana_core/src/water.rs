@@ -123,6 +123,106 @@ impl WaterSurfaceIndex {
         self.query(point, Some((seconds, waves)))
     }
 
+    /// Fraction of a world-space segment inside the union of water volumes.
+    /// Wave crossings are approximated with bounded subdivision and bisection.
+    pub fn submerged_fraction(
+        &self,
+        start: [f32; 3],
+        end: [f32; 3],
+        seconds: f64,
+        waves: &WaterWaves,
+    ) -> Result<f32, String> {
+        if !start.iter().chain(&end).all(|v| v.is_finite()) || !seconds.is_finite() {
+            return Err("Invalid water segment".into());
+        }
+        let mut intervals = Vec::new();
+        for surface in &self.surfaces {
+            let a = surface.inverse.point(start);
+            let b = surface.inverse.point(end);
+            let delta: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
+            let (mut lo, mut hi) = (0_f32, 1_f32);
+            // Clip against the finite local footprint and the volume bottom.
+            for (axis, min, max) in [(0, -0.5, 0.5), (1, -1., f32::INFINITY), (2, -0.5, 0.5)] {
+                if delta[axis] == 0. {
+                    if a[axis] < min || a[axis] > max {
+                        hi = -1.;
+                        break;
+                    }
+                } else {
+                    let t0 = (min - a[axis]) / delta[axis];
+                    let t1 = (max - a[axis]) / delta[axis];
+                    lo = lo.max(t0.min(t1));
+                    hi = hi.min(t0.max(t1));
+                }
+            }
+            if lo >= hi {
+                continue;
+            }
+            // Vertical local columns have one wave height and can be clipped exactly.
+            if delta[0] == 0. && delta[2] == 0. {
+                let height = waves.sample(a[0], a[2], seconds)?.0;
+                if delta[1] == 0. {
+                    if a[1] <= height {
+                        intervals.push((lo, hi));
+                    }
+                } else {
+                    let crossing = (height - a[1]) / delta[1];
+                    if delta[1] > 0. {
+                        hi = hi.min(crossing);
+                    } else {
+                        lo = lo.max(crossing);
+                    }
+                    if lo < hi {
+                        intervals.push((lo, hi));
+                    }
+                }
+                continue;
+            }
+            let inside = |t: f32| -> Result<bool, String> {
+                let x = a[0] + delta[0] * t;
+                let y = a[1] + delta[1] * t;
+                let z = a[2] + delta[2] * t;
+                Ok(y <= waves.sample(x, z, seconds)?.0)
+            };
+            let mut previous = lo;
+            let mut was_inside = inside(lo)?;
+            let mut entry = was_inside.then_some(lo);
+            for step in 1..=16 {
+                let current = lo + (hi - lo) * (step as f32 / 16.);
+                let is_inside = inside(current)?;
+                if is_inside != was_inside {
+                    let (mut left, mut right) = (previous, current);
+                    for _ in 0..16 {
+                        let mid = (left + right) * 0.5;
+                        if inside(mid)? == was_inside {
+                            left = mid;
+                        } else {
+                            right = mid;
+                        }
+                    }
+                    let crossing = (left + right) * 0.5;
+                    if is_inside {
+                        entry = Some(crossing);
+                    } else if let Some(from) = entry.take() {
+                        intervals.push((from, crossing));
+                    }
+                }
+                previous = current;
+                was_inside = is_inside;
+            }
+            if let Some(from) = entry {
+                intervals.push((from, hi));
+            }
+        }
+        intervals.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut total, mut covered_to) = (0., 0_f32);
+        for (from, to) in intervals {
+            total += (to - from.max(covered_to)).max(0.);
+            covered_to = covered_to.max(to);
+        }
+        Ok(total.clamp(0., 1.))
+    }
+
     fn query(
         &self,
         point: [f32; 3],
@@ -189,6 +289,60 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::{MeshAsset, SceneObject, Transform};
+
+    #[test]
+    fn submerged_segments_clip_bottom_and_merge_overlapping_water() {
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Water".into(), water_mesh().unwrap()).unwrap())
+            .unwrap();
+        for id in 1..=2 {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name: "Water".into(),
+                transform: Transform::default(),
+            });
+        }
+        let index = WaterSurfaceIndex::new(&scene).unwrap();
+        let flat = WaterWaves::new(vec![]).unwrap();
+        let fraction = index
+            .submerged_fraction([0., -2., 0.], [0., 2., 0.], 0., &flat)
+            .unwrap();
+        assert!((fraction - 0.25).abs() < 1e-5);
+        assert_eq!(
+            index
+                .submerged_fraction([2., -2., 0.], [2., 2., 0.], 0., &flat)
+                .unwrap(),
+            0.
+        );
+        assert!(index
+            .submerged_fraction([f32::NAN, 0., 0.], [0.; 3], 0., &flat)
+            .is_err());
+        scene.objects[1].transform.position[1] = -0.5;
+        let overlap = WaterSurfaceIndex::new(&scene).unwrap();
+        assert!(
+            (overlap
+                .submerged_fraction([0., -2., 0.], [0., 2., 0.], 0., &flat)
+                .unwrap()
+                - 0.375)
+                .abs()
+                < 1e-5
+        );
+        scene.objects.pop();
+        scene.objects[0].transform.rotation[2] = 90.;
+        let rotated = WaterSurfaceIndex::new(&scene).unwrap();
+        assert!(
+            (rotated
+                .submerged_fraction([0.5, -2., 0.], [0.5, 2., 0.], 0., &flat)
+                .unwrap()
+                - 0.25)
+                .abs()
+                < 1e-4
+        );
+    }
 
     #[test]
     fn water_index_is_a_transform_snapshot() {

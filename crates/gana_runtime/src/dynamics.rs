@@ -189,6 +189,30 @@ impl BoxDynamics {
         dt: f32,
         water: &dyn Fn(V) -> Result<Option<gana_core::WaterHit>, String>,
     ) -> Result<(), String> {
+        self.step_internal(
+            static_world,
+            Some(terrain),
+            dt,
+            Some(&|bottom, top| {
+                let Some(hit) = water(bottom)? else {
+                    return Ok(0.);
+                };
+                if !hit.surface.iter().all(|v| v.is_finite()) {
+                    return Err("Invalid water surface".into());
+                }
+                Ok(((hit.surface[1] - bottom[1]) / (top[1] - bottom[1])).clamp(0., 1.))
+            }),
+        )
+    }
+
+    /// Sample the fraction of each box's vertical center segment in water.
+    pub fn step_with_water_segments(
+        &mut self,
+        static_world: &CollisionWorld,
+        terrain: &TerrainCollision,
+        dt: f32,
+        water: &dyn Fn(V, V) -> Result<f32, String>,
+    ) -> Result<(), String> {
         self.step_internal(static_world, Some(terrain), dt, Some(water))
     }
 
@@ -197,7 +221,7 @@ impl BoxDynamics {
         static_world: &CollisionWorld,
         terrain: Option<&TerrainCollision>,
         dt: f32,
-        water: Option<&dyn Fn(V) -> Result<Option<gana_core::WaterHit>, String>>,
+        water: Option<&dyn Fn(V, V) -> Result<f32, String>>,
     ) -> Result<(), String> {
         if !(0.00001..=0.1).contains(&dt) {
             return Err("Invalid dynamics step".into());
@@ -208,20 +232,19 @@ impl BoxDynamics {
             if let (Some(settings), Some(water)) = (self.buoyancy.get(&body.id), water) {
                 let mut bottom = body.position;
                 bottom[1] -= body.half_extents[1];
-                if let Some(hit) = water(bottom)? {
-                    if !hit.surface.iter().all(|v| v.is_finite()) {
-                        return Err("Invalid water surface".into());
-                    }
-                    let submerged =
-                        ((hit.surface[1] - bottom[1]) / (2. * body.half_extents[1])).clamp(0., 1.);
-                    body.velocity = add_scaled(
-                        body.velocity,
-                        self.gravity,
-                        -settings.density_ratio * submerged * dt,
-                    );
-                    let damping = (-settings.drag * submerged * dt).exp();
-                    body.velocity = body.velocity.map(|v| v * damping);
+                let mut top = body.position;
+                top[1] += body.half_extents[1];
+                let submerged = water(bottom, top)?;
+                if !(0. ..=1.).contains(&submerged) {
+                    return Err("Invalid submerged fraction".into());
                 }
+                body.velocity = add_scaled(
+                    body.velocity,
+                    self.gravity,
+                    -settings.density_ratio * submerged * dt,
+                );
+                let damping = (-settings.drag * submerged * dt).exp();
+                body.velocity = body.velocity.map(|v| v * damping);
             }
             body.velocity = add_scaled(body.velocity, self.gravity, dt);
             let mut remaining = dt;

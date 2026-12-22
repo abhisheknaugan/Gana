@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Measure submerged segments across finite water volumes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/water.rs#submerged_segments_clip_bottom_and_merge_overlapping_water"
+          },
+          {
             "name": "Author box buoyancy in the editor",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#box_buoyancy_edits_are_undoable"
