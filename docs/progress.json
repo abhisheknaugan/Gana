@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Query animated water surfaces with transformed normals",
+            "status": "done",
+            "evidence": "crates/gana_core/src/water.rs#waves_move_surface_and_report_transformed_normals"
+          },
+          {
             "name": "Create a finite water plane in the editor",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#water_surface_is_editable_and_undoable"
