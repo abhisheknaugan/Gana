@@ -1075,6 +1075,7 @@ fn world(
                 position: V3::from(camera.position),
                 yaw: camera.yaw,
                 pitch: camera.pitch,
+                roll: 0.,
                 vertical_fov: 45.,
             };
             unsafe {

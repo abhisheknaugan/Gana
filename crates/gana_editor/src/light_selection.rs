@@ -78,6 +78,7 @@ mod tests {
             position: V3(0., 0., 0.),
             yaw: 0.,
             pitch: 0.,
+            roll: 0.,
             vertical_fov: 45.,
         }
     }

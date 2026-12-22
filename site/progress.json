@@ -3800,6 +3800,11 @@
             "evidence": "crates/gana_editor/src/math.rs#camera_fov_controls_projection_rays_and_frustum"
           },
           {
+            "name": "Apply cinematic camera roll to the viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/math.rs#cinematic_rotation_round_trips_camera_basis_and_roll"
+          },
+          {
             "name": "Sample camera keys with linear or smooth interpolation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"

@@ -71,6 +71,7 @@ pub struct Camera {
     pub position: V3,
     pub yaw: f32,
     pub pitch: f32,
+    pub roll: f32,
     pub vertical_fov: f32,
 }
 impl Default for Camera {
@@ -81,6 +82,7 @@ impl Default for Camera {
             position,
             yaw: d.0.atan2(d.2),
             pitch: d.1.asin(),
+            roll: 0.,
             vertical_fov: Frustum::FOV,
         }
     }
@@ -88,10 +90,7 @@ impl Default for Camera {
 impl Camera {
     /// Wireframe representation of a fixed 16:9 camera view for the editor.
     pub fn frustum_lines(self) -> [[V3; 2]; 8] {
-        let forward = self.forward();
-        let (s, c) = self.yaw.sin_cos();
-        let right = V3(-c, 0., s);
-        let up = right.cross(forward);
+        let (right, up, forward) = self.basis();
         let depth = 0.8;
         let height = depth * self.tangent();
         let width = height * (16. / 9.);
@@ -119,11 +118,34 @@ impl Camera {
     pub fn tangent(self) -> f32 {
         (self.vertical_fov.to_radians() * 0.5).tan()
     }
+    pub fn rotation(self) -> Result<gana_core::Rotation, String> {
+        use gana_core::Rotation;
+        let (sy, cy) = (self.yaw * 0.5).sin_cos();
+        let (sp, cp) = (-self.pitch * 0.5).sin_cos();
+        let (sr, cr) = (self.roll * 0.5).sin_cos();
+        Ok(Rotation::from_xyzw([0., sy, 0., cy])?
+            .compose(Rotation::from_xyzw([sp, 0., 0., cp])?)
+            .compose(Rotation::from_xyzw([0., 0., sr, cr])?))
+    }
+
+    pub fn apply_cinematic_pose(&mut self, pose: gana_runtime::CinematicPose) {
+        let direction = V3::from(pose.rotation.rotate_vector([0., 0., 1.]));
+        let up = V3::from(pose.rotation.rotate_vector([0., 1., 0.]));
+        self.position = V3::from(pose.position);
+        self.yaw = direction.0.atan2(direction.2);
+        self.pitch = direction.1.clamp(-1., 1.).asin();
+        self.roll = 0.;
+        let (right, base_up, _) = self.basis();
+        self.roll = up.dot(right).atan2(up.dot(base_up));
+        self.vertical_fov = pose.vertical_fov;
+    }
     pub fn basis(self) -> (V3, V3, V3) {
         let f = self.forward();
-        let r = f.cross(AXES[1]).unit();
+        let (sy, cy) = self.yaw.sin_cos();
+        let r = V3(-cy, 0., sy);
         let u = r.cross(f).unit();
-        (r, u, f)
+        let (sr, cr) = self.roll.sin_cos();
+        (r * cr - u * sr, r * sr + u * cr, f)
     }
     pub fn view_matrix(self) -> [f32; 16] {
         let (r, u, f) = self.basis();
@@ -274,11 +296,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cinematic_rotation_round_trips_camera_basis_and_roll() {
+        for (yaw, pitch, roll) in [(0., 0., 1.), (1.2, -0.7, -0.8), (-2., 1.5, 2.)] {
+            let original = Camera {
+                yaw,
+                pitch,
+                roll,
+                vertical_fov: 75.,
+                ..Camera::default()
+            };
+            let pose = gana_runtime::CinematicPose {
+                position: original.position.array(),
+                rotation: original.rotation().unwrap(),
+                vertical_fov: original.vertical_fov,
+            };
+            let mut restored = Camera::default();
+            restored.apply_cinematic_pose(pose);
+            let (r, u, f) = original.basis();
+            let (rr, uu, ff) = restored.basis();
+            assert!((r - rr).length() < 1e-4);
+            assert!((u - uu).length() < 1e-4);
+            assert!((f - ff).length() < 1e-4);
+            assert_eq!(restored.vertical_fov, 75.);
+        }
+    }
+
+    #[test]
     fn camera_fov_controls_projection_rays_and_frustum() {
         let mut camera = Camera {
             position: V3::default(),
             yaw: 0.,
             pitch: 0.,
+            roll: 0.,
             vertical_fov: 45.,
         };
         let point = V3(0., 6., 10.);
@@ -298,6 +347,7 @@ mod tests {
             position: V3(2., 3., 4.),
             yaw: 0.7,
             pitch: std::f32::consts::FRAC_PI_2,
+            roll: 0.,
             vertical_fov: 45.,
         };
         let lines = camera.frustum_lines();
@@ -315,6 +365,7 @@ mod tests {
             position: V3::default(),
             yaw: 0.,
             pitch: 0.,
+            roll: 0.,
             vertical_fov: 45.,
         };
         let frustum = Frustum::new(camera, 1.);
