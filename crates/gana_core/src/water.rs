@@ -34,6 +34,37 @@ pub fn water_mesh() -> Result<Mesh, String> {
     )
 }
 
+/// Build a sampled water surface for rendering at a given time.
+/// The returned mesh is a transient preview and does not carry the water identity.
+pub fn water_wave_mesh(waves: &WaterWaves, seconds: f64, segments: usize) -> Result<Mesh, String> {
+    if !(1..=128).contains(&segments) {
+        return Err("Water mesh segments must be between 1 and 128".into());
+    }
+    let side = segments + 1;
+    let mut vertices = Vec::with_capacity(side * side);
+    let mut normals = Vec::with_capacity(side * side);
+    let mut triangles = Vec::with_capacity(segments * segments * 2);
+    for z in 0..side {
+        for x in 0..side {
+            let px = x as f32 / segments as f32 - 0.5;
+            let pz = z as f32 / segments as f32 - 0.5;
+            let (height, normal) = waves.sample(px, pz, seconds)?;
+            vertices.push([px, height, pz]);
+            normals.push(normal);
+            if x < segments && z < segments {
+                let a = (z * side + x) as u32;
+                let c = a + side as u32;
+                triangles.extend([[a, c, a + 1], [a + 1, c, c + 1]]);
+            }
+        }
+    }
+    let count = triangles.len();
+    let material = water_mesh()?.materials()[0];
+    Mesh::new(vertices, triangles)?
+        .with_vertex_normals(normals)?
+        .with_materials(vec![material], vec![0; count])
+}
+
 fn water_id() -> u64 {
     static ID: OnceLock<u64> = OnceLock::new();
     *ID.get_or_init(|| water_mesh().expect("Valid water mesh").content_id())
@@ -116,6 +147,29 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::{MeshAsset, SceneObject, Transform};
+
+    #[test]
+    fn wave_mesh_matches_queries_and_winds_upward() {
+        let waves = WaterWaves::new(vec![crate::WaterWave {
+            direction: [1., 0.],
+            amplitude: 0.1,
+            wavelength: 1.,
+            speed: 0.25,
+            phase: 0.,
+        }])
+        .unwrap();
+        let mesh = water_wave_mesh(&waves, 0.5, 8).unwrap();
+        assert_eq!(mesh.vertices().len(), 81);
+        assert_eq!(mesh.triangles().len(), 128);
+        for vertex in mesh.vertices() {
+            assert!((vertex[1] - waves.sample(vertex[0], vertex[2], 0.5).unwrap().0).abs() < 1e-6);
+        }
+        let [a, b, c] = mesh.triangles()[0].map(|i| mesh.vertices()[i as usize]);
+        let cross_y = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+        assert!(cross_y > 0.);
+        assert!(water_wave_mesh(&waves, 0., 0).is_err());
+        assert!(water_wave_mesh(&waves, f64::NAN, 2).is_err());
+    }
 
     #[test]
     fn waves_move_surface_and_report_transformed_normals() {
