@@ -345,3 +345,5 @@ Third-person follow cameras sweep their collision padding as a sphere against st
 PlaySession.spherecast_colliders queries boxes, dynamic boxes and registered mesh surfaces together, with trigger and object filters. Terrain remains a separate query.
 
 PlaySession.raycast_scene returns the nearest hit across terrain, boxes and registered meshes. Terrain hits include object IDs and world-space normals and respect exclusions.
+
+TerrainCollision.cast_sphere sweeps world-space spheres against heightfield triangles, including edges. It limits work to the swept local grid bounds. Initial surface penetration returns distance zero. A synthetic 257 by 257 flat terrain release benchmark measured 0.003 ms per short vertical query and 11.116 ms per long diagonal query on the development machine. Run it with cargo test -p gana_runtime --release terrain_sphere_cast_benchmark -- --ignored --nocapture. Results depend on hardware.

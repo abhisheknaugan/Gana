@@ -1,3 +1,5 @@
+use crate::collision::{closest_triangle, sweep_triangle, unit};
+use crate::SphereCastHit;
 use gana_core::{Affine, HeightField, Scene};
 
 struct Terrain {
@@ -16,6 +18,129 @@ pub struct TerrainCollision {
 }
 
 impl TerrainCollision {
+    /// Sweep a world-space sphere against heightfield triangle surfaces.
+    /// Initial surface penetration returns distance zero.
+    pub fn cast_sphere(
+        &self,
+        origin: [f32; 3],
+        radius: f32,
+        direction: [f32; 3],
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Option<SphereCastHit>, String> {
+        let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if !origin.iter().chain(&direction).all(|v| v.is_finite())
+            || !length.is_finite()
+            || length < 1e-8
+            || !(0.001..=1000.).contains(&radius)
+            || !max.is_finite()
+            || max < 0.
+        {
+            return Err("Invalid terrain sphere cast".into());
+        }
+        let direction = direction.map(|v| v / length);
+        let end: [f32; 3] = std::array::from_fn(|i| origin[i] + direction[i] * max);
+        if !end.iter().all(|v| v.is_finite()) {
+            return Err("Terrain sphere cast bounds overflow".into());
+        }
+        let mut best: Option<SphereCastHit> = None;
+        for terrain in &self.terrain {
+            if exclude == Some(terrain.object)
+                || (0..3).any(|i| {
+                    origin[i].min(end[i]) - radius > terrain.bounds[1][i]
+                        || origin[i].max(end[i]) + radius < terrain.bounds[0][i]
+                })
+            {
+                continue;
+            }
+            let a = terrain.inverse.point(origin);
+            let b = terrain.inverse.point(end);
+            let axes =
+                [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(|v| terrain.inverse.vector(v));
+            let expansion: [f32; 3] = std::array::from_fn(|i| {
+                radius * axes.iter().map(|v| v[i] * v[i]).sum::<f32>().sqrt()
+            });
+            if !a.iter().chain(&b).chain(&expansion).all(|v| v.is_finite()) {
+                return Err("Terrain sphere cast transform overflow".into());
+            }
+            let low_y = a[1].min(b[1]) - expansion[1];
+            let high_y = a[1].max(b[1]) + expansion[1];
+            let (width, depth, spacing) = terrain.field.dimensions();
+            let cell_range = |axis: usize, count: usize| {
+                let offset = (count - 1) as f32 * 0.5;
+                let low = (a[axis].min(b[axis]) - expansion[axis]) / spacing + offset;
+                let high = (a[axis].max(b[axis]) + expansion[axis]) / spacing + offset;
+                // Include the neighboring cell when the bound lies on a grid line.
+                let first = (low.floor() as isize)
+                    .saturating_sub(1)
+                    .clamp(0, count as isize - 2) as usize;
+                let last = (high.floor() as isize).clamp(0, count as isize - 2) as usize;
+                first..=last
+            };
+            let vertex = |x: usize, z: usize| {
+                terrain.world.point([
+                    (x as f32 - (width - 1) as f32 * 0.5) * spacing,
+                    terrain.field.heights()[z * width + x],
+                    (z as f32 - (depth - 1) as f32 * 0.5) * spacing,
+                ])
+            };
+            for z in cell_range(2, depth) {
+                for x in cell_range(0, width) {
+                    let heights = terrain.field.heights();
+                    let indices = [
+                        z * width + x,
+                        (z + 1) * width + x,
+                        z * width + x + 1,
+                        (z + 1) * width + x + 1,
+                    ];
+                    if indices.iter().all(|&i| heights[i] < low_y)
+                        || indices.iter().all(|&i| heights[i] > high_y)
+                    {
+                        continue;
+                    }
+                    let [p, q, r, s] = [
+                        vertex(x, z),
+                        vertex(x, z + 1),
+                        vertex(x + 1, z),
+                        vertex(x + 1, z + 1),
+                    ];
+                    for triangle in [[p, q, r], [r, q, s]] {
+                        let position = closest_triangle(origin, triangle);
+                        let delta: [f32; 3] = std::array::from_fn(|i| origin[i] - position[i]);
+                        let overlap = delta.iter().map(|v| v * v).sum::<f32>() < radius * radius;
+                        let hit = if overlap {
+                            Some((0., position, unit(delta).unwrap_or(direction.map(|v| -v))))
+                        } else {
+                            sweep_triangle(
+                                origin,
+                                direction,
+                                radius,
+                                triangle,
+                                best.map_or(max, |h| h.distance),
+                            )
+                        };
+                        if let Some((distance, position, normal)) = hit {
+                            if best
+                                .is_none_or(|h| (distance, terrain.object) < (h.distance, h.object))
+                            {
+                                best = Some(SphereCastHit {
+                                    object: terrain.object,
+                                    distance,
+                                    position,
+                                    normal,
+                                    center: std::array::from_fn(|i| {
+                                        origin[i] + direction[i] * distance
+                                    }),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(best)
+    }
+
     pub fn new(scene: &Scene) -> Result<Self, String> {
         let mut terrain = Vec::new();
         for (object, world) in scene.objects.iter().zip(scene.world_transforms()?) {
@@ -196,6 +321,87 @@ impl TerrainCollision {
 mod tests {
     use super::*;
     use gana_core::{MeshAsset, SceneObject, TerrainAsset, Transform};
+
+    #[test]
+    fn sphere_cast_terrain_faces_edges_and_transforms() {
+        let field = HeightField::flat(5, 5, 1., 0.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Ground".into(),
+            transform: Transform {
+                position: [0., 2., 0.],
+                scale: [2., 1., 1.],
+                ..Default::default()
+            },
+        });
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let cast = |p| {
+            terrain
+                .cast_sphere(p, 0.5, [0., -2., 0.], 10., None)
+                .unwrap()
+        };
+        let face = cast([0., 5., 0.]).unwrap();
+        assert!((face.distance - 2.5).abs() < 1e-4);
+        assert!(face.normal[1] > 0.999);
+        let edge = cast([4.3, 5., 0.]).unwrap();
+        assert!((edge.distance - 2.6).abs() < 1e-4);
+        assert!(cast([4.6, 5., 0.]).is_none());
+        assert_eq!(cast([0., 2.2, 0.]).unwrap().distance, 0.);
+        assert!(terrain
+            .cast_sphere([0., 5., 0.], 0.5, [0., -1., 0.], 10., Some(1))
+            .unwrap()
+            .is_none());
+        assert!(terrain
+            .cast_sphere([0.; 3], 0., [0., -1., 0.], 1., None)
+            .is_err());
+    }
+
+    #[test]
+    #[ignore = "manual release benchmark"]
+    fn terrain_sphere_cast_benchmark() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        let field = HeightField::flat(257, 257, 1., 0.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Ground".into(),
+            transform: Transform::default(),
+        });
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        for (label, origin, direction, distance, iterations) in [
+            ("vertical", [0., 5., 0.], [0., -1., 0.], 10., 1000),
+            ("diagonal", [-100., 1., -100.], [1., -0.01, 1.], 300., 20),
+        ] {
+            let start = Instant::now();
+            for _ in 0..iterations {
+                black_box(
+                    terrain
+                        .cast_sphere(black_box(origin), 0.25, direction, distance, None)
+                        .unwrap(),
+                );
+            }
+            eprintln!(
+                "{label}: {:.3} ms/query ({iterations} queries)",
+                start.elapsed().as_secs_f64() * 1000. / iterations as f64
+            );
+        }
+    }
 
     #[test]
     fn cached_surface_matches_world_raycast_on_transformed_terrain() {
