@@ -4446,6 +4446,38 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 }
                             }
                         }
+                        if std::env::args().any(|a| a == "--water-reflection-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let mut images = Vec::new();
+                            for strength in [0., 1.] {
+                                crate::water_refraction::set_reflection_strength(strength);
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                            }
+                            let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
+                                .filter(|(a, b)| a[..3] != b[..3]).count();
+                            println!("Water reflection smoke - {changed} changed pixels");
+                            for strength in [0., 1.] {
+                                crate::water_refraction::set_reflection_strength(strength);
+                                for _ in 0..10 {
+                                    render::draw(&win.editor, w, h, win.font);
+                                }
+                                glFinish();
+                                let start = std::time::Instant::now();
+                                for _ in 0..30 {
+                                    render::draw(&win.editor, w, h, win.font);
+                                }
+                                glFinish();
+                                println!("Water reflection benchmark - strength {strength}, {:.3} ms/frame (30 synchronized full draws)", start.elapsed().as_secs_f64() * 1000. / 30.);
+                            }
+                            if changed < 20 || glGetError() != 0 {
+                                win.smoke_error = Some("Water reflection did not render".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--water-depth-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
@@ -5858,6 +5890,7 @@ pub fn run() -> Result<(), String> {
     let water_alpha_smoke = std::env::args().any(|a| a == "--water-alpha-smoke-test");
     let water_refraction_smoke = std::env::args().any(|a| a == "--water-refraction-smoke-test");
     let water_depth_smoke = std::env::args().any(|a| a == "--water-depth-smoke-test");
+    let water_reflection_smoke = std::env::args().any(|a| a == "--water-reflection-smoke-test");
     let water_play_smoke = std::env::args().any(|a| a == "--water-play-smoke-test");
     let particle_sprite_smoke = std::env::args().any(|a| a == "--particle-sprite-smoke-test");
     let particle_preview_smoke = std::env::args().any(|a| a == "--particle-preview-smoke-test");
@@ -6393,7 +6426,7 @@ pub fn run() -> Result<(), String> {
             editor.selected = Some(index);
         }
     }
-    if water_alpha_smoke || water_refraction_smoke || water_depth_smoke {
+    if water_alpha_smoke || water_refraction_smoke || water_depth_smoke || water_reflection_smoke {
         editor.add_cube();
         let index = editor.selected.ok_or("Could not select smoke cube")?;
         editor.scene.objects[index].transform.position = [0., 0.1, 0.];
@@ -6411,6 +6444,17 @@ pub fn run() -> Result<(), String> {
         let index = editor.selected.ok_or("Could not select foreground cube")?;
         editor.scene.objects[index].transform.position = [0., 1.5, 3.];
         editor.scene.objects[index].transform.scale = [3., 2., 1.];
+        editor.selected = None;
+    }
+    if water_reflection_smoke {
+        editor.add_cube();
+        let index = editor.selected.ok_or("Could not select reflection cube")?;
+        editor.scene.objects[index].transform.position = [-1., 2., -2.];
+        editor.scene.objects[index].transform.scale = [2., 3., 2.];
+        editor.scene.objects[index].material = Some(gana_core::Material {
+            base_color: [0.9, 0.15, 0.05, 1.],
+            ..Default::default()
+        });
         editor.selected = None;
     }
     if water_play_smoke {
@@ -6747,6 +6791,7 @@ pub fn run() -> Result<(), String> {
             || water_alpha_smoke
             || water_refraction_smoke
             || water_depth_smoke
+            || water_reflection_smoke
             || water_play_smoke
             || particle_sprite_smoke
             || particle_preview_smoke

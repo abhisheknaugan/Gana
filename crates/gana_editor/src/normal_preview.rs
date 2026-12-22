@@ -83,6 +83,7 @@ uniform int water_refraction;
 uniform int water_depth_debug;
 uniform vec4 water_viewport;
 uniform float water_distortion;
+uniform float water_reflection_strength;
 uniform float roughness;
 uniform float metallic;
 uniform float normal_scale;
@@ -194,6 +195,31 @@ vec3 direct_brdf(vec3 n, vec3 view, vec3 light, vec3 color, vec3 f0, float r, fl
     vec3 lambert = (1.0 - f) * (1.0 - m) * color / PI;
     return (lambert + specular) * nl * PI;
 }
+vec3 water_reflection(vec3 color, vec3 normal) {
+    if (water_reflection_strength <= 0.0) return color;
+    vec3 ray = reflect(normalize(eye_pos), normal);
+    float fresnel = 0.02 + 0.98 * pow(clamp(1.0 - dot(normal, normalize(-eye_pos)), 0.0, 1.0), 5.0);
+    for (int i = 1; i <= 16; ++i) {
+        float step_index = float(i);
+        float distance = 0.12 + step_index * step_index * 0.075;
+        vec3 point = eye_pos + ray * distance;
+        vec4 clip = gl_ProjectionMatrix * vec4(point, 1.0);
+        if (clip.w <= 0.0) break;
+        vec2 p = clip.xy / clip.w * 0.5 + 0.5;
+        if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0) break;
+        float depth = texture2D(water_depth, p).r;
+        if (depth >= 0.999999) continue;
+        float scene_z = -gl_ProjectionMatrix[3][2] / (depth * 2.0 - 1.0 + gl_ProjectionMatrix[2][2]);
+        float delta = scene_z - point.z;
+        if (delta >= 0.0 && delta < 0.15 + distance * 0.035) {
+            float edge = min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y));
+            float confidence = smoothstep(0.0, 0.05, edge) * (1.0 - distance / 20.0);
+            vec3 reflected = texture2D(water_background, p).rgb;
+            return mix(color, reflected, clamp(fresnel * confidence * water_reflection_strength, 0.0, 1.0));
+        }
+    }
+    return color;
+}
 vec4 water_composite(vec3 color, float alpha, vec3 normal) {
     if (water_surface == 0 || water_refraction == 0 || alpha <= 0.0 || alpha >= 1.0)
         return vec4(color, alpha);
@@ -209,6 +235,7 @@ vec4 water_composite(vec3 color, float alpha, vec3 normal) {
     if (rejected)
         displaced = clamp(uv, border, 1.0 - border);
     vec3 background = texture2D(water_background, displaced).rgb;
+    color = water_reflection(color, normal);
     return vec4(mix(background, color, alpha), 1.0);
 }
 void main() {
@@ -375,6 +402,7 @@ struct Api {
     water_depth_debug: i32,
     water_viewport: i32,
     water_distortion: i32,
+    water_reflection_strength: i32,
     roughness: i32,
     metallic: i32,
     normal_scale: i32,
@@ -566,6 +594,7 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         water_depth_debug: loc("water_depth_debug"),
         water_viewport: loc("water_viewport"),
         water_distortion: loc("water_distortion"),
+        water_reflection_strength: loc("water_reflection_strength"),
         roughness: loc("roughness"),
         metallic: loc("metallic"),
         normal_scale: loc("normal_scale"),
@@ -926,6 +955,7 @@ pub fn set_water_surface(capture: Option<crate::water_refraction::Capture>) {
                     let [x, y, w, h] = capture.viewport;
                     (api.uniform4f)(api.water_viewport, x, y, w, h);
                     (api.uniform1f)(api.water_distortion, capture.distortion_pixels);
+                    (api.uniform1f)(api.water_reflection_strength, capture.reflection_strength);
                     (api.uniform1i)(api.water_depth_debug, i32::from(capture.depth_debug));
                 }
             }

@@ -210,3 +210,5 @@ Pause freezes the selected water preview. Step advances it by 1/60 second while 
 Windows water refracts the visible opaque scene beneath it. Position opaque objects below the surface to see the distortion. Transparent objects and off-screen geometry are not included in the refraction.
 
 Foreground depth checks reduce color bleeding around water edges. Intersections and steep surfaces can still show artifacts.
+
+Windows water can reflect visible opaque objects using screen-space depth. Reflections fade near the viewport edge and fall back to the environment when no hit is found.

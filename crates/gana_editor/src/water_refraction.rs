@@ -9,12 +9,20 @@ pub struct Capture {
     pub viewport: [f32; 4],
     pub distortion_pixels: f32,
     pub depth_debug: bool,
+    pub reflection_strength: f32,
 }
 
 thread_local! {
     static TARGET: Cell<([u32; 2], i32, i32)> = const { Cell::new(([0; 2], 0, 0)) };
     static DISTORTION: Cell<f32> = const { Cell::new(8.) };
     static DEPTH_DEBUG: Cell<bool> = const { Cell::new(false) };
+    static REFLECTION: Cell<f32> = const { Cell::new(1.) };
+}
+
+pub fn set_reflection_strength(strength: f32) {
+    if strength.is_finite() {
+        REFLECTION.set(strength.clamp(0., 1.));
+    }
 }
 
 pub fn set_depth_debug(enabled: bool) {
@@ -105,6 +113,7 @@ pub fn capture() -> Option<Capture> {
                 viewport: viewport.map(|v| v as f32),
                 distortion_pixels: DISTORTION.get(),
                 depth_debug: DEPTH_DEBUG.get(),
+                reflection_strength: REFLECTION.get(),
             })
         })
     }

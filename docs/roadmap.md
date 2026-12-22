@@ -334,6 +334,8 @@ Windows water now samples a copy of the opaque viewport for screen-space refract
 
 Foreground depth rejection now falls back to the original pixel when the displaced sample is in front of the water. Refracted ray tracing and screen-space reflections remain open.
 
+Windows water now has a bounded screen-space reflection pass over opaque depth and color. Off-screen reflections, reflection probes and production quality controls remain open.
+
 Scene format 42 optionally stores a validated water wave field shared by the scene. Older scenes use the gentle preset. World splitting preserves the field in global scene data. Wave directions are normalized on input.
 
 Ctrl+P provides gentle, rough and flat water presets plus wave height and speed adjustments. These controls edit the shared scene field, support undo and redo, and affect both editor preview and play. PlaySession can still override its field without changing the scene.
