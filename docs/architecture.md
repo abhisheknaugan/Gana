@@ -905,3 +905,5 @@ Water wave transforms can scale wavelengths together or rotate all directions in
 The editor can select, add and remove individual waves in the shared field. Amplitude, wavelength, speed, direction and phase edits validate the complete field and support undo. Wave selection is session-only. The field holds up to 16 waves.
 
 The Windows water inspector exposes the same scene-wide wave controls and selected-surface preview.
+
+Water previews can pause and step by 1/60 second without changing the scene. The Windows preview timer stops while paused.

@@ -209,6 +209,8 @@ pub enum Command {
     RemoveWaterWave,
     EditWaterWave(usize),
     ShowWaterInspector,
+    PauseWaterPreview,
+    StepWaterPreview,
     ImportHeightmap,
     ExportHeightmap,
     SculptRaise,
@@ -322,7 +324,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 338] = [
+pub const COMMANDS: [(Command, &str, &str); 340] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -798,6 +800,8 @@ pub const COMMANDS: [(Command, &str, &str); 338] = [
     (Command::EditWaterWave(3), "Edit water wave direction", ""),
     (Command::EditWaterWave(4), "Edit water wave phase", ""),
     (Command::ShowWaterInspector, "Show water wave inspector", ""),
+    (Command::PauseWaterPreview, "Pause water wave preview", ""),
+    (Command::StepWaterPreview, "Step water wave preview", ""),
     (Command::ImportHeightmap, "Import heightmap", ""),
     (Command::ExportHeightmap, "Export heightmap", ""),
     (Command::SculptRaise, "Sculpt terrain raise", ""),
@@ -1137,6 +1141,7 @@ pub struct WaterPreview {
     pub object: u64,
     pub seconds: f64,
     pub mesh: gana_core::Mesh,
+    pub paused: bool,
 }
 
 pub struct Editor {
@@ -2782,6 +2787,7 @@ impl Editor {
                     object: object.id,
                     seconds: 0.,
                     mesh,
+                    paused: false,
                 });
                 self.status = "Water wave preview on".into();
             }
@@ -2793,7 +2799,7 @@ impl Editor {
         let Some(preview) = self.water_preview.as_mut() else {
             return;
         };
-        if !seconds.is_finite() || !(0. ..=0.1).contains(&seconds) {
+        if preview.paused || !seconds.is_finite() || !(0. ..=0.1).contains(&seconds) {
             return;
         }
         let time = preview.seconds + seconds;
@@ -2806,6 +2812,37 @@ impl Editor {
                 self.water_preview = None;
                 self.status = error;
             }
+        }
+    }
+
+    pub fn toggle_water_preview_pause(&mut self) {
+        if let Some(preview) = &mut self.water_preview {
+            preview.paused = !preview.paused;
+            self.status = if preview.paused {
+                "Water preview paused"
+            } else {
+                "Water preview resumed"
+            }
+            .into();
+        } else {
+            self.status = "Start water preview first".into();
+        }
+    }
+
+    pub fn step_water_preview(&mut self) {
+        if self
+            .water_preview
+            .as_ref()
+            .is_none_or(|preview| !preview.paused)
+        {
+            self.status = "Pause water preview first".into();
+            return;
+        }
+        self.water_preview.as_mut().unwrap().paused = false;
+        self.advance_water_preview(1. / 60.);
+        if let Some(preview) = &mut self.water_preview {
+            preview.paused = true;
+            self.status = "Water preview stepped".into();
         }
     }
 
@@ -7227,6 +7264,26 @@ mod tests {
         let before = editor.scene.water_waves.waves()[0].amplitude;
         editor.edit_water_waves(3);
         assert!(editor.scene.water_waves.waves()[0].amplitude > before);
+    }
+
+    #[test]
+    fn water_preview_pause_and_step_preserve_scene() {
+        let mut editor = Editor::default();
+        editor.add_water();
+        let scene = editor.scene.clone();
+        editor.toggle_water_preview();
+        editor.advance_water_preview(0.1);
+        editor.toggle_water_preview_pause();
+        editor.advance_water_preview(0.1);
+        assert_eq!(editor.water_preview.as_ref().unwrap().seconds, 0.1);
+        editor.step_water_preview();
+        let preview = editor.water_preview.as_ref().unwrap();
+        assert!(preview.paused);
+        assert!((preview.seconds - (0.1 + 1. / 60.)).abs() < 1e-9);
+        assert_eq!(editor.scene, scene);
+        editor.toggle_water_preview_pause();
+        editor.advance_water_preview(0.1);
+        assert!(!editor.water_preview.as_ref().unwrap().paused);
     }
 
     #[test]

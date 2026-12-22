@@ -2816,16 +2816,24 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
         for (i, title) in ["Gentle", "Rough", "Flat"].into_iter().enumerate() {
             button(x + 12. + i as f32 * (width + 4.), 378., width, title);
         }
-        button(
-            x + 12.,
-            412.,
-            (geometry.panel_width - 24) as f32,
+        for (i, title) in [
             if e.water_preview.is_some() {
-                "Stop preview"
+                "Stop"
             } else {
-                "Preview selected water"
+                "Preview"
             },
-        );
+            if e.water_preview.as_ref().is_some_and(|p| p.paused) {
+                "Resume"
+            } else {
+                "Pause"
+            },
+            "Step",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            button(x + 12. + i as f32 * (width + 4.), 412., width, title);
+        }
         for (channel, name) in [
             "Amplitude",
             "Wavelength",

@@ -2191,6 +2191,17 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::RemoveWaterWave => e.change_water_wave_count(false),
         Command::EditWaterWave(channel) => e.begin_edit(Field::WaterWave(channel)),
         Command::ShowWaterInspector => e.show_water_inspector(),
+        Command::PauseWaterPreview => {
+            e.toggle_water_preview_pause();
+            unsafe {
+                if e.water_preview.as_ref().is_some_and(|p| !p.paused) {
+                    SetTimer(hwnd, 12, 33, 0);
+                } else {
+                    KillTimer(hwnd, 12);
+                }
+            }
+        }
+        Command::StepWaterPreview => e.step_water_preview(),
         Command::ToggleWaterWaves => {
             e.toggle_water_preview();
             if e.water_preview.is_some() {
@@ -2686,7 +2697,15 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                                 e.edit_water_waves(preset);
                             }
                         }
-                        412..=437 => execute(hwnd, e, Command::ToggleWaterWaves),
+                        412..=437 => {
+                            let button = ((local as f32 - 12.) / (third + 4.)) as u8;
+                            match button {
+                                0 => execute(hwnd, e, Command::ToggleWaterWaves),
+                                1 => execute(hwnd, e, Command::PauseWaterPreview),
+                                2 => execute(hwnd, e, Command::StepWaterPreview),
+                                _ => {}
+                            }
+                        }
                         450..=619 if local >= 136 && (y - 450) % 34 < 26 => {
                             let channel = ((y - 450) / 34) as usize;
                             if channel < 5 {
@@ -4278,9 +4297,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 glReadPixels(0, 0, w, h, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
                                 click(hwnd, &mut win.editor, ix + 20, 425 + offset, w, h);
                                 let preview = win.editor.water_preview.is_some();
+                                let width = (geometry.panel_width - 32) as f32 / 3.;
+                                click(hwnd, &mut win.editor, ix + 15 + (width + 4.) as i32, 425 + offset, w, h);
+                                let paused = win.editor.water_preview.as_ref().is_some_and(|p| p.paused);
+                                click(hwnd, &mut win.editor, ix + 15 + (2. * (width + 4.)) as i32, 425 + offset, w, h);
+                                let stepped = win.editor.water_preview.as_ref().is_some_and(|p| p.seconds > 0.);
                                 click(hwnd, &mut win.editor, ix + 20, 425 + offset, w, h);
-                                println!("Water inspector smoke - add {added}, edit {edit}, preview {preview}");
-                                if !added || !edit || !preview || glGetError() != 0 {
+                                println!("Water inspector smoke - add {added}, edit {edit}, preview {preview}, pause {paused}, step {stepped}");
+                                if !added || !edit || !preview || !paused || !stepped || glGetError() != 0 {
                                     win.smoke_error = Some("Water inspector controls failed".into());
                                 }
                             } else {
@@ -5302,7 +5326,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 KillTimer(hwnd, 1);
             }
             TIMER if wp == 12 => {
-                if e.water_preview.is_some() {
+                if e.water_preview.as_ref().is_some_and(|p| !p.paused) {
                     e.advance_water_preview(0.033);
                     invalidate(hwnd);
                 } else {

@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Pause and step the water preview",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#water_preview_pause_and_step_preserve_scene"
+          },
+          {
             "name": "Inspect and edit water waves in the Windows panel",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#--water-inspector-smoke-test"

@@ -204,3 +204,5 @@ Use Add water surface to create water. Select it and run Toggle selected water w
 Use Select next water wave to cycle through the scene's waves. The status bar shows the selected wave number. Add scene water wave and Remove selected water wave change the count. Edit water wave amplitude, wavelength, speed, direction or phase accepts a value when you press Enter. Direction uses degrees in the local XZ plane and phase uses radians. The scene supports up to 16 waves.
 
 Select a water surface and click Water at the top of the inspector, or search Show water wave inspector. The panel provides presets, wave selection, add and remove controls, preview and numeric fields. The wave field is shared across the scene.
+
+Pause freezes the selected water preview. Step advances it by 1/60 second while paused. Resume continues playback. These controls leave the scene unchanged.
