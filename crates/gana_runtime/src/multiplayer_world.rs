@@ -11,6 +11,7 @@ const MAX_PLAYERS: usize = 1024;
 struct Player {
     character: Character,
     input: InputInbox,
+    view: Option<[f32; 2]>,
 }
 
 /// One shared scene simulation with separately controlled characters.
@@ -55,6 +56,7 @@ impl MultiplayerWorld {
             Player {
                 character: Character::new(spawn)?,
                 input: InputInbox::new(self.input_timeout)?,
+                view: None,
             },
         );
         Ok(())
@@ -73,6 +75,18 @@ impl MultiplayerWorld {
         self.players.get(&id).map(|p| &p.character)
     }
 
+    /// Set the server-validated view used for this player's interaction rays.
+    pub fn set_view_direction(&mut self, id: PlayerId, yaw: f32, pitch: f32) -> Result<(), String> {
+        if !yaw.is_finite() || !pitch.is_finite() || pitch.abs() > std::f32::consts::FRAC_PI_2 {
+            return Err("Invalid player view direction".into());
+        }
+        self.players
+            .get_mut(&id)
+            .ok_or("Unknown world player")?
+            .view = Some([yaw, pitch]);
+        Ok(())
+    }
+
     /// Step characters against the start-of-tick scene, then advance the
     /// shared scene once. Inputs are committed only after simulation succeeds.
     pub fn tick(&mut self) -> Result<WorldStep, String> {
@@ -80,10 +94,20 @@ impl MultiplayerWorld {
         let mut players = self.players.clone();
         let mut snapshots = Vec::with_capacity(players.len());
         let mut interacting_players = Vec::new();
+        let mut targets = Vec::new();
         for (&id, player) in &mut players {
             let input = player.input.tick();
             if input.interact_pressed {
                 interacting_players.push(id);
+                let target = match player.view {
+                    Some([yaw, pitch]) => self.session.interaction_target_direction(
+                        player.character.position,
+                        yaw,
+                        pitch,
+                    )?,
+                    None => None,
+                };
+                targets.push(target);
             }
             self.session
                 .step_world_character(&mut player.character, input)?;
@@ -94,7 +118,7 @@ impl MultiplayerWorld {
             };
             snapshots.push((id, PlayerSnapshot::from(&state)));
         }
-        self.session.advance_world_tick(interacting_players.len())?;
+        self.session.advance_world_tick(&targets)?;
         self.players = players;
         self.tick = tick;
         Ok(WorldStep {
@@ -218,5 +242,86 @@ mod tests {
         assert_eq!(step.interacting_players, [PlayerId(1), PlayerId(2)]);
         assert_eq!(step.graph_signals, [9, 9]);
         assert!(world.tick().unwrap().graph_signals.is_empty());
+    }
+
+    #[test]
+    fn shared_view_rays_trigger_only_visible_in_reach_objects_and_audio() {
+        use gana_core::{
+            AudioClip, AudioEmitter, AudioStart, SceneAudioClip, SceneObject, Transform,
+        };
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::InteractObject(1),
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::Emit(5),
+                },
+            ],
+            exec: vec![ExecLink {
+                from: 1,
+                port: ExecPort::Next,
+                to: 2,
+            }],
+            data: vec![],
+        };
+        let collider = BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: None,
+        };
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Speaker".into(),
+                transform: Transform {
+                    position: [0., 1.6, 2.],
+                    ..Default::default()
+                },
+            }],
+            box_colliders: vec![collider],
+            audio_clips: vec![SceneAudioClip {
+                id: 2,
+                clip: AudioClip::new(8_000, 1, vec![0.5]).unwrap(),
+            }],
+            audio_emitters: vec![AudioEmitter {
+                object: 1,
+                clip: 2,
+                start: AudioStart::Interact,
+                ..Default::default()
+            }],
+            visual_graph: Some(graph.encode().unwrap()),
+            ..Default::default()
+        };
+        let mut world = MultiplayerWorld::new(&scene, &scene.box_colliders, 2).unwrap();
+        for id in [PlayerId(1), PlayerId(2)] {
+            world.join(id, [0.; 3]).unwrap();
+            world
+                .receive(
+                    id,
+                    NetworkInput {
+                        sequence: 1,
+                        frame: InputFrame {
+                            interact_pressed: true,
+                            ..Default::default()
+                        },
+                    },
+                )
+                .unwrap();
+        }
+        world.set_view_direction(PlayerId(1), 0., 0.).unwrap();
+        world
+            .set_view_direction(PlayerId(2), std::f32::consts::PI, 0.)
+            .unwrap();
+        assert!(world.set_view_direction(PlayerId(1), f32::NAN, 0.).is_err());
+        let step = world.tick().unwrap();
+        assert_eq!(step.graph_signals, [5]);
+        assert_eq!(step.audio_interactions, [1]);
     }
 }

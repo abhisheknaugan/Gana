@@ -979,3 +979,5 @@ A loopback integration test sends predicted inputs through the UDP router, advan
 MultiplayerWorld steps each character against the same start-of-tick scene collision state, then advances the shared scene once. Characters do not yet collide with each other. World graph events run once per tick.
 
 Shared world ticks dispatch generic graph interactions in player ID order. WorldStep identifies the players whose interaction edges were consumed. Directional object and audio targeting remain separate.
+
+MultiplayerWorld accepts validated per-player view directions for interaction raycasts. Visible, reachable objects receive graph and audio interactions. View direction is supplied by the server caller and is not yet in NetworkInput.

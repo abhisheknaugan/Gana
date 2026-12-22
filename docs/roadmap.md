@@ -451,3 +451,5 @@ An end-to-end loopback test verifies single-player authority and prediction reco
 A shared world coordinates multiple player inputs and snapshots. Inter-player collisions and player-specific graph interactions remain open.
 
 Shared multiplayer ticks dispatch generic interaction events per player.
+
+Shared player view rays can trigger object graphs and audio.

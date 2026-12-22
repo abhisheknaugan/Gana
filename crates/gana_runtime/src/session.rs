@@ -556,14 +556,18 @@ impl PlaySession {
         if !pressed || self.scene.audio_emitters.is_empty() {
             return Ok(None);
         }
-        Ok(self.interaction_target(feet)?.filter(|id| {
+        Ok(self.audio_for_target(self.interaction_target(feet)?))
+    }
+
+    fn audio_for_target(&self, target: Option<u64>) -> Option<u64> {
+        target.filter(|id| {
             self.object_visible(*id)
                 && self
                     .scene
                     .audio_emitters
                     .iter()
                     .any(|e| e.object == *id && e.start == gana_core::AudioStart::Interact)
-        }))
+        })
     }
 
     pub fn drain_graph_signals(&mut self) -> Vec<u32> {
@@ -577,7 +581,7 @@ impl PlaySession {
         interaction: (bool, [f32; 3]),
         ui_clicks: &[u64],
         cinematic_markers: &[u64],
-        world_interactions: usize,
+        world_interactions: &[Option<u64>],
     ) -> Result<(), String> {
         if let (Some((program, _)), Some(state)) = (&self.graph, state) {
             let mut emitted = program.run(GraphEvent::Tick, state)?;
@@ -595,8 +599,13 @@ impl PlaySession {
                     }
                 }
             }
-            for _ in 0..world_interactions {
+            for &target in world_interactions {
                 emitted.extend(program.run(GraphEvent::Interact, state)?);
+                if let Some(id) = target {
+                    if state.object_visible(id) {
+                        emitted.extend(program.run(GraphEvent::InteractObject(id), state)?);
+                    }
+                }
                 if signals.len() + emitted.len() > MAX_PENDING_TRIGGERS {
                     return Err(
                         "Too many pending graph signals; drain signals before advancing".into(),
@@ -896,8 +905,20 @@ impl PlaySession {
         let Some(yaw) = self.view_yaw else {
             return Ok(None);
         };
+        self.interaction_target_direction(feet, yaw, self.view_pitch)
+    }
+
+    pub(crate) fn interaction_target_direction(
+        &self,
+        feet: [f32; 3],
+        yaw: f32,
+        pitch: f32,
+    ) -> Result<Option<u64>, String> {
+        if !yaw.is_finite() || !pitch.is_finite() || pitch.abs() > std::f32::consts::FRAC_PI_2 {
+            return Err("Invalid interaction direction".into());
+        }
         let (sy, cy) = yaw.sin_cos();
-        let (sp, cp) = self.view_pitch.sin_cos();
+        let (sp, cp) = pitch.sin_cos();
         let direction = [sy * cp, sp, cy * cp];
         let mut origin = feet;
         origin[1] += crate::CameraRig::default().eye_height;
@@ -967,7 +988,7 @@ impl PlaySession {
     }
 
     pub fn advance(&mut self, elapsed: f64) -> Result<StepPlan, String> {
-        self.advance_inner(elapsed, None, 0)
+        self.advance_inner(elapsed, None, &[])
     }
 
     /// Advance one server-owned fixed tick using validated world-space input.
@@ -976,11 +997,14 @@ impl PlaySession {
         if self.paused || !x.is_finite() || !z.is_finite() || x.hypot(z) > 1.0001 {
             return Err("Invalid network tick or paused session".into());
         }
-        self.advance_inner(1. / 60., Some(frame), 0)
+        self.advance_inner(1. / 60., Some(frame), &[])
     }
 
-    pub(crate) fn advance_world_tick(&mut self, interactions: usize) -> Result<StepPlan, String> {
-        if self.paused || interactions > 1024 {
+    pub(crate) fn advance_world_tick(
+        &mut self,
+        interactions: &[Option<u64>],
+    ) -> Result<StepPlan, String> {
+        if self.paused || interactions.len() > 1024 {
             return Err("Invalid shared world tick".into());
         }
         self.advance_inner(1. / 60., Some(crate::InputFrame::default()), interactions)
@@ -990,7 +1014,7 @@ impl PlaySession {
         &mut self,
         elapsed: f64,
         network: Option<crate::InputFrame>,
-        world_interactions: usize,
+        world_interactions: &[Option<u64>],
     ) -> Result<StepPlan, String> {
         if self.paused {
             return Ok(StepPlan {
@@ -1026,13 +1050,23 @@ impl PlaySession {
                 }
                 audio_interactions.push(id);
             }
+            if step == 0 {
+                for &target in world_interactions {
+                    if let Some(id) = self.audio_for_target(target) {
+                        if audio_interactions.len() >= MAX_PENDING_TRIGGERS {
+                            return Err("Too many pending audio interactions".into());
+                        }
+                        audio_interactions.push(id);
+                    }
+                }
+            }
             self.tick_graph(
                 &mut graph_state,
                 &mut graph_signals,
                 (frame.interact_pressed, character.position),
                 if step == 0 { &ui_clicks } else { &[] },
                 &cinematic_markers,
-                if step == 0 { world_interactions } else { 0 },
+                if step == 0 { world_interactions } else { &[] },
             )?;
             if graph_state
                 .as_mut()
@@ -1133,7 +1167,7 @@ impl PlaySession {
             (frame.interact_pressed, character.position),
             &ui_clicks,
             &cinematic_markers,
-            0,
+            &[],
         )?;
         if let Some(bodies) = &mut dynamics {
             self.step_dynamics(bodies, 1. / 60., self.water_seconds())?;

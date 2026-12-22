@@ -4216,6 +4216,11 @@
             "evidence": "crates/gana_runtime/src/multiplayer_world.rs#shared_interactions_dispatch_once_per_player_press"
           },
           {
+            "name": "Route per-player view rays to object graphs and audio",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_world.rs#shared_view_rays_trigger_only_visible_in_reach_objects_and_audio"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }
