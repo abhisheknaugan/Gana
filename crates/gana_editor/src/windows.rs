@@ -2184,6 +2184,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::DecreaseWaterWaveHeight => e.edit_water_waves(4),
         Command::IncreaseWaterWaveSpeed => e.edit_water_waves(5),
         Command::DecreaseWaterWaveSpeed => e.edit_water_waves(6),
+        Command::ScaleWaterWavelength(positive) => e.transform_water_waves(false, positive),
+        Command::RotateWaterWaves(positive) => e.transform_water_waves(true, positive),
         Command::ToggleWaterWaves => {
             e.toggle_water_preview();
             if e.water_preview.is_some() {

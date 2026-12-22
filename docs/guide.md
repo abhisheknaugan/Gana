@@ -196,3 +196,7 @@ For terrain scatter, use Increase scatter variation and Decrease scatter variati
 ## Scene particles
 
 Select an object and search Toggle selected particle emitter to add or remove an effect. Toggle particle autostart controls whether it emits when Play begins. Edit particle emission rate, Edit particle capacity and Edit particle seed accept values in command search. Press Enter to apply. Play shows camera-facing quads. These edits support undo. Select FX in the inspector to open Setup, Motion and Color. Click a value to edit it, then press Enter to apply. Invalid values are rejected and edits support undo. Prefabs preserve particle settings on placement. Linked instances preserve local particle overrides during sync and restore source settings on revert.
+
+## Water waves
+
+Use Add water surface to create water. Select it and run Toggle selected water wave preview to see the scene's waves. Choose gentle, rough or flat water in Ctrl+P. Increase or decrease water wavelength scales the wavelengths together. Rotate water waves positive or negative turns their directions by 15 degrees in the local XZ plane. Choose a wave preset first if the scene is flat. Wave edits support undo and also affect Play.

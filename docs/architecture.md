@@ -899,3 +899,5 @@ The Windows water shader uses a dielectric Fresnel approximation with a 0.02 nor
 Scene format 42 optionally stores a validated water wave field shared by the scene. Older scenes use the gentle preset. World splitting preserves the field in global scene data. Wave directions are normalized on input.
 
 Ctrl+P provides gentle, rough and flat water presets plus wave height and speed adjustments. These controls edit the shared scene field, support undo and redo, and affect both editor preview and play. PlaySession can still override its field without changing the scene.
+
+Water wave transforms can scale wavelengths together or rotate all directions in the local XZ plane. The core validates the resulting field before an editor change is committed. Invalid scales and rotations leave the original field unchanged.

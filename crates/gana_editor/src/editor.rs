@@ -202,6 +202,8 @@ pub enum Command {
     DecreaseWaterWaveHeight,
     IncreaseWaterWaveSpeed,
     DecreaseWaterWaveSpeed,
+    ScaleWaterWavelength(bool),
+    RotateWaterWaves(bool),
     ImportHeightmap,
     ExportHeightmap,
     SculptRaise,
@@ -315,7 +317,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 325] = [
+pub const COMMANDS: [(Command, &str, &str); 329] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -760,6 +762,26 @@ pub const COMMANDS: [(Command, &str, &str); 325] = [
     (
         Command::DecreaseWaterWaveSpeed,
         "Decrease water wave speed",
+        "",
+    ),
+    (
+        Command::ScaleWaterWavelength(true),
+        "Increase water wavelength",
+        "",
+    ),
+    (
+        Command::ScaleWaterWavelength(false),
+        "Decrease water wavelength",
+        "",
+    ),
+    (
+        Command::RotateWaterWaves(true),
+        "Rotate water waves positive",
+        "",
+    ),
+    (
+        Command::RotateWaterWaves(false),
+        "Rotate water waves negative",
         "",
     ),
     (Command::ImportHeightmap, "Import heightmap", ""),
@@ -2527,6 +2549,33 @@ impl Editor {
     pub fn add_terrain(&mut self) {
         match gana_core::HeightField::flat(33, 33, 1., 0.) {
             Ok(field) => self.add_terrain_field(field),
+            Err(error) => self.status = error,
+        }
+    }
+
+    /// Transform the shared scene wave field as one undoable edit.
+    pub fn transform_water_waves(&mut self, rotate: bool, positive: bool) {
+        if self.scene.water_waves.waves().is_empty() {
+            self.status = "Select a wave preset first".into();
+            return;
+        }
+        let result = if rotate {
+            let angle = 15_f32.to_radians();
+            self.scene
+                .water_waves
+                .rotated(if positive { angle } else { -angle })
+        } else {
+            self.scene
+                .water_waves
+                .scaled_wavelengths(if positive { 1.5 } else { 2. / 3. })
+        };
+        match result {
+            Ok(waves) if waves != self.scene.water_waves => {
+                self.checkpoint();
+                self.scene.water_waves = waves;
+                self.status = "Scene water waves updated".into();
+            }
+            Ok(_) => self.status = "Water waves unchanged".into(),
             Err(error) => self.status = error,
         }
     }
@@ -6930,6 +6979,24 @@ mod tests {
         assert!(editor.scene.player_start.is_none());
         editor.undo();
         assert_eq!(editor.scene.player_start, Some(start));
+    }
+
+    #[test]
+    fn water_wave_transforms_are_undoable_and_reject_flat_fields() {
+        let mut editor = Editor::default();
+        let original = editor.scene.water_waves.clone();
+        editor.transform_water_waves(false, true);
+        assert!(editor.scene.water_waves.waves()[0].wavelength > original.waves()[0].wavelength);
+        let scaled = editor.scene.water_waves.clone();
+        editor.transform_water_waves(true, true);
+        assert_ne!(editor.scene.water_waves, scaled);
+        editor.undo();
+        assert_eq!(editor.scene.water_waves, scaled);
+        editor.undo();
+        assert_eq!(editor.scene.water_waves, original);
+        editor.edit_water_waves(2);
+        editor.transform_water_waves(true, false);
+        assert!(editor.scene.water_waves.waves().is_empty());
     }
 
     #[test]

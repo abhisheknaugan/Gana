@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Scale wavelengths and rotate scene wave directions",
+            "status": "done",
+            "evidence": "crates/gana_core/src/surface_motion.rs#wave_transforms_preserve_relative_properties_and_reject_invalid_inputs"
+          },
+          {
             "name": "Edit scene wave presets, height and speed",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#water_wave_presets_are_undoable_and_drive_preview"

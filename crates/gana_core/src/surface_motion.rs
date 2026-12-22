@@ -23,6 +23,32 @@ impl WaterWaves {
         &self.waves
     }
 
+    /// Scale wavelengths together while preserving their relative proportions.
+    pub fn scaled_wavelengths(&self, factor: f32) -> Result<Self, String> {
+        if !factor.is_finite() || factor <= 0. {
+            return Err("Invalid water wavelength scale".into());
+        }
+        let mut waves = self.waves.clone();
+        for wave in &mut waves {
+            wave.wavelength *= factor;
+        }
+        Self::new(waves)
+    }
+
+    /// Rotate all wave directions in the local XZ plane by radians.
+    pub fn rotated(&self, radians: f32) -> Result<Self, String> {
+        if !radians.is_finite() {
+            return Err("Invalid water wave rotation".into());
+        }
+        let (sin, cos) = radians.sin_cos();
+        let mut waves = self.waves.clone();
+        for wave in &mut waves {
+            let [x, z] = wave.direction;
+            wave.direction = [cos * x - sin * z, sin * x + cos * z];
+        }
+        Self::new(waves)
+    }
+
     /// Shared gentle wave preset for editor and runtime previews.
     pub fn gentle() -> Self {
         Self::new(vec![
@@ -134,6 +160,32 @@ impl VegetationWind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wave_transforms_preserve_relative_properties_and_reject_invalid_inputs() {
+        let waves = WaterWaves::gentle();
+        let scaled = waves.scaled_wavelengths(2.).unwrap();
+        for (before, after) in waves.waves().iter().zip(scaled.waves()) {
+            assert_eq!(after.wavelength, before.wavelength * 2.);
+            assert_eq!(after.direction, before.direction);
+            assert_eq!(after.amplitude, before.amplitude);
+        }
+        let rotated = waves.rotated(std::f32::consts::FRAC_PI_2).unwrap();
+        for (before, after) in waves.waves().iter().zip(rotated.waves()) {
+            assert!((after.direction[0] + before.direction[1]).abs() < 1e-5);
+            assert!((after.direction[1] - before.direction[0]).abs() < 1e-5);
+            assert_eq!(after.wavelength, before.wavelength);
+        }
+        assert!(waves.scaled_wavelengths(0.).is_err());
+        assert!(waves.scaled_wavelengths(f32::NAN).is_err());
+        assert!(waves.scaled_wavelengths(1e-4).is_err());
+        assert!(waves.rotated(f32::INFINITY).is_err());
+        assert!(WaterWaves::new(vec![])
+            .unwrap()
+            .rotated(1.)
+            .unwrap()
+            .waves()
+            .is_empty());
+    }
     #[test]
     fn waves_have_analytic_normals_and_fixed_roots() {
         let waves = WaterWaves::new(vec![WaterWave {
