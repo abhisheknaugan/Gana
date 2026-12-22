@@ -4128,6 +4128,11 @@
             "evidence": "crates/gana_runtime/src/network_session.rs#reconnect_keeps_player_and_rejects_old_connection"
           },
           {
+            "name": "Enforce reconnect and heartbeat expiry boundaries",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/network_session.rs#expired_connections_cannot_heartbeat_or_leave_reserved_slots"
+          },
+          {
             "name": "Implement, test and document Session management",
             "status": "todo"
           }

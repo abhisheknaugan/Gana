@@ -282,3 +282,5 @@ Generate a localized example with python tools/new_project.py DEST --name demo -
 Run python tools/package_game.py verify PACKAGE.zip to verify the manifest and file hashes. Packages reject unsafe paths and conflicting filenames.
 
 Set GANA_CRASH_REPORT_DIR to a local folder before starting the editor or exported player to record panics. Set GANA_CRASH_BACKTRACE to 1 to include a backtrace. Reports can contain paths and error messages.
+
+Call SessionHost::tick regularly to collect disconnect and leave events. A heartbeat at or after the timeout is rejected. Reconnect before the grace deadline.

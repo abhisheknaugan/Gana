@@ -953,3 +953,5 @@ The plugin host closes command registration after initialization. The inspection
 Package verification rejects duplicate manifest keys, unsafe cross-platform paths, case collisions, encrypted entries and symbolic links before checking file hashes.
 
 An explicit startup option installs a process-wide panic hook that writes a bounded local report and calls the previous hook. Backtraces are separately opt-in.
+
+Session heartbeats cannot revive timed-out connections. Disconnected slots remain reserved until the reconnect deadline, and stale connections cannot release them. Tick the host to collect expiry events before admitting a new connection.

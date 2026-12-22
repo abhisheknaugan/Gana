@@ -425,3 +425,5 @@ Plugin inspection lists commands without executing them. Invocation requires an 
 Standalone package verification checks cross-platform path safety and manifest structure.
 
 The editor and player can opt into local panic reports through environment settings.
+
+Session membership enforces heartbeat and reconnect deadlines.

@@ -78,7 +78,7 @@ impl SessionHost {
             let Some(disconnected) = member.disconnected_at else {
                 return Err("Player already connected".into());
             };
-            if now - disconnected > self.settings.reconnect_grace {
+            if now - disconnected >= self.settings.reconnect_grace {
                 return Err("Reconnect window expired; tick session first".into());
             }
             member.key.generation = member
@@ -117,6 +117,9 @@ impl SessionHost {
             .get_mut(&key.player)
             .filter(|m| m.key == key && m.disconnected_at.is_none())
             .ok_or("Stale connection")?;
+        if now - member.last_seen >= self.settings.timeout {
+            return Err("Connection timed out; tick session first".into());
+        }
         member.last_seen = now;
         Ok(())
     }
@@ -131,7 +134,11 @@ impl SessionHost {
         Ok(SessionEvent::Disconnected(key.player))
     }
     pub fn leave(&mut self, key: ConnectionKey) -> Result<SessionEvent, String> {
-        if self.members.get(&key.player).is_none_or(|m| m.key != key) {
+        if self
+            .members
+            .get(&key.player)
+            .is_none_or(|m| m.key != key || m.disconnected_at.is_some())
+        {
             return Err("Stale connection".into());
         }
         self.members.remove(&key.player);
@@ -171,6 +178,27 @@ impl SessionHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expired_connections_cannot_heartbeat_or_leave_reserved_slots() {
+        let mut host = SessionHost::new(SessionSettings {
+            capacity: 1,
+            timeout: 2.,
+            reconnect_grace: 3.,
+        })
+        .unwrap();
+        let SessionEvent::Joined(key) = host.join(7, 0.).unwrap() else {
+            panic!()
+        };
+        assert!(host.heartbeat(key, 2.).is_err());
+        assert_eq!(
+            host.tick(2.).unwrap(),
+            [SessionEvent::Disconnected(key.player)]
+        );
+        assert!(host.leave(key).is_err());
+        assert!(host.join(7, 5.).is_err());
+        assert_eq!(host.tick(5.).unwrap(), [SessionEvent::Left(key.player)]);
+        assert!(matches!(host.join(7, 5.).unwrap(), SessionEvent::Joined(_)));
+    }
     #[test]
     fn reconnect_keeps_player_and_rejects_old_connection() {
         let mut host = SessionHost::new(SessionSettings {
