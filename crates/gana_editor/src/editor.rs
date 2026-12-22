@@ -1058,25 +1058,7 @@ pub struct WaterPreview {
 
 fn preview_waves() -> &'static gana_core::WaterWaves {
     static WAVES: std::sync::OnceLock<gana_core::WaterWaves> = std::sync::OnceLock::new();
-    WAVES.get_or_init(|| {
-        gana_core::WaterWaves::new(vec![
-            gana_core::WaterWave {
-                direction: [1., 0.3],
-                amplitude: 0.012,
-                wavelength: 0.4,
-                speed: 0.08,
-                phase: 0.,
-            },
-            gana_core::WaterWave {
-                direction: [-0.4, 1.],
-                amplitude: 0.006,
-                wavelength: 0.21,
-                speed: 0.05,
-                phase: 1.,
-            },
-        ])
-        .expect("Valid preview waves")
-    })
+    WAVES.get_or_init(gana_core::WaterWaves::gentle)
 }
 
 pub struct Editor {

@@ -8,10 +8,32 @@ pub struct WaterWave {
 }
 
 /// Sum of travelling waves on an XZ surface.
+#[derive(Clone, Debug)]
 pub struct WaterWaves {
     waves: Vec<WaterWave>,
 }
 impl WaterWaves {
+    /// Shared gentle wave preset for editor and runtime previews.
+    pub fn gentle() -> Self {
+        Self::new(vec![
+            WaterWave {
+                direction: [1., 0.3],
+                amplitude: 0.012,
+                wavelength: 0.4,
+                speed: 0.08,
+                phase: 0.,
+            },
+            WaterWave {
+                direction: [-0.4, 1.],
+                amplitude: 0.006,
+                wavelength: 0.21,
+                speed: 0.05,
+                phase: 1.,
+            },
+        ])
+        .expect("Valid gentle water waves")
+    }
+
     pub fn new(mut waves: Vec<WaterWave>) -> Result<Self, String> {
         if waves.len() > 16 {
             return Err("Too many water waves".into());

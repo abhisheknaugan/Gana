@@ -14,6 +14,8 @@ const MAX_UI_EVENTS: usize = 1024;
 pub struct PlaySession {
     scene: Scene,
     clock: FixedClock,
+    water_ticks: u64,
+    water_waves: gana_core::WaterWaves,
     input: InputMap,
     character: Character,
     previous: [f32; 3],
@@ -42,6 +44,8 @@ impl PlaySession {
         let mut session = Self {
             scene: scene.clone(),
             clock: FixedClock::new(60., 8)?,
+            water_ticks: 0,
+            water_waves: gana_core::WaterWaves::gentle(),
             input: InputMap::default(),
             character: Character::new(spawn)?,
             previous: spawn,
@@ -155,6 +159,25 @@ impl PlaySession {
     }
 
     /// The simulation snapshot, including the current positions of dynamic boxes.
+    /// Wave time advances with successful simulation ticks and survives pauses.
+    pub fn water_seconds(&self) -> f64 {
+        self.water_ticks as f64 / 60.
+    }
+
+    pub fn water_waves(&self) -> &gana_core::WaterWaves {
+        &self.water_waves
+    }
+
+    /// Replace the shared wave field for this play session only.
+    pub fn set_water_waves(&mut self, waves: gana_core::WaterWaves) {
+        self.water_waves = waves;
+    }
+
+    pub fn water_at(&self, point: [f32; 3]) -> Result<Option<gana_core::WaterHit>, String> {
+        self.scene
+            .water_wave_at(point, self.water_seconds(), &self.water_waves)
+    }
+
     pub fn scene(&self) -> &Scene {
         &self.scene
     }
@@ -563,6 +586,10 @@ impl PlaySession {
         }
         let mut clock = self.clock.clone();
         let plan = clock.advance(elapsed)?;
+        let water_ticks = self
+            .water_ticks
+            .checked_add(u64::from(plan.steps))
+            .ok_or("Water tick overflow")?;
         let mut character = self.character.clone();
         let mut input = self.input.clone();
         let mut dynamics = self.dynamics.clone();
@@ -611,6 +638,7 @@ impl PlaySession {
             )?;
         }
         self.clock = clock;
+        self.water_ticks = water_ticks;
         self.character = character;
         self.input = input;
         self.dynamics = dynamics;
@@ -635,6 +663,10 @@ impl PlaySession {
         if !self.paused {
             return Err("Pause the session before stepping".into());
         }
+        let water_ticks = self
+            .water_ticks
+            .checked_add(1)
+            .ok_or("Water tick overflow")?;
         let mut character = self.character.clone();
         let mut input = self.input.clone();
         let mut dynamics = self.dynamics.clone();
@@ -687,6 +719,7 @@ impl PlaySession {
         self.pending_ui_clicks.clear();
         self.audio_interactions = audio_interactions;
         self.apply_bodies();
+        self.water_ticks = water_ticks;
         self.alpha = 1.;
         Ok(())
     }
@@ -1210,6 +1243,50 @@ mod tests {
         play.step_once().unwrap();
         assert_eq!(play.graph_state().unwrap().number(0), Some(3.));
         assert_eq!(play.drain_graph_signals(), vec![7]);
+    }
+
+    #[test]
+    fn water_follows_successful_simulation_ticks_and_pause_steps() {
+        use gana_core::{MeshAsset, SceneObject, WaterWave, WaterWaves};
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Water".into(), gana_core::water_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Water".into(),
+            transform: Default::default(),
+        });
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        play.set_water_waves(
+            WaterWaves::new(vec![WaterWave {
+                direction: [1., 0.],
+                amplitude: 0.1,
+                wavelength: 1.,
+                speed: 1.,
+                phase: 0.,
+            }])
+            .unwrap(),
+        );
+        let initial = play.water_at([0., -0.5, 0.]).unwrap().unwrap();
+        play.advance(1. / 60.).unwrap();
+        assert!((play.water_seconds() - 1. / 60.).abs() < 1e-10);
+        assert_ne!(
+            play.water_at([0., -0.5, 0.]).unwrap().unwrap().surface,
+            initial.surface
+        );
+        assert!(play.advance(f64::NAN).is_err());
+        play.set_paused(true);
+        play.advance(1.).unwrap();
+        assert!((play.water_seconds() - 1. / 60.).abs() < 1e-10);
+        play.step_once().unwrap();
+        assert!((play.water_seconds() - 2. / 60.).abs() < 1e-10);
+        play.set_paused(false);
+        play.advance(1. / 60.).unwrap();
+        assert!((play.water_seconds() - 3. / 60.).abs() < 1e-10);
     }
 
     #[test]
