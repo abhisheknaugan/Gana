@@ -99,6 +99,7 @@ mod tests {
             .into_iter()
             .map(|position| ParticleInstance {
                 sprite: gana_core::ParticleSprite::Square,
+                sprite_texture_id: None,
                 position,
                 size: 0.1,
                 color: [1.; 4],

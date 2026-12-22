@@ -2049,6 +2049,26 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ShowParticleInspector => e.show_particle_inspector(),
         Command::ToggleParticleEmitter => e.toggle_particle_emitter(),
         Command::ToggleParticleSprite => e.toggle_particle_sprite(),
+        Command::ClearParticleSprite => e.clear_particle_sprite_texture(),
+        Command::ImportParticleSprite => {
+            if e.selected_particle_index().is_none() {
+                e.status = "Select an object with particles first".into();
+            } else if let Some(path) = choose_dialog(
+                hwnd,
+                false,
+                wide("PNG image (*.png)\0*.png\0All files (*.*)\0*.*\0"),
+                wide("Import particle sprite"),
+                "png",
+            ) {
+                match gana_assets::import_png_texture(&path) {
+                    Ok(texture) => e.set_particle_sprite_texture(texture),
+                    Err(error) => {
+                        e.status = "Particle sprite import failed".into();
+                        alert(hwnd, &error);
+                    }
+                }
+            }
+        }
         Command::ToggleParticleAutostart => e.toggle_particle_autostart(),
         Command::ToggleParticlePreview => e.toggle_particle_preview(),
         Command::RestartParticlePreview => e.restart_particle_preview(),
@@ -4304,7 +4324,25 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
                                 images.push(pixels);
                             }
+                            let texture = gana_core::Texture::new(2, 2, vec![
+                                0, 255, 0, 255, 0, 0, 255, 0,
+                                0, 255, 0, 255, 0, 0, 255, 0,
+                            ]).unwrap();
+                            let old_texture = win.editor.scene.particle_emitters[0].settings.sprite_texture.replace(texture.clone());
+                            for p in &mut win.editor.particle_instances {
+                                p.sprite_texture_id = Some(texture.content_id());
+                            }
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut custom = vec![0u8; vw as usize * vh as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, custom.as_mut_ptr().cast());
+                            win.editor.scene.particle_emitters[0].settings.sprite_texture = old_texture;
                             win.editor.particle_instances = original;
+                            let custom_changed = images[1].as_chunks::<4>().0.iter().zip(custom.as_chunks::<4>().0.iter())
+                                .filter(|(a,b)| a[..3] != b[..3]).count();
+                            println!("Custom particle sprite smoke - {custom_changed} pixels changed");
+                            if custom_changed < 100 {
+                                win.smoke_error = Some("Custom particle sprite did not render".into());
+                            }
                             let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
                                 .filter(|(a,b)| a[..3] != b[..3]).count();
                             println!("Particle sprite smoke - {changed} pixels changed");
@@ -6126,6 +6164,7 @@ pub fn run() -> Result<(), String> {
             .particle_instances
             .push(gana_runtime::ParticleInstance {
                 sprite: gana_core::ParticleSprite::Square,
+                sprite_texture_id: None,
                 position: [0., 1., 2.],
                 size: 1.5,
                 color: [1., 0.1, 0.1, 0.8],
@@ -6139,6 +6178,7 @@ pub fn run() -> Result<(), String> {
             .particle_instances
             .push(gana_runtime::ParticleInstance {
                 sprite: gana_core::ParticleSprite::Square,
+                sprite_texture_id: None,
                 position: [10000., 0., 0.],
                 size: 1.,
                 color: [1.; 4],

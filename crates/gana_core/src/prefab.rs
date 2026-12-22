@@ -73,6 +73,12 @@ pub(crate) fn particle_hash(emitter: Option<&crate::SceneParticleEmitter>) -> u6
                     .flat_map(|v| v.to_bits().to_le_bytes()),
             )
             .chain((s.sprite == crate::ParticleSprite::Soft).then_some(1))
+            .chain(
+                s.sprite_texture
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|t| std::iter::once(4).chain(t.content_id().to_le_bytes())),
+            )
             .chain((s.inherit_velocity != 1.).then_some(2))
             .chain(
                 (s.inherit_velocity != 1.)
@@ -695,7 +701,7 @@ mod tests {
         let legacy = encoded
             .lines()
             .map(|line| {
-                if line == "gana-scene 38" {
+                if line == "gana-scene 39" {
                     "gana-scene 34"
                 } else if line.starts_with("prefab-member ") {
                     line.rsplit_once(' ').unwrap().0

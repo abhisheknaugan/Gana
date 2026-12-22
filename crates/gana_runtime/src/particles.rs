@@ -30,6 +30,7 @@ struct Particle {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleInstance {
     pub sprite: gana_core::ParticleSprite,
+    pub sprite_texture_id: Option<u64>,
     pub position: V,
     pub size: f32,
     pub color: [f32; 4],
@@ -246,6 +247,11 @@ impl ParticleEmitter {
             let t = (p.age / p.lifetime).clamp(0., 1.);
             ParticleInstance {
                 sprite: self.settings.sprite,
+                sprite_texture_id: self
+                    .settings
+                    .sprite_texture
+                    .as_ref()
+                    .map(|t| t.content_id()),
                 position: p.position,
                 size: self.settings.size[0] * (1. - t) + self.settings.size[1] * t,
                 color: std::array::from_fn(|i| {

@@ -11,6 +11,8 @@ pub enum ParticleSprite {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParticleSettings {
     pub sprite: ParticleSprite,
+    /// Optional embedded sprite image, overriding the procedural sprite.
+    pub sprite_texture: Option<crate::Texture>,
     pub capacity: usize,
     pub rate: f32,
     pub lifetime: [f32; 2],
@@ -29,6 +31,7 @@ impl Default for ParticleSettings {
     fn default() -> Self {
         Self {
             sprite: ParticleSprite::Square,
+            sprite_texture: None,
             capacity: 4096,
             rate: 40.,
             lifetime: [0.5, 1.5],
@@ -48,6 +51,13 @@ impl Default for ParticleSettings {
 impl ParticleSettings {
     pub fn validate(&self) -> Result<(), String> {
         let range = |r: [f32; 2]| r.iter().all(|v| v.is_finite()) && r[0] >= 0. && r[1] >= r[0];
+        if self
+            .sprite_texture
+            .as_ref()
+            .is_some_and(|t| t.width() > 256 || t.height() > 256)
+        {
+            return Err("Particle sprite texture must be at most 256 by 256 pixels".into());
+        }
         if !(1..=100_000).contains(&self.capacity)
             || !self.rate.is_finite()
             || !(0. ..=1e6).contains(&self.rate)
@@ -150,11 +160,14 @@ mod tests {
             autostart: true,
             settings: ParticleSettings {
                 rate: 12.5,
+                sprite_texture: Some(
+                    crate::Texture::new(2, 1, vec![255, 0, 0, 128, 0, 255, 0, 255]).unwrap(),
+                ),
                 ..Default::default()
             },
         });
         let encoded = scene_io::encode(&scene).unwrap();
-        assert!(encoded.starts_with("gana-scene 38"));
+        assert!(encoded.starts_with("gana-scene 39"));
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
         let split = WorldSceneCells::split(&scene, 32.).unwrap();
         assert!(split.global.particle_emitters.is_empty());
@@ -195,7 +208,7 @@ mod tests {
         assert_ne!(soft_hash, crate::prefab::particle_hash(Some(&square)));
         let encoded = scene_io::encode(&scene).unwrap();
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
-        let legacy = encoded.replace("gana-scene 38", "gana-scene 35");
+        let legacy = encoded.replace("gana-scene 39", "gana-scene 35");
         assert!(scene_io::decode(&legacy).is_err());
         let legacy = legacy.replace(" soft\n", "\n");
         assert_eq!(
@@ -230,7 +243,7 @@ mod tests {
         });
         let encoded = scene_io::encode(&scene).unwrap();
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
-        let legacy = encoded.replace("gana-scene 38", "gana-scene 37");
+        let legacy = encoded.replace("gana-scene 39", "gana-scene 37");
         assert!(scene_io::decode(&legacy).is_err());
         let legacy = legacy.replace(" radius:2.5", "");
         assert_eq!(
@@ -272,7 +285,7 @@ mod tests {
         let encoded = scene_io::encode(&scene).unwrap();
         assert!(encoded.contains("inherit:0.25"));
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
-        let old = encoded.replace("gana-scene 38", "gana-scene 36");
+        let old = encoded.replace("gana-scene 39", "gana-scene 36");
         assert!(scene_io::decode(&old).is_err());
         let old = old.replace(" inherit:0.25", "");
         assert_eq!(

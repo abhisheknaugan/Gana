@@ -3281,6 +3281,11 @@
       "evidence": "crates/gana_runtime/src/particles.rs#emission_radius_samples_a_deterministic_sphere_volume"
     },
     {
+      "name": "Import and persist custom particle sprite images",
+      "status": "done",
+      "evidence": "crates/gana_editor/src/windows.rs#--particle-sprite-smoke-test"
+    },
+    {
       "name": "Implement, test and document Particle systems",
             "status": "todo"
           }

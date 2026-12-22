@@ -110,6 +110,10 @@ fn texture_id(
     usage: TextureUsage,
 ) -> Option<u32> {
     let texture = slot.and_then(|i| asset.mesh.textures().get(i))?;
+    texture_resource_id(texture, usage)
+}
+
+fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Option<u32> {
     UPLOAD.with(|budget| {
         let mut budget = budget.borrow_mut();
         TEXTURES.with(|cache| {
@@ -1268,17 +1272,30 @@ fn world(
                 glBlendFunc(0x0302, 0x0303);
                 glDepthMask(0);
             }
-            let mut bound = gana_core::ParticleSprite::Square;
+            let textures: HashMap<_, _> = e
+                .scene
+                .particle_emitters
+                .iter()
+                .filter_map(|emitter| emitter.settings.sprite_texture.as_ref())
+                .map(|texture| (texture.content_id(), texture))
+                .collect();
+            let mut bound = (gana_core::ParticleSprite::Square, None);
             unsafe {
                 glBegin(QUADS);
             }
             for particle in view.instances() {
-                if particle.sprite != bound {
+                let key = (particle.sprite, particle.sprite_texture_id);
+                if key != bound {
                     unsafe {
                         glEnd();
                     }
-                    bound = particle.sprite;
-                    if bound == gana_core::ParticleSprite::Soft {
+                    bound = key;
+                    if let Some(texture_id) = particle.sprite_texture_id {
+                        let id = textures
+                            .get(&texture_id)
+                            .and_then(|texture| texture_resource_id(texture, TextureUsage::Color));
+                        bind_texture(id);
+                    } else if bound.0 == gana_core::ParticleSprite::Soft {
                         let soft_texture = soft_particle_texture();
                         unsafe {
                             if soft_texture != 0 {
@@ -1307,10 +1324,10 @@ fn world(
                     );
                 }
                 for (corner, uv) in [
-                    (center - r - u, [0., 0.]),
-                    (center + r - u, [1., 0.]),
-                    (center + r + u, [1., 1.]),
-                    (center - r + u, [0., 1.]),
+                    (center - r - u, [0., 1.]),
+                    (center + r - u, [1., 1.]),
+                    (center + r + u, [1., 0.]),
+                    (center - r + u, [0., 0.]),
                 ] {
                     unsafe {
                         glTexCoord2f(uv[0], uv[1]);
@@ -3206,9 +3223,13 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                         x + 12.,
                         680.,
                         (geometry.panel_width - 24) as f32,
-                        match emitter.settings.sprite {
-                            gana_core::ParticleSprite::Square => "Sprite: Square",
-                            gana_core::ParticleSprite::Soft => "Sprite: Soft",
+                        if emitter.settings.sprite_texture.is_some() {
+                            "Sprite: Custom PNG"
+                        } else {
+                            match emitter.settings.sprite {
+                                gana_core::ParticleSprite::Square => "Sprite: Square",
+                                gana_core::ParticleSprite::Soft => "Sprite: Soft",
+                            }
                         },
                         false,
                     );

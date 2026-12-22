@@ -76,6 +76,8 @@ pub enum Command {
     ToggleParticleEmitter,
     ToggleParticleAutostart,
     ToggleParticleSprite,
+    ImportParticleSprite,
+    ClearParticleSprite,
     ToggleParticlePreview,
     RestartParticlePreview,
     BurstParticlePreview,
@@ -301,7 +303,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 311] = [
+pub const COMMANDS: [(Command, &str, &str); 313] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -512,6 +514,16 @@ pub const COMMANDS: [(Command, &str, &str); 311] = [
         "",
     ),
     (Command::ToggleParticleSprite, "Toggle particle sprite", ""),
+    (
+        Command::ImportParticleSprite,
+        "Import particle sprite PNG",
+        "",
+    ),
+    (
+        Command::ClearParticleSprite,
+        "Clear custom particle sprite",
+        "",
+    ),
     (
         Command::ToggleParticlePreview,
         "Toggle selected particle preview",
@@ -1826,12 +1838,43 @@ impl Editor {
         }
     }
 
+    pub fn set_particle_sprite_texture(&mut self, texture: gana_core::Texture) {
+        let Some(index) = self.selected_particle_index() else {
+            self.status = "Select an object with particles first".into();
+            return;
+        };
+        if texture.width() > 256 || texture.height() > 256 {
+            self.status = "Particle sprite must be at most 256 by 256 pixels".into();
+            return;
+        }
+        self.checkpoint();
+        self.scene.particle_emitters[index].settings.sprite_texture = Some(texture);
+        self.status = "Custom particle sprite assigned".into();
+    }
+
+    pub fn clear_particle_sprite_texture(&mut self) {
+        let Some(index) = self.selected_particle_index() else {
+            self.status = "Select an object with particles first".into();
+            return;
+        };
+        if self.scene.particle_emitters[index]
+            .settings
+            .sprite_texture
+            .is_some()
+        {
+            self.checkpoint();
+            self.scene.particle_emitters[index].settings.sprite_texture = None;
+        }
+        self.status = "Procedural particle sprite restored".into();
+    }
+
     pub fn toggle_particle_sprite(&mut self) {
         let Some(index) = self.selected_particle_index() else {
             self.status = "Select an object with particles first".into();
             return;
         };
         self.checkpoint();
+        self.scene.particle_emitters[index].settings.sprite_texture = None;
         let sprite = &mut self.scene.particle_emitters[index].settings.sprite;
         *sprite = match *sprite {
             gana_core::ParticleSprite::Square => gana_core::ParticleSprite::Soft,
@@ -6358,6 +6401,37 @@ mod tests {
         assert!(!editor.particle_instances.is_empty());
         editor.stop_play();
         assert!(editor.scene_particles.is_none() && editor.particle_instances.is_empty());
+    }
+
+    #[test]
+    fn custom_particle_sprite_is_validated_and_undoable() {
+        let mut editor = Editor::default();
+        editor.toggle_particle_emitter();
+        let index = editor.selected_particle_index().unwrap();
+        let texture = gana_core::Texture::new(1, 1, vec![10, 20, 30, 128]).unwrap();
+        editor.set_particle_sprite_texture(texture.clone());
+        assert_eq!(
+            editor.scene.particle_emitters[index]
+                .settings
+                .sprite_texture,
+            Some(texture)
+        );
+        editor.clear_particle_sprite_texture();
+        assert!(editor.scene.particle_emitters[index]
+            .settings
+            .sprite_texture
+            .is_none());
+        editor.undo();
+        assert!(editor.scene.particle_emitters[index]
+            .settings
+            .sprite_texture
+            .is_some());
+        let oversized = gana_core::Texture::new(257, 1, vec![0; 257 * 4]).unwrap();
+        editor.set_particle_sprite_texture(oversized);
+        assert!(editor.scene.particle_emitters[index]
+            .settings
+            .sprite_texture
+            .is_some());
     }
 
     #[test]

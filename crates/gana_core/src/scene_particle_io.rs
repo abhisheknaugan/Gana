@@ -29,6 +29,18 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
         {
             write!(out, " {value}").map_err(|e| e.to_string())?;
         }
+        if let Some(texture) = &s.sprite_texture {
+            if out.len().saturating_add(texture.pixels().len() * 2 + 32)
+                > crate::scene_io::MAX_SCENE_BYTES
+            {
+                return Err("Scene exceeds the 32 MB limit".into());
+            }
+            write!(out, " texture:{}:{}:", texture.width(), texture.height())
+                .map_err(|e| e.to_string())?;
+            for byte in texture.pixels() {
+                write!(out, "{byte:02x}").map_err(|e| e.to_string())?;
+            }
+        }
         if s.sprite == crate::ParticleSprite::Soft {
             out.push_str(" soft");
         }
@@ -45,15 +57,47 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
 
 pub(crate) fn decode_line(line: &str, scene: &mut Scene, version: u32) -> Result<(), String> {
     let p: Vec<_> = line.split_whitespace().collect();
-    if p.len() < 28 || p.len() > 31 {
+    if p.len() < 28 || p.len() > 32 {
         return Err("Invalid particle record length".into());
     }
     let mut sprite = crate::ParticleSprite::Square;
     let mut inherit_velocity = None;
     let mut emission_radius = None;
+    let mut sprite_texture = None;
     for token in &p[28..] {
         if *token == "soft" && version >= 36 && sprite == crate::ParticleSprite::Square {
             sprite = crate::ParticleSprite::Soft;
+        } else if version >= 39 && sprite_texture.is_none() && token.starts_with("texture:") {
+            let parts: Vec<_> = token[8..].split(':').collect();
+            if parts.len() != 3 {
+                return Err("Invalid particle sprite texture".into());
+            }
+            let width: u32 = parts[0].parse().map_err(|_| "Invalid sprite width")?;
+            let height: u32 = parts[1].parse().map_err(|_| "Invalid sprite height")?;
+            let hex = parts[2];
+            if width == 0
+                || height == 0
+                || width > 256
+                || height > 256
+                || hex.len() != width as usize * height as usize * 8
+                || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err("Invalid particle sprite texture".into());
+            }
+            let pixels = hex
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    u8::from_str_radix(
+                        std::str::from_utf8(pair).map_err(|_| "Invalid sprite hex")?,
+                        16,
+                    )
+                    .map_err(|_| "Invalid sprite hex")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            sprite_texture = Some(crate::Texture::new(width, height, pixels)?);
         } else if version >= 37 && inherit_velocity.is_none() && token.starts_with("inherit:") {
             inherit_velocity = Some(
                 token[8..]
@@ -87,6 +131,7 @@ pub(crate) fn decode_line(line: &str, scene: &mut Scene, version: u32) -> Result
         .collect::<Result<_, _>>()?;
     let settings = ParticleSettings {
         sprite,
+        sprite_texture,
         inherit_velocity: inherit_velocity.unwrap_or(1.),
         emission_radius: emission_radius.unwrap_or(0.),
         capacity,
