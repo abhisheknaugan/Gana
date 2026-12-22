@@ -14,6 +14,13 @@ pub enum Command {
     UiNew,
     UiPreview,
     UiImage,
+    UiLocalizationKey,
+    ClearUiLocalizationKey,
+    BindLocalization,
+    EditSceneLocalization,
+    RemoveSceneLocalization,
+    OpenLocalization,
+    SaveLocalization,
     UiImageId,
     UiWidthFill,
     UiHeightFill,
@@ -359,7 +366,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 391] = [
+pub static COMMANDS: [(Command, &str, &str); 398] = [
     (
         Command::GraphAddNamedCinematicMarker,
         "Add graph selected cinematic marker event",
@@ -386,6 +393,29 @@ pub static COMMANDS: [(Command, &str, &str); 391] = [
         "",
     ),
     (Command::UiImage, "Add UI image from selection", ""),
+    (Command::UiLocalizationKey, "Edit UI translation key", ""),
+    (
+        Command::ClearUiLocalizationKey,
+        "Clear UI translation key",
+        "",
+    ),
+    (
+        Command::BindLocalization,
+        "Bind localization catalog to scene",
+        "",
+    ),
+    (
+        Command::EditSceneLocalization,
+        "Edit scene localization catalog",
+        "",
+    ),
+    (
+        Command::RemoveSceneLocalization,
+        "Remove scene localization catalog",
+        "",
+    ),
+    (Command::OpenLocalization, "Open localization catalog", ""),
+    (Command::SaveLocalization, "Save localization catalog", ""),
     (Command::UiImageId, "Edit UI image ID", ""),
     (Command::UiWidthFill, "Fill UI width", ""),
     (Command::UiHeightFill, "Fill UI height", ""),
@@ -1360,6 +1390,7 @@ pub enum Field {
     SelectedCinematicMarkerName,
     SelectedCinematicMarkerTime,
     UiText,
+    UiLocalizationKey,
     UiImageId,
     UiValue(usize),
 }
@@ -1419,6 +1450,7 @@ pub struct Editor {
     pub world_cell_size: f64,
     pub graph: crate::graph_editor::GraphEditor,
     pub ui: crate::ui_editor::UiEditor,
+    pub localization: gana_runtime::LocalizationCatalog,
     pub physics_debug: bool,
     pub viewport_diagnostics: bool,
     pub contact_shading: bool,
@@ -1530,6 +1562,8 @@ impl Default for Editor {
             world_cell_size: 128.,
             graph: Default::default(),
             ui: Default::default(),
+            localization: gana_runtime::LocalizationCatalog::new("en")
+                .expect("valid default locale"),
             physics_debug: false,
             viewport_diagnostics: false,
             contact_shading: false,
@@ -1737,6 +1771,32 @@ impl Editor {
         let scale = if larger { 2. } else { 0.5 };
         self.world_cell_size = (self.world_cell_size * scale).clamp(16., 4096.);
         self.status = format!("World cell size: {} units", self.world_cell_size);
+    }
+
+    pub fn bind_localization(&mut self) -> Result<(), String> {
+        let text = self.localization.encode()?;
+        if self.scene.localization_catalog.as_ref() != Some(&text) {
+            self.checkpoint();
+            self.scene.localization_catalog = Some(text);
+        }
+        Ok(())
+    }
+
+    pub fn edit_scene_localization(&mut self) -> Result<(), String> {
+        let text = self
+            .scene
+            .localization_catalog
+            .as_deref()
+            .ok_or("Scene has no localization catalog")?;
+        self.localization = gana_runtime::LocalizationCatalog::decode(text)?;
+        Ok(())
+    }
+
+    pub fn remove_scene_localization(&mut self) {
+        if self.scene.localization_catalog.is_some() {
+            self.checkpoint();
+            self.scene.localization_catalog = None;
+        }
     }
 
     pub fn bind_ui(&mut self) -> Result<(), String> {
@@ -5498,7 +5558,10 @@ impl Editor {
             }
             return;
         }
-        if matches!(field, Field::UiText | Field::UiImageId | Field::UiValue(_)) {
+        if matches!(
+            field,
+            Field::UiText | Field::UiLocalizationKey | Field::UiImageId | Field::UiValue(_)
+        ) {
             self.ui.active = true;
             self.graph.active = false;
         }
@@ -5513,6 +5576,24 @@ impl Editor {
             } else {
                 self.status = "Select a UI image".into();
             }
+            return;
+        }
+        if field == Field::UiLocalizationKey {
+            let Some(node) = self.ui.selected_node().filter(|n| {
+                matches!(
+                    n.content,
+                    gana_runtime::UiContent::Label(_) | gana_runtime::UiContent::Button(_)
+                )
+            }) else {
+                self.status = "Select a UI label or button".into();
+                return;
+            };
+            self.edit = Some(Edit {
+                field,
+                text: node.localization_key.clone().unwrap_or_default(),
+                replace: true,
+            });
+            self.status = "Edit UI translation key".into();
             return;
         }
         if field == Field::UiText {
@@ -5776,6 +5857,7 @@ impl Editor {
                 | Field::Particle(_)
                 | Field::WaterWave(_)
                 | Field::UiText
+                | Field::UiLocalizationKey
                 | Field::UiImageId
                 | Field::UiValue(_) => unreachable!(),
             };
@@ -6070,7 +6152,7 @@ impl Editor {
                 }
             } else if !ch.is_control()
                 && edit.text.len()
-                    < if edit.field == Field::UiText {
+                    < if matches!(edit.field, Field::UiText | Field::UiLocalizationKey) {
                         4096
                     } else {
                         128
@@ -6080,6 +6162,7 @@ impl Editor {
                     Field::Name
                         | Field::AssetSearch
                         | Field::UiText
+                        | Field::UiLocalizationKey
                         | Field::CinematicMarkerName
                         | Field::SelectedCinematicMarkerName
                 ) || "0123456789.-+eE".contains(ch))
@@ -6349,6 +6432,18 @@ impl Editor {
                 .and_then(|id| self.ui.set_image(id))
             {
                 Ok(()) => "UI image updated".into(),
+                Err(error) => error,
+            };
+            return;
+        }
+        if edit.field == Field::UiLocalizationKey {
+            let key = if edit.text.is_empty() {
+                None
+            } else {
+                Some(edit.text)
+            };
+            self.status = match self.ui.set_localization_key(key) {
+                Ok(()) => "UI translation key updated".into(),
                 Err(error) => error,
             };
             return;
@@ -8448,6 +8543,43 @@ mod tests {
             .is_none());
         editor.stop_play();
         assert!(editor.play.is_none());
+    }
+
+    #[test]
+    fn localization_binding_and_ui_keys_support_undo() {
+        let mut editor = Editor::default();
+        let id = editor
+            .ui
+            .add(gana_runtime::UiContent::Button("Start".into()))
+            .unwrap();
+        editor.ui.selected = id;
+        editor.begin_edit(Field::UiLocalizationKey);
+        editor.edit.as_mut().unwrap().text = "menu.start".into();
+        editor.commit_edit();
+        assert_eq!(
+            editor
+                .ui
+                .selected_node()
+                .unwrap()
+                .localization_key
+                .as_deref(),
+            Some("menu.start")
+        );
+        assert!(editor.ui.undo());
+        assert!(editor
+            .ui
+            .selected_node()
+            .unwrap()
+            .localization_key
+            .is_none());
+        assert!(editor.ui.redo());
+        editor.bind_localization().unwrap();
+        let saved = editor.scene.localization_catalog.clone().unwrap();
+        editor.remove_scene_localization();
+        assert!(editor.edit_scene_localization().is_err());
+        editor.undo();
+        editor.edit_scene_localization().unwrap();
+        assert_eq!(editor.localization.encode().unwrap(), saved);
     }
 
     #[test]

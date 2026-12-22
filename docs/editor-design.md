@@ -268,3 +268,5 @@ Cinematic duration can extend beyond the camera track. The camera holds its fina
 The cinematic marker graph event has an execution output. Each crossed marker invokes it once, including equal-time markers.
 
 Named cinematic event nodes store the cue name hash. Set graph value can edit the numeric ID.
+
+The editor keeps a temporary localization catalog. Binding copies its validated encoding into the scene with undo. UI translation keys are edited in the UI document history.

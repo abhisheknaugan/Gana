@@ -3977,6 +3977,11 @@
             "evidence": "crates/gana_runtime/src/session.rs#session_localization_switches_ui_and_preserves_graph_visibility"
           },
           {
+            "name": "Bind catalogs and edit UI translation keys",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#localization_binding_and_ui_keys_support_undo"
+          },
+          {
             "name": "Implement, test and document Localization",
             "status": "todo"
           }

@@ -407,3 +407,5 @@ Scene format 45 preserves optional localization data across scene and world seri
 UI document version 2 supports translation keys and runtime locale resolution.
 
 Play sessions load catalogs and support live locale changes.
+
+The editor can load and bind catalogs and assign translation keys to UI nodes.

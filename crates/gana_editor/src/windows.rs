@@ -191,6 +191,46 @@ fn choose_file(hwnd: Handle, save: bool, mesh: bool) -> Option<PathBuf> {
     });
     choose_dialog(hwnd, save, filter, title, "gana")
 }
+fn localization_dialog(hwnd: Handle, editor: &mut Editor, save: bool) {
+    let Some(path) = choose_dialog(
+        hwnd,
+        save,
+        wide(
+            "Gana localization (*.gana-localization)\0*.gana-localization\0All files (*.*)\0*.*\0",
+        ),
+        wide(if save {
+            "Save localization catalog"
+        } else {
+            "Open localization catalog"
+        }),
+        "gana-localization",
+    ) else {
+        return;
+    };
+    let result = (|| -> Result<(), String> {
+        if save {
+            scene_io::save_text(&path, &editor.localization.encode()?)?;
+        } else {
+            use std::io::Read;
+            let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+            let mut text = String::new();
+            file.take(gana_core::scene_io::MAX_SCENE_LOCALIZATION_BYTES as u64 + 1)
+                .read_to_string(&mut text)
+                .map_err(|e| e.to_string())?;
+            editor.localization = gana_runtime::LocalizationCatalog::decode(&text)?;
+        }
+        Ok(())
+    })();
+    editor.status = match result {
+        Ok(()) if save => "Localization catalog saved".into(),
+        Ok(()) => "Localization catalog loaded".into(),
+        Err(error) => {
+            alert(hwnd, &error);
+            error
+        }
+    };
+}
+
 fn cinematic_timeline_dialog(hwnd: Handle, editor: &mut Editor, save: bool) {
     let encoded = if save {
         match editor
@@ -1838,6 +1878,32 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 "UI preview off"
             }
             .into();
+        }
+        Command::UiLocalizationKey => e.begin_edit(Field::UiLocalizationKey),
+        Command::ClearUiLocalizationKey => {
+            e.status = match e.ui.set_localization_key(None) {
+                Ok(()) => "UI translation key cleared".into(),
+                Err(error) => error,
+            };
+        }
+        Command::BindLocalization => {
+            e.status = match e.bind_localization() {
+                Ok(()) => "Localization catalog bound".into(),
+                Err(error) => error,
+            };
+        }
+        Command::EditSceneLocalization => {
+            e.status = match e.edit_scene_localization() {
+                Ok(()) => "Scene localization loaded".into(),
+                Err(error) => error,
+            };
+        }
+        Command::RemoveSceneLocalization => {
+            e.remove_scene_localization();
+            e.status = "Scene localization removed".into();
+        }
+        Command::OpenLocalization | Command::SaveLocalization => {
+            localization_dialog(hwnd, e, command == Command::SaveLocalization)
         }
         Command::UiImageId => e.begin_edit(Field::UiImageId),
         Command::UiWidthFraction => e.begin_edit(Field::UiValue(12)),

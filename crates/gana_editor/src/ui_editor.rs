@@ -300,6 +300,28 @@ impl UiEditor {
         Ok(())
     }
 
+    pub fn set_localization_key(&mut self, key: Option<String>) -> Result<(), String> {
+        if key
+            .as_ref()
+            .is_some_and(|key| key.is_empty() || key.len() > 1024)
+        {
+            return Err("Invalid UI translation key".into());
+        }
+        let before = self.snapshot();
+        let node = self
+            .document
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == self.selected)
+            .ok_or("Select a UI node")?;
+        if !matches!(node.content, UiContent::Label(_) | UiContent::Button(_)) {
+            return Err("Select a UI label or button".into());
+        }
+        node.localization_key = key;
+        self.record(before);
+        Ok(())
+    }
+
     pub fn set_text(&mut self, text: String) -> Result<(), String> {
         let before = self.snapshot();
         let node = self
