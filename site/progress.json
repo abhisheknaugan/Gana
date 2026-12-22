@@ -3350,6 +3350,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#frozen_decal_bakes_after_camera_moves_and_parent_can_be_selected"
           },
           {
+            "name": "Import PNG textures for decal bakes",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#imported_decal_texture_is_used_in_bakes_without_changing_scene"
+          },
+          {
             "name": "Implement, test and document Decals",
             "status": "todo"
           }

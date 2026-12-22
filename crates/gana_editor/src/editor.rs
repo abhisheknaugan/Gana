@@ -60,6 +60,7 @@ pub enum Command {
     ResetViewDecalSize,
     UseDecalTexture,
     ClearDecalTexture,
+    ImportDecalTexture,
     ToggleDecalProjector,
     FreezeDecalProjector,
     ReleaseDecalProjector,
@@ -300,7 +301,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 310] = [
+pub const COMMANDS: [(Command, &str, &str); 311] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -397,6 +398,7 @@ pub const COMMANDS: [(Command, &str, &str); 310] = [
         "",
     ),
     (Command::ClearDecalTexture, "Clear decal texture", ""),
+    (Command::ImportDecalTexture, "Import decal PNG texture", ""),
     (Command::EditDecalTint(0), "Edit decal red", ""),
     (Command::EditDecalTint(1), "Edit decal green", ""),
     (Command::EditDecalTint(2), "Edit decal blue", ""),
@@ -3213,6 +3215,14 @@ impl Editor {
         }
     }
 
+    pub fn set_decal_texture(&mut self, texture: gana_core::Texture) {
+        if self.decal_texture.is_none() {
+            self.decal_tint = [1.; 4];
+        }
+        self.status = format!("Decal texture {} selected", texture.content_id());
+        self.decal_texture = Some(texture);
+    }
+
     pub fn clear_decal_texture(&mut self) {
         self.decal_texture = None;
         self.decal_tint = [0.12, 0.12, 0.12, 1.];
@@ -6006,6 +6016,19 @@ mod tests {
         editor.clear_decal_texture();
         assert!(editor.decal_texture.is_none());
         assert!(editor.scene.asset(decal).is_some());
+    }
+
+    #[test]
+    fn imported_decal_texture_is_used_in_bakes_without_changing_scene() {
+        let mut editor = Editor::default();
+        let before = editor.scene.clone();
+        let texture = gana_core::Texture::new(1, 1, vec![255, 0, 0, 128]).unwrap();
+        editor.set_decal_texture(texture.clone());
+        assert_eq!(editor.decal_texture, Some(texture));
+        assert_eq!(editor.decal_material().base_color, [1., 1., 1., 0.999]);
+        assert_eq!(editor.scene, before);
+        editor.clear_decal_texture();
+        assert!(editor.decal_texture.is_none());
     }
 
     #[test]

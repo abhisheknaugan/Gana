@@ -8,10 +8,15 @@ mod compatibility;
 mod digest;
 mod obj;
 mod png;
+/// Import a bounded, non-interlaced 8-bit PNG as an RGBA texture.
+pub fn import_png_texture(path: &Path) -> Result<Texture, String> {
+    let bytes = read_file(path, 8 * 1024 * 1024)?;
+    png::decode(&bytes)
+}
+
 /// Import a bounded PNG image for use as a terrain layer.
 pub fn import_terrain_texture(path: &Path) -> Result<Texture, String> {
-    let bytes = read_file(path, 8 * 1024 * 1024)?;
-    let texture = png::decode(&bytes)?;
+    let texture = import_png_texture(path)?;
     if texture.width() > 256 || texture.height() > 256 {
         return Err("Terrain layer images must be at most 256 by 256 pixels".into());
     }

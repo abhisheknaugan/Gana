@@ -202,3 +202,5 @@ Freeze view decal projector in Ctrl+P holds its pose while the camera moves. Mov
 Rotate decal projector positive or negative X, Y or Z in Ctrl+P turns a frozen projector by 15 degrees around its local axes. The position stays fixed.
 
 Bake frozen decal projector requires a frozen pose and a selected source mesh. After baking, Select object parent returns to the source for another projection. Selection navigation does not change the scene.
+
+Import decal PNG texture opens a PNG file for subsequent bakes. The importer accepts non-interlaced 8-bit images up to 1024 pixels per side and 8 MB. Decal textures are embedded in baked meshes. Failed imports leave the previous selection intact.

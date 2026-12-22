@@ -236,6 +236,7 @@ mod tests {
             std::fs::write(&path, image).unwrap();
             let result = crate::import_terrain_texture(&path);
             assert_eq!(result.is_ok(), width == 2);
+            assert_eq!(crate::import_png_texture(&path).unwrap().width(), width);
         }
         std::fs::remove_file(path).unwrap();
     }

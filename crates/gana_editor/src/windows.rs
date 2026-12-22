@@ -2018,6 +2018,23 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ResetViewDecalSize => e.reset_view_decal_size(),
         Command::UseDecalTexture => e.use_decal_texture(),
         Command::ClearDecalTexture => e.clear_decal_texture(),
+        Command::ImportDecalTexture => {
+            if let Some(path) = choose_dialog(
+                hwnd,
+                false,
+                wide("PNG image (*.png)\0*.png\0All files (*.*)\0*.*\0"),
+                wide("Import decal texture"),
+                "png",
+            ) {
+                match gana_assets::import_png_texture(&path) {
+                    Ok(texture) => e.set_decal_texture(texture),
+                    Err(error) => {
+                        e.status = "Decal image import failed".into();
+                        alert(hwnd, &error);
+                    }
+                }
+            }
+        }
         Command::ToggleDecalProjector => e.toggle_decal_projector(),
         Command::FreezeDecalProjector => e.freeze_decal_projector(),
         Command::ReleaseDecalProjector => e.release_decal_projector(),
