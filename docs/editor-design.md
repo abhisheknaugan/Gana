@@ -226,3 +226,5 @@ Set scene camera from view captures the current world-space camera pose. View sc
 During Play, toggle the play camera to cycle through first person, third person and the authored scene camera when available. The scene camera stays fixed in world space.
 
 Edit scene camera X, Y, Z, yaw degrees and pitch degrees in Ctrl+P to adjust the fixed camera numerically. Edits validate and support undo.
+
+The editor displays the authored camera as a wireframe frustum outside Play. The marker uses a 16:9 view for illustration.

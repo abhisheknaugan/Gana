@@ -1069,6 +1069,26 @@ fn world(
     } else {
         None
     };
+    if !e.player_mode && e.play.is_none() {
+        if let Some(camera) = e.scene.scene_camera {
+            let camera = crate::math::Camera {
+                position: V3::from(camera.position),
+                yaw: camera.yaw,
+                pitch: camera.pitch,
+            };
+            unsafe {
+                glBegin(LINES);
+            }
+            color(0.8);
+            for [a, b] in camera.frustum_lines() {
+                vertex(a.array());
+                vertex(b.array());
+            }
+            unsafe {
+                glEnd();
+            }
+        }
+    }
     if !e.player_mode {
         unsafe {
             glBegin(LINES);

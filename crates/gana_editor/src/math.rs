@@ -84,6 +84,31 @@ impl Default for Camera {
     }
 }
 impl Camera {
+    /// Wireframe representation of a fixed 16:9 camera view for the editor.
+    pub fn frustum_lines(self) -> [[V3; 2]; 8] {
+        let forward = self.forward();
+        let (s, c) = self.yaw.sin_cos();
+        let right = V3(-c, 0., s);
+        let up = right.cross(forward);
+        let depth = 0.8;
+        let height = depth * (Frustum::FOV.to_radians() * 0.5).tan();
+        let width = height * (16. / 9.);
+        let center = self.position + forward * depth;
+        let corners = [
+            center - right * width - up * height,
+            center + right * width - up * height,
+            center + right * width + up * height,
+            center - right * width + up * height,
+        ];
+        std::array::from_fn(|i| {
+            if i < 4 {
+                [self.position, corners[i]]
+            } else {
+                [corners[i - 4], corners[(i - 3) % 4]]
+            }
+        })
+    }
+
     pub fn forward(self) -> V3 {
         let (s, c) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
@@ -243,6 +268,22 @@ pub fn segment_distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> (f32, f3
 mod tests {
     use super::*;
     use gana_core::Transform;
+    #[test]
+    fn camera_frustum_gizmo_keeps_shape_at_vertical_pitch() {
+        let camera = Camera {
+            position: V3(2., 3., 4.),
+            yaw: 0.7,
+            pitch: std::f32::consts::FRAC_PI_2,
+        };
+        let lines = camera.frustum_lines();
+        for line in &lines[..4] {
+            assert_eq!(line[0], camera.position);
+        }
+        let width = (lines[4][1] - lines[4][0]).length();
+        let height = (lines[5][1] - lines[5][0]).length();
+        assert!((width / height - 16. / 9.).abs() < 1e-5);
+        assert_eq!(lines[7][1], lines[4][0]);
+    }
     #[test]
     fn frustum_keeps_intersecting_boxes_and_rejects_outside() {
         let camera = Camera {

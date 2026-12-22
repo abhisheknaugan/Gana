@@ -2201,6 +2201,11 @@
             "name": "Edit and validate scene camera position and angles",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#scene_camera_numeric_edits_validate_and_undo"
+          },
+          {
+            "name": "Display the authored camera frustum in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/math.rs#camera_frustum_gizmo_keeps_shape_at_vertical_pitch"
           }
         ]
       },
