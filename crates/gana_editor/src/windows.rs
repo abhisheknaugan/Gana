@@ -2046,6 +2046,16 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphDelete
         | Command::GraphIncrease
         | Command::GraphDecrease => graph_command(hwnd, e, command),
+        Command::PlayCinematicTimeline => {
+            stop_scene_audio();
+            e.start_cinematic_play();
+            if e.play.is_some() {
+                unsafe {
+                    SetTimer(hwnd, 3, 16, 0);
+                }
+            }
+        }
+        Command::StopCinematicCamera => e.stop_cinematic_camera(),
         Command::PlayScene => {
             stop_scene_audio();
             e.start_play();
@@ -5649,6 +5659,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 } else {
                     let events = play.drain_trigger_events();
                     let signals = play.drain_graph_signals();
+                    let cinematic_events = play.drain_cinematic_events();
                     if let Some(event) = events.last() {
                         e.status = format!(
                             "Trigger {}: {} object {}",
@@ -5662,6 +5673,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         );
                     } else if let Some(signal) = signals.last() {
                         e.status = format!("Graph signal {signal}");
+                    } else if let Some(event) = cinematic_events.last() {
+                        e.status = format!("Cinematic marker | {}", event.name);
                     }
                 }
                 e.update_play_camera();

@@ -3785,6 +3785,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#cinematic_editor_round_trip_preserves_markers_on_invalid_load"
           },
           {
+            "name": "Play authored cinematic timelines in editor sessions",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#cinematic_play_uses_track_and_returns_to_player_camera"
+          },
+          {
             "name": "Sample camera keys with linear or smooth interpolation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"

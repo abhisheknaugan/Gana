@@ -105,6 +105,8 @@ pub enum Command {
     EditCinematicMarkerTime,
     SaveCinematicTimeline,
     LoadCinematicTimeline,
+    PlayCinematicTimeline,
+    StopCinematicCamera,
     ToggleCameraSequencePlayback,
     EditCameraSequence(usize),
     SaveCameraSequence,
@@ -342,7 +344,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 364] = [
+pub static COMMANDS: [(Command, &str, &str); 366] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -689,6 +691,12 @@ pub static COMMANDS: [(Command, &str, &str); 364] = [
         "Load cinematic timeline",
         "",
     ),
+    (
+        Command::PlayCinematicTimeline,
+        "Play cinematic timeline",
+        "",
+    ),
+    (Command::StopCinematicCamera, "Stop cinematic camera", ""),
     (Command::SaveCameraSequence, "Save camera sequence", ""),
     (Command::LoadCameraSequence, "Load camera sequence", ""),
     (Command::CaptureCameraKey, "Capture camera sequence key", ""),
@@ -1287,6 +1295,7 @@ pub struct Editor {
     pub camera_keys: Vec<gana_runtime::CameraKey>,
     pub cinematic_markers: Vec<gana_runtime::TimelineEvent>,
     pub cinematic_duration: f64,
+    cinematic_return_angles: Option<(f32, f32)>,
     pub camera_interpolation: gana_runtime::CameraInterpolation,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
@@ -1396,6 +1405,7 @@ impl Default for Editor {
             camera_keys: Vec::new(),
             cinematic_markers: Vec::new(),
             cinematic_duration: 0.,
+            cinematic_return_angles: None,
             camera_interpolation: gana_runtime::CameraInterpolation::Linear,
             play_rig: Default::default(),
             play_tick: None,
@@ -2428,6 +2438,39 @@ impl Editor {
         gana_runtime::CinematicTimeline::new(camera, self.cinematic_markers.clone(), duration)
     }
 
+    pub fn start_cinematic_play(&mut self) {
+        if self.play.is_some() {
+            self.status = "Stop Play before starting a cinematic".into();
+            return;
+        }
+        let timeline = match self.cinematic_timeline() {
+            Ok(timeline) => timeline,
+            Err(error) => {
+                self.status = error;
+                return;
+            }
+        };
+        self.start_play();
+        if let Some(play) = &mut self.play {
+            self.cinematic_return_angles = Some((self.camera.yaw, self.camera.pitch));
+            play.start_cinematic(timeline, false);
+            self.update_play_camera();
+            self.status = "Cinematic playing".into();
+        }
+    }
+
+    pub fn stop_cinematic_camera(&mut self) {
+        if let Some(play) = &mut self.play {
+            play.stop_cinematic();
+            if let Some((yaw, pitch)) = self.cinematic_return_angles.take() {
+                self.camera.yaw = yaw;
+                self.camera.pitch = pitch;
+            }
+            self.update_play_camera();
+            self.status = "Cinematic camera stopped".into();
+        }
+    }
+
     pub fn load_cinematic_timeline(&mut self, text: &str) -> Result<(), String> {
         let timeline = gana_runtime::CinematicTimeline::decode(text)?;
         self.camera_keys = timeline.camera().keys().to_vec();
@@ -2633,6 +2676,7 @@ impl Editor {
     }
 
     pub fn stop_play(&mut self) {
+        self.cinematic_return_angles = None;
         if self.play.take().is_some() {
             self.scene_particles = None;
             self.particle_instances.clear();
@@ -7718,6 +7762,40 @@ mod tests {
         assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
         editor.delete();
         assert!(editor.scene.mesh_ray_colliders.is_empty());
+    }
+
+    #[test]
+    fn cinematic_play_uses_track_and_returns_to_player_camera() {
+        let mut editor = Editor::default();
+        editor.camera.position = V3(0., 2., 0.);
+        editor.camera.yaw = 1.;
+        editor.camera.pitch = 0.3;
+        editor.capture_camera_key();
+        editor.camera.position = V3(10., 2., 0.);
+        editor.capture_camera_key();
+        editor.preview_camera_sequence_at(0.5);
+        editor.add_cinematic_marker();
+        editor.start_cinematic_play();
+        assert!(editor.play.is_some());
+        assert_eq!(editor.camera.position, V3(0., 2., 0.));
+        let play = editor.play.as_mut().unwrap();
+        for _ in 0..30 {
+            play.advance(1. / 60.).unwrap();
+        }
+        let markers = play.drain_cinematic_events();
+        assert_eq!(markers.len(), 1);
+        editor.update_play_camera();
+        assert_eq!(editor.camera.position, V3(5., 2., 0.));
+        editor.stop_cinematic_camera();
+        assert!(editor
+            .play
+            .as_ref()
+            .unwrap()
+            .cinematic_pose()
+            .unwrap()
+            .is_none());
+        editor.stop_play();
+        assert!(editor.play.is_none());
     }
 
     #[test]
