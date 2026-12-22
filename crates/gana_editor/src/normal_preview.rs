@@ -76,6 +76,7 @@ uniform int has_normal;
 uniform vec4 base_color;
 uniform vec3 emissive;
 uniform int linear_output;
+uniform int water_surface;
 uniform float roughness;
 uniform float metallic;
 uniform float normal_scale;
@@ -234,8 +235,12 @@ void main() {
     }
     r = clamp(r, 0.045, 1.0);
     m = clamp(m, 0.0, 1.0);
-    vec3 f0 = mix(vec3(0.04), color, m);
+    vec3 f0 = water_surface != 0 ? vec3(0.02) : mix(vec3(0.04), color, m);
     float nv = max(dot(n, view), 0.0);
+    if (water_surface != 0) {
+        float fresnel = 0.02 + 0.98 * pow(clamp(1.0 - nv, 0.0, 1.0), 5.0);
+        alpha += (1.0 - alpha) * fresnel * alpha;
+    }
     vec3 direct = direct_brdf(n, view, light, color, f0, r, m) * light_intensity * shadow;
     for (int i = 0; i < 4; ++i) {
         if (i >= point_count) break;
@@ -340,6 +345,7 @@ struct Api {
     base_color: i32,
     emissive: i32,
     linear_output: i32,
+    water_surface: i32,
     roughness: i32,
     metallic: i32,
     normal_scale: i32,
@@ -524,6 +530,7 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         base_color: loc("base_color"),
         emissive: loc("emissive"),
         linear_output: loc("linear_output"),
+        water_surface: loc("water_surface"),
         roughness: loc("roughness"),
         metallic: loc("metallic"),
         normal_scale: loc("normal_scale"),
@@ -720,6 +727,7 @@ pub fn enable_mode(
         unsafe {
             (api.use_program)(api.program);
             (api.uniform1i)(api.linear_output, i32::from(crate::bloom::linear_output()));
+            (api.uniform1i)(api.water_surface, 0);
             if let Some(id) = textures.normal_id {
                 (api.active_texture)(0x84c1);
                 glBindTexture(0x0de1, id);
@@ -854,6 +862,26 @@ pub fn enable_mode(
     } else {
         API.with(update)
     }
+}
+
+pub fn water_surface_supported() -> bool {
+    API.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .and_then(|api| api.as_ref())
+            .is_some_and(|api| api.water_surface >= 0)
+    })
+}
+
+/// Set the water shading mode for the currently enabled non-instanced preview.
+pub fn set_water_surface() {
+    API.with(|cell| {
+        if let Some(Some(api)) = cell.borrow().as_ref() {
+            unsafe {
+                (api.uniform1i)(api.water_surface, 1);
+            }
+        }
+    });
 }
 
 pub fn enable_depth_instances() -> bool {

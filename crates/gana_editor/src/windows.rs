@@ -4372,7 +4372,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             let clear = difference(0, 1);
                             let opaque = difference(0, 2);
                             println!("Water alpha smoke - default vs clear {clear}, default vs opaque {opaque}");
-                            if clear < 100 || opaque < 100 || glGetError() != 0 {
+                            if clear < 100 || opaque < 100 || !crate::normal_preview::water_surface_supported() || glGetError() != 0 {
                                 win.smoke_error = Some("Water transparency did not render".into());
                             }
                         }

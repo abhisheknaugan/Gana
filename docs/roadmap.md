@@ -327,3 +327,5 @@ Select a dynamic box and use Toggle box buoyancy in Ctrl+P to enable water force
 WaterSurfaceIndex.submerged_fraction clips segments against finite water volumes and merges overlapping intervals. Vertical local segments use an exact wave height. Other segments use 16 subdivisions and bisection to approximate wave crossings. Box buoyancy uses this fraction, including when the box extends below the water volume. Narrow crossings between samples can be missed.
 
 Windows water defaults to 0.65 opacity in the rendering pass. Explicit object material overrides retain their own opacity. Water is sorted with other transparent objects and the default surface does not cast shadows. Object-center sorting can still produce artifacts at intersections. Refraction remains open.
+
+The Windows water shader uses a dielectric Fresnel approximation with a 0.02 normal-incidence reflectance. Viewing angle increases the default opacity toward grazing angles. The shader uses the existing analytic sky and ground lighting. Explicit zero and full opacity remain unchanged. Screen-space reflections and refraction remain open.

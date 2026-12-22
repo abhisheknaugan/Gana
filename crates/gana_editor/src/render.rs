@@ -806,6 +806,9 @@ fn draw_water_preview(
         shadow,
         false,
     );
+    if shader {
+        normal_preview::set_water_surface();
+    }
     unsafe {
         glBegin(0x0004);
     }

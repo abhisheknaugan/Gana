@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Shade water with angle-dependent Fresnel reflection",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/normal_preview.rs#water_surface_supported"
+          },
+          {
             "name": "Blend water surfaces in the Windows renderer",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#--water-alpha-smoke-test"
