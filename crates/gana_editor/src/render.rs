@@ -1546,7 +1546,10 @@ fn world(
         }
     }
     if let Some(play) = &e.play {
-        if e.play_rig.mode == gana_runtime::CameraMode::ThirdPerson {
+        if matches!(
+            e.play_rig.mode,
+            gana_runtime::CameraMode::ThirdPerson | gana_runtime::CameraMode::Scene
+        ) {
             let [x, y, z] = play.render_position();
             unsafe {
                 glBegin(LINES);

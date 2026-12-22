@@ -222,3 +222,5 @@ Windows water defaults to 0.65 opacity in the rendering pass. Explicit object ma
 Ctrl+P provides gentle, rough and flat water presets plus wave height and speed adjustments. These controls edit the shared scene field, support undo and redo, and affect both editor preview and play. PlaySession can still override its field without changing the scene.
 
 Set scene camera from view captures the current world-space camera pose. View scene camera returns the editor view to that pose. Clear scene camera removes it with undo support. These commands are available in Ctrl+P.
+
+During Play, toggle the play camera to cycle through first person, third person and the authored scene camera when available. The scene camera stays fixed in world space.

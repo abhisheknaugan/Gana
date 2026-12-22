@@ -2186,6 +2186,16 @@
             "name": "Capture and view the scene camera with undo",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#scene_camera_can_be_captured_viewed_and_undone"
+          },
+          {
+            "name": "Resolve the authored camera through the runtime rig",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/camera.rs#scene_camera_mode_uses_authored_pose"
+          },
+          {
+            "name": "Cycle the authored camera during editor play",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#play_camera_cycles_through_authored_view"
           }
         ]
       },

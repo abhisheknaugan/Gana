@@ -5,6 +5,7 @@ use gana_core::Scene;
 pub enum CameraMode {
     FirstPerson,
     ThirdPerson,
+    Scene,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,6 +86,12 @@ impl CameraRig {
         {
             return Err("Invalid camera rig".into());
         }
+        if self.mode == CameraMode::Scene {
+            return scene
+                .scene_camera
+                .ok_or("No scene camera is set".to_string())
+                .and_then(CameraPose::from_scene_camera);
+        }
         let (sy, cy) = yaw.sin_cos();
         let (sp, cp) = pitch.sin_cos();
         let forward = [sy * cp, sp, cy * cp];
@@ -138,6 +145,33 @@ impl CameraRig {
 mod tests {
     use super::*;
     use gana_core::{HeightField, MeshAsset, SceneObject, TerrainAsset, Transform};
+
+    #[test]
+    fn scene_camera_mode_uses_authored_pose() {
+        let camera = gana_core::SceneCamera {
+            position: [2., 3., 4.],
+            yaw: 0.5,
+            pitch: -0.2,
+        };
+        let scene = Scene {
+            scene_camera: Some(camera),
+            ..Default::default()
+        };
+        let rig = CameraRig {
+            mode: CameraMode::Scene,
+            ..Default::default()
+        };
+        let pose = rig.pose(&scene, [100.; 3], 1., 0.).unwrap();
+        assert_eq!(pose, CameraPose::from_scene_camera(camera).unwrap());
+        assert!(rig.pose(&Scene::default(), [0.; 3], 0., 0.).is_err());
+        assert!(CameraPose::from_scene_camera(gana_core::SceneCamera {
+            pitch: f32::NAN,
+            ..camera
+        })
+        .is_err());
+        let play = crate::PlaySession::new(&scene, [0.; 3]).unwrap();
+        assert_eq!(play.camera_pose(&rig, 0., 0.).unwrap(), pose);
+    }
 
     #[test]
     fn camera_rig_shortens_follow_distance_at_terrain() {

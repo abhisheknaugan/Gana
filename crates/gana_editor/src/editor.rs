@@ -2240,7 +2240,15 @@ impl Editor {
     pub fn update_play_camera(&mut self) {
         if let Some(play) = &self.play {
             match play.camera_pose(&self.play_rig, self.camera.yaw, self.camera.pitch) {
-                Ok(pose) => self.camera.position = V3::from(pose.position),
+                Ok(pose) => {
+                    self.camera.position = V3::from(pose.position);
+                    if self.play_rig.mode == gana_runtime::CameraMode::Scene {
+                        if let Some(camera) = self.scene.scene_camera {
+                            self.camera.yaw = camera.yaw;
+                            self.camera.pitch = camera.pitch;
+                        }
+                    }
+                }
                 Err(error) => self.status = error,
             }
         }
@@ -2250,7 +2258,8 @@ impl Editor {
         use gana_runtime::CameraMode;
         self.play_rig.mode = match self.play_rig.mode {
             CameraMode::FirstPerson => CameraMode::ThirdPerson,
-            CameraMode::ThirdPerson => CameraMode::FirstPerson,
+            CameraMode::ThirdPerson if self.scene.scene_camera.is_some() => CameraMode::Scene,
+            CameraMode::ThirdPerson | CameraMode::Scene => CameraMode::FirstPerson,
         };
         self.update_play_camera();
     }
@@ -7238,6 +7247,23 @@ mod tests {
         let play = gana_runtime::PlaySession::new(&editor.scene, [0.; 3]).unwrap();
         let pose = play.scene_camera_pose().unwrap().unwrap();
         assert_eq!(pose.position, authored.position);
+    }
+
+    #[test]
+    fn play_camera_cycles_through_authored_view() {
+        let mut editor = Editor::default();
+        editor.set_scene_camera(false);
+        let camera = editor.scene.scene_camera.unwrap();
+        editor.start_play();
+        editor.toggle_play_camera();
+        assert_eq!(editor.play_rig.mode, gana_runtime::CameraMode::ThirdPerson);
+        editor.toggle_play_camera();
+        assert_eq!(editor.play_rig.mode, gana_runtime::CameraMode::Scene);
+        assert_eq!(editor.camera.position.array(), camera.position);
+        assert_eq!(editor.camera.yaw, camera.yaw);
+        editor.toggle_play_camera();
+        assert_eq!(editor.play_rig.mode, gana_runtime::CameraMode::FirstPerson);
+        editor.stop_play();
     }
 
     #[test]
