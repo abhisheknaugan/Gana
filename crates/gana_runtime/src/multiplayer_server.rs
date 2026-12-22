@@ -1,0 +1,224 @@
+use crate::{
+    BoxCollider, Character, ConnectionKey, Delivery, MultiplayerWorld, PlayerCommand, PlayerId,
+    ServerPeers, SessionEvent, SessionSettings, WorldStep,
+};
+use gana_core::Scene;
+use std::{collections::BTreeMap, net::SocketAddr};
+
+#[derive(Default)]
+pub struct MultiplayerPoll {
+    pub events: Vec<SessionEvent>,
+    pub rejected_commands: usize,
+    pub rejected_packets: usize,
+}
+
+pub struct MultiplayerTick {
+    pub world: WorldStep,
+    pub dropped_snapshots: usize,
+}
+
+/// Coordinates externally authenticated UDP peers with a shared world.
+/// The caller supplies authentication and schedules poll and fixed ticks.
+pub struct MultiplayerServer {
+    peers: ServerPeers,
+    world: MultiplayerWorld,
+    connections: BTreeMap<PlayerId, ConnectionKey>,
+}
+impl MultiplayerServer {
+    pub fn bind(
+        address: SocketAddr,
+        scene: &Scene,
+        colliders: &[BoxCollider],
+        settings: SessionSettings,
+        input_timeout: u32,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            peers: ServerPeers::bind(address, settings)?,
+            world: MultiplayerWorld::new(scene, colliders, input_timeout)?,
+            connections: BTreeMap::new(),
+        })
+    }
+    pub fn local_addr(&self) -> Result<SocketAddr, String> {
+        self.peers.local_addr()
+    }
+
+    /// Call after authenticating the identity and verifying the address.
+    pub fn admit_authenticated(
+        &mut self,
+        identity: u64,
+        address: SocketAddr,
+        session: u64,
+        spawn: [f32; 3],
+        now: f64,
+    ) -> Result<SessionEvent, String> {
+        Character::new(spawn)?;
+        let event = self
+            .peers
+            .admit_authenticated(identity, address, session, now)?;
+        let key = match event {
+            SessionEvent::Joined(key) => {
+                self.world.join(key.player, spawn)?;
+                key
+            }
+            SessionEvent::Reconnected(key) => key,
+            _ => unreachable!(),
+        };
+        self.connections.insert(key.player, key);
+        Ok(event)
+    }
+
+    /// Route validated commands and process connection expiry.
+    pub fn poll(&mut self, now: f64) -> Result<MultiplayerPoll, String> {
+        let poll = self.peers.poll(now)?;
+        let mut rejected_commands = 0;
+        for event in &poll.events {
+            match *event {
+                SessionEvent::Disconnected(id) => {
+                    self.connections.remove(&id);
+                }
+                SessionEvent::Left(id) => {
+                    self.connections.remove(&id);
+                    self.world.leave(id);
+                }
+                _ => {}
+            }
+        }
+        for (key, delivery) in poll.messages {
+            if self.connections.get(&key.player) != Some(&key) {
+                rejected_commands += 1;
+                continue;
+            }
+            let data = match delivery {
+                Delivery::Reliable(data) | Delivery::Unreliable(data) => data,
+            };
+            if PlayerCommand::decode(&data)
+                .and_then(|command| self.world.receive_command(key.player, command))
+                .is_err()
+            {
+                rejected_commands += 1;
+            }
+        }
+        Ok(MultiplayerPoll {
+            events: poll.events,
+            rejected_commands,
+            rejected_packets: poll.rejected_packets,
+        })
+    }
+
+    /// Advance exactly one server tick and enqueue each player's own snapshot.
+    pub fn tick(&mut self) -> Result<MultiplayerTick, String> {
+        let world = self.world.tick()?;
+        let mut dropped_snapshots = 0;
+        for (id, snapshot) in &world.players {
+            if let Some(&key) = self.connections.get(id) {
+                if self
+                    .peers
+                    .queue_unreliable(key, &snapshot.encode()?)
+                    .is_err()
+                {
+                    dropped_snapshots += 1;
+                }
+            }
+        }
+        Ok(MultiplayerTick {
+            world,
+            dropped_snapshots,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DatagramPeer, DatagramSocket, InputFrame, NetworkInput, PlayerSnapshot};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn shared_server_routes_two_clients_and_returns_snapshots() {
+        let mut server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &Scene::default(),
+            &[],
+            SessionSettings::default(),
+            3,
+        )
+        .unwrap();
+        let address = server.local_addr().unwrap();
+        let sockets = [
+            DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap(),
+            DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap(),
+        ];
+        let mut clients = [
+            DatagramPeer::new(11).unwrap(),
+            DatagramPeer::new(12).unwrap(),
+        ];
+        for i in 0..2 {
+            server
+                .admit_authenticated(
+                    i as u64 + 1,
+                    sockets[i].local_addr().unwrap(),
+                    11 + i as u64,
+                    [i as f32 * 10., 0., 0.],
+                    0.,
+                )
+                .unwrap();
+            let command = PlayerCommand {
+                input: NetworkInput {
+                    sequence: 1,
+                    frame: InputFrame {
+                        movement: [if i == 0 { 1. } else { -1. }, 0.],
+                        ..Default::default()
+                    },
+                },
+                yaw: 0.,
+                pitch: 0.,
+            };
+            clients[i]
+                .queue_reliable(&command.encode().unwrap())
+                .unwrap();
+            while let Some(packet) = clients[i].poll_send(0.).unwrap() {
+                sockets[i].send(&packet, address).unwrap();
+            }
+        }
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(5);
+        let mut buffer = [0u8; 2048];
+        while clients.iter().any(|c| c.pending_reliable() != 0) && Instant::now() < deadline {
+            let now = start.elapsed().as_secs_f64();
+            server.poll(now).unwrap();
+            for i in 0..2 {
+                while let Some((n, _)) = sockets[i].receive(&mut buffer).unwrap() {
+                    clients[i].receive(&buffer[..n], now).unwrap();
+                }
+                while let Some(packet) = clients[i].poll_send(now).unwrap() {
+                    sockets[i].send(&packet, address).unwrap();
+                }
+            }
+            std::thread::yield_now();
+        }
+        assert!(clients.iter().all(|c| c.pending_reliable() == 0));
+        let tick = server.tick().unwrap();
+        assert_eq!(tick.dropped_snapshots, 0);
+        let mut snapshots = [None; 2];
+        while snapshots.iter().any(Option::is_none) && Instant::now() < deadline {
+            let now = start.elapsed().as_secs_f64();
+            server.poll(now).unwrap();
+            for i in 0..2 {
+                while let Some((n, _)) = sockets[i].receive(&mut buffer).unwrap() {
+                    for delivery in clients[i].receive(&buffer[..n], now).unwrap() {
+                        let Delivery::Unreliable(data) = delivery else {
+                            panic!()
+                        };
+                        snapshots[i] = Some(PlayerSnapshot::decode(&data).unwrap());
+                    }
+                }
+            }
+            std::thread::yield_now();
+        }
+        let [Some(a), Some(b)] = snapshots else {
+            panic!("Missing snapshots")
+        };
+        assert_eq!((a.processed_input, b.processed_input), (1, 1));
+        assert!(a.position[0] > 0. && b.position[0] < 10.);
+    }
+}

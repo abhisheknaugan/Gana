@@ -81,6 +81,10 @@ impl ServerPeers {
         self.peer_mut(key)?.transport.queue_reliable(data)
     }
 
+    pub fn queue_unreliable(&mut self, key: ConnectionKey, data: &[u8]) -> Result<(), String> {
+        self.peer_mut(key)?.transport.queue_unreliable(data)
+    }
+
     /// Queue the next bounded portion of this client's snapshot.
     pub fn pump_snapshot(
         &mut self,

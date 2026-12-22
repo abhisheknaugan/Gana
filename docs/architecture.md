@@ -983,3 +983,5 @@ Shared world ticks dispatch generic graph interactions in player ID order. World
 MultiplayerWorld accepts validated per-player view directions for interaction raycasts. Visible, reachable objects receive graph and audio interactions. View direction is supplied by the server caller and is not yet in NetworkInput.
 
 PlayerCommand adds bounded quantized yaw and pitch to NetworkInput. MultiplayerWorld accepts a view only when the associated input sequence is newer.
+
+MultiplayerServer coordinates ServerPeers and MultiplayerWorld. It routes sequenced commands and queues each connected player's own snapshot. Callers provide authentication and schedule polling and fixed ticks.
