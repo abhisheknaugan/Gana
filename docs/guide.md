@@ -300,3 +300,5 @@ Use advance_network_tick with the frame returned by InputInbox::tick. The server
 Create a PlayerAuthority for a single scene player, feed decoded NetworkInput values and call tick at 60 Hz. The returned PlayerState includes the processed input sequence.
 
 Convert a PlayerState to PlayerSnapshot and encode it for transport. Decode and validate it before applying movement state for reconciliation.
+
+Use PlayerPrediction::predict to obtain the input to send. Pass newer decoded PlayerSnapshot values to reconcile with the same movement step used for prediction.

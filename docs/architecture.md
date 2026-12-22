@@ -971,3 +971,5 @@ PlaySession::advance_network_tick accepts validated world-space input for one fi
 PlayerAuthority owns one PlaySession and an input inbox. A successful fixed tick advances the processed input acknowledgement and exposes the resulting character state. Multiple players in a shared collision world still need a world coordinator.
 
 PlayerSnapshot serializes tick, processed input, position, vertical velocity and grounded state. It rejects nonfinite values and preserves local character configuration when applied.
+
+PlayerPrediction quantizes input before local simulation and rejects stale authoritative ticks. Reconciliation replays unacknowledged inputs using the caller's deterministic movement step.

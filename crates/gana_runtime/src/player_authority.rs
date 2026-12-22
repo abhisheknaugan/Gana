@@ -1,4 +1,4 @@
-use crate::{Character, InputInbox, NetworkInput, PlaySession};
+use crate::{Character, InputFrame, InputInbox, NetworkInput, PlaySession, PredictionBuffer};
 use gana_core::Scene;
 
 /// Fixed-tick authority for one player in a scene session.
@@ -86,6 +86,58 @@ impl PlayerSnapshot {
     }
 }
 
+/// Client movement prediction with wire-quantized inputs and snapshot ordering.
+pub struct PlayerPrediction {
+    buffer: PredictionBuffer<Character, InputFrame>,
+    last_tick: u64,
+}
+impl PlayerPrediction {
+    pub fn new(character: Character, capacity: usize) -> Result<Self, String> {
+        Ok(Self {
+            buffer: PredictionBuffer::new(character, capacity)?,
+            last_tick: 0,
+        })
+    }
+    pub fn character(&self) -> &Character {
+        self.buffer.state()
+    }
+    pub fn pending(&self) -> usize {
+        self.buffer.pending()
+    }
+
+    /// Predict the exact quantized frame sent over the wire.
+    pub fn predict(
+        &mut self,
+        frame: InputFrame,
+        step: impl FnOnce(&Character, &InputFrame) -> Result<Character, String>,
+    ) -> Result<NetworkInput, String> {
+        let canonical = NetworkInput::decode(&NetworkInput { sequence: 1, frame }.encode()?)?.frame;
+        let sequence = self.buffer.predict(canonical, step)?;
+        Ok(NetworkInput {
+            sequence,
+            frame: canonical,
+        })
+    }
+
+    /// Replay unacknowledged inputs after a newer authoritative snapshot.
+    pub fn reconcile(
+        &mut self,
+        snapshot: PlayerSnapshot,
+        step: impl FnMut(&Character, &InputFrame) -> Result<Character, String>,
+    ) -> Result<usize, String> {
+        if snapshot.tick <= self.last_tick {
+            return Err("Stale player snapshot".into());
+        }
+        let mut character = self.buffer.state().clone();
+        snapshot.apply_to(&mut character)?;
+        let replayed = self
+            .buffer
+            .reconcile(snapshot.processed_input, character, step)?;
+        self.last_tick = snapshot.tick;
+        Ok(replayed)
+    }
+}
+
 impl PlayerAuthority {
     pub fn new(scene: &Scene, spawn: [f32; 3], input_timeout: u32) -> Result<Self, String> {
         Ok(Self {
@@ -130,6 +182,44 @@ impl PlayerAuthority {
 mod tests {
     use super::*;
     use crate::InputFrame;
+
+    #[test]
+    fn prediction_replays_quantized_inputs_and_rejects_stale_snapshots() {
+        let step = |c: &Character, frame: &InputFrame| {
+            let mut next = c.clone();
+            next.position[0] += frame.movement[0];
+            Ok(next)
+        };
+        let mut prediction = PlayerPrediction::new(Character::new([0.; 3]).unwrap(), 4).unwrap();
+        let frame = InputFrame {
+            movement: [0.3, 0.4],
+            ..Default::default()
+        };
+        let first = prediction.predict(frame, step).unwrap();
+        let second = prediction.predict(frame, step).unwrap();
+        let snapshot = PlayerSnapshot {
+            tick: 1,
+            processed_input: first.sequence,
+            position: [10., 0., 0.],
+            vertical_velocity: 0.,
+            grounded: true,
+        };
+        assert_eq!(prediction.reconcile(snapshot, step).unwrap(), 1);
+        assert_eq!(prediction.pending(), 1);
+        assert!((prediction.character().position[0] - 10. - second.frame.movement[0]).abs() < 1e-5);
+        assert!(prediction.reconcile(snapshot, step).is_err());
+        assert!(prediction
+            .reconcile(
+                PlayerSnapshot {
+                    tick: 2,
+                    processed_input: 99,
+                    ..snapshot
+                },
+                step
+            )
+            .is_err());
+        assert_eq!(prediction.pending(), 1);
+    }
 
     #[test]
     fn player_snapshot_round_trips_and_rejects_invalid_values() {
