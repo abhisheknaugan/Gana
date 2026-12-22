@@ -267,3 +267,7 @@ Moving particle emitters sample a linear world-space path at each 120 Hz particl
 The particle Motion tab exposes inherited emitter velocity from 0 to 2. A value of 1 preserves the previous behavior. Scene format 37 stores nondefault values and older scenes load with 1. New particles and bursts use the scaled velocity.
 
 The particle Setup tab exposes an emission radius from 0 to 10000 world units. Zero preserves point emission and its random sequence. Positive radii sample uniformly within a sphere using the seeded generator. Scene format 38 stores nonzero radii and older scenes default to zero.
+
+## Baked decals
+
+The core can bake a projector onto a source mesh in source-local coordinates. The result preserves projected UVs, a material and an optional texture. A small normal offset reduces depth fighting. Bakes reject empty projections and invalid limits. The untextured option uses a white texture so UVs survive scene serialization. Live projection and automatic rebaking remain open.

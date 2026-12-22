@@ -42,7 +42,7 @@ pub use audio::{
     MAX_AUDIO_EMITTERS, MAX_SCENE_AUDIO_SAMPLES,
 };
 pub use collider::{BoxBody, BoxCollider};
-pub use decal::{project_decal, DecalGeometry};
+pub use decal::{bake_decal, project_decal, DecalBakeSettings, DecalGeometry};
 pub use depth_pyramid::{DepthPyramid, ScreenBounds};
 pub use light_probes::{LightProbe, ProbeGrid};
 pub use lighting::{

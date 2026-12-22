@@ -55,3 +55,5 @@ The particle runtime provides seeded CPU emitters with stop, resume and restart 
 Scene format 38 stores optional soft particle sprites, inherited velocity and emission radius alongside emitter settings. The runtime can play scene particle emitters from their world transforms. Windows play renders camera-facing particle quads. The FX inspector exposes setup, motion and color settings with validation and undo. Full visual authoring and production GPU particles remain in development.
 
 Run the streamed gameplay integration scenario with `cargo test -p gana_runtime --test streamed_gameplay`.
+
+Projected decals can be baked into local-space meshes with material and texture bindings. Live projection remains in development.

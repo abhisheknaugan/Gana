@@ -3295,6 +3295,11 @@
             "evidence": "crates/gana_core/src/decal.rs#clips_projected_triangles_to_uv_bounds"
           },
           {
+            "name": "Bake projected decals into textured local-space meshes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/decal.rs#baked_decal_preserves_uvs_material_and_texture"
+          },
+          {
             "name": "Implement, test and document Decals",
             "status": "todo"
           }

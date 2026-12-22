@@ -124,9 +124,94 @@ pub fn project_decal(
     Ok(out)
 }
 
+/// Settings for baking a projector onto a source mesh in source-local coordinates.
+#[derive(Clone, Debug)]
+pub struct DecalBakeSettings {
+    pub projector: Affine,
+    pub half_size: [f32; 3],
+    pub min_facing: f32,
+    pub surface_offset: f32,
+    pub triangle_limit: usize,
+    pub material: crate::Material,
+    pub texture: Option<crate::Texture>,
+}
+
+/// Bake a local-space decal mesh that can be parented to the source object.
+pub fn bake_decal(source: &Mesh, settings: &DecalBakeSettings) -> Result<Mesh, String> {
+    if !settings.surface_offset.is_finite() || !(0. ..=0.1).contains(&settings.surface_offset) {
+        return Err("Invalid decal surface offset".into());
+    }
+    settings.material.validate()?;
+    let geometry = project_decal(
+        source,
+        Affine::default(),
+        settings.projector,
+        settings.half_size,
+        settings.min_facing,
+        settings.triangle_limit,
+    )?;
+    if geometry.triangles.is_empty() {
+        return Err("Decal does not overlap a facing surface".into());
+    }
+    let positions = geometry
+        .positions
+        .into_iter()
+        .zip(&geometry.normals)
+        .map(|(p, n)| std::array::from_fn(|i| p[i] + n[i] * settings.surface_offset))
+        .collect();
+    let slots = vec![0; geometry.triangles.len()];
+    let mesh = Mesh::new(positions, geometry.triangles)?
+        .with_vertex_normals(geometry.normals)?
+        .with_materials(vec![settings.material], slots)?;
+    // Mesh UVs are stored with texture bindings. White preserves the material factor.
+    let texture = match &settings.texture {
+        Some(texture) => texture.clone(),
+        None => crate::Texture::new(1, 1, vec![255; 4])?,
+    };
+    mesh.with_textures(geometry.uv, vec![texture], vec![Some(0)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn baked_decal_preserves_uvs_material_and_texture() {
+        let source = Mesh::new(
+            vec![[-2., -2., 0.], [2., -2., 0.], [0., 2., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let texture = crate::Texture::new(1, 1, vec![255, 0, 0, 255]).unwrap();
+        let mut settings = DecalBakeSettings {
+            projector: Affine::default(),
+            half_size: [0.5, 0.5, 1.],
+            min_facing: 0.5,
+            surface_offset: 0.001,
+            triangle_limit: 20,
+            material: crate::Material::default(),
+            texture: Some(texture.clone()),
+        };
+        let baked = bake_decal(&source, &settings).unwrap();
+        assert!(!baked.triangles().is_empty());
+        assert_eq!(baked.textures(), &[texture]);
+        assert_eq!(baked.texcoords().len(), baked.vertices().len());
+        assert!(baked.vertices().iter().all(|v| (v[2] - 0.001).abs() < 1e-6));
+        settings.texture = None;
+        let white = bake_decal(&source, &settings).unwrap();
+        let mut scene = crate::Scene::default();
+        scene
+            .add_asset(crate::MeshAsset::new("Decal".into(), white).unwrap())
+            .unwrap();
+        assert_eq!(
+            crate::scene_io::decode(&crate::scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
+        settings.projector.translation = [20., 0., 0.];
+        assert!(bake_decal(&source, &settings).is_err());
+        settings.surface_offset = f32::NAN;
+        assert!(bake_decal(&source, &settings).is_err());
+    }
+
     #[test]
     fn clips_projected_triangles_to_uv_bounds() {
         let mesh = Mesh::new(
