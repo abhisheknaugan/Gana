@@ -909,3 +909,5 @@ The Windows water inspector exposes the same scene-wide wave controls and select
 Water previews can pause and step by 1/60 second without changing the scene. The Windows preview timer stops while paused.
 
 The Windows water pass copies the opaque viewport into a reusable floating-point texture before transparent drawing. The water shader offsets the sample by the eye-space normal, up to eight pixels. It composites the captured color with the shaded surface. Explicit zero and full opacity bypass refraction. If capture is unavailable, water uses ordinary alpha blending. The copy includes on-screen opaque geometry only. Transparent objects behind water, off-screen content and intersecting surfaces can produce artifacts. This is a screen-space approximation, with no depth-aware ray tracing or screen-space reflections.
+
+The pass also copies the opaque depth buffer. A displaced sample closer than the water fragment falls back to the undisplaced pixel, reducing foreground bleeding. This compares depth at the current water fragment and can reject valid samples on steep surfaces. It does not trace a refracted ray.

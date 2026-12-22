@@ -78,7 +78,9 @@ uniform vec3 emissive;
 uniform int linear_output;
 uniform int water_surface;
 uniform sampler2D water_background;
+uniform sampler2D water_depth;
 uniform int water_refraction;
+uniform int water_depth_debug;
 uniform vec4 water_viewport;
 uniform float water_distortion;
 uniform float roughness;
@@ -199,6 +201,13 @@ vec4 water_composite(vec3 color, float alpha, vec3 normal) {
     vec2 uv = (gl_FragCoord.xy - water_viewport.xy) / size;
     vec2 border = 0.5 / size;
     vec2 displaced = clamp(uv + normal.xy * water_distortion / size, border, 1.0 - border);
+    // Avoid pulling foreground geometry across the water silhouette.
+    float sample_depth = texture2D(water_depth, displaced).r;
+    bool rejected = sample_depth < gl_FragCoord.z - 0.00002;
+    if (water_depth_debug != 0)
+        return rejected ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0, 1.0, 0.0, 1.0);
+    if (rejected)
+        displaced = clamp(uv, border, 1.0 - border);
     vec3 background = texture2D(water_background, displaced).rgb;
     return vec4(mix(background, color, alpha), 1.0);
 }
@@ -361,7 +370,9 @@ struct Api {
     linear_output: i32,
     water_surface: i32,
     water_background: i32,
+    water_depth: i32,
     water_refraction: i32,
+    water_depth_debug: i32,
     water_viewport: i32,
     water_distortion: i32,
     roughness: i32,
@@ -550,7 +561,9 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         linear_output: loc("linear_output"),
         water_surface: loc("water_surface"),
         water_background: loc("water_background"),
+        water_depth: loc("water_depth"),
         water_refraction: loc("water_refraction"),
+        water_depth_debug: loc("water_depth_debug"),
         water_viewport: loc("water_viewport"),
         water_distortion: loc("water_distortion"),
         roughness: loc("roughness"),
@@ -905,11 +918,15 @@ pub fn set_water_surface(capture: Option<crate::water_refraction::Capture>) {
                 if let Some(capture) = capture {
                     (api.active_texture)(0x84c8);
                     glBindTexture(0x0de1, capture.texture);
+                    (api.active_texture)(0x84c9);
+                    glBindTexture(0x0de1, capture.depth);
                     (api.active_texture)(0x84c0);
                     (api.uniform1i)(api.water_background, 8);
+                    (api.uniform1i)(api.water_depth, 9);
                     let [x, y, w, h] = capture.viewport;
                     (api.uniform4f)(api.water_viewport, x, y, w, h);
                     (api.uniform1f)(api.water_distortion, capture.distortion_pixels);
+                    (api.uniform1i)(api.water_depth_debug, i32::from(capture.depth_debug));
                 }
             }
         }

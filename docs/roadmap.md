@@ -332,6 +332,8 @@ The Windows water shader uses a dielectric Fresnel approximation with a 0.02 nor
 
 Windows water now samples a copy of the opaque viewport for screen-space refraction. Depth-aware refraction and screen-space reflections remain open.
 
+Foreground depth rejection now falls back to the original pixel when the displaced sample is in front of the water. Refracted ray tracing and screen-space reflections remain open.
+
 Scene format 42 optionally stores a validated water wave field shared by the scene. Older scenes use the gentle preset. World splitting preserves the field in global scene data. Wave directions are normalized on input.
 
 Ctrl+P provides gentle, rough and flat water presets plus wave height and speed adjustments. These controls edit the shared scene field, support undo and redo, and affect both editor preview and play. PlaySession can still override its field without changing the scene.

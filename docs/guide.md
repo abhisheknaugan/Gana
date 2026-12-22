@@ -208,3 +208,5 @@ Select a water surface and click Water at the top of the inspector, or search Sh
 Pause freezes the selected water preview. Step advances it by 1/60 second while paused. Resume continues playback. These controls leave the scene unchanged.
 
 Windows water refracts the visible opaque scene beneath it. Position opaque objects below the surface to see the distortion. Transparent objects and off-screen geometry are not included in the refraction.
+
+Foreground depth checks reduce color bleeding around water edges. Intersections and steep surfaces can still show artifacts.

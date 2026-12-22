@@ -4446,6 +4446,24 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 }
                             }
                         }
+                        if std::env::args().any(|a| a == "--water-depth-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            crate::water_refraction::set_depth_debug(true);
+                            crate::water_refraction::set_distortion_pixels(128.);
+                            render::draw(&win.editor, w, h, win.font);
+                            let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                            glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                            crate::water_refraction::set_depth_debug(false);
+                            crate::water_refraction::set_distortion_pixels(8.);
+                            let rejected = pixels.as_chunks::<4>().0.iter().filter(|p| p[0] > 240 && p[1] < 10 && p[2] < 10).count();
+                            let accepted = pixels.as_chunks::<4>().0.iter().filter(|p| p[1] > 240 && p[0] < 10 && p[2] < 10).count();
+                            println!("Water depth smoke - rejected {rejected}, accepted {accepted}");
+                            if rejected < 5 || accepted < 100 || glGetError() != 0 {
+                                win.smoke_error = Some("Water depth rejection did not render".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--water-refraction-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
@@ -5839,6 +5857,7 @@ pub fn run() -> Result<(), String> {
     let water_wave_smoke = std::env::args().any(|a| a == "--water-wave-smoke-test");
     let water_alpha_smoke = std::env::args().any(|a| a == "--water-alpha-smoke-test");
     let water_refraction_smoke = std::env::args().any(|a| a == "--water-refraction-smoke-test");
+    let water_depth_smoke = std::env::args().any(|a| a == "--water-depth-smoke-test");
     let water_play_smoke = std::env::args().any(|a| a == "--water-play-smoke-test");
     let particle_sprite_smoke = std::env::args().any(|a| a == "--particle-sprite-smoke-test");
     let particle_preview_smoke = std::env::args().any(|a| a == "--particle-preview-smoke-test");
@@ -6374,7 +6393,7 @@ pub fn run() -> Result<(), String> {
             editor.selected = Some(index);
         }
     }
-    if water_alpha_smoke || water_refraction_smoke {
+    if water_alpha_smoke || water_refraction_smoke || water_depth_smoke {
         editor.add_cube();
         let index = editor.selected.ok_or("Could not select smoke cube")?;
         editor.scene.objects[index].transform.position = [0., 0.1, 0.];
@@ -6386,6 +6405,13 @@ pub fn run() -> Result<(), String> {
         editor.camera.position = position;
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
+    }
+    if water_depth_smoke {
+        editor.add_cube();
+        let index = editor.selected.ok_or("Could not select foreground cube")?;
+        editor.scene.objects[index].transform.position = [0., 1.5, 3.];
+        editor.scene.objects[index].transform.scale = [3., 2., 1.];
+        editor.selected = None;
     }
     if water_play_smoke {
         editor.add_water();
@@ -6720,6 +6746,7 @@ pub fn run() -> Result<(), String> {
             || water_wave_smoke
             || water_alpha_smoke
             || water_refraction_smoke
+            || water_depth_smoke
             || water_play_smoke
             || particle_sprite_smoke
             || particle_preview_smoke
