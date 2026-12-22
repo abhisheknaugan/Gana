@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 42";
+const HEADER: &str = "gana-scene 43";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
@@ -129,6 +129,16 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
             &mut out,
             "player-start {x} {y} {z} {} {}",
             start.yaw, start.pitch
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    if let Some(camera) = scene.scene_camera {
+        camera.validate()?;
+        let [x, y, z] = camera.position;
+        writeln!(
+            &mut out,
+            "scene-camera {x} {y} {z} {} {}",
+            camera.yaw, camera.pitch
         )
         .map_err(|e| e.to_string())?;
     }
@@ -312,7 +322,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 42,
+        Some(HEADER) => 43,
+        Some("gana-scene 42") => 42,
         Some("gana-scene 41") => 41,
         Some("gana-scene 40") => 40,
         Some("gana-scene 39") => 39,
@@ -438,6 +449,24 @@ pub fn decode(text: &str) -> Result<Scene, String> {
                 .parse()
                 .map_err(|_| "Invalid mesh ray collider")?;
             scene.mesh_ray_colliders.push(id);
+            continue;
+        }
+        if version >= 43 && line.starts_with("scene-camera ") {
+            let values: Vec<_> = line.split_whitespace().skip(1).collect();
+            if scene.scene_camera.is_some() || values.len() != 5 {
+                return Err("Invalid or duplicate scene camera".into());
+            }
+            let mut numbers = [0.; 5];
+            for (number, value) in numbers.iter_mut().zip(values) {
+                *number = value.parse().map_err(|_| "Invalid scene camera")?;
+            }
+            let camera = crate::SceneCamera {
+                position: [numbers[0], numbers[1], numbers[2]],
+                yaw: numbers[3],
+                pitch: numbers[4],
+            };
+            camera.validate()?;
+            scene.scene_camera = Some(camera);
             continue;
         }
         if version >= 23 && line.starts_with("player-start ") {
@@ -965,7 +994,7 @@ mod tests {
                 !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
             })
             .map(|line| {
-                if line == "gana-scene 42" {
+                if line == "gana-scene 43" {
                     "gana-scene 28"
                 } else if line.starts_with("object ") {
                     line.split_once(" e ").map_or(line, |(prefix, _)| prefix)
@@ -1012,6 +1041,33 @@ mod tests {
             decode(&legacy).unwrap().player_hud,
             crate::PlayerHud::default()
         );
+    }
+
+    #[test]
+    fn scene_camera_round_trips_and_rejects_invalid_records() {
+        let scene = Scene {
+            scene_camera: Some(crate::SceneCamera {
+                position: [2., 3., -4.],
+                yaw: 0.75,
+                pitch: -0.2,
+            }),
+            ..Default::default()
+        };
+        let encoded = encode(&scene).unwrap();
+        assert_eq!(decode(&encoded).unwrap(), scene);
+        let record = encoded
+            .lines()
+            .find(|line| line.starts_with("scene-camera "))
+            .unwrap();
+        assert!(decode(&format!("{encoded}\n{record}\n")).is_err());
+        assert!(decode(&encoded.replace("scene-camera 2", "scene-camera NaN")).is_err());
+        let legacy = encoded
+            .lines()
+            .filter(|line| !line.starts_with("scene-camera "))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace("gana-scene 43", "gana-scene 42");
+        assert!(decode(&legacy).unwrap().scene_camera.is_none());
     }
 
     #[test]
@@ -1172,7 +1228,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 unknown 1")).is_err());
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 fxaa-high NaN")).is_err());
         let v32 = encoded
-            .replace("gana-scene 42", "gana-scene 32")
+            .replace("gana-scene 43", "gana-scene 32")
             .replace(line, "post-processing 0 2.5 1.2");
         let legacy_post = decode(&v32).unwrap().post_processing;
         assert!(!legacy_post.bloom);
@@ -1182,7 +1238,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "")).is_err());
         assert!(decode(&format!("{encoded}\n{line}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 42", "gana-scene 31")
+            .replace("gana-scene 43", "gana-scene 31")
             .replace(line, "");
         assert_eq!(decode(&legacy).unwrap().post_processing, Default::default());
         scene.post_processing.strength = -1.;
@@ -1205,7 +1261,7 @@ mod tests {
         assert!(decode(&encoded.replace(env, "")).is_err());
         assert!(decode(&format!("{encoded}\n{env}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 42", "gana-scene 30")
+            .replace("gana-scene 43", "gana-scene 30")
             .replace(env, "")
             .lines()
             .filter(|line| !line.starts_with("post-processing "))
@@ -1281,7 +1337,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "water-waves 1 1 0 NaN 1 1 0")).is_err());
         assert!(decode(&encoded.replace(line, "water-waves 17")).is_err());
         let legacy = encoded
-            .replace("gana-scene 42", "gana-scene 41")
+            .replace("gana-scene 43", "gana-scene 41")
             .replace(line, "");
         assert_eq!(
             decode(&legacy).unwrap().water_waves,

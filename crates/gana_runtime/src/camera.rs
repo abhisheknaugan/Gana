@@ -32,6 +32,19 @@ pub struct CameraPose {
     pub forward: [f32; 3],
 }
 
+impl CameraPose {
+    /// Convert an authored world-space camera to a renderable pose.
+    pub fn from_scene_camera(camera: gana_core::SceneCamera) -> Result<Self, String> {
+        camera.validate()?;
+        let (sy, cy) = camera.yaw.sin_cos();
+        let (sp, cp) = camera.pitch.sin_cos();
+        Ok(Self {
+            position: camera.position,
+            forward: [sy * cp, sp, cy * cp],
+        })
+    }
+}
+
 impl CameraRig {
     /// Follow a feet position using terrain obstruction.
     pub fn pose(

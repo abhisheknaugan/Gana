@@ -2123,6 +2123,9 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleInteractionPrompt => e.toggle_player_hud(true),
         Command::SetPlayerStart => e.set_player_start(false),
         Command::ClearPlayerStart => e.set_player_start(true),
+        Command::SetSceneCamera => e.set_scene_camera(false),
+        Command::ClearSceneCamera => e.set_scene_camera(true),
+        Command::ViewSceneCamera => e.view_scene_camera(),
         Command::ExportPlayer => {
             if let Some(parent) = choose_folder(hwnd, "Choose a parent folder for the game") {
                 let result = std::env::current_exe()

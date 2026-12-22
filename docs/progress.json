@@ -2176,6 +2176,16 @@
             "name": "Sweep terrain for follow cameras and scene sphere queries",
             "status": "done",
             "evidence": "crates/gana_runtime/src/terrain_collision.rs#sphere_cast_terrain_faces_edges_and_transforms"
+          },
+          {
+            "name": "Persist a validated scene camera with legacy scene support",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#scene_camera_round_trips_and_rejects_invalid_records"
+          },
+          {
+            "name": "Capture and view the scene camera with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#scene_camera_can_be_captured_viewed_and_undone"
           }
         ]
       },

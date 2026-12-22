@@ -917,3 +917,7 @@ Windows water also marches a reflected view ray through the captured opaque dept
 The Windows water reflection smoke includes a synthetic release benchmark of 30 synchronized full draws after 10 warmup draws. One local 1184 by 741 window run measured 0.717 ms per draw with the reflection strength at zero and 0.633 ms at one. This short run is noisy and does not establish a performance improvement. Run cargo run --release -p gana_editor -- --water-reflection-smoke-test to repeat it on the target machine.
 
 Water reflection sampling follows the viewport settings. Render scale at or below 0.8 uses eight samples. Otherwise FXAA low uses twelve and the remaining settings use sixteen. All budgets cover the same maximum ray distance. The performance, balanced and quality presets select eight, twelve and sixteen samples respectively.
+
+## Authored scene camera
+
+Scene format 43 stores one optional world-space camera pose in the global scene data, including streamed world bundles. The runtime exposes its validated pose without changing the player camera. Editor commands capture and view the pose. Camera selection and animation remain future work.

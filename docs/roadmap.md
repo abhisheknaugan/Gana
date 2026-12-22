@@ -349,3 +349,5 @@ PlaySession.raycast_scene returns the nearest hit across terrain, boxes and regi
 TerrainCollision.cast_sphere sweeps world-space spheres against heightfield triangles, including edges. It clips the swept segment to each expanded grid row before selecting columns. Initial surface penetration returns distance zero. A synthetic 257 by 257 flat terrain release benchmark measured 0.003 ms per short vertical query and 11.116 ms per long diagonal query on the development machine. Run it with cargo test -p gana_runtime --release terrain_sphere_cast_benchmark -- --ignored --nocapture. Results depend on hardware.
 
 Row clipping reduced the same synthetic long diagonal benchmark from 11.116 to 0.210 ms/query. The vertical query measured 0.002 ms/query. A 300-query comparison against mesh sweeps covers uneven, rotated and scaled terrain.
+
+A single fixed scene camera can be captured from the editor view, viewed and cleared through Ctrl+P. The runtime exposes its pose through PlaySession.scene_camera_pose. Scene format 43 stores the camera and older scenes default to none. Multiple cameras, camera animation and automatic game camera selection remain open.

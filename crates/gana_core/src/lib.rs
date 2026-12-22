@@ -148,6 +148,27 @@ impl PlayerStart {
     }
 }
 
+/// A fixed world-space camera for authored views and cinematics.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneCamera {
+    pub position: [f32; 3],
+    /// Radians, using the same view convention as PlayerStart.
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl SceneCamera {
+    pub fn validate(&self) -> Result<(), String> {
+        PlayerStart {
+            position: self.position,
+            yaw: self.yaw,
+            pitch: self.pitch,
+        }
+        .validate()
+        .map_err(|_| "Invalid scene camera".into())
+    }
+}
+
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Scene {
     pub objects: Vec<SceneObject>,
@@ -169,6 +190,7 @@ pub struct Scene {
     pub audio_zones: Vec<SceneAudioZone>,
     pub particle_emitters: Vec<SceneParticleEmitter>,
     pub player_start: Option<PlayerStart>,
+    pub scene_camera: Option<SceneCamera>,
     pub player_hud: PlayerHud,
     /// Optional versioned visual graph and editor layout, validated by the runtime.
     pub visual_graph: Option<String>,

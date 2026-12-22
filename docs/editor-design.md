@@ -220,3 +220,5 @@ Select a dynamic box and use Toggle box buoyancy in Ctrl+P to enable water force
 Windows water defaults to 0.65 opacity in the rendering pass. Explicit object material overrides retain their own opacity. Water is sorted with other transparent objects and the default surface does not cast shadows. Object-center sorting can still produce artifacts at intersections. Refraction remains open.
 
 Ctrl+P provides gentle, rough and flat water presets plus wave height and speed adjustments. These controls edit the shared scene field, support undo and redo, and affect both editor preview and play. PlaySession can still override its field without changing the scene.
+
+Set scene camera from view captures the current world-space camera pose. View scene camera returns the editor view to that pose. Clear scene camera removes it with undo support. These commands are available in Ctrl+P.

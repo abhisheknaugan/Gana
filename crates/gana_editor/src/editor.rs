@@ -99,6 +99,9 @@ pub enum Command {
     EditAudioZone(usize),
     SetPlayerStart,
     ClearPlayerStart,
+    SetSceneCamera,
+    ClearSceneCamera,
+    ViewSceneCamera,
     TogglePlayerCrosshair,
     ToggleInteractionPrompt,
     PausePlay,
@@ -324,7 +327,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 340] = [
+pub static COMMANDS: [(Command, &str, &str); 343] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -621,6 +624,9 @@ pub const COMMANDS: [(Command, &str, &str); 340] = [
     (Command::EditAudioZone(3), "Edit audio zone feedback", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
+    (Command::SetSceneCamera, "Set scene camera from view", ""),
+    (Command::ClearSceneCamera, "Clear scene camera", ""),
+    (Command::ViewSceneCamera, "View scene camera", ""),
     (
         Command::TogglePlayerCrosshair,
         "Toggle player crosshair",
@@ -2175,6 +2181,48 @@ impl Editor {
             "Player start set from view"
         }
         .into();
+    }
+
+    pub fn set_scene_camera(&mut self, clear: bool) {
+        let camera = if clear {
+            None
+        } else {
+            let camera = gana_core::SceneCamera {
+                position: self.camera.position.array(),
+                yaw: self.camera.yaw,
+                pitch: self.camera.pitch,
+            };
+            if let Err(error) = camera.validate() {
+                self.status = error;
+                return;
+            }
+            Some(camera)
+        };
+        if self.scene.scene_camera != camera {
+            self.checkpoint();
+            self.scene.scene_camera = camera;
+        }
+        self.status = if clear {
+            "Scene camera cleared"
+        } else {
+            "Scene camera set from view"
+        }
+        .into();
+    }
+
+    pub fn view_scene_camera(&mut self) {
+        let Some(camera) = self.scene.scene_camera else {
+            self.status = "No scene camera has been set".into();
+            return;
+        };
+        if let Err(error) = camera.validate() {
+            self.status = error;
+            return;
+        }
+        self.camera.position = V3::from(camera.position);
+        self.camera.yaw = camera.yaw;
+        self.camera.pitch = camera.pitch;
+        self.status = "Viewing scene camera".into();
     }
 
     pub fn advance_particles(&mut self, seconds: f64) {
@@ -7169,6 +7217,27 @@ mod tests {
         assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
         editor.delete();
         assert!(editor.scene.mesh_ray_colliders.is_empty());
+    }
+
+    #[test]
+    fn scene_camera_can_be_captured_viewed_and_undone() {
+        let mut editor = Editor::default();
+        let original = editor.camera;
+        editor.set_scene_camera(false);
+        let authored = editor.scene.scene_camera.unwrap();
+        assert_eq!(authored.position, original.position.array());
+        editor.camera.position = V3::from([9., 8., 7.]);
+        editor.camera.yaw = 0.25;
+        editor.view_scene_camera();
+        assert_eq!(editor.camera.position, original.position);
+        assert_eq!(editor.camera.yaw, original.yaw);
+        editor.set_scene_camera(true);
+        assert!(editor.scene.scene_camera.is_none());
+        editor.undo();
+        assert_eq!(editor.scene.scene_camera, Some(authored));
+        let play = gana_runtime::PlaySession::new(&editor.scene, [0.; 3]).unwrap();
+        let pose = play.scene_camera_pose().unwrap().unwrap();
+        assert_eq!(pose.position, authored.position);
     }
 
     #[test]

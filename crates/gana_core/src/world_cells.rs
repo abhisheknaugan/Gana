@@ -265,6 +265,7 @@ impl WorldSceneCells {
             visual_graph: scene.visual_graph.clone(),
             visual_ui: scene.visual_ui.clone(),
             player_start: scene.player_start,
+            scene_camera: scene.scene_camera,
             player_hud: scene.player_hud,
             ..Default::default()
         };

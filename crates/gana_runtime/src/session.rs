@@ -648,6 +648,14 @@ impl PlaySession {
         }
         Ok(pose)
     }
+
+    /// Return the optional authored camera without changing the player rig.
+    pub fn scene_camera_pose(&self) -> Result<Option<crate::CameraPose>, String> {
+        self.scene
+            .scene_camera
+            .map(crate::CameraPose::from_scene_camera)
+            .transpose()
+    }
     pub fn interaction_prompt(&self) -> Result<bool, String> {
         if !self.scene.player_hud.interaction_prompt {
             return Ok(false);
