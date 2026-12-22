@@ -190,6 +190,7 @@ pub enum Command {
     AddCube,
     AddTerrain,
     AddWater,
+    ToggleWaterWaves,
     ImportHeightmap,
     ExportHeightmap,
     SculptRaise,
@@ -303,7 +304,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 313] = [
+pub const COMMANDS: [(Command, &str, &str); 314] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -710,6 +711,11 @@ pub const COMMANDS: [(Command, &str, &str); 313] = [
     (Command::AddCube, "Add cube", ""),
     (Command::AddTerrain, "Add terrain", ""),
     (Command::AddWater, "Add water surface", ""),
+    (
+        Command::ToggleWaterWaves,
+        "Toggle selected water wave preview",
+        "",
+    ),
     (Command::ImportHeightmap, "Import heightmap", ""),
     (Command::ExportHeightmap, "Export heightmap", ""),
     (Command::SculptRaise, "Sculpt terrain raise", ""),
@@ -1044,6 +1050,35 @@ pub struct ParticlePreview {
     particles: gana_runtime::SceneParticles,
 }
 
+pub struct WaterPreview {
+    pub object: u64,
+    pub seconds: f64,
+    pub mesh: gana_core::Mesh,
+}
+
+fn preview_waves() -> &'static gana_core::WaterWaves {
+    static WAVES: std::sync::OnceLock<gana_core::WaterWaves> = std::sync::OnceLock::new();
+    WAVES.get_or_init(|| {
+        gana_core::WaterWaves::new(vec![
+            gana_core::WaterWave {
+                direction: [1., 0.3],
+                amplitude: 0.012,
+                wavelength: 0.4,
+                speed: 0.08,
+                phase: 0.,
+            },
+            gana_core::WaterWave {
+                direction: [-0.4, 1.],
+                amplitude: 0.006,
+                wavelength: 0.21,
+                speed: 0.05,
+                phase: 1.,
+            },
+        ])
+        .expect("Valid preview waves")
+    })
+}
+
 pub struct Editor {
     pub player_mode: bool,
     pub hlod_groups: Vec<gana_runtime::HlodGroup>,
@@ -1070,6 +1105,7 @@ pub struct Editor {
     pub play: Option<gana_runtime::PlaySession>,
     pub scene_particles: Option<gana_runtime::SceneParticles>,
     pub particle_preview: Option<ParticlePreview>,
+    pub water_preview: Option<WaterPreview>,
     pub particle_instances: Vec<gana_runtime::ParticleInstance>,
     pub particle_batches: Vec<gana_runtime::ParticleBatch>,
     pub play_rig: gana_runtime::CameraRig,
@@ -1170,6 +1206,7 @@ impl Default for Editor {
             play: None,
             scene_particles: None,
             particle_preview: None,
+            water_preview: None,
             particle_instances: Vec::new(),
             particle_batches: Vec::new(),
             play_rig: Default::default(),
@@ -1408,6 +1445,7 @@ impl Editor {
     }
 
     pub fn start_play(&mut self) {
+        self.water_preview = None;
         if self.play.is_some() {
             return;
         }
@@ -2318,6 +2356,7 @@ impl Editor {
     }
 
     pub fn checkpoint(&mut self) {
+        self.water_preview = None;
         self.stop_particle_preview();
         self.undo.push(EditSnapshot {
             scene: self.scene.clone(),
@@ -2354,6 +2393,7 @@ impl Editor {
             .min(self.scene.objects.len().saturating_sub(7));
     }
     pub fn undo(&mut self) {
+        self.water_preview = None;
         let selected_id = self
             .selected
             .and_then(|i| self.scene.objects.get(i))
@@ -2374,6 +2414,7 @@ impl Editor {
         }
     }
     pub fn redo(&mut self) {
+        self.water_preview = None;
         let selected_id = self
             .selected
             .and_then(|i| self.scene.objects.get(i))
@@ -2440,6 +2481,56 @@ impl Editor {
         match gana_core::HeightField::flat(33, 33, 1., 0.) {
             Ok(field) => self.add_terrain_field(field),
             Err(error) => self.status = error,
+        }
+    }
+
+    pub fn toggle_water_preview(&mut self) {
+        if self.water_preview.take().is_some() {
+            self.status = "Water wave preview stopped".into();
+            return;
+        }
+        if self.play.is_some() || self.player_mode {
+            self.status = "Water preview is available in the editor".into();
+            return;
+        }
+        let Some(object) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .filter(|o| o.mesh == Some(gana_core::water_mesh_id()))
+        else {
+            self.status = "Select a water surface first".into();
+            return;
+        };
+        match gana_core::water_wave_mesh(preview_waves(), 0., 24) {
+            Ok(mesh) => {
+                self.water_preview = Some(WaterPreview {
+                    object: object.id,
+                    seconds: 0.,
+                    mesh,
+                });
+                self.status = "Water wave preview on".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn advance_water_preview(&mut self, seconds: f64) {
+        let Some(preview) = self.water_preview.as_mut() else {
+            return;
+        };
+        if !seconds.is_finite() || !(0. ..=0.1).contains(&seconds) {
+            return;
+        }
+        let time = preview.seconds + seconds;
+        match gana_core::water_wave_mesh(preview_waves(), time, 24) {
+            Ok(mesh) => {
+                preview.seconds = time;
+                preview.mesh = mesh;
+            }
+            Err(error) => {
+                self.water_preview = None;
+                self.status = error;
+            }
         }
     }
 
@@ -6691,6 +6782,24 @@ mod tests {
         assert!(editor.scene.player_start.is_none());
         editor.undo();
         assert_eq!(editor.scene.player_start, Some(start));
+    }
+
+    #[test]
+    fn water_preview_is_temporary_and_stops_on_edits() {
+        let mut editor = Editor::default();
+        editor.toggle_water_preview();
+        assert!(editor.water_preview.is_none());
+        editor.add_water();
+        let scene = editor.scene.clone();
+        editor.toggle_water_preview();
+        assert!(editor.water_preview.is_some());
+        editor.advance_water_preview(0.1);
+        assert_eq!(editor.water_preview.as_ref().unwrap().seconds, 0.1);
+        assert_eq!(editor.scene, scene);
+        editor.advance_water_preview(f64::NAN);
+        assert_eq!(editor.water_preview.as_ref().unwrap().seconds, 0.1);
+        editor.checkpoint();
+        assert!(editor.water_preview.is_none());
     }
 
     #[test]

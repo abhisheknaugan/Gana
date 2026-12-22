@@ -2173,6 +2173,18 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::AddCube => e.add_cube(),
         Command::AddTerrain => e.add_terrain(),
         Command::AddWater => e.add_water(),
+        Command::ToggleWaterWaves => {
+            e.toggle_water_preview();
+            if e.water_preview.is_some() {
+                unsafe {
+                    SetTimer(hwnd, 12, 33, 0);
+                }
+            } else {
+                unsafe {
+                    KillTimer(hwnd, 12);
+                }
+            }
+        }
         Command::ImportHeightmap => import_heightmap(hwnd, e),
         Command::ExportHeightmap => export_heightmap(hwnd, e),
         Command::SculptRaise => e.start_terrain_sculpt(gana_core::BrushMode::Raise),
@@ -4328,6 +4340,25 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 }
                             }
                         }
+                        if std::env::args().any(|a| a == "--water-wave-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let mut images = Vec::new();
+                            for _ in 0..2 {
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                                for _ in 0..3 { win.editor.advance_water_preview(0.1); }
+                            }
+                            let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
+                                .filter(|(a,b)| a[..3] != b[..3]).count();
+                            println!("Water wave smoke - {changed} pixels changed");
+                            if changed < 100 || glGetError() != 0 {
+                                win.smoke_error = Some("Water wave preview did not render".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--particle-sprite-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
@@ -5136,6 +5167,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.right_drag = None;
                 KillTimer(hwnd, 1);
             }
+            TIMER if wp == 12 => {
+                if e.water_preview.is_some() {
+                    e.advance_water_preview(0.033);
+                    invalidate(hwnd);
+                } else {
+                    KillTimer(hwnd, 12);
+                }
+            }
             TIMER if wp == 10 => {
                 poll_scene_reimport(hwnd, e);
             }
@@ -5619,6 +5658,7 @@ pub fn run() -> Result<(), String> {
     let decal_alpha_smoke = std::env::args().any(|a| a == "--decal-alpha-smoke-test");
     let decal_smoke = std::env::args().any(|a| a == "--decal-smoke-test");
     let view_decal_smoke = std::env::args().any(|a| a == "--view-decal-smoke-test");
+    let water_wave_smoke = std::env::args().any(|a| a == "--water-wave-smoke-test");
     let particle_sprite_smoke = std::env::args().any(|a| a == "--particle-sprite-smoke-test");
     let particle_preview_smoke = std::env::args().any(|a| a == "--particle-preview-smoke-test");
     let particle_smoke = std::env::args().any(|a| a == "--particle-smoke-test");
@@ -6152,6 +6192,18 @@ pub fn run() -> Result<(), String> {
             editor.selected = Some(index);
         }
     }
+    if water_wave_smoke {
+        editor.add_water();
+        editor.toggle_water_preview();
+        if editor.water_preview.is_none() {
+            return Err("Could not start water preview".into());
+        }
+        let position = V3(10., 9., 12.);
+        let direction = (V3(0., 0.5, 0.) - position).unit();
+        editor.camera.position = position;
+        editor.camera.yaw = direction.0.atan2(direction.2);
+        editor.camera.pitch = direction.1.asin();
+    }
     if particle_inspector_smoke {
         editor.add_cube();
         editor.toggle_particle_emitter();
@@ -6457,6 +6509,7 @@ pub fn run() -> Result<(), String> {
             || decal_alpha_smoke
             || decal_smoke
             || view_decal_smoke
+            || water_wave_smoke
             || particle_sprite_smoke
             || particle_preview_smoke
             || particle_smoke

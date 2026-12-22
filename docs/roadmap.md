@@ -218,7 +218,7 @@ Increase terrain hill height, Decrease terrain hill height, Increase terrain hil
 
 Select terrain and search Draw terrain path in Ctrl+P. Click the terrain to add points. Press Enter to grade the path or Esc to cancel. Remove last path point removes the latest point. Widen terrain path and Narrow terrain path adjust the corridor width. The path changes the heightfield and supports undo.
 
-Search Add water surface in Ctrl+P to create a finite plane. Use Move, Rotate and Scale to position it and adjust its bounds and depth. Water supports scene saving and undo. The preview is currently opaque and has no animated waves or reflections.
+Search Add water surface in Ctrl+P to create a finite plane. Use Move, Rotate and Scale to position it and adjust its bounds and depth. Water supports scene saving and undo. The default surface is opaque. Select it and search Toggle selected water wave preview for temporary animation. Reflections and refraction remain open.
 
 The separate runtime crate now has fixed-step timing, action mapping and a terrain-only walking controller. Run cargo run -p gana_runtime --example walk for a headless example. Editor play mode uses the same runtime. General collision remains open.
 
@@ -307,3 +307,5 @@ The particle inspector Color tab provides shape, Import and Clear buttons. Impor
 Scene.water_wave_at samples the existing WaterWaves field in each water object's local XZ coordinates. It returns transformed surface normals and depth at a supplied time. The local volume bottom remains at Y = -1. water_at continues to query the flat surface. Wave settings are supplied by the caller.
 
 water_wave_mesh samples the same wave field into an upward-facing grid with analytic normals. The caller selects 1 to 128 segments per side. The mesh is a transient rendering result and does not retain the planar water identity.
+
+The Windows editor can preview a selected water surface with Toggle selected water wave preview in Ctrl+P. The preview uses a fixed two-wave preset and a transient 24-segment grid. It stops on edits, undo, redo and Play. The scene retains its planar water identity and the preview settings are not saved. The preview is opaque and its shadow remains planar.

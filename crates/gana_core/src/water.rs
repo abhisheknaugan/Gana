@@ -65,7 +65,7 @@ pub fn water_wave_mesh(waves: &WaterWaves, seconds: f64, segments: usize) -> Res
         .with_materials(vec![material], vec![0; count])
 }
 
-fn water_id() -> u64 {
+pub fn water_mesh_id() -> u64 {
     static ID: OnceLock<u64> = OnceLock::new();
     *ID.get_or_init(|| water_mesh().expect("Valid water mesh").content_id())
 }
@@ -100,7 +100,7 @@ impl Scene {
         let transforms = self.world_transforms()?;
         let mut best: Option<WaterHit> = None;
         for (object, world) in self.objects.iter().zip(transforms) {
-            if object.mesh != Some(water_id()) {
+            if object.mesh != Some(water_mesh_id()) {
                 continue;
             }
             let (Some(inverse), Some(normal_transform)) =

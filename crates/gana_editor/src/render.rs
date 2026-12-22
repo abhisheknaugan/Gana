@@ -782,6 +782,41 @@ fn bind_mesh_material(
     (material, shader)
 }
 
+fn draw_water_preview(
+    mesh: &gana_core::Mesh,
+    material: Material,
+    light: SceneLighting,
+    shadow: Option<shadows::Binding>,
+) {
+    let shader = normal_preview::enable(
+        normal_preview::PreviewTextures::default(),
+        material,
+        light,
+        shadow,
+        false,
+    );
+    unsafe {
+        glBegin(0x0004);
+    }
+    if !shader {
+        surface(material, 1.);
+    }
+    for triangle in mesh.triangles() {
+        for &index in triangle {
+            let index = index as usize;
+            let n = mesh.vertex_normals()[index];
+            unsafe {
+                glNormal3f(n[0], n[1], n[2]);
+            }
+            vertex(mesh.vertices()[index]);
+        }
+    }
+    unsafe {
+        glEnd();
+    }
+    normal_preview::disable();
+}
+
 fn draw_mesh(
     material_override: Option<Material>,
     asset: &gana_core::MeshAsset,
@@ -1083,6 +1118,9 @@ fn world(
     // Keep overrides and the selection outline on the individual drawing path.
     let groups = instancing::groups(visible.iter().filter_map(|&(i, asset)| {
         if terrain.contains_key(&i)
+            || e.water_preview
+                .as_ref()
+                .is_some_and(|p| p.object == e.render_scene().objects[i].id)
             || transparent_object(&e.render_scene().objects[i], asset)
             || e.play.is_none() && !e.player_mode && e.selected == Some(i)
             || e.render_scene().objects[i].material.is_some()
@@ -1134,7 +1172,14 @@ fn world(
             glPushMatrix();
             glMultMatrixf(transform.matrix().as_ptr());
         }
-        if let Some(tiles) = terrain.get(&i) {
+        if let Some(preview) = e.water_preview.as_ref().filter(|p| {
+            e.play.is_none() && !e.player_mode && p.object == e.render_scene().objects[i].id
+        }) {
+            let material = e.render_scene().objects[i]
+                .material
+                .unwrap_or(preview.mesh.materials()[0]);
+            draw_water_preview(&preview.mesh, material, light, shadow);
+        } else if let Some(tiles) = terrain.get(&i) {
             for tile in tiles {
                 if frustum.intersects(tile.mesh.bounds(), *transform) {
                     draw_mesh(e.render_scene().objects[i].material, tile, light, shadow);
