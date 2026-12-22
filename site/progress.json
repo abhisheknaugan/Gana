@@ -3211,7 +3211,12 @@
             "evidence": "crates/gana_runtime/src/particles.rs#deterministic_fixed_steps_and_bounded_capacity"
           },
           {
-            "name": "Extract conservative particle bounds with reusable instance ranges",
+            "name": "Cull and depth-sort particle batches in a reusable camera view",
+      "status": "done",
+      "evidence": "crates/gana_editor/src/particle_view.rs#culls_batches_and_sorts_visible_instances_across_emitters"
+    },
+    {
+      "name": "Extract conservative particle bounds with reusable instance ranges",
       "status": "done",
       "evidence": "crates/gana_runtime/src/scene_particles.rs#extracted_batches_match_instances_and_omit_empty_emitters"
     },

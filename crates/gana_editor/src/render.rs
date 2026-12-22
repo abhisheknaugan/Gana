@@ -26,6 +26,7 @@ struct GpuTexture {
     blocked: bool,
 }
 thread_local! {
+    static PARTICLE_VIEW: RefCell<crate::particle_view::ParticleView> = RefCell::new(Default::default());
     static TEXTURES: RefCell<HashMap<(u64, TextureUsage), GpuTexture>> = RefCell::new(HashMap::new());
     static UPLOAD: RefCell<UploadBudget> = RefCell::new(UploadBudget::new(8 * 1024 * 1024));
     static MIPS: RefCell<Option<Result<MipWorker, String>>> = const { RefCell::new(None) };
@@ -36,6 +37,10 @@ thread_local! {
     static HLOD: RefCell<crate::hlod_preview::HlodPreview> = RefCell::new(Default::default());
     static HLOD_DRAWS: Cell<usize> = const { Cell::new(0) };
     static LIGHT_HISTORY: RefCell<(LightSelection, LightSelection)> = RefCell::new(Default::default());
+}
+
+pub fn particle_view_stats() -> crate::particle_view::ParticleViewStats {
+    PARTICLE_VIEW.with(|view| view.borrow().stats())
 }
 
 pub fn terrain_draw_count() -> usize {
@@ -897,6 +902,7 @@ fn world(
     hlod: Option<&gana_runtime::HlodSelection>,
     frustum: &Frustum,
 ) {
+    PARTICLE_VIEW.with(|view| view.borrow_mut().clear());
     HLOD_DRAWS.with(|count| count.set(0));
     TERRAIN_DRAWS.with(|count| count.set(0));
     let (right, up, forward) = e.camera.basis();
@@ -1155,48 +1161,52 @@ fn world(
     }
     if e.play.is_some() && !e.particle_instances.is_empty() {
         // Camera-facing alpha quads, sorted across emitters.
-        let mut particles = Vec::new();
-        for batch in &e.particle_batches {
-            if frustum.intersects(batch.bounds, gana_core::Affine::default()) {
-                particles.extend_from_slice(&e.particle_instances[batch.range.clone()]);
+        PARTICLE_VIEW.with(|view| {
+            let mut view = view.borrow_mut();
+            view.prepare(
+                &e.particle_instances,
+                &e.particle_batches,
+                frustum,
+                e.camera.position,
+                forward,
+            );
+            if view.instances().is_empty() {
+                return;
             }
-        }
-        let eye = e.camera.position;
-        let depth = |p: &gana_runtime::ParticleInstance| (V3::from(p.position) - eye).dot(forward);
-        particles.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
-        unsafe {
-            glDisable(TEXTURE_2D);
-            glEnable(0x0be2);
-            glBlendFunc(0x0302, 0x0303);
-            glDepthMask(0);
-            glBegin(QUADS);
-        }
-        for particle in &particles {
-            let center = V3::from(particle.position);
-            let r = right * (particle.size * 0.5);
-            let u = up * (particle.size * 0.5);
             unsafe {
-                glColor4f(
-                    particle.color[0],
-                    particle.color[1],
-                    particle.color[2],
-                    particle.color[3],
-                );
+                glDisable(TEXTURE_2D);
+                glEnable(0x0be2);
+                glBlendFunc(0x0302, 0x0303);
+                glDepthMask(0);
+                glBegin(QUADS);
             }
-            for corner in [
-                center - r - u,
-                center + r - u,
-                center + r + u,
-                center - r + u,
-            ] {
-                vertex(corner.array());
+            for particle in view.instances() {
+                let center = V3::from(particle.position);
+                let r = right * (particle.size * 0.5);
+                let u = up * (particle.size * 0.5);
+                unsafe {
+                    glColor4f(
+                        particle.color[0],
+                        particle.color[1],
+                        particle.color[2],
+                        particle.color[3],
+                    );
+                }
+                for corner in [
+                    center - r - u,
+                    center + r - u,
+                    center + r + u,
+                    center - r + u,
+                ] {
+                    vertex(corner.array());
+                }
             }
-        }
-        unsafe {
-            glEnd();
-            glDepthMask(1);
-            glDisable(0x0be2);
-        }
+            unsafe {
+                glEnd();
+                glDepthMask(1);
+                glDisable(0x0be2);
+            }
+        });
     }
     if e.play.is_none() && !e.player_mode {
         if let Some(index) = e.selected_zone_index() {
@@ -2041,7 +2051,13 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         } else {
             0
         };
-        let detail = if fallback {
+        let detail = if e.play.is_some() {
+            let particles = particle_view_stats();
+            format!(
+                "Particles  /  {} visible  {} batches culled",
+                particles.visible_instances, particles.culled_batches
+            )
+        } else if fallback {
             format!("Direct fallback  /  {culled} culled")
         } else {
             format!("Occlusion  /  {culled} culled")

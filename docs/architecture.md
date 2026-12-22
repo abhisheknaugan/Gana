@@ -805,3 +805,5 @@ Run `cargo run --release -p gana_runtime --example world_traversal -- --side 12 
 The shared Windows world draw path reads the active play-session scene for geometry, visibility, materials, shadows and resource retention. Editing uses the authoring scene. Selection outlines and transform handles are restricted to editing. The `--render-snapshot-smoke-test` compares world pixels with and without an editor selection during play. This tests selection isolation, not complete editor and exported-game pixel equivalence.
 
 Scene particle extraction can return contiguous per-emitter instance ranges with conservative world bounds. Windows play tests these bounds against the camera frustum before sorting and drawing visible quads. Simulation continues offscreen. Bounds are calculated from live particles, including their billboard size.
+
+The Windows particle view reuses its instance buffer, sorts visible particles across emitters and reports visible instances and culled batches. The camera view does not alter simulation.

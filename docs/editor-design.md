@@ -162,3 +162,5 @@ Smoke modes request an initial paint even when the editor is launched hidden. Th
 The object inspector includes an Audio zone section. Add or remove a zone and edit its inner radius, outer radius, wet level and feedback. The selected zone draws two world-space spherical outlines in the editor viewport. Parent transforms move the center. Radius values remain in world units, matching runtime listener blending. The outlines are hidden during play and in exported player views.
 
 During Play, offscreen particle emitters are culled from drawing using live particle bounds. They continue simulating and can reappear when the camera returns.
+
+Enable viewport diagnostics during Play to see the visible particle count and the number of culled emitter batches.

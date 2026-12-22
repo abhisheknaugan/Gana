@@ -4132,6 +4132,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             for visible in [true, false] {
                                 if !visible { win.editor.particle_instances.clear(); }
                                 render::draw(&win.editor, w, h, win.font);
+                                if visible {
+                                    let stats = render::particle_view_stats();
+                                    if stats.visible_batches != 1 || stats.culled_batches != 1 || stats.visible_instances != 1 {
+                                        win.smoke_error = Some(format!("Unexpected particle view stats: {stats:?}"));
+                                    }
+                                }
                                 let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
                                 glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
                                 images.push(pixels);
@@ -5828,6 +5834,18 @@ pub fn run() -> Result<(), String> {
             object: 0,
             bounds: [[-1., 0., 1.], [1., 2., 3.]],
             range: 0..1,
+        });
+        editor
+            .particle_instances
+            .push(gana_runtime::ParticleInstance {
+                position: [10000., 0., 0.],
+                size: 1.,
+                color: [1.; 4],
+            });
+        editor.particle_batches.push(gana_runtime::ParticleBatch {
+            object: 1,
+            bounds: [[9999., -1., -1.], [10001., 1., 1.]],
+            range: 1..2,
         });
     }
     if audio_zone_smoke {
