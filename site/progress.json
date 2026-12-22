@@ -2076,6 +2076,11 @@
             "name": "Sweep spheres against transformed terrain triangles and edges",
             "status": "done",
             "evidence": "crates/gana_runtime/src/terrain_collision.rs#sphere_cast_terrain_faces_edges_and_transforms"
+          },
+          {
+            "name": "Clip terrain sweep rows and verify against mesh sweeps",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#row_clipping_matches_mesh_sweeps_on_uneven_terrain"
           }
         ]
       },

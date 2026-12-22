@@ -66,10 +66,10 @@ impl TerrainCollision {
             let low_y = a[1].min(b[1]) - expansion[1];
             let high_y = a[1].max(b[1]) + expansion[1];
             let (width, depth, spacing) = terrain.field.dimensions();
-            let cell_range = |axis: usize, count: usize| {
+            let cell_range = |from: f32, to: f32, padding: f32, count: usize| {
                 let offset = (count - 1) as f32 * 0.5;
-                let low = (a[axis].min(b[axis]) - expansion[axis]) / spacing + offset;
-                let high = (a[axis].max(b[axis]) + expansion[axis]) / spacing + offset;
+                let low = (from.min(to) - padding) / spacing + offset;
+                let high = (from.max(to) + padding) / spacing + offset;
                 // Include the neighboring cell when the bound lies on a grid line.
                 let first = (low.floor() as isize)
                     .saturating_sub(1)
@@ -84,8 +84,28 @@ impl TerrainCollision {
                     (z as f32 - (depth - 1) as f32 * 0.5) * spacing,
                 ])
             };
-            for z in cell_range(2, depth) {
-                for x in cell_range(0, width) {
+            for z in cell_range(a[2], b[2], expansion[2], depth) {
+                // Clip the swept center segment to this expanded row before
+                // choosing columns. Long diagonal casts then visit a strip.
+                let row_min = (z as f32 - (depth - 1) as f32 * 0.5) * spacing - expansion[2];
+                let row_max = row_min + spacing + 2. * expansion[2];
+                let dz = b[2] - a[2];
+                let (enter, exit) = if dz.abs() < 1e-8 {
+                    if a[2] < row_min || a[2] > row_max {
+                        continue;
+                    }
+                    (0., 1.)
+                } else {
+                    let t0 = (row_min - a[2]) / dz;
+                    let t1 = (row_max - a[2]) / dz;
+                    (t0.min(t1).max(0.), t0.max(t1).min(1.))
+                };
+                if enter > exit {
+                    continue;
+                }
+                let x0 = a[0] + (b[0] - a[0]) * enter;
+                let x1 = a[0] + (b[0] - a[0]) * exit;
+                for x in cell_range(x0, x1, expansion[0], width) {
                     let heights = terrain.field.heights();
                     let indices = [
                         z * width + x,
@@ -362,6 +382,56 @@ mod tests {
         assert!(terrain
             .cast_sphere([0.; 3], 0., [0., -1., 0.], 1., None)
             .is_err());
+    }
+
+    #[test]
+    fn row_clipping_matches_mesh_sweeps_on_uneven_terrain() {
+        let heights = (0..17 * 17)
+            .map(|i| ((i % 17) as f32 * 0.4).sin() * ((i / 17) as f32 * 0.3).cos())
+            .collect();
+        let field = HeightField::new(17, 17, 0.75, heights).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Ground".into(),
+            transform: Transform {
+                rotation: [12., 25., 0.],
+                scale: [1.5, 0.8, 1.],
+                ..Default::default()
+            },
+        });
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let mesh = crate::MeshCollision::from_scene(&scene, &[1]).unwrap();
+        for i in 0..300 {
+            let x = ((i * 37 % 101) as f32 - 50.) * 0.4;
+            let z = ((i * 61 % 103) as f32 - 51.) * 0.4;
+            let origin = [x, 5., z];
+            let direction = [
+                ((i * 13 % 21) as f32 - 10.) * 0.1,
+                -1.,
+                ((i * 7 % 19) as f32 - 9.) * 0.1,
+            ];
+            let a = terrain
+                .cast_sphere(origin, 0.3, direction, 20., None)
+                .unwrap();
+            let b = mesh.cast_sphere(origin, 0.3, direction, 20., None).unwrap();
+            assert_eq!(a.is_some(), b.is_some(), "query {i}");
+            if let (Some(a), Some(b)) = (a, b) {
+                assert!(
+                    (a.distance - b.distance).abs() < 0.001,
+                    "query {i}: {} vs {}",
+                    a.distance,
+                    b.distance
+                );
+            }
+        }
     }
 
     #[test]
