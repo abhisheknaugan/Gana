@@ -543,7 +543,7 @@ Camera sequences sample position, quaternion rotation and vertical field of view
 
 ## Cinematic cameras
 
-Camera sequence sampling clamps outside the key range and supports smooth or linear interpolation.
+Camera sequences support linear, smooth and time-aware cubic position interpolation with quaternion slerp. PlaySession can own an optional cinematic timeline. Its clock advances by simulated time, including paused single steps. The cinematic overrides the camera pose until explicitly stopped and holds the final pose at the end. The full pose retains field of view and roll for renderers that support them.
 
 ## Save slots
 

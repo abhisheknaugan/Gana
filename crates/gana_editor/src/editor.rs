@@ -2468,7 +2468,10 @@ impl Editor {
             match play.camera_pose(&self.play_rig, self.camera.yaw, self.camera.pitch) {
                 Ok(pose) => {
                     self.camera.position = V3::from(pose.position);
-                    if self.play_rig.mode == gana_runtime::CameraMode::Scene {
+                    if play.cinematic_pose().ok().flatten().is_some() {
+                        self.camera.yaw = pose.forward[0].atan2(pose.forward[2]);
+                        self.camera.pitch = pose.forward[1].clamp(-1., 1.).asin();
+                    } else if self.play_rig.mode == gana_runtime::CameraMode::Scene {
                         if let Some(camera) = self.scene.scene_camera {
                             self.camera.yaw = camera.yaw;
                             self.camera.pitch = camera.pitch;

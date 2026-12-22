@@ -34,13 +34,19 @@ impl CinematicTimeline {
             duration,
         })
     }
+    pub fn duration(&self) -> f64 {
+        self.duration
+    }
+
     pub fn sample(&self, time: f64) -> Result<CinematicPose, String> {
         self.camera.sample(time)
     }
 }
 
+#[derive(Clone, Debug)]
 pub struct TimelinePlayer {
     time: f64,
+    compensation: f64,
     pub playing: bool,
     pub looping: bool,
 }
@@ -48,6 +54,7 @@ impl Default for TimelinePlayer {
     fn default() -> Self {
         Self {
             time: 0.,
+            compensation: 0.,
             playing: false,
             looping: false,
         }
@@ -62,6 +69,7 @@ impl TimelinePlayer {
             return Err("Invalid timeline time".into());
         }
         self.time = time.clamp(0., timeline.duration);
+        self.compensation = 0.;
         Ok(())
     }
     /// Return markers crossed in (previous time, next time]. Seeking emits no markers.
@@ -76,7 +84,10 @@ impl TimelinePlayer {
         if !self.playing || dt == 0. {
             return Ok(Vec::new());
         }
-        let end = self.time + dt;
+        // Compensated summation keeps fixed-step markers aligned over many frames.
+        let delta = dt - self.compensation;
+        let end = self.time + delta;
+        let compensation = (end - self.time) - delta;
         if !end.is_finite() || (self.looping && end / timeline.duration > 4096.) {
             return Err("Timeline step exceeds limit".into());
         }
@@ -106,8 +117,14 @@ impl TimelinePlayer {
         }
         if self.looping {
             self.time = end.rem_euclid(timeline.duration);
+            self.compensation = if end >= timeline.duration {
+                0.
+            } else {
+                compensation
+            };
         } else {
             self.time = end;
+            self.compensation = compensation;
             if end >= timeline.duration {
                 self.playing = false;
             }

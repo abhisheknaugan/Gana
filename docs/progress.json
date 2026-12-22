@@ -3765,6 +3765,11 @@
             "evidence": "crates/gana_runtime/src/timeline.rs#timeline_fires_crossed_markers_across_loops"
           },
           {
+            "name": "Drive cinematic cameras and markers from play simulation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#session_cinematic_uses_simulated_time_and_restores_camera"
+          },
+          {
             "name": "Sample camera keys with linear or smooth interpolation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"

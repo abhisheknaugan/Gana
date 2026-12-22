@@ -10,6 +10,12 @@ use std::collections::{HashSet, VecDeque};
 const MAX_PENDING_TRIGGERS: usize = 65_536;
 const MAX_UI_EVENTS: usize = 1024;
 
+struct SessionCinematic {
+    timeline: crate::CinematicTimeline,
+    player: crate::TimelinePlayer,
+    events: Vec<crate::TimelineEvent>,
+}
+
 /// A play session owns a scene snapshot and never changes the editor scene.
 pub struct PlaySession {
     scene: Scene,
@@ -37,6 +43,7 @@ pub struct PlaySession {
     pending_ui_clicks: VecDeque<u64>,
     graph_signals: Vec<u32>,
     audio_interactions: Vec<u64>,
+    cinematic: Option<SessionCinematic>,
 }
 
 impl PlaySession {
@@ -74,6 +81,7 @@ impl PlaySession {
             pending_ui_clicks: VecDeque::new(),
             graph_signals: Vec::new(),
             audio_interactions: Vec::new(),
+            cinematic: None,
         };
         scene.validate_mesh_ray_colliders()?;
         session.set_mesh_colliders(&scene.mesh_ray_colliders)?;
@@ -606,12 +614,84 @@ impl PlaySession {
     pub fn character(&self) -> &Character {
         &self.character
     }
+    /// Start a cinematic camera override. It holds its final pose until stopped.
+    pub fn start_cinematic(&mut self, timeline: crate::CinematicTimeline, looping: bool) {
+        let mut player = crate::TimelinePlayer::default();
+        player.playing = true;
+        player.looping = looping;
+        self.cinematic = Some(SessionCinematic {
+            timeline,
+            player,
+            events: Vec::new(),
+        });
+    }
+
+    pub fn stop_cinematic(&mut self) {
+        self.cinematic = None;
+    }
+
+    pub fn set_cinematic_playing(&mut self, playing: bool) -> Result<(), String> {
+        let cinematic = self.cinematic.as_mut().ok_or("No cinematic is active")?;
+        cinematic.player.playing = playing;
+        Ok(())
+    }
+
+    pub fn seek_cinematic(&mut self, time: f64) -> Result<(), String> {
+        let cinematic = self.cinematic.as_mut().ok_or("No cinematic is active")?;
+        cinematic.player.seek(time, &cinematic.timeline)
+    }
+
+    /// Full pose including roll and vertical field of view.
+    pub fn cinematic_pose(&self) -> Result<Option<crate::CinematicPose>, String> {
+        self.cinematic
+            .as_ref()
+            .map(|c| c.timeline.sample(c.player.time()))
+            .transpose()
+    }
+
+    pub fn drain_cinematic_events(&mut self) -> Vec<crate::TimelineEvent> {
+        self.cinematic
+            .as_mut()
+            .map_or_else(Vec::new, |c| std::mem::take(&mut c.events))
+    }
+
+    fn plan_cinematic(
+        &self,
+        seconds: f64,
+    ) -> Result<Option<(crate::TimelinePlayer, Vec<crate::TimelineEvent>)>, String> {
+        let Some(cinematic) = &self.cinematic else {
+            return Ok(None);
+        };
+        let mut player = cinematic.player.clone();
+        let events = player.advance(seconds, &cinematic.timeline)?;
+        if cinematic.events.len() + events.len() > MAX_PENDING_TRIGGERS {
+            return Err("Too many pending cinematic events".into());
+        }
+        Ok(Some((player, events)))
+    }
+
+    fn commit_cinematic(
+        &mut self,
+        plan: Option<(crate::TimelinePlayer, Vec<crate::TimelineEvent>)>,
+    ) {
+        if let (Some(cinematic), Some((player, events))) = (&mut self.cinematic, plan) {
+            cinematic.player = player;
+            cinematic.events.extend(events);
+        }
+    }
+
     pub fn camera_pose(
         &self,
         rig: &crate::CameraRig,
         yaw: f32,
         pitch: f32,
     ) -> Result<crate::CameraPose, String> {
+        if let Some(pose) = self.cinematic_pose()? {
+            return Ok(crate::CameraPose {
+                position: pose.position,
+                forward: pose.rotation.rotate_vector([0., 0., 1.]),
+            });
+        }
         let dynamic = if rig.mode == crate::CameraMode::ThirdPerson {
             self.dynamics.as_ref().map(CollisionWorld::dynamic_queries)
         } else {
@@ -762,6 +842,7 @@ impl PlaySession {
         }
         let mut clock = self.clock.clone();
         let plan = clock.advance(elapsed)?;
+        let cinematic = self.plan_cinematic(plan.simulated_seconds())?;
         let water_ticks = self
             .water_ticks
             .checked_add(u64::from(plan.steps))
@@ -818,6 +899,7 @@ impl PlaySession {
             )?;
         }
         self.clock = clock;
+        self.commit_cinematic(cinematic);
         self.water_ticks = water_ticks;
         self.character = character;
         self.input = input;
@@ -843,6 +925,7 @@ impl PlaySession {
         if !self.paused {
             return Err("Pause the session before stepping".into());
         }
+        let cinematic = self.plan_cinematic(1. / 60.)?;
         let water_ticks = self
             .water_ticks
             .checked_add(1)
@@ -900,6 +983,7 @@ impl PlaySession {
         self.audio_interactions = audio_interactions;
         self.apply_bodies();
         self.water_ticks = water_ticks;
+        self.commit_cinematic(cinematic);
         self.alpha = 1.;
         Ok(())
     }
@@ -908,6 +992,71 @@ impl PlaySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_cinematic_uses_simulated_time_and_restores_camera() {
+        use crate::{
+            CameraInterpolation, CameraKey, CameraSequence, CinematicTimeline, TimelineEvent,
+        };
+        let camera = CameraSequence::new(
+            vec![
+                CameraKey {
+                    time: 0.,
+                    position: [0.; 3],
+                    rotation: Default::default(),
+                    vertical_fov: 45.,
+                },
+                CameraKey {
+                    time: 1.,
+                    position: [10., 0., 0.],
+                    rotation: Default::default(),
+                    vertical_fov: 75.,
+                },
+            ],
+            CameraInterpolation::Linear,
+        )
+        .unwrap();
+        let timeline = CinematicTimeline::new(
+            camera,
+            vec![TimelineEvent {
+                time: 0.5,
+                name: "cue".into(),
+            }],
+            1.,
+        )
+        .unwrap();
+        let mut play = PlaySession::new(&Scene::default(), [0.; 3]).unwrap();
+        let rig = crate::CameraRig::default();
+        play.start_cinematic(timeline, false);
+        for _ in 0..30 {
+            play.advance(1. / 60.).unwrap();
+        }
+        let pose = play.cinematic_pose().unwrap().unwrap();
+        assert!((pose.position[0] - 5.).abs() < 0.001);
+        assert!((pose.vertical_fov - 60.).abs() < 0.001);
+        assert_eq!(
+            play.camera_pose(&rig, 0., 0.).unwrap().position,
+            pose.position
+        );
+        assert_eq!(play.drain_cinematic_events()[0].name, "cue");
+        play.set_cinematic_playing(false).unwrap();
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(
+            play.cinematic_pose().unwrap().unwrap().position,
+            pose.position
+        );
+        play.seek_cinematic(0.25).unwrap();
+        assert!(play.drain_cinematic_events().is_empty());
+        assert!(play.seek_cinematic(f64::NAN).is_err());
+        play.set_paused(true);
+        play.set_cinematic_playing(true).unwrap();
+        play.step_once().unwrap();
+        assert!(play.cinematic_pose().unwrap().unwrap().position[0] > 2.5);
+        play.stop_cinematic();
+        assert!(play.cinematic_pose().unwrap().is_none());
+        assert!(play.set_cinematic_playing(true).is_err());
+        assert!(play.camera_pose(&rig, 0., 0.).is_ok());
+    }
 
     #[test]
     fn scene_ui_is_validated_and_available_in_play() {
