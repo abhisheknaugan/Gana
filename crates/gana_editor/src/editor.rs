@@ -103,6 +103,10 @@ pub enum Command {
     RemoveCinematicMarker,
     EditCinematicMarkerName,
     EditCinematicMarkerTime,
+    BindSceneCinematic,
+    EditSceneCinematic,
+    RemoveSceneCinematic,
+    PlaySceneCinematic,
     SaveCinematicTimeline,
     LoadCinematicTimeline,
     PlayCinematicTimeline,
@@ -345,7 +349,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 377] = [
+pub static COMMANDS: [(Command, &str, &str); 381] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -735,6 +739,26 @@ pub static COMMANDS: [(Command, &str, &str); 377] = [
     (
         Command::EditCameraSequence(12),
         "Edit selected camera key pitch degrees",
+        "",
+    ),
+    (
+        Command::BindSceneCinematic,
+        "Bind cinematic timeline to scene",
+        "",
+    ),
+    (
+        Command::EditSceneCinematic,
+        "Edit scene cinematic timeline",
+        "",
+    ),
+    (
+        Command::RemoveSceneCinematic,
+        "Remove scene cinematic timeline",
+        "",
+    ),
+    (
+        Command::PlaySceneCinematic,
+        "Play scene cinematic timeline",
         "",
     ),
     (
@@ -2516,6 +2540,62 @@ impl Editor {
         let duration = self.cinematic_duration.max(camera.duration());
         let duration = if duration > 0. { duration } else { 1. };
         gana_runtime::CinematicTimeline::new(camera, self.cinematic_markers.clone(), duration)
+    }
+
+    pub fn bind_scene_cinematic(&mut self) -> Result<(), String> {
+        let text = self.cinematic_timeline()?.encode()?;
+        if text.len() > gana_core::scene_io::MAX_SCENE_CINEMATIC_BYTES {
+            return Err("Scene cinematic exceeds size limit".into());
+        }
+        if self.scene.cinematic_timeline.as_ref() != Some(&text) {
+            self.checkpoint();
+            self.scene.cinematic_timeline = Some(text);
+        }
+        self.status = "Cinematic timeline bound to scene".into();
+        Ok(())
+    }
+
+    pub fn edit_scene_cinematic(&mut self) -> Result<(), String> {
+        let text = self
+            .scene
+            .cinematic_timeline
+            .clone()
+            .ok_or("Scene has no cinematic timeline")?;
+        self.load_cinematic_timeline(&text)
+    }
+
+    pub fn remove_scene_cinematic(&mut self) {
+        if self.scene.cinematic_timeline.is_some() {
+            self.checkpoint();
+            self.scene.cinematic_timeline = None;
+            self.status = "Scene cinematic removed".into();
+        } else {
+            self.status = "Scene has no cinematic timeline".into();
+        }
+    }
+
+    pub fn start_scene_cinematic_play(&mut self) {
+        if self.play.is_some() {
+            self.status = "Stop Play before starting a cinematic".into();
+            return;
+        }
+        if self.scene.cinematic_timeline.is_none() {
+            self.status = "Scene has no cinematic timeline".into();
+            return;
+        }
+        let (roll, fov) = (self.camera.roll, self.camera.vertical_fov);
+        self.start_play();
+        if let Some(play) = &mut self.play {
+            match play.start_scene_cinematic(false) {
+                Ok(()) => {
+                    self.cinematic_return_angles =
+                        Some((self.camera.yaw, self.camera.pitch, roll, fov));
+                    self.update_play_camera();
+                    self.status = "Scene cinematic playing".into();
+                }
+                Err(error) => self.status = error,
+            }
+        }
     }
 
     pub fn start_cinematic_play(&mut self) {
@@ -8108,6 +8188,41 @@ mod tests {
             .is_none());
         editor.stop_play();
         assert!(editor.play.is_none());
+    }
+
+    #[test]
+    fn scene_cinematic_binding_supports_undo_and_playback() {
+        let mut editor = Editor::default();
+        assert!(editor.bind_scene_cinematic().is_err());
+        editor.capture_camera_key();
+        editor.capture_camera_key();
+        editor.preview_camera_sequence_at(0.5);
+        editor.add_cinematic_marker();
+        editor.bind_scene_cinematic().unwrap();
+        let bound = editor.scene.cinematic_timeline.clone().unwrap();
+        editor.clear_camera_sequence();
+        editor.edit_scene_cinematic().unwrap();
+        assert_eq!(
+            editor.cinematic_timeline().unwrap().encode().unwrap(),
+            bound
+        );
+        editor.start_scene_cinematic_play();
+        assert!(editor
+            .play
+            .as_ref()
+            .unwrap()
+            .cinematic_pose()
+            .unwrap()
+            .is_some());
+        editor.stop_cinematic_camera();
+        editor.stop_play();
+        editor.remove_scene_cinematic();
+        assert!(editor.scene.cinematic_timeline.is_none());
+        editor.undo();
+        assert_eq!(editor.scene.cinematic_timeline.as_ref(), Some(&bound));
+        editor.redo();
+        assert!(editor.scene.cinematic_timeline.is_none());
+        assert!(editor.edit_scene_cinematic().is_err());
     }
 
     #[test]

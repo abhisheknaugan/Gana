@@ -256,3 +256,5 @@ Edit selected camera key X, Y, Z, yaw degrees or pitch degrees in Ctrl+P to adju
 Cinematic playback emits markers at time zero on its first positive advance. Seeking emits no markers and suppresses the initial cue. Loop boundaries emit the end markers followed by the next loop's zero-time markers.
 
 Scene cinematic data is stored globally and remains independent of temporary camera key editing until explicitly bound.
+
+Bind cinematic timeline to scene copies the validated temporary track into the scene with undo support. Edit scene cinematic timeline loads the bound track into the temporary editor. Remove scene cinematic timeline removes the binding.

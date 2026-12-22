@@ -244,3 +244,5 @@ Cinematic playback emits markers at time zero on its first positive advance. See
 Scene format 44 supports an optional embedded cinematic document. Older scenes load without one.
 
 Runtime integrations can call PlaySession::start_scene_cinematic to start an embedded timeline. A scene without a timeline returns an error. Playback does not start automatically.
+
+Use Bind cinematic timeline to scene in Ctrl+P after authoring a track. Save the scene to preserve it. Edit scene cinematic timeline loads it for changes. Bind again to save changes. Play scene cinematic timeline previews the saved binding.

@@ -2046,6 +2046,26 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphDelete
         | Command::GraphIncrease
         | Command::GraphDecrease => graph_command(hwnd, e, command),
+        Command::BindSceneCinematic => {
+            if let Err(error) = e.bind_scene_cinematic() {
+                e.status = error;
+            }
+        }
+        Command::EditSceneCinematic => {
+            if let Err(error) = e.edit_scene_cinematic() {
+                e.status = error;
+            }
+        }
+        Command::RemoveSceneCinematic => e.remove_scene_cinematic(),
+        Command::PlaySceneCinematic => {
+            stop_scene_audio();
+            e.start_scene_cinematic_play();
+            if e.play.is_some() {
+                unsafe {
+                    SetTimer(hwnd, 3, 16, 0);
+                }
+            }
+        }
         Command::PlayCinematicTimeline => {
             stop_scene_audio();
             e.start_cinematic_play();
