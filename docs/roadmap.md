@@ -315,3 +315,5 @@ PlaySession uses the shared gentle wave preset for water queries. Wave time adva
 The Windows play and exported-player renderer samples the play session's wave field and simulation time. Visible water instances share one transient local mesh per draw. Pausing freezes the waves and stepping advances them. The surface remains opaque and its shadow remains planar.
 
 WaterSurfaceIndex snapshots water transforms for repeated queries. Rebuild the index after moving water objects or their parents. The index preserves the same hit selection as direct scene queries. Run cargo run --release -p gana_core --example water_bench for a synthetic comparison.
+
+PlaySession caches water transforms for repeated queries. Dynamic bodies are restricted to leaf roots. If a water object is itself dynamic, queries use live scene transforms instead.

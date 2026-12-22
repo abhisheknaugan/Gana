@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Use cached water queries in play sessions",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#moving_water_uses_live_transforms"
+          },
+          {
             "name": "Index water transforms for repeated queries",
             "status": "done",
             "evidence": "crates/gana_core/src/water.rs#water_index_is_a_transform_snapshot"

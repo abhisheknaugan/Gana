@@ -16,6 +16,7 @@ pub struct PlaySession {
     clock: FixedClock,
     water_ticks: u64,
     water_waves: gana_core::WaterWaves,
+    water_index: Option<gana_core::WaterSurfaceIndex>,
     input: InputMap,
     character: Character,
     previous: [f32; 3],
@@ -46,6 +47,7 @@ impl PlaySession {
             clock: FixedClock::new(60., 8)?,
             water_ticks: 0,
             water_waves: gana_core::WaterWaves::gentle(),
+            water_index: Some(gana_core::WaterSurfaceIndex::new(scene)?),
             input: InputMap::default(),
             character: Character::new(spawn)?,
             previous: spawn,
@@ -141,6 +143,15 @@ impl PlaySession {
         if session.trigger_events.len() > MAX_PENDING_TRIGGERS {
             return Err("Too many pending trigger events".into());
         }
+        // Dynamic bodies are leaf roots, so only a water body itself can move
+        // a water surface. Fall back to live transforms in that case.
+        if session
+            .body_objects
+            .iter()
+            .any(|&(index, _)| scene.objects[index].mesh == Some(gana_core::water_mesh_id()))
+        {
+            session.water_index = None;
+        }
         if !session.body_objects.is_empty() {
             let dynamic = CollisionWorld::dynamic_queries(&dynamics);
             Self::collect_triggers(
@@ -174,8 +185,12 @@ impl PlaySession {
     }
 
     pub fn water_at(&self, point: [f32; 3]) -> Result<Option<gana_core::WaterHit>, String> {
-        self.scene
-            .water_wave_at(point, self.water_seconds(), &self.water_waves)
+        match &self.water_index {
+            Some(index) => index.water_wave_at(point, self.water_seconds(), &self.water_waves),
+            None => self
+                .scene
+                .water_wave_at(point, self.water_seconds(), &self.water_waves),
+        }
     }
 
     pub fn scene(&self) -> &Scene {
@@ -1243,6 +1258,38 @@ mod tests {
         play.step_once().unwrap();
         assert_eq!(play.graph_state().unwrap().number(0), Some(3.));
         assert_eq!(play.drain_graph_signals(), vec![7]);
+    }
+
+    #[test]
+    fn moving_water_uses_live_transforms() {
+        use gana_core::{BoxBody, BoxCollider, MeshAsset, SceneObject};
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Water".into(), gana_core::water_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Moving water".into(),
+            transform: gana_core::Transform {
+                position: [0., 3., 0.],
+                ..Default::default()
+            },
+        });
+        let collider = BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        };
+        let mut play = PlaySession::new_with_colliders(&scene, [10., 1., 0.], &[collider]).unwrap();
+        assert!(play.water_index.is_none());
+        let before = play.water_at([0., 2.5, 0.]).unwrap().unwrap().surface[1];
+        play.advance(1. / 60.).unwrap();
+        let after = play.water_at([0., 2.5, 0.]).unwrap().unwrap().surface[1];
+        assert!(after < before);
     }
 
     #[test]

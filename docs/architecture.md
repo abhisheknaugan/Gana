@@ -883,3 +883,5 @@ The Windows play and exported-player renderer samples the play session's wave fi
 WaterSurfaceIndex snapshots water transforms for repeated queries. Rebuild the index after moving water objects or their parents. The index preserves the same hit selection as direct scene queries. Run cargo run --release -p gana_core --example water_bench for a synthetic comparison.
 
 A local Windows release run of water_bench with 400 water objects and 500 queries measured 28.798 ms for direct scene queries, 0.046 ms to build the index and 0.215 ms for indexed queries. This synthetic workload uses a linear scan of cached water surfaces and includes result collection. It does not measure rendering or spatial partitioning.
+
+PlaySession caches water transforms for repeated queries. Dynamic bodies are restricted to leaf roots. If a water object is itself dynamic, queries use live scene transforms instead.
