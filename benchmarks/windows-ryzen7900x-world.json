@@ -1,0 +1,13 @@
+{
+  "name": "Windows Ryzen 9 7900X synthetic world traversal",
+  "machine": "windows-ryzen7900x-local",
+  "status": "provisional",
+  "workload": {"side": 12, "objects_per_cell": 4, "budget_bytes": 1048576},
+  "minimum_runs": 3,
+  "metrics": {
+    "elapsed": {"limit": 250, "unit": "ms", "direction": "lower"},
+    "update_p95": {"limit": 60000, "unit": "ns", "direction": "lower"},
+    "load_p95": {"limit": 1500, "unit": "us", "direction": "lower"},
+    "peak_memory": {"limit": 2048, "unit": "bytes", "direction": "lower"}
+  }
+}

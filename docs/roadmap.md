@@ -245,3 +245,5 @@ Particle runtime emitters support deterministic restart, stop and resume, conser
 Scene format 35 stores particle emitter settings and linked prefab baselines. Placement, sync, apply and revert preserve particle components and validate scene capacity. World partitioning retains emitters with their objects. Scene playback, the FX inspector and Windows play rendering are available.
 
 A repeatable streamed-gameplay test now exercises navigation, animation, physics and graph events in one scenario. Navigation and animation are coordinated by the test harness; automatic runtime integration remains open.
+
+A provisional Windows Ryzen 9 7900X budget checks median results for repeated synthetic world traversal runs. Representative GPU, full-game and cross-hardware budgets remain open.

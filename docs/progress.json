@@ -3929,6 +3929,11 @@
       {
         "name": "Large-world benchmarks",
         "checks": [
+          {
+            "name": "Check repeated synthetic traversal measurements against a provisional reference budget",
+            "status": "done",
+            "evidence": "tools/test_check_budgets.py#test_median_ignores_one_slow_run"
+          },
             {
               "name": "Measure disk-backed world traversal and compare workloads",
               "status": "done",

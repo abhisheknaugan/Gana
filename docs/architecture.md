@@ -793,3 +793,9 @@ Windows play and the exported player extract scene particle instances and render
 ## Streamed gameplay integration test
 
 The streamed_gameplay integration test loads a disk-backed cell, runs a play session with a collider-triggered visual graph and dynamic box, advances a navigation agent and animation machine, then unloads and reloads the cell. The test harness coordinates navigation and animation explicitly. It does not establish automatic AI-to-physics or animation-to-scene synchronization. Run `cargo test -p gana_runtime --test streamed_gameplay`.
+
+## Provisional reference performance budget
+
+The Windows Ryzen 9 7900X profile in `benchmarks/windows-ryzen7900x-world.json` covers only the synthetic 144-cell traversal with four objects per cell and a 1 MiB decoded-cell budget. Three local release runs measured 151.5-152.9 ms elapsed, 16.9-21.5 us p95 update, 553-588 us p95 load and 1280 bytes peak estimated cell memory. The limits include headroom for scheduling and filesystem variation. These measurements exclude rendering, bundle creation and total process memory.
+
+Run `cargo run --release -p gana_runtime --example world_traversal -- --side 12 --objects 4 --budget-kib 1024` at least three times on the reference machine, saving each JSON stdout to a separate file. Run `python tools/check_budgets.py benchmarks/windows-ryzen7900x-world.json run1.json run2.json run3.json --machine windows-ryzen7900x-local` to check metric medians. The machine label is supplied by the operator and is not verified automatically. Use a separate profile for different hardware or workloads. This is not a Gana 1.0 hardware specification or a GPU performance budget.

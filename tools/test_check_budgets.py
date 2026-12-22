@@ -1,0 +1,54 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from check_budgets import check_budget, read_budget
+
+
+class BudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.profile = {
+            "machine": "test", "workload": {"side": 2}, "minimum_runs": 3,
+            "metrics": {"time": {"limit": 10, "unit": "ms", "direction": "lower"}},
+        }
+
+    def sample(self, value, workload=None, unit="ms"):
+        path = self.root / f"sample-{len(list(self.root.iterdir()))}.json"
+        path.write_text(json.dumps({"workload": workload or {"side": 2}, "metrics": {
+            "time": {"value": value, "unit": unit, "direction": "lower"}
+        }}), encoding="utf-8-sig")
+        return path
+
+    def test_median_ignores_one_slow_run(self):
+        samples = [self.sample(x) for x in (8, 9, 100)]
+        self.assertEqual(check_budget(self.profile, "test", samples), [("time", 9, 10, "ms", False)])
+        samples = [self.sample(x) for x in (11, 12, 1)]
+        self.assertTrue(check_budget(self.profile, "test", samples)[0][-1])
+
+    def test_rejects_wrong_machine_workload_and_sample_count(self):
+        samples = [self.sample(1) for _ in range(3)]
+        with self.assertRaises(ValueError):
+            check_budget(self.profile, "other", samples)
+        with self.assertRaises(ValueError):
+            check_budget(self.profile, "test", samples[:2])
+        samples[0] = self.sample(1, {"side": 3})
+        with self.assertRaises(ValueError):
+            check_budget(self.profile, "test", samples)
+
+    def test_rejects_invalid_metrics(self):
+        samples = [self.sample(1) for _ in range(3)]
+        for bad in (self.sample(float("nan")), self.sample(1, unit="s")):
+            with self.assertRaises(ValueError):
+                check_budget(self.profile, "test", [bad, *samples[1:]])
+
+    def test_reads_real_profile(self):
+        path = Path(__file__).resolve().parents[1] / "benchmarks/windows-ryzen7900x-world.json"
+        self.assertEqual(read_budget(path)["minimum_runs"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
