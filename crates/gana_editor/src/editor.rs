@@ -345,7 +345,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 372] = [
+pub static COMMANDS: [(Command, &str, &str); 377] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -710,6 +710,31 @@ pub static COMMANDS: [(Command, &str, &str); 372] = [
     (
         Command::RemoveSelectedCameraKey,
         "Remove selected camera key",
+        "",
+    ),
+    (
+        Command::EditCameraSequence(8),
+        "Edit selected camera key X",
+        "",
+    ),
+    (
+        Command::EditCameraSequence(9),
+        "Edit selected camera key Y",
+        "",
+    ),
+    (
+        Command::EditCameraSequence(10),
+        "Edit selected camera key Z",
+        "",
+    ),
+    (
+        Command::EditCameraSequence(11),
+        "Edit selected camera key yaw degrees",
+        "",
+    ),
+    (
+        Command::EditCameraSequence(12),
+        "Edit selected camera key pitch degrees",
         "",
     ),
     (
@@ -5161,6 +5186,23 @@ impl Editor {
                     });
                     f64::from(camera.roll.to_degrees())
                 }
+                8..=10 => f64::from(key.position[channel - 8]),
+                11 | 12 => {
+                    let mut camera = Camera::default();
+                    camera.apply_cinematic_pose(gana_runtime::CinematicPose {
+                        position: key.position,
+                        rotation: key.rotation,
+                        vertical_fov: key.vertical_fov,
+                    });
+                    f64::from(
+                        if channel == 11 {
+                            camera.yaw
+                        } else {
+                            camera.pitch
+                        }
+                        .to_degrees(),
+                    )
+                }
                 _ => {
                     self.status = "Invalid camera sequence field".into();
                     return;
@@ -5878,6 +5920,35 @@ impl Editor {
                         vertical_fov: key.vertical_fov,
                     });
                     camera.roll = (value as f32).to_radians();
+                    match camera.rotation() {
+                        Ok(rotation) => key.rotation = rotation,
+                        Err(error) => {
+                            self.status = error;
+                            return;
+                        }
+                    }
+                }
+                4..=6 => key.position[channel - 4] = value as f32,
+                7 | 8
+                    if value.is_finite()
+                        && (if channel == 7 {
+                            -180. ..=180.
+                        } else {
+                            -90. ..=90.
+                        })
+                        .contains(&value) =>
+                {
+                    let mut camera = Camera::default();
+                    camera.apply_cinematic_pose(gana_runtime::CinematicPose {
+                        position: key.position,
+                        rotation: key.rotation,
+                        vertical_fov: key.vertical_fov,
+                    });
+                    if channel == 7 {
+                        camera.yaw = (value as f32).to_radians();
+                    } else {
+                        camera.pitch = (value as f32).to_radians();
+                    }
                     match camera.rotation() {
                         Ok(rotation) => key.rotation = rotation,
                         Err(error) => {
@@ -7882,6 +7953,32 @@ mod tests {
         assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
         editor.delete();
         assert!(editor.scene.mesh_ray_colliders.is_empty());
+    }
+
+    #[test]
+    fn selected_camera_key_transform_edits_preserve_roll() {
+        let mut editor = Editor::default();
+        editor.camera.roll = 0.4;
+        editor.capture_camera_key();
+        editor.capture_camera_key();
+        editor.begin_edit(Field::CameraSequence(4));
+        editor.edit.as_mut().unwrap().text = "1".into();
+        editor.commit_edit();
+        for (field, value) in [(8, "12"), (9, "3"), (10, "-4"), (11, "90"), (12, "30")] {
+            editor.begin_edit(Field::CameraSequence(field));
+            editor.edit.as_mut().unwrap().text = value.into();
+            editor.commit_edit();
+        }
+        let key = editor.camera_keys[0];
+        assert_eq!(key.position, [12., 3., -4.]);
+        editor.preview_camera_sequence_at(0.);
+        assert!((editor.camera.yaw.to_degrees() - 90.).abs() < 0.001);
+        assert!((editor.camera.pitch.to_degrees() - 30.).abs() < 0.001);
+        assert!((editor.camera.roll - 0.4).abs() < 0.001);
+        editor.begin_edit(Field::CameraSequence(12));
+        editor.edit.as_mut().unwrap().text = "100".into();
+        editor.commit_edit();
+        assert_eq!(editor.camera_keys[0].rotation, key.rotation);
     }
 
     #[test]

@@ -377,3 +377,5 @@ Play cinematic timeline in Ctrl+P starts a play session using the authored track
 Edit last camera key roll degrees in Ctrl+P rotates the final key around its forward axis. Values from -180 to 180 degrees are accepted. The key position and forward direction remain unchanged.
 
 Select camera key number in Ctrl+P uses a one-based index and moves the preview to that key. Edit selected camera key time, field of view or roll degrees, or remove the selected key. Time edits preserve key order and at least one key must remain.
+
+Edit selected camera key X, Y, Z, yaw degrees or pitch degrees in Ctrl+P to adjust the selected pose. Yaw accepts -180 to 180 degrees and pitch accepts -90 to 90 degrees. Orientation edits preserve roll.

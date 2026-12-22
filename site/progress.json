@@ -3820,6 +3820,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#selected_camera_keys_edit_and_remove_without_reordering"
           },
           {
+            "name": "Edit individual camera key transforms",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#selected_camera_key_transform_edits_preserve_roll"
+          },
+          {
             "name": "Sample camera keys with linear or smooth interpolation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"
