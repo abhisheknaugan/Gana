@@ -499,4 +499,39 @@ mod tests {
             .unwrap()
             .is_none());
     }
+
+    #[test]
+    fn session_spherecast_combines_boxes_and_meshes() {
+        let mut scene = scene();
+        scene.objects.push(SceneObject {
+            id: 3,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Box".into(),
+            transform: Transform {
+                position: [0.5, 0.5, 1.],
+                ..Default::default()
+            },
+        });
+        let collider = crate::BoxCollider {
+            object: 3,
+            half_extents: [0.1; 3],
+            trigger: true,
+            body: None,
+        };
+        let mut play =
+            crate::PlaySession::new_with_colliders(&scene, [0.; 3], &[collider]).unwrap();
+        play.set_mesh_colliders(&[1, 2]).unwrap();
+        let cast = |triggers, exclude| {
+            play.spherecast_colliders([0.5, 0.5, 0.], 0.2, [0., 0., 1.], 10., triggers, exclude)
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(cast(true, None).object, 3);
+        assert!((cast(true, None).distance - 0.7).abs() < 1e-4);
+        assert_eq!(cast(false, None).object, 1);
+        assert_eq!(cast(true, Some(1)).object, 3);
+        assert_eq!(cast(true, Some(3)).object, 1);
+    }
 }

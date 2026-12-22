@@ -224,7 +224,7 @@ The separate runtime crate now has fixed-step timing, action mapping and a terra
 
 Click Play or search Play scene in Ctrl+P to start walking on terrain. Use WASD, Space and right-drag to look. P pauses or resumes, period steps while paused and Esc stops. The scene remains unchanged when play stops. General physics and mesh collision remain open.
 
-The runtime can query transformed box colliders and report trigger enter and exit events. The editor can add and resize box colliders, toggle triggers and save them with scenes and prefabs. Play mode supports swept box queries and character movement against boxes. The runtime also supports sphere casts against transformed boxes, including edge and corner contacts. Initial overlaps are ignored. Other shape casts and general rigid body contact resolution remain open.
+The runtime can query transformed box colliders and report trigger enter and exit events. The editor can add and resize box colliders, toggle triggers and save them with scenes and prefabs. Play mode supports swept box queries and character movement against boxes. The runtime also supports sphere casts against transformed boxes, including edge and corner contacts. Initial penetration returns distance zero. Other shape casts and general rigid body contact resolution remain open.
 
 The runtime also provides a translating box dynamics solver with gravity, static sweeps, friction and discrete dynamic contacts. Dynamic boxes can be authored in the editor and simulated in Play. Angular motion and general rigid body shapes remain open. Query bounds filter raycasts, box casts and sphere casts before narrow-phase tests.
 
@@ -341,3 +341,5 @@ Scene format 42 optionally stores a validated water wave field shared by the sce
 Ctrl+P provides gentle, rough and flat water presets plus wave height and speed adjustments. These controls edit the shared scene field, support undo and redo, and affect both editor preview and play. PlaySession can still override its field without changing the scene.
 
 Third-person follow cameras sweep their collision padding as a sphere against static and moving boxes, including corners. If the starting sphere overlaps a box, the camera stays at the eye position. Terrain still uses a ray and padding. Registered static meshes shorten the follow camera using a sphere sweep, including edge contacts. Mesh queries preserve world-space radius under nonuniform transforms and report initial surface penetration at distance zero. Authored cameras remain open.
+
+PlaySession.spherecast_colliders queries boxes, dynamic boxes and registered mesh surfaces together, with trigger and object filters. Terrain remains a separate query.

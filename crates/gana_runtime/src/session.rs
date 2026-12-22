@@ -298,6 +298,44 @@ impl PlaySession {
         Ok(best)
     }
 
+    /// Sweep against boxes and registered static meshes. Terrain is queried separately.
+    /// Initial box or mesh surface penetration returns distance zero.
+    pub fn spherecast_colliders(
+        &self,
+        center: [f32; 3],
+        radius: f32,
+        direction: [f32; 3],
+        distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Option<crate::SphereCastHit>, String> {
+        let mut best = self
+            .mesh_collision
+            .cast_sphere(center, radius, direction, distance, exclude)?;
+        let mut consider = |world: &CollisionWorld| -> Result<(), String> {
+            if let Some(hit) = world.cast_sphere(
+                center,
+                radius,
+                direction,
+                distance,
+                include_triggers,
+                exclude,
+            )? {
+                if best.is_none_or(|old| (hit.distance, hit.object) < (old.distance, old.object)) {
+                    best = Some(hit);
+                }
+            }
+            Ok(())
+        };
+        if let Some(world) = &self.colliders {
+            consider(world)?;
+        }
+        if let Some(bodies) = &self.dynamics {
+            consider(&CollisionWorld::dynamic_queries(bodies))?;
+        }
+        Ok(best)
+    }
+
     /// Events are ordered by simulation tick, then by trigger and object ID.
     pub fn drain_trigger_events(&mut self) -> Vec<TriggerEvent> {
         std::mem::take(&mut self.trigger_events)

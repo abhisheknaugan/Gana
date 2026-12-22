@@ -2278,6 +2278,11 @@
             "name": "Sweep spheres against scaled static mesh edges",
             "status": "done",
             "evidence": "crates/gana_runtime/src/mesh_collision.rs#sphere_cast_uses_world_radius_on_scaled_mesh_edges"
+          },
+          {
+            "name": "Combine box and mesh sphere casts during play",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/mesh_collision.rs#session_spherecast_combines_boxes_and_meshes"
           }
         ]
       },

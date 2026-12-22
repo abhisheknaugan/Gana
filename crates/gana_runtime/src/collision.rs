@@ -464,8 +464,7 @@ impl CollisionWorld {
         }))
     }
 
-    /// Sweep a sphere against transformed boxes. Shapes overlapping the sphere
-    /// at the start are ignored; use overlap handling before casting if needed.
+    /// Sweep a sphere against transformed boxes. Initial penetration returns distance zero.
     pub fn cast_sphere(
         &self,
         center: V,
@@ -497,6 +496,29 @@ impl CollisionWorld {
             }
             let triangles = shape.triangles();
             if shape.overlaps_sphere(center, radius) {
+                let position = triangles
+                    .iter()
+                    .map(|&t| closest_triangle(center, t))
+                    .min_by(|&a, &b| {
+                        let distance = |p| dot(sub(center, p), sub(center, p));
+                        distance(a).total_cmp(&distance(b))
+                    })
+                    .unwrap();
+                let delta = if shape.contains_point(center) {
+                    sub(position, center)
+                } else {
+                    sub(center, position)
+                };
+                let normal = unit(delta).unwrap_or(direction.map(|v| -v));
+                if best.is_none_or(|h| h.distance > 0. || shape.spec.object < h.object) {
+                    best = Some(SphereCastHit {
+                        object: shape.spec.object,
+                        center,
+                        position,
+                        normal,
+                        distance: 0.,
+                    });
+                }
                 continue;
             }
             for triangle in triangles {
@@ -828,10 +850,11 @@ mod tests {
             .cast_sphere([-4., 1.4, 1.4], 0.5, [1., 0., 0.], 5., false, None)
             .unwrap()
             .is_none());
-        assert!(world
+        let overlap = world
             .cast_sphere([0.; 3], 0.5, [1., 0., 0.], 5., false, None)
             .unwrap()
-            .is_none());
+            .unwrap();
+        assert_eq!(overlap.distance, 0.);
         assert!(world
             .cast_sphere([-4., 0., 0.], 0., [1., 0., 0.], 5., false, None)
             .is_err());
