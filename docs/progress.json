@@ -3211,7 +3211,17 @@
             "evidence": "crates/gana_runtime/src/particles.rs#deterministic_fixed_steps_and_bounded_capacity"
           },
           {
-            "name": "Preview a selected particle emitter without changing the scene",
+            "name": "Verify particle previews render in the Windows editor",
+      "status": "done",
+      "evidence": "crates/gana_editor/src/windows.rs#--particle-preview-smoke-test"
+    },
+    {
+      "name": "Restart and burst selected particle previews",
+      "status": "done",
+      "evidence": "crates/gana_editor/src/editor.rs#particle_preview_burst_and_restart_do_not_edit_scene"
+    },
+    {
+      "name": "Preview a selected particle emitter without changing the scene",
       "status": "done",
       "evidence": "crates/gana_editor/src/editor.rs#selected_particle_preview_is_temporary_and_stops_on_edits"
     },

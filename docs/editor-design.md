@@ -166,3 +166,7 @@ During Play, offscreen particle emitters are culled from drawing using live part
 Enable viewport diagnostics during Play to see the visible particle count and the number of culled emitter batches.
 
 Select an object with particles and search Toggle selected particle preview in Ctrl+P. The selected emitter previews in the viewport even when autostart is off. Toggle again to stop. Scene edits and entering Play stop the preview.
+
+Use Restart selected particle preview to replay the seed or Burst selected particle preview to request 32 particles. Both commands start the selected preview if needed. Capacity limits still apply.
+
+Run cargo run -p gana_editor -- --particle-preview-smoke-test on Windows to verify that the temporary preview changes viewport pixels.

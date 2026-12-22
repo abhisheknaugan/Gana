@@ -58,6 +58,8 @@ pub enum Command {
     ToggleParticleEmitter,
     ToggleParticleAutostart,
     ToggleParticlePreview,
+    RestartParticlePreview,
+    BurstParticlePreview,
     EditParticle(usize),
     ToggleAudioTrigger,
     ToggleAudioLoop,
@@ -278,7 +280,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 270] = [
+pub const COMMANDS: [(Command, &str, &str); 272] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -381,6 +383,16 @@ pub const COMMANDS: [(Command, &str, &str); 270] = [
     (
         Command::ToggleParticlePreview,
         "Toggle selected particle preview",
+        "",
+    ),
+    (
+        Command::RestartParticlePreview,
+        "Restart selected particle preview",
+        "",
+    ),
+    (
+        Command::BurstParticlePreview,
+        "Burst selected particle preview",
         "",
     ),
     (Command::EditParticle(0), "Edit particle emission rate", ""),
@@ -863,6 +875,11 @@ pub struct Drag {
     pub world_position: V3,
 }
 
+pub struct ParticlePreview {
+    pub object: u64,
+    particles: gana_runtime::SceneParticles,
+}
+
 pub struct Editor {
     pub player_mode: bool,
     pub hlod_groups: Vec<gana_runtime::HlodGroup>,
@@ -882,7 +899,7 @@ pub struct Editor {
     pub contact_settings: [f32; 2],
     pub play: Option<gana_runtime::PlaySession>,
     pub scene_particles: Option<gana_runtime::SceneParticles>,
-    pub particle_preview: Option<gana_runtime::SceneParticles>,
+    pub particle_preview: Option<ParticlePreview>,
     pub particle_instances: Vec<gana_runtime::ParticleInstance>,
     pub particle_batches: Vec<gana_runtime::ParticleBatch>,
     pub play_rig: gana_runtime::CameraRig,
@@ -1484,8 +1501,82 @@ impl Editor {
         scene.particle_emitters = vec![emitter];
         match gana_runtime::SceneParticles::new(&scene) {
             Ok(preview) => {
-                self.particle_preview = Some(preview);
+                self.particle_preview = Some(ParticlePreview {
+                    object: scene.particle_emitters[0].object,
+                    particles: preview,
+                });
                 self.status = "Particle preview running".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn ensure_selected_particle_preview(&mut self) -> Option<u64> {
+        let Some(index) = self.selected_particle_index() else {
+            self.status = "Select an object with particles first".into();
+            return None;
+        };
+        let id = self.scene.particle_emitters[index].object;
+        if self
+            .particle_preview
+            .as_ref()
+            .is_some_and(|preview| preview.object != id)
+        {
+            self.stop_particle_preview();
+        }
+        if self.particle_preview.is_none() {
+            self.toggle_particle_preview();
+        }
+        self.particle_preview.as_ref().map(|preview| preview.object)
+    }
+
+    pub fn restart_particle_preview(&mut self) {
+        let Some(id) = self.ensure_selected_particle_preview() else {
+            return;
+        };
+        match self
+            .particle_preview
+            .as_mut()
+            .unwrap()
+            .particles
+            .restart(id)
+        {
+            Ok(()) => {
+                self.particle_preview
+                    .as_ref()
+                    .unwrap()
+                    .particles
+                    .instances_with_bounds(
+                        &mut self.particle_instances,
+                        &mut self.particle_batches,
+                    );
+                self.status = "Particle preview restarted".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn burst_particle_preview(&mut self) {
+        let Some(id) = self.ensure_selected_particle_preview() else {
+            return;
+        };
+        match self
+            .particle_preview
+            .as_mut()
+            .unwrap()
+            .particles
+            .burst(id, 32)
+        {
+            Ok(count) => {
+                self.particle_preview
+                    .as_ref()
+                    .unwrap()
+                    .particles
+                    .instances_with_bounds(
+                        &mut self.particle_instances,
+                        &mut self.particle_batches,
+                    );
+                self.status = format!("Particle preview burst: {count}");
             }
             Err(error) => self.status = error,
         }
@@ -1500,8 +1591,8 @@ impl Editor {
 
     pub fn advance_particle_preview(&mut self, seconds: f64) {
         if let Some(preview) = &mut self.particle_preview {
-            match preview.advance(&self.scene, seconds) {
-                Ok(_) => preview.instances_with_bounds(
+            match preview.particles.advance(&self.scene, seconds) {
+                Ok(_) => preview.particles.instances_with_bounds(
                     &mut self.particle_instances,
                     &mut self.particle_batches,
                 ),
@@ -5117,6 +5208,40 @@ mod tests {
         assert_eq!(editor.scene.objects[index].transform.position[1], 2.);
         editor.stop_play();
         assert!(std::ptr::eq(editor.render_scene(), &editor.scene));
+    }
+
+    #[test]
+    fn particle_preview_switches_to_selected_emitter_and_clears_on_undo() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        editor.toggle_particle_emitter();
+        let first = editor.scene.particle_emitters[0].object;
+        editor.burst_particle_preview();
+        editor.add_cube();
+        editor.toggle_particle_emitter();
+        let second = editor.scene.particle_emitters[1].object;
+        assert_ne!(first, second);
+        editor.burst_particle_preview();
+        assert_eq!(editor.particle_preview.as_ref().unwrap().object, second);
+        assert_eq!(editor.particle_batches[0].object, second);
+        editor.undo();
+        assert!(editor.particle_preview.is_none());
+        assert!(editor.particle_instances.is_empty());
+    }
+
+    #[test]
+    fn particle_preview_burst_and_restart_do_not_edit_scene() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        editor.toggle_particle_emitter();
+        let scene = editor.scene.clone();
+        editor.burst_particle_preview();
+        assert_eq!(editor.particle_instances.len(), 32);
+        editor.restart_particle_preview();
+        assert!(editor.particle_instances.is_empty());
+        editor.advance_particle_preview(0.1);
+        assert!(!editor.particle_instances.is_empty());
+        assert_eq!(editor.scene, scene);
     }
 
     #[test]

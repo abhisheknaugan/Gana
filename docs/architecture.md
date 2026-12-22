@@ -811,3 +811,5 @@ The Windows particle view reuses its instance buffer, sorts visible particles ac
 Windows play advances particles by the fixed clock's simulated time. Dropped catch-up time and the fractional render remainder do not advance particles. Single stepping advances one simulation tick. During catch-up, emitter transforms are sampled from the resulting scene.
 
 The editor can run a temporary selected-emitter preview using SceneParticles. The preview forces emission in its snapshot, leaves authored autostart unchanged and stops on scene checkpoints, undo, redo or entry into Play.
+
+Preview restart and burst commands target the currently selected emitter, starting or switching the temporary preview as needed. A burst requests 32 particles and respects capacity. These operations leave scene data unchanged.
