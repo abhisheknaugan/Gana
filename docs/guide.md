@@ -212,3 +212,5 @@ Windows water refracts the visible opaque scene beneath it. Position opaque obje
 Foreground depth checks reduce color bleeding around water edges. Intersections and steep surfaces can still show artifacts.
 
 Windows water can reflect visible opaque objects using screen-space depth. Reflections fade near the viewport edge and fall back to the environment when no hit is found.
+
+The viewport Performance, Balanced and Quality presets use 8, 12 and 16 water reflection samples. Lower budgets can miss more reflected detail.

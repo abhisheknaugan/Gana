@@ -4461,6 +4461,29 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
                                 .filter(|(a, b)| a[..3] != b[..3]).count();
                             println!("Water reflection smoke - {changed} changed pixels");
+                            let original_post = win.editor.scene.post_processing;
+                            for quality in [
+                                gana_core::RenderQuality::Performance,
+                                gana_core::RenderQuality::Balanced,
+                                gana_core::RenderQuality::Quality,
+                            ] {
+                                win.editor.scene.post_processing = original_post.with_quality(quality);
+                                let mut frames = Vec::new();
+                                for strength in [0., 1.] {
+                                    crate::water_refraction::set_reflection_strength(strength);
+                                    render::draw(&win.editor, w, h, win.font);
+                                    let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                    glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                    frames.push(pixels);
+                                }
+                                let count = frames[0].as_chunks::<4>().0.iter().zip(frames[1].as_chunks::<4>().0.iter())
+                                    .filter(|(a, b)| a[..3] != b[..3]).count();
+                                println!("Water reflection {quality:?} smoke - {count} changed pixels");
+                                if count < 20 {
+                                    win.smoke_error = Some("Water reflection quality preset did not render".into());
+                                }
+                            }
+                            win.editor.scene.post_processing = original_post;
                             for strength in [0., 1.] {
                                 crate::water_refraction::set_reflection_strength(strength);
                                 for _ in 0..10 {

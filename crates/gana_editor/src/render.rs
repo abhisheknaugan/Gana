@@ -1188,7 +1188,7 @@ fn world(
     let mut refraction = None;
     for (order, (i, asset)) in opaque.into_iter().enumerate() {
         if order == opaque_count && needs_refraction {
-            refraction = crate::water_refraction::capture();
+            refraction = crate::water_refraction::capture(e.render_scene().post_processing);
         }
         if drawn[i] {
             continue;

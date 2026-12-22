@@ -84,6 +84,7 @@ uniform int water_depth_debug;
 uniform vec4 water_viewport;
 uniform float water_distortion;
 uniform float water_reflection_strength;
+uniform int water_reflection_steps;
 uniform float roughness;
 uniform float metallic;
 uniform float normal_scale;
@@ -200,8 +201,10 @@ vec3 water_reflection(vec3 color, vec3 normal) {
     vec3 ray = reflect(normalize(eye_pos), normal);
     float fresnel = 0.02 + 0.98 * pow(clamp(1.0 - dot(normal, normalize(-eye_pos)), 0.0, 1.0), 5.0);
     for (int i = 1; i <= 16; ++i) {
+        if (i > water_reflection_steps) break;
         float step_index = float(i);
-        float distance = 0.12 + step_index * step_index * 0.075;
+        float progress = step_index / max(float(water_reflection_steps), 1.0);
+        float distance = 0.12 + progress * progress * 19.2;
         vec3 point = eye_pos + ray * distance;
         vec4 clip = gl_ProjectionMatrix * vec4(point, 1.0);
         if (clip.w <= 0.0) break;
@@ -403,6 +406,7 @@ struct Api {
     water_viewport: i32,
     water_distortion: i32,
     water_reflection_strength: i32,
+    water_reflection_steps: i32,
     roughness: i32,
     metallic: i32,
     normal_scale: i32,
@@ -595,6 +599,7 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         water_viewport: loc("water_viewport"),
         water_distortion: loc("water_distortion"),
         water_reflection_strength: loc("water_reflection_strength"),
+        water_reflection_steps: loc("water_reflection_steps"),
         roughness: loc("roughness"),
         metallic: loc("metallic"),
         normal_scale: loc("normal_scale"),
@@ -956,6 +961,7 @@ pub fn set_water_surface(capture: Option<crate::water_refraction::Capture>) {
                     (api.uniform4f)(api.water_viewport, x, y, w, h);
                     (api.uniform1f)(api.water_distortion, capture.distortion_pixels);
                     (api.uniform1f)(api.water_reflection_strength, capture.reflection_strength);
+                    (api.uniform1i)(api.water_reflection_steps, capture.reflection_steps);
                     (api.uniform1i)(api.water_depth_debug, i32::from(capture.depth_debug));
                 }
             }

@@ -10,6 +10,7 @@ pub struct Capture {
     pub distortion_pixels: f32,
     pub depth_debug: bool,
     pub reflection_strength: f32,
+    pub reflection_steps: i32,
 }
 
 thread_local! {
@@ -36,7 +37,17 @@ pub fn set_distortion_pixels(pixels: f32) {
 }
 
 /// Copy the opaque viewport before drawing transparent water.
-pub fn capture() -> Option<Capture> {
+fn reflection_steps(post: gana_core::PostProcessing) -> i32 {
+    if post.render_scale.is_finite() && post.render_scale <= 0.8 {
+        8
+    } else if post.antialiasing == gana_core::Antialiasing::FxaaLow {
+        12
+    } else {
+        16
+    }
+}
+
+pub fn capture(post: gana_core::PostProcessing) -> Option<Capture> {
     unsafe {
         let mut viewport = [0; 4];
         let mut units = 0;
@@ -114,6 +125,7 @@ pub fn capture() -> Option<Capture> {
                 distortion_pixels: DISTORTION.get(),
                 depth_debug: DEPTH_DEBUG.get(),
                 reflection_strength: REFLECTION.get(),
+                reflection_steps: reflection_steps(post),
             })
         })
     }
@@ -126,4 +138,35 @@ pub fn clear() {
             unsafe { glDeleteTextures(2, textures.as_ptr()) };
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::{PostProcessing, RenderQuality};
+
+    #[test]
+    fn reflection_budget_follows_viewport_quality() {
+        let post = PostProcessing::default();
+        assert_eq!(reflection_steps(post), 16);
+        assert_eq!(
+            reflection_steps(post.with_quality(RenderQuality::Performance)),
+            8
+        );
+        assert_eq!(
+            reflection_steps(post.with_quality(RenderQuality::Balanced)),
+            12
+        );
+        assert_eq!(
+            reflection_steps(post.with_quality(RenderQuality::Quality)),
+            16
+        );
+        assert_eq!(
+            reflection_steps(PostProcessing {
+                render_scale: f32::NAN,
+                ..post
+            }),
+            16
+        );
+    }
 }
