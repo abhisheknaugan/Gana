@@ -200,6 +200,7 @@ pub enum Command {
     GraphRunCinematicMarker,
     GraphAddSceneCinematic,
     GraphAddUiVisible,
+    GraphAddLocale,
     GraphRunUiClick,
     GraphAddTickCount,
     GraphAddEveryTicks,
@@ -377,7 +378,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 409] = [
+pub static COMMANDS: [(Command, &str, &str); 410] = [
     (
         Command::GraphAddNamedCinematicMarker,
         "Add graph selected cinematic marker event",
@@ -403,6 +404,7 @@ pub static COMMANDS: [(Command, &str, &str); 409] = [
         "Add graph set UI visibility",
         "",
     ),
+    (Command::GraphAddLocale, "Add graph set selected locale", ""),
     (Command::UiImage, "Add UI image from selection", ""),
     (
         Command::PreviewUiLocalization,

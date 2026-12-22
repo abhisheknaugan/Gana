@@ -943,3 +943,5 @@ Scene format 45 stores an optional localization catalog in global scene data. Co
 UI document version 2 stores optional translation keys on labels and buttons. UiTree resolves them against a catalog while retaining authored text for missing keys. Locale changes preserve focus and visibility. Version 1 documents remain readable.
 
 PlaySession loads the scene catalog and starts in its fallback locale. set_locale updates UI text in place and preserves graph visibility. Invalid changes leave the previous locale active.
+
+Visual graphs can request a declared locale using its normalized 64-bit identifier. Session attachment validates references and applies changes after successful simulation. Multiple requests in a step use the last executed request.

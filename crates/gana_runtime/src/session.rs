@@ -467,6 +467,12 @@ impl PlaySession {
     pub fn attach_graph(&mut self, graph: &Graph) -> Result<(), String> {
         let program = graph.compile()?;
         for node in &graph.nodes {
+            if let crate::NodeKind::SetLocale(id) = node.kind {
+                self.localization
+                    .as_ref()
+                    .ok_or("Graph requires a localization catalog")?
+                    .locale_for_id(id)?;
+            }
             if node.kind == crate::NodeKind::PlaySceneCinematic && self.scene_cinematic.is_none() {
                 return Err("Graph requires a scene cinematic".into());
             }
@@ -490,6 +496,16 @@ impl PlaySession {
         let mut state = GraphState::default();
         let signals = program.run(GraphEvent::Start, &mut state)?;
         let play_cinematic = state.take_cinematic_request();
+        let locale = match state.take_locale_request() {
+            Some(id) => Some(
+                self.localization
+                    .as_ref()
+                    .unwrap()
+                    .locale_for_id(id)?
+                    .to_owned(),
+            ),
+            None => self.locale.clone(),
+        };
         let mut ui = self
             .scene
             .visual_ui
@@ -498,11 +514,11 @@ impl PlaySession {
             .transpose()?
             .map(|document| document.tree())
             .transpose()?;
-        if let (Some(ui), Some(catalog), Some(locale)) = (&mut ui, &self.localization, &self.locale)
-        {
+        if let (Some(ui), Some(catalog), Some(locale)) = (&mut ui, &self.localization, &locale) {
             ui.localize(catalog, locale)?;
         }
         self.ui = ui;
+        self.locale = locale;
         self.graph = Some((program, state));
         self.graph_signals = signals;
         self.pending_ui_clicks.clear();
@@ -1008,6 +1024,18 @@ impl PlaySession {
                 plan.step_seconds as f32,
             )?;
         }
+        if let Some(id) = graph_state
+            .as_mut()
+            .and_then(GraphState::take_locale_request)
+        {
+            let locale = self
+                .localization
+                .as_ref()
+                .ok_or("Missing localization catalog")?
+                .locale_for_id(id)?
+                .to_owned();
+            self.set_locale(&locale)?;
+        }
         self.clock = clock;
         self.cinematic = cinematic;
         self.water_ticks = water_ticks;
@@ -1085,6 +1113,18 @@ impl PlaySession {
             .is_some_and(GraphState::take_cinematic_request)
         {
             cinematic = Some(self.plan_requested_cinematic(0.)?);
+        }
+        if let Some(id) = graph_state
+            .as_mut()
+            .and_then(GraphState::take_locale_request)
+        {
+            let locale = self
+                .localization
+                .as_ref()
+                .ok_or("Missing localization catalog")?
+                .locale_for_id(id)?
+                .to_owned();
+            self.set_locale(&locale)?;
         }
         self.previous = self.character.position;
         self.character = character;
@@ -1457,6 +1497,85 @@ mod tests {
         assert!(play.cinematic_pose().unwrap().is_none());
         assert!(play.set_cinematic_playing(true).is_err());
         assert!(play.camera_pose(&rig, 0., 0.).is_ok());
+    }
+
+    #[test]
+    fn graph_switches_declared_locales_on_start_and_tick() {
+        use crate::{
+            locale_id, ExecLink, ExecPort, GraphNode, LocalizationCatalog, NodeKind, PluralForm,
+            UiContent, UiDocument, UiNode,
+        };
+        let mut catalog = LocalizationCatalog::new("en").unwrap();
+        catalog
+            .insert("en", "start", PluralForm::Other, "Start".into())
+            .unwrap();
+        catalog
+            .insert("fr", "start", PluralForm::Other, "Jouer".into())
+            .unwrap();
+        let mut button = UiNode::panel(2, Some(1));
+        button.content = UiContent::Button("Fallback".into());
+        button.localization_key = Some("start".into());
+        let ui = UiDocument {
+            nodes: vec![UiNode::panel(1, None), button],
+        };
+        let graph = Graph {
+            nodes: [
+                NodeKind::Start,
+                NodeKind::SetLocale(locale_id("fr").unwrap()),
+                NodeKind::Tick,
+                NodeKind::SetLocale(locale_id("en").unwrap()),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| GraphNode {
+                id: i as u32 + 1,
+                kind,
+            })
+            .collect(),
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 2,
+                },
+                ExecLink {
+                    from: 3,
+                    port: ExecPort::Next,
+                    to: 4,
+                },
+            ],
+            data: vec![],
+        };
+        let encoded = graph.encode().unwrap();
+        assert_eq!(Graph::decode(&encoded).unwrap(), graph);
+        let scene = Scene {
+            visual_graph: Some(encoded),
+            visual_ui: Some(ui.encode().unwrap()),
+            localization_catalog: Some(catalog.encode().unwrap()),
+            ..Default::default()
+        };
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        assert_eq!(play.locale(), Some("fr"));
+        assert!(play
+            .ui_mut()
+            .unwrap()
+            .layout(800., 600.)
+            .unwrap()
+            .iter()
+            .any(|d| d.content == UiContent::Button("Jouer".into())));
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.locale(), Some("en"));
+        play.set_paused(true);
+        play.step_once().unwrap();
+        assert_eq!(play.locale(), Some("en"));
+        let mut invalid = graph.clone();
+        invalid.nodes[1].kind = NodeKind::SetLocale(locale_id("de").unwrap());
+        assert!(play.attach_graph(&invalid).is_err());
+        assert_eq!(play.locale(), Some("en"));
+        assert!(PlaySession::new(&Scene::default(), [0.; 3])
+            .unwrap()
+            .attach_graph(&graph)
+            .is_err());
     }
 
     #[test]

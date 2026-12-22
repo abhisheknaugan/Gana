@@ -3997,6 +3997,11 @@
             "evidence": "crates/gana_editor/src/player_export.rs#exported_scene_localizes_ui_in_play"
           },
           {
+            "name": "Switch declared locales from visual graphs",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#graph_switches_declared_locales_on_start_and_tick"
+          },
+          {
             "name": "Implement, test and document Localization",
             "status": "todo"
           }

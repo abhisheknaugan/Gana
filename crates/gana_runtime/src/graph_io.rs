@@ -38,6 +38,7 @@ impl Graph {
                 NodeKind::SetNumber(v) => format!("set {v}"),
                 NodeKind::SetVisible(v) => format!("set-visible {v}"),
                 NodeKind::SetUiVisible(v) => format!("set-ui-visible {v}"),
+                NodeKind::SetLocale(v) => format!("set-locale {v}"),
                 NodeKind::PlaySceneCinematic => "play-scene-cinematic".into(),
                 NodeKind::Branch => "branch".into(),
                 NodeKind::Emit(v) => format!("emit {v}"),
@@ -106,6 +107,7 @@ impl Graph {
                         ["set-ui-visible", v] => {
                             NodeKind::SetUiVisible(v.parse().map_err(|_| invalid())?)
                         }
+                        ["set-locale", v] => NodeKind::SetLocale(v.parse().map_err(|_| invalid())?),
                         ["add"] => NodeKind::Add,
                         ["subtract"] => NodeKind::Subtract,
                         ["multiply"] => NodeKind::Multiply,

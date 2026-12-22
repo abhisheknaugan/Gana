@@ -274,3 +274,5 @@ In Ctrl+P, edit localization locale, key and text, then Set localization entry. 
 Set the current localization locale and use Preview UI localization in Ctrl+P. The preview reports missing keys. Clear UI localization preview restores authored text. Preview uses a catalog snapshot, so refresh it after editing translations.
 
 Export playable game validates the embedded localization catalog before creating the game folder. The exported scene retains its catalog and UI keys.
+
+Set the localization locale in Ctrl+P, declare it in the catalog, then use Add graph set selected locale. Connect the action to an execution output and bind the catalog to the scene.

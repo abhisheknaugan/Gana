@@ -100,7 +100,7 @@ pub use input::{Action, InputFrame, InputMap};
 pub use interpolation::{PoseInterpolator, RemotePose};
 pub use jobs::{CancelToken, Job, JobError, JobPool};
 pub use light_clusters::{ClusterLight, LightClusters};
-pub use localization::{format_message, LocalizationCatalog, PluralForm, PluralRule};
+pub use localization::{format_message, locale_id, LocalizationCatalog, PluralForm, PluralRule};
 pub use memory::{MemoryKind, MemoryReservation, MemorySnapshot, MemoryTracker, MemoryUsage};
 pub use mesh_collision::MeshCollision;
 pub use mesh_lod::MeshLodSelector;

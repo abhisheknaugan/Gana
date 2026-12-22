@@ -1707,9 +1707,20 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
         e.status = "Select a cinematic marker first".into();
         return;
     }
+    if command == Command::GraphAddLocale {
+        let valid = gana_runtime::locale_id(&e.localization_locale)
+            .and_then(|id| e.localization.locale_for_id(id).map(|_| id));
+        if let Err(error) = valid {
+            e.status = error;
+            return;
+        }
+    }
     let kind = match command {
         Command::GraphAddUiClick => Some(NodeKind::UiClick(ui_button.unwrap())),
         Command::GraphAddUiVisible => Some(NodeKind::SetUiVisible(ui_node.unwrap())),
+        Command::GraphAddLocale => Some(NodeKind::SetLocale(
+            gana_runtime::locale_id(&e.localization_locale).unwrap(),
+        )),
         Command::GraphAddSceneCinematic => Some(NodeKind::PlaySceneCinematic),
         Command::GraphAddCinematicMarker => Some(NodeKind::CinematicMarker),
         Command::GraphAddNamedCinematicMarker => Some(NodeKind::NamedCinematicMarker(
@@ -2131,6 +2142,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphAddObjectInteract
         | Command::GraphAddUiClick
         | Command::GraphAddUiVisible
+        | Command::GraphAddLocale
         | Command::GraphAddSceneCinematic
         | Command::GraphAddCinematicMarker
         | Command::GraphAddNamedCinematicMarker

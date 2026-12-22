@@ -48,6 +48,14 @@ pub(crate) fn locale(s: &str) -> Result<String, String> {
     Ok(s.to_ascii_lowercase())
 }
 
+/// Stable identifier for a normalized locale tag, suitable for graph references.
+pub fn locale_id(tag: &str) -> Result<u64, String> {
+    let tag = locale(tag)?;
+    Ok(tag.bytes().fold(0xcbf29ce484222325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    }))
+}
+
 /// Localized strings with explicit plural rules and language fallback.
 #[derive(Clone)]
 pub struct LocalizationCatalog {
@@ -189,6 +197,21 @@ pub fn format_message(template: &str, values: &BTreeMap<String, String>) -> Resu
 mod tests {
     use super::*;
     #[test]
+    fn locale_ids_resolve_declared_normalized_tags() {
+        let mut catalog = LocalizationCatalog::new("en-US").unwrap();
+        catalog.set_rule("hi-IN", PluralRule::Hindi).unwrap();
+        catalog
+            .insert("fr", "hello", PluralForm::Other, "Bonjour".into())
+            .unwrap();
+        assert_eq!(catalog.locales(), vec!["en-us", "fr", "hi-in"]);
+        assert_eq!(
+            catalog.locale_for_id(locale_id("HI-in").unwrap()).unwrap(),
+            "hi-in"
+        );
+        assert!(catalog.locale_for_id(locale_id("de").unwrap()).is_err());
+        assert!(locale_id("bad tag").is_err());
+    }
+    #[test]
     fn regional_entries_inherit_language_plural_rules() {
         let mut catalog = LocalizationCatalog::new("en-US").unwrap();
         catalog.set_rule("en", PluralRule::English).unwrap();
@@ -226,6 +249,25 @@ const MAX_CATALOG_RULES: usize = 256;
 impl LocalizationCatalog {
     pub fn fallback_locale(&self) -> &str {
         &self.fallback
+    }
+
+    /// Tags explicitly declared by the fallback, rules, or translations.
+    pub fn locales(&self) -> Vec<&str> {
+        let mut tags = std::collections::BTreeSet::from([self.fallback.as_str()]);
+        tags.extend(self.rules.keys().map(String::as_str));
+        tags.extend(self.entries.keys().map(|(tag, _, _)| tag.as_str()));
+        tags.into_iter().collect()
+    }
+
+    /// Resolve a graph reference, rejecting ambiguous identifiers.
+    pub fn locale_for_id(&self, id: u64) -> Result<&str, String> {
+        let mut found = None;
+        for tag in self.locales() {
+            if locale_id(tag)? == id && found.replace(tag).is_some() {
+                return Err("Ambiguous locale identifier".into());
+            }
+        }
+        found.ok_or_else(|| format!("Unknown locale identifier {id}"))
     }
 
     /// Encode rules and translations in deterministic order.

@@ -41,6 +41,7 @@ pub enum NodeKind {
     SetNumber(u16),
     SetVisible(u64),
     SetUiVisible(u64),
+    SetLocale(u64),
     PlaySceneCinematic,
     Branch,
     Emit(u32),
@@ -81,6 +82,7 @@ impl NodeKind {
             Self::SetNumber(_)
                 | Self::SetVisible(_)
                 | Self::SetUiVisible(_)
+                | Self::SetLocale(_)
                 | Self::PlaySceneCinematic
                 | Self::Branch
                 | Self::Emit(_)
@@ -100,6 +102,7 @@ impl NodeKind {
             | Self::SetNumber(_)
             | Self::SetVisible(_)
             | Self::SetUiVisible(_)
+            | Self::SetLocale(_)
             | Self::PlaySceneCinematic
             | Self::Emit(_)
             | Self::EveryTicks(_)
@@ -161,6 +164,7 @@ pub struct GraphState {
     visibility: BTreeMap<u64, bool>,
     ui_visibility: BTreeMap<u64, bool>,
     cinematic_requested: bool,
+    locale_requested: Option<u64>,
 }
 
 impl Default for GraphState {
@@ -171,11 +175,15 @@ impl Default for GraphState {
             visibility: BTreeMap::new(),
             ui_visibility: BTreeMap::new(),
             cinematic_requested: false,
+            locale_requested: None,
         }
     }
 }
 
 impl GraphState {
+    pub(crate) fn take_locale_request(&mut self) -> Option<u64> {
+        self.locale_requested.take()
+    }
     pub(crate) fn take_cinematic_request(&mut self) -> bool {
         std::mem::take(&mut self.cinematic_requested)
     }
@@ -261,6 +269,7 @@ impl Graph {
                         | NodeKind::AfterTicks(0)
                         | NodeKind::SetVisible(0)
                         | NodeKind::SetUiVisible(0)
+                        | NodeKind::SetLocale(0)
                         | NodeKind::InteractObject(0)
                         | NodeKind::UiClick(0)
                 )
@@ -475,6 +484,7 @@ impl Program {
                             ExecPort::False
                         };
                     }
+                    NodeKind::SetLocale(id) => next_state.locale_requested = Some(id),
                     NodeKind::PlaySceneCinematic => next_state.cinematic_requested = true,
                     NodeKind::Emit(signal) => signals.push(signal),
                     NodeKind::EveryTicks(period)

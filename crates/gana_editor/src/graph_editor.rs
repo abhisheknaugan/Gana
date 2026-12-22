@@ -65,6 +65,7 @@ pub fn title(kind: NodeKind) -> String {
         NodeKind::Emit(v) => format!("Signal {v}"),
         NodeKind::SetVisible(v) => format!("Set visible {v}"),
         NodeKind::SetUiVisible(v) => format!("Set UI visible {v}"),
+        NodeKind::SetLocale(v) => format!("Set locale {v}"),
         NodeKind::PlaySceneCinematic => "Play scene cinematic".into(),
     }
 }
@@ -284,6 +285,7 @@ impl GraphEditor {
             | NodeKind::SetUiVisible(v)
             | NodeKind::InteractObject(v)
             | NodeKind::UiClick(v)
+            | NodeKind::SetLocale(v)
             | NodeKind::NamedCinematicMarker(v) => v.to_string(),
             NodeKind::EveryTicks(v) | NodeKind::AfterTicks(v) => v.to_string(),
             _ => return Err("This node has no editable value".into()),
@@ -361,6 +363,12 @@ impl GraphEditor {
             ),
             NodeKind::NamedCinematicMarker(_) => NodeKind::NamedCinematicMarker(
                 text.parse().map_err(|_| "Enter a cinematic marker ID")?,
+            ),
+            NodeKind::SetLocale(_) => NodeKind::SetLocale(
+                text.parse::<u64>()
+                    .ok()
+                    .filter(|v| *v > 0)
+                    .ok_or("Enter a positive locale ID")?,
             ),
             NodeKind::UiClick(_) => NodeKind::UiClick(
                 text.parse::<u64>()

@@ -274,3 +274,5 @@ The editor keeps a temporary localization catalog. Binding copies its validated 
 Localization entry editing uses a temporary locale, key, text and plural form. Changes reach the scene only after binding the catalog again.
 
 Localized UI preview holds a catalog snapshot and rebuilds after UI edits. It never changes the authored UI text.
+
+Add graph set selected locale creates a graph action from the current localization locale. The catalog must declare the locale.
