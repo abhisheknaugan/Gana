@@ -266,3 +266,5 @@ Cinematic marker selection is session-only. Marker edits use the selected index 
 Cinematic duration can extend beyond the camera track. The camera holds its final pose until the timeline ends.
 
 The cinematic marker graph event has an execution output. Each crossed marker invokes it once, including equal-time markers.
+
+Named cinematic event nodes store the cue name hash. Set graph value can edit the numeric ID.

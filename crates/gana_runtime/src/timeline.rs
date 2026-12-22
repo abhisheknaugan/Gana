@@ -4,6 +4,13 @@ use std::fmt::Write;
 const MAX_TIMELINE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_EVENT_NAME_BYTES: usize = 4096;
 
+/// Stable FNV-1a identifier for a UTF-8 cue name. Renaming a cue changes its ID.
+pub fn cinematic_marker_id(name: &str) -> u64 {
+    name.bytes().fold(0xcbf29ce484222325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
 #[derive(Clone, Debug)]
 pub struct TimelineEvent {
     pub time: f64,

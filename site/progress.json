@@ -3875,6 +3875,11 @@
             "evidence": "crates/gana_runtime/src/session.rs#cinematic_markers_trigger_graph_once_per_crossing"
           },
           {
+            "name": "Filter cinematic graph events by cue name",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#named_cinematic_markers_filter_by_stable_name"
+          },
+          {
             "name": "Implement, test and document Cinematic timeline",
             "status": "todo"
           }

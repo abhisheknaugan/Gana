@@ -177,6 +177,7 @@ pub enum Command {
     GraphAddInteract,
     GraphAddObjectInteract,
     GraphAddUiClick,
+    GraphAddNamedCinematicMarker,
     GraphAddCinematicMarker,
     GraphRunCinematicMarker,
     GraphAddSceneCinematic,
@@ -358,7 +359,12 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 390] = [
+pub static COMMANDS: [(Command, &str, &str); 391] = [
+    (
+        Command::GraphAddNamedCinematicMarker,
+        "Add graph selected cinematic marker event",
+        "",
+    ),
     (
         Command::GraphAddCinematicMarker,
         "Add graph cinematic marker event",

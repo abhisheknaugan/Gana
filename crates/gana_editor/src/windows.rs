@@ -1642,7 +1642,11 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
         None
     };
     if command == Command::GraphRunCinematicMarker {
-        e.status = match e.graph.run_preview(GraphEvent::CinematicMarker) {
+        let id = e
+            .cinematic_marker_index
+            .and_then(|i| e.cinematic_markers.get(i))
+            .map_or(0, |marker| gana_runtime::cinematic_marker_id(&marker.name));
+        e.status = match e.graph.run_preview(GraphEvent::CinematicMarker(id)) {
             Ok(signals) => format!("Cinematic marker preview signals: {signals:?}"),
             Err(error) => error,
         };
@@ -1655,11 +1659,24 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
         };
         return;
     }
+    if command == Command::GraphAddNamedCinematicMarker
+        && e.cinematic_marker_index
+            .and_then(|i| e.cinematic_markers.get(i))
+            .is_none()
+    {
+        e.status = "Select a cinematic marker first".into();
+        return;
+    }
     let kind = match command {
         Command::GraphAddUiClick => Some(NodeKind::UiClick(ui_button.unwrap())),
         Command::GraphAddUiVisible => Some(NodeKind::SetUiVisible(ui_node.unwrap())),
         Command::GraphAddSceneCinematic => Some(NodeKind::PlaySceneCinematic),
         Command::GraphAddCinematicMarker => Some(NodeKind::CinematicMarker),
+        Command::GraphAddNamedCinematicMarker => Some(NodeKind::NamedCinematicMarker(
+            gana_runtime::cinematic_marker_id(
+                &e.cinematic_markers[e.cinematic_marker_index.unwrap()].name,
+            ),
+        )),
         Command::GraphAddStart => Some(NodeKind::Start),
         Command::GraphAddTick => Some(NodeKind::Tick),
         Command::GraphAddInteract => Some(NodeKind::Interact),
@@ -2027,6 +2044,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphAddUiVisible
         | Command::GraphAddSceneCinematic
         | Command::GraphAddCinematicMarker
+        | Command::GraphAddNamedCinematicMarker
         | Command::GraphRunCinematicMarker
         | Command::GraphRunUiClick
         | Command::GraphAddTickCount

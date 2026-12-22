@@ -933,3 +933,5 @@ PlaySession decodes the optional scene timeline on creation and rejects invalid 
 The PlaySceneCinematic graph node requests the bound timeline on an execution link. Session simulation applies requests at the end of the triggering tick and advances through any remaining ticks. Graph attachment rejects the node when the scene has no timeline.
 
 Cinematic marker crossings dispatch a graph event on the simulation tick that crosses them. Equal-time markers each dispatch once. Seeking does not dispatch markers. Graph events can still be drained independently from the cinematic event queue.
+
+Named cinematic graph events use a stable 64-bit FNV-1a hash of the UTF-8 cue name. Names are case-sensitive. Renaming a cue requires updating the graph binding. Hash collisions are possible.

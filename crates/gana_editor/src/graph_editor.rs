@@ -45,6 +45,7 @@ pub fn title(kind: NodeKind) -> String {
         NodeKind::InteractObject(v) => format!("On interact with {v}"),
         NodeKind::UiClick(v) => format!("On UI click {v}"),
         NodeKind::CinematicMarker => "On cinematic marker".into(),
+        NodeKind::NamedCinematicMarker(id) => format!("On cue {id}"),
         NodeKind::TickCount => "Tick count".into(),
         NodeKind::EveryTicks(v) => format!("Every {v} ticks"),
         NodeKind::AfterTicks(v) => format!("After {v} ticks"),
@@ -282,7 +283,8 @@ impl GraphEditor {
             NodeKind::SetVisible(v)
             | NodeKind::SetUiVisible(v)
             | NodeKind::InteractObject(v)
-            | NodeKind::UiClick(v) => v.to_string(),
+            | NodeKind::UiClick(v)
+            | NodeKind::NamedCinematicMarker(v) => v.to_string(),
             NodeKind::EveryTicks(v) | NodeKind::AfterTicks(v) => v.to_string(),
             _ => return Err("This node has no editable value".into()),
         };
@@ -356,6 +358,9 @@ impl GraphEditor {
                     .ok()
                     .filter(|v| *v > 0)
                     .ok_or("Enter a positive object ID")?,
+            ),
+            NodeKind::NamedCinematicMarker(_) => NodeKind::NamedCinematicMarker(
+                text.parse().map_err(|_| "Enter a cinematic marker ID")?,
             ),
             NodeKind::UiClick(_) => NodeKind::UiClick(
                 text.parse::<u64>()

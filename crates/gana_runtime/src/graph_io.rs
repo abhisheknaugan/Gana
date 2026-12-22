@@ -20,6 +20,7 @@ impl Graph {
                 NodeKind::InteractObject(v) => format!("interact-object {v}"),
                 NodeKind::UiClick(v) => format!("ui-click {v}"),
                 NodeKind::CinematicMarker => "cinematic-marker".into(),
+                NodeKind::NamedCinematicMarker(v) => format!("named-cinematic-marker {v}"),
                 NodeKind::TickCount => "tick-count".into(),
                 NodeKind::EveryTicks(v) => format!("every-ticks {v}"),
                 NodeKind::AfterTicks(v) => format!("after-ticks {v}"),
@@ -88,6 +89,9 @@ impl Graph {
                         }
                         ["ui-click", v] => NodeKind::UiClick(v.parse().map_err(|_| invalid())?),
                         ["cinematic-marker"] => NodeKind::CinematicMarker,
+                        ["named-cinematic-marker", v] => {
+                            NodeKind::NamedCinematicMarker(v.parse().map_err(|_| invalid())?)
+                        }
                         ["tick-count"] => NodeKind::TickCount,
                         ["every-ticks", v] => NodeKind::EveryTicks(number(v)?),
                         ["after-ticks", v] => NodeKind::AfterTicks(number(v)?),

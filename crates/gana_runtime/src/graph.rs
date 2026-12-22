@@ -23,6 +23,7 @@ pub enum NodeKind {
     InteractObject(u64),
     UiClick(u64),
     CinematicMarker,
+    NamedCinematicMarker(u64),
     TickCount,
     EveryTicks(u32),
     AfterTicks(u32),
@@ -95,6 +96,7 @@ impl NodeKind {
             | Self::InteractObject(_)
             | Self::UiClick(_)
             | Self::CinematicMarker
+            | Self::NamedCinematicMarker(_)
             | Self::SetNumber(_)
             | Self::SetVisible(_)
             | Self::SetUiVisible(_)
@@ -149,7 +151,7 @@ pub enum GraphEvent {
     Interact,
     InteractObject(u64),
     UiClick(u64),
-    CinematicMarker,
+    CinematicMarker(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -415,7 +417,8 @@ impl Program {
                 (GraphEvent::Start, NodeKind::Start)
                 | (GraphEvent::Tick, NodeKind::Tick)
                 | (GraphEvent::Interact, NodeKind::Interact)
-                | (GraphEvent::CinematicMarker, NodeKind::CinematicMarker) => true,
+                | (GraphEvent::CinematicMarker(_), NodeKind::CinematicMarker) => true,
+                (GraphEvent::CinematicMarker(a), NodeKind::NamedCinematicMarker(b)) => a == b,
                 (GraphEvent::InteractObject(a), NodeKind::InteractObject(b)) => a == b,
                 (GraphEvent::UiClick(a), NodeKind::UiClick(b)) => a == b,
                 _ => false,

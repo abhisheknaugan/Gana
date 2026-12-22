@@ -134,7 +134,7 @@ pub use session::PlaySession;
 pub use simulation_lod::{SimulationLod, SimulationLodConfig, SimulationStep, SimulationTier};
 pub use skinning::{skin_vertices, SkinnedVertices};
 pub use terrain_collision::TerrainCollision;
-pub use timeline::{CinematicTimeline, TimelineEvent, TimelinePlayer};
+pub use timeline::{cinematic_marker_id, CinematicTimeline, TimelineEvent, TimelinePlayer};
 pub use transport::{DatagramPeer, DatagramSocket, Delivery};
 pub use ui::{UiContent, UiDraw, UiEvent, UiInput, UiLayout, UiLength, UiNode, UiRect, UiTree};
 pub use ui_io::UiDocument;

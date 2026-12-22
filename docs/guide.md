@@ -256,3 +256,5 @@ Select cinematic marker number in Ctrl+P uses a one-based index. Edit selected c
 Edit cinematic duration sets the total track length in seconds. Preview cinematic at time can sample the final held pose after the last key. Markers can be placed during the hold. Duration must cover all keys and markers.
 
 Add graph cinematic marker event runs its connected actions for every crossed cue. Run graph cinematic marker previews the event in the graph editor. The event currently has no name filter.
+
+Select a cinematic marker in the track editor and use Add graph selected cinematic marker event to listen for its name. Recreate or update the graph node after renaming the cue. Run graph cinematic marker previews the selected name.

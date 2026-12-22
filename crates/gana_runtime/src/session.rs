@@ -505,12 +505,12 @@ impl PlaySession {
         interact: bool,
         feet: [f32; 3],
         ui_clicks: &[u64],
-        cinematic_markers: usize,
+        cinematic_markers: &[u64],
     ) -> Result<(), String> {
         if let (Some((program, _)), Some(state)) = (&self.graph, state) {
             let mut emitted = program.run(GraphEvent::Tick, state)?;
-            for _ in 0..cinematic_markers {
-                emitted.extend(program.run(GraphEvent::CinematicMarker, state)?);
+            for &id in cinematic_markers {
+                emitted.extend(program.run(GraphEvent::CinematicMarker(id), state)?);
             }
             for &id in ui_clicks {
                 emitted.extend(program.run(GraphEvent::UiClick(id), state)?);
@@ -710,17 +710,20 @@ impl PlaySession {
     fn advance_cinematic(
         cinematic: &mut Option<SessionCinematic>,
         seconds: f64,
-    ) -> Result<usize, String> {
+    ) -> Result<Vec<u64>, String> {
         let Some(cinematic) = cinematic else {
-            return Ok(0);
+            return Ok(Vec::new());
         };
         let events = cinematic.player.advance(seconds, &cinematic.timeline)?;
         if cinematic.events.len() + events.len() > MAX_PENDING_TRIGGERS {
             return Err("Too many pending cinematic events".into());
         }
-        let count = events.len();
+        let ids = events
+            .iter()
+            .map(|event| crate::cinematic_marker_id(&event.name))
+            .collect();
         cinematic.events.extend(events);
-        Ok(count)
+        Ok(ids)
     }
 
     pub fn camera_pose(
@@ -915,7 +918,7 @@ impl PlaySession {
                 frame.interact_pressed,
                 character.position,
                 if step == 0 { &ui_clicks } else { &[] },
-                cinematic_markers,
+                &cinematic_markers,
             )?;
             if graph_state
                 .as_mut()
@@ -1004,7 +1007,7 @@ impl PlaySession {
             frame.interact_pressed,
             character.position,
             &ui_clicks,
-            cinematic_markers,
+            &cinematic_markers,
         )?;
         if let Some(bodies) = &mut dynamics {
             self.step_dynamics(bodies, 1. / 60., self.water_seconds())?;
@@ -1051,6 +1054,84 @@ impl PlaySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_cinematic_markers_filter_by_stable_name() {
+        use crate::{
+            cinematic_marker_id, CameraInterpolation, CameraKey, CameraSequence, CinematicTimeline,
+            ExecLink, ExecPort, GraphNode, NodeKind, TimelineEvent,
+        };
+        assert_eq!(cinematic_marker_id("hello"), 0xa430d84680aabd0b);
+        let camera = CameraSequence::new(
+            vec![CameraKey {
+                time: 0.,
+                position: [0.; 3],
+                rotation: Default::default(),
+                vertical_fov: 60.,
+            }],
+            CameraInterpolation::Linear,
+        )
+        .unwrap();
+        let timeline = CinematicTimeline::new(
+            camera,
+            vec![
+                TimelineEvent {
+                    time: 0.,
+                    name: "door".into(),
+                },
+                TimelineEvent {
+                    time: 0.,
+                    name: "light".into(),
+                },
+            ],
+            1.,
+        )
+        .unwrap();
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::NamedCinematicMarker(cinematic_marker_id("door")),
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::Emit(1),
+                },
+                GraphNode {
+                    id: 3,
+                    kind: NodeKind::NamedCinematicMarker(cinematic_marker_id("light")),
+                },
+                GraphNode {
+                    id: 4,
+                    kind: NodeKind::Emit(2),
+                },
+            ],
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 2,
+                },
+                ExecLink {
+                    from: 3,
+                    port: ExecPort::Next,
+                    to: 4,
+                },
+            ],
+            data: vec![],
+        };
+        let text = graph.encode().unwrap();
+        assert_eq!(Graph::decode(&text).unwrap(), graph);
+        let scene = Scene {
+            cinematic_timeline: Some(timeline.encode().unwrap()),
+            visual_graph: Some(text),
+            ..Default::default()
+        };
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        play.start_scene_cinematic(false).unwrap();
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.drain_graph_signals(), vec![1, 2]);
+    }
 
     #[test]
     fn cinematic_markers_trigger_graph_once_per_crossing() {
