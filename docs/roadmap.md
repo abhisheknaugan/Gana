@@ -413,3 +413,5 @@ The editor can load and bind catalogs and assign translation keys to UI nodes.
 The editor can author catalog entries, plural rules and fallback locales.
 
 The editor can preview translated UI labels and buttons without modifying the document.
+
+Game export validates catalogs and tests locale switching after scene reload.

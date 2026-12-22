@@ -3992,6 +3992,11 @@
             "evidence": "crates/gana_editor/src/ui_editor.rs#localized_preview_preserves_document_and_refreshes_after_edits"
           },
           {
+            "name": "Validate localization before exporting playable games",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/player_export.rs#exported_scene_localizes_ui_in_play"
+          },
+          {
             "name": "Implement, test and document Localization",
             "status": "todo"
           }

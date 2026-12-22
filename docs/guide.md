@@ -272,3 +272,5 @@ Open or save .gana-localization files in Ctrl+P. Bind localization catalog to sc
 In Ctrl+P, edit localization locale, key and text, then Set localization entry. Cycle localization plural form selects the form to edit. Cycle localization plural rule sets the current locale's rule. Load or Remove localization entry operates on the current locale, key and form. Edit localization fallback locale sets the catalog fallback.
 
 Set the current localization locale and use Preview UI localization in Ctrl+P. The preview reports missing keys. Clear UI localization preview restores authored text. Preview uses a catalog snapshot, so refresh it after editing translations.
+
+Export playable game validates the embedded localization catalog before creating the game folder. The exported scene retains its catalog and UI keys.

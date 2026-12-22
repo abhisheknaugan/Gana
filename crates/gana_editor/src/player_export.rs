@@ -9,6 +9,9 @@ pub fn export(
     scene: &Scene,
     hlod: &[gana_runtime::HlodGroup],
 ) -> Result<PathBuf, String> {
+    if let Some(text) = &scene.localization_catalog {
+        gana_runtime::LocalizationCatalog::decode(text)?;
+    }
     if let Some(text) = &scene.cinematic_timeline {
         gana_runtime::CinematicTimeline::decode(text)?;
     }
@@ -65,6 +68,56 @@ mod tests {
         let data = std::fs::read_to_string(game.join("assets/main.gana-scene")).unwrap();
         assert_eq!(scene_io::decode(&data).unwrap(), Scene::default());
         assert!(export(&root, &exe, &Scene::default(), &[]).is_err());
+        std::fs::remove_file(game.join("assets/main.gana-scene")).unwrap();
+        std::fs::remove_file(game.join("bin/gana_player.exe")).unwrap();
+        std::fs::remove_dir(game.join("assets")).unwrap();
+        std::fs::remove_dir(game.join("bin")).unwrap();
+        std::fs::remove_dir(game).unwrap();
+        std::fs::remove_file(exe).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn exported_scene_localizes_ui_in_play() {
+        use gana_runtime::{LocalizationCatalog, PluralForm, UiContent, UiDocument, UiNode};
+        let root =
+            std::env::temp_dir().join(format!("gana-localization-export-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let exe = root.join("editor.exe");
+        std::fs::write(&exe, b"test").unwrap();
+        let invalid = Scene {
+            localization_catalog: Some("gana-localization 1\n".into()),
+            ..Default::default()
+        };
+        assert!(export(&root, &exe, &invalid, &[]).is_err());
+        assert!(!root.join("Gana Game").exists());
+        let mut catalog = LocalizationCatalog::new("en").unwrap();
+        catalog
+            .insert("fr", "start", PluralForm::Other, "Jouer".into())
+            .unwrap();
+        let mut button = UiNode::panel(2, Some(1));
+        button.content = UiContent::Button("Start".into());
+        button.localization_key = Some("start".into());
+        let ui = UiDocument {
+            nodes: vec![UiNode::panel(1, None), button],
+        };
+        let scene = Scene {
+            localization_catalog: Some(catalog.encode().unwrap()),
+            visual_ui: Some(ui.encode().unwrap()),
+            ..Default::default()
+        };
+        let game = export(&root, &exe, &scene, &[]).unwrap();
+        let text = std::fs::read_to_string(game.join("assets/main.gana-scene")).unwrap();
+        let restored = scene_io::decode(&text).unwrap();
+        let mut play = gana_runtime::PlaySession::new(&restored, [0.; 3]).unwrap();
+        play.set_locale("fr").unwrap();
+        assert!(play
+            .ui_mut()
+            .unwrap()
+            .layout(800., 600.)
+            .unwrap()
+            .iter()
+            .any(|d| d.content == UiContent::Button("Jouer".into())));
         std::fs::remove_file(game.join("assets/main.gana-scene")).unwrap();
         std::fs::remove_file(game.join("bin/gana_player.exe")).unwrap();
         std::fs::remove_dir(game.join("assets")).unwrap();
