@@ -3335,6 +3335,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#decal_surface_validates_and_resets"
           },
           {
+            "name": "Freeze and move the view decal projector",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#frozen_decal_projector_moves_without_camera_or_scene_changes"
+          },
+          {
             "name": "Implement, test and document Decals",
             "status": "todo"
           }

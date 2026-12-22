@@ -61,6 +61,9 @@ pub enum Command {
     UseDecalTexture,
     ClearDecalTexture,
     ToggleDecalProjector,
+    FreezeDecalProjector,
+    ReleaseDecalProjector,
+    NudgeDecalProjector(usize, bool),
     EditDecalTint(usize),
     ResetDecalTint,
     EditDecalSurface(usize),
@@ -294,7 +297,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 294] = [
+pub const COMMANDS: [(Command, &str, &str); 302] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -414,6 +417,46 @@ pub const COMMANDS: [(Command, &str, &str); 294] = [
     (
         Command::ToggleDecalProjector,
         "Toggle view decal projector",
+        "",
+    ),
+    (
+        Command::FreezeDecalProjector,
+        "Freeze view decal projector",
+        "",
+    ),
+    (
+        Command::ReleaseDecalProjector,
+        "Release view decal projector",
+        "",
+    ),
+    (
+        Command::NudgeDecalProjector(0, false),
+        "Move decal projector left",
+        "",
+    ),
+    (
+        Command::NudgeDecalProjector(0, true),
+        "Move decal projector right",
+        "",
+    ),
+    (
+        Command::NudgeDecalProjector(1, false),
+        "Move decal projector down",
+        "",
+    ),
+    (
+        Command::NudgeDecalProjector(1, true),
+        "Move decal projector up",
+        "",
+    ),
+    (
+        Command::NudgeDecalProjector(2, false),
+        "Move decal projector forward",
+        "",
+    ),
+    (
+        Command::NudgeDecalProjector(2, true),
+        "Move decal projector backward",
         "",
     ),
     (
@@ -974,6 +1017,7 @@ pub struct Editor {
     pub decal_tint: [f32; 4],
     pub decal_surface: [f32; 2],
     pub decal_projector_visible: bool,
+    pub frozen_decal_projector: Option<Affine>,
     pub play: Option<gana_runtime::PlaySession>,
     pub scene_particles: Option<gana_runtime::SceneParticles>,
     pub particle_preview: Option<ParticlePreview>,
@@ -1073,6 +1117,7 @@ impl Default for Editor {
             decal_tint: [0.12, 0.12, 0.12, 1.],
             decal_surface: [0.002, 0.25],
             decal_projector_visible: false,
+            frozen_decal_projector: None,
             play: None,
             scene_particles: None,
             particle_preview: None,
@@ -3236,8 +3281,46 @@ impl Editor {
         .into();
     }
 
-    /// Resolve the same view-aligned projector for the overlay and the bake.
+    pub fn freeze_decal_projector(&mut self) {
+        match self.live_decal_projector() {
+            Ok(projector) => {
+                self.frozen_decal_projector = Some(projector);
+                self.decal_projector_visible = true;
+                self.status = "Decal projector frozen".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn release_decal_projector(&mut self) {
+        self.frozen_decal_projector = None;
+        self.status = "Decal projector follows view".into();
+    }
+
+    pub fn nudge_decal_projector(&mut self, axis: usize, positive: bool) {
+        let Some(projector) = self.frozen_decal_projector.as_mut() else {
+            self.status = "Freeze the decal projector first".into();
+            return;
+        };
+        if axis >= 3 {
+            self.status = "Invalid projector axis".into();
+            return;
+        }
+        let distance = if positive { 0.1 } else { -0.1 };
+        for i in 0..3 {
+            projector.translation[i] += projector.basis[axis][i] * distance;
+        }
+        self.status = "Decal projector moved".into();
+    }
+
+    /// Resolve the same projector for the overlay and the bake.
     pub fn view_decal_projector(&self) -> Result<Affine, String> {
+        self.frozen_decal_projector
+            .map(Ok)
+            .unwrap_or_else(|| self.live_decal_projector())
+    }
+
+    fn live_decal_projector(&self) -> Result<Affine, String> {
         let index = self.selected.ok_or("Select an imported mesh first")?;
         let object = self
             .scene
@@ -5842,6 +5925,37 @@ mod tests {
         editor.clear_decal_texture();
         assert!(editor.decal_texture.is_none());
         assert!(editor.scene.asset(decal).is_some());
+    }
+
+    #[test]
+    fn frozen_decal_projector_moves_without_camera_or_scene_changes() {
+        let mut editor = Editor::default();
+        let mesh = gana_core::Mesh::new(
+            vec![[-2., -2., 0.], [2., -2., 0.], [0., 2., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        editor.import_asset(MeshAsset::new("Wall".into(), mesh).unwrap());
+        editor.camera.position = V3(0., 0., 5.);
+        editor.camera.yaw = std::f32::consts::PI;
+        editor.camera.pitch = 0.;
+        editor.freeze_decal_projector();
+        let frozen = editor.frozen_decal_projector.unwrap();
+        editor.camera.position.0 += 2.;
+        assert_eq!(
+            editor.view_decal_projector().unwrap().translation,
+            frozen.translation
+        );
+        editor.nudge_decal_projector(0, true);
+        let moved = editor.view_decal_projector().unwrap();
+        for i in 0..3 {
+            assert!(
+                (moved.translation[i] - frozen.translation[i] - frozen.basis[0][i] * 0.1).abs()
+                    < 1e-5
+            );
+        }
+        editor.release_decal_projector();
+        assert!(editor.frozen_decal_projector.is_none());
     }
 
     #[test]

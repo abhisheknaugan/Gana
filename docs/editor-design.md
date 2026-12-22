@@ -196,3 +196,5 @@ Material alpha below 1 opts a mesh object into a back-to-front, depth-read-only 
 Edit decal red, green, blue and opacity in Ctrl+P to set the next bake's material factors from 0 to 1. Reset decal tint restores the default for the current texture selection. Existing baked meshes retain their values.
 
 Edit decal surface offset and Edit decal minimum facing in Ctrl+P control the next bake's normal displacement and view projection facing threshold. Offset ranges from 0 to 0.1 world units and facing from -1 to 1. Reset decal surface settings restores 0.002 and 0.25. Top bakes use the offset and retain their fixed 0.5 facing threshold.
+
+Freeze view decal projector in Ctrl+P holds its pose while the camera moves. Move decal projector left, right, up, down, forward or backward nudges it by 0.1 world units along its local axes. Bake decal at view center uses the frozen projector on the selected mesh. Release view decal projector returns to camera tracking. The pose is session-only.
