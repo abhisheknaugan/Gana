@@ -2171,6 +2171,11 @@
             "name": "Avoid registered static mesh surfaces in the follow camera",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#follow_camera_avoids_registered_meshes"
+          },
+          {
+            "name": "Sweep terrain for follow cameras and scene sphere queries",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#sphere_cast_terrain_faces_edges_and_transforms"
           }
         ]
       },

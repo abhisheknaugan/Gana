@@ -382,6 +382,19 @@ mod tests {
         assert!(terrain
             .cast_sphere([0.; 3], 0., [0., -1., 0.], 1., None)
             .is_err());
+        let play = crate::PlaySession::new(&scene, [0., 2., 0.]).unwrap();
+        let hit = play
+            .spherecast_scene([0., 5., 0.], 0.5, [0., -1., 0.], 10., false, None)
+            .unwrap()
+            .unwrap();
+        assert!((hit.distance - 2.5).abs() < 1e-4);
+        let rig = crate::CameraRig {
+            mode: crate::CameraMode::ThirdPerson,
+            ..Default::default()
+        };
+        let pose = play.camera_pose(&rig, 0., 0.8).unwrap();
+        let expected_z = -(rig.eye_height - rig.collision_padding) / 0.8_f32.tan();
+        assert!((pose.position[2] - expected_z).abs() < 0.001);
     }
 
     #[test]

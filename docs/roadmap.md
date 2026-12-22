@@ -340,9 +340,9 @@ Scene format 42 optionally stores a validated water wave field shared by the sce
 
 Ctrl+P provides gentle, rough and flat water presets plus wave height and speed adjustments. These controls edit the shared scene field, support undo and redo, and affect both editor preview and play. PlaySession can still override its field without changing the scene.
 
-Third-person follow cameras sweep their collision padding as a sphere against static and moving boxes, including corners. If the starting sphere overlaps a box, the camera stays at the eye position. Terrain still uses a ray and padding. Registered static meshes shorten the follow camera using a sphere sweep, including edge contacts. Mesh queries preserve world-space radius under nonuniform transforms and report initial surface penetration at distance zero. Authored cameras remain open.
+Third-person follow cameras sweep their collision padding as a sphere against static and moving boxes, including corners. If the starting sphere overlaps a box, the camera stays at the eye position. The play camera also sphere-sweeps terrain. The uncached camera pose helper uses a terrain ray with padding. Registered static meshes shorten the follow camera using a sphere sweep, including edge contacts. Mesh queries preserve world-space radius under nonuniform transforms and report initial surface penetration at distance zero. Authored cameras remain open.
 
-PlaySession.spherecast_colliders queries boxes, dynamic boxes and registered mesh surfaces together, with trigger and object filters. Terrain remains a separate query.
+PlaySession.spherecast_colliders queries boxes, dynamic boxes and registered mesh surfaces together, with trigger and object filters. PlaySession.spherecast_scene includes terrain as well.
 
 PlaySession.raycast_scene returns the nearest hit across terrain, boxes and registered meshes. Terrain hits include object IDs and world-space normals and respect exclusions.
 

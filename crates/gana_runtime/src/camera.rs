@@ -79,15 +79,22 @@ impl CameraRig {
         let mut position = eye;
         if self.mode == CameraMode::ThirdPerson {
             let back = forward.map(|v| -v);
-            let terrain_hit = match terrain {
+            let terrain_distance = match terrain {
+                Some(cache) if self.collision_padding >= 0.001 => cache
+                    .cast_sphere(
+                        eye,
+                        self.collision_padding,
+                        back,
+                        self.follow_distance,
+                        None,
+                    )?
+                    .map(|hit| hit.distance),
                 Some(cache) => cache.ray_distance(eye, back, self.follow_distance),
                 None => scene
                     .terrain_raycast(eye, back, self.follow_distance, None)?
-                    .map(|h| h.distance),
+                    .map(|h| (h.distance - self.collision_padding).max(0.)),
             };
-            let mut distance = terrain_hit.map_or(self.follow_distance, |d| {
-                (d - self.collision_padding).max(0.)
-            });
+            let mut distance = terrain_distance.unwrap_or(self.follow_distance);
             for world in colliders.into_iter().flatten() {
                 if self.collision_padding >= 0.001 {
                     if world.overlaps_sphere(eye, self.collision_padding, false, None)? {

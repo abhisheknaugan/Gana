@@ -336,6 +336,37 @@ impl PlaySession {
         Ok(best)
     }
 
+    /// Sweep against terrain, boxes and registered meshes in world space.
+    pub fn spherecast_scene(
+        &self,
+        center: [f32; 3],
+        radius: f32,
+        direction: [f32; 3],
+        distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Option<crate::SphereCastHit>, String> {
+        let colliders = self.spherecast_colliders(
+            center,
+            radius,
+            direction,
+            distance,
+            include_triggers,
+            exclude,
+        )?;
+        let terrain = self
+            .terrain
+            .cast_sphere(center, radius, direction, distance, exclude)?;
+        Ok(match (colliders, terrain) {
+            (Some(a), Some(b)) => Some(if (a.distance, a.object) <= (b.distance, b.object) {
+                a
+            } else {
+                b
+            }),
+            (a, b) => a.or(b),
+        })
+    }
+
     /// Raycast boxes, registered meshes and terrain in world space.
     pub fn raycast_scene(
         &self,
