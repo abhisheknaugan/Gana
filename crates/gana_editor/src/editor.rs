@@ -1491,10 +1491,16 @@ impl Editor {
 
     /// Preview only the selected emitter without changing the authored scene.
     pub fn toggle_particle_preview(&mut self) {
-        if self.particle_preview.is_some() {
+        if let Some(preview) = &self.particle_preview {
+            let selected = self
+                .selected_particle_index()
+                .map(|i| self.scene.particle_emitters[i].object);
+            let same_or_missing = selected.is_none_or(|id| id == preview.object);
             self.stop_particle_preview();
-            self.status = "Particle preview stopped".into();
-            return;
+            if same_or_missing {
+                self.status = "Particle preview stopped".into();
+                return;
+            }
         }
         if self.play.is_some() {
             self.status = "Stop Play before previewing particles".into();
@@ -5269,6 +5275,27 @@ mod tests {
         assert_eq!(editor.scene.objects[index].transform.position[1], 2.);
         editor.stop_play();
         assert!(std::ptr::eq(editor.render_scene(), &editor.scene));
+    }
+
+    #[test]
+    fn toggling_preview_switches_to_the_selected_emitter() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        editor.toggle_particle_emitter();
+        let first_index = editor.selected.unwrap();
+        editor.add_cube();
+        editor.toggle_particle_emitter();
+        let second_index = editor.selected.unwrap();
+        editor.selected = Some(first_index);
+        editor.toggle_particle_preview();
+        let first = editor.particle_preview.as_ref().unwrap().object;
+        editor.selected = Some(second_index);
+        editor.toggle_particle_preview();
+        let second = editor.particle_preview.as_ref().unwrap().object;
+        assert_ne!(first, second);
+        assert_eq!(second, editor.scene.particle_emitters[1].object);
+        editor.toggle_particle_preview();
+        assert!(editor.particle_preview.is_none());
     }
 
     #[test]

@@ -174,3 +174,5 @@ Run cargo run -p gana_editor -- --particle-preview-smoke-test on Windows to veri
 The particle inspector has Preview, Restart and Burst controls below Autostart. Preview toggles the selected emitter. Restart and Burst start a preview if necessary. These controls leave the scene unchanged.
 
 Use Pause and Step in the particle inspector to freeze and advance the selected preview by one 1/60-second tick. Resume continues playback. The same actions are available in Ctrl+P.
+
+Toggle selected particle preview switches to the newly selected emitter when another preview is active. A paused preview stops requesting continuous viewport redraws.

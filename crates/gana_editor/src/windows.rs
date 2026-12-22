@@ -2597,18 +2597,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                         let width = (geometry.panel_width - 32) as f32 / 3.;
                         let button = ((local as f32 - 12.) / (width + 4.)) as usize;
                         match button {
-                            0 => {
-                                if e.particle_preview.as_ref().is_some_and(|p| {
-                                    Some(p.object)
-                                        != e.selected
-                                            .and_then(|i| e.scene.objects.get(i))
-                                            .map(|o| o.id)
-                                }) {
-                                    e.restart_particle_preview();
-                                } else {
-                                    e.toggle_particle_preview();
-                                }
-                            }
+                            0 => e.toggle_particle_preview(),
                             1 => e.restart_particle_preview(),
                             2 => e.burst_particle_preview(),
                             _ => {}
@@ -5053,7 +5042,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 poll_prefabs(e, &mut win.prefab_files, &mut win.prefab_checked);
                 let dt = win.tick.elapsed().as_secs_f32().min(0.05);
                 win.tick = Instant::now();
-                if e.particle_preview.is_some() {
+                if e.particle_preview
+                    .as_ref()
+                    .is_some_and(|preview| !preview.paused)
+                {
                     e.advance_particle_preview(f64::from(dt));
                     invalidate(hwnd);
                 }

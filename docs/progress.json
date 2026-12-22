@@ -3211,7 +3211,12 @@
             "evidence": "crates/gana_runtime/src/particles.rs#deterministic_fixed_steps_and_bounded_capacity"
           },
           {
-            "name": "Pause and single-step selected particle previews",
+            "name": "Switch previews between selected emitters",
+      "status": "done",
+      "evidence": "crates/gana_editor/src/editor.rs#toggling_preview_switches_to_the_selected_emitter"
+    },
+    {
+      "name": "Pause and single-step selected particle previews",
       "status": "done",
       "evidence": "crates/gana_editor/src/editor.rs#particle_preview_pause_and_step_preserve_scene_and_time"
     },

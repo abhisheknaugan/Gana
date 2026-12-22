@@ -823,3 +823,5 @@ Two local Windows release runs with 10,000 synthetic objects and one emitter mea
 The Windows particle inspector invokes the same temporary preview operations as command search. Its smoke test clicks the controls and verifies their state changes.
 
 Temporary particle previews support pausing and single stepping at 1/60 second. Pause and step target the selected emitter and do not change scene data.
+
+Preview toggling switches between selected emitters. Paused previews do not request continuous redraws.
