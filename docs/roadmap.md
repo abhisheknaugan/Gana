@@ -437,3 +437,5 @@ The server peer router supports externally authenticated admission and bounded U
 A loopback integration test verifies snapshot delivery and acknowledgement through the UDP server router.
 
 Network input has a bounded codec and per-client replay and idle handling.
+
+The runtime can advance a fixed tick from validated network input.

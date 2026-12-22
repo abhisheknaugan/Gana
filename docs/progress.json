@@ -4181,6 +4181,11 @@
             "evidence": "crates/gana_runtime/src/network_input.rs#input_codec_and_inbox_bound_replay_and_held_movement"
           },
           {
+            "name": "Advance fixed simulation using validated network input",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#network_ticks_match_local_world_movement_and_reject_invalid_input"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }

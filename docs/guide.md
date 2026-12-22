@@ -294,3 +294,5 @@ Use ServerPeers::admit_authenticated only after external authentication and addr
 Call ServerPeers::pump_snapshot for each connected client, then pass its reliable acknowledgement to SnapshotSender::acknowledge. Keep one sender per connection generation.
 
 Decode NetworkInput from authenticated client messages and feed it to that connection's InputInbox. Call tick once per server simulation tick and acknowledge processed_sequence in authoritative state.
+
+Use advance_network_tick with the frame returned by InputInbox::tick. The server supplies the tick rate; clients do not supply elapsed time.

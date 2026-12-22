@@ -950,6 +950,23 @@ impl PlaySession {
     }
 
     pub fn advance(&mut self, elapsed: f64) -> Result<StepPlan, String> {
+        self.advance_inner(elapsed, None)
+    }
+
+    /// Advance one server-owned fixed tick using validated world-space input.
+    pub fn advance_network_tick(&mut self, frame: crate::InputFrame) -> Result<StepPlan, String> {
+        let [x, z] = frame.movement;
+        if self.paused || !x.is_finite() || !z.is_finite() || x.hypot(z) > 1.0001 {
+            return Err("Invalid network tick or paused session".into());
+        }
+        self.advance_inner(1. / 60., Some(frame))
+    }
+
+    fn advance_inner(
+        &mut self,
+        elapsed: f64,
+        network: Option<crate::InputFrame>,
+    ) -> Result<StepPlan, String> {
         if self.paused {
             return Ok(StepPlan {
                 steps: 0,
@@ -977,7 +994,7 @@ impl PlaySession {
         let mut previous = self.previous;
         for step in 0..plan.steps {
             let cinematic_markers = Self::advance_cinematic(&mut cinematic, plan.step_seconds)?;
-            let frame = Self::input_frame(&mut input, self.view_yaw);
+            let frame = network.unwrap_or_else(|| Self::input_frame(&mut input, self.view_yaw));
             if let Some(id) = self.audio_interaction(frame.interact_pressed, character.position)? {
                 if audio_interactions.len() >= MAX_PENDING_TRIGGERS {
                     return Err("Too many pending audio interactions".into());
@@ -1150,6 +1167,41 @@ impl PlaySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_ticks_match_local_world_movement_and_reject_invalid_input() {
+        use crate::{Action, InputFrame};
+        let scene = Scene::default();
+        let mut local = PlaySession::new(&scene, [0.; 3]).unwrap();
+        let mut network = PlaySession::new(&scene, [0.; 3]).unwrap();
+        local.input().bind(1, Action::Right);
+        local.input().set_key(1, true);
+        let frame = InputFrame {
+            movement: [1., 0.],
+            ..Default::default()
+        };
+        for _ in 0..60 {
+            local.advance(1. / 60.).unwrap();
+            assert_eq!(network.advance_network_tick(frame).unwrap().steps, 1);
+        }
+        assert_eq!(local.character(), network.character());
+        let previous = network.character().clone();
+        assert!(network
+            .advance_network_tick(InputFrame {
+                movement: [f32::NAN, 0.],
+                ..frame
+            })
+            .is_err());
+        assert!(network
+            .advance_network_tick(InputFrame {
+                movement: [2., 0.],
+                ..frame
+            })
+            .is_err());
+        network.set_paused(true);
+        assert!(network.advance_network_tick(frame).is_err());
+        assert_eq!(network.character(), &previous);
+    }
 
     #[test]
     fn named_cinematic_markers_filter_by_stable_name() {

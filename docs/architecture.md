@@ -965,3 +965,5 @@ ServerPeers binds a UDP socket and routes bounded traffic to externally authenti
 ServerPeers can pump a SnapshotSender for a specific connection. Application acknowledgements are routed back to that sender by the caller.
 
 NetworkInput encodes a sequence, quantized movement and button edges. InputInbox rejects excessive sequence gaps, ignores old samples and expires held movement after a bounded number of server ticks.
+
+PlaySession::advance_network_tick accepts validated world-space input for one fixed tick. It uses the same simulation path as local play and rejects paused or invalid input.
