@@ -3310,6 +3310,16 @@
             "evidence": "crates/gana_editor/src/windows.rs#--view-decal-smoke-test"
           },
           {
+            "name": "Configure view decal dimensions and source textures",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#decal_texture_is_copied_and_clear_does_not_change_scene"
+          },
+          {
+            "name": "Preview the view decal projector in the viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#Decal projector smoke"
+          },
+          {
             "name": "Implement, test and document Decals",
             "status": "todo"
           }

@@ -841,3 +841,7 @@ The particle Setup tab exposes an emission radius from 0 to 10000 world units. Z
 The core can bake a projector onto a source mesh in source-local coordinates. The result preserves projected UVs, a material and an optional texture. A small normal offset reduces depth fighting. Bakes reject empty projections and invalid limits. The untextured option uses a white texture so UVs survive scene serialization. Live projection and automatic rebaking remain open.
 
 Bake decal at view center casts the camera center ray onto the selected imported mesh. The projector is aligned to the view and uses a one-unit square footprint. The bake is stored in the source object's local space and follows its transform. Misses and singular transforms leave the scene unchanged. Projection and surface offset are evaluated in world space.
+
+Use Edit view decal width, height and depth in Ctrl+P to set full world-space dimensions from 0.01 to 1000. Reset view decal size restores 1 by 1 by 0.5. Toggle view decal projector shows the current selected mesh's projection box. These settings stay in the editor session.
+
+Use selected mesh base texture for decals copies the first bound base-color texture from the selected mesh for subsequent bakes. Clear decal texture restores the dark default. The baked mesh retains its texture after the session setting changes.

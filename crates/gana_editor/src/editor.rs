@@ -56,6 +56,11 @@ pub enum Command {
     NextEmbeddedAudio,
     BakeTopDecal,
     BakeViewDecal,
+    EditViewDecalSize(usize),
+    ResetViewDecalSize,
+    UseDecalTexture,
+    ClearDecalTexture,
+    ToggleDecalProjector,
     ShowParticleInspector,
     ToggleParticleEmitter,
     ToggleParticleAutostart,
@@ -285,7 +290,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 279] = [
+pub const COMMANDS: [(Command, &str, &str); 286] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -372,6 +377,21 @@ pub const COMMANDS: [(Command, &str, &str); 279] = [
     ),
     (Command::BakeTopDecal, "Bake top decal on selected mesh", ""),
     (Command::BakeViewDecal, "Bake decal at view center", ""),
+    (Command::EditViewDecalSize(0), "Edit view decal width", ""),
+    (Command::EditViewDecalSize(1), "Edit view decal height", ""),
+    (Command::EditViewDecalSize(2), "Edit view decal depth", ""),
+    (Command::ResetViewDecalSize, "Reset view decal size", ""),
+    (
+        Command::UseDecalTexture,
+        "Use selected mesh base texture for decals",
+        "",
+    ),
+    (Command::ClearDecalTexture, "Clear decal texture", ""),
+    (
+        Command::ToggleDecalProjector,
+        "Toggle view decal projector",
+        "",
+    ),
     (
         Command::ShowParticleInspector,
         "Edit selected particle inspector",
@@ -872,6 +892,7 @@ pub enum Field {
     Audio(usize),
     AudioZone(usize),
     Particle(usize),
+    ViewDecalSize(usize),
     UiText,
     UiImageId,
     UiValue(usize),
@@ -922,6 +943,9 @@ pub struct Editor {
     pub viewport_diagnostics: bool,
     pub contact_shading: bool,
     pub contact_settings: [f32; 2],
+    pub view_decal_size: [f32; 3],
+    pub decal_texture: Option<gana_core::Texture>,
+    pub decal_projector_visible: bool,
     pub play: Option<gana_runtime::PlaySession>,
     pub scene_particles: Option<gana_runtime::SceneParticles>,
     pub particle_preview: Option<ParticlePreview>,
@@ -1016,6 +1040,9 @@ impl Default for Editor {
             viewport_diagnostics: false,
             contact_shading: false,
             contact_settings: [0.65, 1.0],
+            view_decal_size: [1., 1., 0.5],
+            decal_texture: None,
+            decal_projector_visible: false,
             play: None,
             scene_particles: None,
             particle_preview: None,
@@ -3049,6 +3076,46 @@ impl Editor {
         }
     }
     /// Bake a small top-facing decal as a child of the selected static mesh.
+    /// Copy the first bound base-color texture from the selected mesh for future bakes.
+    pub fn use_decal_texture(&mut self) {
+        let texture = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .and_then(|o| o.mesh)
+            .and_then(|id| self.scene.asset(id))
+            .and_then(|asset| {
+                asset
+                    .mesh
+                    .material_textures()
+                    .iter()
+                    .flatten()
+                    .find_map(|&slot| asset.mesh.textures().get(slot as usize))
+            })
+            .cloned();
+        if let Some(texture) = texture {
+            self.status = format!("Decal texture {} selected", texture.content_id());
+            self.decal_texture = Some(texture);
+        } else {
+            self.status = "Select a mesh with a base-color texture".into();
+        }
+    }
+
+    pub fn clear_decal_texture(&mut self) {
+        self.decal_texture = None;
+        self.status = "Decal texture cleared".into();
+    }
+
+    fn decal_material(&self) -> Material {
+        Material {
+            base_color: if self.decal_texture.is_some() {
+                [1.; 4]
+            } else {
+                [0.12, 0.12, 0.12, 1.]
+            },
+            ..Default::default()
+        }
+    }
+
     pub fn bake_top_decal(&mut self) {
         let result = (|| -> Result<Scene, String> {
             if self.scene.objects.len() >= 100_000 {
@@ -3079,11 +3146,8 @@ impl Editor {
                 min_facing: 0.5,
                 surface_offset: 0.002,
                 triangle_limit: 20_000,
-                material: Material {
-                    base_color: [0.12, 0.12, 0.12, 1.],
-                    ..Default::default()
-                },
-                texture: None,
+                material: self.decal_material(),
+                texture: self.decal_texture.clone(),
             };
             let baked = gana_core::bake_decal(&mesh.mesh, &settings)?;
             let asset = MeshAsset::new("Baked decal".into(), baked)?;
@@ -3113,7 +3177,54 @@ impl Editor {
         }
     }
 
-    /// Project a decal at the camera's center ray onto the selected mesh.
+    pub fn toggle_decal_projector(&mut self) {
+        self.decal_projector_visible = !self.decal_projector_visible;
+        self.status = if self.decal_projector_visible {
+            "View decal projector on"
+        } else {
+            "View decal projector off"
+        }
+        .into();
+    }
+
+    /// Resolve the same view-aligned projector for the overlay and the bake.
+    pub fn view_decal_projector(&self) -> Result<Affine, String> {
+        let index = self.selected.ok_or("Select an imported mesh first")?;
+        let object = self
+            .scene
+            .objects
+            .get(index)
+            .ok_or("Select an imported mesh first")?;
+        let mesh = object
+            .mesh
+            .and_then(|id| self.scene.asset(id))
+            .ok_or("Select an imported mesh first")?;
+        let world = *self
+            .scene
+            .world_transforms()?
+            .get(index)
+            .ok_or("Missing object transform")?;
+        let inverse = world.inverse().ok_or("Singular mesh transform")?;
+        let (right, up, forward) = self.camera.basis();
+        let distance = mesh
+            .mesh
+            .ray_hit(
+                inverse.point(self.camera.position.array()),
+                inverse.vector(forward.array()),
+            )
+            .ok_or("Aim the center of the view at the selected mesh")?;
+        let center = self.camera.position + forward * distance;
+        Ok(Affine {
+            basis: [right.array(), up.array(), (forward * -1.).array()],
+            translation: center.array(),
+        })
+    }
+
+    pub fn reset_view_decal_size(&mut self) {
+        self.view_decal_size = [1., 1., 0.5];
+        self.status = "View decal size reset".into();
+    }
+
     pub fn bake_view_decal(&mut self) {
         let result = (|| -> Result<Scene, String> {
             if self.scene.objects.len() >= 100_000 {
@@ -3134,30 +3245,15 @@ impl Editor {
                 .world_transforms()?
                 .get(index)
                 .ok_or("Missing object transform")?;
-            let inverse = world.inverse().ok_or("Singular mesh transform")?;
-            let (right, up, forward) = self.camera.basis();
-            let distance = mesh
-                .mesh
-                .ray_hit(
-                    inverse.point(self.camera.position.array()),
-                    inverse.vector(forward.array()),
-                )
-                .ok_or("Aim the center of the view at the selected mesh")?;
-            let center = self.camera.position + forward * distance;
+            let projector = self.view_decal_projector()?;
             let settings = gana_core::DecalBakeSettings {
-                projector: Affine {
-                    basis: [right.array(), up.array(), (forward * -1.).array()],
-                    translation: center.array(),
-                },
-                half_size: [0.5, 0.5, 0.25],
+                projector,
+                half_size: self.view_decal_size.map(|v| v * 0.5),
                 min_facing: 0.25,
                 surface_offset: 0.002,
                 triangle_limit: 20_000,
-                material: Material {
-                    base_color: [0.12, 0.12, 0.12, 1.],
-                    ..Default::default()
-                },
-                texture: None,
+                material: self.decal_material(),
+                texture: self.decal_texture.clone(),
             };
             let baked = gana_core::bake_decal_transformed(&mesh.mesh, world, &settings)?;
             let asset = MeshAsset::new("View decal".into(), baked)?;
@@ -3905,6 +4001,19 @@ impl Editor {
             self.status = "Edit UI value (Enter to apply)".into();
             return;
         }
+        if let Field::ViewDecalSize(axis) = field {
+            if let Some(value) = self.view_decal_size.get(axis) {
+                self.edit = Some(Edit {
+                    field,
+                    text: value.to_string(),
+                    replace: true,
+                });
+                self.status = "Edit view decal size (Enter to apply)".into();
+            } else {
+                self.status = "Invalid decal dimension".into();
+            }
+            return;
+        }
         if let Field::Particle(channel) = field {
             let Some(index) = self.selected_particle_index() else {
                 self.status = "Select an object with particles first".into();
@@ -4073,6 +4182,7 @@ impl Editor {
                 | Field::SpotLight(_)
                 | Field::Audio(_)
                 | Field::AudioZone(_)
+                | Field::ViewDecalSize(_)
                 | Field::Particle(_)
                 | Field::UiText
                 | Field::UiImageId
@@ -4414,6 +4524,16 @@ impl Editor {
                 Ok(()) => "UI value updated".into(),
                 Err(error) => error,
             };
+            return;
+        }
+        if let Field::ViewDecalSize(axis) = edit.field {
+            match edit.text.parse::<f32>() {
+                Ok(value) if value.is_finite() && (0.01..=1000.).contains(&value) && axis < 3 => {
+                    self.view_decal_size[axis] = value;
+                    self.status = "View decal size updated".into();
+                }
+                _ => self.status = "Decal dimensions must be between 0.01 and 1000".into(),
+            }
             return;
         }
         if let Field::Particle(channel) = edit.field {
@@ -5592,6 +5712,76 @@ mod tests {
         assert_eq!(editor.scene.particle_emitters[0], original);
         editor.toggle_particle_emitter();
         assert!(editor.scene.particle_emitters.is_empty());
+    }
+
+    #[test]
+    fn decal_texture_is_copied_and_clear_does_not_change_scene() {
+        let mut editor = Editor::default();
+        let texture = gana_core::Texture::new(1, 1, vec![255, 40, 10, 255]).unwrap();
+        let mesh = gana_core::Mesh::new(
+            vec![[-1., 0., -1.], [1., 0., -1.], [1., 0., 1.], [-1., 0., 1.]],
+            vec![[0, 2, 1], [0, 3, 2]],
+        )
+        .unwrap()
+        .with_materials(vec![Material::default()], vec![0, 0])
+        .unwrap()
+        .with_textures(vec![[0., 0.]; 4], vec![texture.clone()], vec![Some(0)])
+        .unwrap();
+        editor.import_asset(MeshAsset::new("Textured plane".into(), mesh).unwrap());
+        let before = editor.scene.clone();
+        editor.use_decal_texture();
+        assert_eq!(editor.decal_texture.as_ref(), Some(&texture));
+        assert_eq!(editor.scene, before);
+        editor.bake_top_decal();
+        let decal = editor.scene.objects.last().unwrap().mesh.unwrap();
+        assert_eq!(
+            editor.scene.asset(decal).unwrap().mesh.textures(),
+            &[texture]
+        );
+        editor.clear_decal_texture();
+        assert!(editor.decal_texture.is_none());
+        assert!(editor.scene.asset(decal).is_some());
+    }
+
+    #[test]
+    fn decal_projector_tracks_camera_and_toggle_without_scene_edits() {
+        let mut editor = Editor::default();
+        let mesh = gana_core::Mesh::new(
+            vec![[-2., -2., 0.], [2., -2., 0.], [0., 2., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        editor.import_asset(MeshAsset::new("Wall".into(), mesh).unwrap());
+        editor.camera.position = V3(0., 0., 5.);
+        editor.camera.yaw = std::f32::consts::PI;
+        editor.camera.pitch = 0.;
+        let before = editor.scene.clone();
+        editor.toggle_decal_projector();
+        assert!(editor.decal_projector_visible);
+        let projector = editor.view_decal_projector().unwrap();
+        assert!(projector.translation[2].abs() < 1e-5);
+        editor.toggle_decal_projector();
+        assert!(!editor.decal_projector_visible);
+        assert_eq!(editor.scene, before);
+    }
+
+    #[test]
+    fn view_decal_size_edits_validate_and_reset() {
+        let mut editor = Editor::default();
+        editor.begin_edit(Field::ViewDecalSize(0));
+        for ch in "2.5".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(editor.view_decal_size, [2.5, 1., 0.5]);
+        editor.begin_edit(Field::ViewDecalSize(1));
+        for ch in "-2".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(editor.view_decal_size[1], 1.);
+        editor.reset_view_decal_size();
+        assert_eq!(editor.view_decal_size, [1., 1., 0.5]);
     }
 
     #[test]

@@ -1281,6 +1281,32 @@ fn world(
             }
         });
     }
+    if e.play.is_none() && !e.player_mode && e.decal_projector_visible {
+        if let Ok(projector) = e.view_decal_projector() {
+            let corner = |bits: usize| {
+                projector.point(std::array::from_fn(|i| {
+                    e.view_decal_size[i] * if bits & (1 << i) == 0 { -0.5 } else { 0.5 }
+                }))
+            };
+            unsafe {
+                glDisable(0x0b71);
+                glBegin(LINES);
+            }
+            color(0.9);
+            for bits in 0..8 {
+                for axis in 0..3 {
+                    if bits & (1 << axis) == 0 {
+                        vertex(corner(bits));
+                        vertex(corner(bits | (1 << axis)));
+                    }
+                }
+            }
+            unsafe {
+                glEnd();
+                glEnable(0x0b71);
+            }
+        }
+    }
     if e.play.is_none() && !e.player_mode {
         if let Some(index) = e.selected_zone_index() {
             let zone = e.render_scene().audio_zones[index];

@@ -2014,6 +2014,11 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::NextEmbeddedAudio => e.next_embedded_audio(),
         Command::BakeTopDecal => e.bake_top_decal(),
         Command::BakeViewDecal => e.bake_view_decal(),
+        Command::EditViewDecalSize(axis) => e.begin_edit(Field::ViewDecalSize(axis)),
+        Command::ResetViewDecalSize => e.reset_view_decal_size(),
+        Command::UseDecalTexture => e.use_decal_texture(),
+        Command::ClearDecalTexture => e.clear_decal_texture(),
+        Command::ToggleDecalProjector => e.toggle_decal_projector(),
         Command::ShowParticleInspector => e.show_particle_inspector(),
         Command::ToggleParticleEmitter => e.toggle_particle_emitter(),
         Command::ToggleParticleSprite => e.toggle_particle_sprite(),
@@ -4208,6 +4213,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             if changed < 100 || glGetError() != 0 {
                                 win.smoke_error = Some("Baked decal did not render".into());
                             }
+                            if std::env::args().any(|a| a == "--view-decal-smoke-test") {
+                                win.editor.decal_projector_visible = true;
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut overlay = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, overlay.as_mut_ptr().cast());
+                                let pixels = images[1].as_chunks::<4>().0.iter().zip(overlay.as_chunks::<4>().0.iter())
+                                    .filter(|(a,b)| a[..3] != b[..3]).count();
+                                win.editor.decal_projector_visible = false;
+                                println!("Decal projector smoke - {pixels} pixels changed");
+                                if pixels < 50 || glGetError() != 0 {
+                                    win.smoke_error = Some("Decal projector overlay did not render".into());
+                                }
+                            }
                         }
                         if std::env::args().any(|a| a == "--particle-sprite-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
@@ -5979,6 +5997,7 @@ pub fn run() -> Result<(), String> {
             {
                 return Err("Could not bake view smoke decal".into());
             }
+            editor.selected = Some(index);
         }
     }
     if particle_inspector_smoke {
