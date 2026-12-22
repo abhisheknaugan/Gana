@@ -2196,6 +2196,11 @@
             "name": "Cycle the authored camera during editor play",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#play_camera_cycles_through_authored_view"
+          },
+          {
+            "name": "Edit and validate scene camera position and angles",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#scene_camera_numeric_edits_validate_and_undo"
           }
         ]
       },

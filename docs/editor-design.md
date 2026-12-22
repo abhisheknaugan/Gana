@@ -224,3 +224,5 @@ Ctrl+P provides gentle, rough and flat water presets plus wave height and speed 
 Set scene camera from view captures the current world-space camera pose. View scene camera returns the editor view to that pose. Clear scene camera removes it with undo support. These commands are available in Ctrl+P.
 
 During Play, toggle the play camera to cycle through first person, third person and the authored scene camera when available. The scene camera stays fixed in world space.
+
+Edit scene camera X, Y, Z, yaw degrees and pitch degrees in Ctrl+P to adjust the fixed camera numerically. Edits validate and support undo.

@@ -102,6 +102,7 @@ pub enum Command {
     SetSceneCamera,
     ClearSceneCamera,
     ViewSceneCamera,
+    EditSceneCamera(usize),
     TogglePlayerCrosshair,
     ToggleInteractionPrompt,
     PausePlay,
@@ -327,7 +328,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 343] = [
+pub static COMMANDS: [(Command, &str, &str); 348] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -627,6 +628,19 @@ pub static COMMANDS: [(Command, &str, &str); 343] = [
     (Command::SetSceneCamera, "Set scene camera from view", ""),
     (Command::ClearSceneCamera, "Clear scene camera", ""),
     (Command::ViewSceneCamera, "View scene camera", ""),
+    (Command::EditSceneCamera(0), "Edit scene camera X", ""),
+    (Command::EditSceneCamera(1), "Edit scene camera Y", ""),
+    (Command::EditSceneCamera(2), "Edit scene camera Z", ""),
+    (
+        Command::EditSceneCamera(3),
+        "Edit scene camera yaw degrees",
+        "",
+    ),
+    (
+        Command::EditSceneCamera(4),
+        "Edit scene camera pitch degrees",
+        "",
+    ),
     (
         Command::TogglePlayerCrosshair,
         "Toggle player crosshair",
@@ -1110,6 +1124,7 @@ pub enum Field {
     ViewDecalSize(usize),
     DecalTint(usize),
     DecalSurface(usize),
+    SceneCamera(usize),
     UiText,
     UiImageId,
     UiValue(usize),
@@ -4690,6 +4705,30 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if let Field::SceneCamera(channel) = field {
+            let Some(camera) = self.scene.scene_camera else {
+                self.status = "Set a scene camera first".into();
+                return;
+            };
+            let values = [
+                camera.position[0],
+                camera.position[1],
+                camera.position[2],
+                camera.yaw.to_degrees(),
+                camera.pitch.to_degrees(),
+            ];
+            if let Some(value) = values.get(channel) {
+                self.edit = Some(Edit {
+                    field,
+                    text: value.to_string(),
+                    replace: true,
+                });
+                self.status = "Edit scene camera value (Enter to apply)".into();
+            } else {
+                self.status = "Invalid scene camera field".into();
+            }
+            return;
+        }
         if matches!(field, Field::UiText | Field::UiImageId | Field::UiValue(_)) {
             self.ui.active = true;
             self.graph.active = false;
@@ -4954,6 +4993,7 @@ impl Editor {
                 | Field::Audio(_)
                 | Field::AudioZone(_)
                 | Field::DecalSurface(_)
+                | Field::SceneCamera(_)
                 | Field::DecalTint(_)
                 | Field::ViewDecalSize(_)
                 | Field::Particle(_)
@@ -5274,6 +5314,35 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if let Field::SceneCamera(channel) = edit.field {
+            let Some(mut camera) = self.scene.scene_camera else {
+                self.status = "Set a scene camera first".into();
+                return;
+            };
+            let Ok(value) = edit.text.parse::<f32>() else {
+                self.status = "Invalid scene camera value".into();
+                return;
+            };
+            match channel {
+                0..=2 => camera.position[channel] = value,
+                3 => camera.yaw = value.to_radians(),
+                4 => camera.pitch = value.to_radians(),
+                _ => {
+                    self.status = "Invalid scene camera field".into();
+                    return;
+                }
+            }
+            if let Err(error) = camera.validate() {
+                self.status = error;
+                return;
+            }
+            if self.scene.scene_camera != Some(camera) {
+                self.checkpoint();
+                self.scene.scene_camera = Some(camera);
+            }
+            self.status = "Scene camera updated".into();
+            return;
+        }
         if edit.field == Field::UiImageId {
             self.status = match edit
                 .text
@@ -7247,6 +7316,30 @@ mod tests {
         let play = gana_runtime::PlaySession::new(&editor.scene, [0.; 3]).unwrap();
         let pose = play.scene_camera_pose().unwrap().unwrap();
         assert_eq!(pose.position, authored.position);
+    }
+
+    #[test]
+    fn scene_camera_numeric_edits_validate_and_undo() {
+        let mut editor = Editor::default();
+        editor.set_scene_camera(false);
+        let original = editor.scene.scene_camera.unwrap();
+        editor.begin_edit(Field::SceneCamera(0));
+        editor.edit.as_mut().unwrap().text = "12.5".into();
+        editor.commit_edit();
+        assert_eq!(editor.scene.scene_camera.unwrap().position[0], 12.5);
+        editor.begin_edit(Field::SceneCamera(3));
+        editor.edit.as_mut().unwrap().text = "90".into();
+        editor.commit_edit();
+        let rotated = editor.scene.scene_camera.unwrap();
+        assert!((rotated.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        editor.begin_edit(Field::SceneCamera(4));
+        editor.edit.as_mut().unwrap().text = "91".into();
+        editor.commit_edit();
+        assert_eq!(editor.scene.scene_camera, Some(rotated));
+        editor.undo();
+        assert_eq!(editor.scene.scene_camera.unwrap().yaw, original.yaw);
+        editor.undo();
+        assert_eq!(editor.scene.scene_camera, Some(original));
     }
 
     #[test]

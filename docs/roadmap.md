@@ -353,3 +353,5 @@ Row clipping reduced the same synthetic long diagonal benchmark from 11.116 to 0
 A single fixed scene camera can be captured from the editor view, viewed and cleared through Ctrl+P. The runtime exposes its pose through PlaySession.scene_camera_pose. Scene format 43 stores the camera and older scenes default to none. Multiple cameras, camera animation and automatic game camera selection remain open.
 
 The play camera can cycle from first person to third person to the authored scene camera when one is set. The runtime exposes this as CameraMode::Scene. Multiple cameras and animated camera tracks remain open.
+
+Scene camera position and angles can be edited numerically in Ctrl+P. Angle fields use degrees.
