@@ -82,7 +82,7 @@ pub use collision::{BoxCastHit, BoxCollider, ColliderHit, CollisionWorld, Trigge
 pub use crash_report::write_crash_report;
 pub use diagnostics::{Diagnostic, DiagnosticLog, Severity};
 pub use dynamic_resolution::{DynamicResolution, ResolutionSettings};
-pub use dynamics::{BoxDynamics, DistanceJoint, DynamicBox};
+pub use dynamics::{BoxDynamics, Buoyancy, DistanceJoint, DynamicBox};
 pub use environment::{
     sky_radiance, sun_direction, HeightFog, Weather, WeatherKey, WeatherTimeline,
 };

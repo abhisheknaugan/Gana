@@ -876,7 +876,7 @@ water_wave_mesh samples the same wave field into an upward-facing grid with anal
 
 The Windows editor can preview a selected water surface with Toggle selected water wave preview in Ctrl+P. The preview uses a fixed two-wave preset and a transient 24-segment grid. It stops on edits, undo, redo and Play. The scene retains its planar water identity and the preview settings are not saved. The preview is opaque and its shadow remains planar.
 
-PlaySession uses the shared gentle wave preset for water queries. Wave time advances only by successful fixed simulation ticks, including explicit paused steps. Session callers can replace the wave field without changing the scene. The runtime exposes the wave field and time for rendering integrations. Buoyancy remains open.
+PlaySession uses the shared gentle wave preset for water queries. Wave time advances only by successful fixed simulation ticks, including explicit paused steps. Session callers can replace the wave field without changing the scene. The runtime exposes the wave field and time for rendering integrations. Full fluid simulation remains open.
 
 The Windows play and exported-player renderer samples the play session's wave field and simulation time. Visible water instances share one transient local mesh per draw. Pausing freezes the waves and stepping advances them. The surface remains opaque and its shadow remains planar.
 
@@ -885,3 +885,5 @@ WaterSurfaceIndex snapshots water transforms for repeated queries. Rebuild the i
 A local Windows release run of water_bench with 400 water objects and 500 queries measured 28.798 ms for direct scene queries, 0.046 ms to build the index and 0.215 ms for indexed queries. This synthetic workload uses a linear scan of cached water surfaces and includes result collection. It does not measure rendering or spatial partitioning.
 
 PlaySession caches water transforms for repeated queries. Dynamic bodies are restricted to leaf roots. If a water object is itself dynamic, queries use live scene transforms instead.
+
+PlaySession.set_body_buoyancy enables session-only buoyancy and drag for dynamic boxes. The solver samples the bottom center against the wave surface and estimates submerged height. Boxes whose bottom is below the water volume are not sampled. This approximation has no fluid forces on rotation and is not saved in scenes.

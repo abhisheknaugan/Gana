@@ -38,6 +38,24 @@ pub struct DynamicBox {
     pub friction: f32,
 }
 
+/// Approximate vertical displacement and drag for an axis-aligned box in water.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Buoyancy {
+    /// Fluid density divided by the body's average density.
+    pub density_ratio: f32,
+    /// Linear velocity damping rate when fully submerged, in inverse seconds.
+    pub drag: f32,
+}
+
+impl Buoyancy {
+    fn validate(self) -> Result<(), String> {
+        if !(0. ..=10.).contains(&self.density_ratio) || !(0. ..=100.).contains(&self.drag) {
+            return Err("Invalid buoyancy settings".into());
+        }
+        Ok(())
+    }
+}
+
 /// A fixed distance between the centers of two dynamic boxes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DistanceJoint {
@@ -78,6 +96,7 @@ pub struct BoxDynamics {
     bodies: BTreeMap<u64, DynamicBox>,
     joints: BTreeMap<(u64, u64), DistanceJoint>,
     gravity: V,
+    buoyancy: BTreeMap<u64, Buoyancy>,
 }
 
 impl Default for BoxDynamics {
@@ -86,6 +105,7 @@ impl Default for BoxDynamics {
             bodies: BTreeMap::new(),
             joints: BTreeMap::new(),
             gravity: [0., -20., 0.],
+            buoyancy: BTreeMap::new(),
         }
     }
 }
@@ -108,6 +128,23 @@ impl BoxDynamics {
         Ok(())
     }
 
+    pub fn set_buoyancy(&mut self, id: u64, settings: Option<Buoyancy>) -> Result<(), String> {
+        if !self.bodies.contains_key(&id) {
+            return Err("Unknown dynamic box".into());
+        }
+        if let Some(settings) = settings {
+            settings.validate()?;
+            self.buoyancy.insert(id, settings);
+        } else {
+            self.buoyancy.remove(&id);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_buoyancy(&self) -> bool {
+        !self.buoyancy.is_empty()
+    }
+
     pub fn body(&self, id: u64) -> Option<&DynamicBox> {
         self.bodies.get(&id)
     }
@@ -118,6 +155,7 @@ impl BoxDynamics {
 
     pub fn remove(&mut self, id: u64) -> Option<DynamicBox> {
         self.joints.retain(|&(a, b), _| a != id && b != id);
+        self.buoyancy.remove(&id);
         self.bodies.remove(&id)
     }
 
@@ -147,7 +185,7 @@ impl BoxDynamics {
 
     /// Advance atomically. Static colliders must exclude the dynamic bodies.
     pub fn step(&mut self, static_world: &CollisionWorld, dt: f32) -> Result<(), String> {
-        self.step_internal(static_world, None, dt)
+        self.step_internal(static_world, None, dt, None)
     }
 
     /// Include cached heightfield surfaces in the contact approximation.
@@ -157,7 +195,18 @@ impl BoxDynamics {
         terrain: &TerrainCollision,
         dt: f32,
     ) -> Result<(), String> {
-        self.step_internal(static_world, Some(terrain), dt)
+        self.step_internal(static_world, Some(terrain), dt, None)
+    }
+
+    /// Sample water at the bottom center of each buoyant box before integration.
+    pub fn step_with_water(
+        &mut self,
+        static_world: &CollisionWorld,
+        terrain: &TerrainCollision,
+        dt: f32,
+        water: &dyn Fn(V) -> Result<Option<gana_core::WaterHit>, String>,
+    ) -> Result<(), String> {
+        self.step_internal(static_world, Some(terrain), dt, Some(water))
     }
 
     fn step_internal(
@@ -165,6 +214,7 @@ impl BoxDynamics {
         static_world: &CollisionWorld,
         terrain: Option<&TerrainCollision>,
         dt: f32,
+        water: Option<&dyn Fn(V) -> Result<Option<gana_core::WaterHit>, String>>,
     ) -> Result<(), String> {
         if !(0.00001..=0.1).contains(&dt) {
             return Err("Invalid dynamics step".into());
@@ -172,6 +222,24 @@ impl BoxDynamics {
         let mut bodies: Vec<_> = self.bodies.values().copied().collect();
         for body in &mut bodies {
             let old = body.position;
+            if let (Some(settings), Some(water)) = (self.buoyancy.get(&body.id), water) {
+                let mut bottom = body.position;
+                bottom[1] -= body.half_extents[1];
+                if let Some(hit) = water(bottom)? {
+                    if !hit.surface.iter().all(|v| v.is_finite()) {
+                        return Err("Invalid water surface".into());
+                    }
+                    let submerged =
+                        ((hit.surface[1] - bottom[1]) / (2. * body.half_extents[1])).clamp(0., 1.);
+                    body.velocity = add_scaled(
+                        body.velocity,
+                        self.gravity,
+                        -settings.density_ratio * submerged * dt,
+                    );
+                    let damping = (-settings.drag * submerged * dt).exp();
+                    body.velocity = body.velocity.map(|v| v * damping);
+                }
+            }
             body.velocity = add_scaled(body.velocity, self.gravity, dt);
             let mut remaining = dt;
             for _ in 0..4 {
@@ -330,6 +398,39 @@ mod tests {
             restitution: 0.,
             friction: 0.5,
         }
+    }
+
+    #[test]
+    fn water_drag_and_failed_samples_are_atomic() {
+        let mut dynamics = BoxDynamics::default();
+        dynamics.set_gravity([0.; 3]).unwrap();
+        dynamics.insert(body(1, [0.; 3], [4., 0., 0.])).unwrap();
+        let settings = Buoyancy {
+            density_ratio: 1.,
+            drag: 10.,
+        };
+        dynamics.set_buoyancy(1, Some(settings)).unwrap();
+        let before = *dynamics.body(1).unwrap();
+        let world = CollisionWorld::default();
+        let terrain = TerrainCollision::new(&Scene::default()).unwrap();
+        assert!(dynamics
+            .step_with_water(&world, &terrain, 0.1, &|_| Err("sample failed".into()))
+            .is_err());
+        assert_eq!(*dynamics.body(1).unwrap(), before);
+        dynamics
+            .step_with_water(&world, &terrain, 0.1, &|_| {
+                Ok(Some(gana_core::WaterHit {
+                    object: 9,
+                    surface: [0., 1., 0.],
+                    normal: [0., 1., 0.],
+                    depth: 1.5,
+                }))
+            })
+            .unwrap();
+        assert!(dynamics.body(1).unwrap().velocity[0] < 2.);
+        assert!(dynamics.set_buoyancy(99, Some(settings)).is_err());
+        dynamics.remove(1);
+        assert!(!dynamics.has_buoyancy());
     }
 
     #[test]

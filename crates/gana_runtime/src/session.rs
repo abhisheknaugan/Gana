@@ -184,6 +184,18 @@ impl PlaySession {
         self.water_waves = waves;
     }
 
+    /// Enable or disable approximate water forces for a dynamic box in this session.
+    pub fn set_body_buoyancy(
+        &mut self,
+        id: u64,
+        settings: Option<crate::Buoyancy>,
+    ) -> Result<(), String> {
+        self.dynamics
+            .as_mut()
+            .ok_or("No dynamic boxes in session")?
+            .set_buoyancy(id, settings)
+    }
+
     pub fn water_at(&self, point: [f32; 3]) -> Result<Option<gana_core::WaterHit>, String> {
         match &self.water_index {
             Some(index) => index.water_wave_at(point, self.water_seconds(), &self.water_waves),
@@ -461,12 +473,39 @@ impl PlaySession {
         )
     }
 
-    fn step_dynamics(&self, dynamics: &mut BoxDynamics, dt: f32) -> Result<(), String> {
+    fn step_dynamics(
+        &self,
+        dynamics: &mut BoxDynamics,
+        dt: f32,
+        water_seconds: f64,
+    ) -> Result<(), String> {
         let world = self
             .colliders
             .as_ref()
             .ok_or("Missing static collision world")?;
-        dynamics.step_with_terrain(world, &self.terrain, dt)
+        if !dynamics.has_buoyancy() {
+            return dynamics.step_with_terrain(world, &self.terrain, dt);
+        }
+        // Dynamic water is a leaf root. Sample its position at the start of this tick.
+        let live_index = if self.water_index.is_none() {
+            let mut scene = self.scene.clone();
+            for &(index, id) in &self.body_objects {
+                if let Some(body) = dynamics.body(id) {
+                    scene.objects[index].transform.position = body.position;
+                }
+            }
+            Some(gana_core::WaterSurfaceIndex::new(&scene)?)
+        } else {
+            None
+        };
+        let index = self
+            .water_index
+            .as_ref()
+            .or(live_index.as_ref())
+            .ok_or("Missing water index")?;
+        dynamics.step_with_water(world, &self.terrain, dt, &|point| {
+            index.water_wave_at(point, water_seconds, &self.water_waves)
+        })
     }
 
     pub fn input(&mut self) -> &mut InputMap {
@@ -631,7 +670,11 @@ impl PlaySession {
                 if step == 0 { &ui_clicks } else { &[] },
             )?;
             if let Some(bodies) = &mut dynamics {
-                self.step_dynamics(bodies, plan.step_seconds as f32)?;
+                self.step_dynamics(
+                    bodies,
+                    plan.step_seconds as f32,
+                    self.water_seconds() + f64::from(step) * plan.step_seconds,
+                )?;
             }
             previous = character.position;
             let dynamic = dynamics.as_ref().map(CollisionWorld::dynamic_queries);
@@ -706,7 +749,7 @@ impl PlaySession {
             &ui_clicks,
         )?;
         if let Some(bodies) = &mut dynamics {
-            self.step_dynamics(bodies, 1. / 60.)?;
+            self.step_dynamics(bodies, 1. / 60., self.water_seconds())?;
         }
         let dynamic = dynamics.as_ref().map(CollisionWorld::dynamic_queries);
         if let Some(dynamic) = &dynamic {
@@ -1258,6 +1301,68 @@ mod tests {
         play.step_once().unwrap();
         assert_eq!(play.graph_state().unwrap().number(0), Some(3.));
         assert_eq!(play.drain_graph_signals(), vec![7]);
+    }
+
+    #[test]
+    fn buoyant_box_rises_in_water_only_when_enabled() {
+        use gana_core::{BoxBody, BoxCollider, MeshAsset, SceneObject, Transform};
+        let mut scene = Scene::default();
+        let water = scene
+            .add_asset(MeshAsset::new("Water".into(), gana_core::water_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(water),
+            material: None,
+            name: "Water".into(),
+            transform: Transform {
+                scale: [10., 10., 10.],
+                ..Default::default()
+            },
+        });
+        scene.objects.push(SceneObject {
+            id: 2,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Box".into(),
+            transform: Transform {
+                position: [0., -1., 0.],
+                ..Default::default()
+            },
+        });
+        let collider = BoxCollider {
+            object: 2,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        };
+        let mut play = PlaySession::new_with_colliders(&scene, [20., 1., 0.], &[collider]).unwrap();
+        assert!(play
+            .set_body_buoyancy(
+                2,
+                Some(crate::Buoyancy {
+                    density_ratio: f32::NAN,
+                    drag: 0.
+                })
+            )
+            .is_err());
+        play.set_body_buoyancy(
+            2,
+            Some(crate::Buoyancy {
+                density_ratio: 2.,
+                drag: 0.,
+            }),
+        )
+        .unwrap();
+        play.advance(1. / 60.).unwrap();
+        assert!(play.scene().objects[1].transform.position[1] > -1.);
+        let rising = play.dynamics.as_ref().unwrap().body(2).unwrap().velocity[1];
+        play.set_body_buoyancy(2, None).unwrap();
+        play.advance(1. / 60.).unwrap();
+        let next = play.dynamics.as_ref().unwrap().body(2).unwrap().velocity[1];
+        assert!((rising - next - 20. / 60.).abs() < 1e-5);
     }
 
     #[test]

@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Apply opt-in buoyancy and drag to dynamic boxes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#buoyant_box_rises_in_water_only_when_enabled"
+          },
+          {
             "name": "Use cached water queries in play sessions",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#moving_water_uses_live_transforms"
