@@ -183,6 +183,47 @@ mod tests {
     }
 
     #[test]
+    fn custom_sprite_rejects_invalid_data_and_changes_prefab_hash() {
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            name: "Effect".into(),
+            parent: None,
+            mesh: None,
+            material: None,
+            transform: Default::default(),
+        });
+        scene.particle_emitters.push(SceneParticleEmitter {
+            object: 1,
+            seed: 1,
+            autostart: true,
+            settings: ParticleSettings {
+                sprite_texture: Some(crate::Texture::new(1, 1, vec![1, 2, 3, 4]).unwrap()),
+                ..Default::default()
+            },
+        });
+        let encoded = scene_io::encode(&scene).unwrap();
+        assert!(encoded.contains("texture:1:1:01020304"));
+        assert!(
+            scene_io::decode(&encoded.replace("texture:1:1:01020304", "texture:1:1:0102030z"))
+                .is_err()
+        );
+        assert!(scene_io::decode(
+            &encoded.replace("texture:1:1:01020304", "texture:257:1:01020304")
+        )
+        .is_err());
+        let mut changed = scene.particle_emitters[0].clone();
+        changed.settings.sprite_texture = None;
+        assert_ne!(
+            crate::prefab::particle_hash(Some(&changed)),
+            crate::prefab::particle_hash(Some(&scene.particle_emitters[0]))
+        );
+        changed.settings.sprite_texture =
+            Some(crate::Texture::new(257, 1, vec![0; 257 * 4]).unwrap());
+        assert!(changed.settings.validate().is_err());
+    }
+
+    #[test]
     fn soft_sprite_round_trips_and_legacy_defaults_to_square() {
         let mut scene = Scene::default();
         scene.objects.push(SceneObject {

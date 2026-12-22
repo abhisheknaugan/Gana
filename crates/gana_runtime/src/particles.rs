@@ -304,6 +304,25 @@ impl ParticleEmitter {
 mod tests {
     use super::*;
     #[test]
+    fn extracted_particles_keep_the_custom_sprite_identity() {
+        let texture = gana_core::Texture::new(1, 1, vec![255; 4]).unwrap();
+        let id = texture.content_id();
+        let mut emitter = ParticleEmitter::new(
+            EmitterSettings {
+                sprite_texture: Some(texture),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        emitter.burst(2, [0.; 3]).unwrap();
+        let mut instances = Vec::new();
+        emitter.instances(&mut instances);
+        assert_eq!(instances.len(), 2);
+        assert!(instances.iter().all(|p| p.sprite_texture_id == Some(id)));
+    }
+
+    #[test]
     fn transparent_instances_sort_by_view_depth_without_mutating_simulation() {
         let mut emitter = ParticleEmitter::new(EmitterSettings::default(), 1).unwrap();
         emitter.burst(1, [0., 0., 2.]).unwrap();

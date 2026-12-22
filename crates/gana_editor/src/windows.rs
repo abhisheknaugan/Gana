@@ -4331,6 +4331,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             let old_texture = win.editor.scene.particle_emitters[0].settings.sprite_texture.replace(texture.clone());
                             for p in &mut win.editor.particle_instances {
                                 p.sprite_texture_id = Some(texture.content_id());
+                                p.color = [1.; 4];
                             }
                             render::draw(&win.editor, w, h, win.font);
                             let mut custom = vec![0u8; vw as usize * vh as usize * 4];
@@ -4339,8 +4340,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.editor.particle_instances = original;
                             let custom_changed = images[1].as_chunks::<4>().0.iter().zip(custom.as_chunks::<4>().0.iter())
                                 .filter(|(a,b)| a[..3] != b[..3]).count();
-                            println!("Custom particle sprite smoke - {custom_changed} pixels changed");
-                            if custom_changed < 100 {
+                            let green_pixels = custom.as_chunks::<4>().0.iter().filter(|p| {
+                                u16::from(p[1]) > u16::from(p[0]) + 40 && u16::from(p[1]) > u16::from(p[2]) + 40
+                            }).count();
+                            println!("Custom particle sprite smoke - {custom_changed} pixels changed, {green_pixels} green pixels");
+                            if custom_changed < 100 || green_pixels < 100 {
                                 win.smoke_error = Some("Custom particle sprite did not render".into());
                             }
                             let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())

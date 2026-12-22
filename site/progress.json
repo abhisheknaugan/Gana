@@ -3286,6 +3286,11 @@
       "evidence": "crates/gana_editor/src/windows.rs#--particle-sprite-smoke-test"
     },
     {
+      "name": "Validate custom sprite data and runtime identity",
+      "status": "done",
+      "evidence": "crates/gana_core/src/particles.rs#custom_sprite_rejects_invalid_data_and_changes_prefab_hash"
+    },
+    {
       "name": "Implement, test and document Particle systems",
             "status": "todo"
           }
