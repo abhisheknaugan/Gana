@@ -45,6 +45,11 @@ pub(crate) fn collider_hash(collider: Option<&crate::BoxCollider>) -> u64 {
                     [b.mass, b.restitution, b.friction]
                         .into_iter()
                         .flat_map(|v| v.to_bits().to_le_bytes())
+                        .chain(b.buoyancy.into_iter().flat_map(|w| {
+                            [w.density_ratio, w.drag]
+                                .into_iter()
+                                .flat_map(|v| v.to_bits().to_le_bytes())
+                        }))
                 })),
         ),
     }
@@ -701,7 +706,7 @@ mod tests {
         let legacy = encoded
             .lines()
             .map(|line| {
-                if line == "gana-scene 40" {
+                if line == "gana-scene 41" {
                     "gana-scene 34"
                 } else if line.starts_with("prefab-member ") {
                     line.rsplit_once(' ').unwrap().0

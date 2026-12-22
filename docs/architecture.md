@@ -886,4 +886,6 @@ A local Windows release run of water_bench with 400 water objects and 500 querie
 
 PlaySession caches water transforms for repeated queries. Dynamic bodies are restricted to leaf roots. If a water object is itself dynamic, queries use live scene transforms instead.
 
-PlaySession.set_body_buoyancy enables session-only buoyancy and drag for dynamic boxes. The solver samples the bottom center against the wave surface and estimates submerged height. Boxes whose bottom is below the water volume are not sampled. This approximation has no fluid forces on rotation and is not saved in scenes.
+PlaySession.set_body_buoyancy can override buoyancy and drag for dynamic boxes during play. The solver samples the bottom center against the wave surface and estimates submerged height. Boxes whose bottom is below the water volume are not sampled. This approximation has no fluid forces on rotation.
+
+Scene format 41 stores optional box buoyancy settings. Older scenes load with buoyancy disabled. Linked prefab collider hashes include the settings when present. Play sessions initialize their buoyancy settings from the scene.

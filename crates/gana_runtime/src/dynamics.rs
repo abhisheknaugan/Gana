@@ -1,4 +1,5 @@
 use crate::{CollisionWorld, TerrainCollision};
+pub use gana_core::Buoyancy;
 use std::collections::BTreeMap;
 
 type V = [f32; 3];
@@ -36,24 +37,6 @@ pub struct DynamicBox {
     pub mass: f32,
     pub restitution: f32,
     pub friction: f32,
-}
-
-/// Approximate vertical displacement and drag for an axis-aligned box in water.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Buoyancy {
-    /// Fluid density divided by the body's average density.
-    pub density_ratio: f32,
-    /// Linear velocity damping rate when fully submerged, in inverse seconds.
-    pub drag: f32,
-}
-
-impl Buoyancy {
-    fn validate(self) -> Result<(), String> {
-        if !(0. ..=10.).contains(&self.density_ratio) || !(0. ..=100.).contains(&self.drag) {
-            return Err("Invalid buoyancy settings".into());
-        }
-        Ok(())
-    }
 }
 
 /// A fixed distance between the centers of two dynamic boxes.

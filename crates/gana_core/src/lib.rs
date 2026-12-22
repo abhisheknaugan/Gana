@@ -41,7 +41,7 @@ pub use audio::{
     AudioClip, AudioEmitter, AudioStart, SceneAudioBus, SceneAudioClip, SceneAudioZone,
     MAX_AUDIO_EMITTERS, MAX_SCENE_AUDIO_SAMPLES,
 };
-pub use collider::{BoxBody, BoxCollider};
+pub use collider::{BoxBody, BoxCollider, Buoyancy};
 pub use decal::{
     bake_decal, bake_decal_transformed, project_decal, DecalBakeSettings, DecalGeometry,
 };

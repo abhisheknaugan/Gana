@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Save box buoyancy and restore legacy scenes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/collider.rs#buoyancy_round_trips_and_legacy_bodies_remain_dry"
+          },
+          {
             "name": "Apply opt-in buoyancy and drag to dynamic boxes",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#buoyant_box_rises_in_water_only_when_enabled"

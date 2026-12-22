@@ -134,6 +134,7 @@ impl PlaySession {
                     restitution: body.restitution,
                     friction: body.friction,
                 })?;
+                dynamics.set_buoyancy(collider.object, body.buoyancy)?;
                 session.body_objects.push((index, collider.object));
             } else {
                 static_boxes.push(collider);

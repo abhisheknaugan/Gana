@@ -10,12 +10,39 @@ pub struct BoxCollider {
     pub body: Option<BoxBody>,
 }
 
+/// Approximate vertical displacement and drag for an axis-aligned box in water.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Buoyancy {
+    pub density_ratio: f32,
+    /// Linear damping rate when fully submerged, in inverse seconds.
+    pub drag: f32,
+}
+
+impl Default for Buoyancy {
+    fn default() -> Self {
+        Self {
+            density_ratio: 1.,
+            drag: 2.,
+        }
+    }
+}
+
+impl Buoyancy {
+    pub fn validate(self) -> Result<(), String> {
+        if !(0. ..=10.).contains(&self.density_ratio) || !(0. ..=100.).contains(&self.drag) {
+            return Err("Invalid buoyancy settings".into());
+        }
+        Ok(())
+    }
+}
+
 /// Translational dynamics settings for a root box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxBody {
     pub mass: f32,
     pub restitution: f32,
     pub friction: f32,
+    pub buoyancy: Option<Buoyancy>,
 }
 
 impl Default for BoxBody {
@@ -24,6 +51,7 @@ impl Default for BoxBody {
             mass: 1.,
             restitution: 0.,
             friction: 0.5,
+            buoyancy: None,
         }
     }
 }
@@ -40,6 +68,7 @@ impl BoxCollider {
                     || !(0.001..=1e6).contains(&b.mass)
                     || !(0. ..=1.).contains(&b.restitution)
                     || !(0. ..=2.).contains(&b.friction)
+                    || b.buoyancy.is_some_and(|v| v.validate().is_err())
             })
         {
             return Err("Invalid box collider".into());
@@ -96,6 +125,45 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::{prefab::Prefab, scene_io, SceneObject, Transform};
+
+    #[test]
+    fn buoyancy_round_trips_and_legacy_bodies_remain_dry() {
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Box".into(),
+            transform: Transform::default(),
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody {
+                buoyancy: Some(Buoyancy::default()),
+                ..Default::default()
+            }),
+        });
+        let encoded = scene_io::encode(&scene).unwrap();
+        assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
+        let line = encoded
+            .lines()
+            .find(|l| l.starts_with("box-buoyancy "))
+            .unwrap();
+        assert!(scene_io::decode(&format!("{encoded}\n{line}\n")).is_err());
+        assert!(scene_io::decode(&encoded.replace(line, "box-buoyancy 1 NaN 2")).is_err());
+        let legacy = encoded
+            .replace("gana-scene 41", "gana-scene 40")
+            .replace(line, "");
+        let restored = scene_io::decode(&legacy).unwrap();
+        assert!(restored.box_colliders[0].body.unwrap().buoyancy.is_none());
+        assert_ne!(
+            crate::prefab::collider_hash(scene.box_colliders.first()),
+            crate::prefab::collider_hash(restored.box_colliders.first())
+        );
+    }
 
     #[test]
     fn collider_scene_and_linked_prefab_round_trip() {
@@ -157,7 +225,7 @@ mod tests {
                 !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
             })
             .map(|line| {
-                if line == "gana-scene 40" {
+                if line == "gana-scene 41" {
                     "gana-scene 19"
                 } else if line.starts_with("prefab-member ") {
                     line.rsplitn(3, ' ').last().unwrap()
@@ -189,6 +257,10 @@ mod tests {
                 mass: 4.,
                 restitution: 0.7,
                 friction: 0.3,
+                buoyancy: Some(Buoyancy {
+                    density_ratio: 1.5,
+                    drag: 3.,
+                }),
             }),
         });
         let text = scene_io::encode(&scene).unwrap();

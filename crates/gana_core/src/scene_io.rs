@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 40";
+const HEADER: &str = "gana-scene 41";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
@@ -198,6 +198,14 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
                 collider.object, body.mass, body.restitution, body.friction
             )
             .map_err(|e| e.to_string())?;
+            if let Some(water) = body.buoyancy {
+                writeln!(
+                    &mut out,
+                    "box-buoyancy {} {} {}",
+                    collider.object, water.density_ratio, water.drag
+                )
+                .map_err(|e| e.to_string())?;
+            }
         }
     }
     for asset in &scene.assets {
@@ -286,7 +294,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 40,
+        Some(HEADER) => 41,
+        Some("gana-scene 40") => 40,
         Some("gana-scene 39") => 39,
         Some("gana-scene 38") => 38,
         Some("gana-scene 37") => 37,
@@ -608,8 +617,32 @@ pub fn decode(text: &str) -> Result<Scene, String> {
                 mass: parts[1].parse().map_err(|_| "Invalid box body")?,
                 restitution: parts[2].parse().map_err(|_| "Invalid box body")?,
                 friction: parts[3].parse().map_err(|_| "Invalid box body")?,
+                buoyancy: None,
             });
             collider.validate()?;
+            continue;
+        }
+        if version >= 41 && line.starts_with("box-buoyancy ") {
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            if parts.len() != 3 {
+                return Err("Invalid box buoyancy".into());
+            }
+            let id: u64 = parts[0].parse().map_err(|_| "Invalid box buoyancy")?;
+            let body = scene
+                .box_colliders
+                .iter_mut()
+                .find(|c| c.object == id)
+                .and_then(|c| c.body.as_mut())
+                .ok_or("Buoyancy requires a preceding box body")?;
+            if body.buoyancy.is_some() {
+                return Err("Duplicate box buoyancy".into());
+            }
+            let water = crate::Buoyancy {
+                density_ratio: parts[1].parse().map_err(|_| "Invalid box buoyancy")?,
+                drag: parts[2].parse().map_err(|_| "Invalid box buoyancy")?,
+            };
+            water.validate()?;
+            body.buoyancy = Some(water);
             continue;
         }
         if version >= 17 && line.starts_with("terrain ") {
@@ -881,7 +914,7 @@ mod tests {
                 !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
             })
             .map(|line| {
-                if line == "gana-scene 40" {
+                if line == "gana-scene 41" {
                     "gana-scene 28"
                 } else if line.starts_with("object ") {
                     line.split_once(" e ").map_or(line, |(prefix, _)| prefix)
@@ -1088,7 +1121,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 unknown 1")).is_err());
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 fxaa-high NaN")).is_err());
         let v32 = encoded
-            .replace("gana-scene 40", "gana-scene 32")
+            .replace("gana-scene 41", "gana-scene 32")
             .replace(line, "post-processing 0 2.5 1.2");
         let legacy_post = decode(&v32).unwrap().post_processing;
         assert!(!legacy_post.bloom);
@@ -1098,7 +1131,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "")).is_err());
         assert!(decode(&format!("{encoded}\n{line}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 40", "gana-scene 31")
+            .replace("gana-scene 41", "gana-scene 31")
             .replace(line, "");
         assert_eq!(decode(&legacy).unwrap().post_processing, Default::default());
         scene.post_processing.strength = -1.;
@@ -1121,7 +1154,7 @@ mod tests {
         assert!(decode(&encoded.replace(env, "")).is_err());
         assert!(decode(&format!("{encoded}\n{env}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 40", "gana-scene 30")
+            .replace("gana-scene 41", "gana-scene 30")
             .replace(env, "")
             .lines()
             .filter(|line| !line.starts_with("post-processing "))
