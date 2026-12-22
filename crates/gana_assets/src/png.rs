@@ -31,7 +31,39 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
-/// Decode non-interlaced PNG images into bounded RGBA8 storage.
+fn unfilter(raw: &[u8], row: usize, height: usize, stride: usize) -> Result<Vec<u8>, String> {
+    if raw.len() != (row + 1) * height {
+        return Err("Invalid PNG scanline length".into());
+    }
+    let mut scan = vec![0u8; row * height];
+    for y in 0..height {
+        let filter = raw[y * (row + 1)];
+        if filter > 4 {
+            return Err("Invalid PNG filter".into());
+        }
+        for x in 0..row {
+            let i = y * row + x;
+            let a = if x >= stride { scan[i - stride] } else { 0 };
+            let b = if y > 0 { scan[i - row] } else { 0 };
+            let c = if y > 0 && x >= stride {
+                scan[i - row - stride]
+            } else {
+                0
+            };
+            let predictor = match filter {
+                0 => 0,
+                1 => a,
+                2 => b,
+                3 => ((u16::from(a) + u16::from(b)) / 2) as u8,
+                _ => paeth(a, b, c),
+            };
+            scan[i] = raw[y * (row + 1) + 1 + x].wrapping_add(predictor);
+        }
+    }
+    Ok(scan)
+}
+
+/// Decode PNG images into bounded RGBA8 storage.
 pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
     if bytes.len() > 8 * 1024 * 1024 {
         return Err("PNG file exceeds the 8 MB limit".into());
@@ -83,7 +115,7 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
                     3 => matches!(depth, 1 | 2 | 4 | 8),
                     _ => matches!(depth, 8 | 16),
                 };
-                if !valid_depth || data[10..13] != [0, 0, 0] {
+                if !valid_depth || data[10..12] != [0, 0] || data[12] > 1 {
                     return Err("Unsupported PNG bit depth or interlacing".into());
                 }
                 header = Some((
@@ -92,6 +124,7 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
                     data[9],
                     (channels * usize::from(depth)).div_ceil(8),
                     depth,
+                    data[12],
                 ));
             }
             b"PLTE" => {
@@ -130,7 +163,7 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
         }
         pos = end;
     }
-    let (w, h, color, channels, depth) = header.ok_or("Missing PNG header")?;
+    let (w, h, color, channels, depth, interlace) = header.ok_or("Missing PNG header")?;
     if !ended || compressed.is_empty() {
         return Err("Incomplete PNG image".into());
     }
@@ -147,42 +180,83 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
     {
         return Err("Invalid PNG transparency".into());
     }
-    let row = if depth < 8 {
-        (w as usize * usize::from(depth)).div_ceil(8)
-    } else {
-        w as usize * channels
+    let row_size = |width: usize| {
+        if depth < 8 {
+            (width * usize::from(depth)).div_ceil(8)
+        } else {
+            width * channels
+        }
     };
-    let expected = (row + 1) * h as usize;
+    // Adam7 passes contain pixels at the specified starts and strides.
+    let passes: &[(usize, usize, usize, usize)] = if interlace == 0 {
+        &[(0, 0, 1, 1)]
+    } else {
+        &[
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ]
+    };
+    let pass_size =
+        |extent: usize, start: usize, step: usize| extent.saturating_sub(start).div_ceil(step);
+    let expected: usize = passes
+        .iter()
+        .map(|&(x, y, dx, dy)| {
+            let pw = pass_size(w as usize, x, dx);
+            let ph = pass_size(h as usize, y, dy);
+            if pw == 0 || ph == 0 {
+                0
+            } else {
+                (row_size(pw) + 1) * ph
+            }
+        })
+        .sum();
     let raw = decompress_to_vec_zlib_with_limit(&compressed, expected)
         .map_err(|_| "Invalid or oversized PNG compressed data")?;
     if raw.len() != expected {
         return Err("Invalid PNG scanline length".into());
     }
-    let mut scan = vec![0u8; row * h as usize];
-    for y in 0..h as usize {
-        let filter = raw[y * (row + 1)];
-        if filter > 4 {
-            return Err("Invalid PNG filter".into());
+    let row = row_size(w as usize);
+    let scan = if interlace == 0 {
+        unfilter(&raw, row, h as usize, channels)?
+    } else {
+        let mut scan = vec![0u8; row * h as usize];
+        let mut offset = 0;
+        for &(x, y, dx, dy) in passes {
+            let pw = pass_size(w as usize, x, dx);
+            let ph = pass_size(h as usize, y, dy);
+            if pw == 0 || ph == 0 {
+                continue;
+            }
+            let size = (row_size(pw) + 1) * ph;
+            let pass = unfilter(&raw[offset..offset + size], row_size(pw), ph, channels)?;
+            offset += size;
+            for py in 0..ph {
+                for px in 0..pw {
+                    let dest_x = x + px * dx;
+                    let dest_y = y + py * dy;
+                    if depth < 8 {
+                        let bit = px * usize::from(depth);
+                        let shift = 8 - usize::from(depth) - bit % 8;
+                        let sample =
+                            (pass[py * row_size(pw) + bit / 8] >> shift) & ((1 << depth) - 1);
+                        let dest_bit = dest_x * usize::from(depth);
+                        scan[dest_y * row + dest_bit / 8] |=
+                            sample << (8 - usize::from(depth) - dest_bit % 8);
+                    } else {
+                        let src = (py * pw + px) * channels;
+                        let dst = dest_y * row + dest_x * channels;
+                        scan[dst..dst + channels].copy_from_slice(&pass[src..src + channels]);
+                    }
+                }
+            }
         }
-        for x in 0..row {
-            let i = y * row + x;
-            let a = if x >= channels { scan[i - channels] } else { 0 };
-            let b = if y > 0 { scan[i - row] } else { 0 };
-            let c = if y > 0 && x >= channels {
-                scan[i - row - channels]
-            } else {
-                0
-            };
-            let predictor = match filter {
-                0 => 0,
-                1 => a,
-                2 => b,
-                3 => ((u16::from(a) + u16::from(b)) / 2) as u8,
-                _ => paeth(a, b, c),
-            };
-            scan[i] = raw[y * (row + 1) + 1 + x].wrapping_add(predictor);
-        }
-    }
+        scan
+    };
     let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
     if depth < 8 {
         let mask = (1u8 << depth) - 1;
@@ -277,6 +351,93 @@ mod tests {
         out.extend(data);
         out.extend(crc32(&out[start..]).to_be_bytes());
     }
+    #[test]
+    fn adam7_passes_reconstruct_color_and_packed_pixels() {
+        let png = |w: u32, h: u32, depth: u8, color: u8, interlace: u8, raw: &[u8]| {
+            let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+            let mut header = Vec::new();
+            header.extend(w.to_be_bytes());
+            header.extend(h.to_be_bytes());
+            header.extend([depth, color, 0, 0, interlace]);
+            chunk(&mut image, b"IHDR", &header);
+            chunk(&mut image, b"IDAT", &compress_to_vec_zlib(raw, 6));
+            chunk(&mut image, b"IEND", &[]);
+            decode(&image)
+        };
+        let passes = [
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ];
+        for (w, h) in [(1usize, 1usize), (2, 3), (9, 11)] {
+            let pixel = |x: usize, y: usize| [(x * 17) as u8, (y * 19) as u8, (x + y) as u8, 200];
+            let mut raw = Vec::new();
+            let mut expected = Vec::new();
+            for y in 0..h {
+                for x in 0..w {
+                    expected.extend(pixel(x, y));
+                }
+            }
+            for (sx, sy, dx, dy) in passes {
+                for y in (sy..h).step_by(dy) {
+                    if sx >= w {
+                        continue;
+                    }
+                    raw.push(1); // Sub filter, with a four-byte pixel stride.
+                    let mut previous = [0u8; 4];
+                    for x in (sx..w).step_by(dx) {
+                        let p = pixel(x, y);
+                        for i in 0..4 {
+                            raw.push(p[i].wrapping_sub(previous[i]));
+                        }
+                        previous = p;
+                    }
+                }
+            }
+            let image = png(w as u32, h as u32, 8, 6, 1, &raw).unwrap();
+            assert_eq!(image.pixels(), expected);
+            assert!(png(w as u32, h as u32, 8, 6, 1, &raw[..raw.len() - 1]).is_err());
+
+            let mut packed = Vec::new();
+            for (sx, sy, dx, dy) in passes {
+                for y in (sy..h).step_by(dy) {
+                    if sx >= w {
+                        continue;
+                    }
+                    packed.push(0);
+                    let mut byte = 0;
+                    let mut bits = 0;
+                    for x in (sx..w).step_by(dx) {
+                        byte |= (((x + y) % 4) as u8) << (6 - bits);
+                        bits += 2;
+                        if bits == 8 {
+                            packed.push(byte);
+                            byte = 0;
+                            bits = 0;
+                        }
+                    }
+                    if bits != 0 {
+                        packed.push(byte);
+                    }
+                }
+            }
+            let image = png(w as u32, h as u32, 2, 0, 1, &packed).unwrap();
+            for y in 0..h {
+                for x in 0..w {
+                    let gray = ((x + y) % 4) as u8 * 85;
+                    assert_eq!(
+                        &image.pixels()[(y * w + x) * 4..(y * w + x + 1) * 4],
+                        &[gray, gray, gray, 255]
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn decodes_packed_grayscale_and_palette_rows() {
         let image =

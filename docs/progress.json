@@ -692,6 +692,11 @@
             "evidence": "crates/gana_assets/src/png.rs#decodes_packed_grayscale_and_palette_rows"
           },
           {
+            "name": "Decode Adam7 interlaced PNG images",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/png.rs#adam7_passes_reconstruct_color_and_packed_pixels"
+          },
+          {
             "name": "Broader texture format support",
             "status": "todo"
           }
