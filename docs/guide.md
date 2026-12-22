@@ -232,3 +232,5 @@ Play cinematic timeline in Ctrl+P starts a play session using the authored track
 On Windows, cargo run -p gana_editor -- --cinematic-smoke-test compares rendered viewport pixels at two cinematic times. It checks the OpenGL error state.
 
 Edit last camera key roll degrees in Ctrl+P rotates the final key around its forward axis. Values from -180 to 180 degrees are accepted. The key position and forward direction remain unchanged.
+
+The Windows cinematic smoke test also compares separate roll and field-of-view changes at a fixed camera position. Run cargo run -p gana_editor -- --cinematic-smoke-test.

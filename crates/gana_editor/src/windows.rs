@@ -4378,6 +4378,44 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         println!("Viewport smoke test -- {w}x{h}, OpenGL {version}, error {err}");
                         if std::env::args().any(|a| a == "--cinematic-smoke-test") {
                             win.editor.add_cube();
+                            win.editor.clear_camera_sequence();
+                            win.editor.camera.roll = 0.;
+                            win.editor.camera.vertical_fov = 45.;
+                            win.editor.capture_camera_key();
+                            win.editor.camera.roll = 0.8;
+                            win.editor.capture_camera_key();
+                            win.editor.camera.vertical_fov = 85.;
+                            win.editor.capture_camera_key();
+                            win.editor.start_cinematic_play();
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let width = geometry.viewport_width;
+                            let height = (h - TOP - BOTTOM).max(1);
+                            let mut images = Vec::new();
+                            for time in [0., 1., 2.] {
+                                if let Some(play) = &mut win.editor.play {
+                                    let _ = play.seek_cinematic(time);
+                                }
+                                win.editor.update_play_camera();
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; width as usize * height as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                            }
+                            let changed = |a: &[u8], b: &[u8]| {
+                                a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter())
+                                    .filter(|(x,y)| (0..3).any(|c| x[c].abs_diff(y[c]) > 4)).count()
+                            };
+                            let roll = changed(&images[0], &images[1]);
+                            let fov = changed(&images[1], &images[2]);
+                            win.editor.stop_cinematic_camera();
+                            win.editor.stop_play();
+                            println!("Cinematic lens smoke - {roll} roll pixels, {fov} FOV pixels");
+                            if roll == 0 || fov == 0 || glGetError() != 0 {
+                                win.smoke_error = Some("Cinematic roll or FOV did not render".into());
+                            }
+                        }
+                        if std::env::args().any(|a| a == "--cinematic-smoke-test") {
+                            win.editor.add_cube();
                             win.editor.capture_camera_key();
                             win.editor.camera.position = win.editor.camera.position + V3(4., 1., 0.);
                             win.editor.camera.yaw += 0.8;

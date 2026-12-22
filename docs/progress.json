@@ -3810,6 +3810,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#camera_key_roll_edit_preserves_forward_and_validates"
           },
           {
+            "name": "Smoke test cinematic lens and roll rendering",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#Cinematic lens smoke"
+          },
+          {
             "name": "Sample camera keys with linear or smooth interpolation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"
