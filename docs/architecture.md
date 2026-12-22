@@ -895,3 +895,5 @@ WaterSurfaceIndex.submerged_fraction clips segments against finite water volumes
 Windows water defaults to 0.65 opacity in the rendering pass. Explicit object material overrides retain their own opacity. Water is sorted with other transparent objects and the default surface does not cast shadows. Object-center sorting can still produce artifacts at intersections. Refraction remains open.
 
 The Windows water shader uses a dielectric Fresnel approximation with a 0.02 normal-incidence reflectance. Viewing angle increases the default opacity toward grazing angles. The shader uses the existing analytic sky and ground lighting. Explicit zero and full opacity remain unchanged. Screen-space reflections and refraction remain open.
+
+Scene format 42 optionally stores a validated water wave field shared by the scene. Older scenes use the gentle preset. World splitting preserves the field in global scene data. Wave directions are normalized on input.

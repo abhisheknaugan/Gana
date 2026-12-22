@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Save scene water wave fields",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#custom_water_waves_round_trip_and_validate"
+          },
+          {
             "name": "Shade water with angle-dependent Fresnel reflection",
             "status": "done",
             "evidence": "crates/gana_editor/src/normal_preview.rs#water_surface_supported"

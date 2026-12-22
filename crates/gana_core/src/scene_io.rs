@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 41";
+const HEADER: &str = "gana-scene 42";
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
@@ -93,6 +93,24 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         light.validate()?;
     }
     let mut out = format!("{HEADER}\n");
+    if scene.water_waves != crate::WaterWaves::default() {
+        write!(&mut out, "water-waves {}", scene.water_waves.waves().len())
+            .map_err(|e| e.to_string())?;
+        for wave in scene.water_waves.waves() {
+            write!(
+                &mut out,
+                " {} {} {} {} {} {}",
+                wave.direction[0],
+                wave.direction[1],
+                wave.amplitude,
+                wave.wavelength,
+                wave.speed,
+                wave.phase
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
+    }
     crate::scene_audio_io::encode(scene, &mut out)?;
     crate::scene_particle_io::encode(scene, &mut out)?;
     if scene.player_hud != crate::PlayerHud::default() {
@@ -294,7 +312,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 41,
+        Some(HEADER) => 42,
+        Some("gana-scene 41") => 41,
         Some("gana-scene 40") => 40,
         Some("gana-scene 39") => 39,
         Some("gana-scene 38") => 38,
@@ -338,6 +357,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
         _ => return Err("Unsupported scene format".into()),
     };
     let mut scene = Scene::default();
+    let mut has_water_waves = false;
     let mut has_lighting = false;
     let mut has_environment = false;
     let mut has_post_processing = false;
@@ -345,6 +365,37 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     let mut particle_textures = std::collections::HashMap::new();
     while let Some(line) = lines.next() {
         if line.trim().is_empty() {
+            continue;
+        }
+        if version >= 42 && line.starts_with("water-waves ") {
+            if has_water_waves {
+                return Err("Duplicate water waves".into());
+            }
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            let count: usize = parts
+                .first()
+                .ok_or("Invalid water waves")?
+                .parse()
+                .map_err(|_| "Invalid water waves")?;
+            if count > 16 || parts.len() != 1 + count * 6 {
+                return Err("Invalid water waves".into());
+            }
+            let mut waves = Vec::with_capacity(count);
+            for fields in parts[1..].as_chunks::<6>().0 {
+                let values: Vec<f32> = fields
+                    .iter()
+                    .map(|v| v.parse().map_err(|_| "Invalid water waves".to_string()))
+                    .collect::<Result<_, _>>()?;
+                waves.push(crate::WaterWave {
+                    direction: [values[0], values[1]],
+                    amplitude: values[2],
+                    wavelength: values[3],
+                    speed: values[4],
+                    phase: values[5],
+                });
+            }
+            scene.water_waves = crate::WaterWaves::new(waves)?;
+            has_water_waves = true;
             continue;
         }
         if version >= 34 && line.starts_with("particle-emitter ") {
@@ -914,7 +965,7 @@ mod tests {
                 !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
             })
             .map(|line| {
-                if line == "gana-scene 41" {
+                if line == "gana-scene 42" {
                     "gana-scene 28"
                 } else if line.starts_with("object ") {
                     line.split_once(" e ").map_or(line, |(prefix, _)| prefix)
@@ -1121,7 +1172,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 unknown 1")).is_err());
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 fxaa-high NaN")).is_err());
         let v32 = encoded
-            .replace("gana-scene 41", "gana-scene 32")
+            .replace("gana-scene 42", "gana-scene 32")
             .replace(line, "post-processing 0 2.5 1.2");
         let legacy_post = decode(&v32).unwrap().post_processing;
         assert!(!legacy_post.bloom);
@@ -1131,7 +1182,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "")).is_err());
         assert!(decode(&format!("{encoded}\n{line}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 41", "gana-scene 31")
+            .replace("gana-scene 42", "gana-scene 31")
             .replace(line, "");
         assert_eq!(decode(&legacy).unwrap().post_processing, Default::default());
         scene.post_processing.strength = -1.;
@@ -1154,7 +1205,7 @@ mod tests {
         assert!(decode(&encoded.replace(env, "")).is_err());
         assert!(decode(&format!("{encoded}\n{env}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 41", "gana-scene 30")
+            .replace("gana-scene 42", "gana-scene 30")
             .replace(env, "")
             .lines()
             .filter(|line| !line.starts_with("post-processing "))
@@ -1205,6 +1256,37 @@ mod tests {
         assert!(decode("gana-scene 8\nlighting 0 0 0 1 0.2\n").is_err());
         assert!(decode("gana-scene 8\nlighting 1 0 0 NaN 0.2\n").is_err());
         assert!(decode("gana-scene 8\nlighting 1 0 0 1 0.2\nlighting 1 0 0 1 0.2\n").is_err());
+    }
+
+    #[test]
+    fn custom_water_waves_round_trip_and_validate() {
+        let scene = Scene {
+            water_waves: crate::WaterWaves::new(vec![crate::WaterWave {
+                direction: [2., 3.],
+                amplitude: 0.1,
+                wavelength: 0.5,
+                speed: 0.2,
+                phase: 1.,
+            }])
+            .unwrap(),
+            ..Default::default()
+        };
+        let encoded = encode(&scene).unwrap();
+        assert_eq!(decode(&encoded).unwrap(), scene);
+        let line = encoded
+            .lines()
+            .find(|l| l.starts_with("water-waves "))
+            .unwrap();
+        assert!(decode(&format!("{encoded}\n{line}\n")).is_err());
+        assert!(decode(&encoded.replace(line, "water-waves 1 1 0 NaN 1 1 0")).is_err());
+        assert!(decode(&encoded.replace(line, "water-waves 17")).is_err());
+        let legacy = encoded
+            .replace("gana-scene 42", "gana-scene 41")
+            .replace(line, "");
+        assert_eq!(
+            decode(&legacy).unwrap().water_waves,
+            crate::WaterWaves::default()
+        );
     }
 
     #[test]

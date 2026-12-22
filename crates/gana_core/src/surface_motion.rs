@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WaterWave {
     pub direction: [f32; 2],
     pub amplitude: f32,
@@ -8,11 +8,21 @@ pub struct WaterWave {
 }
 
 /// Sum of travelling waves on an XZ surface.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WaterWaves {
     waves: Vec<WaterWave>,
 }
+impl Default for WaterWaves {
+    fn default() -> Self {
+        Self::gentle()
+    }
+}
+
 impl WaterWaves {
+    pub fn waves(&self) -> &[WaterWave] {
+        &self.waves
+    }
+
     /// Shared gentle wave preset for editor and runtime previews.
     pub fn gentle() -> Self {
         Self::new(vec![
@@ -52,7 +62,10 @@ impl WaterWaves {
             {
                 return Err("Invalid water wave".into());
             }
-            wave.direction = wave.direction.map(|v| v / length);
+            // Preserve already normalized values when reading a saved scene.
+            if (length - 1.).abs() > 1e-6 {
+                wave.direction = wave.direction.map(|v| v / length);
+            }
         }
         Ok(Self { waves })
     }

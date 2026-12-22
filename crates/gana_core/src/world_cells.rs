@@ -259,6 +259,7 @@ impl WorldSceneCells {
         let global = Scene {
             lighting: scene.lighting,
             post_processing: scene.post_processing,
+            water_waves: scene.water_waves.clone(),
             point_lights: scene.point_lights.clone(),
             spot_lights: scene.spot_lights.clone(),
             visual_graph: scene.visual_graph.clone(),
@@ -280,6 +281,22 @@ impl WorldSceneCells {
 mod tests {
     use super::*;
     use crate::{SceneObject, Transform};
+
+    #[test]
+    fn global_water_waves_survive_world_split() {
+        let scene = Scene {
+            water_waves: crate::WaterWaves::new(vec![]).unwrap(),
+            ..Default::default()
+        };
+        let split = WorldSceneCells::split(&scene, 32.).unwrap();
+        assert_eq!(split.global.water_waves, scene.water_waves);
+        assert_eq!(
+            WorldSceneCells::combine(&split.global, split.cells.values())
+                .unwrap()
+                .water_waves,
+            scene.water_waves
+        );
+    }
 
     #[test]
     fn global_post_processing_survives_world_split() {

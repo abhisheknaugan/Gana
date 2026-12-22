@@ -157,6 +157,7 @@ pub struct Scene {
     pub lod_chains: Vec<LodChain>,
     pub lighting: SceneLighting,
     pub post_processing: PostProcessing,
+    pub water_waves: WaterWaves,
     pub point_lights: Vec<PointLight>,
     pub spot_lights: Vec<SpotLight>,
     pub terrains: Vec<TerrainAsset>,

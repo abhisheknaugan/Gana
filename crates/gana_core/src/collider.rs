@@ -155,7 +155,7 @@ mod tests {
         assert!(scene_io::decode(&format!("{encoded}\n{line}\n")).is_err());
         assert!(scene_io::decode(&encoded.replace(line, "box-buoyancy 1 NaN 2")).is_err());
         let legacy = encoded
-            .replace("gana-scene 41", "gana-scene 40")
+            .replace("gana-scene 42", "gana-scene 40")
             .replace(line, "");
         let restored = scene_io::decode(&legacy).unwrap();
         assert!(restored.box_colliders[0].body.unwrap().buoyancy.is_none());
@@ -225,7 +225,7 @@ mod tests {
                 !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
             })
             .map(|line| {
-                if line == "gana-scene 41" {
+                if line == "gana-scene 42" {
                     "gana-scene 19"
                 } else if line.starts_with("prefab-member ") {
                     line.rsplitn(3, ' ').last().unwrap()
