@@ -947,3 +947,5 @@ PlaySession loads the scene catalog and starts in its fallback locale. set_local
 Visual graphs can request a declared locale using its normalized 64-bit identifier. Session attachment validates references and applies changes after successful simulation. Multiple requests in a step use the last executed request.
 
 The localized_ui project template constructs a catalog, UI document and executable graph in a standalone project.
+
+The plugin host closes command registration after initialization. The inspection example lists commands and invokes only an explicitly selected command.

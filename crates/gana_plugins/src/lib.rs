@@ -15,6 +15,7 @@ use std::{
 struct HostState {
     logs: VecDeque<String>,
     commands: BTreeMap<u32, String>,
+    registration_closed: bool,
 }
 
 unsafe fn text(ptr: *const u8, len: usize) -> Option<String> {
@@ -46,7 +47,8 @@ unsafe extern "C" fn register(user: *mut c_void, id: u32, ptr: *const u8, len: u
         return -1;
     };
     let state = &mut *user.cast::<HostState>();
-    if name.len() > 128
+    if state.registration_closed
+        || name.len() > 128
         || state.commands.len() >= 256
         || state.commands.contains_key(&id)
         || state.commands.values().any(|s| s == &name)
@@ -123,6 +125,7 @@ impl Plugin {
             }
             return Err("Plugin initialization failed".into());
         }
+        host.registration_closed = true;
         Ok(Self {
             name,
             state,
@@ -163,5 +166,29 @@ impl Drop for Plugin {
         unsafe {
             (self.shutdown)(self.state);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_registration_is_limited_to_initialization() {
+        let mut host = HostState::default();
+        let user = (&mut host as *mut HostState).cast();
+        let name = b"Example";
+        unsafe {
+            assert_eq!(register(user, 1, name.as_ptr(), name.len()), 0);
+            assert_eq!(register(user, 1, name.as_ptr(), name.len()), -1);
+        }
+        host.registration_closed = true;
+        let other = b"Other";
+        unsafe {
+            assert_eq!(register(user, 2, other.as_ptr(), other.len()), -1);
+            assert_eq!(log(user, other.as_ptr(), other.len()), 0);
+        }
+        assert_eq!(host.commands.len(), 1);
+        assert_eq!(host.logs.pop_front().as_deref(), Some("Other"));
     }
 }

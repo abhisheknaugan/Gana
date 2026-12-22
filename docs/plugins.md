@@ -12,4 +12,4 @@ The host calls shutdown before unloading the library. A plugin must release its 
 
 Build `cargo build -p gana_example_plugin`, then run `cargo run -p gana_plugins --example inspect_plugin -- target/debug/gana_example_plugin.dll`.
 
-The example registers a command and writes a message through the host log callback.
+Inspection lists registered commands without invoking them. Add `--invoke 1` to call the example command. An optional UTF-8 payload follows the ID. Commands can only be registered during initialization.

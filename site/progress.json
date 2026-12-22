@@ -4035,6 +4035,11 @@
             "evidence": "crates/gana_plugins/examples/inspect_plugin.rs#main"
           },
           {
+            "name": "Inspect plugin commands without invoking them",
+            "status": "done",
+            "evidence": "tools/test_plugin_host.py#main"
+          },
+          {
             "name": "Implement, test and document Plugin SDK",
             "status": "todo"
           }

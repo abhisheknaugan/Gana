@@ -14,9 +14,15 @@ def main() -> None:
     filename = ("gana_example_plugin.dll" if sys.platform == "win32" else
                 "libgana_example_plugin.dylib" if sys.platform == "darwin" else
                 "libgana_example_plugin.so")
-    result = subprocess.run(
-        ["cargo", "run", "-p", "gana_plugins", "--example", "inspect_plugin", "--",
-         str(target / "debug" / filename)], cwd=root, check=True, capture_output=True, text=True)
+    command = ["cargo", "run", "-p", "gana_plugins", "--example", "inspect_plugin", "--",
+               str(target / "debug" / filename)]
+    inspected = subprocess.run(command, cwd=root, check=True, capture_output=True, text=True)
+    if "1: Example: say hello" not in inspected.stdout or "Hello from the example plugin" in inspected.stdout:
+        raise RuntimeError("Inspection must list commands without invoking them")
+    rejected = subprocess.run(command + ["--invoke", "999"], cwd=root, capture_output=True, text=True)
+    if rejected.returncode == 0:
+        raise RuntimeError("Unknown command was accepted")
+    result = subprocess.run(command + ["--invoke", "1"], cwd=root, check=True, capture_output=True, text=True)
     if "Hello from the example plugin" not in result.stdout:
         raise RuntimeError("Plugin did not return its expected log")
     print(result.stdout, end="")
