@@ -3835,6 +3835,11 @@
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"
           },
           {
+            "name": "Store cinematic timelines in scene and world files",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#scene_cinematic_round_trips_and_rejects_invalid_records"
+          },
+          {
             "name": "Implement, test and document Cinematic timeline",
             "status": "todo"
           }

@@ -925,3 +925,5 @@ Scene format 43 stores one optional world-space camera pose in the global scene 
 CinematicTimeline encodes a versioned text document containing duration, UTF-8 marker names encoded as hex and an embedded camera sequence. Decoding accepts LF and CRLF and validates size, names and times. The document is limited to 32 MB.
 
 Cinematic playback emits markers at time zero on its first positive advance. Seeking emits no markers and suppresses the initial cue. Loop boundaries emit the end markers followed by the next loop's zero-time markers.
+
+Scene format 44 can store an optional cinematic document in global scene data. Core checks its size, encoding and header. Runtime decoding validates the full timeline. Streamed world cells keep the document in the global scene only.
