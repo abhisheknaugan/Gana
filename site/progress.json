@@ -3325,6 +3325,11 @@
             "evidence": "crates/gana_editor/src/windows.rs#--decal-alpha-smoke-test"
           },
           {
+            "name": "Set decal tint and opacity before baking",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#decal_tint_validates_and_applies_to_bakes"
+          },
+          {
             "name": "Implement, test and document Decals",
             "status": "todo"
           }

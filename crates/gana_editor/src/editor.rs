@@ -61,6 +61,8 @@ pub enum Command {
     UseDecalTexture,
     ClearDecalTexture,
     ToggleDecalProjector,
+    EditDecalTint(usize),
+    ResetDecalTint,
     ShowParticleInspector,
     ToggleParticleEmitter,
     ToggleParticleAutostart,
@@ -290,7 +292,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 286] = [
+pub const COMMANDS: [(Command, &str, &str); 291] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -387,6 +389,11 @@ pub const COMMANDS: [(Command, &str, &str); 286] = [
         "",
     ),
     (Command::ClearDecalTexture, "Clear decal texture", ""),
+    (Command::EditDecalTint(0), "Edit decal red", ""),
+    (Command::EditDecalTint(1), "Edit decal green", ""),
+    (Command::EditDecalTint(2), "Edit decal blue", ""),
+    (Command::EditDecalTint(3), "Edit decal opacity", ""),
+    (Command::ResetDecalTint, "Reset decal tint", ""),
     (
         Command::ToggleDecalProjector,
         "Toggle view decal projector",
@@ -893,6 +900,7 @@ pub enum Field {
     AudioZone(usize),
     Particle(usize),
     ViewDecalSize(usize),
+    DecalTint(usize),
     UiText,
     UiImageId,
     UiValue(usize),
@@ -945,6 +953,7 @@ pub struct Editor {
     pub contact_settings: [f32; 2],
     pub view_decal_size: [f32; 3],
     pub decal_texture: Option<gana_core::Texture>,
+    pub decal_tint: [f32; 4],
     pub decal_projector_visible: bool,
     pub play: Option<gana_runtime::PlaySession>,
     pub scene_particles: Option<gana_runtime::SceneParticles>,
@@ -1042,6 +1051,7 @@ impl Default for Editor {
             contact_settings: [0.65, 1.0],
             view_decal_size: [1., 1., 0.5],
             decal_texture: None,
+            decal_tint: [0.12, 0.12, 0.12, 1.],
             decal_projector_visible: false,
             play: None,
             scene_particles: None,
@@ -3094,6 +3104,9 @@ impl Editor {
             .cloned();
         if let Some(texture) = texture {
             self.status = format!("Decal texture {} selected", texture.content_id());
+            if self.decal_texture.is_none() {
+                self.decal_tint = [1.; 4];
+            }
             self.decal_texture = Some(texture);
         } else {
             self.status = "Select a mesh with a base-color texture".into();
@@ -3102,17 +3115,27 @@ impl Editor {
 
     pub fn clear_decal_texture(&mut self) {
         self.decal_texture = None;
+        self.decal_tint = [0.12, 0.12, 0.12, 1.];
         self.status = "Decal texture cleared".into();
     }
 
+    pub fn reset_decal_tint(&mut self) {
+        self.decal_tint = if self.decal_texture.is_some() {
+            [1.; 4]
+        } else {
+            [0.12, 0.12, 0.12, 1.]
+        };
+        self.status = "Decal tint reset".into();
+    }
+
     fn decal_material(&self) -> Material {
+        let mut color = self.decal_tint;
+        // Textured decals use the transparent pass even at full material opacity.
+        if self.decal_texture.is_some() && color[3] == 1. {
+            color[3] = 0.999;
+        }
         Material {
-            base_color: if self.decal_texture.is_some() {
-                // Alpha below one opts the mesh into the transparent pass.
-                [1., 1., 1., 0.999]
-            } else {
-                [0.12, 0.12, 0.12, 1.]
-            },
+            base_color: color,
             ..Default::default()
         }
     }
@@ -4002,6 +4025,19 @@ impl Editor {
             self.status = "Edit UI value (Enter to apply)".into();
             return;
         }
+        if let Field::DecalTint(channel) = field {
+            if let Some(value) = self.decal_tint.get(channel) {
+                self.edit = Some(Edit {
+                    field,
+                    text: value.to_string(),
+                    replace: true,
+                });
+                self.status = "Edit decal tint (Enter to apply)".into();
+            } else {
+                self.status = "Invalid decal tint channel".into();
+            }
+            return;
+        }
         if let Field::ViewDecalSize(axis) = field {
             if let Some(value) = self.view_decal_size.get(axis) {
                 self.edit = Some(Edit {
@@ -4183,6 +4219,7 @@ impl Editor {
                 | Field::SpotLight(_)
                 | Field::Audio(_)
                 | Field::AudioZone(_)
+                | Field::DecalTint(_)
                 | Field::ViewDecalSize(_)
                 | Field::Particle(_)
                 | Field::UiText
@@ -4525,6 +4562,16 @@ impl Editor {
                 Ok(()) => "UI value updated".into(),
                 Err(error) => error,
             };
+            return;
+        }
+        if let Field::DecalTint(channel) = edit.field {
+            match edit.text.parse::<f32>() {
+                Ok(value) if value.is_finite() && (0. ..=1.).contains(&value) && channel < 4 => {
+                    self.decal_tint[channel] = value;
+                    self.status = "Decal tint updated".into();
+                }
+                _ => self.status = "Decal tint must be between 0 and 1".into(),
+            }
             return;
         }
         if let Field::ViewDecalSize(axis) = edit.field {
@@ -5764,6 +5811,25 @@ mod tests {
         editor.toggle_decal_projector();
         assert!(!editor.decal_projector_visible);
         assert_eq!(editor.scene, before);
+    }
+
+    #[test]
+    fn decal_tint_validates_and_applies_to_bakes() {
+        let mut editor = Editor::default();
+        editor.begin_edit(Field::DecalTint(3));
+        for ch in "0.4".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(editor.decal_material().base_color[3], 0.4);
+        editor.begin_edit(Field::DecalTint(0));
+        for ch in "2".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(editor.decal_tint[0], 0.12);
+        editor.reset_decal_tint();
+        assert_eq!(editor.decal_tint, [0.12, 0.12, 0.12, 1.]);
     }
 
     #[test]

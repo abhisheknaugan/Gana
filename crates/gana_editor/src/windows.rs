@@ -2019,6 +2019,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::UseDecalTexture => e.use_decal_texture(),
         Command::ClearDecalTexture => e.clear_decal_texture(),
         Command::ToggleDecalProjector => e.toggle_decal_projector(),
+        Command::EditDecalTint(channel) => e.begin_edit(Field::DecalTint(channel)),
+        Command::ResetDecalTint => e.reset_decal_tint(),
         Command::ShowParticleInspector => e.show_particle_inspector(),
         Command::ToggleParticleEmitter => e.toggle_particle_emitter(),
         Command::ToggleParticleSprite => e.toggle_particle_sprite(),
