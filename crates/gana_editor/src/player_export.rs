@@ -9,6 +9,9 @@ pub fn export(
     scene: &Scene,
     hlod: &[gana_runtime::HlodGroup],
 ) -> Result<PathBuf, String> {
+    if let Some(text) = &scene.cinematic_timeline {
+        gana_runtime::CinematicTimeline::decode(text)?;
+    }
     let data = scene_io::encode(scene)?;
     let hlod_data = if hlod.is_empty() {
         None
@@ -62,6 +65,84 @@ mod tests {
         let data = std::fs::read_to_string(game.join("assets/main.gana-scene")).unwrap();
         assert_eq!(scene_io::decode(&data).unwrap(), Scene::default());
         assert!(export(&root, &exe, &Scene::default(), &[]).is_err());
+        std::fs::remove_file(game.join("assets/main.gana-scene")).unwrap();
+        std::fs::remove_file(game.join("bin/gana_player.exe")).unwrap();
+        std::fs::remove_dir(game.join("assets")).unwrap();
+        std::fs::remove_dir(game.join("bin")).unwrap();
+        std::fs::remove_dir(game).unwrap();
+        std::fs::remove_file(exe).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn exported_scene_cinematic_starts_from_graph() {
+        use gana_runtime::{
+            CameraInterpolation, CameraKey, CameraSequence, CinematicTimeline, ExecLink, ExecPort,
+            Graph, GraphNode, NodeKind, TimelineEvent,
+        };
+        let root =
+            std::env::temp_dir().join(format!("gana-cinematic-export-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let exe = root.join("editor.exe");
+        std::fs::write(&exe, b"test").unwrap();
+        let invalid = Scene {
+            cinematic_timeline: Some("gana-cinematic 1\n".into()),
+            ..Default::default()
+        };
+        assert!(export(&root, &exe, &invalid, &[]).is_err());
+        assert!(!root.join("Gana Game").exists());
+        let camera = CameraSequence::new(
+            vec![CameraKey {
+                time: 0.,
+                position: [3., 2., 1.],
+                rotation: Default::default(),
+                vertical_fov: 65.,
+            }],
+            CameraInterpolation::Linear,
+        )
+        .unwrap();
+        let timeline = CinematicTimeline::new(
+            camera,
+            vec![TimelineEvent {
+                time: 0.,
+                name: "opening".into(),
+            }],
+            1.,
+        )
+        .unwrap();
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::Start,
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::PlaySceneCinematic,
+                },
+            ],
+            exec: vec![ExecLink {
+                from: 1,
+                port: ExecPort::Next,
+                to: 2,
+            }],
+            data: vec![],
+        };
+        let scene = Scene {
+            cinematic_timeline: Some(timeline.encode().unwrap()),
+            visual_graph: Some(graph.encode().unwrap()),
+            ..Default::default()
+        };
+        let game = export(&root, &exe, &scene, &[]).unwrap();
+        let text = std::fs::read_to_string(game.join("assets/main.gana-scene")).unwrap();
+        let restored = scene_io::decode(&text).unwrap();
+        let mut play = gana_runtime::PlaySession::new(&restored, [0.; 3]).unwrap();
+        assert_eq!(
+            play.cinematic_pose().unwrap().unwrap().position,
+            [3., 2., 1.]
+        );
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.drain_cinematic_events()[0].name, "opening");
         std::fs::remove_file(game.join("assets/main.gana-scene")).unwrap();
         std::fs::remove_file(game.join("bin/gana_player.exe")).unwrap();
         std::fs::remove_dir(game.join("assets")).unwrap();
