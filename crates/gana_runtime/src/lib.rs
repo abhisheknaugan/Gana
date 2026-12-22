@@ -78,7 +78,9 @@ pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
 pub use cinematic::{CameraInterpolation, CameraKey, CameraSequence, CinematicPose};
 pub use clock::{FixedClock, StepPlan};
-pub use collision::{BoxCastHit, BoxCollider, ColliderHit, CollisionWorld, TriggerEvent};
+pub use collision::{
+    BoxCastHit, BoxCollider, ColliderHit, CollisionWorld, SphereCastHit, TriggerEvent,
+};
 pub use crash_report::write_crash_report;
 pub use diagnostics::{Diagnostic, DiagnosticLog, Severity};
 pub use dynamic_resolution::{DynamicResolution, ResolutionSettings};

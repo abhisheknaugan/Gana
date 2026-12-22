@@ -224,9 +224,9 @@ The separate runtime crate now has fixed-step timing, action mapping and a terra
 
 Click Play or search Play scene in Ctrl+P to start walking on terrain. Use WASD, Space and right-drag to look. P pauses or resumes, period steps while paused and Esc stops. The scene remains unchanged when play stops. General physics and mesh collision remain open.
 
-The runtime can query transformed box colliders and report trigger enter and exit events. The editor can add and resize box colliders, toggle triggers and save them with scenes and prefabs. Play mode supports swept box queries and character movement against boxes. General shape casts and rigid body contact resolution remain open.
+The runtime can query transformed box colliders and report trigger enter and exit events. The editor can add and resize box colliders, toggle triggers and save them with scenes and prefabs. Play mode supports swept box queries and character movement against boxes. The runtime also supports sphere casts against transformed boxes, including edge and corner contacts. Initial overlaps are ignored. Other shape casts and general rigid body contact resolution remain open.
 
-The runtime also provides a translating box dynamics solver with gravity, static sweeps, friction and discrete dynamic contacts. Dynamic boxes can be authored in the editor and simulated in Play. Angular motion and general rigid body shapes remain open. Query bounds filter raycasts and box casts before narrow-phase tests.
+The runtime also provides a translating box dynamics solver with gravity, static sweeps, friction and discrete dynamic contacts. Dynamic boxes can be authored in the editor and simulated in Play. Angular motion and general rigid body shapes remain open. Query bounds filter raycasts, box casts and sphere casts before narrow-phase tests.
 
 Dynamic boxes now land on heightfield terrain using sampled contacts. Runtime character movement uses cached terrain transforms. General rigid body terrain contacts remain open.
 

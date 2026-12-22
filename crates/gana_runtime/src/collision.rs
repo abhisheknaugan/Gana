@@ -34,6 +34,136 @@ pub struct BoxCastHit {
     pub distance: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SphereCastHit {
+    pub object: u64,
+    /// World-space sphere center at first contact.
+    pub center: V,
+    pub position: V,
+    pub normal: V,
+    pub distance: f32,
+}
+
+fn add_scaled(a: V, b: V, t: f32) -> V {
+    std::array::from_fn(|i| a[i] + b[i] * t)
+}
+
+fn unit(v: V) -> Option<V> {
+    let length = dot(v, v).sqrt();
+    (length.is_finite() && length > 1e-10).then(|| v.map(|x| x / length))
+}
+
+fn on_triangle(p: V, triangle: [V; 3], normal: V) -> bool {
+    (0..3).all(|i| {
+        let a = triangle[i];
+        let edge = sub(triangle[(i + 1) % 3], a);
+        dot(cross(edge, sub(p, a)), normal) >= -1e-5 * dot(edge, edge).sqrt()
+    })
+}
+
+fn closest_segment(p: V, a: V, b: V) -> V {
+    let edge = sub(b, a);
+    let length = dot(edge, edge);
+    let t = if length > 0. {
+        dot(sub(p, a), edge) / length
+    } else {
+        0.
+    };
+    add_scaled(a, edge, t.clamp(0., 1.))
+}
+
+fn closest_triangle(p: V, triangle: [V; 3]) -> V {
+    let [a, b, c] = triangle;
+    if let Some(n) = unit(cross(sub(b, a), sub(c, a))) {
+        let projected = add_scaled(p, n, -dot(sub(p, a), n));
+        if on_triangle(projected, triangle, n) {
+            return projected;
+        }
+    }
+    (0..3)
+        .map(|i| closest_segment(p, triangle[i], triangle[(i + 1) % 3]))
+        .min_by(|&a, &b| {
+            let d = |v| dot(sub(p, v), sub(p, v));
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap()
+}
+
+// Earliest approaching root for a moving point against a sphere or cylinder.
+fn sweep_root(offset: V, velocity: V, radius: f32, limit: f32) -> Option<f32> {
+    let a = dot(velocity, velocity);
+    let b = dot(offset, velocity);
+    let c = dot(offset, offset) - radius * radius;
+    let discriminant = b * b - a * c;
+    if a < 1e-12 || b >= 0. || discriminant < 0. {
+        return None;
+    }
+    let denominator = -b + discriminant.sqrt();
+    let t = if denominator > 0. {
+        c / denominator
+    } else {
+        0.
+    };
+    (t >= 0. && t <= limit).then_some(t)
+}
+
+fn sweep_triangle(
+    origin: V,
+    direction: V,
+    radius: f32,
+    triangle: [V; 3],
+    limit: f32,
+) -> Option<(f32, V, V)> {
+    let [a, b, c] = triangle;
+    let face = unit(cross(sub(b, a), sub(c, a)))?;
+    let mut best: Option<(f32, V, V)> = None;
+    let mut accept = |t: f32, position: V| {
+        let center = add_scaled(origin, direction, t);
+        if let Some(normal) = unit(sub(center, position)) {
+            if dot(direction, normal) < -1e-6 && best.is_none_or(|h| t < h.0) {
+                best = Some((t, position, normal));
+            }
+        }
+    };
+    let speed = dot(direction, face);
+    if speed.abs() > 1e-8 {
+        for side in [-1., 1.] {
+            let t = (side * radius - dot(sub(origin, a), face)) / speed;
+            if t >= 0. && t <= limit && speed * side < 0. {
+                let p = add_scaled(add_scaled(origin, direction, t), face, -side * radius);
+                if on_triangle(p, triangle, face) {
+                    accept(t, p);
+                }
+            }
+        }
+    }
+    for i in 0..3 {
+        let a = triangle[i];
+        let b = triangle[(i + 1) % 3];
+        let edge = sub(b, a);
+        let length = dot(edge, edge);
+        if length > 1e-12 {
+            let offset = sub(origin, a);
+            let perpendicular = |v| add_scaled(v, edge, -dot(v, edge) / length);
+            if let Some(t) = sweep_root(
+                perpendicular(offset),
+                perpendicular(direction),
+                radius,
+                limit,
+            ) {
+                let along = dot(add_scaled(offset, direction, t), edge) / length;
+                if (0. ..=1.).contains(&along) {
+                    accept(t, add_scaled(a, edge, along));
+                }
+            }
+        }
+        if let Some(t) = sweep_root(sub(origin, a), direction, radius, limit) {
+            accept(t, a);
+        }
+    }
+    best
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TriggerEvent {
     pub trigger: u64,
@@ -52,6 +182,44 @@ struct Shape {
 }
 
 impl Shape {
+    fn triangles(&self) -> [[V; 3]; 12] {
+        let corners: [V; 8] = std::array::from_fn(|bits| {
+            (0..3).fold(self.world.translation, |p, i| {
+                add_scaled(
+                    p,
+                    self.edges[i],
+                    if bits & (1 << i) == 0 { -1. } else { 1. },
+                )
+            })
+        });
+        let faces = [
+            [0, 2, 6, 4],
+            [1, 5, 7, 3],
+            [0, 4, 5, 1],
+            [2, 3, 7, 6],
+            [0, 1, 3, 2],
+            [4, 6, 7, 5],
+        ];
+        std::array::from_fn(|i| {
+            let face = faces[i / 2];
+            let indices = if i % 2 == 0 {
+                [face[0], face[1], face[2]]
+            } else {
+                [face[0], face[2], face[3]]
+            };
+            indices.map(|j| corners[j])
+        })
+    }
+
+    fn contains_point(&self, point: V) -> bool {
+        let [a, b, c] = self.edges;
+        let determinant = dot(a, cross(b, c));
+        let delta = sub(point, self.world.translation);
+        [cross(b, c), cross(c, a), cross(a, b)]
+            .into_iter()
+            .all(|axis| dot(delta, axis).abs() <= determinant.abs())
+    }
+
     fn overlaps(&self, other: &Self) -> bool {
         let faces = |e: [V; 3]| [cross(e[1], e[2]), cross(e[2], e[0]), cross(e[0], e[1])];
         let axes = faces(self.edges)
@@ -267,6 +435,72 @@ impl CollisionWorld {
         self.shapes = shapes;
         self.overlaps = overlaps;
         Ok(events)
+    }
+
+    /// Sweep a sphere against transformed boxes. Shapes overlapping the sphere
+    /// at the start are ignored; use overlap handling before casting if needed.
+    pub fn cast_sphere(
+        &self,
+        center: V,
+        radius: f32,
+        direction: V,
+        max_distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Option<SphereCastHit>, String> {
+        let length = dot(direction, direction).sqrt();
+        if !center.iter().chain(&direction).all(|v| v.is_finite())
+            || !length.is_finite()
+            || length < 1e-8
+            || !(0.001..=1000.).contains(&radius)
+            || !max_distance.is_finite()
+            || max_distance < 0.
+        {
+            return Err("Invalid sphere cast".into());
+        }
+        let direction = direction.map(|v| v / length);
+        let bounds = Self::sweep_bounds(center, [radius; 3], direction, max_distance);
+        if !bounds.iter().flatten().all(|v| v.is_finite()) {
+            return Err("Sphere cast bounds overflow".into());
+        }
+        let mut best: Option<SphereCastHit> = None;
+        for shape in self.candidates(bounds) {
+            if (!include_triggers && shape.spec.trigger) || exclude == Some(shape.spec.object) {
+                continue;
+            }
+            let triangles = shape.triangles();
+            if shape.contains_point(center)
+                || triangles.iter().any(|&triangle| {
+                    let delta = sub(center, closest_triangle(center, triangle));
+                    dot(delta, delta) < radius * radius
+                })
+            {
+                continue;
+            }
+            for triangle in triangles {
+                if let Some((distance, position, normal)) = sweep_triangle(
+                    center,
+                    direction,
+                    radius,
+                    triangle,
+                    best.map_or(max_distance, |h| h.distance),
+                ) {
+                    if best.is_none_or(|h| {
+                        distance < h.distance
+                            || (distance == h.distance && shape.spec.object < h.object)
+                    }) {
+                        best = Some(SphereCastHit {
+                            object: shape.spec.object,
+                            position,
+                            normal,
+                            distance,
+                            center: add_scaled(center, direction, distance),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(best)
     }
 
     /// Sweep a world-axis-aligned box against the transformed static boxes.
@@ -534,6 +768,84 @@ mod tests {
         );
         assert!(world.sync(&scene, &[specs[0], specs[0]]).is_err());
         assert!(world.raycast([0.; 3], [0.; 3], 1., true, None).is_err());
+    }
+
+    #[test]
+    fn sphere_cast_contacts_faces_edges_and_corners() {
+        let mut world = CollisionWorld::default();
+        world
+            .sync(
+                &scene(),
+                &[BoxCollider {
+                    object: 1,
+                    half_extents: [1.; 3],
+                    trigger: false,
+                    body: None,
+                }],
+            )
+            .unwrap();
+        let face = world
+            .cast_sphere([-4., 0., 0.], 0.5, [2., 0., 0.], 5., false, None)
+            .unwrap()
+            .unwrap();
+        assert!((face.distance - 2.5).abs() < 1e-4);
+        assert_eq!(face.normal, [-1., 0., 0.]);
+        assert_eq!(face.position, [-1., 0., 0.]);
+        let edge = world
+            .cast_sphere([-4., 1.3, 0.], 0.5, [1., 0., 0.], 5., false, None)
+            .unwrap()
+            .unwrap();
+        assert!((edge.distance - 2.6).abs() < 1e-4);
+        assert!((edge.normal[1] - 0.6).abs() < 1e-4);
+        let corner = world
+            .cast_sphere([-4., 1.3, 1.3], 0.5, [1., 0., 0.], 5., false, None)
+            .unwrap()
+            .unwrap();
+        assert!((corner.distance - (3. - 0.07_f32.sqrt())).abs() < 1e-4);
+        assert!(world
+            .cast_sphere([-4., 1.4, 1.4], 0.5, [1., 0., 0.], 5., false, None)
+            .unwrap()
+            .is_none());
+        assert!(world
+            .cast_sphere([0.; 3], 0.5, [1., 0., 0.], 5., false, None)
+            .unwrap()
+            .is_none());
+        assert!(world
+            .cast_sphere([-4., 0., 0.], 0., [1., 0., 0.], 5., false, None)
+            .is_err());
+        assert!(world
+            .cast_sphere([-4., 0., 0.], 0.5, [1., 0., 0.], 5., false, Some(1))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn sphere_cast_respects_transforms_and_triggers() {
+        let mut scene = scene();
+        scene.objects[0].transform.scale = [2., 1., 1.];
+        scene.objects[0].transform.rotation[1] = 90.;
+        let mut world = CollisionWorld::default();
+        world
+            .sync(
+                &scene,
+                &[BoxCollider {
+                    object: 1,
+                    half_extents: [1.; 3],
+                    trigger: true,
+                    body: None,
+                }],
+            )
+            .unwrap();
+        assert!(world
+            .cast_sphere([0., 0., -5.], 0.5, [0., 0., 1.], 10., false, None)
+            .unwrap()
+            .is_none());
+        let hit = world
+            .cast_sphere([0., 0., -5.], 0.5, [0., 0., 1.], 10., true, None)
+            .unwrap()
+            .unwrap();
+        assert!((hit.distance - 2.5).abs() < 1e-4);
+        assert!(hit.normal[2] < -0.999);
     }
 
     #[test]

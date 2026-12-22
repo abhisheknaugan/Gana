@@ -2253,6 +2253,16 @@
           {
             "name": "Implement additional shape casts",
             "status": "todo"
+          },
+          {
+            "name": "Sphere casts resolve box face, edge and corner contacts",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/collision.rs#sphere_cast_contacts_faces_edges_and_corners"
+          },
+          {
+            "name": "Sphere casts respect transformed boxes and trigger filters",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/collision.rs#sphere_cast_respects_transforms_and_triggers"
           }
         ]
       },
