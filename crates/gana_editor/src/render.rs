@@ -3219,20 +3219,24 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                     );
                 }
                 if page == 2 {
-                    button(
-                        x + 12.,
-                        680.,
-                        (geometry.panel_width - 24) as f32,
-                        if emitter.settings.sprite_texture.is_some() {
-                            "Sprite: Custom PNG"
-                        } else {
-                            match emitter.settings.sprite {
-                                gana_core::ParticleSprite::Square => "Sprite: Square",
-                                gana_core::ParticleSprite::Soft => "Sprite: Soft",
-                            }
-                        },
-                        false,
-                    );
+                    let width = (geometry.panel_width - 32) as f32 / 3.;
+                    let shape = if emitter.settings.sprite_texture.is_some() {
+                        "Custom"
+                    } else {
+                        match emitter.settings.sprite {
+                            gana_core::ParticleSprite::Square => "Square",
+                            gana_core::ParticleSprite::Soft => "Soft",
+                        }
+                    };
+                    for (i, title) in [shape, "Import", "Clear"].into_iter().enumerate() {
+                        button(
+                            x + 12. + i as f32 * (width + 4.),
+                            680.,
+                            width,
+                            title,
+                            i == 2 && emitter.settings.sprite_texture.is_some(),
+                        );
+                    }
                 }
             }
         } else if e.audio_view {

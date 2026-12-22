@@ -3296,6 +3296,11 @@
       "evidence": "crates/gana_core/src/particles.rs#repeated_particle_textures_are_shared_in_scene_files"
     },
     {
+      "name": "Access particle sprite controls in the inspector",
+      "status": "done",
+      "evidence": "crates/gana_editor/src/windows.rs#--particle-inspector-smoke-test"
+    },
+    {
       "name": "Implement, test and document Particle systems",
             "status": "todo"
           }

@@ -2673,7 +2673,13 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                         && (680..706).contains(&y)
                         && e.selected_particle_index().is_some()
                     {
-                        e.toggle_particle_sprite();
+                        let width = (geometry.panel_width - 32) as f32 / 3.;
+                        match ((local as f32 - 12.) / (width + 4.)) as usize {
+                            0 => e.toggle_particle_sprite(),
+                            1 => execute(hwnd, e, Command::ImportParticleSprite),
+                            2 => e.clear_particle_sprite_texture(),
+                            _ => {}
+                        }
                     } else if local >= 136 && e.selected_particle_index().is_some() {
                         let (start, count) = match page {
                             0 => (0, 9),
@@ -4215,6 +4221,17 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                     win.smoke_error = Some("Particle radius field click failed".into());
                                 }
                                 let button_width = (geometry.panel_width - 32) as f32 / 3.;
+                                win.editor.particle_page = Some(2);
+                                let texture = gana_core::Texture::new(1, 1, vec![255; 4]).unwrap();
+                                win.editor.set_particle_sprite_texture(texture);
+                                click(hwnd, &mut win.editor, ix + 15 + (2. * (button_width + 4.)) as i32, 690 + offset, w, h);
+                                if win.editor.scene.particle_emitters[0].settings.sprite_texture.is_some() {
+                                    win.smoke_error = Some("Particle inspector clear sprite failed".into());
+                                }
+                                click(hwnd, &mut win.editor, ix + 15, 690 + offset, w, h);
+                                if win.editor.scene.particle_emitters[0].settings.sprite != gana_core::ParticleSprite::Soft {
+                                    win.smoke_error = Some("Particle inspector shape toggle failed".into());
+                                }
                                 click(hwnd, &mut win.editor, ix + 15, 425 + offset, w, h);
                                 let preview_started = win.editor.particle_preview.is_some();
                                 click(hwnd, &mut win.editor, ix + 15 + (2. * (button_width + 4.)) as i32, 425 + offset, w, h);
