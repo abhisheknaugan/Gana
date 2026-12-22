@@ -3791,6 +3791,11 @@
           {
             "name": "Implement, test and document Camera sequencing",
             "status": "todo"
+          },
+          {
+            "name": "Round-trip versioned camera sequences with validation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_codec_round_trips_and_rejects_invalid_data"
           }
         ]
       },

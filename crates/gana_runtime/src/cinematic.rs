@@ -1,6 +1,7 @@
 use gana_core::Rotation;
+use std::fmt::Write;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraKey {
     pub time: f64,
     pub position: [f32; 3],
@@ -22,11 +23,83 @@ pub enum CameraInterpolation {
 }
 
 /// A camera sequence sampled in seconds.
+#[derive(Clone, Debug)]
 pub struct CameraSequence {
     keys: Vec<CameraKey>,
     interpolation: CameraInterpolation,
 }
 impl CameraSequence {
+    pub fn keys(&self) -> &[CameraKey] {
+        &self.keys
+    }
+
+    pub fn interpolation(&self) -> CameraInterpolation {
+        self.interpolation
+    }
+
+    /// Encode a portable, versioned camera sequence.
+    pub fn encode(&self) -> Result<String, String> {
+        let mode = match self.interpolation {
+            CameraInterpolation::Linear => "linear",
+            CameraInterpolation::Smooth => "smooth",
+            CameraInterpolation::Cubic => "cubic",
+        };
+        let mut out = format!("gana-camera 1\ninterpolation {mode}\n");
+        for key in &self.keys {
+            let [x, y, z] = key.position;
+            let [qx, qy, qz, qw] = key.rotation.xyzw();
+            writeln!(
+                &mut out,
+                "key {} {x} {y} {z} {qx} {qy} {qz} {qw} {}",
+                key.time, key.vertical_fov
+            )
+            .map_err(|e| e.to_string())?;
+            if out.len() > 16 * 1024 * 1024 {
+                return Err("Camera sequence exceeds size limit".into());
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        if text.len() > 16 * 1024 * 1024 {
+            return Err("Camera sequence exceeds size limit".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-camera 1") {
+            return Err("Unsupported camera sequence format".into());
+        }
+        let interpolation = match lines.next() {
+            Some("interpolation linear") => CameraInterpolation::Linear,
+            Some("interpolation smooth") => CameraInterpolation::Smooth,
+            Some("interpolation cubic") => CameraInterpolation::Cubic,
+            _ => return Err("Invalid camera interpolation".into()),
+        };
+        let mut keys = Vec::new();
+        for line in lines {
+            if keys.len() >= 100_000 {
+                return Err("Too many camera keys".into());
+            }
+            let fields: Vec<_> = line.split_whitespace().collect();
+            if fields.len() != 10 || fields[0] != "key" {
+                return Err("Invalid camera key record".into());
+            }
+            let time = fields[1]
+                .parse::<f64>()
+                .map_err(|_| "Invalid camera key time")?;
+            let mut values = [0f32; 8];
+            for (value, field) in values.iter_mut().zip(&fields[2..]) {
+                *value = field.parse().map_err(|_| "Invalid camera key value")?;
+            }
+            keys.push(CameraKey {
+                time,
+                position: [values[0], values[1], values[2]],
+                rotation: Rotation::from_xyzw([values[3], values[4], values[5], values[6]])?,
+                vertical_fov: values[7],
+            });
+        }
+        Self::new(keys, interpolation)
+    }
     pub fn new(keys: Vec<CameraKey>, interpolation: CameraInterpolation) -> Result<Self, String> {
         if keys.is_empty() || keys.len() > 100_000 {
             return Err("Invalid camera key count".into());
@@ -98,6 +171,43 @@ impl CameraSequence {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn camera_sequence_codec_round_trips_and_rejects_invalid_data() {
+        let keys = vec![
+            CameraKey {
+                time: 0.,
+                position: [1., 2., 3.],
+                rotation: Rotation::default(),
+                vertical_fov: 45.,
+            },
+            CameraKey {
+                time: 2.,
+                position: [5., 6., 7.],
+                rotation: Rotation::between([0., 0., 1.], [1., 0., 0.]).unwrap(),
+                vertical_fov: 75.,
+            },
+        ];
+        for mode in [
+            CameraInterpolation::Linear,
+            CameraInterpolation::Smooth,
+            CameraInterpolation::Cubic,
+        ] {
+            let seq = CameraSequence::new(keys.clone(), mode).unwrap();
+            let text = seq.encode().unwrap();
+            let restored = CameraSequence::decode(&text).unwrap();
+            assert_eq!(restored.interpolation(), mode);
+            let sample = restored.sample(1.).unwrap();
+            assert_eq!(sample.position, [3., 4., 5.]);
+            assert_eq!(sample.vertical_fov, 60.);
+            assert!(CameraSequence::decode(&text.replace("key 2 ", "key 0 ")).is_err());
+            assert!(CameraSequence::decode(&text.replace("key 0 ", "key NaN ")).is_err());
+        }
+        assert!(CameraSequence::decode("gana-camera 2\n").is_err());
+        assert!(CameraSequence::decode(
+            "gana-camera 1\ninterpolation linear\nkey 0 0 0 0 0 0 0 0 45\n"
+        )
+        .is_err());
+    }
     #[test]
     fn cubic_camera_respects_uneven_key_times() {
         let keys = [(0., 0.), (1., 1.), (3., 3.), (4., 4.)]

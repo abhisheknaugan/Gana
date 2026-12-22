@@ -355,3 +355,5 @@ A single fixed scene camera can be captured from the editor view, viewed and cle
 The play camera can cycle from first person to third person to the authored scene camera when one is set. The runtime exposes this as CameraMode::Scene. Multiple cameras and animated camera tracks remain open.
 
 Scene camera position and angles can be edited numerically in Ctrl+P. Angle fields use degrees.
+
+CameraSequence encodes and decodes a versioned standalone camera file with time, position, quaternion rotation, vertical field of view and interpolation. Invalid keys and oversized files are rejected.
