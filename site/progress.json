@@ -3276,6 +3276,11 @@
       "evidence": "crates/gana_runtime/src/particles.rs#inherited_velocity_scales_burst_motion"
     },
     {
+      "name": "Author deterministic spherical particle emission",
+      "status": "done",
+      "evidence": "crates/gana_runtime/src/particles.rs#emission_radius_samples_a_deterministic_sphere_volume"
+    },
+    {
       "name": "Implement, test and document Particle systems",
             "status": "todo"
           }

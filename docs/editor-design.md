@@ -178,3 +178,5 @@ Use Pause and Step in the particle inspector to freeze and advance the selected 
 Toggle selected particle preview switches to the newly selected emitter when another preview is active. A paused preview stops requesting continuous viewport redraws.
 
 The particle Motion tab exposes inherited emitter velocity from 0 to 2. A value of 1 preserves the previous behavior. Scene format 37 stores nondefault values and older scenes load with 1. New particles and bursts use the scaled velocity.
+
+The particle Setup tab exposes an emission radius from 0 to 10000 world units. Zero preserves point emission and its random sequence. Positive radii sample uniformly within a sphere using the seeded generator. Scene format 38 stores nonzero radii and older scenes default to zero.

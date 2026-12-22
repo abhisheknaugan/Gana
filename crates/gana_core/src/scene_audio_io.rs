@@ -195,7 +195,7 @@ mod tests {
             feedback: 0.35,
         });
         let encoded = scene_io::encode(&scene).unwrap();
-        assert!(encoded.starts_with("gana-scene 37"));
+        assert!(encoded.starts_with("gana-scene 38"));
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
         let split = crate::WorldSceneCells::split(&scene, 32.).unwrap();
         let combined =

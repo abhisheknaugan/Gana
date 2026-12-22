@@ -283,7 +283,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 276] = [
+pub const COMMANDS: [(Command, &str, &str); 277] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -411,6 +411,11 @@ pub const COMMANDS: [(Command, &str, &str); 276] = [
     (
         Command::EditParticle(25),
         "Edit particle inherited velocity",
+        "",
+    ),
+    (
+        Command::EditParticle(26),
+        "Edit particle emission radius",
         "",
     ),
     (
@@ -5444,6 +5449,36 @@ mod tests {
         assert_eq!(editor.scene.particle_emitters[0], original);
         editor.toggle_particle_emitter();
         assert!(editor.scene.particle_emitters.is_empty());
+    }
+
+    #[test]
+    fn particle_radius_edit_is_validated_and_undoable() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        editor.toggle_particle_emitter();
+        editor.begin_edit(Field::Particle(26));
+        for ch in "2.5".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(
+            editor.scene.particle_emitters[0].settings.emission_radius,
+            2.5
+        );
+        editor.begin_edit(Field::Particle(26));
+        for ch in "-1".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(
+            editor.scene.particle_emitters[0].settings.emission_radius,
+            2.5
+        );
+        editor.undo();
+        assert_eq!(
+            editor.scene.particle_emitters[0].settings.emission_radius,
+            0.
+        );
     }
 
     #[test]

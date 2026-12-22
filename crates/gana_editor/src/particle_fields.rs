@@ -1,7 +1,7 @@
 //! Scalar fields shared by the particle inspector and command editor.
 use gana_core::SceneParticleEmitter;
 
-pub const LABELS: [&str; 26] = [
+pub const LABELS: [&str; 27] = [
     "Rate",
     "Capacity",
     "Seed",
@@ -28,6 +28,7 @@ pub const LABELS: [&str; 26] = [
     "End blue",
     "End alpha",
     "Inherit velocity",
+    "Emission radius",
 ];
 
 pub fn value(emitter: &SceneParticleEmitter, channel: usize) -> Option<String> {
@@ -51,6 +52,7 @@ fn scalar(s: &gana_core::ParticleSettings, channel: usize) -> Option<f32> {
         17..=20 => Some(s.color_start[channel - 17]),
         21..=24 => Some(s.color_end[channel - 21]),
         25 => Some(s.inherit_velocity),
+        26 => Some(s.emission_radius),
         _ => None,
     }
 }
@@ -76,6 +78,7 @@ pub fn apply(emitter: &mut SceneParticleEmitter, channel: usize, text: &str) -> 
             17..=20 => s.color_start[channel - 17] = v,
             21..=24 => s.color_end[channel - 21] = v,
             25 => s.inherit_velocity = v,
+            26 => s.emission_radius = v,
             _ => return Err("Invalid particle field".into()),
         }
     }
@@ -98,6 +101,6 @@ mod tests {
             apply(&mut copy, channel, &value(&original, channel).unwrap()).unwrap();
             assert_eq!(copy, original);
         }
-        assert!(value(&original, 26).is_none());
+        assert!(value(&original, 27).is_none());
     }
 }

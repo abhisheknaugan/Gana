@@ -2603,6 +2603,12 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                             2 => e.burst_particle_preview(),
                             _ => {}
                         }
+                    } else if page == 0
+                        && (674..700).contains(&y)
+                        && local >= 136
+                        && e.selected_particle_index().is_some()
+                    {
+                        e.begin_edit(Field::Particle(26));
                     } else if page == 1
                         && (674..700).contains(&y)
                         && local >= 136
@@ -4146,6 +4152,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                     let mut pixels = vec![0u8; w as usize * h as usize * 4];
                                     glReadPixels(0, 0, w, h, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
                                     images.push(pixels);
+                                }
+                                click(hwnd, &mut win.editor, ix + 15, 320 + offset, w, h);
+                                click(hwnd, &mut win.editor, ix + 145, 685 + offset, w, h);
+                                let radius_edit = win.editor.edit.as_ref().is_some_and(|e| e.field == Field::Particle(26));
+                                win.editor.edit = None;
+                                if !radius_edit {
+                                    win.smoke_error = Some("Particle radius field click failed".into());
                                 }
                                 let button_width = (geometry.panel_width - 32) as f32 / 3.;
                                 click(hwnd, &mut win.editor, ix + 15, 425 + offset, w, h);

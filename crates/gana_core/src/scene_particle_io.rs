@@ -35,6 +35,9 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
         if s.inherit_velocity != 1. {
             write!(out, " inherit:{}", s.inherit_velocity).map_err(|e| e.to_string())?;
         }
+        if s.emission_radius != 0. {
+            write!(out, " radius:{}", s.emission_radius).map_err(|e| e.to_string())?;
+        }
         out.push('\n');
     }
     Ok(())
@@ -42,11 +45,12 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
 
 pub(crate) fn decode_line(line: &str, scene: &mut Scene, version: u32) -> Result<(), String> {
     let p: Vec<_> = line.split_whitespace().collect();
-    if p.len() < 28 || p.len() > 30 {
+    if p.len() < 28 || p.len() > 31 {
         return Err("Invalid particle record length".into());
     }
     let mut sprite = crate::ParticleSprite::Square;
     let mut inherit_velocity = None;
+    let mut emission_radius = None;
     for token in &p[28..] {
         if *token == "soft" && version >= 36 && sprite == crate::ParticleSprite::Square {
             sprite = crate::ParticleSprite::Soft;
@@ -55,6 +59,12 @@ pub(crate) fn decode_line(line: &str, scene: &mut Scene, version: u32) -> Result
                 token[8..]
                     .parse::<f32>()
                     .map_err(|_| "Invalid inherited velocity")?,
+            );
+        } else if version >= 38 && emission_radius.is_none() && token.starts_with("radius:") {
+            emission_radius = Some(
+                token[7..]
+                    .parse::<f32>()
+                    .map_err(|_| "Invalid emission radius")?,
             );
         } else {
             return Err("Invalid particle option".into());
@@ -78,6 +88,7 @@ pub(crate) fn decode_line(line: &str, scene: &mut Scene, version: u32) -> Result
     let settings = ParticleSettings {
         sprite,
         inherit_velocity: inherit_velocity.unwrap_or(1.),
+        emission_radius: emission_radius.unwrap_or(0.),
         capacity,
         rate: v[0],
         lifetime: [v[1], v[2]],

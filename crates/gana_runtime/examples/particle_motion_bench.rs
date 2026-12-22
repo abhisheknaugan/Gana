@@ -3,6 +3,26 @@ use gana_runtime::{EmitterSettings, ParticleEmitter};
 use std::{hint::black_box, time::Instant};
 
 fn main() {
+    for radius in [0., 4.] {
+        let start = Instant::now();
+        for _ in 0..20 {
+            let mut emitter = ParticleEmitter::new(
+                EmitterSettings {
+                    capacity: 20_000,
+                    rate: 0.,
+                    emission_radius: radius,
+                    ..Default::default()
+                },
+                42,
+            )
+            .unwrap();
+            black_box(emitter.burst(20_000, [0.; 3]).unwrap());
+        }
+        println!(
+            "radius={radius} burst_20000_mean_ms={:.3}",
+            start.elapsed().as_secs_f64() * 1000. / 20.
+        );
+    }
     for moving in [false, true] {
         let mut emitter = ParticleEmitter::new(
             EmitterSettings {

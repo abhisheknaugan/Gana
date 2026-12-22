@@ -265,3 +265,5 @@ The Windows particle inspector now offers square and soft radial sprites. Custom
 Moving particle emitters sample a linear world-space path at each 120 Hz particle tick. Teleports and long gaps use the destination without inherited velocity. Catch-up remains bounded. The path approximates motion between scene samples.
 
 The particle Motion tab exposes inherited emitter velocity from 0 to 2. A value of 1 preserves the previous behavior. Scene format 37 stores nondefault values and older scenes load with 1. New particles and bursts use the scaled velocity.
+
+The particle Setup tab exposes an emission radius from 0 to 10000 world units. Zero preserves point emission and its random sequence. Positive radii sample uniformly within a sphere using the seeded generator. Scene format 38 stores nonzero radii and older scenes default to zero.

@@ -3097,6 +3097,22 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                         );
                     }
                 }
+                if page == 0 {
+                    label(
+                        base,
+                        x + 12.,
+                        679.,
+                        crate::particle_fields::LABELS[26],
+                        0.75,
+                    );
+                    field(
+                        x + 136.,
+                        674.,
+                        (geometry.panel_width - 148) as f32,
+                        crate::particle_fields::value(emitter, 26).unwrap(),
+                        Field::Particle(26),
+                    );
+                }
                 if page == 1 {
                     label(
                         base,

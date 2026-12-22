@@ -117,8 +117,24 @@ impl ParticleEmitter {
             + self.random() * (self.settings.speed[1] - self.settings.speed[0]);
         let lifetime = self.settings.lifetime[0]
             + self.random() * (self.settings.lifetime[1] - self.settings.lifetime[0]);
+        // Uniform volume sampling in a sphere. A point emitter consumes no extra random values.
+        let position = if self.settings.emission_radius > 0. {
+            let z = self.random() * 2. - 1.;
+            let angle = self.random() * std::f32::consts::TAU;
+            let radius = self.random().cbrt() * self.settings.emission_radius;
+            let horizontal = (1. - z * z).max(0.).sqrt();
+            add(
+                origin,
+                mul(
+                    [horizontal * angle.cos(), z, horizontal * angle.sin()],
+                    radius,
+                ),
+            )
+        } else {
+            origin
+        };
         self.particles.push(Particle {
-            position: origin,
+            position,
             velocity: add(mul(dir, speed), inherited_velocity),
             age: 0.,
             lifetime,
@@ -375,6 +391,35 @@ mod tests {
         assert!(min[0] < 2. && max[0] > 4.);
         assert!(min[2] < 4. && max[2] > 6.);
     }
+    #[test]
+    fn emission_radius_samples_a_deterministic_sphere_volume() {
+        let settings = EmitterSettings {
+            capacity: 10_000,
+            rate: 0.,
+            emission_radius: 4.,
+            ..Default::default()
+        };
+        let mut a = ParticleEmitter::new(settings.clone(), 42).unwrap();
+        let mut b = ParticleEmitter::new(settings, 42).unwrap();
+        a.burst(10_000, [3., 2., 1.]).unwrap();
+        b.burst(10_000, [3., 2., 1.]).unwrap();
+        let (mut x, mut y) = (Vec::new(), Vec::new());
+        a.instances(&mut x);
+        b.instances(&mut y);
+        assert_eq!(x, y);
+        let distances: Vec<f32> = x
+            .iter()
+            .map(|p| {
+                (0..3)
+                    .map(|i| (p.position[i] - [3., 2., 1.][i]).powi(2))
+                    .sum()
+            })
+            .collect();
+        assert!(distances.iter().all(|d| *d <= 16.001));
+        let mean = distances.iter().sum::<f32>() / distances.len() as f32;
+        assert!((mean - 9.6).abs() < 0.3);
+    }
+
     #[test]
     fn inherited_velocity_scales_burst_motion() {
         for factor in [0., 0.5, 2.] {
