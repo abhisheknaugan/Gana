@@ -271,3 +271,5 @@ The particle Setup tab exposes an emission radius from 0 to 10000 world units. Z
 ## Baked decals
 
 The core can bake a projector onto a source mesh in source-local coordinates. The result preserves projected UVs, a material and an optional texture. A small normal offset reduces depth fighting. Bakes reject empty projections and invalid limits. The untextured option uses a white texture so UVs survive scene serialization. Live projection and automatic rebaking remain open.
+
+Select an imported mesh and search Bake top decal on selected mesh in Ctrl+P. The editor bakes a small dark top-facing decal as a child mesh. It follows the source transform and supports undo. This preset can fail when no facing surface overlaps its projector. Live projection and editing the projector remain open.

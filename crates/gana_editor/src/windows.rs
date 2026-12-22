@@ -2012,6 +2012,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::ShowAudioInspector => e.show_audio_inspector(),
         Command::NextEmbeddedAudio => e.next_embedded_audio(),
+        Command::BakeTopDecal => e.bake_top_decal(),
         Command::ShowParticleInspector => e.show_particle_inspector(),
         Command::ToggleParticleEmitter => e.toggle_particle_emitter(),
         Command::ToggleParticleSprite => e.toggle_particle_sprite(),
@@ -4187,6 +4188,26 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 win.smoke_error = Some("Particle inspector is hidden".into());
                             }
                         }
+                        if std::env::args().any(|a| a == "--decal-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let decal = win.editor.scene.objects.pop();
+                            let mut images = Vec::new();
+                            for visible in [false, true] {
+                                if visible { win.editor.scene.objects.push(decal.clone().unwrap()); }
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                            }
+                            let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
+                                .filter(|(a,b)| a[..3] != b[..3]).count();
+                            println!("Decal smoke - {changed} pixels changed");
+                            if changed < 100 || glGetError() != 0 {
+                                win.smoke_error = Some("Baked decal did not render".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--particle-sprite-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
@@ -5453,6 +5474,7 @@ pub fn run() -> Result<(), String> {
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
     let obj_smoke = std::env::args().any(|a| a == "--obj-smoke-test");
     let audio_zone_smoke = std::env::args().any(|a| a == "--audio-zone-smoke-test");
+    let decal_smoke = std::env::args().any(|a| a == "--decal-smoke-test");
     let particle_sprite_smoke = std::env::args().any(|a| a == "--particle-sprite-smoke-test");
     let particle_preview_smoke = std::env::args().any(|a| a == "--particle-preview-smoke-test");
     let particle_smoke = std::env::args().any(|a| a == "--particle-smoke-test");
@@ -5925,6 +5947,24 @@ pub fn run() -> Result<(), String> {
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
     }
+    if decal_smoke {
+        let mesh = gana_core::Mesh::new(
+            vec![[-2., 0., -2.], [2., 0., -2.], [2., 0., 2.], [-2., 0., 2.]],
+            vec![[0, 2, 1], [0, 3, 2]],
+        )?;
+        editor.import_asset(gana_core::MeshAsset::new("Smoke plane".into(), mesh)?);
+        let index = editor.selected.ok_or("No smoke plane")?;
+        editor.scene.objects[index].transform.position = [4., 1., 0.];
+        editor.bake_top_decal();
+        if editor.scene.objects.len() < 3 {
+            return Err("Could not bake smoke decal".into());
+        }
+        let position = V3(7., 5., 5.);
+        let direction = (V3(4., 1., 0.) - position).unit();
+        editor.camera.position = position;
+        editor.camera.yaw = direction.0.atan2(direction.2);
+        editor.camera.pitch = direction.1.asin();
+    }
     if particle_inspector_smoke {
         editor.add_cube();
         editor.toggle_particle_emitter();
@@ -6225,6 +6265,7 @@ pub fn run() -> Result<(), String> {
             || asset_smoke
             || obj_smoke
             || audio_zone_smoke
+            || decal_smoke
             || particle_sprite_smoke
             || particle_preview_smoke
             || particle_smoke

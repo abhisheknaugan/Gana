@@ -54,6 +54,7 @@ pub enum Command {
     ShowAudioInspector,
     PreviewSelectedAudio,
     NextEmbeddedAudio,
+    BakeTopDecal,
     ShowParticleInspector,
     ToggleParticleEmitter,
     ToggleParticleAutostart,
@@ -283,7 +284,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 277] = [
+pub const COMMANDS: [(Command, &str, &str); 278] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -368,6 +369,7 @@ pub const COMMANDS: [(Command, &str, &str); 277] = [
         "Use next embedded audio clip",
         "",
     ),
+    (Command::BakeTopDecal, "Bake top decal on selected mesh", ""),
     (
         Command::ShowParticleInspector,
         "Edit selected particle inspector",
@@ -3044,6 +3046,71 @@ impl Editor {
             self.status = "Start terrain sculpt first".into();
         }
     }
+    /// Bake a small top-facing decal as a child of the selected static mesh.
+    pub fn bake_top_decal(&mut self) {
+        let result = (|| -> Result<Scene, String> {
+            if self.scene.objects.len() >= 100_000 {
+                return Err("Scene object limit reached".into());
+            }
+            let object = self
+                .selected
+                .and_then(|i| self.scene.objects.get(i))
+                .ok_or("Select an imported mesh first")?;
+            let mesh = object
+                .mesh
+                .and_then(|id| self.scene.asset(id))
+                .ok_or("Select an imported mesh first")?;
+            let bounds = mesh.mesh.bounds();
+            let center: [f32; 3] = std::array::from_fn(|i| (bounds[0][i] + bounds[1][i]) * 0.5);
+            let projector = Affine::from_transform(&Transform {
+                position: [center[0], bounds[1][1], center[2]],
+                rotation: [-90., 0., 0.],
+                ..Default::default()
+            });
+            let settings = gana_core::DecalBakeSettings {
+                projector,
+                half_size: [
+                    ((bounds[1][0] - bounds[0][0]) * 0.25).clamp(0.01, 1.),
+                    ((bounds[1][2] - bounds[0][2]) * 0.25).clamp(0.01, 1.),
+                    ((bounds[1][1] - bounds[0][1]) * 0.25).clamp(0.05, 1.),
+                ],
+                min_facing: 0.5,
+                surface_offset: 0.002,
+                triangle_limit: 20_000,
+                material: Material {
+                    base_color: [0.12, 0.12, 0.12, 1.],
+                    ..Default::default()
+                },
+                texture: None,
+            };
+            let baked = gana_core::bake_decal(&mesh.mesh, &settings)?;
+            let asset = MeshAsset::new("Baked decal".into(), baked)?;
+            let mut next = self.scene.clone();
+            let id = next.next_id().ok_or("No object IDs available")?;
+            let mesh_id = next.add_asset(asset)?;
+            next.objects.push(SceneObject {
+                id,
+                parent: Some(object.id),
+                mesh: Some(mesh_id),
+                material: None,
+                name: self.unique_name("Baked decal"),
+                transform: Transform::default(),
+            });
+            next.world_transforms()?;
+            Ok(next)
+        })();
+        match result {
+            Ok(scene) => {
+                self.checkpoint();
+                self.scene = scene;
+                self.selected = Some(self.scene.objects.len() - 1);
+                self.reveal_selection();
+                self.status = "Top decal baked as child mesh".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
     pub fn import_asset(&mut self, asset: MeshAsset) {
         self.import_with_source(asset, None);
     }
@@ -5059,7 +5126,7 @@ impl Editor {
                 .and_then(|o| o.mesh)
                 .and_then(|id| self.scene.asset(id))
                 .map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
-            let center = std::array::from_fn(|i| (bounds[0][i] + bounds[1][i]) * 0.5);
+            let center: [f32; 3] = std::array::from_fn(|i| (bounds[0][i] + bounds[1][i]) * 0.5);
             let radius = (0..8)
                 .map(|corner| {
                     let p = std::array::from_fn(|i| bounds[(corner >> i) & 1][i] - center[i]);
@@ -5449,6 +5516,35 @@ mod tests {
         assert_eq!(editor.scene.particle_emitters[0], original);
         editor.toggle_particle_emitter();
         assert!(editor.scene.particle_emitters.is_empty());
+    }
+
+    #[test]
+    fn top_decal_bake_is_parented_and_undoable() {
+        let mut editor = Editor::default();
+        let mesh = gana_core::Mesh::new(
+            vec![[-1., 0., -1.], [1., 0., -1.], [1., 0., 1.], [-1., 0., 1.]],
+            vec![[0, 2, 1], [0, 3, 2]],
+        )
+        .unwrap();
+        editor.import_asset(MeshAsset::new("Plane".into(), mesh).unwrap());
+        let before = editor.scene.clone();
+        let parent = editor.scene.objects[editor.selected.unwrap()].id;
+        editor.bake_top_decal();
+        assert_eq!(editor.scene.objects.len(), before.objects.len() + 1);
+        assert_eq!(editor.scene.objects.last().unwrap().parent, Some(parent));
+        assert_eq!(
+            gana_core::scene_io::decode(&gana_core::scene_io::encode(&editor.scene).unwrap())
+                .unwrap(),
+            editor.scene
+        );
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.selected = editor.scene.objects.iter().position(|o| o.id == parent);
+        editor.bake_top_decal();
+        editor.undo();
+        editor.selected = None;
+        editor.bake_top_decal();
+        assert_eq!(editor.scene, before);
     }
 
     #[test]

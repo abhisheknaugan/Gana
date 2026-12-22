@@ -3300,6 +3300,11 @@
             "evidence": "crates/gana_core/src/decal.rs#baked_decal_preserves_uvs_material_and_texture"
           },
           {
+            "name": "Bake a top decal onto a selected mesh in the Windows editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--decal-smoke-test"
+          },
+          {
             "name": "Implement, test and document Decals",
             "status": "todo"
           }
