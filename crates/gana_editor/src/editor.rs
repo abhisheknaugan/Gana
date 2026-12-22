@@ -64,6 +64,7 @@ pub enum Command {
     FreezeDecalProjector,
     ReleaseDecalProjector,
     NudgeDecalProjector(usize, bool),
+    RotateDecalProjector(usize, bool),
     EditDecalTint(usize),
     ResetDecalTint,
     EditDecalSurface(usize),
@@ -297,7 +298,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 302] = [
+pub const COMMANDS: [(Command, &str, &str); 308] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -457,6 +458,36 @@ pub const COMMANDS: [(Command, &str, &str); 302] = [
     (
         Command::NudgeDecalProjector(2, true),
         "Move decal projector backward",
+        "",
+    ),
+    (
+        Command::RotateDecalProjector(0, false),
+        "Rotate decal projector negative X",
+        "",
+    ),
+    (
+        Command::RotateDecalProjector(0, true),
+        "Rotate decal projector positive X",
+        "",
+    ),
+    (
+        Command::RotateDecalProjector(1, false),
+        "Rotate decal projector negative Y",
+        "",
+    ),
+    (
+        Command::RotateDecalProjector(1, true),
+        "Rotate decal projector positive Y",
+        "",
+    ),
+    (
+        Command::RotateDecalProjector(2, false),
+        "Rotate decal projector negative Z",
+        "",
+    ),
+    (
+        Command::RotateDecalProjector(2, true),
+        "Rotate decal projector positive Z",
         "",
     ),
     (
@@ -3313,6 +3344,29 @@ impl Editor {
         self.status = "Decal projector moved".into();
     }
 
+    pub fn rotate_decal_projector(&mut self, axis: usize, positive: bool) {
+        let Some(projector) = self.frozen_decal_projector.as_mut() else {
+            self.status = "Freeze the decal projector first".into();
+            return;
+        };
+        if axis >= 3 {
+            self.status = "Invalid projector axis".into();
+            return;
+        }
+        let (sin, cos) = (if positive { 15_f32 } else { -15_f32 })
+            .to_radians()
+            .sin_cos();
+        let a = (axis + 1) % 3;
+        let b = (axis + 2) % 3;
+        let old_a = projector.basis[a];
+        let old_b = projector.basis[b];
+        for i in 0..3 {
+            projector.basis[a][i] = cos * old_a[i] + sin * old_b[i];
+            projector.basis[b][i] = -sin * old_a[i] + cos * old_b[i];
+        }
+        self.status = "Decal projector rotated".into();
+    }
+
     /// Resolve the same projector for the overlay and the bake.
     pub fn view_decal_projector(&self) -> Result<Affine, String> {
         self.frozen_decal_projector
@@ -5956,6 +6010,27 @@ mod tests {
         }
         editor.release_decal_projector();
         assert!(editor.frozen_decal_projector.is_none());
+    }
+
+    #[test]
+    fn frozen_decal_rotation_is_reversible_and_preserves_position() {
+        let mut editor = Editor::default();
+        let original = Affine::default();
+        editor.frozen_decal_projector = Some(original);
+        for axis in 0..3 {
+            editor.rotate_decal_projector(axis, true);
+            editor.rotate_decal_projector(axis, false);
+        }
+        let rotated = editor.frozen_decal_projector.unwrap();
+        assert_eq!(rotated.translation, original.translation);
+        for (a, b) in rotated
+            .basis
+            .iter()
+            .flatten()
+            .zip(original.basis.iter().flatten())
+        {
+            assert!((a - b).abs() < 1e-5);
+        }
     }
 
     #[test]

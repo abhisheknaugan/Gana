@@ -3340,6 +3340,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#frozen_decal_projector_moves_without_camera_or_scene_changes"
           },
           {
+            "name": "Rotate frozen decal projectors around local axes",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#frozen_decal_rotation_is_reversible_and_preserves_position"
+          },
+          {
             "name": "Implement, test and document Decals",
             "status": "todo"
           }

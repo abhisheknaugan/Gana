@@ -2022,6 +2022,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::FreezeDecalProjector => e.freeze_decal_projector(),
         Command::ReleaseDecalProjector => e.release_decal_projector(),
         Command::NudgeDecalProjector(axis, positive) => e.nudge_decal_projector(axis, positive),
+        Command::RotateDecalProjector(axis, positive) => e.rotate_decal_projector(axis, positive),
         Command::EditDecalTint(channel) => e.begin_edit(Field::DecalTint(channel)),
         Command::ResetDecalTint => e.reset_decal_tint(),
         Command::EditDecalSurface(channel) => e.begin_edit(Field::DecalSurface(channel)),
