@@ -19,6 +19,7 @@ pub struct ParticleSettings {
     pub cone_radians: f32,
     pub gravity: [f32; 3],
     pub drag: f32,
+    pub inherit_velocity: f32,
     pub size: [f32; 2],
     pub color_start: [f32; 4],
     pub color_end: [f32; 4],
@@ -35,6 +36,7 @@ impl Default for ParticleSettings {
             cone_radians: 0.4,
             gravity: [0., -9.81, 0.],
             drag: 0.,
+            inherit_velocity: 1.,
             size: [0.1, 0.01],
             color_start: [1.; 4],
             color_end: [1., 1., 1., 0.],
@@ -65,6 +67,8 @@ impl ParticleSettings {
             || !self.cone_radians.is_finite()
             || !(0. ..=std::f32::consts::PI).contains(&self.cone_radians)
             || !self.gravity.iter().all(|v| v.is_finite() && v.abs() <= 1e5)
+            || !self.inherit_velocity.is_finite()
+            || !(0. ..=2.).contains(&self.inherit_velocity)
             || !self.drag.is_finite()
             || !(0. ..=100.).contains(&self.drag)
             || !self
@@ -146,7 +150,7 @@ mod tests {
             },
         });
         let encoded = scene_io::encode(&scene).unwrap();
-        assert!(encoded.starts_with("gana-scene 36"));
+        assert!(encoded.starts_with("gana-scene 37"));
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
         let split = WorldSceneCells::split(&scene, 32.).unwrap();
         assert!(split.global.particle_emitters.is_empty());
@@ -187,7 +191,7 @@ mod tests {
         assert_ne!(soft_hash, crate::prefab::particle_hash(Some(&square)));
         let encoded = scene_io::encode(&scene).unwrap();
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
-        let legacy = encoded.replace("gana-scene 36", "gana-scene 35");
+        let legacy = encoded.replace("gana-scene 37", "gana-scene 35");
         assert!(scene_io::decode(&legacy).is_err());
         let legacy = legacy.replace(" soft\n", "\n");
         assert_eq!(
@@ -196,6 +200,42 @@ mod tests {
                 .sprite,
             crate::ParticleSprite::Square
         );
+    }
+
+    #[test]
+    fn inherited_velocity_round_trips_and_defaults_for_legacy() {
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            name: "Effect".into(),
+            parent: None,
+            mesh: None,
+            material: None,
+            transform: Default::default(),
+        });
+        scene.particle_emitters.push(SceneParticleEmitter {
+            object: 1,
+            seed: 42,
+            autostart: true,
+            settings: ParticleSettings {
+                sprite: crate::ParticleSprite::Soft,
+                inherit_velocity: 0.25,
+                ..Default::default()
+            },
+        });
+        let encoded = scene_io::encode(&scene).unwrap();
+        assert!(encoded.contains("inherit:0.25"));
+        assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
+        let old = encoded.replace("gana-scene 37", "gana-scene 36");
+        assert!(scene_io::decode(&old).is_err());
+        let old = old.replace(" inherit:0.25", "");
+        assert_eq!(
+            scene_io::decode(&old).unwrap().particle_emitters[0]
+                .settings
+                .inherit_velocity,
+            1.
+        );
+        assert!(scene_io::decode(&encoded.replace("inherit:0.25", "inherit:NaN")).is_err());
     }
 
     #[test]

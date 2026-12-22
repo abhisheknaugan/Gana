@@ -176,3 +176,5 @@ The particle inspector has Preview, Restart and Burst controls below Autostart. 
 Use Pause and Step in the particle inspector to freeze and advance the selected preview by one 1/60-second tick. Resume continues playback. The same actions are available in Ctrl+P.
 
 Toggle selected particle preview switches to the newly selected emitter when another preview is active. A paused preview stops requesting continuous viewport redraws.
+
+The particle Motion tab exposes inherited emitter velocity from 0 to 2. A value of 1 preserves the previous behavior. Scene format 37 stores nondefault values and older scenes load with 1. New particles and bursts use the scaled velocity.

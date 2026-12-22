@@ -142,7 +142,7 @@ impl ParticleEmitter {
         }
         let count = count.min(self.settings.capacity - self.particles.len());
         for _ in 0..count {
-            self.spawn(origin, velocity);
+            self.spawn(origin, mul(velocity, self.settings.inherit_velocity));
         }
         Ok(count)
     }
@@ -375,6 +375,39 @@ mod tests {
         assert!(min[0] < 2. && max[0] > 4.);
         assert!(min[2] < 4. && max[2] > 6.);
     }
+    #[test]
+    fn inherited_velocity_scales_burst_motion() {
+        for factor in [0., 0.5, 2.] {
+            let mut emitter = ParticleEmitter::new(
+                EmitterSettings {
+                    inherit_velocity: factor,
+                    speed: [0., 0.],
+                    gravity: [0.; 3],
+                    lifetime: [1., 1.],
+                    rate: 0.,
+                    ..Default::default()
+                },
+                42,
+            )
+            .unwrap();
+            emitter
+                .burst_with_velocity(1, [0.; 3], [12., 0., 0.])
+                .unwrap();
+            emitter.advance(1. / 120., [0.; 3]).unwrap();
+            let mut out = Vec::new();
+            emitter.instances(&mut out);
+            assert!((out[0].position[0] - factor * 0.1).abs() < 1e-5);
+        }
+        assert!(ParticleEmitter::new(
+            EmitterSettings {
+                inherit_velocity: 2.1,
+                ..Default::default()
+            },
+            1
+        )
+        .is_err());
+    }
+
     #[test]
     fn deterministic_fixed_steps_and_bounded_capacity() {
         let config = EmitterSettings {

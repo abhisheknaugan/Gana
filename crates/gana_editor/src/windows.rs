@@ -2603,6 +2603,12 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                             2 => e.burst_particle_preview(),
                             _ => {}
                         }
+                    } else if page == 1
+                        && (674..700).contains(&y)
+                        && local >= 136
+                        && e.selected_particle_index().is_some()
+                    {
+                        e.begin_edit(Field::Particle(25));
                     } else if page == 2
                         && (680..706).contains(&y)
                         && e.selected_particle_index().is_some()

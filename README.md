@@ -52,6 +52,6 @@ The Windows editor's Audio inspector exposes WAV attachment, playback settings a
 
 The particle runtime provides seeded CPU emitters with stop, resume and restart controls, conservative bounds and optional camera-depth ordering. Scene integration remains in development.
 
-Scene format 36 stores optional soft particle sprites alongside emitter settings. The runtime can play scene particle emitters from their world transforms. Windows play renders camera-facing particle quads. The FX inspector exposes setup, motion and color settings with validation and undo. Full visual authoring and production GPU particles remain in development.
+Scene format 37 stores optional soft particle sprites and inherited velocity alongside emitter settings. The runtime can play scene particle emitters from their world transforms. Windows play renders camera-facing particle quads. The FX inspector exposes setup, motion and color settings with validation and undo. Full visual authoring and production GPU particles remain in development.
 
 Run the streamed gameplay integration scenario with `cargo test -p gana_runtime --test streamed_gameplay`.

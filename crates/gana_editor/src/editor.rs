@@ -283,7 +283,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 275] = [
+pub const COMMANDS: [(Command, &str, &str); 276] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -408,6 +408,11 @@ pub const COMMANDS: [(Command, &str, &str); 275] = [
     (Command::EditParticle(0), "Edit particle emission rate", ""),
     (Command::EditParticle(1), "Edit particle capacity", ""),
     (Command::EditParticle(2), "Edit particle seed", ""),
+    (
+        Command::EditParticle(25),
+        "Edit particle inherited velocity",
+        "",
+    ),
     (
         Command::ToggleAudioTrigger,
         "Toggle audio interaction start",
@@ -5439,6 +5444,36 @@ mod tests {
         assert_eq!(editor.scene.particle_emitters[0], original);
         editor.toggle_particle_emitter();
         assert!(editor.scene.particle_emitters.is_empty());
+    }
+
+    #[test]
+    fn particle_inherited_velocity_edit_is_validated_and_undoable() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        editor.toggle_particle_emitter();
+        editor.begin_edit(Field::Particle(25));
+        for ch in "0.5".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(
+            editor.scene.particle_emitters[0].settings.inherit_velocity,
+            0.5
+        );
+        editor.begin_edit(Field::Particle(25));
+        for ch in "3".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(
+            editor.scene.particle_emitters[0].settings.inherit_velocity,
+            0.5
+        );
+        editor.undo();
+        assert_eq!(
+            editor.scene.particle_emitters[0].settings.inherit_velocity,
+            1.
+        );
     }
 
     #[test]
