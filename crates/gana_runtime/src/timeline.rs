@@ -1,4 +1,8 @@
 use crate::{CameraSequence, CinematicPose};
+use std::fmt::Write;
+
+const MAX_TIMELINE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_EVENT_NAME_BYTES: usize = 4096;
 
 #[derive(Clone, Debug)]
 pub struct TimelineEvent {
@@ -22,7 +26,11 @@ impl CinematicTimeline {
             || duration < camera.duration()
             || events.len() > 65_536
             || events.iter().any(|e| {
-                !e.time.is_finite() || e.time < 0. || e.time > duration || e.name.is_empty()
+                !e.time.is_finite()
+                    || e.time < 0.
+                    || e.time > duration
+                    || e.name.is_empty()
+                    || e.name.len() > MAX_EVENT_NAME_BYTES
             })
         {
             return Err("Invalid cinematic timeline".into());
@@ -34,6 +42,94 @@ impl CinematicTimeline {
             duration,
         })
     }
+    pub fn camera(&self) -> &CameraSequence {
+        &self.camera
+    }
+
+    pub fn events(&self) -> &[TimelineEvent] {
+        &self.events
+    }
+
+    /// Encode markers and the embedded camera in a versioned portable file.
+    pub fn encode(&self) -> Result<String, String> {
+        let mut out = format!("gana-cinematic 1\nduration {}\n", self.duration);
+        for event in &self.events {
+            write!(out, "event {} ", event.time).map_err(|e| e.to_string())?;
+            for byte in event.name.as_bytes() {
+                write!(out, "{byte:02x}").map_err(|e| e.to_string())?;
+            }
+            out.push('\n');
+            if out.len() > MAX_TIMELINE_BYTES {
+                return Err("Cinematic timeline exceeds size limit".into());
+            }
+        }
+        out.push_str("camera\n");
+        out.push_str(&self.camera.encode()?);
+        if out.len() > MAX_TIMELINE_BYTES {
+            return Err("Cinematic timeline exceeds size limit".into());
+        }
+        Ok(out)
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        if text.len() > MAX_TIMELINE_BYTES {
+            return Err("Cinematic timeline exceeds size limit".into());
+        }
+        let normalized;
+        let text = if text.contains("\r\n") {
+            normalized = text.replace("\r\n", "\n");
+            normalized.as_str()
+        } else {
+            text
+        };
+        let (header, camera) = text
+            .split_once("\ncamera\n")
+            .ok_or("Missing cinematic camera")?;
+        let mut lines = header.lines();
+        if lines.next() != Some("gana-cinematic 1") {
+            return Err("Unsupported cinematic timeline format".into());
+        }
+        let duration = lines
+            .next()
+            .and_then(|s| s.strip_prefix("duration "))
+            .ok_or("Missing cinematic duration")?
+            .parse::<f64>()
+            .map_err(|_| "Invalid cinematic duration")?;
+        let mut events = Vec::new();
+        for line in lines {
+            if events.len() >= 65_536 {
+                return Err("Too many cinematic events".into());
+            }
+            let record = line
+                .strip_prefix("event ")
+                .ok_or("Invalid cinematic event")?;
+            let (time, name) = record.split_once(' ').ok_or("Invalid cinematic event")?;
+            let time = time
+                .parse::<f64>()
+                .map_err(|_| "Invalid cinematic event time")?;
+            if name.is_empty() || name.len() % 2 != 0 || name.len() > MAX_EVENT_NAME_BYTES * 2 {
+                return Err("Invalid cinematic event name".into());
+            }
+            let digit = |b: u8| match b {
+                b'0'..=b'9' => Ok(b - b'0'),
+                b'a'..=b'f' => Ok(b - b'a' + 10),
+                b'A'..=b'F' => Ok(b - b'A' + 10),
+                _ => Err("Invalid cinematic event name"),
+            };
+            let bytes = name
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| Ok((digit(pair[0])? << 4) | digit(pair[1])?))
+                .collect::<Result<Vec<_>, &str>>()
+                .map_err(|e| e.to_string())?;
+            let name = String::from_utf8(bytes).map_err(|_| "Invalid cinematic event UTF-8")?;
+            events.push(TimelineEvent { time, name });
+        }
+        Self::new(CameraSequence::decode(camera)?, events, duration)
+    }
+
     pub fn duration(&self) -> f64 {
         self.duration
     }
@@ -138,6 +234,47 @@ mod tests {
     use super::*;
     use crate::{CameraInterpolation, CameraKey};
     use gana_core::Rotation;
+    #[test]
+    fn cinematic_timeline_file_round_trips_markers_and_camera() {
+        let camera = CameraSequence::new(
+            vec![CameraKey {
+                time: 0.,
+                position: [1., 2., 3.],
+                rotation: Rotation::default(),
+                vertical_fov: 60.,
+            }],
+            CameraInterpolation::Cubic,
+        )
+        .unwrap();
+        let timeline = CinematicTimeline::new(
+            camera,
+            vec![
+                TimelineEvent {
+                    time: 1.,
+                    name: "Door\nopen".into(),
+                },
+                TimelineEvent {
+                    time: 0.25,
+                    name: "start".into(),
+                },
+            ],
+            2.,
+        )
+        .unwrap();
+        let text = timeline.encode().unwrap();
+        let decoded = CinematicTimeline::decode(&text).unwrap();
+        assert_eq!(decoded.duration(), 2.);
+        assert_eq!(decoded.events()[0].name, "start");
+        assert_eq!(decoded.events()[1].name, "Door\nopen");
+        assert_eq!(decoded.encode().unwrap(), text);
+        assert!(CinematicTimeline::decode(&text.replace('\n', "\r\n")).is_ok());
+        assert!(
+            CinematicTimeline::decode(&text.replace("gana-cinematic 1", "gana-cinematic 2"))
+                .is_err()
+        );
+        assert!(CinematicTimeline::decode(&text.replace("7374617274", "ff")).is_err());
+        assert!(CinematicTimeline::decode(&text.replace("duration 2", "duration NaN")).is_err());
+    }
     #[test]
     fn timeline_fires_crossed_markers_across_loops() {
         let camera = CameraSequence::new(

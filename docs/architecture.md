@@ -921,3 +921,5 @@ Water reflection sampling follows the viewport settings. Render scale at or belo
 ## Authored scene camera
 
 Scene format 43 stores one optional world-space camera pose in the global scene data, including streamed world bundles. The runtime exposes its validated pose without changing the player camera. Editor commands capture and view the pose. Camera selection and animation remain future work.
+
+CinematicTimeline encodes a versioned text document containing duration, UTF-8 marker names encoded as hex and an embedded camera sequence. Decoding accepts LF and CRLF and validates size, names and times. The document is limited to 32 MB.

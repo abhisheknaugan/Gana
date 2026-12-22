@@ -3770,6 +3770,11 @@
             "evidence": "crates/gana_runtime/src/session.rs#session_cinematic_uses_simulated_time_and_restores_camera"
           },
           {
+            "name": "Round-trip cinematic timelines with named markers",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/timeline.rs#cinematic_timeline_file_round_trips_markers_and_camera"
+          },
+          {
             "name": "Sample camera keys with linear or smooth interpolation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"
