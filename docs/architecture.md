@@ -949,3 +949,5 @@ Visual graphs can request a declared locale using its normalized 64-bit identifi
 The localized_ui project template constructs a catalog, UI document and executable graph in a standalone project.
 
 The plugin host closes command registration after initialization. The inspection example lists commands and invokes only an explicitly selected command.
+
+Package verification rejects duplicate manifest keys, unsafe cross-platform paths, case collisions, encrypted entries and symbolic links before checking file hashes.

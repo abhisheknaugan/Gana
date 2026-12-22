@@ -278,3 +278,5 @@ Export playable game validates the embedded localization catalog before creating
 Set the localization locale in Ctrl+P, declare it in the catalog, then use Add graph set selected locale. Connect the action to an execution output and bind the catalog to the scene.
 
 Generate a localized example with python tools/new_project.py DEST --name demo --template localized_ui. Run cargo run in DEST to see the UI click switch the active language.
+
+Run python tools/package_game.py verify PACKAGE.zip to verify the manifest and file hashes. Packages reject unsafe paths and conflicting filenames.

@@ -1,5 +1,6 @@
 import tempfile
 import json
+import stat
 import unittest
 import zipfile
 from pathlib import Path
@@ -40,9 +41,44 @@ class PackageTests(unittest.TestCase):
                 package(executable, assets, first, "windows")
 
     def test_rejects_unsafe_names(self):
-        for name in ("../x", "/x", "a\\b", "a//b", "C:/x"):
+        for name in ("../x", "/x", "a\\b", "a//b", "C:/x", "a/NUL.txt", "a/end.", "a/\x00b"):
             with self.assertRaises(ValueError):
                 safe_name(name)
+
+    def test_verification_rejects_duplicate_keys_and_symlinks(self):
+        with tempfile.TemporaryDirectory() as root:
+            output = Path(root) / "bad.zip"
+            with zipfile.ZipFile(output, "w") as archive:
+                archive.writestr("manifest.json", '{"format":1,"format":1,"platform":"windows","files":{}}')
+            with self.assertRaisesRegex(ValueError, "Duplicate manifest key"):
+                verify(output)
+            with zipfile.ZipFile(output, "w") as archive:
+                link = zipfile.ZipInfo("assets/link")
+                link.external_attr = (stat.S_IFLNK | 0o777) << 16
+                archive.writestr(link, "target")
+                archive.writestr("manifest.json", "{}")
+            with self.assertRaisesRegex(ValueError, "regular files"):
+                verify(output)
+            with zipfile.ZipFile(output, "w") as archive:
+                archive.writestr("assets/A.bin", "a")
+                archive.writestr("assets/a.bin", "b")
+                archive.writestr("manifest.json", "{}")
+            with self.assertRaisesRegex(ValueError, "Invalid package entries"):
+                verify(output)
+
+    def test_package_rejects_case_collisions(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            executable = root / "game.exe"
+            executable.write_bytes(b"game")
+            assets = root / "assets"
+            assets.mkdir()
+            (assets / "A.bin").write_bytes(b"a")
+            (assets / "a.bin").write_bytes(b"b")
+            if len(list(assets.iterdir())) != 2:
+                self.skipTest("Filesystem is case insensitive")
+            with self.assertRaisesRegex(ValueError, "Duplicate package path"):
+                package(executable, assets, root / "game.zip", "windows")
 
 
 if __name__ == "__main__":
