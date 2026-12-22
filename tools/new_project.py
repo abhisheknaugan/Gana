@@ -21,6 +21,45 @@ fn main() {
     println!("Scene objects: {}", scene.objects.len());
 }
 """,
+    "localized_ui": """use gana_core::Scene;
+use gana_runtime::{
+    locale_id, ExecLink, ExecPort, Graph, GraphNode, LocalizationCatalog, NodeKind,
+    PlaySession, PluralForm, UiContent, UiDocument, UiInput, UiNode,
+};
+
+fn main() -> Result<(), String> {
+    let mut catalog = LocalizationCatalog::new("en")?;
+    catalog.insert("en", "language", PluralForm::Other, "Switch language".into())?;
+    catalog.insert("fr", "language", PluralForm::Other, "Changer de langue".into())?;
+
+    let mut button = UiNode::panel(2, Some(1));
+    button.content = UiContent::Button("Switch language".into());
+    button.localization_key = Some("language".into());
+    let ui = UiDocument { nodes: vec![UiNode::panel(1, None), button] };
+    let graph = Graph {
+        nodes: vec![
+            GraphNode { id: 1, kind: NodeKind::UiClick(2) },
+            GraphNode { id: 2, kind: NodeKind::SetLocale(locale_id("fr")?) },
+        ],
+        exec: vec![ExecLink { from: 1, port: ExecPort::Next, to: 2 }],
+        data: vec![],
+    };
+    let scene = Scene {
+        localization_catalog: Some(catalog.encode()?),
+        visual_ui: Some(ui.encode()?),
+        visual_graph: Some(graph.encode()?),
+        ..Default::default()
+    };
+    let mut play = PlaySession::new(&scene, [0.; 3])?;
+    play.ui_mut().ok_or("Missing UI")?.layout(800., 600.)?;
+    play.ui_input(UiInput::FocusNext);
+    play.ui_input(UiInput::Activate);
+    play.advance(1. / 60.)?;
+    println!("Active locale: {}", play.locale().ok_or("Missing locale")?);
+    println!("Button: {}", play.translate("language", None)?);
+    Ok(())
+}
+""",
 }
 
 

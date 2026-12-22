@@ -417,3 +417,5 @@ The editor can preview translated UI labels and buttons without modifying the do
 Game export validates catalogs and tests locale switching after scene reload.
 
 Visual scripts can switch to declared catalog locales during play.
+
+The localized_ui project template demonstrates a UI click switching a scene locale.

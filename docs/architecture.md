@@ -945,3 +945,5 @@ UI document version 2 stores optional translation keys on labels and buttons. Ui
 PlaySession loads the scene catalog and starts in its fallback locale. set_locale updates UI text in place and preserves graph visibility. Invalid changes leave the previous locale active.
 
 Visual graphs can request a declared locale using its normalized 64-bit identifier. Session attachment validates references and applies changes after successful simulation. Multiple requests in a step use the last executed request.
+
+The localized_ui project template constructs a catalog, UI document and executable graph in a standalone project.

@@ -276,3 +276,5 @@ Set the current localization locale and use Preview UI localization in Ctrl+P. T
 Export playable game validates the embedded localization catalog before creating the game folder. The exported scene retains its catalog and UI keys.
 
 Set the localization locale in Ctrl+P, declare it in the catalog, then use Add graph set selected locale. Connect the action to an execution output and bind the catalog to the scene.
+
+Generate a localized example with python tools/new_project.py DEST --name demo --template localized_ui. Run cargo run in DEST to see the UI click switch the active language.

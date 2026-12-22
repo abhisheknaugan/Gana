@@ -5,6 +5,17 @@ from new_project import create_project
 
 
 class ProjectTests(unittest.TestCase):
+    def test_localized_ui_template_connects_scene_graph_and_catalog(self):
+        engine = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as root:
+            destination = Path(root) / "localized"
+            create_project(destination, "localized", engine, "localized_ui")
+            source = (destination / "src/main.rs").read_text(encoding="utf-8")
+            self.assertIn('NodeKind::SetLocale(locale_id("fr")?)', source)
+            self.assertIn("NodeKind::UiClick(2)", source)
+            self.assertIn("PlaySession::new", source)
+            self.assertIn("localization_catalog: Some", source)
+
     def test_creates_standalone_project_without_overwriting(self):
         engine = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as root:

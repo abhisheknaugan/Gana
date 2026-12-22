@@ -4016,6 +4016,11 @@
             "evidence": "tools/test_new_project.py#test_creates_standalone_project_without_overwriting"
           },
           {
+            "name": "Generate a localized interactive UI project",
+            "status": "done",
+            "evidence": "tools/test_new_project.py#test_localized_ui_template_connects_scene_graph_and_catalog"
+          },
+          {
             "name": "Implement, test and document Project templates",
             "status": "todo"
           }
