@@ -70,7 +70,7 @@ pub use terrain::{
     TERRAIN_LAYER_COLORS,
 };
 pub use texture::{Texture, TextureUsage, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
-pub use water::{water_mesh, water_mesh_id, water_wave_mesh, WaterHit};
+pub use water::{water_mesh, water_mesh_id, water_wave_mesh, WaterHit, WaterSurfaceIndex};
 pub use world_catalog::WorldCellCatalog;
 pub use world_cells::WorldSceneCells;
 pub use world_origin::WorldOrigin;

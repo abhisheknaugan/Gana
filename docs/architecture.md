@@ -876,6 +876,10 @@ water_wave_mesh samples the same wave field into an upward-facing grid with anal
 
 The Windows editor can preview a selected water surface with Toggle selected water wave preview in Ctrl+P. The preview uses a fixed two-wave preset and a transient 24-segment grid. It stops on edits, undo, redo and Play. The scene retains its planar water identity and the preview settings are not saved. The preview is opaque and its shadow remains planar.
 
-PlaySession uses the shared gentle wave preset for water queries. Wave time advances only by successful fixed simulation ticks, including explicit paused steps. Session callers can replace the wave field without changing the scene. The runtime exposes the wave field and time for rendering integrations. Runtime water rendering and buoyancy remain open.
+PlaySession uses the shared gentle wave preset for water queries. Wave time advances only by successful fixed simulation ticks, including explicit paused steps. Session callers can replace the wave field without changing the scene. The runtime exposes the wave field and time for rendering integrations. Buoyancy remains open.
 
 The Windows play and exported-player renderer samples the play session's wave field and simulation time. Visible water instances share one transient local mesh per draw. Pausing freezes the waves and stepping advances them. The surface remains opaque and its shadow remains planar.
+
+WaterSurfaceIndex snapshots water transforms for repeated queries. Rebuild the index after moving water objects or their parents. The index preserves the same hit selection as direct scene queries. Run cargo run --release -p gana_core --example water_bench for a synthetic comparison.
+
+A local Windows release run of water_bench with 400 water objects and 500 queries measured 28.798 ms for direct scene queries, 0.046 ms to build the index and 0.215 ms for indexed queries. This synthetic workload uses a linear scan of cached water surfaces and includes result collection. It does not measure rendering or spatial partitioning.

@@ -1,5 +1,5 @@
 //! A finite planar water surface for scene authoring and volume queries.
-use crate::{Material, Mesh, Scene, WaterWaves};
+use crate::{Affine, Material, Mesh, Scene, WaterWaves};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,13 +70,47 @@ pub fn water_mesh_id() -> u64 {
     *ID.get_or_init(|| water_mesh().expect("Valid water mesh").content_id())
 }
 
-impl Scene {
-    /// Query the nearest water surface containing a world-space point.
-    pub fn water_at(&self, point: [f32; 3]) -> Result<Option<WaterHit>, String> {
-        self.water_query(point, None)
+/// A snapshot of water transforms for repeated world-space queries.
+/// Rebuild after moving water objects or their parents.
+#[derive(Clone, Debug, Default)]
+pub struct WaterSurfaceIndex {
+    surfaces: Vec<WaterSurface>,
+}
+
+#[derive(Clone, Debug)]
+struct WaterSurface {
+    object: u64,
+    world: Affine,
+    inverse: Affine,
+    normal_transform: Affine,
+}
+
+impl WaterSurfaceIndex {
+    pub fn new(scene: &Scene) -> Result<Self, String> {
+        let transforms = scene.world_transforms()?;
+        let mut surfaces = Vec::new();
+        for (object, world) in scene.objects.iter().zip(transforms) {
+            if object.mesh != Some(water_mesh_id()) {
+                continue;
+            }
+            if let (Some(inverse), Some(normal_transform)) =
+                (world.inverse(), world.normal_transform())
+            {
+                surfaces.push(WaterSurface {
+                    object: object.id,
+                    world,
+                    inverse,
+                    normal_transform,
+                });
+            }
+        }
+        Ok(Self { surfaces })
     }
 
-    /// Query a wave-displaced surface. The volume bottom remains at local Y = -1.
+    pub fn water_at(&self, point: [f32; 3]) -> Result<Option<WaterHit>, String> {
+        self.query(point, None)
+    }
+
     pub fn water_wave_at(
         &self,
         point: [f32; 3],
@@ -86,10 +120,10 @@ impl Scene {
         if !seconds.is_finite() {
             return Err("Invalid water wave time".into());
         }
-        self.water_query(point, Some((seconds, waves)))
+        self.query(point, Some((seconds, waves)))
     }
 
-    fn water_query(
+    fn query(
         &self,
         point: [f32; 3],
         waves: Option<(f64, &WaterWaves)>,
@@ -97,18 +131,9 @@ impl Scene {
         if !point.iter().all(|v| v.is_finite()) {
             return Err("Invalid water query point".into());
         }
-        let transforms = self.world_transforms()?;
         let mut best: Option<WaterHit> = None;
-        for (object, world) in self.objects.iter().zip(transforms) {
-            if object.mesh != Some(water_mesh_id()) {
-                continue;
-            }
-            let (Some(inverse), Some(normal_transform)) =
-                (world.inverse(), world.normal_transform())
-            else {
-                continue;
-            };
-            let p = inverse.point(point);
+        for surface in &self.surfaces {
+            let p = surface.inverse.point(point);
             if !(-0.5..=0.5).contains(&p[0]) || p[1] < -1. || !(-0.5..=0.5).contains(&p[2]) {
                 continue;
             }
@@ -119,21 +144,21 @@ impl Scene {
             if p[1] > height {
                 continue;
             }
-            let surface = world.point([p[0], height, p[2]]);
-            let normal = normal_transform.vector(local_normal);
+            let point_on_surface = surface.world.point([p[0], height, p[2]]);
+            let normal = surface.normal_transform.vector(local_normal);
             let length = normal.iter().map(|v| v * v).sum::<f32>().sqrt();
             if !length.is_finite() || length < 1e-8 {
                 continue;
             }
             let normal = normal.map(|v| v / length);
             let depth = (0..3)
-                .map(|i| (surface[i] - point[i]) * normal[i])
+                .map(|i| (point_on_surface[i] - point[i]) * normal[i])
                 .sum::<f32>()
                 .max(0.);
             if best.is_none_or(|hit| depth < hit.depth) {
                 best = Some(WaterHit {
-                    object: object.id,
-                    surface,
+                    object: surface.object,
+                    surface: point_on_surface,
                     normal,
                     depth,
                 });
@@ -143,10 +168,62 @@ impl Scene {
     }
 }
 
+impl Scene {
+    /// Query the nearest water surface containing a world-space point.
+    pub fn water_at(&self, point: [f32; 3]) -> Result<Option<WaterHit>, String> {
+        WaterSurfaceIndex::new(self)?.water_at(point)
+    }
+
+    /// Query a wave-displaced surface. The volume bottom remains at local Y = -1.
+    pub fn water_wave_at(
+        &self,
+        point: [f32; 3],
+        seconds: f64,
+        waves: &WaterWaves,
+    ) -> Result<Option<WaterHit>, String> {
+        WaterSurfaceIndex::new(self)?.water_wave_at(point, seconds, waves)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{MeshAsset, SceneObject, Transform};
+
+    #[test]
+    fn water_index_is_a_transform_snapshot() {
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Water".into(), water_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Water".into(),
+            transform: Transform::default(),
+        });
+        let index = WaterSurfaceIndex::new(&scene).unwrap();
+        let waves = WaterWaves::gentle();
+        for point in [[0., -0.5, 0.], [0.6, -0.5, 0.], [0., 0.5, 0.]] {
+            assert_eq!(
+                index.water_at(point).unwrap(),
+                scene.water_at(point).unwrap()
+            );
+            assert_eq!(
+                index.water_wave_at(point, 0.7, &waves).unwrap(),
+                scene.water_wave_at(point, 0.7, &waves).unwrap()
+            );
+        }
+        scene.objects[0].transform.position[0] = 10.;
+        assert!(index.water_at([0., -0.5, 0.]).unwrap().is_some());
+        let updated = WaterSurfaceIndex::new(&scene).unwrap();
+        assert!(updated.water_at([0., -0.5, 0.]).unwrap().is_none());
+        assert!(updated.water_at([10., -0.5, 0.]).unwrap().is_some());
+        assert!(index.water_at([f32::NAN, 0., 0.]).is_err());
+        assert!(index.water_wave_at([0.; 3], f64::NAN, &waves).is_err());
+    }
 
     #[test]
     fn wave_mesh_matches_queries_and_winds_upward() {

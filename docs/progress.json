@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Index water transforms for repeated queries",
+            "status": "done",
+            "evidence": "crates/gana_core/src/water.rs#water_index_is_a_transform_snapshot"
+          },
+          {
             "name": "Render animated water in Windows play sessions",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#--water-play-smoke-test"
