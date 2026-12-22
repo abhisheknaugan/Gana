@@ -937,3 +937,5 @@ Cinematic marker crossings dispatch a graph event on the simulation tick that cr
 Named cinematic graph events use a stable 64-bit FNV-1a hash of the UTF-8 cue name. Names are case-sensitive. Renaming a cue requires updating the graph binding. Hash collisions are possible.
 
 Localization catalogs have a deterministic versioned text codec with bounded entries, rules and UTF-8 values. The decoder rejects duplicate records. Locale tags and plural rules remain explicit.
+
+Scene format 45 stores an optional localization catalog in global scene data. Core checks size, encoding and header. Runtime validates the full catalog. World cells reject global catalogs.

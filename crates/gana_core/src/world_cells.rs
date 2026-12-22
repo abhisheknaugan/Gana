@@ -36,6 +36,7 @@ impl WorldSceneCells {
         for cell in cells {
             if !cell.point_lights.is_empty()
                 || !cell.spot_lights.is_empty()
+                || cell.localization_catalog.is_some()
                 || cell.cinematic_timeline.is_some()
                 || cell.visual_graph.is_some()
                 || cell.visual_ui.is_some()
@@ -263,6 +264,7 @@ impl WorldSceneCells {
             water_waves: scene.water_waves.clone(),
             point_lights: scene.point_lights.clone(),
             spot_lights: scene.spot_lights.clone(),
+            localization_catalog: scene.localization_catalog.clone(),
             cinematic_timeline: scene.cinematic_timeline.clone(),
             visual_graph: scene.visual_graph.clone(),
             visual_ui: scene.visual_ui.clone(),
@@ -405,6 +407,7 @@ mod tests {
                 object(2, Some(1), 20.),
                 object(3, None, 15.),
             ],
+            localization_catalog: Some("gana-localization 1\nfallback en\n".into()),
             cinematic_timeline: Some("gana-cinematic 1\n".into()),
             visual_graph: Some("gana-graph 1\nnode 1 start\n".into()),
             visual_ui: Some("gana-ui 1\n".into()),
@@ -419,6 +422,11 @@ mod tests {
             21.
         );
         assert_eq!(split.coverage[&first].max[0], 21.5);
+        assert_eq!(
+            split.global.localization_catalog,
+            scene.localization_catalog
+        );
+        assert!(split.cells[&first].localization_catalog.is_none());
         assert_eq!(split.global.cinematic_timeline, scene.cinematic_timeline);
         assert!(split.cells[&first].cinematic_timeline.is_none());
         assert_eq!(split.global.visual_graph, scene.visual_graph);
@@ -426,6 +434,7 @@ mod tests {
         assert_eq!(split.global.visual_ui, scene.visual_ui);
         assert!(split.cells[&first].visual_ui.is_none());
         let combined = WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
+        assert_eq!(combined.localization_catalog, scene.localization_catalog);
         assert_eq!(combined.cinematic_timeline, scene.cinematic_timeline);
         assert_eq!(combined.visual_ui, scene.visual_ui);
     }

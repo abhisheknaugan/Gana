@@ -6,12 +6,23 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 44";
+const HEADER: &str = "gana-scene 45";
+pub const MAX_SCENE_LOCALIZATION_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_SCENE_CINEMATIC_BYTES: usize = 1024 * 1024;
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
+
+fn validate_scene_localization(text: &str) -> Result<(), String> {
+    if text.len() > MAX_SCENE_LOCALIZATION_BYTES
+        || !text.is_ascii()
+        || text.lines().next() != Some("gana-localization 1")
+    {
+        return Err("Invalid scene localization".into());
+    }
+    Ok(())
+}
 
 fn validate_scene_cinematic(text: &str) -> Result<(), String> {
     if text.len() > MAX_SCENE_CINEMATIC_BYTES
@@ -152,6 +163,14 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
             camera.yaw, camera.pitch
         )
         .map_err(|e| e.to_string())?;
+    }
+    if let Some(catalog) = &scene.localization_catalog {
+        validate_scene_localization(catalog)?;
+        out.push_str("scene-localization ");
+        for byte in catalog.bytes() {
+            write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
     }
     if let Some(timeline) = &scene.cinematic_timeline {
         validate_scene_cinematic(timeline)?;
@@ -341,7 +360,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 44,
+        Some(HEADER) => 45,
+        Some("gana-scene 44") => 44,
         Some("gana-scene 43") => 43,
         Some("gana-scene 42") => 42,
         Some("gana-scene 41") => 41,
@@ -505,6 +525,33 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             };
             start.validate()?;
             scene.player_start = Some(start);
+            continue;
+        }
+        if version >= 45 && line.starts_with("scene-localization ") {
+            if scene.localization_catalog.is_some() {
+                return Err("Duplicate scene localization".into());
+            }
+            let hex = &line["scene-localization ".len()..];
+            if hex.len() > MAX_SCENE_LOCALIZATION_BYTES * 2
+                || !hex.len().is_multiple_of(2)
+                || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err("Invalid scene localization".into());
+            }
+            let bytes = hex
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    u8::from_str_radix(std::str::from_utf8(pair).map_err(|_| ())?, 16)
+                        .map_err(|_| ())
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| "Invalid scene localization")?;
+            let catalog = String::from_utf8(bytes).map_err(|_| "Invalid scene localization")?;
+            validate_scene_localization(&catalog)?;
+            scene.localization_catalog = Some(catalog);
             continue;
         }
         if version >= 44 && line.starts_with("scene-cinematic ") {
@@ -1041,7 +1088,7 @@ mod tests {
                 !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
             })
             .map(|line| {
-                if line == "gana-scene 44" {
+                if line == "gana-scene 45" {
                     "gana-scene 28"
                 } else if line.starts_with("object ") {
                     line.split_once(" e ").map_or(line, |(prefix, _)| prefix)
@@ -1091,6 +1138,31 @@ mod tests {
     }
 
     #[test]
+    fn scene_localization_round_trips_and_rejects_invalid_records() {
+        let scene = Scene {
+            localization_catalog: Some("gana-localization 1\nfallback en\n".into()),
+            ..Default::default()
+        };
+        let text = encode(&scene).unwrap();
+        assert_eq!(decode(&text).unwrap(), scene);
+        let record = text
+            .lines()
+            .find(|line| line.starts_with("scene-localization "))
+            .unwrap();
+        assert!(decode(&format!("{text}\n{record}\n")).is_err());
+        assert!(decode(&text.replace(record, "scene-localization zz")).is_err());
+        assert!(encode(&Scene {
+            localization_catalog: Some("invalid".into()),
+            ..Default::default()
+        })
+        .is_err());
+        let legacy = encode(&Scene::default())
+            .unwrap()
+            .replace("gana-scene 45", "gana-scene 44");
+        assert!(decode(&legacy).unwrap().localization_catalog.is_none());
+    }
+
+    #[test]
     fn scene_cinematic_round_trips_and_rejects_invalid_records() {
         let scene = Scene {
             cinematic_timeline: Some("gana-cinematic 1\nduration 2\n".into()),
@@ -1120,7 +1192,7 @@ mod tests {
         assert!(encode(&oversized).is_err());
         let legacy = encode(&Scene::default())
             .unwrap()
-            .replace("gana-scene 44", "gana-scene 43");
+            .replace("gana-scene 45", "gana-scene 43");
         assert!(decode(&legacy).unwrap().cinematic_timeline.is_none());
     }
 
@@ -1147,7 +1219,7 @@ mod tests {
             .filter(|line| !line.starts_with("scene-camera "))
             .collect::<Vec<_>>()
             .join("\n")
-            .replace("gana-scene 44", "gana-scene 42");
+            .replace("gana-scene 45", "gana-scene 42");
         assert!(decode(&legacy).unwrap().scene_camera.is_none());
     }
 
@@ -1309,7 +1381,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 unknown 1")).is_err());
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 fxaa-high NaN")).is_err());
         let v32 = encoded
-            .replace("gana-scene 44", "gana-scene 32")
+            .replace("gana-scene 45", "gana-scene 32")
             .replace(line, "post-processing 0 2.5 1.2");
         let legacy_post = decode(&v32).unwrap().post_processing;
         assert!(!legacy_post.bloom);
@@ -1319,7 +1391,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "")).is_err());
         assert!(decode(&format!("{encoded}\n{line}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 44", "gana-scene 31")
+            .replace("gana-scene 45", "gana-scene 31")
             .replace(line, "");
         assert_eq!(decode(&legacy).unwrap().post_processing, Default::default());
         scene.post_processing.strength = -1.;
@@ -1342,7 +1414,7 @@ mod tests {
         assert!(decode(&encoded.replace(env, "")).is_err());
         assert!(decode(&format!("{encoded}\n{env}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 44", "gana-scene 30")
+            .replace("gana-scene 45", "gana-scene 30")
             .replace(env, "")
             .lines()
             .filter(|line| !line.starts_with("post-processing "))
@@ -1418,7 +1490,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "water-waves 1 1 0 NaN 1 1 0")).is_err());
         assert!(decode(&encoded.replace(line, "water-waves 17")).is_err());
         let legacy = encoded
-            .replace("gana-scene 44", "gana-scene 41")
+            .replace("gana-scene 45", "gana-scene 41")
             .replace(line, "");
         assert_eq!(
             decode(&legacy).unwrap().water_waves,

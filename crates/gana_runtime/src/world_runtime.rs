@@ -250,6 +250,7 @@ impl StreamedWorld {
                     }
                     let valid = scene.point_lights.is_empty()
                         && scene.spot_lights.is_empty()
+                        && scene.localization_catalog.is_none()
                         && scene.cinematic_timeline.is_none()
                         && scene.visual_graph.is_none()
                         && scene.visual_ui.is_none()

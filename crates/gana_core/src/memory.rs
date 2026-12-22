@@ -71,6 +71,9 @@ impl Scene {
         h.vec(&self.audio_emitters);
         h.vec(&self.audio_zones);
         h.vec(&self.particle_emitters);
+        if let Some(catalog) = &self.localization_catalog {
+            h.add(catalog.capacity());
+        }
         if let Some(timeline) = &self.cinematic_timeline {
             h.add(timeline.capacity());
         }

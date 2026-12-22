@@ -3962,6 +3962,11 @@
             "evidence": "crates/gana_runtime/src/localization.rs#catalog_round_trips_and_rejects_duplicate_records"
           },
           {
+            "name": "Persist localization catalogs in scenes and worlds",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#scene_localization_round_trips_and_rejects_invalid_records"
+          },
+          {
             "name": "Implement, test and document Localization",
             "status": "todo"
           }

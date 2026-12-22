@@ -401,3 +401,5 @@ Cinematic marker crossings now drive visual graph events during fixed-step play.
 Visual graphs can filter cinematic marker events by a stable name hash.
 
 Localization catalogs support versioned serialization with bounded validation.
+
+Scene format 45 preserves optional localization data across scene and world serialization.

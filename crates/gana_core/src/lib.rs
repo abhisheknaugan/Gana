@@ -192,6 +192,8 @@ pub struct Scene {
     pub player_start: Option<PlayerStart>,
     pub scene_camera: Option<SceneCamera>,
     pub player_hud: PlayerHud,
+    /// Optional versioned localization catalog, validated by the runtime.
+    pub localization_catalog: Option<String>,
     /// Optional versioned cinematic timeline, validated by the runtime.
     pub cinematic_timeline: Option<String>,
     /// Optional versioned visual graph and editor layout, validated by the runtime.

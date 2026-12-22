@@ -260,3 +260,5 @@ Add graph cinematic marker event runs its connected actions for every crossed cu
 Select a cinematic marker in the track editor and use Add graph selected cinematic marker event to listen for its name. Recreate or update the graph node after renaming the cue. Run graph cinematic marker previews the selected name.
 
 Runtime integrations can encode and decode a LocalizationCatalog using the gana-localization format. Translations preserve Unicode and named placeholders.
+
+Scene format 45 can contain a localization catalog. Older scenes load without a catalog.
