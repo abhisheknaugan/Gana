@@ -409,3 +409,5 @@ UI document version 2 supports translation keys and runtime locale resolution.
 Play sessions load catalogs and support live locale changes.
 
 The editor can load and bind catalogs and assign translation keys to UI nodes.
+
+The editor can author catalog entries, plural rules and fallback locales.

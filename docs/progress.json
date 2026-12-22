@@ -3982,6 +3982,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#localization_binding_and_ui_keys_support_undo"
           },
           {
+            "name": "Author localization entries and plural rules in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#localization_editor_updates_entries_rules_and_fallback"
+          },
+          {
             "name": "Implement, test and document Localization",
             "status": "todo"
           }

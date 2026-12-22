@@ -268,3 +268,5 @@ UI nodes can carry a localization key. UiTree::localize applies a catalog and lo
 PlaySession::set_locale switches translations during play. PlaySession::translate resolves messages with an optional plural count. A scene without a catalog rejects locale changes.
 
 Open or save .gana-localization files in Ctrl+P. Bind localization catalog to scene copies the current catalog. Edit scene localization catalog restores it. Select a UI label or button and use Edit UI translation key. Bind the UI document and save the scene.
+
+In Ctrl+P, edit localization locale, key and text, then Set localization entry. Cycle localization plural form selects the form to edit. Cycle localization plural rule sets the current locale's rule. Load or Remove localization entry operates on the current locale, key and form. Edit localization fallback locale sets the catalog fallback.

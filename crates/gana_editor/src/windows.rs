@@ -1879,6 +1879,19 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             }
             .into();
         }
+        Command::EditLocalizationLocale => e.begin_edit(Field::Localization(0)),
+        Command::EditLocalizationKey => e.begin_edit(Field::Localization(1)),
+        Command::EditLocalizationText => e.begin_edit(Field::Localization(2)),
+        Command::EditLocalizationFallback => e.begin_edit(Field::Localization(3)),
+        Command::CycleLocalizationForm
+        | Command::CycleLocalizationRule
+        | Command::SetLocalizationEntry
+        | Command::LoadLocalizationEntry
+        | Command::RemoveLocalizationEntry => {
+            e.status = e
+                .localization_command(command)
+                .unwrap_or_else(|error| error);
+        }
         Command::UiLocalizationKey => e.begin_edit(Field::UiLocalizationKey),
         Command::ClearUiLocalizationKey => {
             e.status = match e.ui.set_localization_key(None) {

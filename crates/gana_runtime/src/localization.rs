@@ -9,7 +9,7 @@ pub enum PluralForm {
     Many,
     Other,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PluralRule {
     English,
     Hindi,
@@ -62,6 +62,29 @@ impl LocalizationCatalog {
             rules: HashMap::new(),
         })
     }
+    pub fn set_fallback(&mut self, tag: &str) -> Result<(), String> {
+        self.fallback = locale(tag)?;
+        Ok(())
+    }
+
+    pub fn rule(&self, tag: &str) -> Result<Option<PluralRule>, String> {
+        Ok(self.rules.get(&locale(tag)?).copied())
+    }
+
+    pub fn entry(&self, tag: &str, key: &str, form: PluralForm) -> Result<Option<&str>, String> {
+        Ok(self
+            .entries
+            .get(&(locale(tag)?, key.into(), form))
+            .map(String::as_str))
+    }
+
+    pub fn remove(&mut self, tag: &str, key: &str, form: PluralForm) -> Result<bool, String> {
+        Ok(self
+            .entries
+            .remove(&(locale(tag)?, key.into(), form))
+            .is_some())
+    }
+
     pub fn set_rule(&mut self, tag: &str, rule: PluralRule) -> Result<(), String> {
         let tag = locale(tag)?;
         if self.rules.len() >= MAX_CATALOG_RULES && !self.rules.contains_key(&tag) {

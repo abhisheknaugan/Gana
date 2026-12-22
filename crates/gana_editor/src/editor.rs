@@ -14,6 +14,15 @@ pub enum Command {
     UiNew,
     UiPreview,
     UiImage,
+    EditLocalizationLocale,
+    EditLocalizationKey,
+    EditLocalizationText,
+    EditLocalizationFallback,
+    CycleLocalizationForm,
+    CycleLocalizationRule,
+    SetLocalizationEntry,
+    LoadLocalizationEntry,
+    RemoveLocalizationEntry,
     UiLocalizationKey,
     ClearUiLocalizationKey,
     BindLocalization,
@@ -366,7 +375,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 398] = [
+pub static COMMANDS: [(Command, &str, &str); 407] = [
     (
         Command::GraphAddNamedCinematicMarker,
         "Add graph selected cinematic marker event",
@@ -393,6 +402,39 @@ pub static COMMANDS: [(Command, &str, &str); 398] = [
         "",
     ),
     (Command::UiImage, "Add UI image from selection", ""),
+    (
+        Command::EditLocalizationLocale,
+        "Edit localization locale",
+        "",
+    ),
+    (Command::EditLocalizationKey, "Edit localization key", ""),
+    (Command::EditLocalizationText, "Edit localization text", ""),
+    (
+        Command::EditLocalizationFallback,
+        "Edit localization fallback locale",
+        "",
+    ),
+    (
+        Command::CycleLocalizationForm,
+        "Cycle localization plural form",
+        "",
+    ),
+    (
+        Command::CycleLocalizationRule,
+        "Cycle localization plural rule",
+        "",
+    ),
+    (Command::SetLocalizationEntry, "Set localization entry", ""),
+    (
+        Command::LoadLocalizationEntry,
+        "Load localization entry",
+        "",
+    ),
+    (
+        Command::RemoveLocalizationEntry,
+        "Remove localization entry",
+        "",
+    ),
     (Command::UiLocalizationKey, "Edit UI translation key", ""),
     (
         Command::ClearUiLocalizationKey,
@@ -1389,6 +1431,7 @@ pub enum Field {
     CinematicMarkerSelection,
     SelectedCinematicMarkerName,
     SelectedCinematicMarkerTime,
+    Localization(usize),
     UiText,
     UiLocalizationKey,
     UiImageId,
@@ -1451,6 +1494,10 @@ pub struct Editor {
     pub graph: crate::graph_editor::GraphEditor,
     pub ui: crate::ui_editor::UiEditor,
     pub localization: gana_runtime::LocalizationCatalog,
+    pub localization_locale: String,
+    pub localization_key: String,
+    pub localization_text: String,
+    pub localization_form: gana_runtime::PluralForm,
     pub physics_debug: bool,
     pub viewport_diagnostics: bool,
     pub contact_shading: bool,
@@ -1564,6 +1611,10 @@ impl Default for Editor {
             ui: Default::default(),
             localization: gana_runtime::LocalizationCatalog::new("en")
                 .expect("valid default locale"),
+            localization_locale: "en".into(),
+            localization_key: String::new(),
+            localization_text: String::new(),
+            localization_form: gana_runtime::PluralForm::Other,
             physics_debug: false,
             viewport_diagnostics: false,
             contact_shading: false,
@@ -1771,6 +1822,74 @@ impl Editor {
         let scale = if larger { 2. } else { 0.5 };
         self.world_cell_size = (self.world_cell_size * scale).clamp(16., 4096.);
         self.status = format!("World cell size: {} units", self.world_cell_size);
+    }
+
+    pub fn localization_command(&mut self, command: Command) -> Result<String, String> {
+        use gana_runtime::{PluralForm as F, PluralRule as R};
+        match command {
+            Command::CycleLocalizationForm => {
+                self.localization_form = match self.localization_form {
+                    F::Other => F::Zero,
+                    F::Zero => F::One,
+                    F::One => F::Two,
+                    F::Two => F::Few,
+                    F::Few => F::Many,
+                    F::Many => F::Other,
+                };
+                Ok(format!("Plural form | {:?}", self.localization_form))
+            }
+            Command::CycleLocalizationRule => {
+                let rule = match self
+                    .localization
+                    .rule(&self.localization_locale)?
+                    .unwrap_or(R::Other)
+                {
+                    R::Other => R::English,
+                    R::English => R::Hindi,
+                    R::Hindi => R::Slavic,
+                    R::Slavic => R::Arabic,
+                    R::Arabic => R::Other,
+                };
+                self.localization
+                    .set_rule(&self.localization_locale, rule)?;
+                Ok(format!("Plural rule | {:?}", rule))
+            }
+            Command::SetLocalizationEntry => {
+                self.localization.insert(
+                    &self.localization_locale,
+                    &self.localization_key,
+                    self.localization_form,
+                    self.localization_text.clone(),
+                )?;
+                Ok("Localization entry set".into())
+            }
+            Command::LoadLocalizationEntry => {
+                self.localization_text = self
+                    .localization
+                    .entry(
+                        &self.localization_locale,
+                        &self.localization_key,
+                        self.localization_form,
+                    )?
+                    .ok_or("Localization entry not found")?
+                    .to_string();
+                Ok("Localization entry loaded".into())
+            }
+            Command::RemoveLocalizationEntry => {
+                let removed = self.localization.remove(
+                    &self.localization_locale,
+                    &self.localization_key,
+                    self.localization_form,
+                )?;
+                Ok(if removed {
+                    "Localization entry removed"
+                } else {
+                    "Localization entry not found"
+                }
+                .into())
+            }
+            _ => Err("Unknown localization command".into()),
+        }
     }
 
     pub fn bind_localization(&mut self) -> Result<(), String> {
@@ -5578,6 +5697,22 @@ impl Editor {
             }
             return;
         }
+        if let Field::Localization(index) = field {
+            let text = match index {
+                0 => self.localization_locale.clone(),
+                1 => self.localization_key.clone(),
+                2 => self.localization_text.clone(),
+                3 => self.localization.fallback_locale().to_string(),
+                _ => return,
+            };
+            self.edit = Some(Edit {
+                field,
+                text,
+                replace: true,
+            });
+            self.status = "Edit localization field".into();
+            return;
+        }
         if field == Field::UiLocalizationKey {
             let Some(node) = self.ui.selected_node().filter(|n| {
                 matches!(
@@ -5856,6 +5991,7 @@ impl Editor {
                 | Field::ViewDecalSize(_)
                 | Field::Particle(_)
                 | Field::WaterWave(_)
+                | Field::Localization(_)
                 | Field::UiText
                 | Field::UiLocalizationKey
                 | Field::UiImageId
@@ -6152,8 +6288,13 @@ impl Editor {
                 }
             } else if !ch.is_control()
                 && edit.text.len()
-                    < if matches!(edit.field, Field::UiText | Field::UiLocalizationKey) {
+                    < if matches!(
+                        edit.field,
+                        Field::UiText | Field::UiLocalizationKey | Field::Localization(2)
+                    ) {
                         4096
+                    } else if edit.field == Field::Localization(1) {
+                        1024
                     } else {
                         128
                     }
@@ -6163,6 +6304,7 @@ impl Editor {
                         | Field::AssetSearch
                         | Field::UiText
                         | Field::UiLocalizationKey
+                        | Field::Localization(_)
                         | Field::CinematicMarkerName
                         | Field::SelectedCinematicMarkerName
                 ) || "0123456789.-+eE".contains(ch))
@@ -6432,6 +6574,27 @@ impl Editor {
                 .and_then(|id| self.ui.set_image(id))
             {
                 Ok(()) => "UI image updated".into(),
+                Err(error) => error,
+            };
+            return;
+        }
+        if let Field::Localization(index) = edit.field {
+            let result = match index {
+                0 => gana_runtime::LocalizationCatalog::new(&edit.text)
+                    .map(|_| self.localization_locale = edit.text),
+                1 if edit.text.len() <= 1024 => {
+                    self.localization_key = edit.text;
+                    Ok(())
+                }
+                2 => {
+                    self.localization_text = edit.text;
+                    Ok(())
+                }
+                3 => self.localization.set_fallback(&edit.text),
+                _ => Err("Invalid localization field".into()),
+            };
+            self.status = match result {
+                Ok(()) => "Localization field updated".into(),
                 Err(error) => error,
             };
             return;
@@ -8543,6 +8706,49 @@ mod tests {
             .is_none());
         editor.stop_play();
         assert!(editor.play.is_none());
+    }
+
+    #[test]
+    fn localization_editor_updates_entries_rules_and_fallback() {
+        let mut editor = Editor::default();
+        editor.begin_edit(Field::Localization(0));
+        editor.edit.as_mut().unwrap().text = "fr".into();
+        editor.commit_edit();
+        editor.begin_edit(Field::Localization(1));
+        editor.edit.as_mut().unwrap().text = "menu.start".into();
+        editor.commit_edit();
+        editor.begin_edit(Field::Localization(2));
+        editor.edit.as_mut().unwrap().text = "Jouer".into();
+        editor.commit_edit();
+        editor
+            .localization_command(Command::SetLocalizationEntry)
+            .unwrap();
+        editor
+            .localization_command(Command::CycleLocalizationRule)
+            .unwrap();
+        editor.localization_text.clear();
+        editor
+            .localization_command(Command::LoadLocalizationEntry)
+            .unwrap();
+        assert_eq!(editor.localization_text, "Jouer");
+        assert_eq!(
+            editor
+                .localization
+                .translate("fr-CA", "menu.start", None)
+                .unwrap(),
+            "Jouer"
+        );
+        editor.begin_edit(Field::Localization(3));
+        editor.edit.as_mut().unwrap().text = "fr".into();
+        editor.commit_edit();
+        assert_eq!(editor.localization.fallback_locale(), "fr");
+        editor
+            .localization_command(Command::RemoveLocalizationEntry)
+            .unwrap();
+        assert!(editor
+            .localization
+            .translate("fr", "menu.start", None)
+            .is_err());
     }
 
     #[test]
