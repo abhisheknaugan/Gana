@@ -321,3 +321,5 @@ PlaySession caches water transforms for repeated queries. Dynamic bodies are res
 PlaySession.set_body_buoyancy can override buoyancy and drag for dynamic boxes during play. The solver samples the bottom center against the wave surface and estimates submerged height. Boxes whose bottom is below the water volume are not sampled. This approximation has no fluid forces on rotation.
 
 Scene format 41 stores optional box buoyancy settings. Older scenes load with buoyancy disabled. Linked prefab collider hashes include the settings when present. Play sessions initialize their buoyancy settings from the scene.
+
+Select a dynamic box and use Toggle box buoyancy in Ctrl+P to enable water forces. Increase or Decrease box water density ratio changes the ratio by 0.25. Toggle box water drag switches between zero and 2 per second. These edits support undo and save with the scene.

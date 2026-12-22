@@ -1367,6 +1367,31 @@ mod tests {
     }
 
     #[test]
+    fn play_initializes_buoyancy_from_scene_body() {
+        use gana_core::{BoxBody, BoxCollider, SceneObject};
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Box".into(),
+            transform: Default::default(),
+        });
+        let collider = BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody {
+                buoyancy: Some(Default::default()),
+                ..Default::default()
+            }),
+        };
+        let play = PlaySession::new_with_colliders(&scene, [10., 1., 0.], &[collider]).unwrap();
+        assert!(play.dynamics.as_ref().unwrap().has_buoyancy());
+    }
+
+    #[test]
     fn moving_water_uses_live_transforms() {
         use gana_core::{BoxBody, BoxCollider, MeshAsset, SceneObject};
         let mut scene = Scene::default();

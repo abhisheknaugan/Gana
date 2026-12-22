@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Author box buoyancy in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#box_buoyancy_edits_are_undoable"
+          },
+          {
             "name": "Save box buoyancy and restore legacy scenes",
             "status": "done",
             "evidence": "crates/gana_core/src/collider.rs#buoyancy_round_trips_and_legacy_bodies_remain_dry"

@@ -114,6 +114,10 @@ pub enum Command {
     IncreaseBoxMass,
     DecreaseBoxMass,
     ToggleBoxBounce,
+    ToggleBoxBuoyancy,
+    IncreaseWaterDensity,
+    DecreaseWaterDensity,
+    ToggleWaterDrag,
     TogglePhysicsDebug,
     ToggleBloom,
     ToggleViewportDiagnostics,
@@ -304,7 +308,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 314] = [
+pub const COMMANDS: [(Command, &str, &str); 318] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -628,6 +632,18 @@ pub const COMMANDS: [(Command, &str, &str); 314] = [
     (Command::IncreaseBoxMass, "Increase box mass", ""),
     (Command::DecreaseBoxMass, "Decrease box mass", ""),
     (Command::ToggleBoxBounce, "Toggle box bounce", ""),
+    (Command::ToggleBoxBuoyancy, "Toggle box buoyancy", ""),
+    (
+        Command::IncreaseWaterDensity,
+        "Increase box water density ratio",
+        "",
+    ),
+    (
+        Command::DecreaseWaterDensity,
+        "Decrease box water density ratio",
+        "",
+    ),
+    (Command::ToggleWaterDrag, "Toggle box water drag", ""),
     (Command::TogglePhysicsDebug, "Toggle physics debug", ""),
     (Command::ToggleBloom, "Toggle viewport bloom", ""),
     (
@@ -2320,6 +2336,30 @@ impl Editor {
                         1 => body.mass = (body.mass * 2.).min(1e6),
                         2 => body.mass = (body.mass * 0.5).max(0.001),
                         _ => body.restitution = if body.restitution > 0. { 0. } else { 0.7 },
+                    }
+                }
+                4..=7 => {
+                    let body = collider.body.as_mut().ok_or("Enable dynamic box first")?;
+                    match action {
+                        4 => {
+                            body.buoyancy = if body.buoyancy.is_some() {
+                                None
+                            } else {
+                                Some(Default::default())
+                            }
+                        }
+                        5 | 6 => {
+                            let water =
+                                body.buoyancy.as_mut().ok_or("Enable box buoyancy first")?;
+                            water.density_ratio = (water.density_ratio
+                                + if action == 5 { 0.25 } else { -0.25 })
+                            .clamp(0., 10.);
+                        }
+                        _ => {
+                            let water =
+                                body.buoyancy.as_mut().ok_or("Enable box buoyancy first")?;
+                            water.drag = if water.drag > 0. { 0. } else { 2. };
+                        }
                     }
                 }
                 _ => return Err("Invalid body action".into()),
@@ -6592,6 +6632,64 @@ mod tests {
         assert_eq!(editor.scene, changed);
         editor.undo();
         assert_eq!(editor.scene, original);
+    }
+
+    #[test]
+    fn box_buoyancy_edits_are_undoable() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        editor.edit_box_collider(0);
+        editor.edit_box_body(0);
+        editor.edit_box_body(4);
+        assert_eq!(
+            editor.scene.box_colliders[0]
+                .body
+                .unwrap()
+                .buoyancy
+                .unwrap()
+                .density_ratio,
+            1.
+        );
+        editor.edit_box_body(5);
+        assert_eq!(
+            editor.scene.box_colliders[0]
+                .body
+                .unwrap()
+                .buoyancy
+                .unwrap()
+                .density_ratio,
+            1.25
+        );
+        editor.edit_box_body(7);
+        assert_eq!(
+            editor.scene.box_colliders[0]
+                .body
+                .unwrap()
+                .buoyancy
+                .unwrap()
+                .drag,
+            0.
+        );
+        editor.undo();
+        assert_eq!(
+            editor.scene.box_colliders[0]
+                .body
+                .unwrap()
+                .buoyancy
+                .unwrap()
+                .drag,
+            2.
+        );
+        editor.redo();
+        assert_eq!(
+            editor.scene.box_colliders[0]
+                .body
+                .unwrap()
+                .buoyancy
+                .unwrap()
+                .drag,
+            0.
+        );
     }
 
     #[test]
