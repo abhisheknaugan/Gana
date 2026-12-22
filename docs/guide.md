@@ -302,3 +302,5 @@ Create a PlayerAuthority for a single scene player, feed decoded NetworkInput va
 Convert a PlayerState to PlayerSnapshot and encode it for transport. Decode and validate it before applying movement state for reconciliation.
 
 Use PlayerPrediction::predict to obtain the input to send. Pass newer decoded PlayerSnapshot values to reconcile with the same movement step used for prediction.
+
+The predicted_player_reconciles_over_udp_server test demonstrates the input, authority, snapshot and reconciliation flow over loopback UDP.

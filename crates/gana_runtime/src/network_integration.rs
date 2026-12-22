@@ -69,3 +69,96 @@ fn fragmented_snapshot_survives_packet_loss_and_reordering() {
     assert_eq!(server.pending_reliable(), 0);
     assert!(server.stats().retransmissions > 0);
 }
+
+#[test]
+fn predicted_player_reconciles_over_udp_server() {
+    use crate::DatagramSocket;
+    use crate::{
+        Character, InputFrame, NetworkInput, PlayerAuthority, PlayerPrediction, PlayerSnapshot,
+        ServerPeers, SessionEvent, SessionSettings,
+    };
+    use gana_core::Scene;
+    use std::time::{Duration, Instant};
+
+    let scene = Scene::default();
+    let step = |character: &Character, frame: &InputFrame| {
+        let mut next = character.clone();
+        next.step(&scene, *frame, 1. / 60.)?;
+        Ok(next)
+    };
+    let mut prediction = PlayerPrediction::new(Character::new([0.; 3]).unwrap(), 8).unwrap();
+    let frame = InputFrame {
+        movement: [0.3, 0.4],
+        ..Default::default()
+    };
+    let inputs = [
+        prediction.predict(frame, step).unwrap(),
+        prediction.predict(frame, step).unwrap(),
+    ];
+    let mut authority = PlayerAuthority::new(&scene, [0.; 3], 2).unwrap();
+    let mut server =
+        ServerPeers::bind("127.0.0.1:0".parse().unwrap(), SessionSettings::default()).unwrap();
+    let socket = DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let address = server.local_addr().unwrap();
+    let SessionEvent::Joined(key) = server
+        .admit_authenticated(1, socket.local_addr().unwrap(), 42, 0.)
+        .unwrap()
+    else {
+        panic!()
+    };
+    let mut client = DatagramPeer::new(42).unwrap();
+    for input in inputs {
+        client.queue_reliable(&input.encode().unwrap()).unwrap();
+    }
+    while let Some(packet) = client.poll_send(0.).unwrap() {
+        socket.send(&packet, address).unwrap();
+    }
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(5);
+    let mut received = Vec::new();
+    while received.len() < 2 && Instant::now() < deadline {
+        for (sender, delivery) in server.poll(start.elapsed().as_secs_f64()).unwrap().messages {
+            assert_eq!(sender, key);
+            let Delivery::Reliable(data) = delivery else {
+                panic!()
+            };
+            received.push(NetworkInput::decode(&data).unwrap());
+        }
+        std::thread::yield_now();
+    }
+    assert_eq!(received.len(), 2);
+    let mut buffer = [0u8; 2048];
+    for (index, input) in received.into_iter().enumerate() {
+        authority.receive(input).unwrap();
+        let state = authority.tick().unwrap();
+        server
+            .queue_reliable(key, &PlayerSnapshot::from(&state).encode().unwrap())
+            .unwrap();
+        let mut snapshot = None;
+        while snapshot.is_none() && Instant::now() < deadline {
+            let now = start.elapsed().as_secs_f64();
+            server.poll(now).unwrap();
+            while let Some((n, _)) = socket.receive(&mut buffer).unwrap() {
+                for delivery in client.receive(&buffer[..n], now).unwrap() {
+                    let Delivery::Reliable(data) = delivery else {
+                        panic!()
+                    };
+                    snapshot = Some(PlayerSnapshot::decode(&data).unwrap());
+                }
+            }
+            while let Some(packet) = client.poll_send(now).unwrap() {
+                socket.send(&packet, address).unwrap();
+            }
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            prediction
+                .reconcile(snapshot.expect("snapshot delivery"), step)
+                .unwrap(),
+            1 - index
+        );
+    }
+    assert_eq!(prediction.pending(), 0);
+    assert_eq!(prediction.character(), &authority.state().character);
+    assert!(start.elapsed() < Duration::from_secs(5));
+}

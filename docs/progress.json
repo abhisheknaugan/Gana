@@ -4201,6 +4201,11 @@
             "evidence": "crates/gana_runtime/src/player_authority.rs#prediction_replays_quantized_inputs_and_rejects_stale_snapshots"
           },
           {
+            "name": "Verify player prediction and reconciliation over UDP",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/network_integration.rs#predicted_player_reconciles_over_udp_server"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }

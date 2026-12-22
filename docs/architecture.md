@@ -973,3 +973,5 @@ PlayerAuthority owns one PlaySession and an input inbox. A successful fixed tick
 PlayerSnapshot serializes tick, processed input, position, vertical velocity and grounded state. It rejects nonfinite values and preserves local character configuration when applied.
 
 PlayerPrediction quantizes input before local simulation and rejects stale authoritative ticks. Reconciliation replays unacknowledged inputs using the caller's deterministic movement step.
+
+A loopback integration test sends predicted inputs through the UDP router, advances authority and reconciles returned player snapshots. It covers one player in an isolated scene.

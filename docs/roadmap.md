@@ -445,3 +445,5 @@ Single-player authority connects the input inbox to fixed simulation. Shared mul
 Authoritative player movement has a bounded snapshot codec.
 
 Player prediction supports ordered snapshot reconciliation and wire-quantized input.
+
+An end-to-end loopback test verifies single-player authority and prediction reconciliation.
