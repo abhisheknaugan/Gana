@@ -3790,6 +3790,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#cinematic_play_uses_track_and_returns_to_player_camera"
           },
           {
+            "name": "Verify cinematic camera rendering on Windows",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--cinematic-smoke-test"
+          },
+          {
             "name": "Sample camera keys with linear or smooth interpolation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"

@@ -244,3 +244,5 @@ Add cinematic marker at preview time creates a named cue on the camera track. Ed
 Save cinematic timeline and Load cinematic timeline in Ctrl+P use .gana-cinematic files containing the camera keys and markers. Loading validates the whole file before replacing the editor track. Standalone camera loads clear markers.
 
 Play cinematic timeline in Ctrl+P starts a play session using the authored track. Crossed markers appear in the status line. Stop cinematic camera returns to the player camera. Stop Play ends the session. The final cinematic pose holds until the camera is stopped.
+
+On Windows, cargo run -p gana_editor -- --cinematic-smoke-test compares rendered viewport pixels at two cinematic times. It checks the OpenGL error state.

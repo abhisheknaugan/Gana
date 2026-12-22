@@ -4376,6 +4376,36 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 .into_owned()
                         };
                         println!("Viewport smoke test -- {w}x{h}, OpenGL {version}, error {err}");
+                        if std::env::args().any(|a| a == "--cinematic-smoke-test") {
+                            win.editor.add_cube();
+                            win.editor.capture_camera_key();
+                            win.editor.camera.position = win.editor.camera.position + V3(4., 1., 0.);
+                            win.editor.camera.yaw += 0.8;
+                            win.editor.capture_camera_key();
+                            win.editor.start_cinematic_play();
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let width = geometry.viewport_width;
+                            let height = (h - TOP - BOTTOM).max(1);
+                            let mut images = Vec::new();
+                            for time in [0., 0.5] {
+                                if let Some(play) = &mut win.editor.play {
+                                    let _ = play.seek_cinematic(time);
+                                }
+                                win.editor.update_play_camera();
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; width as usize * height as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                            }
+                            let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
+                                .filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 4)).count();
+                            win.editor.stop_cinematic_camera();
+                            win.editor.stop_play();
+                            println!("Cinematic smoke - {changed} changed viewport pixels");
+                            if changed == 0 || glGetError() != 0 {
+                                win.smoke_error = Some("Cinematic camera did not render a distinct view".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--scene-camera-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let width = geometry.viewport_width;
@@ -6999,7 +7029,11 @@ pub fn run() -> Result<(), String> {
             || navigation_smoke
             || player_smoke
             || ui_preview_smoke
-            || std::env::args().any(|a| a == "--smoke-test" || a == "--scene-camera-smoke-test");
+            || std::env::args().any(|a| {
+                a == "--smoke-test"
+                    || a == "--scene-camera-smoke-test"
+                    || a == "--cinematic-smoke-test"
+            });
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
                 main_hwnd: hwnd,
