@@ -39,6 +39,7 @@ mod network_integration;
 mod network_session;
 mod particles;
 mod perception;
+mod player_authority;
 mod prediction;
 mod quality;
 mod render_batches;
@@ -119,6 +120,7 @@ pub use network_input::{InputInbox, NetworkInput};
 pub use network_session::{ConnectionKey, PlayerId, SessionEvent, SessionHost, SessionSettings};
 pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, ParticleStep};
 pub use perception::{hear, Noise, SeenTarget, SenseTarget, SightSensor, SightSettings};
+pub use player_authority::{PlayerAuthority, PlayerState};
 pub use prediction::PredictionBuffer;
 pub use quality::{QualitySettings, QualityTier};
 pub use render_batches::{

@@ -4186,6 +4186,11 @@
             "evidence": "crates/gana_runtime/src/session.rs#network_ticks_match_local_world_movement_and_reject_invalid_input"
           },
           {
+            "name": "Bridge sequenced input into single-player authority",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/player_authority.rs#authority_consumes_inputs_once_and_expires_movement"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }

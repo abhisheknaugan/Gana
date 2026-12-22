@@ -439,3 +439,5 @@ A loopback integration test verifies snapshot delivery and acknowledgement throu
 Network input has a bounded codec and per-client replay and idle handling.
 
 The runtime can advance a fixed tick from validated network input.
+
+Single-player authority connects the input inbox to fixed simulation. Shared multiplayer world coordination remains open.

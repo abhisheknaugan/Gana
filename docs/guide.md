@@ -296,3 +296,5 @@ Call ServerPeers::pump_snapshot for each connected client, then pass its reliabl
 Decode NetworkInput from authenticated client messages and feed it to that connection's InputInbox. Call tick once per server simulation tick and acknowledge processed_sequence in authoritative state.
 
 Use advance_network_tick with the frame returned by InputInbox::tick. The server supplies the tick rate; clients do not supply elapsed time.
+
+Create a PlayerAuthority for a single scene player, feed decoded NetworkInput values and call tick at 60 Hz. The returned PlayerState includes the processed input sequence.

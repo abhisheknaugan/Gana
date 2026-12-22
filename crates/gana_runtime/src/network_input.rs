@@ -48,6 +48,7 @@ impl NetworkInput {
 }
 
 /// Keeps the newest input per client. Edges survive until the next server tick.
+#[derive(Clone)]
 pub struct InputInbox {
     latest: u64,
     processed: u64,
