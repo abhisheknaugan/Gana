@@ -15,6 +15,13 @@ pub struct StepPlan {
     pub dropped_seconds: f64,
 }
 
+impl StepPlan {
+    /// Time actually simulated, excluding discarded catch-up and the render remainder.
+    pub fn simulated_seconds(self) -> f64 {
+        f64::from(self.steps) * self.step_seconds
+    }
+}
+
 impl FixedClock {
     pub fn new(hz: f64, max_steps: u32) -> Result<Self, String> {
         if !(1. ..=1000.).contains(&hz) || !(1..=1000).contains(&max_steps) {
@@ -64,6 +71,16 @@ impl FixedClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn simulated_seconds_excludes_remainder_and_dropped_time() {
+        let mut clock = FixedClock::new(60., 4).unwrap();
+        assert_eq!(clock.advance(1. / 120.).unwrap().simulated_seconds(), 0.);
+        let plan = clock.advance(0.2).unwrap();
+        assert_eq!(plan.steps, 4);
+        assert!((plan.simulated_seconds() - 4. / 60.).abs() < 1e-10);
+        assert!(plan.dropped_seconds > 0.);
+    }
+
     #[test]
     fn fixed_clock_is_frame_rate_independent_and_bounds_catchup() {
         let mut clock = FixedClock::new(60., 4).unwrap();

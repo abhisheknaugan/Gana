@@ -807,3 +807,5 @@ The shared Windows world draw path reads the active play-session scene for geome
 Scene particle extraction can return contiguous per-emitter instance ranges with conservative world bounds. Windows play tests these bounds against the camera frustum before sorting and drawing visible quads. Simulation continues offscreen. Bounds are calculated from live particles, including their billboard size.
 
 The Windows particle view reuses its instance buffer, sorts visible particles across emitters and reports visible instances and culled batches. The camera view does not alter simulation.
+
+Windows play advances particles by the fixed clock's simulated time. Dropped catch-up time and the fractional render remainder do not advance particles. Single stepping advances one simulation tick. During catch-up, emitter transforms are sampled from the resulting scene.

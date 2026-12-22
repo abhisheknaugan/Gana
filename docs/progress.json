@@ -3211,7 +3211,12 @@
             "evidence": "crates/gana_runtime/src/particles.rs#deterministic_fixed_steps_and_bounded_capacity"
           },
           {
-            "name": "Cull and depth-sort particle batches in a reusable camera view",
+            "name": "Advance Windows play particles using simulated fixed-clock time",
+      "status": "done",
+      "evidence": "crates/gana_runtime/src/clock.rs#simulated_seconds_excludes_remainder_and_dropped_time"
+    },
+    {
+      "name": "Cull and depth-sort particle batches in a reusable camera view",
       "status": "done",
       "evidence": "crates/gana_editor/src/particle_view.rs#culls_batches_and_sorts_visible_instances_across_emitters"
     },

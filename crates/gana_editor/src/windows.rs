@@ -4948,7 +4948,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
                 let result = play
                     .set_view_direction(e.camera.yaw, e.camera.pitch)
-                    .and_then(|()| play.advance(elapsed).map(|_| ()));
+                    .and_then(|()| play.advance(elapsed));
+                let simulation_seconds =
+                    result.as_ref().map_or(0., |plan| plan.simulated_seconds());
                 if let Err(error) = result {
                     play.drain_trigger_events();
                     e.toggle_play_pause();
@@ -4972,8 +4974,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     }
                 }
                 e.update_play_camera();
-                if !e.play.as_ref().is_some_and(|p| p.paused()) {
-                    e.advance_particles(elapsed);
+                if simulation_seconds > 0. && !e.play.as_ref().is_some_and(|p| p.paused()) {
+                    e.advance_particles(simulation_seconds);
                 }
                 update_scene_audio(e, elapsed as f32);
             }
