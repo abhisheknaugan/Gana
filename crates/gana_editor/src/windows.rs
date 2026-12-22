@@ -2190,6 +2190,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::AddWaterWave => e.change_water_wave_count(true),
         Command::RemoveWaterWave => e.change_water_wave_count(false),
         Command::EditWaterWave(channel) => e.begin_edit(Field::WaterWave(channel)),
+        Command::ShowWaterInspector => e.show_water_inspector(),
         Command::ToggleWaterWaves => {
             e.toggle_water_preview();
             if e.water_preview.is_some() {
@@ -2613,6 +2614,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 e.lighting_view = false;
                 e.material_view = false;
                 e.audio_view = false;
+                e.water_view = false;
                 e.particle_page = None;
                 e.terrain_brush = None;
                 e.terrain_paint = None;
@@ -2621,13 +2623,18 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             }
         } else if geometry.inspector_x.is_some() && (!split || on_inspector) && y >= 266 {
             if (266..300).contains(&y) {
-                if e.particle_page.is_some() {
+                if e.water_view {
+                    if (0..=239).contains(&(x - vw)) {
+                        e.water_view = false;
+                    }
+                } else if e.particle_page.is_some() {
                     if (0..=239).contains(&(x - vw)) {
                         e.particle_page = None;
                     }
                 } else if e.audio_view {
                     if (0..=239).contains(&(x - vw)) {
                         e.audio_view = false;
+                        e.water_view = false;
                     }
                 } else if e.lighting_view {
                     match x - vw {
@@ -2654,7 +2661,38 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                         76..=111 => e.material_view = true,
                         112..=155 => e.show_lighting(),
                         156..=203 => e.show_audio_inspector(),
+                        204..=259
+                            if e.selected
+                                .and_then(|i| e.scene.objects.get(i))
+                                .is_some_and(|o| o.mesh == Some(gana_core::water_mesh_id())) =>
+                        {
+                            e.show_water_inspector()
+                        }
                         204..=259 => e.show_particle_inspector(),
+                        _ => {}
+                    }
+                }
+            } else if e.water_view {
+                let local = x - vw;
+                if (12..geometry.panel_width - 12).contains(&local) {
+                    let half = (geometry.panel_width - 28) as f32 / 2.;
+                    let third = (geometry.panel_width - 32) as f32 / 3.;
+                    match y {
+                        310..=335 => e.change_water_wave_count((local as f32 - 12.) < half + 4.),
+                        344..=369 => e.next_water_wave(),
+                        378..=403 => {
+                            let preset = ((local as f32 - 12.) / (third + 4.)) as u8;
+                            if preset < 3 {
+                                e.edit_water_waves(preset);
+                            }
+                        }
+                        412..=437 => execute(hwnd, e, Command::ToggleWaterWaves),
+                        450..=619 if local >= 136 && (y - 450) % 34 < 26 => {
+                            let channel = ((y - 450) / 34) as usize;
+                            if channel < 5 {
+                                e.begin_edit(Field::WaterWave(channel));
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -2930,7 +2968,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 e.begin_edit(Field::Name);
             }
             for (g, top) in [366, 425, 484].into_iter().enumerate().take(
-                if e.material_view || e.lighting_view {
+                if e.material_view || e.lighting_view || e.water_view {
                     0
                 } else {
                     3
@@ -4221,6 +4259,32 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             println!("Render snapshot smoke - {changed} selection-dependent world pixels");
                             if selected.is_none() || changed != 0 || glGetError() != 0 {
                                 win.smoke_error = Some("Selection affected the play world render".into());
+                            }
+                        }
+                        if std::env::args().any(|a| a == "--water-inspector-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            if let Some(ix) = geometry.inspector_x.or(geometry.panel_x) {
+                                let offset = if geometry.inspector_x.is_some() && geometry.panel_x != geometry.inspector_x {
+                                    geometry.inspector_offset
+                                } else { 0 };
+                                let before = win.editor.scene.water_waves.waves().len();
+                                click(hwnd, &mut win.editor, ix + 20, 320 + offset, w, h);
+                                let added = win.editor.scene.water_waves.waves().len() == before + 1;
+                                click(hwnd, &mut win.editor, ix + 145, 490 + offset, w, h);
+                                let edit = win.editor.edit.as_ref().is_some_and(|e| e.field == Field::WaterWave(1));
+                                win.editor.edit = None;
+                                let mut pixels = vec![0u8; w as usize * h as usize * 4];
+                                render::draw(&win.editor, w, h, win.font);
+                                glReadPixels(0, 0, w, h, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                click(hwnd, &mut win.editor, ix + 20, 425 + offset, w, h);
+                                let preview = win.editor.water_preview.is_some();
+                                click(hwnd, &mut win.editor, ix + 20, 425 + offset, w, h);
+                                println!("Water inspector smoke - add {added}, edit {edit}, preview {preview}");
+                                if !added || !edit || !preview || glGetError() != 0 {
+                                    win.smoke_error = Some("Water inspector controls failed".into());
+                                }
+                            } else {
+                                win.smoke_error = Some("Water inspector is hidden".into());
                             }
                         }
                         if std::env::args().any(|a| a == "--particle-inspector-smoke-test") {
@@ -5735,6 +5799,7 @@ pub fn run() -> Result<(), String> {
     let particle_preview_smoke = std::env::args().any(|a| a == "--particle-preview-smoke-test");
     let particle_smoke = std::env::args().any(|a| a == "--particle-smoke-test");
     let particle_inspector_smoke = std::env::args().any(|a| a == "--particle-inspector-smoke-test");
+    let water_inspector_smoke = std::env::args().any(|a| a == "--water-inspector-smoke-test");
     let render_snapshot_smoke = std::env::args().any(|a| a == "--render-snapshot-smoke-test");
     let obj_surface_smoke = std::env::args().any(|a| a == "--obj-surface-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
@@ -6298,6 +6363,10 @@ pub fn run() -> Result<(), String> {
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
     }
+    if water_inspector_smoke {
+        editor.add_water();
+        editor.show_water_inspector();
+    }
     if particle_inspector_smoke {
         editor.add_cube();
         editor.toggle_particle_emitter();
@@ -6610,6 +6679,7 @@ pub fn run() -> Result<(), String> {
             || particle_preview_smoke
             || particle_smoke
             || particle_inspector_smoke
+            || water_inspector_smoke
             || render_snapshot_smoke
             || obj_surface_smoke
             || texture_smoke

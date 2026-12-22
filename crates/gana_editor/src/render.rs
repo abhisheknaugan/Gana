@@ -2713,7 +2713,10 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
     } else {
         "Inspector"
     };
-    if e.particle_page.is_some() {
+    if e.water_view {
+        label(base, x + 12., 272., "Water waves", 1.);
+        label(base, x + 194., 272., "Back", 0.8);
+    } else if e.particle_page.is_some() {
         label(base, x + 12., 272., "Particles", 1.);
         label(base, x + 194., 272., "Back", 0.8);
     } else if e.audio_view {
@@ -2767,7 +2770,17 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
         label(base, x + 76., 272., "Mat", 0.6);
         label(base, x + 112., 272., "Light", 0.8);
         label(base, x + 156., 272., "Audio", 0.8);
-        label(base, x + 208., 272., "FX", 0.8);
+        let water = e
+            .selected
+            .and_then(|i| e.scene.objects.get(i))
+            .is_some_and(|o| o.mesh == Some(gana_core::water_mesh_id()));
+        label(
+            base,
+            x + 208.,
+            272.,
+            if water { "Water" } else { "FX" },
+            0.8,
+        );
     }
     let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
         let editing = e.edit.as_ref().filter(|v| v.field == id);
@@ -2777,7 +2790,66 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
         let clipped: String = text.chars().take((fw / 8.) as usize).collect();
         label(base, fx + 5., fy + 5., &clipped, 0.95);
     };
-    if e.lighting_view && e.post_view {
+    if e.water_view {
+        let button = |bx: f32, by: f32, width: f32, title: &str| {
+            rect(bx, by, width, 26., 0.06);
+            border(bx, by, width, 26., 0.25);
+            label(base, bx + 5., by + 5., title, 0.95);
+        };
+        let width = (geometry.panel_width - 28) as f32 / 2.;
+        for (i, title) in ["Add wave", "Remove"].into_iter().enumerate() {
+            button(x + 12. + i as f32 * (width + 4.), 310., width, title);
+        }
+        let count = e.scene.water_waves.waves().len();
+        let selected = if count == 0 {
+            0
+        } else {
+            e.water_wave_index % count + 1
+        };
+        button(
+            x + 12.,
+            344.,
+            (geometry.panel_width - 24) as f32,
+            &format!("Next wave  {selected}/{count}"),
+        );
+        let width = (geometry.panel_width - 32) as f32 / 3.;
+        for (i, title) in ["Gentle", "Rough", "Flat"].into_iter().enumerate() {
+            button(x + 12. + i as f32 * (width + 4.), 378., width, title);
+        }
+        button(
+            x + 12.,
+            412.,
+            (geometry.panel_width - 24) as f32,
+            if e.water_preview.is_some() {
+                "Stop preview"
+            } else {
+                "Preview selected water"
+            },
+        );
+        for (channel, name) in [
+            "Amplitude",
+            "Wavelength",
+            "Speed",
+            "Direction (deg)",
+            "Phase (rad)",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = 450. + channel as f32 * 34.;
+            label(base, x + 12., y + 5., name, 0.75);
+            if let Some(value) = e.water_wave_value(channel) {
+                field(
+                    x + 136.,
+                    y,
+                    (geometry.panel_width - 148) as f32,
+                    format!("{value:.3}"),
+                    Field::WaterWave(channel),
+                );
+            }
+        }
+        label(base, x + 12., 634., "Waves are shared by the scene", 0.65);
+    } else if e.lighting_view && e.post_view {
         let post = e.scene.post_processing;
         label(base, x + 12., 331., "Bloom", 0.75);
         rect(

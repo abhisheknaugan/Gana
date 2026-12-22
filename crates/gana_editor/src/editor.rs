@@ -208,6 +208,7 @@ pub enum Command {
     AddWaterWave,
     RemoveWaterWave,
     EditWaterWave(usize),
+    ShowWaterInspector,
     ImportHeightmap,
     ExportHeightmap,
     SculptRaise,
@@ -321,7 +322,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 337] = [
+pub const COMMANDS: [(Command, &str, &str); 338] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -796,6 +797,7 @@ pub const COMMANDS: [(Command, &str, &str); 337] = [
     (Command::EditWaterWave(2), "Edit water wave speed", ""),
     (Command::EditWaterWave(3), "Edit water wave direction", ""),
     (Command::EditWaterWave(4), "Edit water wave phase", ""),
+    (Command::ShowWaterInspector, "Show water wave inspector", ""),
     (Command::ImportHeightmap, "Import heightmap", ""),
     (Command::ExportHeightmap, "Export heightmap", ""),
     (Command::SculptRaise, "Sculpt terrain raise", ""),
@@ -1196,6 +1198,7 @@ pub struct Editor {
     pub prefab_auto_sync: bool,
     pub particle_page: Option<usize>,
     pub audio_view: bool,
+    pub water_view: bool,
     pub material_view: bool,
     pub lighting_view: bool,
     pub environment_view: bool,
@@ -1298,6 +1301,7 @@ impl Default for Editor {
             prefab_auto_sync: true,
             particle_page: None,
             audio_view: false,
+            water_view: false,
             material_view: false,
             lighting_view: false,
             environment_view: false,
@@ -1710,6 +1714,7 @@ impl Editor {
         self.lighting_view = false;
         self.material_view = false;
         self.audio_view = false;
+        self.water_view = false;
         self.particle_page = Some(0);
         self.status = "Particle inspector".into();
     }
@@ -2061,6 +2066,7 @@ impl Editor {
         self.lighting_view = false;
         self.material_view = false;
         self.particle_page = None;
+        self.water_view = false;
         self.audio_view = true;
         self.status = "Audio inspector".into();
     }
@@ -2568,6 +2574,16 @@ impl Editor {
         }
     }
 
+    pub fn show_water_inspector(&mut self) {
+        self.lighting_view = false;
+        self.material_view = false;
+        self.audio_view = false;
+        self.particle_page = None;
+        self.water_view = true;
+        self.edit = None;
+        self.status = "Scene water wave inspector".into();
+    }
+
     fn current_water_wave_index(&self) -> Option<usize> {
         let count = self.scene.water_waves.waves().len();
         (count > 0).then(|| self.water_wave_index % count)
@@ -2629,7 +2645,7 @@ impl Editor {
         }
     }
 
-    fn water_wave_value(&self, channel: usize) -> Option<f32> {
+    pub fn water_wave_value(&self, channel: usize) -> Option<f32> {
         let wave = self
             .scene
             .water_waves
@@ -2828,6 +2844,7 @@ impl Editor {
                 self.lighting_view = false;
                 self.material_view = false;
                 self.audio_view = false;
+                self.water_view = false;
                 self.particle_page = None;
                 self.reveal_selection();
                 self.status = "Water surface added".into();
@@ -2871,6 +2888,7 @@ impl Editor {
                 self.lighting_view = false;
                 self.material_view = false;
                 self.audio_view = false;
+                self.water_view = false;
                 self.particle_page = None;
                 self.terrain_brush = None;
                 self.terrain_paint = None;
@@ -2910,6 +2928,7 @@ impl Editor {
         self.lighting_view = false;
         self.material_view = false;
         self.audio_view = false;
+        self.water_view = false;
         self.particle_page = None;
         self.terrain_hover = None;
         self.status = format!("Terrain {mode:?} -- click to sculpt, Esc to exit");
@@ -4931,6 +4950,7 @@ impl Editor {
         self.spot_light_index = None;
         self.material_view = false;
         self.audio_view = false;
+        self.water_view = false;
         self.particle_page = None;
         self.edit = None;
         self.status = "Scene lighting".into();
@@ -4954,6 +4974,7 @@ impl Editor {
         self.lighting_view = true;
         self.material_view = false;
         self.audio_view = false;
+        self.water_view = false;
         self.particle_page = None;
         self.spot_light_index = None;
         self.point_light_index = Some(self.scene.point_lights.len() - 1);
@@ -4969,6 +4990,7 @@ impl Editor {
         self.lighting_view = true;
         self.material_view = false;
         self.audio_view = false;
+        self.water_view = false;
         self.particle_page = None;
         self.spot_light_index = None;
         self.point_light_index =
@@ -5024,6 +5046,7 @@ impl Editor {
         self.lighting_view = true;
         self.material_view = false;
         self.audio_view = false;
+        self.water_view = false;
         self.particle_page = None;
         self.edit = None;
         self.status = "Spot light added".into();
@@ -5041,6 +5064,7 @@ impl Editor {
         self.lighting_view = true;
         self.material_view = false;
         self.audio_view = false;
+        self.water_view = false;
         self.particle_page = None;
         self.edit = None;
         self.status = "Spot lights".into();
@@ -5970,6 +5994,7 @@ impl Editor {
         self.terrain_hover = None;
         self.material_view = false;
         self.audio_view = false;
+        self.water_view = false;
         self.particle_page = None;
         let ray = self.camera.ray(p.0, p.1, w, h);
         self.selected = self

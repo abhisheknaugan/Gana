@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Inspect and edit water waves in the Windows panel",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--water-inspector-smoke-test"
+          },
+          {
             "name": "Edit individual wave parameters with validation and undo",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#individual_water_waves_validate_and_support_undo"
