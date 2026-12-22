@@ -2018,6 +2018,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleParticlePreview => e.toggle_particle_preview(),
         Command::RestartParticlePreview => e.restart_particle_preview(),
         Command::BurstParticlePreview => e.burst_particle_preview(),
+        Command::PauseParticlePreview => e.toggle_particle_preview_pause(),
+        Command::StepParticlePreview => e.step_particle_preview(),
         Command::EditParticle(channel) => e.begin_edit(Field::Particle(channel)),
         Command::PreviewSelectedAudio => {
             let Some((clip, emitter)) = e.selected_audio_clip() else {
@@ -2584,7 +2586,13 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     } else if (344..370).contains(&y) {
                         e.toggle_particle_emitter();
                     } else if (378..404).contains(&y) {
-                        e.toggle_particle_autostart();
+                        let width = (geometry.panel_width - 32) as f32 / 3.;
+                        match ((local as f32 - 12.) / (width + 4.)) as usize {
+                            0 => e.toggle_particle_autostart(),
+                            1 => e.toggle_particle_preview_pause(),
+                            2 => e.step_particle_preview(),
+                            _ => {}
+                        }
                     } else if (412..438).contains(&y) && e.selected_particle_index().is_some() {
                         let width = (geometry.panel_width - 32) as f32 / 3.;
                         let button = ((local as f32 - 12.) / (width + 4.)) as usize;
@@ -4143,11 +4151,17 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 let preview_started = win.editor.particle_preview.is_some();
                                 click(hwnd, &mut win.editor, ix + 15 + (2. * (button_width + 4.)) as i32, 425 + offset, w, h);
                                 let burst_visible = win.editor.particle_instances.len() == 32;
+                                click(hwnd, &mut win.editor, ix + 15 + (button_width + 4.) as i32, 391 + offset, w, h);
+                                let paused = win.editor.particle_preview.as_ref().is_some_and(|p| p.paused);
+                                let before_step = win.editor.particle_instances.clone();
+                                click(hwnd, &mut win.editor, ix + 15 + (2. * (button_width + 4.)) as i32, 391 + offset, w, h);
+                                let stepped = before_step != win.editor.particle_instances;
+                                click(hwnd, &mut win.editor, ix + 15 + (button_width + 4.) as i32, 391 + offset, w, h);
                                 click(hwnd, &mut win.editor, ix + 15 + (button_width + 4.) as i32, 425 + offset, w, h);
                                 let restarted = win.editor.particle_instances.is_empty();
                                 click(hwnd, &mut win.editor, ix + 15, 425 + offset, w, h);
                                 let stopped = win.editor.particle_preview.is_none();
-                                if !(preview_started && burst_visible && restarted && stopped) {
+                                if !(preview_started && burst_visible && paused && stepped && restarted && stopped) {
                                     win.smoke_error = Some("Particle inspector preview controls failed".into());
                                 }
                                 let distinct = images.windows(2).all(|pair| pair[0] != pair[1]);

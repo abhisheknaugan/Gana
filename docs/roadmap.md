@@ -257,3 +257,5 @@ Particle playback in Windows play follows the fixed simulation clock, including 
 The Windows editor can preview the selected particle emitter without entering Play. The temporary preview stops when scene edits begin.
 
 Selected particle preview, restart and burst are available directly in the Windows particle inspector.
+
+The particle inspector supports pausing and single stepping temporary previews.

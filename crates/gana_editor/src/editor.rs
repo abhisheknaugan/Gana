@@ -60,6 +60,8 @@ pub enum Command {
     ToggleParticlePreview,
     RestartParticlePreview,
     BurstParticlePreview,
+    PauseParticlePreview,
+    StepParticlePreview,
     EditParticle(usize),
     ToggleAudioTrigger,
     ToggleAudioLoop,
@@ -280,7 +282,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 272] = [
+pub const COMMANDS: [(Command, &str, &str); 274] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -395,6 +397,12 @@ pub const COMMANDS: [(Command, &str, &str); 272] = [
         "Burst selected particle preview",
         "",
     ),
+    (
+        Command::PauseParticlePreview,
+        "Pause or resume particle preview",
+        "",
+    ),
+    (Command::StepParticlePreview, "Step particle preview", ""),
     (Command::EditParticle(0), "Edit particle emission rate", ""),
     (Command::EditParticle(1), "Edit particle capacity", ""),
     (Command::EditParticle(2), "Edit particle seed", ""),
@@ -877,6 +885,7 @@ pub struct Drag {
 
 pub struct ParticlePreview {
     pub object: u64,
+    pub paused: bool,
     particles: gana_runtime::SceneParticles,
 }
 
@@ -1500,6 +1509,7 @@ impl Editor {
             Ok(preview) => {
                 self.particle_preview = Some(ParticlePreview {
                     object,
+                    paused: false,
                     particles: preview,
                 });
                 self.status = "Particle preview running".into();
@@ -1586,7 +1596,61 @@ impl Editor {
         }
     }
 
+    fn selected_preview_is_active(&self) -> bool {
+        let selected = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id);
+        self.particle_preview
+            .as_ref()
+            .is_some_and(|p| Some(p.object) == selected)
+    }
+
+    pub fn toggle_particle_preview_pause(&mut self) {
+        if !self.selected_preview_is_active() {
+            self.status = "Start a preview for the selected emitter first".into();
+            return;
+        }
+        let Some(preview) = &mut self.particle_preview else {
+            self.status = "Start a particle preview first".into();
+            return;
+        };
+        preview.paused = !preview.paused;
+        self.status = if preview.paused {
+            "Particle preview paused"
+        } else {
+            "Particle preview resumed"
+        }
+        .into();
+    }
+
+    pub fn step_particle_preview(&mut self) {
+        if !self.selected_preview_is_active()
+            || !self
+                .particle_preview
+                .as_ref()
+                .is_some_and(|preview| preview.paused)
+        {
+            self.status = "Pause the particle preview before stepping".into();
+            return;
+        }
+        self.advance_particle_preview_inner(1. / 60.);
+        if self.particle_preview.is_some() {
+            self.status = "Particle preview stepped".into();
+        }
+    }
+
     pub fn advance_particle_preview(&mut self, seconds: f64) {
+        if self
+            .particle_preview
+            .as_ref()
+            .is_some_and(|preview| !preview.paused)
+        {
+            self.advance_particle_preview_inner(seconds);
+        }
+    }
+
+    fn advance_particle_preview_inner(&mut self, seconds: f64) {
         if let Some(preview) = &mut self.particle_preview {
             match preview.particles.advance(&self.scene, seconds) {
                 Ok(_) => preview.particles.instances_with_bounds(
@@ -5205,6 +5269,25 @@ mod tests {
         assert_eq!(editor.scene.objects[index].transform.position[1], 2.);
         editor.stop_play();
         assert!(std::ptr::eq(editor.render_scene(), &editor.scene));
+    }
+
+    #[test]
+    fn particle_preview_pause_and_step_preserve_scene_and_time() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        editor.toggle_particle_emitter();
+        let scene = editor.scene.clone();
+        editor.burst_particle_preview();
+        editor.toggle_particle_preview_pause();
+        let paused = editor.particle_instances.clone();
+        editor.advance_particle_preview(0.1);
+        assert_eq!(editor.particle_instances, paused);
+        editor.step_particle_preview();
+        assert_ne!(editor.particle_instances, paused);
+        assert!(editor.particle_preview.as_ref().unwrap().paused);
+        editor.toggle_particle_preview_pause();
+        assert!(!editor.particle_preview.as_ref().unwrap().paused);
+        assert_eq!(editor.scene, scene);
     }
 
     #[test]

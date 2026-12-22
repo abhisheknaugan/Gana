@@ -3211,7 +3211,12 @@
             "evidence": "crates/gana_runtime/src/particles.rs#deterministic_fixed_steps_and_bounded_capacity"
           },
           {
-            "name": "Control particle previews directly in the inspector",
+            "name": "Pause and single-step selected particle previews",
+      "status": "done",
+      "evidence": "crates/gana_editor/src/editor.rs#particle_preview_pause_and_step_preserve_scene_and_time"
+    },
+    {
+      "name": "Control particle previews directly in the inspector",
       "status": "done",
       "evidence": "crates/gana_editor/src/windows.rs#Particle inspector preview controls failed"
     },

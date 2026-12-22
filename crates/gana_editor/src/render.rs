@@ -2958,17 +2958,31 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                 false,
             );
             if let Some(emitter) = emitter {
-                button(
-                    x + 12.,
-                    378.,
-                    (geometry.panel_width - 24) as f32,
+                let width = (geometry.panel_width - 32) as f32 / 3.;
+                let paused = e
+                    .particle_preview
+                    .as_ref()
+                    .is_some_and(|p| p.object == emitter.object && p.paused);
+                for (i, title) in [
                     if emitter.autostart {
-                        "Autostart: On"
+                        "Auto: On"
                     } else {
-                        "Autostart: Off"
+                        "Auto: Off"
                     },
-                    false,
-                );
+                    if paused { "Resume" } else { "Pause" },
+                    "Step",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    button(
+                        x + 12. + i as f32 * (width + 4.),
+                        378.,
+                        width,
+                        title,
+                        i == 1 && paused,
+                    );
+                }
                 let width = (geometry.panel_width - 32) as f32 / 3.;
                 let active = e
                     .particle_preview

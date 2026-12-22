@@ -821,3 +821,5 @@ The single-emitter snapshot validates scene settings and resolves world transfor
 Two local Windows release runs with 10,000 synthetic objects and one emitter measured 1.272-1.365 ms for the single-emitter snapshot and 1.929-2.064 ms for the copy path, averaged over 30 iterations. The scene contains no mesh assets. Results depend on scene structure and hardware.
 
 The Windows particle inspector invokes the same temporary preview operations as command search. Its smoke test clicks the controls and verifies their state changes.
+
+Temporary particle previews support pausing and single stepping at 1/60 second. Pause and step target the selected emitter and do not change scene data.
