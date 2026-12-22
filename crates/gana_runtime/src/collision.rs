@@ -220,6 +220,14 @@ impl Shape {
             .all(|axis| dot(delta, axis).abs() <= determinant.abs())
     }
 
+    fn overlaps_sphere(&self, center: V, radius: f32) -> bool {
+        self.contains_point(center)
+            || self.triangles().iter().any(|&triangle| {
+                let delta = sub(center, closest_triangle(center, triangle));
+                dot(delta, delta) < radius * radius
+            })
+    }
+
     fn overlaps(&self, other: &Self) -> bool {
         let faces = |e: [V; 3]| [cross(e[1], e[2]), cross(e[2], e[0]), cross(e[0], e[1])];
         let axes = faces(self.edges)
@@ -437,6 +445,25 @@ impl CollisionWorld {
         Ok(events)
     }
 
+    /// Return whether a sphere penetrates any selected transformed box.
+    pub fn overlaps_sphere(
+        &self,
+        center: V,
+        radius: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<bool, String> {
+        if !center.iter().all(|v| v.is_finite()) || !(0.001..=1000.).contains(&radius) {
+            return Err("Invalid sphere overlap".into());
+        }
+        let bounds = [center.map(|v| v - radius), center.map(|v| v + radius)];
+        Ok(self.candidates(bounds).any(|shape| {
+            (include_triggers || !shape.spec.trigger)
+                && exclude != Some(shape.spec.object)
+                && shape.overlaps_sphere(center, radius)
+        }))
+    }
+
     /// Sweep a sphere against transformed boxes. Shapes overlapping the sphere
     /// at the start are ignored; use overlap handling before casting if needed.
     pub fn cast_sphere(
@@ -469,12 +496,7 @@ impl CollisionWorld {
                 continue;
             }
             let triangles = shape.triangles();
-            if shape.contains_point(center)
-                || triangles.iter().any(|&triangle| {
-                    let delta = sub(center, closest_triangle(center, triangle));
-                    dot(delta, delta) < radius * radius
-                })
-            {
+            if shape.overlaps_sphere(center, radius) {
                 continue;
             }
             for triangle in triangles {

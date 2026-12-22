@@ -85,15 +85,29 @@ impl CameraRig {
                     .terrain_raycast(eye, back, self.follow_distance, None)?
                     .map(|h| h.distance),
             };
-            let mut hit = terrain_hit;
-            for world in colliders.into_iter().flatten() {
-                if let Some(h) = world.raycast(eye, back, self.follow_distance, false, None)? {
-                    hit = Some(hit.map_or(h.distance, |d| d.min(h.distance)));
-                }
-            }
-            let distance = hit.map_or(self.follow_distance, |d| {
+            let mut distance = terrain_hit.map_or(self.follow_distance, |d| {
                 (d - self.collision_padding).max(0.)
             });
+            for world in colliders.into_iter().flatten() {
+                if self.collision_padding >= 0.001 {
+                    if world.overlaps_sphere(eye, self.collision_padding, false, None)? {
+                        distance = 0.;
+                        continue;
+                    }
+                    if let Some(h) = world.cast_sphere(
+                        eye,
+                        self.collision_padding,
+                        back,
+                        distance,
+                        false,
+                        None,
+                    )? {
+                        distance = distance.min(h.distance);
+                    }
+                } else if let Some(h) = world.raycast(eye, back, distance, false, None)? {
+                    distance = distance.min(h.distance);
+                }
+            }
             position = std::array::from_fn(|i| eye[i] + back[i] * distance);
         }
         Ok(CameraPose { position, forward })
@@ -171,5 +185,63 @@ mod tests {
             .pose_cached(&scene, &terrain, [Some(&world), None], [0.; 3], 0., 0.)
             .unwrap();
         assert!((pose.position[2] + 4.).abs() < 0.001);
+    }
+
+    #[test]
+    fn follow_camera_sweeps_around_box_edges() {
+        use crate::BoxCollider;
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Wall edge".into(),
+            transform: Transform {
+                position: [0.65, 1.6, -2.],
+                ..Default::default()
+            },
+        });
+        let mut world = CollisionWorld::default();
+        world
+            .sync(
+                &scene,
+                &[BoxCollider {
+                    object: 1,
+                    half_extents: [0.5; 3],
+                    trigger: false,
+                    body: None,
+                }],
+            )
+            .unwrap();
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let rig = CameraRig {
+            mode: CameraMode::ThirdPerson,
+            ..Default::default()
+        };
+        let pose = rig
+            .pose_cached(&scene, &terrain, [Some(&world), None], [0.; 3], 0., 0.)
+            .unwrap();
+        let expected = -1.5 + (0.2_f32.powi(2) - 0.15_f32.powi(2)).sqrt();
+        assert!((pose.position[2] - expected).abs() < 0.001);
+        let thin = CameraRig {
+            collision_padding: 0.,
+            ..rig
+        };
+        let pose = thin
+            .pose_cached(&scene, &terrain, [Some(&world), None], [0.; 3], 0., 0.)
+            .unwrap();
+        assert_eq!(pose.position[2], -4.);
+        let near = rig
+            .pose_cached(
+                &scene,
+                &terrain,
+                [Some(&world), None],
+                [0.5, 0., -1.4],
+                0.,
+                0.,
+            )
+            .unwrap();
+        assert!((near.position[2] + 1.4).abs() < 0.001);
     }
 }

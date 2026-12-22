@@ -2146,6 +2146,11 @@
           {
             "name": "Support authored cameras and mesh camera obstruction",
             "status": "todo"
+          },
+          {
+            "name": "Sweep follow camera around box edges and handle initial overlaps",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/camera.rs#follow_camera_sweeps_around_box_edges"
           }
         ]
       },
