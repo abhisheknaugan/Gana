@@ -969,3 +969,5 @@ NetworkInput encodes a sequence, quantized movement and button edges. InputInbox
 PlaySession::advance_network_tick accepts validated world-space input for one fixed tick. It uses the same simulation path as local play and rejects paused or invalid input.
 
 PlayerAuthority owns one PlaySession and an input inbox. A successful fixed tick advances the processed input acknowledgement and exposes the resulting character state. Multiple players in a shared collision world still need a world coordinator.
+
+PlayerSnapshot serializes tick, processed input, position, vertical velocity and grounded state. It rejects nonfinite values and preserves local character configuration when applied.

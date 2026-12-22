@@ -120,7 +120,7 @@ pub use network_input::{InputInbox, NetworkInput};
 pub use network_session::{ConnectionKey, PlayerId, SessionEvent, SessionHost, SessionSettings};
 pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, ParticleStep};
 pub use perception::{hear, Noise, SeenTarget, SenseTarget, SightSensor, SightSettings};
-pub use player_authority::{PlayerAuthority, PlayerState};
+pub use player_authority::{PlayerAuthority, PlayerSnapshot, PlayerState};
 pub use prediction::PredictionBuffer;
 pub use quality::{QualitySettings, QualityTier};
 pub use render_batches::{

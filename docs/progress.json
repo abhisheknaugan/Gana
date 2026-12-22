@@ -4191,6 +4191,11 @@
             "evidence": "crates/gana_runtime/src/player_authority.rs#authority_consumes_inputs_once_and_expires_movement"
           },
           {
+            "name": "Serialize bounded authoritative player snapshots",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/player_authority.rs#player_snapshot_round_trips_and_rejects_invalid_values"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }

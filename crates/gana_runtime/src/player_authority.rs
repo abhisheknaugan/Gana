@@ -16,6 +16,76 @@ pub struct PlayerState {
     pub character: Character,
 }
 
+/// Compact authoritative movement state. Character configuration stays local.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerSnapshot {
+    pub tick: u64,
+    pub processed_input: u64,
+    pub position: [f32; 3],
+    pub vertical_velocity: f32,
+    pub grounded: bool,
+}
+impl From<&PlayerState> for PlayerSnapshot {
+    fn from(state: &PlayerState) -> Self {
+        Self {
+            tick: state.tick,
+            processed_input: state.processed_input,
+            position: state.character.position,
+            vertical_velocity: state.character.vertical_velocity,
+            grounded: state.character.grounded,
+        }
+    }
+}
+impl PlayerSnapshot {
+    fn validate(&self) -> Result<(), String> {
+        if self.tick == 0
+            || !self
+                .position
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= 1e9)
+            || !self.vertical_velocity.is_finite()
+            || self.vertical_velocity.abs() > 1e6
+        {
+            return Err("Invalid player snapshot".into());
+        }
+        Ok(())
+    }
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        let mut bytes = b"GPS1".to_vec();
+        bytes.extend(self.tick.to_le_bytes());
+        bytes.extend(self.processed_input.to_le_bytes());
+        for value in self.position.into_iter().chain([self.vertical_velocity]) {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.push(u8::from(self.grounded));
+        Ok(bytes)
+    }
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() != 37 || &bytes[..4] != b"GPS1" || bytes[36] > 1 {
+            return Err("Invalid player snapshot packet".into());
+        }
+        let value = |i| f32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+        let snapshot = Self {
+            tick: u64::from_le_bytes(bytes[4..12].try_into().unwrap()),
+            processed_input: u64::from_le_bytes(bytes[12..20].try_into().unwrap()),
+            position: [value(20), value(24), value(28)],
+            vertical_velocity: value(32),
+            grounded: bytes[36] != 0,
+        };
+        snapshot.validate()?;
+        Ok(snapshot)
+    }
+    /// Update movement state while retaining the client's character settings.
+    pub fn apply_to(&self, character: &mut Character) -> Result<(), String> {
+        self.validate()?;
+        character.position = self.position;
+        character.vertical_velocity = self.vertical_velocity;
+        character.grounded = self.grounded;
+        Ok(())
+    }
+}
+
 impl PlayerAuthority {
     pub fn new(scene: &Scene, spawn: [f32; 3], input_timeout: u32) -> Result<Self, String> {
         Ok(Self {
@@ -60,6 +130,25 @@ impl PlayerAuthority {
 mod tests {
     use super::*;
     use crate::InputFrame;
+
+    #[test]
+    fn player_snapshot_round_trips_and_rejects_invalid_values() {
+        let mut player = PlayerAuthority::new(&Scene::default(), [1., 2., 3.], 2).unwrap();
+        let snapshot = PlayerSnapshot::from(&player.tick().unwrap());
+        let bytes = snapshot.encode().unwrap();
+        assert_eq!(PlayerSnapshot::decode(&bytes).unwrap(), snapshot);
+        let mut invalid = bytes.clone();
+        invalid[20..24].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(PlayerSnapshot::decode(&invalid).is_err());
+        invalid = bytes;
+        invalid[36] = 2;
+        assert!(PlayerSnapshot::decode(&invalid).is_err());
+        let mut character = Character::new([0.; 3]).unwrap();
+        let config = character.config;
+        snapshot.apply_to(&mut character).unwrap();
+        assert_eq!(character.position, snapshot.position);
+        assert_eq!(character.config, config);
+    }
 
     #[test]
     fn authority_consumes_inputs_once_and_expires_movement() {
