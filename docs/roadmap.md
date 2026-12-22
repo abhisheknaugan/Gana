@@ -403,3 +403,5 @@ Visual graphs can filter cinematic marker events by a stable name hash.
 Localization catalogs support versioned serialization with bounded validation.
 
 Scene format 45 preserves optional localization data across scene and world serialization.
+
+UI document version 2 supports translation keys and runtime locale resolution.

@@ -2,7 +2,7 @@
 use crate::{UiContent, UiLayout, UiLength, UiNode, UiTree};
 use std::fmt::Write;
 
-const HEADER: &str = "gana-ui 1";
+const HEADER: &str = "gana-ui 2";
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_NODES: usize = 16_384;
 const MAX_TEXT_BYTES: usize = 4096;
@@ -58,13 +58,21 @@ impl UiDocument {
                 UiLayout::Row => "row",
                 UiLayout::Column => "column",
             };
+            let key = n.localization_key.as_ref().map_or_else(
+                || "-".into(),
+                |key| {
+                    key.bytes()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>()
+                },
+            );
             writeln!(
                 &mut out,
-                "node {} {parent} {kind} {payload} {} {} {} {} {} {} {layout} {} {} {} {} {} {} {} {} {}",
+                "node {} {parent} {kind} {payload} {} {} {} {} {} {} {layout} {} {} {} {} {} {} {} {} {} {}",
                 n.id, length(n.size[0]), length(n.size[1]),
                 n.anchor[0], n.anchor[1], n.offset[0], n.offset[1],
                 n.padding, n.gap, u8::from(n.clip), u8::from(n.visible), u8::from(n.enabled),
-                n.color[0], n.color[1], n.color[2], n.color[3]
+                n.color[0], n.color[1], n.color[2], n.color[3], key
             ).map_err(|e| e.to_string())?;
             if out.len() > MAX_BYTES {
                 return Err("UI document exceeds the size limit".into());
@@ -78,9 +86,11 @@ impl UiDocument {
             return Err("UI document exceeds the size limit".into());
         }
         let mut lines = text.lines();
-        if lines.next() != Some(HEADER) {
-            return Err("Unsupported UI document".into());
-        }
+        let version = match lines.next() {
+            Some(HEADER) => 2,
+            Some("gana-ui 1") => 1,
+            _ => return Err("Unsupported UI document".into()),
+        };
         let invalid = || "Invalid UI record".to_string();
         let number = |s: &str| s.parse::<f32>().map_err(|_| invalid());
         let flag = |s: &str| match s {
@@ -105,7 +115,7 @@ impl UiDocument {
                 return Err("Too many UI nodes".into());
             }
             let p: Vec<_> = line.split_whitespace().collect();
-            if p.len() != 21 || p[0] != "node" {
+            if p.len() != 20 + version || p[0] != "node" {
                 return Err(invalid());
             }
             let content = match p[3] {
@@ -144,6 +154,26 @@ impl UiDocument {
                     Some(p[2].parse().map_err(|_| invalid())?)
                 },
                 content,
+                localization_key: if version == 1 || p[21] == "-" {
+                    None
+                } else {
+                    let hex = p[21];
+                    if !hex.len().is_multiple_of(2)
+                        || hex.len() > 2048
+                        || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        return Err(invalid());
+                    }
+                    let bytes = hex
+                        .as_bytes()
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|_| invalid())?;
+                    Some(String::from_utf8(bytes).map_err(|_| invalid())?)
+                },
                 size: [length(p[5])?, length(p[6])?],
                 anchor: [number(p[7])?, number(p[8])?],
                 offset: [number(p[9])?, number(p[10])?],
@@ -175,6 +205,52 @@ impl UiDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn localized_ui_keys_round_trip_and_switch_without_losing_fallback() {
+        use crate::{LocalizationCatalog, PluralForm, UiEvent};
+        let root = UiNode::panel(1, None);
+        let mut button = UiNode::panel(2, Some(1));
+        button.content = UiContent::Button("Start".into());
+        button.localization_key = Some("menu.start".into());
+        let doc = UiDocument {
+            nodes: vec![root, button],
+        };
+        let encoded = doc.encode().unwrap();
+        assert_eq!(UiDocument::decode(&encoded).unwrap(), doc);
+        let mut catalog = LocalizationCatalog::new("en").unwrap();
+        catalog
+            .insert("fr", "menu.start", PluralForm::Other, "Demarrer".into())
+            .unwrap();
+        let mut tree = doc.tree().unwrap();
+        assert_eq!(tree.localize(&catalog, "fr-CA").unwrap(), 0);
+        assert!(tree
+            .layout(800., 600.)
+            .unwrap()
+            .iter()
+            .any(|d| d.content == UiContent::Button("Demarrer".into())));
+        assert_eq!(tree.focus_next(), Some(UiEvent::Focus(2)));
+        assert_eq!(tree.localize(&catalog, "de").unwrap(), 1);
+        let draws = tree.layout(800., 600.).unwrap();
+        assert!(draws
+            .iter()
+            .any(|d| d.content == UiContent::Button("Start".into()) && d.focused));
+        assert!(tree.localize(&catalog, "bad tag").is_err());
+        let legacy = encoded
+            .lines()
+            .map(|line| {
+                if line == "gana-ui 2" {
+                    "gana-ui 1".to_string()
+                } else {
+                    line.rsplit_once(' ').unwrap().0.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(UiDocument::decode(&legacy).unwrap().nodes[1]
+            .localization_key
+            .is_none());
+    }
 
     #[test]
     fn documents_round_trip_and_reject_invalid_data() {

@@ -37,7 +37,7 @@ impl PluralRule {
     }
 }
 
-fn locale(s: &str) -> Result<String, String> {
+pub(crate) fn locale(s: &str) -> Result<String, String> {
     if s.is_empty()
         || s.len() > 32
         || s.split('-')

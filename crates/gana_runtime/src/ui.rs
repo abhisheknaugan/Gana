@@ -64,6 +64,8 @@ pub struct UiNode {
     pub id: u64,
     pub parent: Option<u64>,
     pub content: UiContent,
+    /// Optional translation key for label and button text.
+    pub localization_key: Option<String>,
     pub size: [UiLength; 2],
     /// Overlay anchor and pixel offset within the parent content rectangle.
     pub anchor: [f32; 2],
@@ -82,6 +84,7 @@ impl UiNode {
             id,
             parent,
             content: UiContent::Panel,
+            localization_key: None,
             size: [UiLength::Fill; 2],
             anchor: [0.; 2],
             offset: [0.; 2],
@@ -122,6 +125,7 @@ pub enum UiInput {
 /// Retained UI layout and input. Node order determines sibling draw order.
 pub struct UiTree {
     nodes: Vec<UiNode>,
+    source_text: std::collections::HashMap<u64, String>,
     indices: std::collections::HashMap<u64, usize>,
     children: Vec<Vec<usize>>,
     root: usize,
@@ -140,6 +144,11 @@ impl UiTree {
         let mut ids = HashMap::new();
         for (i, n) in nodes.iter().enumerate() {
             if n.id == 0
+                || n.localization_key.as_ref().is_some_and(|key| {
+                    key.is_empty()
+                        || key.len() > 1024
+                        || !matches!(n.content, UiContent::Label(_) | UiContent::Button(_))
+                })
                 || matches!(n.content, UiContent::Image(0))
                 || ids.insert(n.id, i).is_some()
                 || !n.size.iter().all(|v| v.valid())
@@ -189,8 +198,21 @@ impl UiTree {
         if seen.iter().any(|v| !v) {
             return Err("Unreachable UI node".into());
         }
+        let source_text = nodes
+            .iter()
+            .filter_map(|node| {
+                node.localization_key.as_ref()?;
+                match &node.content {
+                    UiContent::Label(text) | UiContent::Button(text) => {
+                        Some((node.id, text.clone()))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
         Ok(Self {
             nodes,
+            source_text,
             indices: ids,
             children,
             root,
@@ -241,6 +263,43 @@ impl UiTree {
         self.viewport = Some([width, height]);
         Ok(&self.draws)
     }
+    /// Apply translations while retaining authored text as the missing-key fallback.
+    /// Returns the number of keys without a translation. Focus and visibility are retained.
+    pub fn localize(
+        &mut self,
+        catalog: &crate::LocalizationCatalog,
+        locale: &str,
+    ) -> Result<usize, String> {
+        let locale = crate::localization::locale(locale)?;
+        let mut updates = Vec::new();
+        let mut missing = 0;
+        for (index, node) in self.nodes.iter().enumerate() {
+            let Some(key) = &node.localization_key else {
+                continue;
+            };
+            let text = match catalog.translate(&locale, key, None) {
+                Ok(text) => text,
+                Err(_) => {
+                    missing += 1;
+                    &self.source_text[&node.id]
+                }
+            };
+            if text.len() > 4096 {
+                return Err("Localized UI text exceeds size limit".into());
+            }
+            updates.push((index, text.to_owned()));
+        }
+        for (index, text) in updates {
+            match &mut self.nodes[index].content {
+                UiContent::Label(value) | UiContent::Button(value) => *value = text,
+                _ => unreachable!(),
+            }
+        }
+        self.viewport = None;
+        self.draws.clear();
+        Ok(missing)
+    }
+
     pub fn draws(&self) -> &[UiDraw] {
         &self.draws
     }

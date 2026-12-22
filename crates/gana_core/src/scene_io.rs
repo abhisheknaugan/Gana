@@ -47,7 +47,7 @@ fn validate_visual_graph(text: &str) -> Result<(), String> {
 fn validate_visual_ui(text: &str) -> Result<(), String> {
     if text.len() > MAX_VISUAL_UI_BYTES
         || !text.is_ascii()
-        || text.lines().next() != Some("gana-ui 1")
+        || !matches!(text.lines().next(), Some("gana-ui 1" | "gana-ui 2"))
     {
         return Err("Invalid scene UI document".into());
     }

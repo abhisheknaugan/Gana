@@ -939,3 +939,5 @@ Named cinematic graph events use a stable 64-bit FNV-1a hash of the UTF-8 cue na
 Localization catalogs have a deterministic versioned text codec with bounded entries, rules and UTF-8 values. The decoder rejects duplicate records. Locale tags and plural rules remain explicit.
 
 Scene format 45 stores an optional localization catalog in global scene data. Core checks size, encoding and header. Runtime validates the full catalog. World cells reject global catalogs.
+
+UI document version 2 stores optional translation keys on labels and buttons. UiTree resolves them against a catalog while retaining authored text for missing keys. Locale changes preserve focus and visibility. Version 1 documents remain readable.

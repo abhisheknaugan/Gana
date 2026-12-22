@@ -3967,6 +3967,11 @@
             "evidence": "crates/gana_core/src/scene_io.rs#scene_localization_round_trips_and_rejects_invalid_records"
           },
           {
+            "name": "Store and resolve UI translation keys",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/ui_io.rs#localized_ui_keys_round_trip_and_switch_without_losing_fallback"
+          },
+          {
             "name": "Implement, test and document Localization",
             "status": "todo"
           }

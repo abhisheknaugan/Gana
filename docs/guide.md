@@ -262,3 +262,5 @@ Select a cinematic marker in the track editor and use Add graph selected cinemat
 Runtime integrations can encode and decode a LocalizationCatalog using the gana-localization format. Translations preserve Unicode and named placeholders.
 
 Scene format 45 can contain a localization catalog. Older scenes load without a catalog.
+
+UI nodes can carry a localization key. UiTree::localize applies a catalog and locale, returning the number of missing keys. Missing entries use the authored label or button text.
