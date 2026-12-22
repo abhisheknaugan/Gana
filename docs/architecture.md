@@ -813,3 +813,9 @@ Windows play advances particles by the fixed clock's simulated time. Dropped cat
 The editor can run a temporary selected-emitter preview using SceneParticles. The preview forces emission in its snapshot, leaves authored autostart unchanged and stops on scene checkpoints, undo, redo or entry into Play.
 
 Preview restart and burst commands target the currently selected emitter, starting or switching the temporary preview as needed. A burst requests 32 particles and respects capacity. These operations leave scene data unchanged.
+
+## Particle preview snapshot benchmark
+
+The single-emitter snapshot validates scene settings and resolves world transforms without copying scene assets. It can override autostart for the snapshot. Run `cargo run --release -p gana_runtime --example particle_snapshot_bench` and repeat with `-- --reverse` to compare against copying the scene first.
+
+Two local Windows release runs with 10,000 synthetic objects and one emitter measured 1.272-1.365 ms for the single-emitter snapshot and 1.929-2.064 ms for the copy path, averaged over 30 iterations. The scene contains no mesh assets. Results depend on scene structure and hardware.

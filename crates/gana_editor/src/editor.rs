@@ -1495,14 +1495,11 @@ impl Editor {
             self.status = "Select an object with particles first".into();
             return;
         };
-        let mut scene = self.scene.clone();
-        let mut emitter = scene.particle_emitters[index].clone();
-        emitter.autostart = true;
-        scene.particle_emitters = vec![emitter];
-        match gana_runtime::SceneParticles::new(&scene) {
+        let object = self.scene.particle_emitters[index].object;
+        match gana_runtime::SceneParticles::for_object(&self.scene, object, true) {
             Ok(preview) => {
                 self.particle_preview = Some(ParticlePreview {
-                    object: scene.particle_emitters[0].object,
+                    object,
                     particles: preview,
                 });
                 self.status = "Particle preview running".into();

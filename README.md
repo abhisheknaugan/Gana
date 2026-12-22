@@ -40,6 +40,8 @@ A synthetic wall scene measured 1.100 ms with editor occlusion off and 0.725 ms 
 
 A Windows editor contact-shading preview is available through command search. It is session-only and uses screen-space depth. [Preview details](docs/architecture.md#viewport-contact-shading)
 
+A synthetic 10,000-object Windows release benchmark measured 1.27-1.37 ms for a selected particle snapshot versus 1.93-2.06 ms with a scene copy. The scene contained no mesh assets. [Benchmark details](docs/architecture.md#particle-preview-snapshot-benchmark)
+
 ## Where we're headed
 
 [Getting started and documentation](https://abhisheknaugan.github.io/Gana/guide.html)

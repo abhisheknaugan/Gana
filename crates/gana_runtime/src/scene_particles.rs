@@ -25,6 +25,18 @@ pub struct SceneParticles {
 
 impl SceneParticles {
     pub fn new(scene: &Scene) -> Result<Self, String> {
+        Self::build(scene, None)
+    }
+
+    /// Snapshot one emitter with a temporary autostart override, without cloning scene assets.
+    pub fn for_object(scene: &Scene, object: u64, autostart: bool) -> Result<Self, String> {
+        if !scene.particle_emitters.iter().any(|e| e.object == object) {
+            return Err("Unknown particle emitter".into());
+        }
+        Self::build(scene, Some((object, autostart)))
+    }
+
+    fn build(scene: &Scene, selected: Option<(u64, bool)>) -> Result<Self, String> {
         scene.validate_particles()?;
         let positions: HashMap<_, _> = scene
             .objects
@@ -32,14 +44,21 @@ impl SceneParticles {
             .zip(scene.world_transforms()?)
             .map(|(object, transform)| (object.id, transform.translation))
             .collect();
-        let mut effects = Vec::with_capacity(scene.particle_emitters.len());
+        let mut effects = Vec::with_capacity(if selected.is_some() {
+            1
+        } else {
+            scene.particle_emitters.len()
+        });
         for config in &scene.particle_emitters {
+            if selected.is_some_and(|(id, _)| id != config.object) {
+                continue;
+            }
             let position = positions[&config.object];
             if !valid_position(position) {
                 return Err("Invalid particle emitter world position".into());
             }
             let mut emitter = ParticleEmitter::new(config.settings.clone(), config.seed)?;
-            if !config.autostart {
+            if !selected.map_or(config.autostart, |(_, autostart)| autostart) {
                 emitter.stop();
             }
             effects.push(Effect {
@@ -196,6 +215,16 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn single_emitter_snapshot_overrides_autostart_without_editing_scene() {
+        let scene = scene();
+        let original = scene.clone();
+        let mut preview = SceneParticles::for_object(&scene, 1, true).unwrap();
+        assert!(preview.advance(&scene, 0.1).unwrap().spawned > 0);
+        assert!(SceneParticles::for_object(&scene, 99, true).is_err());
+        assert_eq!(scene, original);
     }
 
     #[test]

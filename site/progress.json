@@ -3211,7 +3211,12 @@
             "evidence": "crates/gana_runtime/src/particles.rs#deterministic_fixed_steps_and_bounded_capacity"
           },
           {
-            "name": "Verify particle previews render in the Windows editor",
+            "name": "Snapshot one emitter without cloning the scene",
+      "status": "done",
+      "evidence": "crates/gana_runtime/src/scene_particles.rs#single_emitter_snapshot_overrides_autostart_without_editing_scene"
+    },
+    {
+      "name": "Verify particle previews render in the Windows editor",
       "status": "done",
       "evidence": "crates/gana_editor/src/windows.rs#--particle-preview-smoke-test"
     },
