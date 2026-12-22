@@ -934,6 +934,11 @@
         "name": "Rasterized preview",
         "checks": [
           {
+            "name": "Render play snapshots without editor selection overlays",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--render-snapshot-smoke-test"
+          },
+          {
             "name": "Lighting preview smoke entry point exists",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#--lighting-smoke-test"

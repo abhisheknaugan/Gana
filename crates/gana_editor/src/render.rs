@@ -482,7 +482,7 @@ fn object_visible(e: &Editor, id: u64) -> bool {
 pub fn visibility_key(e: &Editor) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
-    for object in &e.scene.objects {
+    for object in &e.render_scene().objects {
         object_visible(e, object.id).hash(&mut hash);
     }
     hash.finish()
@@ -525,17 +525,19 @@ fn shadow_geometry_tiles(
     hlod: Option<&gana_runtime::HlodSelection>,
 ) {
     instancing::begin_shadow_pass();
-    let assets: HashMap<_, _> = e.scene.assets.iter().map(|a| (a.id, a)).collect();
-    let groups = instancing::groups(e.scene.objects.iter().enumerate().filter_map(|(i, o)| {
-        if terrain.contains_key(&i)
-            || !object_visible(e, o.id)
-            || hlod.is_some_and(|h| h.hidden.contains(&o.id))
-        {
-            return None;
-        }
-        let asset = *assets.get(&o.mesh?)?;
-        shadows::intersects(clip, asset.mesh.bounds(), transforms[i]).then_some((i, asset))
-    }));
+    let assets: HashMap<_, _> = e.render_scene().assets.iter().map(|a| (a.id, a)).collect();
+    let groups = instancing::groups(e.render_scene().objects.iter().enumerate().filter_map(
+        |(i, o)| {
+            if terrain.contains_key(&i)
+                || !object_visible(e, o.id)
+                || hlod.is_some_and(|h| h.hidden.contains(&o.id))
+            {
+                return None;
+            }
+            let asset = *assets.get(&o.mesh?)?;
+            shadows::intersects(clip, asset.mesh.bounds(), transforms[i]).then_some((i, asset))
+        },
+    ));
     let mut drawn = vec![false; transforms.len()];
     for (asset, indices) in groups {
         for (number, chunk) in indices.chunks(instancing::MAX_INSTANCES).enumerate() {
@@ -568,7 +570,7 @@ fn shadow_geometry_tiles(
             }
         }
     }
-    for (i, (object, transform)) in e.scene.objects.iter().zip(transforms).enumerate() {
+    for (i, (object, transform)) in e.render_scene().objects.iter().zip(transforms).enumerate() {
         if drawn[i]
             || !object_visible(e, object.id)
             || hlod.is_some_and(|h| h.hidden.contains(&object.id))
@@ -817,7 +819,7 @@ fn draw_instances(
     };
     for &run in runs.iter() {
         let (_, shader) = bind_mesh_material(
-            e.scene.objects[indices[0]].material,
+            e.render_scene().objects[indices[0]].material,
             asset,
             run.slot,
             light,
@@ -902,14 +904,14 @@ fn world(
     LIGHT_HISTORY.with(|history| {
         let mut history = history.borrow_mut();
         history.0 = light_selection::select(
-            e.scene.point_lights.iter().copied(),
+            e.render_scene().point_lights.iter().copied(),
             e.camera,
             frustum,
             history.0,
             e.point_light_index,
         );
         history.1 = light_selection::select(
-            e.scene.spot_lights.iter().map(|light| light.point),
+            e.render_scene().spot_lights.iter().map(|light| light.point),
             e.camera,
             frustum,
             history.1,
@@ -918,10 +920,10 @@ fn world(
         let mut points = [gana_core::PointLight::default(); light_selection::PREVIEW_LIGHTS];
         let mut spots = [gana_core::SpotLight::default(); light_selection::PREVIEW_LIGHTS];
         for (slot, &index) in points.iter_mut().zip(history.0.indices()) {
-            *slot = e.scene.point_lights[index];
+            *slot = e.render_scene().point_lights[index];
         }
         for (slot, &index) in spots.iter_mut().zip(history.1.indices()) {
-            *slot = e.scene.spot_lights[index];
+            *slot = e.render_scene().spot_lights[index];
         }
         normal_preview::set_point_lights(
             &points[..history.0.indices().len()],
@@ -932,16 +934,16 @@ fn world(
             e.camera.view_matrix(),
         );
     });
-    let direction = V3::from(e.scene.lighting.direction).unit();
+    let direction = V3::from(e.render_scene().lighting.direction).unit();
     let light = SceneLighting {
         direction: [
             right.dot(direction),
             up.dot(direction),
             -forward.dot(direction),
         ],
-        ..e.scene.lighting
+        ..e.render_scene().lighting
     };
-    let shadow = if e.scene.lighting.shadows {
+    let shadow = if e.render_scene().lighting.shadows {
         shadows::binding(e.camera)
     } else {
         None
@@ -972,7 +974,7 @@ fn world(
     // Draw over the grid before scene objects so shadows remain visible on its lines.
     if !e.player_mode
         && shadow.is_some()
-        && e.scene.lighting.direction[1] > 0.001
+        && e.render_scene().lighting.direction[1] > 0.001
         && light.intensity > 0.
     {
         let shader = normal_preview::enable(
@@ -1011,8 +1013,8 @@ fn world(
     // Keep overrides and the selection outline on the individual drawing path.
     let groups = instancing::groups(visible.iter().filter_map(|&(i, asset)| {
         if terrain.contains_key(&i)
-            || e.selected == Some(i)
-            || e.scene.objects[i].material.is_some()
+            || e.play.is_none() && !e.player_mode && e.selected == Some(i)
+            || e.render_scene().objects[i].material.is_some()
         {
             return None;
         }
@@ -1042,17 +1044,17 @@ fn world(
         if let Some(tiles) = terrain.get(&i) {
             for tile in tiles {
                 if frustum.intersects(tile.mesh.bounds(), *transform) {
-                    draw_mesh(e.scene.objects[i].material, tile, light, shadow);
+                    draw_mesh(e.render_scene().objects[i].material, tile, light, shadow);
                     TERRAIN_DRAWS.with(|count| count.set(count.get() + 1));
                 }
             }
         } else if let Some(asset) = asset {
-            draw_mesh(e.scene.objects[i].material, asset, light, shadow);
+            draw_mesh(e.render_scene().objects[i].material, asset, light, shadow);
         } else {
             unsafe {
                 glDisable(TEXTURE_2D);
             }
-            let material = e.scene.objects[i].material.unwrap_or_default();
+            let material = e.render_scene().objects[i].material.unwrap_or_default();
             let shader = normal_preview::enable(
                 normal_preview::PreviewTextures::default(),
                 material,
@@ -1095,7 +1097,7 @@ fn world(
             glDisable(TEXTURE_2D);
         }
         normal_preview::disable();
-        if e.selected == Some(i) {
+        if e.play.is_none() && !e.player_mode && e.selected == Some(i) {
             unsafe {
                 glPushMatrix();
             }
@@ -1133,7 +1135,7 @@ fn world(
     }
     if let Some(hlod) = hlod {
         for proxy in &hlod.proxies {
-            let Some(asset) = e.scene.asset(proxy.mesh) else {
+            let Some(asset) = e.render_scene().asset(proxy.mesh) else {
                 continue;
             };
             if !frustum.intersects(asset.mesh.bounds(), proxy.transform) {
@@ -1193,7 +1195,7 @@ fn world(
     }
     if e.play.is_none() && !e.player_mode {
         if let Some(index) = e.selected_zone_index() {
-            let zone = e.scene.audio_zones[index];
+            let zone = e.render_scene().audio_zones[index];
             if let Some(world) = e.selected.and_then(|i| transforms.get(i)) {
                 let center = V3::from(world.point([0.; 3]));
                 unsafe {
@@ -1224,7 +1226,7 @@ fn world(
     if e.physics_debug || (e.selected.is_some() && e.play.is_none()) {
         let selected = e
             .selected
-            .and_then(|i| e.scene.objects.get(i))
+            .and_then(|i| e.render_scene().objects.get(i))
             .map(|o| o.id);
         let indices: HashMap<_, _> = e
             .scene
@@ -1233,7 +1235,7 @@ fn world(
             .enumerate()
             .map(|(i, o)| (o.id, i))
             .collect();
-        for collider in &e.scene.box_colliders {
+        for collider in &e.render_scene().box_colliders {
             if !e.physics_debug && selected != Some(collider.object) {
                 continue;
             }
@@ -1304,7 +1306,7 @@ fn world(
         }
     }
     if let (Some(path), Some(index)) = (&e.terrain_path, e.selected) {
-        if e.scene
+        if e.render_scene()
             .objects
             .get(index)
             .is_some_and(|o| o.id == path.object)
@@ -1337,11 +1339,11 @@ fn world(
     if let (Some(brush), Some(hit), Some(index)) = (e.terrain_brush, e.terrain_hover, e.selected) {
         if let (Some(world), Some(field)) = (
             transforms.get(index),
-            e.scene
+            e.render_scene()
                 .objects
                 .get(index)
                 .and_then(|o| o.mesh)
-                .and_then(|id| e.scene.terrain(id)),
+                .and_then(|id| e.render_scene().terrain(id)),
         ) {
             unsafe {
                 glPushMatrix();
@@ -1373,7 +1375,7 @@ fn world(
             glBegin(LINES);
         }
         color(0.65);
-        for (index, light) in e.scene.point_lights.iter().enumerate() {
+        for (index, light) in e.render_scene().point_lights.iter().enumerate() {
             if e.point_light_index == Some(index) {
                 continue;
             }
@@ -1389,7 +1391,7 @@ fn world(
                 vertex((center + V3::from(offset)).array());
             }
         }
-        for (index, light) in e.scene.spot_lights.iter().enumerate() {
+        for (index, light) in e.render_scene().spot_lights.iter().enumerate() {
             if e.spot_light_index == Some(index) {
                 continue;
             }
@@ -1408,7 +1410,10 @@ fn world(
         unsafe {
             glEnd();
         }
-        if let Some(light) = e.spot_light_index.and_then(|i| e.scene.spot_lights.get(i)) {
+        if let Some(light) = e
+            .spot_light_index
+            .and_then(|i| e.render_scene().spot_lights.get(i))
+        {
             let center = V3::from(light.point.position);
             let direction = V3::from(light.direction).unit();
             let reference = if direction.1.abs() < 0.9 {
@@ -1443,7 +1448,7 @@ fn world(
         }
         if let Some(light) = e
             .point_light_index
-            .and_then(|i| e.scene.point_lights.get(i))
+            .and_then(|i| e.render_scene().point_lights.get(i))
         {
             let center = V3::from(light.position);
             unsafe {
@@ -1613,7 +1618,12 @@ fn graph_canvas(e: &Editor, x: f32, y: f32, width: f32, height: f32, base: u32) 
 }
 
 fn retain_resources(e: &Editor, terrain: &BTreeMap<usize, Vec<gana_core::MeshAsset>>) {
-    let assets = || e.scene.assets.iter().chain(terrain.values().flatten());
+    let assets = || {
+        e.render_scene()
+            .assets
+            .iter()
+            .chain(terrain.values().flatten())
+    };
     let active_textures: HashSet<_> = assets()
         .flat_map(|asset| {
             asset
@@ -1640,7 +1650,10 @@ fn retain_resources(e: &Editor, terrain: &BTreeMap<usize, Vec<gana_core::MeshAss
             }
         })
     });
-    mesh_buffer::retain(&e.scene, terrain.values().flatten().map(|asset| asset.id));
+    mesh_buffer::retain(
+        e.render_scene(),
+        terrain.values().flatten().map(|asset| asset.id),
+    );
 }
 
 thread_local! {
@@ -1703,20 +1716,18 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glLoadIdentity();
         glMultMatrixf(e.camera.view_matrix().as_ptr());
     }
-    let transforms = e
-        .play
-        .as_ref()
-        .map_or(&e.scene, |play| play.scene())
-        .world_transforms()
-        .unwrap_or_default();
+    let transforms = e.render_scene().world_transforms().unwrap_or_default();
     let frustum = Frustum::new(e.camera, vw as f32 / vh as f32);
     let hlod = HLOD.with(|preview| {
         let mut preview = preview.borrow_mut();
         if e.hlod_preview && !e.hlod_groups.is_empty() {
             preview
-                .select(&e.scene, &e.hlod_groups, e.camera.position.array(), |id| {
-                    object_visible(e, id)
-                })
+                .select(
+                    e.render_scene(),
+                    &e.hlod_groups,
+                    e.camera.position.array(),
+                    |id| object_visible(e, id),
+                )
                 .ok()
         } else {
             preview.clear();
@@ -1726,19 +1737,19 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     let visible: Vec<_> = LOD_HISTORY.with(|history| {
         let mut history = history.borrow_mut();
         history.begin_frame();
-        visibility::candidates(&e.scene, &transforms, &frustum)
+        visibility::candidates(e.render_scene(), &transforms, &frustum)
             .into_iter()
             .filter_map(|i| {
                 let world = transforms[i];
-                let object = &e.scene.objects[i];
+                let object = &e.render_scene().objects[i];
                 if !object_visible(e, object.id)
                     || hlod.as_ref().is_some_and(|h| h.hidden.contains(&object.id))
                 {
                     return None;
                 }
                 let asset = history
-                    .select(&e.scene, object, world, e.camera.position.array())
-                    .and_then(|id| e.scene.asset(id));
+                    .select(e.render_scene(), object, world, e.camera.position.array())
+                    .and_then(|id| e.render_scene().asset(id));
                 let bounds = asset.map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
                 frustum.intersects(bounds, world).then_some((i, asset))
             })
@@ -1751,7 +1762,15 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         None
     };
     let hidden = if e.play.is_none() && !e.player_mode {
-        crate::occlusion::culled(&e.scene, &transforms, &visible, e.camera, vw, vh, selected)
+        crate::occlusion::culled(
+            e.render_scene(),
+            &transforms,
+            &visible,
+            e.camera,
+            vw,
+            vh,
+            selected,
+        )
     } else {
         Vec::new()
     };
@@ -1761,7 +1780,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     }
     let terrain = TERRAIN.with(|cache| {
         cache.borrow_mut().update(
-            &e.scene,
+            e.render_scene(),
             &transforms,
             visible.iter().map(|(index, _)| *index),
             e.camera.position.array(),
@@ -1774,7 +1793,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     });
     TERRAIN_SHADOW_DRAWS.with(|count| count.set(0));
     retain_resources(e, &terrain);
-    if e.scene.lighting.shadows {
+    if e.render_scene().lighting.shadows {
         use std::hash::{Hash, Hasher};
         let mut key = std::collections::hash_map::DefaultHasher::new();
         visibility_key(e).hash(&mut key);
@@ -1795,7 +1814,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             }
         }
         shadows::update(
-            &e.scene,
+            e.render_scene(),
             &transforms,
             e.camera,
             vw as f32 / vh as f32,
@@ -1803,7 +1822,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             |clip| shadow_geometry_tiles(e, &transforms, clip, &terrain, hlod.as_ref()),
         );
     }
-    let post = e.scene.post_processing;
+    let post = e.render_scene().post_processing;
     let (sw, sh) = post.target_size(vw, vh);
     let contact = e.contact_shading && e.play.is_none() && !e.player_mode;
     let hdr =
@@ -1813,8 +1832,8 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             glViewport(vx, viewport_bottom, vw, vh);
         }
     }
-    if e.scene.lighting.environment.background {
-        sky_background(e.camera, vw, vh, e.scene.lighting);
+    if e.render_scene().lighting.environment.background {
+        sky_background(e.camera, vw, vh, e.render_scene().lighting);
     }
     world(e, &transforms, &visible, &terrain, hlod.as_ref(), &frustum);
     if timing.is_some() {
@@ -1826,7 +1845,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             viewport_bottom,
             vw,
             vh,
-            e.scene.post_processing,
+            e.render_scene().post_processing,
             e.contact_settings,
         );
     }
@@ -2109,48 +2128,50 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             );
         });
     }
-    if let Some(((cx, cy), ends)) = e
-        .selected
-        .filter(|_| e.terrain_brush.is_none())
-        .and_then(|i| transforms.get(i))
-        .and_then(|&world| e.gizmo_at(world, vw as f32, vh as f32))
-    {
-        let cx = cx + vx as f32;
-        for (i, (ex, ey)) in ends.iter().enumerate() {
-            let ex = &(ex + vx as f32);
-            let c = [0.98, 0.72, 0.48][i];
-            line(cx, cy + TOP as f32, *ex, *ey + TOP as f32, c);
-            rect(*ex - 3., *ey + TOP as f32 - 3., 6., 6., c);
-            label(
-                base,
-                *ex + 5.,
-                *ey + TOP as f32 - 10.,
-                ["X", "Y", "Z"][i],
-                c,
-            );
+    if e.play.is_none() && !e.player_mode {
+        if let Some(((cx, cy), ends)) = e
+            .selected
+            .filter(|_| e.terrain_brush.is_none())
+            .and_then(|i| transforms.get(i))
+            .and_then(|&world| e.gizmo_at(world, vw as f32, vh as f32))
+        {
+            let cx = cx + vx as f32;
+            for (i, (ex, ey)) in ends.iter().enumerate() {
+                let ex = &(ex + vx as f32);
+                let c = [0.98, 0.72, 0.48][i];
+                line(cx, cy + TOP as f32, *ex, *ey + TOP as f32, c);
+                rect(*ex - 3., *ey + TOP as f32 - 3., 6., 6., c);
+                label(
+                    base,
+                    *ex + 5.,
+                    *ey + TOP as f32 - 10.,
+                    ["X", "Y", "Z"][i],
+                    c,
+                );
+            }
+            rect(cx - 3., cy + TOP as f32 - 3., 6., 6., 1.);
         }
-        rect(cx - 3., cy + TOP as f32 - 3., 6., 6., 1.);
-    }
-    if let Some((mx, my)) = e.point_move_handle(vw as f32, vh as f32) {
-        let x = mx + vx as f32;
-        let y = my + TOP as f32;
-        rect(x, y, 56., 22., 0.06);
-        border(x, y, 56., 22., 0.8);
-        label(base, x + 5., y + 4., "Move", 0.9);
-    }
-    if let Some((hx, hy)) = e.point_height_handle(vw as f32, vh as f32) {
-        let x = hx + vx as f32;
-        let y = hy + TOP as f32;
-        rect(x, y, 56., 22., 0.06);
-        border(x, y, 56., 22., 0.8);
-        label(base, x + 5., y + 4., "Height", 0.9);
-    }
-    if let Some((_, (rx, ry))) = e.point_radius_handle(vw as f32, vh as f32) {
-        let rx = rx + vx as f32;
-        let ry = ry + TOP as f32;
-        rect(rx - 5., ry - 5., 10., 10., 0.15);
-        border(rx - 5., ry - 5., 10., 10., 0.95);
-        label(base, rx + 8., ry - 8., "Radius", 0.9);
+        if let Some((mx, my)) = e.point_move_handle(vw as f32, vh as f32) {
+            let x = mx + vx as f32;
+            let y = my + TOP as f32;
+            rect(x, y, 56., 22., 0.06);
+            border(x, y, 56., 22., 0.8);
+            label(base, x + 5., y + 4., "Move", 0.9);
+        }
+        if let Some((hx, hy)) = e.point_height_handle(vw as f32, vh as f32) {
+            let x = hx + vx as f32;
+            let y = hy + TOP as f32;
+            rect(x, y, 56., 22., 0.06);
+            border(x, y, 56., 22., 0.8);
+            label(base, x + 5., y + 4., "Height", 0.9);
+        }
+        if let Some((_, (rx, ry))) = e.point_radius_handle(vw as f32, vh as f32) {
+            let rx = rx + vx as f32;
+            let ry = ry + TOP as f32;
+            rect(rx - 5., ry - 5., 10., 10., 0.15);
+            border(rx - 5., ry - 5., 10., 10., 0.95);
+            label(base, rx + 8., ry - 8., "Radius", 0.9);
+        }
     }
     if e.graph.active {
         unsafe {

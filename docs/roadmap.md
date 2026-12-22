@@ -247,3 +247,5 @@ Scene format 35 stores particle emitter settings and linked prefab baselines. Pl
 A repeatable streamed-gameplay test now exercises navigation, animation, physics and graph events in one scenario. Navigation and animation are coordinated by the test harness; automatic runtime integration remains open.
 
 A provisional Windows Ryzen 9 7900X budget checks median results for repeated synthetic world traversal runs. Representative GPU, full-game and cross-hardware budgets remain open.
+
+Windows play rendering now reads the simulation snapshot consistently and hides selection handles. Full renderer parity across platforms remains open.

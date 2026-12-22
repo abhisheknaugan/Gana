@@ -4074,6 +4074,28 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 .into_owned()
                         };
                         println!("Viewport smoke test -- {w}x{h}, OpenGL {version}, error {err}");
+                        if std::env::args().any(|a| a == "--render-snapshot-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let selected = win.editor.selected;
+                            let mut images = Vec::new();
+                            for selection in [selected, None] {
+                                win.editor.selected = selection;
+                                render::draw(&win.editor, w, h, win.font);
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                            }
+                            win.editor.selected = selected;
+                            let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
+                                .filter(|(a,b)| a[..3] != b[..3]).count();
+                            println!("Render snapshot smoke - {changed} selection-dependent world pixels");
+                            if selected.is_none() || changed != 0 || glGetError() != 0 {
+                                win.smoke_error = Some("Selection affected the play world render".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--particle-inspector-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let ix = geometry.inspector_x.or(geometry.panel_x);
@@ -5313,6 +5335,7 @@ pub fn run() -> Result<(), String> {
     let audio_zone_smoke = std::env::args().any(|a| a == "--audio-zone-smoke-test");
     let particle_smoke = std::env::args().any(|a| a == "--particle-smoke-test");
     let particle_inspector_smoke = std::env::args().any(|a| a == "--particle-inspector-smoke-test");
+    let render_snapshot_smoke = std::env::args().any(|a| a == "--render-snapshot-smoke-test");
     let obj_surface_smoke = std::env::args().any(|a| a == "--obj-surface-smoke-test");
     let texture_smoke = std::env::args().any(|a| a == "--texture-smoke-test");
     let mip_smoke = std::env::args().any(|a| a == "--mip-stream-smoke-test");
@@ -5769,6 +5792,17 @@ pub fn run() -> Result<(), String> {
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
     }
+    if render_snapshot_smoke {
+        editor.add_cube();
+        editor.start_play();
+        if editor.play.is_none() {
+            return Err("Could not start render snapshot smoke session".into());
+        }
+        editor.camera.position = V3(3., 2., 6.);
+        let direction = (V3(0., 0., 0.) - editor.camera.position).unit();
+        editor.camera.yaw = direction.0.atan2(direction.2);
+        editor.camera.pitch = direction.1.asin();
+    }
     if particle_inspector_smoke {
         editor.add_cube();
         editor.toggle_particle_emitter();
@@ -6037,6 +6071,7 @@ pub fn run() -> Result<(), String> {
             || audio_zone_smoke
             || particle_smoke
             || particle_inspector_smoke
+            || render_snapshot_smoke
             || obj_surface_smoke
             || texture_smoke
             || mip_smoke

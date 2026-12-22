@@ -1039,6 +1039,11 @@ impl Default for Editor {
 }
 
 impl Editor {
+    /// Scene used for world rendering. Play owns its mutable simulation snapshot.
+    pub fn render_scene(&self) -> &gana_core::Scene {
+        self.play.as_ref().map_or(&self.scene, |play| play.scene())
+    }
+
     pub fn attach_navigation(&mut self, navigation: gana_runtime::NavMesh) -> Result<(), String> {
         let object = self
             .selected
@@ -5016,6 +5021,34 @@ mod tests {
         let count = editor.scene.objects.len();
         editor.scatter_on_terrain();
         assert_eq!(editor.scene.objects.len(), count + 1);
+    }
+
+    #[test]
+    fn render_scene_uses_play_snapshot_until_stopped() {
+        let mut editor = Editor::default();
+        editor.add_cube();
+        let index = editor.selected.unwrap();
+        let id = editor.scene.objects[index].id;
+        editor.scene.objects[index].transform.position[1] = 2.;
+        editor.scene.box_colliders.push(gana_core::BoxCollider {
+            object: id,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(gana_core::BoxBody::default()),
+        });
+        assert!(std::ptr::eq(editor.render_scene(), &editor.scene));
+        editor.start_play();
+        assert!(std::ptr::eq(
+            editor.render_scene(),
+            editor.play.as_ref().unwrap().scene()
+        ));
+        for _ in 0..10 {
+            editor.play.as_mut().unwrap().advance(1. / 60.).unwrap();
+        }
+        assert!(editor.render_scene().objects[index].transform.position[1] < 2.);
+        assert_eq!(editor.scene.objects[index].transform.position[1], 2.);
+        editor.stop_play();
+        assert!(std::ptr::eq(editor.render_scene(), &editor.scene));
     }
 
     #[test]
