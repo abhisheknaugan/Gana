@@ -272,3 +272,5 @@ Named cinematic event nodes store the cue name hash. Set graph value can edit th
 The editor keeps a temporary localization catalog. Binding copies its validated encoding into the scene with undo. UI translation keys are edited in the UI document history.
 
 Localization entry editing uses a temporary locale, key, text and plural form. Changes reach the scene only after binding the catalog again.
+
+Localized UI preview holds a catalog snapshot and rebuilds after UI edits. It never changes the authored UI text.

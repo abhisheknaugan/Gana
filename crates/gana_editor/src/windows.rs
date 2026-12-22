@@ -1879,6 +1879,16 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             }
             .into();
         }
+        Command::PreviewUiLocalization => {
+            e.status = match e.preview_ui_localization() {
+                Ok(missing) => format!("UI locale preview | {missing} missing keys"),
+                Err(error) => error,
+            };
+        }
+        Command::ClearUiLocalizationPreview => {
+            e.ui.clear_localization_preview();
+            e.status = "UI localization preview cleared".into();
+        }
         Command::EditLocalizationLocale => e.begin_edit(Field::Localization(0)),
         Command::EditLocalizationKey => e.begin_edit(Field::Localization(1)),
         Command::EditLocalizationText => e.begin_edit(Field::Localization(2)),

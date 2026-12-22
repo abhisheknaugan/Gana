@@ -49,6 +49,7 @@ pub(crate) fn locale(s: &str) -> Result<String, String> {
 }
 
 /// Localized strings with explicit plural rules and language fallback.
+#[derive(Clone)]
 pub struct LocalizationCatalog {
     fallback: String,
     entries: HashMap<(String, String, PluralForm), String>,

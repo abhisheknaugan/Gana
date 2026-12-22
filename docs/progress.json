@@ -3987,6 +3987,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#localization_editor_updates_entries_rules_and_fallback"
           },
           {
+            "name": "Preview localized UI without changing its document",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/ui_editor.rs#localized_preview_preserves_document_and_refreshes_after_edits"
+          },
+          {
             "name": "Implement, test and document Localization",
             "status": "todo"
           }

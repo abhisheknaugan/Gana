@@ -14,6 +14,8 @@ pub enum Command {
     UiNew,
     UiPreview,
     UiImage,
+    PreviewUiLocalization,
+    ClearUiLocalizationPreview,
     EditLocalizationLocale,
     EditLocalizationKey,
     EditLocalizationText,
@@ -375,7 +377,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 407] = [
+pub static COMMANDS: [(Command, &str, &str); 409] = [
     (
         Command::GraphAddNamedCinematicMarker,
         "Add graph selected cinematic marker event",
@@ -402,6 +404,16 @@ pub static COMMANDS: [(Command, &str, &str); 407] = [
         "",
     ),
     (Command::UiImage, "Add UI image from selection", ""),
+    (
+        Command::PreviewUiLocalization,
+        "Preview UI localization",
+        "",
+    ),
+    (
+        Command::ClearUiLocalizationPreview,
+        "Clear UI localization preview",
+        "",
+    ),
     (
         Command::EditLocalizationLocale,
         "Edit localization locale",
@@ -1822,6 +1834,15 @@ impl Editor {
         let scale = if larger { 2. } else { 0.5 };
         self.world_cell_size = (self.world_cell_size * scale).clamp(16., 4096.);
         self.status = format!("World cell size: {} units", self.world_cell_size);
+    }
+
+    pub fn preview_ui_localization(&mut self) -> Result<usize, String> {
+        let missing = self
+            .ui
+            .preview_localization(&self.localization, &self.localization_locale)?;
+        self.ui.active = true;
+        self.graph.active = false;
+        Ok(missing)
     }
 
     pub fn localization_command(&mut self, command: Command) -> Result<String, String> {

@@ -18,6 +18,7 @@ pub struct UiEditor {
     pub selected: u64,
     pub active: bool,
     preview: Option<UiTree>,
+    localization_preview: Option<(gana_runtime::LocalizationCatalog, String)>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     drag: Option<Drag>,
@@ -33,6 +34,7 @@ impl Default for UiEditor {
             selected: 1,
             active: false,
             preview: None,
+            localization_preview: None,
             undo: Vec::new(),
             redo: Vec::new(),
             drag: None,
@@ -54,6 +56,7 @@ impl UiEditor {
             selected,
             active: true,
             preview: None,
+            localization_preview: None,
             undo: Vec::new(),
             redo: Vec::new(),
             drag: None,
@@ -151,10 +154,32 @@ impl UiEditor {
 
     pub fn layout_preview(&mut self, width: f32, height: f32) -> Result<(), String> {
         if self.preview.is_none() {
-            self.preview = Some(self.document.tree()?);
+            let mut tree = self.document.tree()?;
+            if let Some((catalog, locale)) = &self.localization_preview {
+                tree.localize(catalog, locale)?;
+            }
+            self.preview = Some(tree);
         }
         self.preview.as_mut().unwrap().layout(width, height)?;
         Ok(())
+    }
+
+    /// Preview a snapshot of the catalog without modifying the UI document.
+    pub fn preview_localization(
+        &mut self,
+        catalog: &gana_runtime::LocalizationCatalog,
+        locale: &str,
+    ) -> Result<usize, String> {
+        let mut tree = self.document.tree()?;
+        let missing = tree.localize(catalog, locale)?;
+        self.localization_preview = Some((catalog.clone(), locale.to_string()));
+        self.preview = Some(tree);
+        Ok(missing)
+    }
+
+    pub fn clear_localization_preview(&mut self) {
+        self.localization_preview = None;
+        self.preview = None;
     }
 
     pub fn preview(&self) -> Option<&UiTree> {
@@ -454,6 +479,45 @@ mod tests {
         assert_eq!(editor.document.nodes.len(), 1);
         assert!(editor.delete().is_err());
         editor.document.validate().unwrap();
+    }
+
+    #[test]
+    fn localized_preview_preserves_document_and_refreshes_after_edits() {
+        use gana_runtime::{LocalizationCatalog, PluralForm};
+        let mut ui = UiEditor::default();
+        ui.add(UiContent::Button("Start".into())).unwrap();
+        ui.set_localization_key(Some("start".into())).unwrap();
+        let original = ui.document.clone();
+        let mut catalog = LocalizationCatalog::new("en").unwrap();
+        catalog
+            .insert("fr", "start", PluralForm::Other, "Jouer".into())
+            .unwrap();
+        assert_eq!(ui.preview_localization(&catalog, "fr").unwrap(), 0);
+        ui.layout_preview(500., 300.).unwrap();
+        assert!(ui
+            .preview()
+            .unwrap()
+            .draws()
+            .iter()
+            .any(|d| d.content == UiContent::Button("Jouer".into())));
+        assert_eq!(ui.document, original);
+        ui.set_text("Play".into()).unwrap();
+        ui.layout_preview(500., 300.).unwrap();
+        assert!(ui
+            .preview()
+            .unwrap()
+            .draws()
+            .iter()
+            .any(|d| d.content == UiContent::Button("Jouer".into())));
+        ui.clear_localization_preview();
+        ui.layout_preview(500., 300.).unwrap();
+        assert!(ui
+            .preview()
+            .unwrap()
+            .draws()
+            .iter()
+            .any(|d| d.content == UiContent::Button("Play".into())));
+        assert!(ui.preview_localization(&catalog, "bad tag").is_err());
     }
 
     #[test]
