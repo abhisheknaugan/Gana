@@ -99,6 +99,10 @@ pub enum Command {
     EditAudioZone(usize),
     SetPlayerStart,
     ClearPlayerStart,
+    SelectCinematicMarker,
+    RemoveSelectedCinematicMarker,
+    EditSelectedCinematicMarkerName,
+    EditSelectedCinematicMarkerTime,
     AddCinematicMarker,
     RemoveCinematicMarker,
     EditCinematicMarkerName,
@@ -350,7 +354,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 382] = [
+pub static COMMANDS: [(Command, &str, &str); 386] = [
     (
         Command::GraphAddSceneCinematic,
         "Add graph play scene cinematic",
@@ -652,6 +656,26 @@ pub static COMMANDS: [(Command, &str, &str); 382] = [
     (Command::EditAudioZone(3), "Edit audio zone feedback", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
+    (
+        Command::SelectCinematicMarker,
+        "Select cinematic marker number",
+        "",
+    ),
+    (
+        Command::RemoveSelectedCinematicMarker,
+        "Remove selected cinematic marker",
+        "",
+    ),
+    (
+        Command::EditSelectedCinematicMarkerName,
+        "Edit selected cinematic marker name",
+        "",
+    ),
+    (
+        Command::EditSelectedCinematicMarkerTime,
+        "Edit selected cinematic marker time",
+        "",
+    ),
     (
         Command::AddCinematicMarker,
         "Add cinematic marker at preview time",
@@ -1300,6 +1324,9 @@ pub enum Field {
     CameraSequence(usize),
     CinematicMarkerName,
     CinematicMarkerTime,
+    CinematicMarkerSelection,
+    SelectedCinematicMarkerName,
+    SelectedCinematicMarkerTime,
     UiText,
     UiImageId,
     UiValue(usize),
@@ -1381,6 +1408,7 @@ pub struct Editor {
     pub camera_keys: Vec<gana_runtime::CameraKey>,
     pub camera_key_index: Option<usize>,
     pub cinematic_markers: Vec<gana_runtime::TimelineEvent>,
+    pub cinematic_marker_index: Option<usize>,
     pub cinematic_duration: f64,
     cinematic_return_angles: Option<(f32, f32, f32, f32)>,
     pub camera_interpolation: gana_runtime::CameraInterpolation,
@@ -1492,6 +1520,7 @@ impl Default for Editor {
             camera_keys: Vec::new(),
             camera_key_index: None,
             cinematic_markers: Vec::new(),
+            cinematic_marker_index: None,
             cinematic_duration: 0.,
             cinematic_return_angles: None,
             camera_interpolation: gana_runtime::CameraInterpolation::Linear,
@@ -2528,16 +2557,36 @@ impl Editor {
             time,
             name: format!("Cue {}", self.cinematic_markers.len() + 1),
         });
+        self.cinematic_marker_index = Some(self.cinematic_markers.len() - 1);
         self.status = format!("Cinematic marker added at {time:.2}s");
     }
 
     pub fn remove_cinematic_marker(&mut self) {
-        self.status = if self.cinematic_markers.pop().is_some() {
+        let removed = self.cinematic_markers.pop().is_some();
+        self.cinematic_marker_index = self.cinematic_markers.len().checked_sub(1);
+        self.status = if removed {
             "Last cinematic marker removed"
         } else {
             "No cinematic markers"
         }
         .into();
+    }
+
+    pub fn remove_selected_cinematic_marker(&mut self) {
+        let Some(index) = self
+            .cinematic_marker_index
+            .filter(|&i| i < self.cinematic_markers.len())
+        else {
+            self.status = "Select a cinematic marker first".into();
+            return;
+        };
+        self.cinematic_markers.remove(index);
+        self.cinematic_marker_index = if self.cinematic_markers.is_empty() {
+            None
+        } else {
+            Some(index.min(self.cinematic_markers.len() - 1))
+        };
+        self.status = "Selected cinematic marker removed".into();
     }
 
     pub fn cinematic_timeline(&self) -> Result<gana_runtime::CinematicTimeline, String> {
@@ -2646,6 +2695,7 @@ impl Editor {
         self.camera_key_index = Some(0);
         self.camera_interpolation = timeline.camera().interpolation();
         self.cinematic_markers = timeline.events().to_vec();
+        self.cinematic_marker_index = (!self.cinematic_markers.is_empty()).then_some(0);
         self.cinematic_duration = timeline.duration();
         self.camera_preview_time = 0.;
         self.status = "Cinematic timeline loaded".into();
@@ -2662,6 +2712,7 @@ impl Editor {
         self.camera_keys = sequence.keys().to_vec();
         self.camera_key_index = Some(0);
         self.cinematic_markers.clear();
+        self.cinematic_marker_index = None;
         self.cinematic_duration = 0.;
         self.camera_preview_time = 0.;
         self.camera_interpolation = sequence.interpolation();
@@ -2707,6 +2758,7 @@ impl Editor {
         self.camera_keys.clear();
         self.camera_key_index = None;
         self.cinematic_markers.clear();
+        self.cinematic_marker_index = None;
         self.cinematic_duration = 0.;
         self.camera_preview_time = 0.;
         self.status = "Camera sequence cleared".into();
@@ -5224,6 +5276,42 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if field == Field::CinematicMarkerSelection {
+            if self.cinematic_markers.is_empty() {
+                self.status = "Add a cinematic marker first".into();
+                return;
+            }
+            self.edit = Some(Edit {
+                field,
+                text: (self.cinematic_marker_index.unwrap_or(0) + 1).to_string(),
+                replace: true,
+            });
+            self.status = "Select cinematic marker number".into();
+            return;
+        }
+        if matches!(
+            field,
+            Field::SelectedCinematicMarkerName | Field::SelectedCinematicMarkerTime
+        ) {
+            let Some(marker) = self
+                .cinematic_marker_index
+                .and_then(|i| self.cinematic_markers.get(i))
+            else {
+                self.status = "Select a cinematic marker first".into();
+                return;
+            };
+            self.edit = Some(Edit {
+                field,
+                text: if field == Field::SelectedCinematicMarkerName {
+                    marker.name.clone()
+                } else {
+                    marker.time.to_string()
+                },
+                replace: true,
+            });
+            self.status = "Edit selected cinematic marker".into();
+            return;
+        }
         if matches!(
             field,
             Field::CinematicMarkerName | Field::CinematicMarkerTime
@@ -5593,6 +5681,9 @@ impl Editor {
                 | Field::CameraSequence(_)
                 | Field::CinematicMarkerName
                 | Field::CinematicMarkerTime
+                | Field::CinematicMarkerSelection
+                | Field::SelectedCinematicMarkerName
+                | Field::SelectedCinematicMarkerTime
                 | Field::SceneCamera(_)
                 | Field::DecalTint(_)
                 | Field::ViewDecalSize(_)
@@ -5900,7 +5991,11 @@ impl Editor {
                     }
                 && (matches!(
                     edit.field,
-                    Field::Name | Field::AssetSearch | Field::UiText | Field::CinematicMarkerName
+                    Field::Name
+                        | Field::AssetSearch
+                        | Field::UiText
+                        | Field::CinematicMarkerName
+                        | Field::SelectedCinematicMarkerName
                 ) || "0123456789.-+eE".contains(ch))
             {
                 if edit.replace {
@@ -5916,6 +6011,52 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if edit.field == Field::CinematicMarkerSelection {
+            let index = edit
+                .text
+                .parse::<usize>()
+                .ok()
+                .filter(|&n| n > 0 && n <= self.cinematic_markers.len());
+            if let Some(index) = index {
+                self.cinematic_marker_index = Some(index - 1);
+                self.status = format!("Cinematic marker selected | {index}");
+            } else {
+                self.status = "Invalid cinematic marker number".into();
+            }
+            return;
+        }
+        if matches!(
+            edit.field,
+            Field::SelectedCinematicMarkerName | Field::SelectedCinematicMarkerTime
+        ) {
+            let Some(marker) = self
+                .cinematic_marker_index
+                .and_then(|i| self.cinematic_markers.get_mut(i))
+            else {
+                self.status = "Select a cinematic marker first".into();
+                return;
+            };
+            if edit.field == Field::SelectedCinematicMarkerName {
+                if edit.text.trim().is_empty() || edit.text.len() > 4096 {
+                    self.status = "Invalid cinematic marker name".into();
+                    return;
+                }
+                marker.name = edit.text;
+            } else {
+                let limit = self.camera_keys.last().map_or(0., |key| key.time);
+                let Ok(time) = edit.text.parse::<f64>() else {
+                    self.status = "Invalid cinematic marker time".into();
+                    return;
+                };
+                if !time.is_finite() || time < 0. || time > limit {
+                    self.status = "Cinematic marker time is outside the camera sequence".into();
+                    return;
+                }
+                marker.time = time;
+            }
+            self.status = "Selected cinematic marker updated".into();
+            return;
+        }
         if matches!(
             edit.field,
             Field::CinematicMarkerName | Field::CinematicMarkerTime
@@ -8247,6 +8388,38 @@ mod tests {
             restored.cinematic_timeline().unwrap().encode().unwrap(),
             text
         );
+    }
+
+    #[test]
+    fn selected_cinematic_markers_edit_and_remove_independently() {
+        let mut editor = Editor::default();
+        editor.capture_camera_key();
+        editor.capture_camera_key();
+        editor.preview_camera_sequence_at(0.25);
+        editor.add_cinematic_marker();
+        editor.preview_camera_sequence_at(0.75);
+        editor.add_cinematic_marker();
+        editor.begin_edit(Field::CinematicMarkerSelection);
+        editor.edit.as_mut().unwrap().text = "1".into();
+        editor.commit_edit();
+        editor.begin_edit(Field::SelectedCinematicMarkerName);
+        editor.edit.as_mut().unwrap().text = "Opening".into();
+        editor.commit_edit();
+        editor.begin_edit(Field::SelectedCinematicMarkerTime);
+        editor.edit.as_mut().unwrap().text = "0.5".into();
+        editor.commit_edit();
+        assert_eq!(editor.cinematic_markers[0].name, "Opening");
+        assert_eq!(editor.cinematic_markers[0].time, 0.5);
+        assert_eq!(editor.cinematic_markers[1].time, 0.75);
+        editor.begin_edit(Field::CinematicMarkerSelection);
+        editor.edit.as_mut().unwrap().text = "0".into();
+        editor.commit_edit();
+        assert_eq!(editor.cinematic_marker_index, Some(0));
+        editor.remove_selected_cinematic_marker();
+        assert_eq!(editor.cinematic_markers.len(), 1);
+        assert_eq!(editor.cinematic_markers[0].time, 0.75);
+        editor.remove_cinematic_marker();
+        assert_eq!(editor.cinematic_marker_index, None);
     }
 
     #[test]

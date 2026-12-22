@@ -391,3 +391,5 @@ Editor commands bind, edit, remove and preview the scene cinematic with undo for
 Visual graphs can start the bound scene cinematic through an execution action.
 
 Game export validates the embedded cinematic and has a scene-to-runtime graph playback round-trip test.
+
+Individual cinematic markers can be selected, edited and removed in the editor.

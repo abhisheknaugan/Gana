@@ -3860,6 +3860,11 @@
             "evidence": "crates/gana_editor/src/player_export.rs#exported_scene_cinematic_starts_from_graph"
           },
           {
+            "name": "Select and edit individual cinematic markers",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#selected_cinematic_markers_edit_and_remove_independently"
+          },
+          {
             "name": "Implement, test and document Cinematic timeline",
             "status": "todo"
           }

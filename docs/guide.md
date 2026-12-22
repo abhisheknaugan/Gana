@@ -250,3 +250,5 @@ Use Bind cinematic timeline to scene in Ctrl+P after authoring a track. Save the
 Add graph play scene cinematic in Ctrl+P creates a graph action. Connect an execution event to it and bind a cinematic timeline to the scene. Each execution restarts the timeline.
 
 Export playable game validates the embedded cinematic before creating the game folder. A graph can start the saved timeline in the exported scene.
+
+Select cinematic marker number in Ctrl+P uses a one-based index. Edit selected cinematic marker name or time and Remove selected cinematic marker affect that marker. Loading a timeline selects its first marker.
