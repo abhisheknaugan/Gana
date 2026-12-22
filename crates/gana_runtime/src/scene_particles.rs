@@ -102,15 +102,18 @@ impl SceneParticles {
                 [0.; 3]
             };
             let speed = velocity[0].hypot(velocity[1]).hypot(velocity[2]);
-            effect.velocity = if speed.is_finite() && speed <= 1000. {
-                velocity
+            let continuous = elapsed > 0. && elapsed <= 0.25 && speed.is_finite() && speed <= 1000.;
+            effect.velocity = if continuous { velocity } else { [0.; 3] };
+            // Teleports and long gaps should not draw an artificial emission trail.
+            let start = if continuous {
+                effect.position
             } else {
-                [0.; 3]
+                position
             };
-            effect.position = position;
             let step = effect
                 .emitter
-                .advance_with_velocity(elapsed, position, effect.velocity)?;
+                .advance_swept(elapsed, start, position, effect.velocity)?;
+            effect.position = position;
             total.steps += step.steps;
             total.spawned += step.spawned;
             total.dropped_seconds += step.dropped_seconds;
@@ -256,6 +259,46 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn moving_emitter_samples_each_particle_tick_during_catchup() {
+        let mut scene = scene();
+        let config = &mut scene.particle_emitters[0];
+        config.autostart = true;
+        config.settings.speed = [0., 0.];
+        config.settings.lifetime = [2., 2.];
+        config.settings.rate = 120.;
+        let mut one_frame = SceneParticles::new(&scene).unwrap();
+        let mut split = SceneParticles::new(&scene).unwrap();
+        scene.objects[0].transform.position = [2., 0., 0.];
+        one_frame.advance(&scene, 2. / 120.).unwrap();
+        scene.objects[0].transform.position = [1., 0., 0.];
+        split.advance(&scene, 1. / 120.).unwrap();
+        scene.objects[0].transform.position = [2., 0., 0.];
+        split.advance(&scene, 1. / 120.).unwrap();
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        one_frame.instances(&mut a);
+        split.instances(&mut b);
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 2);
+        // The first particle starts at x=1 and inherits 120 units/s for one tick.
+        assert!((a[0].position[0] - 2.).abs() < 1e-5);
+        assert!((a[1].position[0] - 2.).abs() < 1e-5);
+    }
+
+    #[test]
+    fn teleport_does_not_interpolate_particle_origins() {
+        let mut scene = scene();
+        scene.particle_emitters[0].autostart = true;
+        scene.particle_emitters[0].settings.speed = [0., 0.];
+        let mut particles = SceneParticles::new(&scene).unwrap();
+        scene.objects[0].transform.position = [100., 0., 0.];
+        particles.advance(&scene, 1. / 60.).unwrap();
+        let mut out = Vec::new();
+        particles.instances(&mut out);
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|p| p.position[0] == 100.));
     }
 
     #[test]

@@ -157,15 +157,31 @@ impl ParticleEmitter {
         origin: V,
         velocity: V,
     ) -> Result<ParticleStep, String> {
+        self.advance_swept(elapsed, origin, origin, velocity)
+    }
+
+    /// Sample the emitter's linear world-space path at each particle simulation tick.
+    /// Existing particles remain in world space. Catch-up is bounded as in advance.
+    pub fn advance_swept(
+        &mut self,
+        elapsed: f64,
+        start: V,
+        end: V,
+        velocity: V,
+    ) -> Result<ParticleStep, String> {
         if !elapsed.is_finite()
             || elapsed < 0.
-            || !origin.iter().all(|v| v.is_finite() && v.abs() <= 1e9)
+            || !start
+                .iter()
+                .chain(&end)
+                .all(|v| v.is_finite() && v.abs() <= 1e9)
             || !velocity.iter().all(|v| v.is_finite() && v.abs() <= 1e5)
         {
             return Err("Invalid particle step".into());
         }
         const DT: f64 = 1. / 120.;
-        let total = self.accumulator + elapsed;
+        let prior = self.accumulator;
+        let total = prior + elapsed;
         let accepted = total.min(DT * 32.);
         let mut result = ParticleStep {
             dropped_seconds: total - accepted,
@@ -188,6 +204,14 @@ impl ParticleEmitter {
                 self.emission += f64::from(self.settings.rate) * DT;
                 let requested = self.emission.floor() as usize;
                 self.emission -= requested as f64;
+                // The first tick may include fractional time from the previous call.
+                let tick_time = ((result.steps as f64 + 1.) * DT - prior).max(0.);
+                let t = if elapsed > 0. {
+                    (tick_time / elapsed).clamp(0., 1.) as f32
+                } else {
+                    1.
+                };
+                let origin = std::array::from_fn(|i| start[i] + (end[i] - start[i]) * t);
                 result.spawned += self.burst_with_velocity(requested, origin, velocity)?;
             }
             self.accumulator = (self.accumulator - DT).max(0.);

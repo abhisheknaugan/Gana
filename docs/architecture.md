@@ -829,3 +829,5 @@ Preview toggling switches between selected emitters. Paused previews do not requ
 ## Particle sprites
 
 Scene format 36 adds an optional soft sprite to particle emitter settings. Older records use square quads. Linked prefab baselines track the sprite choice while preserving existing square hashes. The Windows renderer uses a shared procedural radial alpha texture for soft particles. The Color tab in the particle inspector exposes the choice. Arbitrary sprite textures and GPU simulation remain open.
+
+Moving particle emitters sample a linear world-space path at each 120 Hz particle tick. Teleports and long gaps use the destination without inherited velocity. Catch-up remains bounded. The path approximates motion between scene samples.

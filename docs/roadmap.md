@@ -261,3 +261,5 @@ Selected particle preview, restart and burst are available directly in the Windo
 The particle inspector supports pausing and single stepping temporary previews.
 
 The Windows particle inspector now offers square and soft radial sprites. Custom sprite textures and GPU particle simulation remain open.
+
+Moving particle emitters sample a linear world-space path at each 120 Hz particle tick. Teleports and long gaps use the destination without inherited velocity. Catch-up remains bounded. The path approximates motion between scene samples.

@@ -3266,6 +3266,11 @@
       "evidence": "crates/gana_editor/src/windows.rs#--particle-sprite-smoke-test"
     },
     {
+      "name": "Sample moving particle emitters at simulation ticks",
+      "status": "done",
+      "evidence": "crates/gana_runtime/src/scene_particles.rs#moving_emitter_samples_each_particle_tick_during_catchup"
+    },
+    {
       "name": "Implement, test and document Particle systems",
             "status": "todo"
           }
