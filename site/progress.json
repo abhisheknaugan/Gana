@@ -697,6 +697,11 @@
             "evidence": "crates/gana_assets/src/png.rs#adam7_passes_reconstruct_color_and_packed_pixels"
           },
           {
+            "name": "Validate PNG chunk ordering",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/png.rs#rejects_invalid_png_chunk_order_and_accepts_split_image_data"
+          },
+          {
             "name": "Broader texture format support",
             "status": "todo"
           }

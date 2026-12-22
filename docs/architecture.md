@@ -867,3 +867,5 @@ Import particle sprite PNG in Ctrl+P assigns an embedded image to the selected e
 Custom sprite tests check invalid image data, size limits, prefab hashes and runtime texture identity. The Windows sprite smoke test checks visible colored pixels from a custom texture.
 
 Scene format 40 stores each distinct particle sprite image once and references it from later emitters. Loaded emitters share the decoded pixels. Version 39 inline images remain supported. References must follow their image definition.
+
+PNG imports validate chunk names and ordering, including consecutive image data, palette placement and transparency placement. Malformed files are rejected before texture creation.

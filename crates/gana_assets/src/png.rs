@@ -77,6 +77,10 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
     let mut palette = Vec::new();
     let mut transparency = Vec::new();
     let mut ended = false;
+    let mut saw_palette = false;
+    let mut saw_transparency = false;
+    let mut saw_data = false;
+    let mut data_finished = false;
     while pos < bytes.len() {
         let len = be32(bytes.get(pos..pos + 4).ok_or("Truncated PNG chunk")?)? as usize;
         let end = pos
@@ -89,6 +93,12 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
             return Err("Invalid PNG checksum".into());
         }
         let (kind, data) = chunk.split_at(4);
+        if !kind.iter().all(u8::is_ascii_alphabetic) || !kind[2].is_ascii_uppercase() {
+            return Err("Invalid PNG chunk type".into());
+        }
+        if saw_data && kind != b"IDAT" {
+            data_finished = true;
+        }
         if header.is_none() && kind != b"IHDR" {
             return Err("Missing PNG header".into());
         }
@@ -128,19 +138,37 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
                 ));
             }
             b"PLTE" => {
-                if !palette.is_empty() || data.is_empty() || data.len() > 768 || data.len() % 3 != 0
+                if saw_palette
+                    || saw_transparency
+                    || saw_data
+                    || data.is_empty()
+                    || data.len() > 768
+                    || data.len() % 3 != 0
+                    || header.is_some_and(|(_, _, color, _, _, _)| matches!(color, 0 | 4))
                 {
                     return Err("Invalid PNG palette".into());
                 }
+                saw_palette = true;
                 palette.extend_from_slice(data);
             }
             b"tRNS" => {
-                if !transparency.is_empty() {
-                    return Err("Duplicate PNG transparency".into());
+                if saw_transparency
+                    || saw_data
+                    || data.is_empty()
+                    || header.is_some_and(|(_, _, color, _, _, _)| color == 3 && !saw_palette)
+                {
+                    return Err("Invalid PNG transparency order".into());
                 }
+                saw_transparency = true;
                 transparency.extend_from_slice(data);
             }
             b"IDAT" => {
+                if data_finished
+                    || header.is_some_and(|(_, _, color, _, _, _)| color == 3 && !saw_palette)
+                {
+                    return Err("Invalid PNG image data order".into());
+                }
+                saw_data = true;
                 if compressed
                     .len()
                     .checked_add(data.len())
@@ -351,6 +379,39 @@ mod tests {
         out.extend(data);
         out.extend(crc32(&out[start..]).to_be_bytes());
     }
+    #[test]
+    fn rejects_invalid_png_chunk_order_and_accepts_split_image_data() {
+        let make = |chunks: &[(&[u8; 4], &[u8])]| {
+            let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+            chunk(
+                &mut image,
+                b"IHDR",
+                &[0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0],
+            );
+            for &(kind, data) in chunks {
+                chunk(&mut image, kind, data);
+            }
+            chunk(&mut image, b"IEND", &[]);
+            decode(&image)
+        };
+        let data = compress_to_vec_zlib(&[0, 10, 20, 30], 6);
+        let (a, b) = data.split_at(data.len() / 2);
+        assert_eq!(
+            make(&[(b"IDAT", a), (b"IDAT", b)]).unwrap().pixels(),
+            &[10, 20, 30, 255]
+        );
+        assert!(make(&[(b"IDAT", a), (b"tEXt", b"note"), (b"IDAT", b)]).is_err());
+        assert!(make(&[(b"IDAT", &data), (b"PLTE", &[1, 2, 3])]).is_err());
+        assert!(make(&[(b"tRNS", &[]), (b"IDAT", &data)]).is_err());
+        assert!(make(&[
+            (b"tRNS", &[0, 10, 0, 20, 0, 30]),
+            (b"PLTE", &[1, 2, 3]),
+            (b"IDAT", &data)
+        ])
+        .is_err());
+        assert!(make(&[(b"abct", &[]), (b"IDAT", &data)]).is_err());
+    }
+
     #[test]
     fn adam7_passes_reconstruct_color_and_packed_pixels() {
         let png = |w: u32, h: u32, depth: u8, color: u8, interlace: u8, raw: &[u8]| {

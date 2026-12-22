@@ -99,3 +99,5 @@ Select an imported mesh and use Generate mesh LOD in command search. The editor 
 Run `cargo run --release -p gana_core --example lod_benchmark` for a CPU-only synthetic grid measurement. One Windows development run reduced 125,000 triangles to 3,046 in 41 ms. This does not measure rendering or visual quality.
 
 For the generated 150 by 150 OBJ grid, a Windows release run of five imports measured 19.791 ms median direct and 3.582 ms cached. This synthetic CPU and disk test excludes GPU upload. Run `cargo run --release -p gana_assets --example cache_bench -- target/cache-fixtures/grid.obj target/cache-obj-bench 5` after generating the fixtures.
+
+PNG imports validate chunk names and ordering, including consecutive image data, palette placement and transparency placement. Malformed files are rejected before texture creation.
