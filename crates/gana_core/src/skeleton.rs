@@ -104,6 +104,12 @@ impl Rotation {
         Self::from_xyzw(std::array::from_fn(|i| a[i] * wa + b[i] * wb)).unwrap_or(self)
     }
 
+    /// Rotate a vector by this unit quaternion.
+    pub fn rotate_vector(self, vector: [f32; 3]) -> [f32; 3] {
+        let basis = self.basis();
+        std::array::from_fn(|row| (0..3).map(|col| basis[col][row] * vector[col]).sum())
+    }
+
     fn basis(self) -> [[f32; 3]; 3] {
         let [x, y, z, w] = self.0;
         [

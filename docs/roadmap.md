@@ -357,3 +357,5 @@ The play camera can cycle from first person to third person to the authored scen
 Scene camera position and angles can be edited numerically in Ctrl+P. Angle fields use degrees.
 
 CameraSequence encodes and decodes a versioned standalone camera file with time, position, quaternion rotation, vertical field of view and interpolation. Invalid keys and oversized files are rejected.
+
+Ctrl+P can capture camera sequence keys from the editor view, cycle interpolation, preview the midpoint and clear the temporary sequence. Scene persistence and full playback remain open.

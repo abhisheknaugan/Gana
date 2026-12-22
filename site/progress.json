@@ -3796,6 +3796,11 @@
             "name": "Round-trip versioned camera sequences with validation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_codec_round_trips_and_rejects_invalid_data"
+          },
+          {
+            "name": "Capture and preview camera sequence keys in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#camera_sequence_captures_view_direction_and_previews_midpoint"
           }
         ]
       },

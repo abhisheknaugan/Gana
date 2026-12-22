@@ -99,6 +99,10 @@ pub enum Command {
     EditAudioZone(usize),
     SetPlayerStart,
     ClearPlayerStart,
+    CaptureCameraKey,
+    PreviewCameraSequence,
+    CycleCameraInterpolation,
+    ClearCameraSequence,
     SetSceneCamera,
     ClearSceneCamera,
     ViewSceneCamera,
@@ -328,7 +332,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 348] = [
+pub static COMMANDS: [(Command, &str, &str); 352] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -625,6 +629,18 @@ pub static COMMANDS: [(Command, &str, &str); 348] = [
     (Command::EditAudioZone(3), "Edit audio zone feedback", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
+    (Command::CaptureCameraKey, "Capture camera sequence key", ""),
+    (
+        Command::PreviewCameraSequence,
+        "Preview camera sequence midpoint",
+        "",
+    ),
+    (
+        Command::CycleCameraInterpolation,
+        "Cycle camera sequence interpolation",
+        "",
+    ),
+    (Command::ClearCameraSequence, "Clear camera sequence", ""),
     (Command::SetSceneCamera, "Set scene camera from view", ""),
     (Command::ClearSceneCamera, "Clear scene camera", ""),
     (Command::ViewSceneCamera, "View scene camera", ""),
@@ -1195,6 +1211,8 @@ pub struct Editor {
     pub water_wave_index: usize,
     pub particle_instances: Vec<gana_runtime::ParticleInstance>,
     pub particle_batches: Vec<gana_runtime::ParticleBatch>,
+    pub camera_keys: Vec<gana_runtime::CameraKey>,
+    pub camera_interpolation: gana_runtime::CameraInterpolation,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
     saved_camera: Option<Camera>,
@@ -1298,6 +1316,8 @@ impl Default for Editor {
             water_wave_index: 0,
             particle_instances: Vec::new(),
             particle_batches: Vec::new(),
+            camera_keys: Vec::new(),
+            camera_interpolation: gana_runtime::CameraInterpolation::Linear,
             play_rig: Default::default(),
             play_tick: None,
             saved_camera: None,
@@ -2196,6 +2216,67 @@ impl Editor {
             "Player start set from view"
         }
         .into();
+    }
+
+    pub fn capture_camera_key(&mut self) {
+        use gana_core::Rotation;
+        use gana_runtime::{CameraKey, CameraSequence};
+        let (sy, cy) = (self.camera.yaw * 0.5).sin_cos();
+        let (sp, cp) = (-self.camera.pitch * 0.5).sin_cos();
+        let rotation = Rotation::from_xyzw([0., sy, 0., cy])
+            .and_then(|yaw| Rotation::from_xyzw([sp, 0., 0., cp]).map(|pitch| yaw.compose(pitch)));
+        let result = rotation.and_then(|rotation| {
+            let mut keys = self.camera_keys.clone();
+            let time = keys.last().map_or(0., |key| key.time + 1.);
+            keys.push(CameraKey {
+                time,
+                position: self.camera.position.array(),
+                rotation,
+                vertical_fov: 45.,
+            });
+            CameraSequence::new(keys, self.camera_interpolation)
+        });
+        match result {
+            Ok(sequence) => {
+                self.camera_keys = sequence.keys().to_vec();
+                self.status = format!("Camera key captured | {:.1}s", sequence.duration());
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn preview_camera_sequence(&mut self) {
+        let result =
+            gana_runtime::CameraSequence::new(self.camera_keys.clone(), self.camera_interpolation)
+                .and_then(|sequence| {
+                    let time = sequence.duration() * 0.5;
+                    sequence.sample(time).map(|pose| (time, pose))
+                });
+        match result {
+            Ok((time, pose)) => {
+                let direction = V3::from(pose.rotation.rotate_vector([0., 0., 1.]));
+                self.camera.position = V3::from(pose.position);
+                self.camera.yaw = direction.0.atan2(direction.2);
+                self.camera.pitch = direction.1.clamp(-1., 1.).asin();
+                self.status = format!("Camera sequence preview | {time:.2}s");
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn cycle_camera_interpolation(&mut self) {
+        use gana_runtime::CameraInterpolation::*;
+        self.camera_interpolation = match self.camera_interpolation {
+            Linear => Smooth,
+            Smooth => Cubic,
+            Cubic => Linear,
+        };
+        self.status = format!("Camera interpolation | {:?}", self.camera_interpolation);
+    }
+
+    pub fn clear_camera_sequence(&mut self) {
+        self.camera_keys.clear();
+        self.status = "Camera sequence cleared".into();
     }
 
     pub fn set_scene_camera(&mut self, clear: bool) {
@@ -7295,6 +7376,35 @@ mod tests {
         assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
         editor.delete();
         assert!(editor.scene.mesh_ray_colliders.is_empty());
+    }
+
+    #[test]
+    fn camera_sequence_captures_view_direction_and_previews_midpoint() {
+        let mut editor = Editor::default();
+        editor.camera.position = V3(0., 0., 0.);
+        editor.camera.yaw = 1.2;
+        editor.camera.pitch = 0.4;
+        let direction = editor.camera.forward();
+        editor.capture_camera_key();
+        let key = editor.camera_keys[0];
+        let rotated = V3::from(key.rotation.rotate_vector([0., 0., 1.]));
+        assert!((rotated - direction).length() < 1e-5);
+        editor.camera.position = V3(8., 4., 2.);
+        editor.capture_camera_key();
+        assert_eq!(editor.camera_keys[1].time, 1.);
+        editor.cycle_camera_interpolation();
+        assert_eq!(
+            editor.camera_interpolation,
+            gana_runtime::CameraInterpolation::Smooth
+        );
+        editor.preview_camera_sequence();
+        assert_eq!(editor.camera.position, V3(4., 2., 1.));
+        assert!((editor.camera.forward() - direction).length() < 1e-5);
+        editor.clear_camera_sequence();
+        let camera = editor.camera.position;
+        editor.preview_camera_sequence();
+        assert!(editor.camera_keys.is_empty());
+        assert_eq!(editor.camera.position, camera);
     }
 
     #[test]
