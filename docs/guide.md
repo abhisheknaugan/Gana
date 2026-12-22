@@ -200,3 +200,5 @@ Select an object and search Toggle selected particle emitter to add or remove an
 ## Water waves
 
 Use Add water surface to create water. Select it and run Toggle selected water wave preview to see the scene's waves. Choose gentle, rough or flat water in Ctrl+P. Increase or decrease water wavelength scales the wavelengths together. Rotate water waves positive or negative turns their directions by 15 degrees in the local XZ plane. Choose a wave preset first if the scene is flat. Wave edits support undo and also affect Play.
+
+Use Select next water wave to cycle through the scene's waves. The status bar shows the selected wave number. Add scene water wave and Remove selected water wave change the count. Edit water wave amplitude, wavelength, speed, direction or phase accepts a value when you press Enter. Direction uses degrees in the local XZ plane and phase uses radians. The scene supports up to 16 waves.

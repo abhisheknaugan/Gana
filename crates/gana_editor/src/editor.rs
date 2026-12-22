@@ -204,6 +204,10 @@ pub enum Command {
     DecreaseWaterWaveSpeed,
     ScaleWaterWavelength(bool),
     RotateWaterWaves(bool),
+    NextWaterWave,
+    AddWaterWave,
+    RemoveWaterWave,
+    EditWaterWave(usize),
     ImportHeightmap,
     ExportHeightmap,
     SculptRaise,
@@ -317,7 +321,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 329] = [
+pub const COMMANDS: [(Command, &str, &str); 337] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -784,6 +788,14 @@ pub const COMMANDS: [(Command, &str, &str); 329] = [
         "Rotate water waves negative",
         "",
     ),
+    (Command::NextWaterWave, "Select next water wave", ""),
+    (Command::AddWaterWave, "Add scene water wave", ""),
+    (Command::RemoveWaterWave, "Remove selected water wave", ""),
+    (Command::EditWaterWave(0), "Edit water wave amplitude", ""),
+    (Command::EditWaterWave(1), "Edit water wave wavelength", ""),
+    (Command::EditWaterWave(2), "Edit water wave speed", ""),
+    (Command::EditWaterWave(3), "Edit water wave direction", ""),
+    (Command::EditWaterWave(4), "Edit water wave phase", ""),
     (Command::ImportHeightmap, "Import heightmap", ""),
     (Command::ExportHeightmap, "Export heightmap", ""),
     (Command::SculptRaise, "Sculpt terrain raise", ""),
@@ -1082,6 +1094,7 @@ pub enum Field {
     Audio(usize),
     AudioZone(usize),
     Particle(usize),
+    WaterWave(usize),
     ViewDecalSize(usize),
     DecalTint(usize),
     DecalSurface(usize),
@@ -1151,6 +1164,7 @@ pub struct Editor {
     pub scene_particles: Option<gana_runtime::SceneParticles>,
     pub particle_preview: Option<ParticlePreview>,
     pub water_preview: Option<WaterPreview>,
+    pub water_wave_index: usize,
     pub particle_instances: Vec<gana_runtime::ParticleInstance>,
     pub particle_batches: Vec<gana_runtime::ParticleBatch>,
     pub play_rig: gana_runtime::CameraRig,
@@ -1252,6 +1266,7 @@ impl Default for Editor {
             scene_particles: None,
             particle_preview: None,
             water_preview: None,
+            water_wave_index: 0,
             particle_instances: Vec::new(),
             particle_batches: Vec::new(),
             play_rig: Default::default(),
@@ -2551,6 +2566,111 @@ impl Editor {
             Ok(field) => self.add_terrain_field(field),
             Err(error) => self.status = error,
         }
+    }
+
+    fn current_water_wave_index(&self) -> Option<usize> {
+        let count = self.scene.water_waves.waves().len();
+        (count > 0).then(|| self.water_wave_index % count)
+    }
+
+    pub fn next_water_wave(&mut self) {
+        if let Some(index) = self.current_water_wave_index() {
+            let count = self.scene.water_waves.waves().len();
+            self.water_wave_index = (index + 1) % count;
+            self.status = format!("Water wave {} of {}", self.water_wave_index + 1, count);
+        } else {
+            self.status = "Scene has no water waves".into();
+        }
+    }
+
+    pub fn change_water_wave_count(&mut self, add: bool) {
+        let mut waves = self.scene.water_waves.waves().to_vec();
+        let next_index = if add {
+            if waves.len() >= 16 {
+                self.status = "Water wave limit reached".into();
+                return;
+            }
+            let mut wave = waves
+                .last()
+                .copied()
+                .unwrap_or(gana_core::WaterWaves::gentle().waves()[0]);
+            if !waves.is_empty() {
+                let [x, z] = wave.direction;
+                wave.direction = [-z, x];
+                wave.amplitude *= 0.5;
+                wave.phase = 0.;
+            }
+            waves.push(wave);
+            waves.len() - 1
+        } else {
+            let Some(index) = self.current_water_wave_index() else {
+                self.status = "Scene has no water waves".into();
+                return;
+            };
+            waves.remove(index);
+            index.saturating_sub(1)
+        };
+        match gana_core::WaterWaves::new(waves) {
+            Ok(waves) => {
+                self.checkpoint();
+                self.scene.water_waves = waves;
+                self.water_wave_index = next_index;
+                self.status = if self.scene.water_waves.waves().is_empty() {
+                    "Scene has no water waves".into()
+                } else {
+                    format!(
+                        "Water wave {} of {}",
+                        next_index + 1,
+                        self.scene.water_waves.waves().len()
+                    )
+                };
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn water_wave_value(&self, channel: usize) -> Option<f32> {
+        let wave = self
+            .scene
+            .water_waves
+            .waves()
+            .get(self.current_water_wave_index()?)?;
+        match channel {
+            0 => Some(wave.amplitude),
+            1 => Some(wave.wavelength),
+            2 => Some(wave.speed),
+            3 => Some(wave.direction[1].atan2(wave.direction[0]).to_degrees()),
+            4 => Some(wave.phase),
+            _ => None,
+        }
+    }
+
+    fn set_water_wave_value(&mut self, channel: usize, value: f32) -> Result<(), String> {
+        if !value.is_finite() {
+            return Err("Water wave value must be finite".into());
+        }
+        let index = self
+            .current_water_wave_index()
+            .ok_or("Scene has no water waves")?;
+        let mut waves = self.scene.water_waves.waves().to_vec();
+        let wave = &mut waves[index];
+        match channel {
+            0 => wave.amplitude = value,
+            1 => wave.wavelength = value,
+            2 => wave.speed = value,
+            3 if (-360. ..=360.).contains(&value) => {
+                let (sin, cos) = value.to_radians().sin_cos();
+                wave.direction = [cos, sin];
+            }
+            4 => wave.phase = value,
+            _ => return Err("Invalid water wave field or direction".into()),
+        }
+        let waves = gana_core::WaterWaves::new(waves)?;
+        if waves != self.scene.water_waves {
+            self.checkpoint();
+            self.scene.water_waves = waves;
+        }
+        Ok(())
     }
 
     /// Transform the shared scene wave field as one undoable edit.
@@ -4554,6 +4674,22 @@ impl Editor {
             self.status = "Edit particle value (Enter to apply)".into();
             return;
         }
+        if let Field::WaterWave(channel) = field {
+            if let Some(value) = self.water_wave_value(channel) {
+                self.edit = Some(Edit {
+                    field,
+                    text: value.to_string(),
+                    replace: true,
+                });
+                self.status = format!(
+                    "Edit water wave {} (Enter to apply)",
+                    self.current_water_wave_index().unwrap() + 1
+                );
+            } else {
+                self.status = "Select or add a water wave first".into();
+            }
+            return;
+        }
         if let Field::AudioZone(channel) = field {
             let Some(index) = self.selected_zone_index() else {
                 self.status = "Select an object with an audio zone first".into();
@@ -4708,6 +4844,7 @@ impl Editor {
                 | Field::DecalTint(_)
                 | Field::ViewDecalSize(_)
                 | Field::Particle(_)
+                | Field::WaterWave(_)
                 | Field::UiText
                 | Field::UiImageId
                 | Field::UiValue(_) => unreachable!(),
@@ -5082,6 +5219,18 @@ impl Editor {
                 }
                 _ => self.status = "Decal dimensions must be between 0.01 and 1000".into(),
             }
+            return;
+        }
+        if let Field::WaterWave(channel) = edit.field {
+            self.status = match edit
+                .text
+                .parse::<f32>()
+                .map_err(|_| "Invalid water wave value".to_string())
+                .and_then(|value| self.set_water_wave_value(channel, value))
+            {
+                Ok(()) => "Water wave updated".into(),
+                Err(error) => error,
+            };
             return;
         }
         if let Field::Particle(channel) = edit.field {
@@ -6979,6 +7128,36 @@ mod tests {
         assert!(editor.scene.player_start.is_none());
         editor.undo();
         assert_eq!(editor.scene.player_start, Some(start));
+    }
+
+    #[test]
+    fn individual_water_waves_validate_and_support_undo() {
+        let mut editor = Editor::default();
+        let original = editor.scene.water_waves.clone();
+        editor.change_water_wave_count(true);
+        assert_eq!(editor.water_wave_index, 2);
+        editor.begin_edit(Field::WaterWave(1));
+        for ch in "0.75".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(editor.scene.water_waves.waves()[2].wavelength, 0.75);
+        let changed = editor.scene.water_waves.clone();
+        editor.begin_edit(Field::WaterWave(1));
+        for ch in "-1".chars() {
+            editor.edit_char(ch);
+        }
+        editor.commit_edit();
+        assert_eq!(editor.scene.water_waves, changed);
+        editor.undo();
+        editor.undo();
+        assert_eq!(editor.scene.water_waves, original);
+        editor.edit_water_waves(2);
+        editor.change_water_wave_count(false);
+        editor.change_water_wave_count(true);
+        assert_eq!(editor.scene.water_waves.waves().len(), 1);
+        editor.change_water_wave_count(false);
+        assert!(editor.scene.water_waves.waves().is_empty());
     }
 
     #[test]

@@ -1845,6 +1845,11 @@
         "name": "Water surfaces",
         "checks": [
           {
+            "name": "Edit individual wave parameters with validation and undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#individual_water_waves_validate_and_support_undo"
+          },
+          {
             "name": "Scale wavelengths and rotate scene wave directions",
             "status": "done",
             "evidence": "crates/gana_core/src/surface_motion.rs#wave_transforms_preserve_relative_properties_and_reject_invalid_inputs"

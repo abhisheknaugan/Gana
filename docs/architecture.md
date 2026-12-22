@@ -901,3 +901,5 @@ Scene format 42 optionally stores a validated water wave field shared by the sce
 Ctrl+P provides gentle, rough and flat water presets plus wave height and speed adjustments. These controls edit the shared scene field, support undo and redo, and affect both editor preview and play. PlaySession can still override its field without changing the scene.
 
 Water wave transforms can scale wavelengths together or rotate all directions in the local XZ plane. The core validates the resulting field before an editor change is committed. Invalid scales and rotations leave the original field unchanged.
+
+The editor can select, add and remove individual waves in the shared field. Amplitude, wavelength, speed, direction and phase edits validate the complete field and support undo. Wave selection is session-only. The field holds up to 16 waves.
