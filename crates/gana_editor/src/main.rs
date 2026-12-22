@@ -74,6 +74,16 @@ mod windows;
 mod world_preview;
 
 fn main() {
+    if let Some(root) = std::env::var_os("GANA_CRASH_REPORT_DIR") {
+        let backtrace = std::env::var_os("GANA_CRASH_BACKTRACE").is_some_and(|v| v == "1");
+        if let Err(error) = gana_runtime::install_crash_report_hook(
+            root.into(),
+            env!("CARGO_PKG_VERSION").into(),
+            backtrace,
+        ) {
+            eprintln!("Gana crash reporting: {error}");
+        }
+    }
     #[cfg(windows)]
     if let Err(error) = windows::run() {
         eprintln!("Gana editor: {error}");

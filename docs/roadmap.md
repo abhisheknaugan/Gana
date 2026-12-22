@@ -423,3 +423,5 @@ The localized_ui project template demonstrates a UI click switching a scene loca
 Plugin inspection lists commands without executing them. Invocation requires an explicit command ID.
 
 Standalone package verification checks cross-platform path safety and manifest structure.
+
+The editor and player can opt into local panic reports through environment settings.

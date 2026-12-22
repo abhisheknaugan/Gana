@@ -4083,6 +4083,11 @@
             "evidence": "crates/gana_runtime/src/crash_report.rs#writes_local_report_without_control_characters"
           },
           {
+            "name": "Install opt-in local panic reporting at startup",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/crash_report.rs#opt_in_hook_writes_report_in_child_process"
+          },
+          {
             "name": "Implement, test and document Crash reporting",
             "status": "todo"
           }

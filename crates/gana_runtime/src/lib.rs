@@ -81,7 +81,7 @@ pub use clock::{FixedClock, StepPlan};
 pub use collision::{
     BoxCastHit, BoxCollider, ColliderHit, CollisionWorld, SphereCastHit, TriggerEvent,
 };
-pub use crash_report::write_crash_report;
+pub use crash_report::{install_crash_report_hook, write_crash_report};
 pub use diagnostics::{Diagnostic, DiagnosticLog, Severity};
 pub use dynamic_resolution::{DynamicResolution, ResolutionSettings};
 pub use dynamics::{BoxDynamics, Buoyancy, DistanceJoint, DynamicBox};

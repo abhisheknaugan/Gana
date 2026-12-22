@@ -951,3 +951,5 @@ The localized_ui project template constructs a catalog, UI document and executab
 The plugin host closes command registration after initialization. The inspection example lists commands and invokes only an explicitly selected command.
 
 Package verification rejects duplicate manifest keys, unsafe cross-platform paths, case collisions, encrypted entries and symbolic links before checking file hashes.
+
+An explicit startup option installs a process-wide panic hook that writes a bounded local report and calls the previous hook. Backtraces are separately opt-in.
