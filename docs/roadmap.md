@@ -243,3 +243,5 @@ The runtime provides an opt-in distance scheduler and behavior-tree adapter with
 Particle runtime emitters support deterministic restart, stop and resume, conservative bounds and optional back-to-front instance ordering. Scene particle playback now samples object transforms and supports runtime controls. Windows play renders sorted camera-facing particle quads. The FX inspector exposes setup, motion and color fields with validation and undo. Textured particles and production GPU simulation remain open.
 
 Scene format 35 stores particle emitter settings and linked prefab baselines. Placement, sync, apply and revert preserve particle components and validate scene capacity. World partitioning retains emitters with their objects. Scene playback, the FX inspector and Windows play rendering are available.
+
+A repeatable streamed-gameplay test now exercises navigation, animation, physics and graph events in one scenario. Navigation and animation are coordinated by the test harness; automatic runtime integration remains open.

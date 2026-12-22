@@ -3897,6 +3897,11 @@
         "name": "Integration tests",
         "checks": [
           {
+            "name": "Exercise streamed scenes, navigation, animation, physics and graphs in a repeatable runtime scenario",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/streamed_gameplay.rs#streamed_gameplay_combines_navigation_animation_physics_and_graph"
+          },
+          {
             "name": "Imported scenes round-trip",
             "status": "done",
             "evidence": "crates/gana_assets/src/tests.rs#imports_example_and_round_trips_scene"
