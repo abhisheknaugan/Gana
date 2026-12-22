@@ -31,7 +31,7 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
-/// Decode non-interlaced 8-bit or 16-bit PNG images into bounded RGBA8 storage.
+/// Decode non-interlaced PNG images into bounded RGBA8 storage.
 pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
     if bytes.len() > 8 * 1024 * 1024 {
         return Err("PNG file exceeds the 8 MB limit".into());
@@ -78,13 +78,21 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
                     _ => return Err("Unsupported PNG color type".into()),
                 };
                 let depth = data[8];
-                if !matches!(depth, 8 | 16)
-                    || (data[9] == 3 && depth != 8)
-                    || data[10..13] != [0, 0, 0]
-                {
-                    return Err("Only non-interlaced 8-bit or 16-bit PNG images are supported, with 8-bit palettes".into());
+                let valid_depth = match data[9] {
+                    0 => matches!(depth, 1 | 2 | 4 | 8 | 16),
+                    3 => matches!(depth, 1 | 2 | 4 | 8),
+                    _ => matches!(depth, 8 | 16),
+                };
+                if !valid_depth || data[10..13] != [0, 0, 0] {
+                    return Err("Unsupported PNG bit depth or interlacing".into());
                 }
-                header = Some((w, h, data[9], channels * usize::from(depth / 8), depth));
+                header = Some((
+                    w,
+                    h,
+                    data[9],
+                    (channels * usize::from(depth)).div_ceil(8),
+                    depth,
+                ));
             }
             b"PLTE" => {
                 if !palette.is_empty() || data.is_empty() || data.len() > 768 || data.len() % 3 != 0
@@ -126,8 +134,8 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
     if !ended || compressed.is_empty() {
         return Err("Incomplete PNG image".into());
     }
-    if color == 3 && palette.is_empty() {
-        return Err("Missing PNG palette".into());
+    if color == 3 && (palette.is_empty() || palette.len() / 3 > 1usize << depth) {
+        return Err("Missing or oversized PNG palette".into());
     }
     if !transparency.is_empty()
         && !match color {
@@ -139,7 +147,11 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
     {
         return Err("Invalid PNG transparency".into());
     }
-    let row = w as usize * channels;
+    let row = if depth < 8 {
+        (w as usize * usize::from(depth)).div_ceil(8)
+    } else {
+        w as usize * channels
+    };
     let expected = (row + 1) * h as usize;
     let raw = decompress_to_vec_zlib_with_limit(&compressed, expected)
         .map_err(|_| "Invalid or oversized PNG compressed data")?;
@@ -172,6 +184,47 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
         }
     }
     let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
+    if depth < 8 {
+        let mask = (1u8 << depth) - 1;
+        let transparent_sample = if color == 0 && !transparency.is_empty() {
+            Some(u16::from_be_bytes([transparency[0], transparency[1]]))
+        } else {
+            None
+        };
+        for row_bytes in scan.chunks_exact(row) {
+            for x in 0..w as usize {
+                let bit = x * usize::from(depth);
+                let shift = 8 - usize::from(depth) - bit % 8;
+                let sample = (row_bytes[bit / 8] >> shift) & mask;
+                let rgba = if color == 3 {
+                    let i = usize::from(sample);
+                    let rgb = palette
+                        .get(i * 3..i * 3 + 3)
+                        .ok_or("PNG palette index out of range")?;
+                    [
+                        rgb[0],
+                        rgb[1],
+                        rgb[2],
+                        transparency.get(i).copied().unwrap_or(255),
+                    ]
+                } else {
+                    let gray = (u16::from(sample) * 255 / u16::from(mask)) as u8;
+                    [
+                        gray,
+                        gray,
+                        gray,
+                        if transparent_sample == Some(u16::from(sample)) {
+                            0
+                        } else {
+                            255
+                        },
+                    ]
+                };
+                pixels.extend_from_slice(&rgba);
+            }
+        }
+        return Texture::new(w, h, pixels);
+    }
     for raw_pixel in scan.chunks_exact(channels) {
         let mut samples = [0u8; 4];
         let bytes_per_sample = usize::from(depth / 8);
@@ -224,6 +277,53 @@ mod tests {
         out.extend(data);
         out.extend(crc32(&out[start..]).to_be_bytes());
     }
+    #[test]
+    fn decodes_packed_grayscale_and_palette_rows() {
+        let image =
+            |depth: u8, color: u8, width: u32, rows: &[u8], palette: &[u8], alpha: &[u8]| {
+                let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+                let mut header = Vec::new();
+                header.extend(width.to_be_bytes());
+                header.extend(2u32.to_be_bytes());
+                header.extend([depth, color, 0, 0, 0]);
+                chunk(&mut image, b"IHDR", &header);
+                if !palette.is_empty() {
+                    chunk(&mut image, b"PLTE", palette);
+                }
+                if !alpha.is_empty() {
+                    chunk(&mut image, b"tRNS", alpha);
+                }
+                chunk(&mut image, b"IDAT", &compress_to_vec_zlib(rows, 6));
+                chunk(&mut image, b"IEND", &[]);
+                decode(&image)
+            };
+        // Each row has its own padding. The second row uses the Up filter.
+        let gray = image(1, 0, 9, &[0, 0xaa, 0x80, 2, 0xab, 0x80], &[], &[0, 1]).unwrap();
+        assert_eq!(&gray.pixels()[..8], &[255, 255, 255, 0, 0, 0, 0, 255]);
+        assert_eq!(&gray.pixels()[36..44], &[0, 0, 0, 255, 255, 255, 255, 0]);
+        let palette = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120];
+        let indexed = image(
+            2,
+            3,
+            5,
+            &[0, 0x1b, 0x40, 0, 0xe4, 0x80],
+            &palette,
+            &[0, 128],
+        )
+        .unwrap();
+        assert_eq!(
+            &indexed.pixels()[..16],
+            &[10, 20, 30, 0, 40, 50, 60, 128, 70, 80, 90, 255, 100, 110, 120, 255]
+        );
+        let gray4 = image(4, 0, 3, &[0, 0x0f, 0x80, 0, 0x12, 0x30], &[], &[]).unwrap();
+        assert_eq!(
+            &gray4.pixels()[..12],
+            &[0, 0, 0, 255, 255, 255, 255, 255, 136, 136, 136, 255]
+        );
+        assert!(image(1, 3, 1, &[0, 0, 0, 0], &palette, &[]).is_err());
+        assert!(image(2, 3, 1, &[0, 0xc0, 0, 0], &palette[..3], &[]).is_err());
+    }
+
     #[test]
     fn decodes_sixteen_bit_samples_and_transparency_after_unfiltering() {
         let image = |color: u8, width: u32, row: Vec<u8>, transparent: &[u8]| {

@@ -8,7 +8,7 @@ mod compatibility;
 mod digest;
 mod obj;
 mod png;
-/// Import a bounded, non-interlaced 8-bit or 16-bit PNG as an RGBA texture.
+/// Import a bounded, non-interlaced PNG as an RGBA texture.
 pub fn import_png_texture(path: &Path) -> Result<Texture, String> {
     let bytes = read_file(path, 8 * 1024 * 1024)?;
     png::decode(&bytes)

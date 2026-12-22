@@ -687,6 +687,11 @@
             "evidence": "crates/gana_assets/src/png.rs#decodes_sixteen_bit_samples_and_transparency_after_unfiltering"
           },
           {
+            "name": "Decode packed grayscale and indexed PNG samples",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/png.rs#decodes_packed_grayscale_and_palette_rows"
+          },
+          {
             "name": "Broader texture format support",
             "status": "todo"
           }
