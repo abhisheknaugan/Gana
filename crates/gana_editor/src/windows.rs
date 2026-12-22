@@ -191,6 +191,46 @@ fn choose_file(hwnd: Handle, save: bool, mesh: bool) -> Option<PathBuf> {
     });
     choose_dialog(hwnd, save, filter, title, "gana")
 }
+fn camera_sequence_dialog(hwnd: Handle, editor: &mut Editor, save: bool) {
+    if save && editor.camera_keys.is_empty() {
+        editor.status = "Capture a camera key first".into();
+        return;
+    }
+    let Some(path) = choose_dialog(
+        hwnd,
+        save,
+        wide("Gana camera sequence (*.gana-camera)\0*.gana-camera\0All files (*.*)\0*.*\0"),
+        wide(if save {
+            "Save camera sequence"
+        } else {
+            "Load camera sequence"
+        }),
+        "gana-camera",
+    ) else {
+        return;
+    };
+    let result = if save {
+        editor
+            .encode_camera_sequence()
+            .and_then(|text| std::fs::write(&path, text).map_err(|error| error.to_string()))
+            .map(|()| editor.status = "Camera sequence saved".into())
+    } else {
+        use std::io::Read;
+        (|| -> Result<(), String> {
+            let file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
+            let mut text = String::new();
+            file.take(16 * 1024 * 1024 + 1)
+                .read_to_string(&mut text)
+                .map_err(|error| error.to_string())?;
+            editor.load_camera_sequence(&text)
+        })()
+    };
+    if let Err(error) = result {
+        editor.status = "Camera sequence file operation failed".into();
+        alert(hwnd, &error);
+    }
+}
+
 fn choose_prefab(hwnd: Handle, save: bool) -> Option<PathBuf> {
     choose_dialog(
         hwnd,
@@ -2123,6 +2163,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleInteractionPrompt => e.toggle_player_hud(true),
         Command::SetPlayerStart => e.set_player_start(false),
         Command::ClearPlayerStart => e.set_player_start(true),
+        Command::SaveCameraSequence => camera_sequence_dialog(hwnd, e, true),
+        Command::LoadCameraSequence => camera_sequence_dialog(hwnd, e, false),
         Command::CaptureCameraKey => e.capture_camera_key(),
         Command::PreviewCameraSequence => e.preview_camera_sequence(),
         Command::CycleCameraInterpolation => e.cycle_camera_interpolation(),

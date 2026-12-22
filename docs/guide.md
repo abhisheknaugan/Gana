@@ -216,3 +216,5 @@ Windows water can reflect visible opaque objects using screen-space depth. Refle
 The viewport Performance, Balanced and Quality presets use 8, 12 and 16 water reflection samples. Lower budgets can miss more reflected detail.
 
 To check the authored camera marker on Windows, run cargo run -p gana_editor -- --scene-camera-smoke-test. The test compares viewport pixels with and without the marker.
+
+Use Capture camera sequence key in Ctrl+P to record the current view. Move the view and capture again to add another second. Preview camera sequence midpoint samples the track. Save camera sequence and Load camera sequence save or reopen a standalone .gana-camera file. The sequence is separate from the scene file.

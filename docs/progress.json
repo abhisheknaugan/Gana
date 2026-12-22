@@ -3801,6 +3801,11 @@
             "name": "Capture and preview camera sequence keys in the editor",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#camera_sequence_captures_view_direction_and_previews_midpoint"
+          },
+          {
+            "name": "Save and load editor camera sequence files",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#camera_sequence_editor_round_trip_preserves_state_on_failure"
           }
         ]
       },

@@ -99,6 +99,8 @@ pub enum Command {
     EditAudioZone(usize),
     SetPlayerStart,
     ClearPlayerStart,
+    SaveCameraSequence,
+    LoadCameraSequence,
     CaptureCameraKey,
     PreviewCameraSequence,
     CycleCameraInterpolation,
@@ -332,7 +334,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 352] = [
+pub static COMMANDS: [(Command, &str, &str); 354] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -629,6 +631,8 @@ pub static COMMANDS: [(Command, &str, &str); 352] = [
     (Command::EditAudioZone(3), "Edit audio zone feedback", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
+    (Command::SaveCameraSequence, "Save camera sequence", ""),
+    (Command::LoadCameraSequence, "Load camera sequence", ""),
     (Command::CaptureCameraKey, "Capture camera sequence key", ""),
     (
         Command::PreviewCameraSequence,
@@ -2226,23 +2230,44 @@ impl Editor {
         let rotation = Rotation::from_xyzw([0., sy, 0., cy])
             .and_then(|yaw| Rotation::from_xyzw([sp, 0., 0., cp]).map(|pitch| yaw.compose(pitch)));
         let result = rotation.and_then(|rotation| {
-            let mut keys = self.camera_keys.clone();
-            let time = keys.last().map_or(0., |key| key.time + 1.);
-            keys.push(CameraKey {
+            if self.camera_keys.len() >= 100_000 {
+                return Err("Too many camera keys".into());
+            }
+            let time = self.camera_keys.last().map_or(0., |key| key.time + 1.);
+            let key = CameraKey {
                 time,
                 position: self.camera.position.array(),
                 rotation,
                 vertical_fov: 45.,
-            });
-            CameraSequence::new(keys, self.camera_interpolation)
+            };
+            let mut validation = Vec::new();
+            if let Some(previous) = self.camera_keys.last() {
+                validation.push(*previous);
+            }
+            validation.push(key);
+            CameraSequence::new(validation, self.camera_interpolation)?;
+            Ok(key)
         });
         match result {
-            Ok(sequence) => {
-                self.camera_keys = sequence.keys().to_vec();
-                self.status = format!("Camera key captured | {:.1}s", sequence.duration());
+            Ok(key) => {
+                self.camera_keys.push(key);
+                self.status = format!("Camera key captured | {:.1}s", key.time);
             }
             Err(error) => self.status = error,
         }
+    }
+
+    pub fn encode_camera_sequence(&self) -> Result<String, String> {
+        gana_runtime::CameraSequence::new(self.camera_keys.clone(), self.camera_interpolation)?
+            .encode()
+    }
+
+    pub fn load_camera_sequence(&mut self, text: &str) -> Result<(), String> {
+        let sequence = gana_runtime::CameraSequence::decode(text)?;
+        self.camera_keys = sequence.keys().to_vec();
+        self.camera_interpolation = sequence.interpolation();
+        self.status = format!("Camera sequence loaded | {} keys", self.camera_keys.len());
+        Ok(())
     }
 
     pub fn preview_camera_sequence(&mut self) {
@@ -7376,6 +7401,20 @@ mod tests {
         assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
         editor.delete();
         assert!(editor.scene.mesh_ray_colliders.is_empty());
+    }
+
+    #[test]
+    fn camera_sequence_editor_round_trip_preserves_state_on_failure() {
+        let mut editor = Editor::default();
+        editor.capture_camera_key();
+        editor.cycle_camera_interpolation();
+        let text = editor.encode_camera_sequence().unwrap();
+        let mut restored = Editor::default();
+        restored.load_camera_sequence(&text).unwrap();
+        assert_eq!(restored.camera_keys, editor.camera_keys);
+        assert_eq!(restored.camera_interpolation, editor.camera_interpolation);
+        assert!(restored.load_camera_sequence("invalid").is_err());
+        assert_eq!(restored.encode_camera_sequence().unwrap(), text);
     }
 
     #[test]
