@@ -4344,6 +4344,38 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 }
                             }
                         }
+                        if std::env::args().any(|a| a == "--water-alpha-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let index = win.editor.scene.objects.len() - 1;
+                            let mut images = Vec::new();
+                            for alpha in [None, Some(0.), Some(1.)] {
+                                win.editor.scene.objects[index].material = alpha.map(|a| {
+                                    let mut material = gana_core::water_mesh().unwrap().materials()[0];
+                                    material.base_color[3] = a;
+                                    material
+                                });
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                            }
+                            let difference = |a: usize, b: usize| images[a].as_chunks::<4>().0.iter()
+                                .zip(images[b].as_chunks::<4>().0.iter())
+                                .enumerate().filter(|(i,(a,b))| {
+                                    let x = i % vw as usize;
+                                    let y = i / vw as usize;
+                                    x >= vw as usize / 4 && x < vw as usize * 3 / 4
+                                        && y >= vh as usize / 4 && y < vh as usize * 3 / 4 && a[..3] != b[..3]
+                                }).count();
+                            let clear = difference(0, 1);
+                            let opaque = difference(0, 2);
+                            println!("Water alpha smoke - default vs clear {clear}, default vs opaque {opaque}");
+                            if clear < 100 || opaque < 100 || glGetError() != 0 {
+                                win.smoke_error = Some("Water transparency did not render".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--water-play-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
@@ -5684,6 +5716,7 @@ pub fn run() -> Result<(), String> {
     let decal_smoke = std::env::args().any(|a| a == "--decal-smoke-test");
     let view_decal_smoke = std::env::args().any(|a| a == "--view-decal-smoke-test");
     let water_wave_smoke = std::env::args().any(|a| a == "--water-wave-smoke-test");
+    let water_alpha_smoke = std::env::args().any(|a| a == "--water-alpha-smoke-test");
     let water_play_smoke = std::env::args().any(|a| a == "--water-play-smoke-test");
     let particle_sprite_smoke = std::env::args().any(|a| a == "--particle-sprite-smoke-test");
     let particle_preview_smoke = std::env::args().any(|a| a == "--particle-preview-smoke-test");
@@ -6218,6 +6251,19 @@ pub fn run() -> Result<(), String> {
             editor.selected = Some(index);
         }
     }
+    if water_alpha_smoke {
+        editor.add_cube();
+        let index = editor.selected.ok_or("Could not select smoke cube")?;
+        editor.scene.objects[index].transform.position = [0., 0.1, 0.];
+        editor.scene.objects[index].transform.scale = [2., 0.3, 2.];
+        editor.add_water();
+        editor.selected = None;
+        let position = V3(4., 4., 6.);
+        let direction = (V3(0., 0.5, 0.) - position).unit();
+        editor.camera.position = position;
+        editor.camera.yaw = direction.0.atan2(direction.2);
+        editor.camera.pitch = direction.1.asin();
+    }
     if water_play_smoke {
         editor.add_water();
         editor.play = Some(gana_runtime::PlaySession::new(&editor.scene, [0., 1., 0.])?);
@@ -6545,6 +6591,7 @@ pub fn run() -> Result<(), String> {
             || decal_smoke
             || view_decal_smoke
             || water_wave_smoke
+            || water_alpha_smoke
             || water_play_smoke
             || particle_sprite_smoke
             || particle_preview_smoke

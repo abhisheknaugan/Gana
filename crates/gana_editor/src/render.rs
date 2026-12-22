@@ -535,6 +535,9 @@ pub(crate) fn transparent_object(
     if let Some(material) = object.material {
         return material.base_color[3] < 1.;
     }
+    if object.mesh == Some(gana_core::water_mesh_id()) {
+        return true;
+    }
     asset.is_some_and(|a| a.mesh.materials().iter().any(|m| m.base_color[3] < 1.))
 }
 
@@ -780,6 +783,14 @@ fn bind_mesh_material(
         instanced,
     );
     (material, shader)
+}
+
+fn water_render_material(override_material: Option<Material>, mut material: Material) -> Material {
+    if let Some(override_material) = override_material {
+        return override_material;
+    }
+    material.base_color[3] = 0.65;
+    material
 }
 
 fn draw_water_preview(
@@ -1185,18 +1196,26 @@ fn world(
         if let Some(preview) = e.water_preview.as_ref().filter(|p| {
             e.play.is_none() && !e.player_mode && p.object == e.render_scene().objects[i].id
         }) {
-            let material = e.render_scene().objects[i]
-                .material
-                .unwrap_or(preview.mesh.materials()[0]);
+            let material = water_render_material(
+                e.render_scene().objects[i].material,
+                preview.mesh.materials()[0],
+            );
             draw_water_preview(&preview.mesh, material, light, shadow);
         } else if let Some(mesh) = play_water_mesh
             .as_ref()
             .filter(|_| e.render_scene().objects[i].mesh == Some(gana_core::water_mesh_id()))
         {
-            let material = e.render_scene().objects[i]
-                .material
-                .unwrap_or(mesh.materials()[0]);
+            let material =
+                water_render_material(e.render_scene().objects[i].material, mesh.materials()[0]);
             draw_water_preview(mesh, material, light, shadow);
+        } else if e.render_scene().objects[i].mesh == Some(gana_core::water_mesh_id()) {
+            if let Some(asset) = asset {
+                let material = water_render_material(
+                    e.render_scene().objects[i].material,
+                    asset.mesh.materials()[0],
+                );
+                draw_water_preview(&asset.mesh, material, light, shadow);
+            }
         } else if let Some(tiles) = terrain.get(&i) {
             for tile in tiles {
                 if frustum.intersects(tile.mesh.bounds(), *transform) {
@@ -3605,6 +3624,27 @@ pub fn draw_dock_preview(side: crate::dock::Side, w: i32, h: i32, panel_width: i
 #[cfg(test)]
 mod transparency_tests {
     use super::*;
+
+    #[test]
+    fn water_defaults_to_translucent_and_respects_overrides() {
+        let material = gana_core::water_mesh().unwrap().materials()[0];
+        assert_eq!(water_render_material(None, material).base_color[3], 0.65);
+        assert_eq!(water_render_material(Some(material), material), material);
+        let object = gana_core::SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(gana_core::water_mesh_id()),
+            material: None,
+            name: "Water".into(),
+            transform: Default::default(),
+        };
+        assert!(transparent_object(&object, None));
+        let opaque = gana_core::SceneObject {
+            material: Some(material),
+            ..object
+        };
+        assert!(!transparent_object(&opaque, None));
+    }
 
     #[test]
     fn object_alpha_overrides_mesh_materials() {

@@ -308,11 +308,11 @@ Scene.water_wave_at samples the existing WaterWaves field in each water object's
 
 water_wave_mesh samples the same wave field into an upward-facing grid with analytic normals. The caller selects 1 to 128 segments per side. The mesh is a transient rendering result and does not retain the planar water identity.
 
-The Windows editor can preview a selected water surface with Toggle selected water wave preview in Ctrl+P. The preview uses a fixed two-wave preset and a transient 24-segment grid. It stops on edits, undo, redo and Play. The scene retains its planar water identity and the preview settings are not saved. The preview is opaque and its shadow remains planar.
+The Windows editor can preview a selected water surface with Toggle selected water wave preview in Ctrl+P. The preview uses a fixed two-wave preset and a transient 24-segment grid. It stops on edits, undo, redo and Play. The scene retains its planar water identity and the preview settings are not saved. The default Windows water preview is translucent and does not cast a shadow.
 
 PlaySession uses the shared gentle wave preset for water queries. Wave time advances only by successful fixed simulation ticks, including explicit paused steps. Session callers can replace the wave field without changing the scene. The runtime exposes the wave field and time for rendering integrations. Full fluid simulation remains open.
 
-The Windows play and exported-player renderer samples the play session's wave field and simulation time. Visible water instances share one transient local mesh per draw. Pausing freezes the waves and stepping advances them. The surface remains opaque and its shadow remains planar.
+The Windows play and exported-player renderer samples the play session's wave field and simulation time. Visible water instances share one transient local mesh per draw. Pausing freezes the waves and stepping advances them. The default surface is translucent and does not cast a shadow.
 
 WaterSurfaceIndex snapshots water transforms for repeated queries. Rebuild the index after moving water objects or their parents. The index preserves the same hit selection as direct scene queries. Run cargo run --release -p gana_core --example water_bench for a synthetic comparison.
 
@@ -325,3 +325,5 @@ Scene format 41 stores optional box buoyancy settings. Older scenes load with bu
 Select a dynamic box and use Toggle box buoyancy in Ctrl+P to enable water forces. Increase or Decrease box water density ratio changes the ratio by 0.25. Toggle box water drag switches between zero and 2 per second. These edits support undo and save with the scene.
 
 WaterSurfaceIndex.submerged_fraction clips segments against finite water volumes and merges overlapping intervals. Vertical local segments use an exact wave height. Other segments use 16 subdivisions and bisection to approximate wave crossings. Box buoyancy uses this fraction, including when the box extends below the water volume. Narrow crossings between samples can be missed.
+
+Windows water defaults to 0.65 opacity in the rendering pass. Explicit object material overrides retain their own opacity. Water is sorted with other transparent objects and the default surface does not cast shadows. Object-center sorting can still produce artifacts at intersections. Refraction remains open.
