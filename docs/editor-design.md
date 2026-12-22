@@ -182,3 +182,5 @@ The particle Motion tab exposes inherited emitter velocity from 0 to 2. A value 
 The particle Setup tab exposes an emission radius from 0 to 10000 world units. Zero preserves point emission and its random sequence. Positive radii sample uniformly within a sphere using the seeded generator. Scene format 38 stores nonzero radii and older scenes default to zero.
 
 Select an imported mesh and search Bake top decal on selected mesh in Ctrl+P. The editor bakes a small dark top-facing decal as a child mesh. It follows the source transform and supports undo. This preset can fail when no facing surface overlaps its projector. Live projection and editing the projector remain open.
+
+Bake decal at view center casts the camera center ray onto the selected imported mesh. The projector is aligned to the view and uses a one-unit square footprint. The bake is stored in the source object's local space and follows its transform. Misses and singular transforms leave the scene unchanged. Projection and surface offset are evaluated in world space.

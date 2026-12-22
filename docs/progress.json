@@ -3305,6 +3305,11 @@
             "evidence": "crates/gana_editor/src/windows.rs#--decal-smoke-test"
           },
           {
+            "name": "Bake view-aligned decals onto transformed meshes",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--view-decal-smoke-test"
+          },
+          {
             "name": "Implement, test and document Decals",
             "status": "todo"
           }

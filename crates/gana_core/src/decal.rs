@@ -138,13 +138,24 @@ pub struct DecalBakeSettings {
 
 /// Bake a local-space decal mesh that can be parented to the source object.
 pub fn bake_decal(source: &Mesh, settings: &DecalBakeSettings) -> Result<Mesh, String> {
+    bake_decal_transformed(source, Affine::default(), settings)
+}
+
+/// Project in world space and return a mesh in the source object's local space.
+pub fn bake_decal_transformed(
+    source: &Mesh,
+    world: Affine,
+    settings: &DecalBakeSettings,
+) -> Result<Mesh, String> {
+    let inverse = world.inverse().ok_or("Singular decal source")?;
+    let local_normals = inverse.normal_transform().ok_or("Singular decal source")?;
     if !settings.surface_offset.is_finite() || !(0. ..=0.1).contains(&settings.surface_offset) {
         return Err("Invalid decal surface offset".into());
     }
     settings.material.validate()?;
     let geometry = project_decal(
         source,
-        Affine::default(),
+        world,
         settings.projector,
         settings.half_size,
         settings.min_facing,
@@ -157,11 +168,27 @@ pub fn bake_decal(source: &Mesh, settings: &DecalBakeSettings) -> Result<Mesh, S
         .positions
         .into_iter()
         .zip(&geometry.normals)
-        .map(|(p, n)| std::array::from_fn(|i| p[i] + n[i] * settings.surface_offset))
+        .map(|(p, n)| {
+            inverse.point(std::array::from_fn(|i| {
+                p[i] + n[i] * settings.surface_offset
+            }))
+        })
         .collect();
+    let normals = geometry
+        .normals
+        .into_iter()
+        .map(|n| {
+            let n = local_normals.vector(n);
+            let length = n.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if !length.is_finite() || length <= 1e-8 {
+                return Err("Invalid decal normal".to_string());
+            }
+            Ok(n.map(|v| v / length))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let slots = vec![0; geometry.triangles.len()];
     let mesh = Mesh::new(positions, geometry.triangles)?
-        .with_vertex_normals(geometry.normals)?
+        .with_vertex_normals(normals)?
         .with_materials(vec![settings.material], slots)?;
     // Mesh UVs are stored with texture bindings. White preserves the material factor.
     let texture = match &settings.texture {
@@ -210,6 +237,47 @@ mod tests {
         assert!(bake_decal(&source, &settings).is_err());
         settings.surface_offset = f32::NAN;
         assert!(bake_decal(&source, &settings).is_err());
+    }
+
+    #[test]
+    fn world_projection_bakes_back_to_scaled_source_space() {
+        let source = Mesh::new(
+            vec![[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let world = Affine::from_transform(&crate::Transform {
+            position: [4., 2., 3.],
+            scale: [2., 3., 0.5],
+            ..Default::default()
+        });
+        let settings = DecalBakeSettings {
+            projector: Affine {
+                translation: [4., 2., 3.],
+                ..Default::default()
+            },
+            half_size: [0.5, 0.5, 1.],
+            min_facing: 0.5,
+            surface_offset: 0.01,
+            triangle_limit: 20,
+            material: Default::default(),
+            texture: None,
+        };
+        let baked = bake_decal_transformed(&source, world, &settings).unwrap();
+        for p in baked.vertices() {
+            let p = world.point(*p);
+            assert!((p[2] - 3.01).abs() < 1e-5);
+            assert!((p[0] - 4.).abs() <= 0.5001);
+        }
+        assert!(bake_decal_transformed(
+            &source,
+            Affine {
+                basis: [[0.; 3]; 3],
+                ..Default::default()
+            },
+            &settings
+        )
+        .is_err());
     }
 
     #[test]

@@ -55,6 +55,7 @@ pub enum Command {
     PreviewSelectedAudio,
     NextEmbeddedAudio,
     BakeTopDecal,
+    BakeViewDecal,
     ShowParticleInspector,
     ToggleParticleEmitter,
     ToggleParticleAutostart,
@@ -284,7 +285,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 278] = [
+pub const COMMANDS: [(Command, &str, &str); 279] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -370,6 +371,7 @@ pub const COMMANDS: [(Command, &str, &str); 278] = [
         "",
     ),
     (Command::BakeTopDecal, "Bake top decal on selected mesh", ""),
+    (Command::BakeViewDecal, "Bake decal at view center", ""),
     (
         Command::ShowParticleInspector,
         "Edit selected particle inspector",
@@ -3111,6 +3113,80 @@ impl Editor {
         }
     }
 
+    /// Project a decal at the camera's center ray onto the selected mesh.
+    pub fn bake_view_decal(&mut self) {
+        let result = (|| -> Result<Scene, String> {
+            if self.scene.objects.len() >= 100_000 {
+                return Err("Scene object limit reached".into());
+            }
+            let index = self.selected.ok_or("Select an imported mesh first")?;
+            let object = self
+                .scene
+                .objects
+                .get(index)
+                .ok_or("Select an imported mesh first")?;
+            let mesh = object
+                .mesh
+                .and_then(|id| self.scene.asset(id))
+                .ok_or("Select an imported mesh first")?;
+            let world = *self
+                .scene
+                .world_transforms()?
+                .get(index)
+                .ok_or("Missing object transform")?;
+            let inverse = world.inverse().ok_or("Singular mesh transform")?;
+            let (right, up, forward) = self.camera.basis();
+            let distance = mesh
+                .mesh
+                .ray_hit(
+                    inverse.point(self.camera.position.array()),
+                    inverse.vector(forward.array()),
+                )
+                .ok_or("Aim the center of the view at the selected mesh")?;
+            let center = self.camera.position + forward * distance;
+            let settings = gana_core::DecalBakeSettings {
+                projector: Affine {
+                    basis: [right.array(), up.array(), (forward * -1.).array()],
+                    translation: center.array(),
+                },
+                half_size: [0.5, 0.5, 0.25],
+                min_facing: 0.25,
+                surface_offset: 0.002,
+                triangle_limit: 20_000,
+                material: Material {
+                    base_color: [0.12, 0.12, 0.12, 1.],
+                    ..Default::default()
+                },
+                texture: None,
+            };
+            let baked = gana_core::bake_decal_transformed(&mesh.mesh, world, &settings)?;
+            let asset = MeshAsset::new("View decal".into(), baked)?;
+            let mut next = self.scene.clone();
+            let id = next.next_id().ok_or("No object IDs available")?;
+            let mesh_id = next.add_asset(asset)?;
+            next.objects.push(SceneObject {
+                id,
+                parent: Some(object.id),
+                mesh: Some(mesh_id),
+                material: None,
+                name: self.unique_name("View decal"),
+                transform: Transform::default(),
+            });
+            next.world_transforms()?;
+            Ok(next)
+        })();
+        match result {
+            Ok(scene) => {
+                self.checkpoint();
+                self.scene = scene;
+                self.selected = Some(self.scene.objects.len() - 1);
+                self.reveal_selection();
+                self.status = "View decal baked as child mesh".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
     pub fn import_asset(&mut self, asset: MeshAsset) {
         self.import_with_source(asset, None);
     }
@@ -5516,6 +5592,39 @@ mod tests {
         assert_eq!(editor.scene.particle_emitters[0], original);
         editor.toggle_particle_emitter();
         assert!(editor.scene.particle_emitters.is_empty());
+    }
+
+    #[test]
+    fn view_decal_hits_selected_scaled_mesh_and_undoes() {
+        let mut editor = Editor::default();
+        let mesh = gana_core::Mesh::new(
+            vec![[-2., -2., 0.], [2., -2., 0.], [0., 2., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        editor.import_asset(MeshAsset::new("Wall".into(), mesh).unwrap());
+        let index = editor.selected.unwrap();
+        editor.scene.objects[index].transform = Transform {
+            position: [4., 2., 3.],
+            scale: [2., 3., 0.5],
+            ..Default::default()
+        };
+        editor.camera.position = V3(4., 2., 8.);
+        editor.camera.yaw = std::f32::consts::PI;
+        editor.camera.pitch = 0.;
+        let before = editor.scene.clone();
+        editor.bake_view_decal();
+        assert_eq!(editor.scene.objects.len(), before.objects.len() + 1);
+        assert_eq!(
+            editor.scene.objects.last().unwrap().parent,
+            Some(before.objects[index].id)
+        );
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.selected = Some(index);
+        editor.camera.yaw = 0.;
+        editor.bake_view_decal();
+        assert_eq!(editor.scene, before);
     }
 
     #[test]

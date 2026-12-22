@@ -2013,6 +2013,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ShowAudioInspector => e.show_audio_inspector(),
         Command::NextEmbeddedAudio => e.next_embedded_audio(),
         Command::BakeTopDecal => e.bake_top_decal(),
+        Command::BakeViewDecal => e.bake_view_decal(),
         Command::ShowParticleInspector => e.show_particle_inspector(),
         Command::ToggleParticleEmitter => e.toggle_particle_emitter(),
         Command::ToggleParticleSprite => e.toggle_particle_sprite(),
@@ -4188,7 +4189,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 win.smoke_error = Some("Particle inspector is hidden".into());
                             }
                         }
-                        if std::env::args().any(|a| a == "--decal-smoke-test") {
+                        if std::env::args().any(|a| a == "--decal-smoke-test" || a == "--view-decal-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
                             let vh = (h - TOP - BOTTOM).max(1);
@@ -5475,6 +5476,7 @@ pub fn run() -> Result<(), String> {
     let obj_smoke = std::env::args().any(|a| a == "--obj-smoke-test");
     let audio_zone_smoke = std::env::args().any(|a| a == "--audio-zone-smoke-test");
     let decal_smoke = std::env::args().any(|a| a == "--decal-smoke-test");
+    let view_decal_smoke = std::env::args().any(|a| a == "--view-decal-smoke-test");
     let particle_sprite_smoke = std::env::args().any(|a| a == "--particle-sprite-smoke-test");
     let particle_preview_smoke = std::env::args().any(|a| a == "--particle-preview-smoke-test");
     let particle_smoke = std::env::args().any(|a| a == "--particle-smoke-test");
@@ -5947,7 +5949,7 @@ pub fn run() -> Result<(), String> {
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
     }
-    if decal_smoke {
+    if decal_smoke || view_decal_smoke {
         let mesh = gana_core::Mesh::new(
             vec![[-2., 0., -2.], [2., 0., -2.], [2., 0., 2.], [-2., 0., 2.]],
             vec![[0, 2, 1], [0, 3, 2]],
@@ -5955,8 +5957,10 @@ pub fn run() -> Result<(), String> {
         editor.import_asset(gana_core::MeshAsset::new("Smoke plane".into(), mesh)?);
         let index = editor.selected.ok_or("No smoke plane")?;
         editor.scene.objects[index].transform.position = [4., 1., 0.];
-        editor.bake_top_decal();
-        if editor.scene.objects.len() < 3 {
+        if decal_smoke {
+            editor.bake_top_decal();
+        }
+        if editor.scene.objects.len() < 2 {
             return Err("Could not bake smoke decal".into());
         }
         let position = V3(7., 5., 5.);
@@ -5964,6 +5968,18 @@ pub fn run() -> Result<(), String> {
         editor.camera.position = position;
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
+        if view_decal_smoke {
+            editor.selected = Some(index);
+            editor.bake_view_decal();
+            if editor
+                .scene
+                .objects
+                .last()
+                .is_none_or(|o| o.parent != Some(editor.scene.objects[index].id))
+            {
+                return Err("Could not bake view smoke decal".into());
+            }
+        }
     }
     if particle_inspector_smoke {
         editor.add_cube();
@@ -6266,6 +6282,7 @@ pub fn run() -> Result<(), String> {
             || obj_smoke
             || audio_zone_smoke
             || decal_smoke
+            || view_decal_smoke
             || particle_sprite_smoke
             || particle_preview_smoke
             || particle_smoke
