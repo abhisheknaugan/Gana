@@ -373,3 +373,5 @@ Add cinematic marker at preview time creates a named cue on the camera track. Ed
 Save cinematic timeline and Load cinematic timeline in Ctrl+P use .gana-cinematic files containing the camera keys and markers. Loading validates the whole file before replacing the editor track. Standalone camera loads clear markers.
 
 Play cinematic timeline in Ctrl+P starts a play session using the authored track. Crossed markers appear in the status line. Stop cinematic camera returns to the player camera. Stop Play ends the session. The final cinematic pose holds until the camera is stopped.
+
+Edit last camera key roll degrees in Ctrl+P rotates the final key around its forward axis. Values from -180 to 180 degrees are accepted. The key position and forward direction remain unchanged.

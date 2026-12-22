@@ -344,7 +344,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 366] = [
+pub static COMMANDS: [(Command, &str, &str); 367] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -679,6 +679,11 @@ pub static COMMANDS: [(Command, &str, &str); 366] = [
     (
         Command::EditCameraSequence(2),
         "Edit last camera key field of view",
+        "",
+    ),
+    (
+        Command::EditCameraSequence(3),
+        "Edit last camera key roll degrees",
         "",
     ),
     (
@@ -5079,6 +5084,15 @@ impl Editor {
                 0 => self.camera_preview_time.min(key.time),
                 1 => key.time,
                 2 => f64::from(key.vertical_fov),
+                3 => {
+                    let mut camera = Camera::default();
+                    camera.apply_cinematic_pose(gana_runtime::CinematicPose {
+                        position: key.position,
+                        rotation: key.rotation,
+                        vertical_fov: key.vertical_fov,
+                    });
+                    f64::from(camera.roll.to_degrees())
+                }
                 _ => {
                     self.status = "Invalid camera sequence field".into();
                     return;
@@ -5762,6 +5776,22 @@ impl Editor {
                     return;
                 }
                 2 => key.vertical_fov = value as f32,
+                3 if value.is_finite() && (-180. ..=180.).contains(&value) => {
+                    let mut camera = Camera::default();
+                    camera.apply_cinematic_pose(gana_runtime::CinematicPose {
+                        position: key.position,
+                        rotation: key.rotation,
+                        vertical_fov: key.vertical_fov,
+                    });
+                    camera.roll = (value as f32).to_radians();
+                    match camera.rotation() {
+                        Ok(rotation) => key.rotation = rotation,
+                        Err(error) => {
+                            self.status = error;
+                            return;
+                        }
+                    }
+                }
                 _ => {
                     self.status = "Invalid camera sequence field".into();
                     return;
@@ -7758,6 +7788,25 @@ mod tests {
         assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
         editor.delete();
         assert!(editor.scene.mesh_ray_colliders.is_empty());
+    }
+
+    #[test]
+    fn camera_key_roll_edit_preserves_forward_and_validates() {
+        let mut editor = Editor::default();
+        editor.capture_camera_key();
+        let original = editor.camera_keys[0].rotation.rotate_vector([0., 0., 1.]);
+        editor.begin_edit(Field::CameraSequence(3));
+        editor.edit.as_mut().unwrap().text = "90".into();
+        editor.commit_edit();
+        let key = editor.camera_keys[0];
+        let forward = key.rotation.rotate_vector([0., 0., 1.]);
+        assert!((V3::from(original) - V3::from(forward)).length() < 1e-5);
+        editor.preview_camera_sequence_at(0.);
+        assert!((editor.camera.roll - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        editor.begin_edit(Field::CameraSequence(3));
+        editor.edit.as_mut().unwrap().text = "NaN".into();
+        editor.commit_edit();
+        assert_eq!(editor.camera_keys[0].rotation, key.rotation);
     }
 
     #[test]
