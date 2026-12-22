@@ -4206,6 +4206,11 @@
             "evidence": "crates/gana_runtime/src/network_integration.rs#predicted_player_reconciles_over_udp_server"
           },
           {
+            "name": "Coordinate multiple players in one scene simulation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_world.rs#shared_world_steps_once_for_multiple_players"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }

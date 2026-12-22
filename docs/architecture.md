@@ -975,3 +975,5 @@ PlayerSnapshot serializes tick, processed input, position, vertical velocity and
 PlayerPrediction quantizes input before local simulation and rejects stale authoritative ticks. Reconciliation replays unacknowledged inputs using the caller's deterministic movement step.
 
 A loopback integration test sends predicted inputs through the UDP router, advances authority and reconciles returned player snapshots. It covers one player in an isolated scene.
+
+MultiplayerWorld steps each character against the same start-of-tick scene collision state, then advances the shared scene once. Characters do not yet collide with each other. World graph events run once per tick.

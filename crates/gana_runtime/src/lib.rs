@@ -31,6 +31,7 @@ mod memory;
 mod mesh_collision;
 mod mesh_lod;
 mod morph;
+mod multiplayer_world;
 mod navigation;
 mod network_debug;
 mod network_input;
@@ -111,6 +112,7 @@ pub use memory::{MemoryKind, MemoryReservation, MemorySnapshot, MemoryTracker, M
 pub use mesh_collision::MeshCollision;
 pub use mesh_lod::MeshLodSelector;
 pub use morph::morph_vertices;
+pub use multiplayer_world::{MultiplayerWorld, WorldStep};
 pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
     NavObstacles, NavPath, NavPoint,

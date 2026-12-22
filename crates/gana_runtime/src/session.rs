@@ -665,6 +665,15 @@ impl PlaySession {
         )
     }
 
+    pub(crate) fn step_world_character(
+        &self,
+        character: &mut crate::Character,
+        input: crate::InputFrame,
+    ) -> Result<(), String> {
+        let dynamic = self.dynamics.as_ref().map(CollisionWorld::dynamic_queries);
+        self.step_character(character, dynamic.as_ref(), input, 1. / 60.)
+    }
+
     fn step_dynamics(
         &self,
         dynamics: &mut BoxDynamics,

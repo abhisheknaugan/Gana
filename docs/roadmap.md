@@ -447,3 +447,5 @@ Authoritative player movement has a bounded snapshot codec.
 Player prediction supports ordered snapshot reconciliation and wire-quantized input.
 
 An end-to-end loopback test verifies single-player authority and prediction reconciliation.
+
+A shared world coordinates multiple player inputs and snapshots. Inter-player collisions and player-specific graph interactions remain open.

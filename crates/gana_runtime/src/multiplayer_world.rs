@@ -1,0 +1,170 @@
+use crate::{
+    BoxCollider, Character, InputFrame, InputInbox, NetworkInput, PlaySession, PlayerId,
+    PlayerSnapshot, PlayerState,
+};
+use gana_core::Scene;
+use std::collections::BTreeMap;
+
+const MAX_PLAYERS: usize = 1024;
+
+#[derive(Clone)]
+struct Player {
+    character: Character,
+    input: InputInbox,
+}
+
+/// One shared scene simulation with separately controlled characters.
+/// Characters collide with scene geometry, currently not with each other.
+pub struct MultiplayerWorld {
+    session: PlaySession,
+    players: BTreeMap<PlayerId, Player>,
+    tick: u64,
+    input_timeout: u32,
+}
+
+pub struct WorldStep {
+    pub tick: u64,
+    pub players: Vec<(PlayerId, PlayerSnapshot)>,
+    pub graph_signals: Vec<u32>,
+    pub triggers: Vec<crate::TriggerEvent>,
+    pub cinematic_events: Vec<crate::TimelineEvent>,
+    pub audio_interactions: Vec<u64>,
+}
+
+impl MultiplayerWorld {
+    pub fn new(
+        scene: &Scene,
+        colliders: &[BoxCollider],
+        input_timeout: u32,
+    ) -> Result<Self, String> {
+        InputInbox::new(input_timeout)?;
+        Ok(Self {
+            session: PlaySession::new_with_colliders(scene, [0.; 3], colliders)?,
+            players: BTreeMap::new(),
+            tick: 0,
+            input_timeout,
+        })
+    }
+    pub fn join(&mut self, id: PlayerId, spawn: [f32; 3]) -> Result<(), String> {
+        if id.0 == 0 || self.players.contains_key(&id) || self.players.len() >= MAX_PLAYERS {
+            return Err("Invalid or duplicate world player".into());
+        }
+        self.players.insert(
+            id,
+            Player {
+                character: Character::new(spawn)?,
+                input: InputInbox::new(self.input_timeout)?,
+            },
+        );
+        Ok(())
+    }
+    pub fn leave(&mut self, id: PlayerId) -> bool {
+        self.players.remove(&id).is_some()
+    }
+    pub fn receive(&mut self, id: PlayerId, input: NetworkInput) -> Result<bool, String> {
+        self.players
+            .get_mut(&id)
+            .ok_or("Unknown world player")?
+            .input
+            .receive(input)
+    }
+    pub fn player(&self, id: PlayerId) -> Option<&Character> {
+        self.players.get(&id).map(|p| &p.character)
+    }
+
+    /// Step characters against the start-of-tick scene, then advance the
+    /// shared scene once. Inputs are committed only after simulation succeeds.
+    pub fn tick(&mut self) -> Result<WorldStep, String> {
+        let tick = self.tick.checked_add(1).ok_or("World tick exhausted")?;
+        let mut players = self.players.clone();
+        let mut snapshots = Vec::with_capacity(players.len());
+        for (&id, player) in &mut players {
+            let input = player.input.tick();
+            self.session
+                .step_world_character(&mut player.character, input)?;
+            let state = PlayerState {
+                tick,
+                processed_input: player.input.processed_sequence(),
+                character: player.character.clone(),
+            };
+            snapshots.push((id, PlayerSnapshot::from(&state)));
+        }
+        self.session.advance_network_tick(InputFrame::default())?;
+        self.players = players;
+        self.tick = tick;
+        Ok(WorldStep {
+            tick,
+            players: snapshots,
+            graph_signals: self.session.drain_graph_signals(),
+            triggers: self.session.drain_trigger_events(),
+            cinematic_events: self.session.drain_cinematic_events(),
+            audio_interactions: self.session.drain_audio_interactions(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ExecLink, ExecPort, Graph, GraphNode, NodeKind};
+
+    #[test]
+    fn shared_world_steps_once_for_multiple_players() {
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::Tick,
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::Emit(7),
+                },
+            ],
+            exec: vec![ExecLink {
+                from: 1,
+                port: ExecPort::Next,
+                to: 2,
+            }],
+            data: vec![],
+        };
+        let scene = Scene {
+            visual_graph: Some(graph.encode().unwrap()),
+            ..Default::default()
+        };
+        let mut world = MultiplayerWorld::new(&scene, &[], 2).unwrap();
+        world.join(PlayerId(1), [0.; 3]).unwrap();
+        world.join(PlayerId(2), [10., 0., 0.]).unwrap();
+        assert!(world.join(PlayerId(1), [0.; 3]).is_err());
+        world
+            .receive(
+                PlayerId(1),
+                NetworkInput {
+                    sequence: 1,
+                    frame: InputFrame {
+                        movement: [1., 0.],
+                        ..Default::default()
+                    },
+                },
+            )
+            .unwrap();
+        let step = world.tick().unwrap();
+        assert_eq!(step.graph_signals, [7]);
+        assert_eq!(step.players.len(), 2);
+        assert_eq!(step.players[0].1.processed_input, 1);
+        assert_eq!(step.players[1].1.processed_input, 0);
+        assert!(step.players[0].1.position[0] > 0.);
+        assert_eq!(step.players[1].1.position[0], 10.);
+        assert!(world.leave(PlayerId(2)));
+        assert!(world
+            .receive(
+                PlayerId(2),
+                NetworkInput {
+                    sequence: 1,
+                    frame: InputFrame::default()
+                }
+            )
+            .is_err());
+        assert_eq!(world.tick().unwrap().players.len(), 1);
+    }
+}
