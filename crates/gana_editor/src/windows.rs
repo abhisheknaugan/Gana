@@ -4340,6 +4340,27 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 }
                             }
                         }
+                        if std::env::args().any(|a| a == "--water-play-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let mut images = Vec::new();
+                            for _ in 0..2 {
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                                if let Some(play) = win.editor.play.as_mut() {
+                                    for _ in 0..3 { let _ = play.advance(0.1); }
+                                }
+                            }
+                            let changed = images[0].as_chunks::<4>().0.iter().zip(images[1].as_chunks::<4>().0.iter())
+                                .filter(|(a,b)| a[..3] != b[..3]).count();
+                            println!("Water play smoke - {changed} pixels changed");
+                            if changed < 100 || glGetError() != 0 {
+                                win.smoke_error = Some("Play water did not render".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--water-wave-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
@@ -5659,6 +5680,7 @@ pub fn run() -> Result<(), String> {
     let decal_smoke = std::env::args().any(|a| a == "--decal-smoke-test");
     let view_decal_smoke = std::env::args().any(|a| a == "--view-decal-smoke-test");
     let water_wave_smoke = std::env::args().any(|a| a == "--water-wave-smoke-test");
+    let water_play_smoke = std::env::args().any(|a| a == "--water-play-smoke-test");
     let particle_sprite_smoke = std::env::args().any(|a| a == "--particle-sprite-smoke-test");
     let particle_preview_smoke = std::env::args().any(|a| a == "--particle-preview-smoke-test");
     let particle_smoke = std::env::args().any(|a| a == "--particle-smoke-test");
@@ -6192,6 +6214,15 @@ pub fn run() -> Result<(), String> {
             editor.selected = Some(index);
         }
     }
+    if water_play_smoke {
+        editor.add_water();
+        editor.play = Some(gana_runtime::PlaySession::new(&editor.scene, [0., 1., 0.])?);
+        let position = V3(10., 9., 12.);
+        let direction = (V3(0., 0.5, 0.) - position).unit();
+        editor.camera.position = position;
+        editor.camera.yaw = direction.0.atan2(direction.2);
+        editor.camera.pitch = direction.1.asin();
+    }
     if water_wave_smoke {
         editor.add_water();
         editor.toggle_water_preview();
@@ -6510,6 +6541,7 @@ pub fn run() -> Result<(), String> {
             || decal_smoke
             || view_decal_smoke
             || water_wave_smoke
+            || water_play_smoke
             || particle_sprite_smoke
             || particle_preview_smoke
             || particle_smoke

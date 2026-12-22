@@ -212,3 +212,5 @@ Scene format 40 stores each distinct particle sprite image once and references i
 The particle inspector Color tab provides shape, Import and Clear buttons. Import opens the PNG picker. Clear restores the procedural sprite without changing other emitter settings.
 
 The Windows editor can preview a selected water surface with Toggle selected water wave preview in Ctrl+P. The preview uses a fixed two-wave preset and a transient 24-segment grid. It stops on edits, undo, redo and Play. The scene retains its planar water identity and the preview settings are not saved. The preview is opaque and its shadow remains planar.
+
+The Windows play and exported-player renderer samples the play session's wave field and simulation time. Visible water instances share one transient local mesh per draw. Pausing freezes the waves and stepping advances them. The surface remains opaque and its shadow remains planar.

@@ -877,3 +877,5 @@ water_wave_mesh samples the same wave field into an upward-facing grid with anal
 The Windows editor can preview a selected water surface with Toggle selected water wave preview in Ctrl+P. The preview uses a fixed two-wave preset and a transient 24-segment grid. It stops on edits, undo, redo and Play. The scene retains its planar water identity and the preview settings are not saved. The preview is opaque and its shadow remains planar.
 
 PlaySession uses the shared gentle wave preset for water queries. Wave time advances only by successful fixed simulation ticks, including explicit paused steps. Session callers can replace the wave field without changing the scene. The runtime exposes the wave field and time for rendering integrations. Runtime water rendering and buoyancy remain open.
+
+The Windows play and exported-player renderer samples the play session's wave field and simulation time. Visible water instances share one transient local mesh per draw. Pausing freezes the waves and stepping advances them. The surface remains opaque and its shadow remains planar.

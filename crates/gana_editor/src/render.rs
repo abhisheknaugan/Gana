@@ -1115,9 +1115,19 @@ fn world(
         }
         normal_preview::disable();
     }
+    // All water instances share the same local wave field for this frame.
+    let play_water_mesh = e.play.as_ref().and_then(|play| {
+        visible
+            .iter()
+            .any(|&(i, _)| e.render_scene().objects[i].mesh == Some(gana_core::water_mesh_id()))
+            .then(|| gana_core::water_wave_mesh(play.water_waves(), play.water_seconds(), 24).ok())
+            .flatten()
+    });
     // Keep overrides and the selection outline on the individual drawing path.
     let groups = instancing::groups(visible.iter().filter_map(|&(i, asset)| {
         if terrain.contains_key(&i)
+            || play_water_mesh.is_some()
+                && e.render_scene().objects[i].mesh == Some(gana_core::water_mesh_id())
             || e.water_preview
                 .as_ref()
                 .is_some_and(|p| p.object == e.render_scene().objects[i].id)
@@ -1179,6 +1189,14 @@ fn world(
                 .material
                 .unwrap_or(preview.mesh.materials()[0]);
             draw_water_preview(&preview.mesh, material, light, shadow);
+        } else if let Some(mesh) = play_water_mesh
+            .as_ref()
+            .filter(|_| e.render_scene().objects[i].mesh == Some(gana_core::water_mesh_id()))
+        {
+            let material = e.render_scene().objects[i]
+                .material
+                .unwrap_or(mesh.materials()[0]);
+            draw_water_preview(mesh, material, light, shadow);
         } else if let Some(tiles) = terrain.get(&i) {
             for tile in tiles {
                 if frustum.intersects(tile.mesh.bounds(), *transform) {
