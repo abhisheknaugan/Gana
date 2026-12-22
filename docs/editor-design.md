@@ -232,3 +232,5 @@ The editor displays the authored camera as a wireframe frustum outside Play. The
 Capture camera sequence key records the editor view at one-second intervals in a temporary sequence. Preview camera sequence midpoint samples the track. Cycle camera sequence interpolation selects linear, smooth or cubic. Clear camera sequence discards the temporary keys. The preview currently uses the editor's fixed field of view and does not preserve roll.
 
 Save camera sequence and Load camera sequence in Ctrl+P use standalone .gana-camera files. Loading validates the entire file before replacing the current keys. These files are independent of the scene save.
+
+Use Preview camera sequence at time to scrub in seconds. Edit last camera key time and Edit last camera key field of view change the final key after validation. The viewport still uses a fixed field of view.

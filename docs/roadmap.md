@@ -359,3 +359,5 @@ Scene camera position and angles can be edited numerically in Ctrl+P. Angle fiel
 CameraSequence encodes and decodes a versioned standalone camera file with time, position, quaternion rotation, vertical field of view and interpolation. Invalid keys and oversized files are rejected.
 
 Ctrl+P can capture camera sequence keys from the editor view, cycle interpolation, preview the midpoint and clear the temporary sequence. Scene persistence and full playback remain open.
+
+Use Preview camera sequence at time to scrub in seconds. Edit last camera key time and Edit last camera key field of view change the final key after validation. The viewport still uses a fixed field of view.

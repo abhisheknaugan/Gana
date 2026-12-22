@@ -2163,6 +2163,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleInteractionPrompt => e.toggle_player_hud(true),
         Command::SetPlayerStart => e.set_player_start(false),
         Command::ClearPlayerStart => e.set_player_start(true),
+        Command::EditCameraSequence(channel) => e.begin_edit(Field::CameraSequence(channel)),
         Command::SaveCameraSequence => camera_sequence_dialog(hwnd, e, true),
         Command::LoadCameraSequence => camera_sequence_dialog(hwnd, e, false),
         Command::CaptureCameraKey => e.capture_camera_key(),

@@ -3806,6 +3806,11 @@
             "name": "Save and load editor camera sequence files",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#camera_sequence_editor_round_trip_preserves_state_on_failure"
+          },
+          {
+            "name": "Scrub and validate camera sequence key values",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#camera_sequence_numeric_edits_validate_and_scrub"
           }
         ]
       },

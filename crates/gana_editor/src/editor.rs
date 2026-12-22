@@ -99,6 +99,7 @@ pub enum Command {
     EditAudioZone(usize),
     SetPlayerStart,
     ClearPlayerStart,
+    EditCameraSequence(usize),
     SaveCameraSequence,
     LoadCameraSequence,
     CaptureCameraKey,
@@ -334,7 +335,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 354] = [
+pub static COMMANDS: [(Command, &str, &str); 357] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -631,6 +632,21 @@ pub static COMMANDS: [(Command, &str, &str); 354] = [
     (Command::EditAudioZone(3), "Edit audio zone feedback", ""),
     (Command::SetPlayerStart, "Set player start from view", ""),
     (Command::ClearPlayerStart, "Clear player start", ""),
+    (
+        Command::EditCameraSequence(0),
+        "Preview camera sequence at time",
+        "",
+    ),
+    (
+        Command::EditCameraSequence(1),
+        "Edit last camera key time",
+        "",
+    ),
+    (
+        Command::EditCameraSequence(2),
+        "Edit last camera key field of view",
+        "",
+    ),
     (Command::SaveCameraSequence, "Save camera sequence", ""),
     (Command::LoadCameraSequence, "Load camera sequence", ""),
     (Command::CaptureCameraKey, "Capture camera sequence key", ""),
@@ -1145,6 +1161,7 @@ pub enum Field {
     DecalTint(usize),
     DecalSurface(usize),
     SceneCamera(usize),
+    CameraSequence(usize),
     UiText,
     UiImageId,
     UiValue(usize),
@@ -1215,6 +1232,7 @@ pub struct Editor {
     pub water_wave_index: usize,
     pub particle_instances: Vec<gana_runtime::ParticleInstance>,
     pub particle_batches: Vec<gana_runtime::ParticleBatch>,
+    pub camera_preview_time: f64,
     pub camera_keys: Vec<gana_runtime::CameraKey>,
     pub camera_interpolation: gana_runtime::CameraInterpolation,
     pub play_rig: gana_runtime::CameraRig,
@@ -1320,6 +1338,7 @@ impl Default for Editor {
             water_wave_index: 0,
             particle_instances: Vec::new(),
             particle_batches: Vec::new(),
+            camera_preview_time: 0.,
             camera_keys: Vec::new(),
             camera_interpolation: gana_runtime::CameraInterpolation::Linear,
             play_rig: Default::default(),
@@ -2265,20 +2284,29 @@ impl Editor {
     pub fn load_camera_sequence(&mut self, text: &str) -> Result<(), String> {
         let sequence = gana_runtime::CameraSequence::decode(text)?;
         self.camera_keys = sequence.keys().to_vec();
+        self.camera_preview_time = 0.;
         self.camera_interpolation = sequence.interpolation();
         self.status = format!("Camera sequence loaded | {} keys", self.camera_keys.len());
         Ok(())
     }
 
     pub fn preview_camera_sequence(&mut self) {
+        let time = self.camera_keys.last().map_or(0., |key| key.time * 0.5);
+        self.preview_camera_sequence_at(time);
+    }
+
+    pub fn preview_camera_sequence_at(&mut self, time: f64) {
         let result =
             gana_runtime::CameraSequence::new(self.camera_keys.clone(), self.camera_interpolation)
                 .and_then(|sequence| {
-                    let time = sequence.duration() * 0.5;
+                    if !time.is_finite() || time < 0. || time > sequence.duration() {
+                        return Err("Camera preview time is outside the sequence".into());
+                    }
                     sequence.sample(time).map(|pose| (time, pose))
                 });
         match result {
             Ok((time, pose)) => {
+                self.camera_preview_time = time;
                 let direction = V3::from(pose.rotation.rotate_vector([0., 0., 1.]));
                 self.camera.position = V3::from(pose.position);
                 self.camera.yaw = direction.0.atan2(direction.2);
@@ -2301,6 +2329,7 @@ impl Editor {
 
     pub fn clear_camera_sequence(&mut self) {
         self.camera_keys.clear();
+        self.camera_preview_time = 0.;
         self.status = "Camera sequence cleared".into();
     }
 
@@ -4811,6 +4840,28 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if let Field::CameraSequence(channel) = field {
+            let Some(key) = self.camera_keys.last() else {
+                self.status = "Capture or load a camera sequence first".into();
+                return;
+            };
+            let value = match channel {
+                0 => self.camera_preview_time.min(key.time),
+                1 => key.time,
+                2 => f64::from(key.vertical_fov),
+                _ => {
+                    self.status = "Invalid camera sequence field".into();
+                    return;
+                }
+            };
+            self.edit = Some(Edit {
+                field,
+                text: value.to_string(),
+                replace: true,
+            });
+            self.status = "Edit camera sequence value (Enter to apply)".into();
+            return;
+        }
         if let Field::SceneCamera(channel) = field {
             let Some(camera) = self.scene.scene_camera else {
                 self.status = "Set a scene camera first".into();
@@ -5099,6 +5150,7 @@ impl Editor {
                 | Field::Audio(_)
                 | Field::AudioZone(_)
                 | Field::DecalSurface(_)
+                | Field::CameraSequence(_)
                 | Field::SceneCamera(_)
                 | Field::DecalTint(_)
                 | Field::ViewDecalSize(_)
@@ -5420,6 +5472,38 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if let Field::CameraSequence(channel) = edit.field {
+            let Ok(value) = edit.text.parse::<f64>() else {
+                self.status = "Invalid camera sequence value".into();
+                return;
+            };
+            if channel == 0 {
+                self.preview_camera_sequence_at(value);
+                return;
+            }
+            let mut keys = self.camera_keys.clone();
+            let Some(key) = keys.last_mut() else {
+                self.status = "Capture or load a camera sequence first".into();
+                return;
+            };
+            match channel {
+                1 => key.time = value,
+                2 => key.vertical_fov = value as f32,
+                _ => {
+                    self.status = "Invalid camera sequence field".into();
+                    return;
+                }
+            }
+            match gana_runtime::CameraSequence::new(keys, self.camera_interpolation) {
+                Ok(sequence) => {
+                    self.camera_keys = sequence.keys().to_vec();
+                    self.camera_preview_time = self.camera_preview_time.min(sequence.duration());
+                    self.status = "Camera sequence key updated".into();
+                }
+                Err(error) => self.status = error,
+            }
+            return;
+        }
         if let Field::SceneCamera(channel) = edit.field {
             let Some(mut camera) = self.scene.scene_camera else {
                 self.status = "Set a scene camera first".into();
@@ -7401,6 +7485,33 @@ mod tests {
         assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
         editor.delete();
         assert!(editor.scene.mesh_ray_colliders.is_empty());
+    }
+
+    #[test]
+    fn camera_sequence_numeric_edits_validate_and_scrub() {
+        let mut editor = Editor::default();
+        editor.camera.position = V3(0., 0., 0.);
+        editor.capture_camera_key();
+        editor.camera.position = V3(10., 0., 0.);
+        editor.capture_camera_key();
+        editor.begin_edit(Field::CameraSequence(1));
+        editor.edit.as_mut().unwrap().text = "2".into();
+        editor.commit_edit();
+        assert_eq!(editor.camera_keys[1].time, 2.);
+        editor.begin_edit(Field::CameraSequence(2));
+        editor.edit.as_mut().unwrap().text = "70".into();
+        editor.commit_edit();
+        assert_eq!(editor.camera_keys[1].vertical_fov, 70.);
+        editor.begin_edit(Field::CameraSequence(1));
+        editor.edit.as_mut().unwrap().text = "0".into();
+        editor.commit_edit();
+        assert_eq!(editor.camera_keys[1].time, 2.);
+        editor.begin_edit(Field::CameraSequence(0));
+        editor.edit.as_mut().unwrap().text = "1".into();
+        editor.commit_edit();
+        assert_eq!(editor.camera.position, V3(5., 0., 0.));
+        editor.preview_camera_sequence_at(f64::NAN);
+        assert_eq!(editor.camera.position, V3(5., 0., 0.));
     }
 
     #[test]

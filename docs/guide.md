@@ -218,3 +218,5 @@ The viewport Performance, Balanced and Quality presets use 8, 12 and 16 water re
 To check the authored camera marker on Windows, run cargo run -p gana_editor -- --scene-camera-smoke-test. The test compares viewport pixels with and without the marker.
 
 Use Capture camera sequence key in Ctrl+P to record the current view. Move the view and capture again to add another second. Preview camera sequence midpoint samples the track. Save camera sequence and Load camera sequence save or reopen a standalone .gana-camera file. The sequence is separate from the scene file.
+
+Use Preview camera sequence at time to scrub in seconds. Edit last camera key time and Edit last camera key field of view change the final key after validation. The viewport still uses a fixed field of view.
