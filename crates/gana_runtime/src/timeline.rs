@@ -143,6 +143,7 @@ impl CinematicTimeline {
 pub struct TimelinePlayer {
     time: f64,
     compensation: f64,
+    initial_markers_pending: bool,
     pub playing: bool,
     pub looping: bool,
 }
@@ -151,6 +152,7 @@ impl Default for TimelinePlayer {
         Self {
             time: 0.,
             compensation: 0.,
+            initial_markers_pending: true,
             playing: false,
             looping: false,
         }
@@ -166,9 +168,11 @@ impl TimelinePlayer {
         }
         self.time = time.clamp(0., timeline.duration);
         self.compensation = 0.;
+        self.initial_markers_pending = false;
         Ok(())
     }
-    /// Return markers crossed in (previous time, next time]. Seeking emits no markers.
+    /// Return crossed markers. The first advance includes time-zero markers.
+    /// Seeking emits no markers and suppresses initial markers.
     pub fn advance(
         &mut self,
         dt: f64,
@@ -198,6 +202,10 @@ impl TimelinePlayer {
             0
         };
         let mut events = Vec::new();
+        if self.initial_markers_pending {
+            let count = timeline.events.partition_point(|e| e.time == 0.);
+            events.extend_from_slice(&timeline.events[..count]);
+        }
         for cycle in 0..=cycles {
             let offset = cycle as f64 * timeline.duration;
             let first = timeline
@@ -225,6 +233,7 @@ impl TimelinePlayer {
                 self.playing = false;
             }
         }
+        self.initial_markers_pending = false;
         Ok(events)
     }
 }
@@ -234,6 +243,58 @@ mod tests {
     use super::*;
     use crate::{CameraInterpolation, CameraKey};
     use gana_core::Rotation;
+
+    #[test]
+    fn timeline_emits_initial_markers_once_and_seek_suppresses_them() {
+        let camera = CameraSequence::new(
+            vec![CameraKey {
+                time: 0.,
+                position: [0.; 3],
+                rotation: Rotation::default(),
+                vertical_fov: 45.,
+            }],
+            CameraInterpolation::Linear,
+        )
+        .unwrap();
+        let timeline = CinematicTimeline::new(
+            camera,
+            vec![
+                TimelineEvent {
+                    time: 0.,
+                    name: "start".into(),
+                },
+                TimelineEvent {
+                    time: 1.,
+                    name: "end".into(),
+                },
+            ],
+            1.,
+        )
+        .unwrap();
+        let mut player = TimelinePlayer {
+            playing: true,
+            looping: true,
+            ..Default::default()
+        };
+        assert!(player.advance(0., &timeline).unwrap().is_empty());
+        let names: Vec<_> = player
+            .advance(0.25, &timeline)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["start"]);
+        let names: Vec<_> = player
+            .advance(0.75, &timeline)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["end", "start"]);
+        assert!(player.advance(0.1, &timeline).unwrap().is_empty());
+        player.seek(0., &timeline).unwrap();
+        assert!(player.advance(0.1, &timeline).unwrap().is_empty());
+    }
     #[test]
     fn cinematic_timeline_file_round_trips_markers_and_camera() {
         let camera = CameraSequence::new(
