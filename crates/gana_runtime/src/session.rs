@@ -41,6 +41,8 @@ pub struct PlaySession {
     mesh_collision: crate::MeshCollision,
     graph: Option<(Program, GraphState)>,
     ui: Option<crate::UiTree>,
+    localization: Option<crate::LocalizationCatalog>,
+    locale: Option<String>,
     ui_events: VecDeque<crate::UiEvent>,
     pending_ui_clicks: VecDeque<u64>,
     graph_signals: Vec<u32>,
@@ -52,6 +54,14 @@ pub struct PlaySession {
 impl PlaySession {
     pub fn new(scene: &Scene, spawn: [f32; 3]) -> Result<Self, String> {
         scene.world_transforms()?;
+        let localization = scene
+            .localization_catalog
+            .as_deref()
+            .map(crate::LocalizationCatalog::decode)
+            .transpose()?;
+        let locale = localization
+            .as_ref()
+            .map(|catalog| catalog.fallback_locale().to_string());
         let mut session = Self {
             scene: scene.clone(),
             clock: FixedClock::new(60., 8)?,
@@ -80,6 +90,8 @@ impl PlaySession {
                 .transpose()?
                 .map(|document| document.tree())
                 .transpose()?,
+            localization,
+            locale,
             ui_events: VecDeque::new(),
             pending_ui_clicks: VecDeque::new(),
             graph_signals: Vec::new(),
@@ -92,6 +104,7 @@ impl PlaySession {
                 .map(Arc::new),
             cinematic: None,
         };
+        session.localize_ui()?;
         scene.validate_mesh_ray_colliders()?;
         session.set_mesh_colliders(&scene.mesh_ray_colliders)?;
         if let Some(text) = &scene.visual_graph {
@@ -225,6 +238,45 @@ impl PlaySession {
 
     pub fn scene(&self) -> &Scene {
         &self.scene
+    }
+
+    fn localize_ui(&mut self) -> Result<usize, String> {
+        match (&mut self.ui, &self.localization, &self.locale) {
+            (Some(ui), Some(catalog), Some(locale)) => ui.localize(catalog, locale),
+            _ => Ok(0),
+        }
+    }
+
+    /// Switch the active locale without resetting UI input or graph visibility.
+    pub fn set_locale(&mut self, locale: &str) -> Result<usize, String> {
+        let locale = crate::localization::locale(locale)?;
+        if self.localization.is_none() {
+            return Err("Scene has no localization catalog".into());
+        }
+        let previous = self.locale.replace(locale);
+        match self.localize_ui() {
+            Ok(missing) => Ok(missing),
+            Err(error) => {
+                self.locale = previous;
+                Err(error)
+            }
+        }
+    }
+
+    pub fn locale(&self) -> Option<&str> {
+        self.locale.as_deref()
+    }
+
+    pub fn translate(&self, key: &str, count: Option<i64>) -> Result<&str, String> {
+        let catalog = self
+            .localization
+            .as_ref()
+            .ok_or("Scene has no localization catalog")?;
+        catalog.translate(
+            self.locale.as_deref().ok_or("No active locale")?,
+            key,
+            count,
+        )
     }
 
     /// Access the scene UI for layout and input during play.
@@ -438,7 +490,7 @@ impl PlaySession {
         let mut state = GraphState::default();
         let signals = program.run(GraphEvent::Start, &mut state)?;
         let play_cinematic = state.take_cinematic_request();
-        let ui = self
+        let mut ui = self
             .scene
             .visual_ui
             .as_deref()
@@ -446,6 +498,10 @@ impl PlaySession {
             .transpose()?
             .map(|document| document.tree())
             .transpose()?;
+        if let (Some(ui), Some(catalog), Some(locale)) = (&mut ui, &self.localization, &self.locale)
+        {
+            ui.localize(catalog, locale)?;
+        }
         self.ui = ui;
         self.graph = Some((program, state));
         self.graph_signals = signals;
@@ -1401,6 +1457,88 @@ mod tests {
         assert!(play.cinematic_pose().unwrap().is_none());
         assert!(play.set_cinematic_playing(true).is_err());
         assert!(play.camera_pose(&rig, 0., 0.).is_ok());
+    }
+
+    #[test]
+    fn session_localization_switches_ui_and_preserves_graph_visibility() {
+        use crate::{
+            DataLink, ExecLink, ExecPort, GraphNode, LocalizationCatalog, NodeKind, PluralForm,
+            UiContent, UiDocument, UiNode,
+        };
+        let mut catalog = LocalizationCatalog::new("en").unwrap();
+        catalog
+            .insert("en", "start", PluralForm::Other, "Start".into())
+            .unwrap();
+        catalog
+            .insert("fr", "start", PluralForm::Other, "Jouer".into())
+            .unwrap();
+        let mut button = UiNode::panel(2, Some(1));
+        button.content = UiContent::Button("Fallback".into());
+        button.localization_key = Some("start".into());
+        let ui = UiDocument {
+            nodes: vec![UiNode::panel(1, None), button, UiNode::panel(3, Some(1))],
+        };
+        let graph = Graph {
+            nodes: [
+                NodeKind::Start,
+                NodeKind::Bool(false),
+                NodeKind::SetUiVisible(3),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| GraphNode {
+                id: i as u32 + 1,
+                kind,
+            })
+            .collect(),
+            exec: vec![ExecLink {
+                from: 1,
+                port: ExecPort::Next,
+                to: 3,
+            }],
+            data: vec![DataLink {
+                from: 2,
+                to: 3,
+                input: 0,
+            }],
+        };
+        let scene = Scene {
+            visual_graph: Some(graph.encode().unwrap()),
+            localization_catalog: Some(catalog.encode().unwrap()),
+            visual_ui: Some(ui.encode().unwrap()),
+            ..Default::default()
+        };
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        assert_eq!(play.locale(), Some("en"));
+        assert_eq!(play.translate("start", None).unwrap(), "Start");
+        play.ui_mut().unwrap().layout(800., 600.).unwrap();
+        play.set_locale("fr-CA").unwrap();
+        assert_eq!(play.translate("start", None).unwrap(), "Jouer");
+        assert!(play
+            .ui_mut()
+            .unwrap()
+            .layout(800., 600.)
+            .unwrap()
+            .iter()
+            .any(|d| d.content == UiContent::Button("Jouer".into())));
+        assert!(play
+            .ui_mut()
+            .unwrap()
+            .layout(800., 600.)
+            .unwrap()
+            .iter()
+            .all(|d| d.id != 3));
+        assert!(play.set_locale("bad tag").is_err());
+        assert_eq!(play.locale(), Some("fr-ca"));
+        let invalid = Scene {
+            localization_catalog: Some("gana-localization 1\n".into()),
+            ..Default::default()
+        };
+        assert!(PlaySession::new(&invalid, [0.; 3]).is_err());
+        assert!(PlaySession::new(&Scene::default(), [0.; 3])
+            .unwrap()
+            .set_locale("en")
+            .is_err());
     }
 
     #[test]

@@ -264,3 +264,5 @@ Runtime integrations can encode and decode a LocalizationCatalog using the gana-
 Scene format 45 can contain a localization catalog. Older scenes load without a catalog.
 
 UI nodes can carry a localization key. UiTree::localize applies a catalog and locale, returning the number of missing keys. Missing entries use the authored label or button text.
+
+PlaySession::set_locale switches translations during play. PlaySession::translate resolves messages with an optional plural count. A scene without a catalog rejects locale changes.

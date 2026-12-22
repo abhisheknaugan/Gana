@@ -405,3 +405,5 @@ Localization catalogs support versioned serialization with bounded validation.
 Scene format 45 preserves optional localization data across scene and world serialization.
 
 UI document version 2 supports translation keys and runtime locale resolution.
+
+Play sessions load catalogs and support live locale changes.

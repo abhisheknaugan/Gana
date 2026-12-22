@@ -3972,6 +3972,11 @@
             "evidence": "crates/gana_runtime/src/ui_io.rs#localized_ui_keys_round_trip_and_switch_without_losing_fallback"
           },
           {
+            "name": "Switch scene locales during play",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#session_localization_switches_ui_and_preserves_graph_visibility"
+          },
+          {
             "name": "Implement, test and document Localization",
             "status": "todo"
           }
