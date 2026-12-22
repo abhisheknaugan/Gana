@@ -931,3 +931,5 @@ Scene format 44 can store an optional cinematic document in global scene data. C
 PlaySession decodes the optional scene timeline on creation and rejects invalid data. start_scene_cinematic starts the validated track explicitly. Streaming rejects cinematic documents in cell payloads.
 
 The PlaySceneCinematic graph node requests the bound timeline on an execution link. Session simulation applies requests at the end of the triggering tick and advances through any remaining ticks. Graph attachment rejects the node when the scene has no timeline.
+
+Cinematic marker crossings dispatch a graph event on the simulation tick that crosses them. Equal-time markers each dispatch once. Seeking does not dispatch markers. Graph events can still be drained independently from the cinematic event queue.

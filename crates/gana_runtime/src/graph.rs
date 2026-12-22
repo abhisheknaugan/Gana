@@ -22,6 +22,7 @@ pub enum NodeKind {
     Interact,
     InteractObject(u64),
     UiClick(u64),
+    CinematicMarker,
     TickCount,
     EveryTicks(u32),
     AfterTicks(u32),
@@ -93,6 +94,7 @@ impl NodeKind {
             | Self::Interact
             | Self::InteractObject(_)
             | Self::UiClick(_)
+            | Self::CinematicMarker
             | Self::SetNumber(_)
             | Self::SetVisible(_)
             | Self::SetUiVisible(_)
@@ -147,6 +149,7 @@ pub enum GraphEvent {
     Interact,
     InteractObject(u64),
     UiClick(u64),
+    CinematicMarker,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -411,7 +414,8 @@ impl Program {
             let matches_event = match (event, kind) {
                 (GraphEvent::Start, NodeKind::Start)
                 | (GraphEvent::Tick, NodeKind::Tick)
-                | (GraphEvent::Interact, NodeKind::Interact) => true,
+                | (GraphEvent::Interact, NodeKind::Interact)
+                | (GraphEvent::CinematicMarker, NodeKind::CinematicMarker) => true,
                 (GraphEvent::InteractObject(a), NodeKind::InteractObject(b)) => a == b,
                 (GraphEvent::UiClick(a), NodeKind::UiClick(b)) => a == b,
                 _ => false,

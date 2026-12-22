@@ -44,6 +44,7 @@ pub fn title(kind: NodeKind) -> String {
         NodeKind::Interact => "On interact".into(),
         NodeKind::InteractObject(v) => format!("On interact with {v}"),
         NodeKind::UiClick(v) => format!("On UI click {v}"),
+        NodeKind::CinematicMarker => "On cinematic marker".into(),
         NodeKind::TickCount => "Tick count".into(),
         NodeKind::EveryTicks(v) => format!("Every {v} ticks"),
         NodeKind::AfterTicks(v) => format!("After {v} ticks"),

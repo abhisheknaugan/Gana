@@ -264,3 +264,5 @@ The Play scene cinematic graph action uses an execution input and output. The bo
 Cinematic marker selection is session-only. Marker edits use the selected index without reordering the temporary track. Encoding sorts events by time.
 
 Cinematic duration can extend beyond the camera track. The camera holds its final pose until the timeline ends.
+
+The cinematic marker graph event has an execution output. Each crossed marker invokes it once, including equal-time markers.

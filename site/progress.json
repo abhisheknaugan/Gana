@@ -3870,6 +3870,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#cinematic_duration_supports_camera_holds_and_late_markers"
           },
           {
+            "name": "Run visual graphs on cinematic marker crossings",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#cinematic_markers_trigger_graph_once_per_crossing"
+          },
+          {
             "name": "Implement, test and document Cinematic timeline",
             "status": "todo"
           }

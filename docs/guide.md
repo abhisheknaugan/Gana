@@ -254,3 +254,5 @@ Export playable game validates the embedded cinematic before creating the game f
 Select cinematic marker number in Ctrl+P uses a one-based index. Edit selected cinematic marker name or time and Remove selected cinematic marker affect that marker. Loading a timeline selects its first marker.
 
 Edit cinematic duration sets the total track length in seconds. Preview cinematic at time can sample the final held pose after the last key. Markers can be placed during the hold. Duration must cover all keys and markers.
+
+Add graph cinematic marker event runs its connected actions for every crossed cue. Run graph cinematic marker previews the event in the graph editor. The event currently has no name filter.

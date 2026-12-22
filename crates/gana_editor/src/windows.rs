@@ -1641,6 +1641,13 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
     } else {
         None
     };
+    if command == Command::GraphRunCinematicMarker {
+        e.status = match e.graph.run_preview(GraphEvent::CinematicMarker) {
+            Ok(signals) => format!("Cinematic marker preview signals: {signals:?}"),
+            Err(error) => error,
+        };
+        return;
+    }
     if command == Command::GraphRunUiClick {
         e.status = match e.graph.run_preview(GraphEvent::UiClick(ui_button.unwrap())) {
             Ok(signals) => format!("UI click preview signals: {signals:?}"),
@@ -1652,6 +1659,7 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::GraphAddUiClick => Some(NodeKind::UiClick(ui_button.unwrap())),
         Command::GraphAddUiVisible => Some(NodeKind::SetUiVisible(ui_node.unwrap())),
         Command::GraphAddSceneCinematic => Some(NodeKind::PlaySceneCinematic),
+        Command::GraphAddCinematicMarker => Some(NodeKind::CinematicMarker),
         Command::GraphAddStart => Some(NodeKind::Start),
         Command::GraphAddTick => Some(NodeKind::Tick),
         Command::GraphAddInteract => Some(NodeKind::Interact),
@@ -2018,6 +2026,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphAddUiClick
         | Command::GraphAddUiVisible
         | Command::GraphAddSceneCinematic
+        | Command::GraphAddCinematicMarker
+        | Command::GraphRunCinematicMarker
         | Command::GraphRunUiClick
         | Command::GraphAddTickCount
         | Command::GraphAddEveryTicks

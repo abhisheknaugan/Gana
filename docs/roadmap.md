@@ -395,3 +395,5 @@ Game export validates the embedded cinematic and has a scene-to-runtime graph pl
 Individual cinematic markers can be selected, edited and removed in the editor.
 
 The editor supports explicit cinematic duration and preview of held camera poses with late markers.
+
+Cinematic marker crossings now drive visual graph events during fixed-step play.
