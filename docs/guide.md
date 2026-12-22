@@ -290,3 +290,5 @@ Run cargo run -p gana_runtime --bin gana_headless -- SCENE [TICKS] for a bounded
 For each authenticated peer, call SnapshotSender::begin, then pump as transport acknowledgements free space. Deliver reliable fragments to SnapshotReceiver::receive and return its acknowledgement to the sender.
 
 Use ServerPeers::admit_authenticated only after external authentication and address verification. Poll regularly to collect messages and expiry events. The current UDP framing has no cryptographic authentication or encryption.
+
+Call ServerPeers::pump_snapshot for each connected client, then pass its reliable acknowledgement to SnapshotSender::acknowledge. Keep one sender per connection generation.

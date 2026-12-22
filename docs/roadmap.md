@@ -433,3 +433,5 @@ A bounded headless scene runner supports editor-independent simulation. Network 
 Snapshot channels stream large replication deltas with bounded transport backpressure.
 
 The server peer router supports externally authenticated admission and bounded UDP polling.
+
+A loopback integration test verifies snapshot delivery and acknowledgement through the UDP server router.

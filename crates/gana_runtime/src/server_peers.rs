@@ -1,6 +1,6 @@
 use crate::{
     ConnectionKey, DatagramPeer, DatagramSocket, Delivery, PlayerId, SessionEvent, SessionHost,
-    SessionSettings,
+    SessionSettings, SnapshotSender,
 };
 use std::{collections::BTreeMap, net::SocketAddr};
 
@@ -81,6 +81,15 @@ impl ServerPeers {
         self.peer_mut(key)?.transport.queue_reliable(data)
     }
 
+    /// Queue the next bounded portion of this client's snapshot.
+    pub fn pump_snapshot(
+        &mut self,
+        key: ConnectionKey,
+        snapshot: &mut SnapshotSender,
+    ) -> Result<usize, String> {
+        snapshot.pump(&mut self.peer_mut(key)?.transport)
+    }
+
     fn peer_mut(&mut self, key: ConnectionKey) -> Result<&mut Peer, String> {
         self.peers
             .get_mut(&key.player)
@@ -152,7 +161,65 @@ impl ServerPeers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ReplicationWorld, SnapshotReceiver};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn snapshot_round_trips_through_server_udp_router() {
+        let mut server =
+            ServerPeers::bind("127.0.0.1:0".parse().unwrap(), SessionSettings::default()).unwrap();
+        let socket = DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = server.local_addr().unwrap();
+        let SessionEvent::Joined(key) = server
+            .admit_authenticated(1, socket.local_addr().unwrap(), 42, 0.)
+            .unwrap()
+        else {
+            panic!()
+        };
+        let mut world = ReplicationWorld::default();
+        let entity = world.spawn().unwrap();
+        for component in 0..32 {
+            world
+                .set(entity, component, &vec![component as u8; 4096])
+                .unwrap();
+        }
+        let mut sender = SnapshotSender::default();
+        let mut receiver = SnapshotReceiver::default();
+        let mut client = DatagramPeer::new(42).unwrap();
+        sender.begin(&world, 1).unwrap();
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(5);
+        let mut buffer = [0u8; 2048];
+        let mut acknowledged = false;
+        while Instant::now() < deadline && !acknowledged {
+            let now = start.elapsed().as_secs_f64();
+            server.pump_snapshot(key, &mut sender).unwrap();
+            for (sender_key, delivery) in server.poll(now).unwrap().messages {
+                assert_eq!(sender_key, key);
+                let Delivery::Reliable(ack) = delivery else {
+                    panic!()
+                };
+                sender.acknowledge(&ack).unwrap();
+                acknowledged = true;
+            }
+            while let Some((n, _)) = socket.receive(&mut buffer).unwrap() {
+                for delivery in client.receive(&buffer[..n], now).unwrap() {
+                    let Delivery::Reliable(fragment) = delivery else {
+                        panic!()
+                    };
+                    if let Some(ack) = receiver.receive(&fragment, now).unwrap() {
+                        client.queue_reliable(&ack).unwrap();
+                    }
+                }
+            }
+            while let Some(packet) = client.poll_send(now).unwrap() {
+                socket.send(&packet, address).unwrap();
+            }
+            std::thread::yield_now();
+        }
+        assert!(acknowledged);
+        assert_eq!(receiver.replica().get(entity, 31).unwrap(), vec![31; 4096]);
+    }
 
     #[test]
     fn routes_authenticated_peers_and_rejects_stale_connections() {

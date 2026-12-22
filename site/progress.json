@@ -4171,6 +4171,11 @@
             "evidence": "crates/gana_runtime/src/snapshot_channel.rs#large_snapshot_streams_with_loss_and_uses_acknowledged_baseline"
           },
           {
+            "name": "Deliver and acknowledge snapshots over the UDP server router",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/server_peers.rs#snapshot_round_trips_through_server_udp_router"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }
