@@ -188,3 +188,7 @@ Bake decal at view center casts the camera center ray onto the selected imported
 Use Edit view decal width, height and depth in Ctrl+P to set full world-space dimensions from 0.01 to 1000. Reset view decal size restores 1 by 1 by 0.5. Toggle view decal projector shows the current selected mesh's projection box. These settings stay in the editor session.
 
 Use selected mesh base texture for decals copies the first bound base-color texture from the selected mesh for subsequent bakes. Clear decal texture restores the dark default. The baked mesh retains its texture after the session setting changes.
+
+## Transparent mesh preview
+
+Material alpha below 1 opts a mesh object into a back-to-front, depth-read-only Windows pass. Base-color texture alpha multiplies the material alpha. Textured decal bakes opt in with alpha 0.999. Transparent objects do not cast directional shadows. Sorting uses object bounds centers, so intersecting surfaces and mixed opaque and transparent slots can still show artifacts.

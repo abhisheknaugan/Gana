@@ -320,7 +320,7 @@ fn surface(material: Material, shade: f32) {
             .sqrt()
     });
     unsafe {
-        glColor3f(rgb[0], rgb[1], rgb[2]);
+        glColor4f(rgb[0], rgb[1], rgb[2], material.base_color[3]);
     }
 }
 fn line(x: f32, y: f32, a: f32, b: f32, c: f32) {
@@ -523,6 +523,17 @@ const EDGES: [[usize; 2]; 12] = [
     [2, 6],
     [3, 7],
 ];
+/// A material with alpha below one opts the object into sorted blending.
+pub(crate) fn transparent_object(
+    object: &gana_core::SceneObject,
+    asset: Option<&gana_core::MeshAsset>,
+) -> bool {
+    if let Some(material) = object.material {
+        return material.base_color[3] < 1.;
+    }
+    asset.is_some_and(|a| a.mesh.materials().iter().any(|m| m.base_color[3] < 1.))
+}
+
 fn object_visible(e: &Editor, id: u64) -> bool {
     !e.hidden_objects.contains(&id) && e.play.as_ref().is_none_or(|p| p.object_visible(id))
 }
@@ -583,6 +594,9 @@ fn shadow_geometry_tiles(
                 return None;
             }
             let asset = *assets.get(&o.mesh?)?;
+            if transparent_object(o, Some(asset)) {
+                return None;
+            }
             shadows::intersects(clip, asset.mesh.bounds(), transforms[i]).then_some((i, asset))
         },
     ));
@@ -641,7 +655,10 @@ fn shadow_geometry_tiles(
             }
             continue;
         }
-        let asset = object.mesh.and_then(|id| assets.get(&id));
+        let asset = object.mesh.and_then(|id| assets.get(&id).copied());
+        if transparent_object(object, asset) {
+            continue;
+        }
         let bounds = asset.map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
         if !shadows::intersects(clip, bounds, *transform) {
             continue;
@@ -1062,6 +1079,7 @@ fn world(
     // Keep overrides and the selection outline on the individual drawing path.
     let groups = instancing::groups(visible.iter().filter_map(|&(i, asset)| {
         if terrain.contains_key(&i)
+            || transparent_object(&e.render_scene().objects[i], asset)
             || e.play.is_none() && !e.player_mode && e.selected == Some(i)
             || e.render_scene().objects[i].material.is_some()
         {
@@ -1081,9 +1099,31 @@ fn world(
             }
         }
     }
-    for &(i, asset) in visible {
+    // Transparent objects must follow opaque depth writes and blend back to front.
+    let (mut opaque, mut transparent): (Vec<_>, Vec<_>) = visible
+        .iter()
+        .copied()
+        .partition(|&(i, asset)| !transparent_object(&e.render_scene().objects[i], asset));
+    let depth = |(i, asset): &(usize, Option<&gana_core::MeshAsset>)| {
+        let center = asset.map_or([0.; 3], |a| {
+            let [lo, hi] = a.mesh.bounds();
+            std::array::from_fn(|axis| (lo[axis] + hi[axis]) * 0.5)
+        });
+        (V3::from(transforms[*i].point(center)) - e.camera.position).dot(forward)
+    };
+    transparent.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
+    opaque.extend(transparent);
+    for (i, asset) in opaque {
         if drawn[i] {
             continue;
+        }
+        let blended = transparent_object(&e.render_scene().objects[i], asset);
+        if blended {
+            unsafe {
+                glEnable(0x0be2);
+                glBlendFunc(0x0302, 0x0303);
+                glDepthMask(0);
+            }
         }
         let transform = &transforms[i];
         unsafe {
@@ -1146,6 +1186,12 @@ fn world(
             glDisable(TEXTURE_2D);
         }
         normal_preview::disable();
+        if blended {
+            unsafe {
+                glDepthMask(1);
+                glDisable(0x0be2);
+            }
+        }
         if e.play.is_none() && !e.player_mode && e.selected == Some(i) {
             unsafe {
                 glPushMatrix();
@@ -3466,4 +3512,43 @@ pub fn draw_dock_preview(side: crate::dock::Side, w: i32, h: i32, panel_width: i
         (h - TOP - BOTTOM - 4).max(1) as f32,
         0.95,
     );
+}
+
+#[cfg(test)]
+mod transparency_tests {
+    use super::*;
+
+    #[test]
+    fn object_alpha_overrides_mesh_materials() {
+        let mesh = gana_core::Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap()
+        .with_materials(
+            vec![Material {
+                base_color: [1., 1., 1., 0.5],
+                ..Default::default()
+            }],
+            vec![0],
+        )
+        .unwrap();
+        let asset = gana_core::MeshAsset::new("Glass".into(), mesh).unwrap();
+        let mut object = gana_core::SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(asset.id),
+            material: None,
+            name: "Glass".into(),
+            transform: Default::default(),
+        };
+        assert!(transparent_object(&object, Some(&asset)));
+        object.material = Some(Material::default());
+        assert!(!transparent_object(&object, Some(&asset)));
+        object.material = Some(Material {
+            base_color: [1., 1., 1., 0.],
+            ..Default::default()
+        });
+        assert!(transparent_object(&object, None));
+    }
 }

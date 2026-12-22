@@ -3320,6 +3320,11 @@
             "evidence": "crates/gana_editor/src/windows.rs#Decal projector smoke"
           },
           {
+            "name": "Blend textured decal alpha in the Windows renderer",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--decal-alpha-smoke-test"
+          },
+          {
             "name": "Implement, test and document Decals",
             "status": "todo"
           }

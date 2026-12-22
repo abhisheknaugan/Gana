@@ -3108,7 +3108,8 @@ impl Editor {
     fn decal_material(&self) -> Material {
         Material {
             base_color: if self.decal_texture.is_some() {
-                [1.; 4]
+                // Alpha below one opts the mesh into the transparent pass.
+                [1., 1., 1., 0.999]
             } else {
                 [0.12, 0.12, 0.12, 1.]
             },

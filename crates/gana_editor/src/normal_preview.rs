@@ -219,7 +219,12 @@ void main() {
         return;
     }
     vec3 color = base_color.rgb;
-    if (has_base != 0) color *= srgb_to_linear(texture2D(base_map, uv).rgb);
+    float alpha = base_color.a;
+    if (has_base != 0) {
+        vec4 sample_color = texture2D(base_map, uv);
+        color *= srgb_to_linear(sample_color.rgb);
+        alpha *= sample_color.a;
+    }
     float r = roughness;
     float m = metallic;
     if (has_metallic_roughness != 0) {
@@ -279,7 +284,7 @@ void main() {
     if (has_emissive_map != 0) emission *= srgb_to_linear(texture2D(emissive_map, uv).rgb);
     vec3 hdr = max(direct + indirect * occlusion + emission, vec3(0.0)) * exp2(exposure);
     if (linear_output != 0) {
-        gl_FragColor = vec4(hdr, 1.0);
+        gl_FragColor = vec4(hdr, alpha);
         return;
     }
     // Compress highlights above the knee while preserving their color ratios.
@@ -288,7 +293,7 @@ void main() {
         float mapped = 0.8 + 0.2 * (1.0 - exp(-(peak - 0.8) / 0.2));
         hdr *= mapped / peak;
     }
-    gl_FragColor = vec4(linear_to_srgb(clamp(hdr, 0.0, 1.0)), 1.0);
+    gl_FragColor = vec4(linear_to_srgb(clamp(hdr, 0.0, 1.0)), alpha);
 }
 "#;
 

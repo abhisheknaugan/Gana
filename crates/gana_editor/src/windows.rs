@@ -4194,6 +4194,43 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 win.smoke_error = Some("Particle inspector is hidden".into());
                             }
                         }
+                        if std::env::args().any(|a| a == "--decal-alpha-smoke-test") {
+                            let geometry = win.editor.dock.geometry_in(w, h);
+                            let vw = geometry.viewport_width;
+                            let vh = (h - TOP - BOTTOM).max(1);
+                            let decal = win.editor.scene.objects.pop().unwrap();
+                            let mut images = Vec::new();
+                            for mode in 0..3 {
+                                if mode > 0 {
+                                    let mut object = decal.clone();
+                                    if mode == 2 { object.mesh = win.editor.scene.assets.last().map(|a| a.id); }
+                                    win.editor.scene.objects.push(object);
+                                }
+                                render::draw(&win.editor, w, h, win.font);
+                                let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+                                glReadPixels(geometry.viewport_x, BOTTOM, vw, vh, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+                                images.push(pixels);
+                                if mode > 0 { win.editor.scene.objects.pop(); }
+                            }
+                            win.editor.scene.objects.push(decal);
+                            // Ignore viewport labels at the edges, which include object counts.
+                            let difference = |a: usize, b: usize| {
+                                images[a].as_chunks::<4>().0.iter().zip(images[b].as_chunks::<4>().0.iter())
+                                    .enumerate().filter(|(i,(a,b))| {
+                                        let x = i % vw as usize;
+                                        let y = i / vw as usize;
+                                        x >= vw as usize / 4 && x < vw as usize * 3 / 4
+                                            && y >= vh as usize / 4 && y < vh as usize * 3 / 4
+                                            && a[..3] != b[..3]
+                                    }).count()
+                            };
+                            let clear = difference(0, 1);
+                            let opaque = difference(0, 2);
+                            println!("Decal alpha smoke - transparent {clear}, opaque {opaque} pixels changed");
+                            if clear > 10 || opaque < 100 || glGetError() != 0 {
+                                win.smoke_error = Some("Decal alpha blending failed".into());
+                            }
+                        }
                         if std::env::args().any(|a| a == "--decal-smoke-test" || a == "--view-decal-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
@@ -5493,6 +5530,7 @@ pub fn run() -> Result<(), String> {
     let asset_smoke = std::env::args().any(|a| a == "--asset-smoke-test");
     let obj_smoke = std::env::args().any(|a| a == "--obj-smoke-test");
     let audio_zone_smoke = std::env::args().any(|a| a == "--audio-zone-smoke-test");
+    let decal_alpha_smoke = std::env::args().any(|a| a == "--decal-alpha-smoke-test");
     let decal_smoke = std::env::args().any(|a| a == "--decal-smoke-test");
     let view_decal_smoke = std::env::args().any(|a| a == "--view-decal-smoke-test");
     let particle_sprite_smoke = std::env::args().any(|a| a == "--particle-sprite-smoke-test");
@@ -5967,7 +6005,7 @@ pub fn run() -> Result<(), String> {
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
     }
-    if decal_smoke || view_decal_smoke {
+    if decal_smoke || view_decal_smoke || decal_alpha_smoke {
         let mesh = gana_core::Mesh::new(
             vec![[-2., 0., -2.], [2., 0., -2.], [2., 0., 2.], [-2., 0., 2.]],
             vec![[0, 2, 1], [0, 3, 2]],
@@ -5975,6 +6013,34 @@ pub fn run() -> Result<(), String> {
         editor.import_asset(gana_core::MeshAsset::new("Smoke plane".into(), mesh)?);
         let index = editor.selected.ok_or("No smoke plane")?;
         editor.scene.objects[index].transform.position = [4., 1., 0.];
+        if decal_alpha_smoke {
+            editor.scene.lighting.shadows = false;
+            editor.scene.post_processing.bloom = false;
+            editor.decal_texture = Some(gana_core::Texture::new(1, 1, vec![255, 0, 0, 0])?);
+            editor.bake_top_decal();
+            let transparent = editor
+                .scene
+                .objects
+                .last()
+                .and_then(|o| o.mesh)
+                .ok_or("No decal")?;
+            let mesh = editor
+                .scene
+                .asset(transparent)
+                .ok_or("No decal mesh")?
+                .mesh
+                .clone();
+            let uv = mesh.texcoords().to_vec();
+            let opaque = (*mesh).clone().with_textures(
+                uv,
+                vec![gana_core::Texture::new(1, 1, vec![255, 0, 0, 255])?],
+                vec![Some(0)],
+            )?;
+            editor
+                .scene
+                .add_asset(gana_core::MeshAsset::new("Opaque decal".into(), opaque)?)?;
+            editor.selected = Some(index);
+        }
         if decal_smoke {
             editor.bake_top_decal();
         }
@@ -6300,6 +6366,7 @@ pub fn run() -> Result<(), String> {
             || asset_smoke
             || obj_smoke
             || audio_zone_smoke
+            || decal_alpha_smoke
             || decal_smoke
             || view_decal_smoke
             || particle_sprite_smoke

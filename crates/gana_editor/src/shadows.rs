@@ -158,15 +158,14 @@ fn fit(scene: &Scene, transforms: &[Affine]) -> Option<[f32; 16]> {
     let axes = [right, up, -direction];
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
-    let assets: HashMap<_, _> = scene
-        .assets
-        .iter()
-        .map(|a| (a.id, a.mesh.bounds()))
-        .collect();
+    let assets: HashMap<_, _> = scene.assets.iter().map(|a| (a.id, a)).collect();
     for (object, transform) in scene.objects.iter().zip(transforms) {
-        let bounds = object
-            .mesh
-            .and_then(|id| assets.get(&id).copied())
+        let asset = object.mesh.and_then(|id| assets.get(&id).copied());
+        if crate::render::transparent_object(object, asset) {
+            continue;
+        }
+        let bounds = asset
+            .map(|a| a.mesh.bounds())
             .unwrap_or([[-0.5; 3], [0.5; 3]]);
         let [lo, hi] = projected_bounds(*transform, bounds, axes);
         for i in 0..3 {
@@ -272,17 +271,16 @@ fn cascade_clip(
     let cx = snap(axes[0].dot(center));
     let cy = snap(axes[1].dot(center));
     // Include overlapping light-space casters, even when behind the camera.
-    let assets: HashMap<_, _> = scene
-        .assets
-        .iter()
-        .map(|a| (a.id, a.mesh.bounds()))
-        .collect();
+    let assets: HashMap<_, _> = scene.assets.iter().map(|a| (a.id, a)).collect();
     let mut zlo = axes[2].dot(center) - radius;
     let mut zhi = axes[2].dot(center) + radius;
     for (object, transform) in scene.objects.iter().zip(transforms) {
-        let bounds = object
-            .mesh
-            .and_then(|id| assets.get(&id).copied())
+        let asset = object.mesh.and_then(|id| assets.get(&id).copied());
+        if crate::render::transparent_object(object, asset) {
+            continue;
+        }
+        let bounds = asset
+            .map(|a| a.mesh.bounds())
             .unwrap_or([[-0.5; 3], [0.5; 3]]);
         let [lo, hi] = projected_bounds(*transform, bounds, axes);
         let margin = radius + 2. * texel;
@@ -388,6 +386,7 @@ pub fn update(
         for v in scene.lighting.direction { v.to_bits().hash(&mut hash); }
         for (object, transform) in scene.objects.iter().zip(transforms) {
             object.mesh.hash(&mut hash);
+            object.material.map(|m| m.base_color[3].to_bits()).hash(&mut hash);
             for v in transform.matrix() { v.to_bits().hash(&mut hash); }
         }
         let geometry_key = hash.finish();

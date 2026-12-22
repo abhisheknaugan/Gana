@@ -57,3 +57,5 @@ Scene format 38 stores optional soft particle sprites, inherited velocity and em
 Run the streamed gameplay integration scenario with `cargo test -p gana_runtime --test streamed_gameplay`.
 
 Projected decals can be baked into local-space meshes with material and texture bindings. Live projection remains in development.
+
+The Windows preview blends materials with alpha below one and preserves base-color texture alpha for textured decals. Transparent objects use object-level sorting and do not cast directional shadows.
