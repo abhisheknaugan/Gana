@@ -819,3 +819,5 @@ Preview restart and burst commands target the currently selected emitter, starti
 The single-emitter snapshot validates scene settings and resolves world transforms without copying scene assets. It can override autostart for the snapshot. Run `cargo run --release -p gana_runtime --example particle_snapshot_bench` and repeat with `-- --reverse` to compare against copying the scene first.
 
 Two local Windows release runs with 10,000 synthetic objects and one emitter measured 1.272-1.365 ms for the single-emitter snapshot and 1.929-2.064 ms for the copy path, averaged over 30 iterations. The scene contains no mesh assets. Results depend on scene structure and hardware.
+
+The Windows particle inspector invokes the same temporary preview operations as command search. Its smoke test clicks the controls and verifies their state changes.

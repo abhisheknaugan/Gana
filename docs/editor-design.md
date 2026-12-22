@@ -170,3 +170,5 @@ Select an object with particles and search Toggle selected particle preview in C
 Use Restart selected particle preview to replay the seed or Burst selected particle preview to request 32 particles. Both commands start the selected preview if needed. Capacity limits still apply.
 
 Run cargo run -p gana_editor -- --particle-preview-smoke-test on Windows to verify that the temporary preview changes viewport pixels.
+
+The particle inspector has Preview, Restart and Burst controls below Autostart. Preview toggles the selected emitter. Restart and Burst start a preview if necessary. These controls leave the scene unchanged.

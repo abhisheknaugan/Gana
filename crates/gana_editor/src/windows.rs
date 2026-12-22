@@ -2585,14 +2585,34 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                         e.toggle_particle_emitter();
                     } else if (378..404).contains(&y) {
                         e.toggle_particle_autostart();
+                    } else if (412..438).contains(&y) && e.selected_particle_index().is_some() {
+                        let width = (geometry.panel_width - 32) as f32 / 3.;
+                        let button = ((local as f32 - 12.) / (width + 4.)) as usize;
+                        match button {
+                            0 => {
+                                if e.particle_preview.as_ref().is_some_and(|p| {
+                                    Some(p.object)
+                                        != e.selected
+                                            .and_then(|i| e.scene.objects.get(i))
+                                            .map(|o| o.id)
+                                }) {
+                                    e.restart_particle_preview();
+                                } else {
+                                    e.toggle_particle_preview();
+                                }
+                            }
+                            1 => e.restart_particle_preview(),
+                            2 => e.burst_particle_preview(),
+                            _ => {}
+                        }
                     } else if local >= 136 && e.selected_particle_index().is_some() {
                         let (start, count) = match page {
                             0 => (0, 9),
                             1 => (9, 8),
                             _ => (17, 8),
                         };
-                        if (418..418 + count * 28).contains(&y) && (y - 418) % 28 < 26 {
-                            e.begin_edit(Field::Particle((start + (y - 418) / 28) as usize));
+                        if (450..450 + count * 28).contains(&y) && (y - 450) % 28 < 26 {
+                            e.begin_edit(Field::Particle((start + (y - 450) / 28) as usize));
                         }
                     }
                 }
@@ -4118,8 +4138,20 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                     glReadPixels(0, 0, w, h, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
                                     images.push(pixels);
                                 }
+                                let button_width = (geometry.panel_width - 32) as f32 / 3.;
+                                click(hwnd, &mut win.editor, ix + 15, 425 + offset, w, h);
+                                let preview_started = win.editor.particle_preview.is_some();
+                                click(hwnd, &mut win.editor, ix + 15 + (2. * (button_width + 4.)) as i32, 425 + offset, w, h);
+                                let burst_visible = win.editor.particle_instances.len() == 32;
+                                click(hwnd, &mut win.editor, ix + 15 + (button_width + 4.) as i32, 425 + offset, w, h);
+                                let restarted = win.editor.particle_instances.is_empty();
+                                click(hwnd, &mut win.editor, ix + 15, 425 + offset, w, h);
+                                let stopped = win.editor.particle_preview.is_none();
+                                if !(preview_started && burst_visible && restarted && stopped) {
+                                    win.smoke_error = Some("Particle inspector preview controls failed".into());
+                                }
                                 let distinct = images.windows(2).all(|pair| pair[0] != pair[1]);
-                                println!("Particle inspector smoke - three distinct pages: {distinct}");
+                                println!("Particle inspector smoke - three distinct pages: {distinct}, preview controls: {}", preview_started && burst_visible && restarted && stopped);
                                 if !distinct || glGetError() != 0 {
                                     win.smoke_error = Some("Particle inspector did not render".into());
                                 }

@@ -2969,13 +2969,30 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                     },
                     false,
                 );
+                let width = (geometry.panel_width - 32) as f32 / 3.;
+                let active = e
+                    .particle_preview
+                    .as_ref()
+                    .is_some_and(|p| p.object == emitter.object);
+                for (i, title) in [if active { "Stop" } else { "Preview" }, "Restart", "Burst"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    button(
+                        x + 12. + i as f32 * (width + 4.),
+                        412.,
+                        width,
+                        title,
+                        i == 0 && active,
+                    );
+                }
                 let range = match page {
                     0 => 0..9,
                     1 => 9..17,
                     _ => 17..25,
                 };
                 for (row, channel) in range.enumerate() {
-                    let y = 418. + row as f32 * 28.;
+                    let y = 450. + row as f32 * 28.;
                     label(
                         base,
                         x + 12.,
