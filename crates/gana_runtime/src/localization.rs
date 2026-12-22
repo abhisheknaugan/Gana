@@ -63,7 +63,11 @@ impl LocalizationCatalog {
         })
     }
     pub fn set_rule(&mut self, tag: &str, rule: PluralRule) -> Result<(), String> {
-        self.rules.insert(locale(tag)?, rule);
+        let tag = locale(tag)?;
+        if self.rules.len() >= MAX_CATALOG_RULES && !self.rules.contains_key(&tag) {
+            return Err("Too many localization rules".into());
+        }
+        self.rules.insert(tag, rule);
         Ok(())
     }
     pub fn insert(
@@ -76,7 +80,11 @@ impl LocalizationCatalog {
         if key.is_empty() || key.len() > 1024 || text.len() > 1_000_000 {
             return Err("Invalid localization entry".into());
         }
-        self.entries.insert((locale(tag)?, key.into(), form), text);
+        let entry = (locale(tag)?, key.into(), form);
+        if self.entries.len() >= MAX_CATALOG_ENTRIES && !self.entries.contains_key(&entry) {
+            return Err("Too many localization entries".into());
+        }
+        self.entries.insert(entry, text);
         Ok(())
     }
     pub fn translate(&self, tag: &str, key: &str, count: Option<i64>) -> Result<&str, String> {
@@ -184,5 +192,181 @@ mod tests {
             "2 items"
         );
         assert_eq!(format_message("{{{n}}}", &values).unwrap(), "{2}");
+    }
+}
+
+const MAX_CATALOG_BYTES: usize = 4 * 1024 * 1024;
+const MAX_CATALOG_ENTRIES: usize = 16_384;
+const MAX_CATALOG_RULES: usize = 256;
+
+impl LocalizationCatalog {
+    pub fn fallback_locale(&self) -> &str {
+        &self.fallback
+    }
+
+    /// Encode rules and translations in deterministic order.
+    pub fn encode(&self) -> Result<String, String> {
+        fn hex(text: &str) -> String {
+            use std::fmt::Write;
+            let mut out = String::new();
+            for byte in text.bytes() {
+                write!(&mut out, "{byte:02x}").expect("String writes cannot fail");
+            }
+            if out.is_empty() {
+                "-".into()
+            } else {
+                out
+            }
+        }
+        let mut out = format!("gana-localization 1\nfallback {}\n", self.fallback);
+        let mut rules: Vec<_> = self.rules.iter().collect();
+        rules.sort_by_key(|(tag, _)| *tag);
+        for (tag, rule) in rules {
+            let rule = match rule {
+                PluralRule::English => "english",
+                PluralRule::Hindi => "hindi",
+                PluralRule::Slavic => "slavic",
+                PluralRule::Arabic => "arabic",
+                PluralRule::Other => "other",
+            };
+            out.push_str(&format!("rule {tag} {rule}\n"));
+        }
+        let mut entries: Vec<_> = self.entries.iter().collect();
+        entries.sort_by_key(|((tag, key, form), _)| (tag, key, *form as u8));
+        for ((tag, key, form), text) in entries {
+            let form = match form {
+                PluralForm::Zero => "zero",
+                PluralForm::One => "one",
+                PluralForm::Two => "two",
+                PluralForm::Few => "few",
+                PluralForm::Many => "many",
+                PluralForm::Other => "other",
+            };
+            out.push_str(&format!("entry {tag} {form} {} {}\n", hex(key), hex(text)));
+            if out.len() > MAX_CATALOG_BYTES {
+                return Err("Localization catalog exceeds size limit".into());
+            }
+        }
+        if out.len() > MAX_CATALOG_BYTES {
+            return Err("Localization catalog exceeds size limit".into());
+        }
+        Ok(out)
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        fn unhex(text: &str, max: usize) -> Result<String, String> {
+            if text == "-" {
+                return Ok(String::new());
+            }
+            if !text.len().is_multiple_of(2)
+                || text.len() / 2 > max
+                || !text.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err("Invalid localization text".into());
+            }
+            let bytes = text
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    u8::from_str_radix(std::str::from_utf8(pair).map_err(|_| ())?, 16)
+                        .map_err(|_| ())
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| "Invalid localization text")?;
+            String::from_utf8(bytes).map_err(|_| "Invalid localization UTF-8".into())
+        }
+        if text.len() > MAX_CATALOG_BYTES {
+            return Err("Localization catalog exceeds size limit".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-localization 1") {
+            return Err("Unsupported localization catalog".into());
+        }
+        let fallback = lines
+            .next()
+            .and_then(|line| line.strip_prefix("fallback "))
+            .ok_or("Missing localization fallback")?;
+        let mut catalog = Self::new(fallback)?;
+        for line in lines {
+            let parts: Vec<_> = line.split_whitespace().collect();
+            match parts.as_slice() {
+                ["rule", tag, rule] => {
+                    let tag = locale(tag)?;
+                    if catalog.rules.len() >= MAX_CATALOG_RULES || catalog.rules.contains_key(&tag)
+                    {
+                        return Err("Duplicate or excessive localization rule".into());
+                    }
+                    let rule = match *rule {
+                        "english" => PluralRule::English,
+                        "hindi" => PluralRule::Hindi,
+                        "slavic" => PluralRule::Slavic,
+                        "arabic" => PluralRule::Arabic,
+                        "other" => PluralRule::Other,
+                        _ => return Err("Invalid localization rule".into()),
+                    };
+                    catalog.set_rule(&tag, rule)?;
+                }
+                ["entry", tag, form, key, value] => {
+                    let tag = locale(tag)?;
+                    let form = match *form {
+                        "zero" => PluralForm::Zero,
+                        "one" => PluralForm::One,
+                        "two" => PluralForm::Two,
+                        "few" => PluralForm::Few,
+                        "many" => PluralForm::Many,
+                        "other" => PluralForm::Other,
+                        _ => return Err("Invalid localization plural form".into()),
+                    };
+                    let key = unhex(key, 1024)?;
+                    let value = unhex(value, 1_000_000)?;
+                    if catalog.entries.len() >= MAX_CATALOG_ENTRIES
+                        || catalog
+                            .entries
+                            .contains_key(&(tag.clone(), key.clone(), form))
+                    {
+                        return Err("Duplicate or excessive localization entry".into());
+                    }
+                    catalog.insert(&tag, &key, form, value)?;
+                }
+                _ => return Err("Invalid localization record".into()),
+            }
+        }
+        Ok(catalog)
+    }
+}
+
+#[cfg(test)]
+mod catalog_codec_tests {
+    use super::*;
+
+    #[test]
+    fn catalog_round_trips_and_rejects_duplicate_records() {
+        let mut catalog = LocalizationCatalog::new("en-US").unwrap();
+        catalog.set_rule("en", PluralRule::English).unwrap();
+        catalog
+            .insert("en", "hello", PluralForm::Other, "Hello 世界".into())
+            .unwrap();
+        catalog
+            .insert("en", "items", PluralForm::One, "one".into())
+            .unwrap();
+        let text = catalog.encode().unwrap();
+        let restored = LocalizationCatalog::decode(&text).unwrap();
+        assert_eq!(restored.encode().unwrap(), text);
+        assert_eq!(
+            restored.translate("en-GB", "hello", None).unwrap(),
+            "Hello 世界"
+        );
+        let entry = text
+            .lines()
+            .find(|line| line.starts_with("entry "))
+            .unwrap();
+        assert!(LocalizationCatalog::decode(&format!("{text}{entry}\n")).is_err());
+        assert!(LocalizationCatalog::decode(
+            "gana-localization 1\nfallback en\nentry en other zz 61\n"
+        )
+        .is_err());
+        assert!(LocalizationCatalog::decode("gana-localization 2\nfallback en\n").is_err());
     }
 }

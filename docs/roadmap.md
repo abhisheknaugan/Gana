@@ -399,3 +399,5 @@ The editor supports explicit cinematic duration and preview of held camera poses
 Cinematic marker crossings now drive visual graph events during fixed-step play.
 
 Visual graphs can filter cinematic marker events by a stable name hash.
+
+Localization catalogs support versioned serialization with bounded validation.

@@ -3957,6 +3957,11 @@
             "evidence": "crates/gana_runtime/src/localization.rs#falls_back_by_language_and_formats_named_values"
           },
           {
+            "name": "Serialize localization catalogs with validation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/localization.rs#catalog_round_trips_and_rejects_duplicate_records"
+          },
+          {
             "name": "Implement, test and document Localization",
             "status": "todo"
           }

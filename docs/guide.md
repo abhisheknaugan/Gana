@@ -258,3 +258,5 @@ Edit cinematic duration sets the total track length in seconds. Preview cinemati
 Add graph cinematic marker event runs its connected actions for every crossed cue. Run graph cinematic marker previews the event in the graph editor. The event currently has no name filter.
 
 Select a cinematic marker in the track editor and use Add graph selected cinematic marker event to listen for its name. Recreate or update the graph node after renaming the cue. Run graph cinematic marker previews the selected name.
+
+Runtime integrations can encode and decode a LocalizationCatalog using the gana-localization format. Translations preserve Unicode and named placeholders.
