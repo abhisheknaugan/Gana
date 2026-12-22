@@ -240,3 +240,5 @@ Toggle camera sequence playback in Ctrl+P to preview the track in the editor. Pl
 PlaySession can start a cinematic timeline, pause or seek it, drain crossed markers and stop the camera override. It advances with fixed simulation steps and holds the final pose until stopped. The full runtime pose includes roll and field of view. The Windows viewport currently renders position and forward direction.
 
 Add cinematic marker at preview time creates a named cue on the camera track. Edit last cinematic marker name or time and Remove last cinematic marker in Ctrl+P. Marker times must stay within the camera sequence. Loading or clearing a camera sequence clears its temporary markers.
+
+Save cinematic timeline and Load cinematic timeline in Ctrl+P use .gana-cinematic files containing the camera keys and markers. Loading validates the whole file before replacing the editor track. Standalone camera loads clear markers.

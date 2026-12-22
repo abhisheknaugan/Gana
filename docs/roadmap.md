@@ -369,3 +369,5 @@ PlaySession can start a cinematic timeline, pause or seek it, drain crossed mark
 CinematicTimeline encodes a versioned text document containing duration, UTF-8 marker names encoded as hex and an embedded camera sequence. Decoding accepts LF and CRLF and validates size, names and times. The document is limited to 32 MB.
 
 Add cinematic marker at preview time creates a named cue on the camera track. Edit last cinematic marker name or time and Remove last cinematic marker in Ctrl+P. Marker times must stay within the camera sequence. Loading or clearing a camera sequence clears its temporary markers.
+
+Save cinematic timeline and Load cinematic timeline in Ctrl+P use .gana-cinematic files containing the camera keys and markers. Loading validates the whole file before replacing the editor track. Standalone camera loads clear markers.

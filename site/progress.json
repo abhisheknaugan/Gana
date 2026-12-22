@@ -3780,6 +3780,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#cinematic_marker_edits_validate_against_camera_duration"
           },
           {
+            "name": "Save and load cinematic timelines in the editor",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#cinematic_editor_round_trip_preserves_markers_on_invalid_load"
+          },
+          {
             "name": "Sample camera keys with linear or smooth interpolation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/cinematic.rs#camera_sequence_interpolates_and_clamps"

@@ -103,6 +103,8 @@ pub enum Command {
     RemoveCinematicMarker,
     EditCinematicMarkerName,
     EditCinematicMarkerTime,
+    SaveCinematicTimeline,
+    LoadCinematicTimeline,
     ToggleCameraSequencePlayback,
     EditCameraSequence(usize),
     SaveCameraSequence,
@@ -340,7 +342,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 362] = [
+pub static COMMANDS: [(Command, &str, &str); 364] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -675,6 +677,16 @@ pub static COMMANDS: [(Command, &str, &str); 362] = [
     (
         Command::EditCameraSequence(2),
         "Edit last camera key field of view",
+        "",
+    ),
+    (
+        Command::SaveCinematicTimeline,
+        "Save cinematic timeline",
+        "",
+    ),
+    (
+        Command::LoadCinematicTimeline,
+        "Load cinematic timeline",
         "",
     ),
     (Command::SaveCameraSequence, "Save camera sequence", ""),
@@ -1274,6 +1286,7 @@ pub struct Editor {
     pub camera_preview_time: f64,
     pub camera_keys: Vec<gana_runtime::CameraKey>,
     pub cinematic_markers: Vec<gana_runtime::TimelineEvent>,
+    pub cinematic_duration: f64,
     pub camera_interpolation: gana_runtime::CameraInterpolation,
     pub play_rig: gana_runtime::CameraRig,
     pub play_tick: Option<std::time::Instant>,
@@ -1382,6 +1395,7 @@ impl Default for Editor {
             camera_preview_time: 0.,
             camera_keys: Vec::new(),
             cinematic_markers: Vec::new(),
+            cinematic_duration: 0.,
             camera_interpolation: gana_runtime::CameraInterpolation::Linear,
             play_rig: Default::default(),
             play_tick: None,
@@ -2406,6 +2420,25 @@ impl Editor {
         .into();
     }
 
+    pub fn cinematic_timeline(&self) -> Result<gana_runtime::CinematicTimeline, String> {
+        let camera =
+            gana_runtime::CameraSequence::new(self.camera_keys.clone(), self.camera_interpolation)?;
+        let duration = self.cinematic_duration.max(camera.duration());
+        let duration = if duration > 0. { duration } else { 1. };
+        gana_runtime::CinematicTimeline::new(camera, self.cinematic_markers.clone(), duration)
+    }
+
+    pub fn load_cinematic_timeline(&mut self, text: &str) -> Result<(), String> {
+        let timeline = gana_runtime::CinematicTimeline::decode(text)?;
+        self.camera_keys = timeline.camera().keys().to_vec();
+        self.camera_interpolation = timeline.camera().interpolation();
+        self.cinematic_markers = timeline.events().to_vec();
+        self.cinematic_duration = timeline.duration();
+        self.camera_preview_time = 0.;
+        self.status = "Cinematic timeline loaded".into();
+        Ok(())
+    }
+
     pub fn encode_camera_sequence(&self) -> Result<String, String> {
         gana_runtime::CameraSequence::new(self.camera_keys.clone(), self.camera_interpolation)?
             .encode()
@@ -2415,6 +2448,7 @@ impl Editor {
         let sequence = gana_runtime::CameraSequence::decode(text)?;
         self.camera_keys = sequence.keys().to_vec();
         self.cinematic_markers.clear();
+        self.cinematic_duration = 0.;
         self.camera_preview_time = 0.;
         self.camera_interpolation = sequence.interpolation();
         self.status = format!("Camera sequence loaded | {} keys", self.camera_keys.len());
@@ -2461,6 +2495,7 @@ impl Editor {
     pub fn clear_camera_sequence(&mut self) {
         self.camera_keys.clear();
         self.cinematic_markers.clear();
+        self.cinematic_duration = 0.;
         self.camera_preview_time = 0.;
         self.status = "Camera sequence cleared".into();
     }
@@ -7683,6 +7718,24 @@ mod tests {
         assert_eq!(editor.scene.mesh_ray_colliders, vec![id]);
         editor.delete();
         assert!(editor.scene.mesh_ray_colliders.is_empty());
+    }
+
+    #[test]
+    fn cinematic_editor_round_trip_preserves_markers_on_invalid_load() {
+        let mut editor = Editor::default();
+        editor.capture_camera_key();
+        editor.capture_camera_key();
+        editor.preview_camera_sequence_at(0.5);
+        editor.add_cinematic_marker();
+        let text = editor.cinematic_timeline().unwrap().encode().unwrap();
+        let mut restored = Editor::default();
+        restored.load_cinematic_timeline(&text).unwrap();
+        assert_eq!(restored.cinematic_markers[0].time, 0.5);
+        assert!(restored.load_cinematic_timeline("invalid").is_err());
+        assert_eq!(
+            restored.cinematic_timeline().unwrap().encode().unwrap(),
+            text
+        );
     }
 
     #[test]

@@ -191,6 +191,56 @@ fn choose_file(hwnd: Handle, save: bool, mesh: bool) -> Option<PathBuf> {
     });
     choose_dialog(hwnd, save, filter, title, "gana")
 }
+fn cinematic_timeline_dialog(hwnd: Handle, editor: &mut Editor, save: bool) {
+    let encoded = if save {
+        match editor
+            .cinematic_timeline()
+            .and_then(|timeline| timeline.encode())
+        {
+            Ok(text) => Some(text),
+            Err(error) => {
+                editor.status = error.clone();
+                alert(hwnd, &error);
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    let Some(path) = choose_dialog(
+        hwnd,
+        save,
+        wide("Gana cinematic (*.gana-cinematic)\0*.gana-cinematic\0All files (*.*)\0*.*\0"),
+        wide(if save {
+            "Save cinematic timeline"
+        } else {
+            "Load cinematic timeline"
+        }),
+        "gana-cinematic",
+    ) else {
+        return;
+    };
+    let result = if let Some(text) = encoded {
+        std::fs::write(path, text)
+            .map_err(|error| error.to_string())
+            .map(|()| editor.status = "Cinematic timeline saved".into())
+    } else {
+        use std::io::Read;
+        (|| -> Result<(), String> {
+            let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+            let mut text = String::new();
+            file.take(32 * 1024 * 1024 + 1)
+                .read_to_string(&mut text)
+                .map_err(|error| error.to_string())?;
+            editor.load_cinematic_timeline(&text)
+        })()
+    };
+    if let Err(error) = result {
+        editor.status = "Cinematic timeline file operation failed".into();
+        alert(hwnd, &error);
+    }
+}
+
 fn camera_sequence_dialog(hwnd: Handle, editor: &mut Editor, save: bool) {
     if save && editor.camera_keys.is_empty() {
         editor.status = "Capture a camera key first".into();
@@ -2167,6 +2217,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::RemoveCinematicMarker => e.remove_cinematic_marker(),
         Command::EditCinematicMarkerName => e.begin_edit(Field::CinematicMarkerName),
         Command::EditCinematicMarkerTime => e.begin_edit(Field::CinematicMarkerTime),
+        Command::SaveCinematicTimeline => cinematic_timeline_dialog(hwnd, e, true),
+        Command::LoadCinematicTimeline => cinematic_timeline_dialog(hwnd, e, false),
         Command::ToggleCameraSequencePlayback => e.toggle_camera_playback(),
         Command::EditCameraSequence(channel) => e.begin_edit(Field::CameraSequence(channel)),
         Command::SaveCameraSequence => camera_sequence_dialog(hwnd, e, true),
