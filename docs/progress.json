@@ -3330,6 +3330,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#decal_tint_validates_and_applies_to_bakes"
           },
           {
+            "name": "Control decal surface offset and view facing",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#decal_surface_validates_and_resets"
+          },
+          {
             "name": "Implement, test and document Decals",
             "status": "todo"
           }

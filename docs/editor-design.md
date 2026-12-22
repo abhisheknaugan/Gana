@@ -194,3 +194,5 @@ Use selected mesh base texture for decals copies the first bound base-color text
 Material alpha below 1 opts a mesh object into a back-to-front, depth-read-only Windows pass. Base-color texture alpha multiplies the material alpha. Textured decal bakes opt in with alpha 0.999. Transparent objects do not cast directional shadows. Sorting uses object bounds centers, so intersecting surfaces and mixed opaque and transparent slots can still show artifacts.
 
 Edit decal red, green, blue and opacity in Ctrl+P to set the next bake's material factors from 0 to 1. Reset decal tint restores the default for the current texture selection. Existing baked meshes retain their values.
+
+Edit decal surface offset and Edit decal minimum facing in Ctrl+P control the next bake's normal displacement and view projection facing threshold. Offset ranges from 0 to 0.1 world units and facing from -1 to 1. Reset decal surface settings restores 0.002 and 0.25. Top bakes use the offset and retain their fixed 0.5 facing threshold.

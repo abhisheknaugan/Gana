@@ -63,6 +63,8 @@ pub enum Command {
     ToggleDecalProjector,
     EditDecalTint(usize),
     ResetDecalTint,
+    EditDecalSurface(usize),
+    ResetDecalSurface,
     ShowParticleInspector,
     ToggleParticleEmitter,
     ToggleParticleAutostart,
@@ -292,7 +294,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub const COMMANDS: [(Command, &str, &str); 291] = [
+pub const COMMANDS: [(Command, &str, &str); 294] = [
     (
         Command::GraphAddUiVisible,
         "Add graph set UI visibility",
@@ -394,6 +396,21 @@ pub const COMMANDS: [(Command, &str, &str); 291] = [
     (Command::EditDecalTint(2), "Edit decal blue", ""),
     (Command::EditDecalTint(3), "Edit decal opacity", ""),
     (Command::ResetDecalTint, "Reset decal tint", ""),
+    (
+        Command::EditDecalSurface(0),
+        "Edit decal surface offset",
+        "",
+    ),
+    (
+        Command::EditDecalSurface(1),
+        "Edit decal minimum facing",
+        "",
+    ),
+    (
+        Command::ResetDecalSurface,
+        "Reset decal surface settings",
+        "",
+    ),
     (
         Command::ToggleDecalProjector,
         "Toggle view decal projector",
@@ -901,6 +918,7 @@ pub enum Field {
     Particle(usize),
     ViewDecalSize(usize),
     DecalTint(usize),
+    DecalSurface(usize),
     UiText,
     UiImageId,
     UiValue(usize),
@@ -954,6 +972,7 @@ pub struct Editor {
     pub view_decal_size: [f32; 3],
     pub decal_texture: Option<gana_core::Texture>,
     pub decal_tint: [f32; 4],
+    pub decal_surface: [f32; 2],
     pub decal_projector_visible: bool,
     pub play: Option<gana_runtime::PlaySession>,
     pub scene_particles: Option<gana_runtime::SceneParticles>,
@@ -1052,6 +1071,7 @@ impl Default for Editor {
             view_decal_size: [1., 1., 0.5],
             decal_texture: None,
             decal_tint: [0.12, 0.12, 0.12, 1.],
+            decal_surface: [0.002, 0.25],
             decal_projector_visible: false,
             play: None,
             scene_particles: None,
@@ -3128,6 +3148,11 @@ impl Editor {
         self.status = "Decal tint reset".into();
     }
 
+    pub fn reset_decal_surface(&mut self) {
+        self.decal_surface = [0.002, 0.25];
+        self.status = "Decal surface settings reset".into();
+    }
+
     fn decal_material(&self) -> Material {
         let mut color = self.decal_tint;
         // Textured decals use the transparent pass even at full material opacity.
@@ -3168,7 +3193,7 @@ impl Editor {
                     ((bounds[1][1] - bounds[0][1]) * 0.25).clamp(0.05, 1.),
                 ],
                 min_facing: 0.5,
-                surface_offset: 0.002,
+                surface_offset: self.decal_surface[0],
                 triangle_limit: 20_000,
                 material: self.decal_material(),
                 texture: self.decal_texture.clone(),
@@ -3273,8 +3298,8 @@ impl Editor {
             let settings = gana_core::DecalBakeSettings {
                 projector,
                 half_size: self.view_decal_size.map(|v| v * 0.5),
-                min_facing: 0.25,
-                surface_offset: 0.002,
+                min_facing: self.decal_surface[1],
+                surface_offset: self.decal_surface[0],
                 triangle_limit: 20_000,
                 material: self.decal_material(),
                 texture: self.decal_texture.clone(),
@@ -4025,6 +4050,19 @@ impl Editor {
             self.status = "Edit UI value (Enter to apply)".into();
             return;
         }
+        if let Field::DecalSurface(channel) = field {
+            if let Some(value) = self.decal_surface.get(channel) {
+                self.edit = Some(Edit {
+                    field,
+                    text: value.to_string(),
+                    replace: true,
+                });
+                self.status = "Edit decal surface setting (Enter to apply)".into();
+            } else {
+                self.status = "Invalid decal surface setting".into();
+            }
+            return;
+        }
         if let Field::DecalTint(channel) = field {
             if let Some(value) = self.decal_tint.get(channel) {
                 self.edit = Some(Edit {
@@ -4219,6 +4257,7 @@ impl Editor {
                 | Field::SpotLight(_)
                 | Field::Audio(_)
                 | Field::AudioZone(_)
+                | Field::DecalSurface(_)
                 | Field::DecalTint(_)
                 | Field::ViewDecalSize(_)
                 | Field::Particle(_)
@@ -4562,6 +4601,20 @@ impl Editor {
                 Ok(()) => "UI value updated".into(),
                 Err(error) => error,
             };
+            return;
+        }
+        if let Field::DecalSurface(channel) = edit.field {
+            match edit.text.parse::<f32>() {
+                Ok(value)
+                    if value.is_finite()
+                        && ((channel == 0 && (0. ..=0.1).contains(&value))
+                            || (channel == 1 && (-1. ..=1.).contains(&value))) =>
+                {
+                    self.decal_surface[channel] = value;
+                    self.status = "Decal surface setting updated".into();
+                }
+                _ => self.status = "Offset must be 0 to 0.1 and facing must be -1 to 1".into(),
+            }
             return;
         }
         if let Field::DecalTint(channel) = edit.field {
@@ -5811,6 +5864,21 @@ mod tests {
         editor.toggle_decal_projector();
         assert!(!editor.decal_projector_visible);
         assert_eq!(editor.scene, before);
+    }
+
+    #[test]
+    fn decal_surface_validates_and_resets() {
+        let mut editor = Editor::default();
+        editor.begin_edit(Field::DecalSurface(0));
+        editor.edit.as_mut().unwrap().text = "0.01".into();
+        editor.commit_edit();
+        assert_eq!(editor.decal_surface[0], 0.01);
+        editor.begin_edit(Field::DecalSurface(1));
+        editor.edit.as_mut().unwrap().text = "NaN".into();
+        editor.commit_edit();
+        assert_eq!(editor.decal_surface[1], 0.25);
+        editor.reset_decal_surface();
+        assert_eq!(editor.decal_surface, [0.002, 0.25]);
     }
 
     #[test]
