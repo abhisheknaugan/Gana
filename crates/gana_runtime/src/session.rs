@@ -336,6 +336,28 @@ impl PlaySession {
         Ok(best)
     }
 
+    /// Raycast boxes, registered meshes and terrain in world space.
+    pub fn raycast_scene(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Option<crate::ColliderHit>, String> {
+        let colliders =
+            self.raycast_colliders(origin, direction, distance, include_triggers, exclude)?;
+        let terrain = self.terrain.raycast(origin, direction, distance, exclude)?;
+        Ok(match (colliders, terrain) {
+            (Some(a), Some(b)) => Some(if (a.distance, a.object) <= (b.distance, b.object) {
+                a
+            } else {
+                b
+            }),
+            (a, b) => a.or(b),
+        })
+    }
+
     /// Events are ordered by simulation tick, then by trigger and object ID.
     pub fn drain_trigger_events(&mut self) -> Vec<TriggerEvent> {
         std::mem::take(&mut self.trigger_events)

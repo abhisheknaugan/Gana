@@ -2066,6 +2066,11 @@
           {
             "name": "Support general rigid body terrain contacts",
             "status": "todo"
+          },
+          {
+            "name": "Query transformed terrain and combine scene ray hits",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#cached_surface_matches_world_raycast_on_transformed_terrain"
           }
         ]
       },

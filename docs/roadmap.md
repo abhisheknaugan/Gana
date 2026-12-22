@@ -343,3 +343,5 @@ Ctrl+P provides gentle, rough and flat water presets plus wave height and speed 
 Third-person follow cameras sweep their collision padding as a sphere against static and moving boxes, including corners. If the starting sphere overlaps a box, the camera stays at the eye position. Terrain still uses a ray and padding. Registered static meshes shorten the follow camera using a sphere sweep, including edge contacts. Mesh queries preserve world-space radius under nonuniform transforms and report initial surface penetration at distance zero. Authored cameras remain open.
 
 PlaySession.spherecast_colliders queries boxes, dynamic boxes and registered mesh surfaces together, with trigger and object filters. Terrain remains a separate query.
+
+PlaySession.raycast_scene returns the nearest hit across terrain, boxes and registered meshes. Terrain hits include object IDs and world-space normals and respect exclusions.

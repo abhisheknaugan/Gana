@@ -1,6 +1,7 @@
 use gana_core::{Affine, HeightField, Scene};
 
 struct Terrain {
+    object: u64,
     field: HeightField,
     world: Affine,
     inverse: Affine,
@@ -35,6 +36,7 @@ impl TerrainCollision {
                 }
             }
             terrain.push(Terrain {
+                object: object.id,
                 field: field.clone(),
                 world,
                 inverse,
@@ -61,6 +63,64 @@ impl TerrainCollision {
             return None;
         }
         self.surface(x, z, top + 1., bottom - 1.)
+    }
+
+    /// Query terrain triangles in world space. The direction is normalized internally.
+    pub fn raycast(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Option<crate::ColliderHit>, String> {
+        let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if !origin.iter().chain(&direction).all(|v| v.is_finite())
+            || !length.is_finite()
+            || length < 1e-8
+            || !max.is_finite()
+            || max < 0.
+        {
+            return Err("Invalid terrain ray".into());
+        }
+        let direction = direction.map(|v| v / length);
+        let mut best: Option<crate::ColliderHit> = None;
+        for terrain in &self.terrain {
+            if exclude == Some(terrain.object) {
+                continue;
+            }
+            let Some(local) = terrain.field.raycast(
+                terrain.inverse.point(origin),
+                terrain.inverse.vector(direction),
+            ) else {
+                continue;
+            };
+            let position = terrain.world.point(local);
+            let distance = (0..3)
+                .map(|i| (position[i] - origin[i]) * direction[i])
+                .sum::<f32>();
+            if distance < 0.
+                || distance > max
+                || best.is_some_and(|h| (distance, terrain.object) >= (h.distance, h.object))
+            {
+                continue;
+            }
+            let Some((_, n)) = terrain.field.surface_at(local[0], local[2]) else {
+                continue;
+            };
+            let n = terrain.normal.vector(n);
+            let length = n.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if !length.is_finite() || length < 1e-8 {
+                continue;
+            }
+            let normal = n.map(|v| v / length);
+            best = Some(crate::ColliderHit {
+                object: terrain.object,
+                position,
+                normal,
+                distance,
+            });
+        }
+        Ok(best)
     }
 
     /// Distance to the first terrain triangle along a world-space ray.
@@ -167,5 +227,26 @@ mod tests {
         assert!((height - hit.position[1]).abs() < 0.001);
         assert!((normal[1] - hit.normal[1]).abs() < 0.001);
         assert!(cache.ground(1000., 1000.).is_none());
+        let cached = cache
+            .raycast([p[0], 100., p[2]], [0., -2., 0.], 200., None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cached.object, hit.object);
+        assert!((cached.distance - hit.distance).abs() < 0.001);
+        assert!((cached.normal[1] - hit.normal[1]).abs() < 0.001);
+        assert!(cache
+            .raycast([p[0], 100., p[2]], [0., -1., 0.], 200., Some(1))
+            .unwrap()
+            .is_none());
+        assert!(cache
+            .raycast([p[0], 100., p[2]], [0.; 3], 200., None)
+            .is_err());
+        let play = crate::PlaySession::new(&scene, [0.; 3]).unwrap();
+        let unified = play
+            .raycast_scene([p[0], 100., p[2]], [0., -1., 0.], 200., false, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(unified.object, 1);
+        assert!((unified.distance - hit.distance).abs() < 0.001);
     }
 }
