@@ -1411,3 +1411,5 @@ Streamed worlds expose cumulative request, cancellation, load, unload and failur
 The traversal benchmark reports recent streaming latency and request counts and verifies its load, unload and update totals against runtime metrics.
 
 Versioned world changes store local transform overrides and apply them when cells load. Overrides must preserve cell ownership and remain within original catalog coverage; larger moves require rebuilding the catalog.
+
+Version 2 world changes record source transforms and reject conflicting base edits atomically. Version 1 files remain readable without source conflict checks. Full bundle validation can check modified cells before play.

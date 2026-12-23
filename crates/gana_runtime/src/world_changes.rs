@@ -1,15 +1,23 @@
 use gana_core::{scene_io, CellCoord, Scene, Transform, WorldCellCatalog, WorldSceneCells};
 use std::{collections::BTreeMap, fmt::Write, io::Read, path::Path};
 
-const HEADER: &str = "gana-world-changes 1";
+const HEADER: &str = "gana-world-changes 2";
+const LEGACY_HEADER: &str = "gana-world-changes 1";
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CHANGES: usize = 100_000;
+
+#[derive(Clone)]
+struct TransformOverride {
+    value: Transform,
+    // Version 1 files did not record a source transform.
+    source: Option<Transform>,
+}
 
 /// Persistent local transform overrides keyed by owning cell and object ID.
 /// Overrides must remain inside the original cell coverage.
 #[derive(Clone, Default)]
 pub struct WorldChanges {
-    transforms: BTreeMap<CellCoord, BTreeMap<u64, Transform>>,
+    transforms: BTreeMap<CellCoord, BTreeMap<u64, TransformOverride>>,
 }
 
 impl WorldChanges {
@@ -31,11 +39,25 @@ impl WorldChanges {
         {
             return Err("World change limit reached".into());
         }
+        let source = base
+            .objects
+            .iter()
+            .find(|o| o.id == object)
+            .ok_or("World change references a missing object")?
+            .transform
+            .clone();
         let mut next = self.clone();
-        next.transforms
-            .entry(cell)
-            .or_default()
-            .insert(object, transform);
+        if transform == source {
+            next.remove(cell, object);
+        } else {
+            next.transforms.entry(cell).or_default().insert(
+                object,
+                TransformOverride {
+                    value: transform,
+                    source: Some(source),
+                },
+            );
+        }
         let mut candidate = base.clone();
         next.apply_to_cell(catalog, cell, &mut candidate)?;
         *self = next;
@@ -97,12 +119,21 @@ impl WorldChanges {
             .enumerate()
             .map(|(i, o)| (o.id, i))
             .collect();
-        for (&id, transform) in changes {
-            Self::validate_transform(id, transform)?;
+        for (&id, change) in changes {
+            Self::validate_transform(id, &change.value)?;
             let index = *indices
                 .get(&id)
                 .ok_or("World change references a missing object")?;
-            next.objects[index].transform = transform.clone();
+            if change
+                .source
+                .as_ref()
+                .is_some_and(|source| *source != next.objects[index].transform)
+            {
+                return Err(format!(
+                    "World object {id} changed since the override was recorded"
+                ));
+            }
+            next.objects[index].transform = change.value.clone();
         }
         let split = WorldSceneCells::split(&next, catalog.cell_size())?;
         if split.coverage.len() != 1 || !split.coverage.contains_key(&cell) {
@@ -117,26 +148,25 @@ impl WorldChanges {
     }
 
     pub fn encode(&self) -> Result<String, String> {
+        fn write_transform(text: &mut String, t: &Transform) -> Result<(), String> {
+            for v in t.position.iter().chain(&t.rotation).chain(&t.scale) {
+                write!(text, " {v}").map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
         let mut text = format!("{HEADER}\n");
         for (&cell, changes) in &self.transforms {
-            for (&id, t) in changes {
-                Self::validate_transform(id, t)?;
-                writeln!(
-                    &mut text,
-                    "transform {} {} {id} {} {} {} {} {} {} {} {} {}",
-                    cell.x,
-                    cell.z,
-                    t.position[0],
-                    t.position[1],
-                    t.position[2],
-                    t.rotation[0],
-                    t.rotation[1],
-                    t.rotation[2],
-                    t.scale[0],
-                    t.scale[1],
-                    t.scale[2]
-                )
-                .map_err(|e| e.to_string())?;
+            for (&id, change) in changes {
+                Self::validate_transform(id, &change.value)?;
+                write!(&mut text, "transform {} {} {id}", cell.x, cell.z)
+                    .map_err(|e| e.to_string())?;
+                write_transform(&mut text, &change.value)?;
+                if let Some(source) = &change.source {
+                    Self::validate_transform(id, source)?;
+                    text.push_str(" from");
+                    write_transform(&mut text, source)?;
+                }
+                text.push('\n');
             }
         }
         if text.len() > MAX_BYTES {
@@ -150,41 +180,68 @@ impl WorldChanges {
             return Err("World changes are too large".into());
         }
         let mut lines = text.lines();
-        if lines.next() != Some(HEADER) {
+        let header = lines.next().ok_or("Missing world changes header")?;
+        if header != HEADER && header != LEGACY_HEADER {
             return Err("Unsupported world changes".into());
+        }
+        fn transform(fields: &[&str]) -> Result<Transform, String> {
+            if fields.len() != 9 {
+                return Err("Invalid transform length".into());
+            }
+            let n = |i: usize| fields[i].parse::<f32>().map_err(|_| "Invalid transform");
+            Ok(Transform {
+                position: [n(0)?, n(1)?, n(2)?],
+                rotation: [n(3)?, n(4)?, n(5)?],
+                scale: [n(6)?, n(7)?, n(8)?],
+            })
         }
         let mut result = Self::default();
         let mut count = 0;
         for line in lines {
             let fields: Vec<_> = line.split_whitespace().collect();
-            let ["transform", x, z, id, a, b, c, d, e, f, g, h, i] = fields.as_slice() else {
+            if fields.len() < 13 || fields[0] != "transform" {
                 return Err("Invalid world change".into());
-            };
+            }
             let cell = CellCoord {
-                x: x.parse().map_err(|_| "Invalid cell")?,
-                z: z.parse().map_err(|_| "Invalid cell")?,
+                x: fields[1].parse().map_err(|_| "Invalid cell")?,
+                z: fields[2].parse().map_err(|_| "Invalid cell")?,
             };
-            let id = id.parse().map_err(|_| "Invalid object ID")?;
-            let number = |v: &str| v.parse::<f32>().map_err(|_| "Invalid transform");
-            let transform = Transform {
-                position: [number(a)?, number(b)?, number(c)?],
-                rotation: [number(d)?, number(e)?, number(f)?],
-                scale: [number(g)?, number(h)?, number(i)?],
+            let id = fields[3].parse().map_err(|_| "Invalid object ID")?;
+            let value = transform(&fields[4..13])?;
+            let source = match &fields[13..] {
+                [] => None,
+                [marker, rest @ ..] if header == HEADER && *marker == "from" => {
+                    Some(transform(rest)?)
+                }
+                _ => return Err("Invalid world change source".into()),
             };
-            Self::validate_transform(id, &transform)?;
+            Self::validate_transform(id, &value)?;
+            if let Some(source) = &source {
+                Self::validate_transform(id, source)?;
+            }
             count += 1;
             if count > MAX_CHANGES
                 || result
                     .transforms
                     .entry(cell)
                     .or_default()
-                    .insert(id, transform)
+                    .insert(id, TransformOverride { value, source })
                     .is_some()
             {
                 return Err("Duplicate or excessive world changes".into());
             }
         }
         Ok(result)
+    }
+
+    /// Check every modified cell against the current world files before starting a session.
+    pub fn validate_bundle(&self, bundle: &crate::WorldBundle) -> Result<(), String> {
+        self.validate_catalog(&bundle.catalog)?;
+        for &cell in self.transforms.keys() {
+            let mut scene = bundle.store.load(cell)?;
+            self.apply_to_cell(&bundle.catalog, cell, &mut scene)?;
+        }
+        Ok(())
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -253,6 +310,27 @@ mod tests {
             .set_transform(&bundle.catalog, first, &base, 1, invalid)
             .is_err());
         assert_eq!(changes.encode().unwrap(), before);
+        let mut changed_source = base.clone();
+        changed_source
+            .objects
+            .iter_mut()
+            .find(|o| o.id == 1)
+            .unwrap()
+            .transform
+            .position[1] = 1.;
+        let original_source = changed_source.clone();
+        assert!(changes
+            .apply_to_cell(&bundle.catalog, first, &mut changed_source)
+            .is_err());
+        assert_eq!(changed_source, original_source);
+        changes.validate_bundle(&bundle).unwrap();
+        let legacy =
+            WorldChanges::decode("gana-world-changes 1\ntransform 0 0 1 2 3 2 0 0 0 1 1 1\n")
+                .unwrap();
+        let mut legacy_base = base.clone();
+        legacy
+            .apply_to_cell(&bundle.catalog, first, &mut legacy_base)
+            .unwrap();
         assert!(WorldChanges::decode(
             "gana-world-changes 1\ntransform 0 0 1 NaN 0 0 0 0 0 1 1 1\n"
         )

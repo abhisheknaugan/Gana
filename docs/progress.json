@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "World override source conflict detection",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_changes.rs#validate_bundle"
+          },
+          {
             "name": "Persistent cell transform overrides",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_changes.rs#persistent_transforms_survive_streaming_and_reject_unsafe_moves"
