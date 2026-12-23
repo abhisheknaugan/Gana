@@ -9,6 +9,7 @@ pub enum BehaviorActionEvent {
 
 /// Host-facing bridge for scheduled behavior actions and conditions.
 /// Drain events each simulation tick and report completion with finish_action.
+#[derive(Clone)]
 pub struct SceneBehaviorMailbox {
     conditions: BTreeMap<u64, BTreeMap<String, bool>>,
     actions: BTreeMap<u64, BTreeMap<String, Option<BehaviorStatus>>>,

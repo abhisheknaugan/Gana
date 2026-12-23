@@ -3949,6 +3949,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Coordinate scene AI and graph bindings",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_behavior_runtime.rs#graph_bound_runtime_rejects_missing_graph_without_advancing"
+          },
+          {
             "name": "Remap scene behavior bindings with object IDs",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_behavior_document.rs#binding_remaps_are_atomic_and_support_object_copies"

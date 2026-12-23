@@ -23,6 +23,7 @@ pub(crate) fn positions(scene: &Scene) -> Result<BTreeMap<u64, [f64; 2]>, String
 }
 
 /// Associates scheduled behavior machines with stable scene object IDs.
+#[derive(Clone)]
 pub struct SceneBehaviorMachines {
     machines: BehaviorMachineLod,
     objects: BTreeSet<u64>,

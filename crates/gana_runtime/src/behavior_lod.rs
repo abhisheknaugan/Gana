@@ -131,6 +131,7 @@ impl BehaviorLod {
 }
 
 /// Distance-scheduled state machines, using the same fixed-step policy as trees.
+#[derive(Clone)]
 pub struct BehaviorMachineLod {
     scheduler: SimulationLod,
     machines: BTreeMap<u64, BehaviorMachine>,

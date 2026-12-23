@@ -16,7 +16,7 @@ struct GraphCondition {
 }
 
 /// Maps behavior conditions to numeric variables written by visual scripts.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct GraphBehaviorBindings {
     conditions: BTreeMap<String, GraphCondition>,
 }

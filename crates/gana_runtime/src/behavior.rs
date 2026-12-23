@@ -66,6 +66,7 @@ pub struct BehaviorNodeDebug {
 }
 
 /// A validated, memoryful behavior tree. Node zero is the root.
+#[derive(Clone)]
 pub struct BehaviorTree {
     nodes: Vec<BehaviorNode>,
     states: Vec<State>,

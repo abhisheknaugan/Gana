@@ -65,6 +65,7 @@ struct Entry {
 
 /// A deterministic scheduler for opt-in AI, ambience and other tolerant work.
 /// The caller executes each returned step once on the same fixed tick.
+#[derive(Clone)]
 pub struct SimulationLod {
     config: SimulationLodConfig,
     tick: u64,

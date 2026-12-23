@@ -4,6 +4,7 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+#[derive(Clone)]
 pub struct BehaviorMachineState {
     pub name: String,
     pub tree: BehaviorTree,
@@ -26,6 +27,7 @@ pub struct BehaviorMachineStep {
 }
 
 /// A state machine whose active state runs a behavior tree.
+#[derive(Clone)]
 pub struct BehaviorMachine {
     states: Vec<BehaviorMachineState>,
     transitions: Vec<BehaviorTransition>,

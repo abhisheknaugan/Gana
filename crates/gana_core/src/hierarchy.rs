@@ -2,7 +2,7 @@ use crate::{Affine, Scene, Transform};
 use std::{collections::HashMap, sync::Arc};
 
 /// Reuse world transforms until object order, parenting or local poses change.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct WorldTransformCache {
     inputs: Vec<(u64, Option<u64>, Transform)>,
     parents: Vec<Option<usize>>,

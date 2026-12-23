@@ -1369,3 +1369,5 @@ Synthetic CPU benchmark: cargo run --release -p gana_runtime --example scene_beh
 SceneBehaviorDocument loads bounded files and validates scene references before saving. Invalid bindings leave the destination unchanged.
 
 Scene behavior bindings can be copied for duplicated objects or remapped atomically when object IDs change. Collisions leave the document unchanged.
+
+SceneBehaviorRuntime owns scene scheduling and the action mailbox. Named graph bindings synchronize before each fixed tick. Missing graph state is rejected before advancing.

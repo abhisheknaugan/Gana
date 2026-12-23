@@ -1,0 +1,151 @@
+use crate::{
+    BehaviorMachineCheckpoint, BehaviorMachineStep, GraphBehaviorBindings, GraphState,
+    SceneBehaviorDocument, SceneBehaviorMachines, SceneBehaviorMailbox, SimulationLodConfig,
+    SimulationTier,
+};
+use gana_core::Scene;
+use std::collections::BTreeMap;
+
+/// Owns scene AI scheduling, graph conditions and the host action mailbox.
+#[derive(Clone)]
+pub struct SceneBehaviorRuntime {
+    machines: SceneBehaviorMachines,
+    mailbox: SceneBehaviorMailbox,
+    graph_bindings: BTreeMap<u64, GraphBehaviorBindings>,
+}
+
+impl SceneBehaviorRuntime {
+    pub fn new(
+        document: &SceneBehaviorDocument,
+        scene: &Scene,
+        config: SimulationLodConfig,
+        fixed_seconds: f64,
+        mailbox_capacity: usize,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            machines: document.instantiate(scene, config, fixed_seconds)?,
+            mailbox: SceneBehaviorMailbox::new(mailbox_capacity)?,
+            graph_bindings: BTreeMap::new(),
+        })
+    }
+
+    pub fn mailbox(&self) -> &SceneBehaviorMailbox {
+        &self.mailbox
+    }
+    pub fn mailbox_mut(&mut self) -> &mut SceneBehaviorMailbox {
+        &mut self.mailbox
+    }
+
+    pub fn bind_graph(
+        &mut self,
+        entity: u64,
+        bindings: GraphBehaviorBindings,
+    ) -> Result<(), String> {
+        if self.machines.tier(entity).is_none() {
+            return Err("Unknown behavior entity".into());
+        }
+        self.graph_bindings.insert(entity, bindings);
+        Ok(())
+    }
+
+    pub fn unbind_graph(&mut self, entity: u64) -> bool {
+        self.graph_bindings.remove(&entity).is_some()
+    }
+
+    pub fn tier(&self, entity: u64) -> Option<SimulationTier> {
+        self.machines.tier(entity)
+    }
+
+    pub fn checkpoint(&self, entity: u64) -> Result<Option<BehaviorMachineCheckpoint>, String> {
+        self.machines.checkpoint(entity)
+    }
+
+    pub fn restore(
+        &mut self,
+        entity: u64,
+        checkpoint: &BehaviorMachineCheckpoint,
+    ) -> Result<bool, String> {
+        self.machines.restore(entity, checkpoint, &mut self.mailbox)
+    }
+
+    pub fn remove(&mut self, entity: u64) -> bool {
+        if !self.machines.remove(entity, &mut self.mailbox) {
+            return false;
+        }
+        self.graph_bindings.remove(&entity);
+        self.mailbox.remove_entity(entity);
+        true
+    }
+
+    /// Advance one fixed tick using the current graph state. Invalid inputs leave
+    /// the mailbox unchanged.
+    pub fn tick(
+        &mut self,
+        scene: &Scene,
+        observer: [f64; 2],
+        graph: Option<&GraphState>,
+    ) -> Result<Vec<(u64, BehaviorMachineStep)>, String> {
+        if self.graph_bindings.is_empty() {
+            return self.machines.tick(scene, observer, &mut self.mailbox);
+        }
+        let graph = graph.ok_or("Scene behaviors require a visual graph state")?;
+        let mut mailbox = self.mailbox.clone();
+        for (&entity, bindings) in &self.graph_bindings {
+            mailbox.sync_graph(entity, bindings, graph)?;
+        }
+        let steps = self.machines.tick(scene, observer, &mut mailbox)?;
+        self.mailbox = mailbox;
+        Ok(steps)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BehaviorDocument, BehaviorMachineDocument, BehaviorNode, GraphComparison,
+        MachineDocumentState,
+    };
+    use gana_core::{SceneObject, Transform};
+
+    #[test]
+    fn graph_bound_runtime_rejects_missing_graph_without_advancing() {
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 3,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "actor".into(),
+            transform: Transform::default(),
+        });
+        let machine = BehaviorMachineDocument::new(
+            vec![MachineDocumentState {
+                name: "idle".into(),
+                behavior: BehaviorDocument::new(vec![BehaviorNode::Action("wait".into())]).unwrap(),
+            }],
+            vec![],
+            0,
+        )
+        .unwrap();
+        let mut doc = SceneBehaviorDocument::default();
+        doc.set(3, machine).unwrap();
+        let mut runtime =
+            SceneBehaviorRuntime::new(&doc, &scene, SimulationLodConfig::default(), 1. / 60., 8)
+                .unwrap();
+        let mut bindings = GraphBehaviorBindings::default();
+        bindings
+            .bind_condition("ready", 0, GraphComparison::Greater, 0.)
+            .unwrap();
+        assert!(runtime.bind_graph(4, bindings.clone()).is_err());
+        runtime.bind_graph(3, bindings).unwrap();
+        assert!(runtime.tick(&scene, [0., 0.], None).is_err());
+        assert_eq!(runtime.mailbox().active_actions().count(), 0);
+        runtime
+            .tick(&scene, [0., 0.], Some(&GraphState::default()))
+            .unwrap();
+        assert_eq!(runtime.mailbox().active_actions().count(), 1);
+        assert!(runtime.remove(3));
+        assert_eq!(runtime.mailbox().active_actions().count(), 0);
+    }
+}
