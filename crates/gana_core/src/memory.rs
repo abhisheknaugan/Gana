@@ -71,6 +71,14 @@ impl Scene {
         h.vec(&self.audio_emitters);
         h.vec(&self.audio_zones);
         h.vec(&self.particle_emitters);
+        if let Some(profile) = &self.vegetation_profile {
+            h.add(
+                profile
+                    .species()
+                    .len()
+                    .saturating_mul(std::mem::size_of::<crate::VegetationSpecies>()),
+            );
+        }
         if let Some(catalog) = &self.localization_catalog {
             h.add(catalog.capacity());
         }

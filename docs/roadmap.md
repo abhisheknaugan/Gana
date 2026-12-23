@@ -481,3 +481,5 @@ The Windows viewport caches validated world transforms for unchanged poses and h
 The core can scatter weighted vegetation species in deterministic global grid regions using slope and density masks. TerrainSurfaceIndex reuses terrain transforms for repeated sampling. Scene authoring and runtime vegetation streaming remain open.
 
 Vegetation profiles preserve scatter and distance settings. The runtime streams bounded CPU chunks around observers and selects stable distance-based subsets. Terrain changes require explicit invalidation. GPU rendering and automatic terrain invalidation remain open.
+
+Scene format 46 saves optional vegetation profiles and runtime streams can initialize from them. Species mesh bindings and GPU submission remain open.

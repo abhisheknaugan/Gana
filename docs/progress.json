@@ -3277,6 +3277,16 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Save vegetation profiles in scenes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#scene_vegetation_profile_round_trips_and_rejects_invalid_records"
+          },
+          {
+            "name": "Initialize vegetation streams from scene profiles",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/vegetation_stream.rs#from_scene"
+          },
+          {
             "name": "Prepare incremental vegetation render frames",
             "status": "done",
             "evidence": "crates/gana_runtime/src/vegetation_render.rs#prepares_incremental_frames_without_advancing_on_error"

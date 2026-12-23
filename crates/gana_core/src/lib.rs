@@ -211,6 +211,8 @@ pub struct Scene {
     pub player_start: Option<PlayerStart>,
     pub scene_camera: Option<SceneCamera>,
     pub player_hud: PlayerHud,
+    /// Optional vegetation placement and distance settings.
+    pub vegetation_profile: Option<VegetationProfile>,
     /// Optional versioned localization catalog, validated by the runtime.
     pub localization_catalog: Option<String>,
     /// Optional versioned cinematic timeline, validated by the runtime.

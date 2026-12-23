@@ -77,6 +77,19 @@ impl VegetationStream {
         )
     }
 
+    /// Create a stream from the scene's saved profile, if one is configured.
+    pub fn from_scene(
+        scene: &gana_core::Scene,
+        sites_per_chunk: i32,
+        max_chunks: usize,
+    ) -> Result<Option<Self>, String> {
+        scene
+            .vegetation_profile
+            .as_ref()
+            .map(|profile| Self::from_profile(profile, sites_per_chunk, max_chunks))
+            .transpose()
+    }
+
     pub fn profile(&self) -> Result<VegetationProfile, String> {
         VegetationProfile::new(self.settings, self.species.clone(), self.lod)
     }
@@ -434,6 +447,19 @@ mod tests {
         let snapshot = limited.chunks().clone();
         assert!(limited.update_budgeted(&[[0., 0.]], 0, flat).is_err());
         assert_eq!(limited.chunks(), &snapshot);
+    }
+
+    #[test]
+    fn scene_profile_initializes_runtime_stream() {
+        let original = stream();
+        let mut scene = gana_core::Scene::default();
+        assert!(VegetationStream::from_scene(&scene, 4, 8)
+            .unwrap()
+            .is_none());
+        scene.vegetation_profile = Some(original.profile().unwrap());
+        let restored = VegetationStream::from_scene(&scene, 4, 8).unwrap().unwrap();
+        assert_eq!(restored.profile().unwrap(), original.profile().unwrap());
+        assert!(VegetationStream::from_scene(&scene, 0, 8).is_err());
     }
 
     #[test]
