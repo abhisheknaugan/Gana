@@ -8,6 +8,7 @@ mod behavior;
 mod behavior_lod;
 mod camera;
 mod character;
+mod character_take_player;
 mod cinematic;
 mod clock;
 mod collision;
@@ -93,6 +94,7 @@ pub use behavior::{
 pub use behavior_lod::{BehaviorLod, EntityBehaviorContext};
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
+pub use character_take_player::CharacterTakePlayer;
 pub use cinematic::{CameraInterpolation, CameraKey, CameraSequence, CinematicPose};
 pub use clock::{FixedClock, StepPlan};
 pub use collision::{

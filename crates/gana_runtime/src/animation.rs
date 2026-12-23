@@ -50,11 +50,10 @@ impl AnimationPlayer {
         if !time.is_finite() {
             return Err("Invalid playback time".into());
         }
-        self.time = self.normalize(time, clip);
+        self.time = self.normalize(time, f64::from(clip.duration()));
         Ok(())
     }
-    fn normalize(&self, time: f64, clip: &AnimationClip) -> f64 {
-        let duration = f64::from(clip.duration());
+    fn normalize(&self, time: f64, duration: f64) -> f64 {
         if duration <= 0. {
             return 0.;
         }
@@ -65,6 +64,16 @@ impl AnimationPlayer {
     }
     /// Advance by elapsed seconds. Negative speeds play backward.
     pub fn advance(&mut self, elapsed: f64, clip: &AnimationClip) -> Result<(), String> {
+        self.advance_duration(elapsed, f64::from(clip.duration()))
+    }
+    pub(crate) fn seek_duration(&mut self, time: f64, duration: f64) -> Result<(), String> {
+        if !time.is_finite() || !duration.is_finite() || duration < 0. {
+            return Err("Invalid playback time or duration".into());
+        }
+        self.time = self.normalize(time, duration);
+        Ok(())
+    }
+    fn advance_duration(&mut self, elapsed: f64, duration: f64) -> Result<(), String> {
         if !elapsed.is_finite() || elapsed < 0. {
             return Err("Invalid elapsed time".into());
         }
@@ -75,13 +84,12 @@ impl AnimationPlayer {
         if !next.is_finite() {
             return Err("Playback time overflow".into());
         }
-        let duration = f64::from(clip.duration());
         if self.mode == PlaybackMode::Once
             && ((self.speed > 0. && next >= duration) || (self.speed < 0. && next <= 0.))
         {
             self.playing = false;
         }
-        self.time = self.normalize(next, clip);
+        self.time = self.normalize(next, duration);
         Ok(())
     }
     pub fn sample(
@@ -155,6 +163,17 @@ impl AnimationPlayer {
         elapsed: f64,
         clip: &AnimationClip,
     ) -> Result<Vec<AnimationEvent>, String> {
+        self.advance_with_events_duration(elapsed, clip, f64::from(clip.duration()))
+    }
+    pub(crate) fn advance_with_events_duration(
+        &mut self,
+        elapsed: f64,
+        clip: &AnimationClip,
+        duration: f64,
+    ) -> Result<Vec<AnimationEvent>, String> {
+        if !duration.is_finite() || duration < f64::from(clip.duration()) {
+            return Err("Invalid animation duration".into());
+        }
         if !elapsed.is_finite() || elapsed < 0. {
             return Err("Invalid elapsed time".into());
         }
@@ -162,9 +181,8 @@ impl AnimationPlayer {
         if !next.is_finite() {
             return Err("Playback time overflow".into());
         }
-        let duration = f64::from(clip.duration());
         if !self.playing || clip.events().is_empty() || duration <= 0. || next == self.time {
-            self.advance(elapsed, clip)?;
+            self.advance_duration(elapsed, duration)?;
             return Ok(Vec::new());
         }
         let end = if self.mode == PlaybackMode::Once {
@@ -220,7 +238,7 @@ impl AnimationPlayer {
                 order.reverse()
             }
         });
-        self.advance(elapsed, clip)?;
+        self.advance_duration(elapsed, duration)?;
         Ok(hits
             .into_iter()
             .map(|(_, i)| clip.events()[i].clone())

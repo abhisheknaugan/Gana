@@ -3604,6 +3604,11 @@
         "name": "Facial animation",
         "checks": [
           {
+            "name": "Play combined character takes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/character_take_player.rs#combined_player_loops_at_longer_track_and_rolls_back_errors"
+          },
+          {
             "name": "Sample combined character takes",
             "status": "done",
             "evidence": "crates/gana_core/src/character_take.rs#take_samples_longer_morph_and_holds_skeletal_end"
