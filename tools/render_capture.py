@@ -128,3 +128,17 @@ def compare_captures(hdr, display, exposure=0.0, region=None):
     if not count:
         raise ValueError("Empty capture")
     return {"mae": total / count, "rmse": math.sqrt(squared / count), "max_error": maximum}
+
+
+def write_error_map(path, hdr, display, exposure=0.0):
+    """Write a P6 image of absolute per-pixel maximum channel error."""
+    compare_captures(hdr, display, exposure)
+    pixels = bytearray()
+    for i in range(0, len(hdr.rgb), 3):
+        mapped = tone_map_srgb(hdr.rgb[i:i + 3], exposure)
+        error = max(abs(a - b) for a, b in zip(mapped, display.rgb[i:i + 3]))
+        value = min(255, round(error * 255))
+        pixels.extend((value, value, value))
+    with Path(path).open("wb") as stream:
+        stream.write(f"P6\n{hdr.width} {hdr.height}\n255\n".encode("ascii"))
+        stream.write(pixels)

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from render_capture import Capture, compare_captures, read_pfm, read_ppm, tone_map_srgb
+from render_capture import Capture, compare_captures, read_pfm, read_ppm, tone_map_srgb, write_error_map
 
 
 class CaptureTests(unittest.TestCase):
@@ -34,6 +34,14 @@ class CaptureTests(unittest.TestCase):
         for region in [(1, 0, 2, 1), (-1, 0, 1, 1), (0, 0, 0, 1), (0, 0, 1.0, 1)]:
             with self.assertRaises(ValueError):
                 compare_captures(hdr, display, region=region)
+
+    def test_error_map(self):
+        hdr = Capture(2, 1, array("f", [0] * 6))
+        display = Capture(2, 1, array("f", [0, 0, 0, 0, 1, 0]))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "error.ppm"
+            write_error_map(path, hdr, display)
+            self.assertEqual(path.read_bytes(), b"P6\n2 1\n255\n" + bytes([0, 0, 0, 255, 255, 255]))
 
     def test_tone_mapping_exposure_and_highlights(self):
         rgb = tone_map_srgb((0, 0.001, 0.4), 1)
