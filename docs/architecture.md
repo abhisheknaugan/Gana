@@ -1261,3 +1261,5 @@ Character preview can resolve a retarget map against both rigs before adding ses
 The editor can export a target-rig mapping template with identical names in both columns for manual source-name editing.
 
 FacialExpression stores bounded named morph weights in a versioned document. FacialAnimator resolves all names before replacing overrides, leaving playback unchanged on failure.
+
+Character preview applies named facial expressions over sampled morph weights. Unknown or ambiguous names leave the preview unchanged. Expression changes participate in undo and redo.

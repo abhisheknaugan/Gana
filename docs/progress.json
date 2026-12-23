@@ -3604,6 +3604,11 @@
         "name": "Facial animation",
         "checks": [
           {
+            "name": "Load and save facial expressions in preview",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#facial_expression_preview_is_atomic_and_undoable"
+          },
+          {
             "name": "Portable named facial expressions",
             "status": "done",
             "evidence": "crates/gana_runtime/src/facial.rs#expression_replacement_is_atomic_and_preserves_base_animation"

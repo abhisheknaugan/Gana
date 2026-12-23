@@ -367,6 +367,50 @@ fn character_retarget_map_template(
     }
 }
 
+fn character_expression_dialog(
+    hwnd: Handle,
+    preview: &mut crate::character_preview::CharacterPreview,
+    save: bool,
+) {
+    let Some(path) = choose_dialog(
+        hwnd,
+        save,
+        wide("Gana facial expression (*.gana-face)\0*.gana-face\0All files (*.*)\0*.*\0"),
+        wide(if save {
+            "Save facial expression"
+        } else {
+            "Open facial expression"
+        }),
+        "gana-face",
+    ) else {
+        return;
+    };
+    let result = (|| -> Result<(), String> {
+        if save {
+            scene_io::save_text(&path, &preview.facial_expression().encode())
+        } else {
+            use std::io::Read;
+            let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+            let mut text = String::new();
+            file.take(gana_core::FacialExpression::MAX_BYTES as u64 + 1)
+                .read_to_string(&mut text)
+                .map_err(|e| e.to_string())?;
+            preview.set_facial_expression(&gana_core::FacialExpression::decode(&text)?)
+        }
+    })();
+    match result {
+        Ok(()) => preview.set_file_notice(if save {
+            "Expression saved"
+        } else {
+            "Expression loaded"
+        }),
+        Err(error) => {
+            preview.view.status = error.clone();
+            alert(hwnd, &error);
+        }
+    }
+}
+
 fn character_animation_export(
     hwnd: Handle,
     preview: &mut crate::character_preview::CharacterPreview,
@@ -5814,6 +5858,17 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
                 if crate::character_preview::animation_retarget_map_at(w, h, x, y) {
                     character_animation_retarget_map(hwnd, e.character_preview.as_mut().unwrap());
+                    invalidate(hwnd);
+                    return true;
+                }
+                if let Some(action) =
+                    crate::character_preview::facial_expression_control_at(w, h, x, y)
+                {
+                    character_expression_dialog(
+                        hwnd,
+                        e.character_preview.as_mut().unwrap(),
+                        action == 0,
+                    );
                     invalidate(hwnd);
                     return true;
                 }

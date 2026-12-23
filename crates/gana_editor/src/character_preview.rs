@@ -4,8 +4,8 @@ use crate::{
 };
 use gana_assets::ImportedCharacter;
 use gana_core::{
-    AnimationEvent, AnimationEventDocument, JointRotationOffsets, MeshAsset, Rotation, SceneObject,
-    Transform,
+    AnimationEvent, AnimationEventDocument, FacialExpression, JointRotationOffsets, MeshAsset,
+    Rotation, SceneObject, Transform,
 };
 use gana_runtime::{morph_vertices, skin_vertices};
 use std::{
@@ -172,6 +172,20 @@ pub fn animation_save_map_at(width: i32, height: i32, x: i32, y: i32) -> bool {
     x >= left && x < left + w && y >= top && y < top + h
 }
 
+pub fn facial_expression_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 2] {
+    let left = (width - 332) / 2;
+    [
+        (left, height - 430, 100, 24),
+        (left + 106, height - 430, 100, 24),
+    ]
+}
+
+pub fn facial_expression_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize> {
+    facial_expression_controls(width, height)
+        .iter()
+        .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
+}
+
 pub fn animation_remove_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
     ((width - 332) / 2, height - 250, 100, 24)
 }
@@ -312,6 +326,10 @@ struct JointEdit {
 #[derive(Clone)]
 enum PreviewEdit {
     Joints(Vec<JointEdit>),
+    Expression {
+        before: FacialExpression,
+        after: FacialExpression,
+    },
     Keyed {
         clip: usize,
         before: Box<gana_core::AnimationClip>,
@@ -360,6 +378,7 @@ pub struct CharacterPreview {
     take_picker_page: Option<usize>,
     take_picker_cursor: usize,
     joint_overrides: HashMap<usize, Rotation>,
+    expression: FacialExpression,
     undo: Vec<PreviewEdit>,
     redo: Vec<PreviewEdit>,
     event_input: Option<Vec<u16>>,
@@ -977,6 +996,41 @@ impl CharacterPreview {
         Ok(gana_runtime::RetargetMap::for_target(&self.source.rig.skeleton)?.encode())
     }
 
+    pub fn facial_expression(&self) -> &FacialExpression {
+        &self.expression
+    }
+
+    fn apply_facial_expression(&mut self, expression: &FacialExpression) -> Result<(), String> {
+        for name in expression.weights().keys() {
+            if self
+                .source
+                .morph_targets
+                .iter()
+                .filter(|target| &target.name == name)
+                .count()
+                != 1
+            {
+                return Err(format!("Missing or ambiguous facial target {name}"));
+            }
+        }
+        let previous = std::mem::replace(&mut self.expression, expression.clone());
+        if let Err(error) = self.pose() {
+            self.expression = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn set_facial_expression(&mut self, expression: &FacialExpression) -> Result<(), String> {
+        let before = self.expression.clone();
+        self.apply_facial_expression(expression)?;
+        self.record_edit(PreviewEdit::Expression {
+            before,
+            after: expression.clone(),
+        });
+        Ok(())
+    }
+
     /// Import skeletal takes from another character using exact joint names.
     /// The target keeps its proportions and does not import source morphs.
     pub fn retarget_character(
@@ -1230,7 +1284,7 @@ impl CharacterPreview {
                     }
                     true
                 }
-                PreviewEdit::Joints(_) => true,
+                PreviewEdit::Joints(_) | PreviewEdit::Expression { .. } => true,
             });
         }
         Ok(())
@@ -1361,6 +1415,10 @@ impl CharacterPreview {
     fn apply_edit(&mut self, edit: &PreviewEdit, after: bool) -> Result<(), String> {
         match edit {
             PreviewEdit::Joints(edits) => self.apply_joint_edits(edits, after),
+            PreviewEdit::Expression {
+                before,
+                after: next,
+            } => self.apply_facial_expression(if after { next } else { before }),
             PreviewEdit::RenameTake {
                 clip,
                 before,
@@ -1741,6 +1799,7 @@ impl CharacterPreview {
             take_picker_page: None,
             take_picker_cursor: 0,
             joint_overrides: HashMap::new(),
+            expression: FacialExpression::default(),
             undo: Vec::new(),
             redo: Vec::new(),
             event_input: None,
@@ -1797,10 +1856,15 @@ impl CharacterPreview {
         } else {
             (Vec::new(), Vec::new())
         };
-        let weights = match take.and_then(|t| t.morph) {
+        let mut weights = match take.and_then(|t| t.morph) {
             Some(i) => self.source.morph_animations[i].sample(self.time as f32)?,
             None => self.source.morph_weights.clone(),
         };
+        for (target, weight) in self.source.morph_targets.iter().zip(&mut weights) {
+            if let Some(&value) = self.expression.weights().get(&target.name) {
+                *weight = value;
+            }
+        }
         let mesh = &self.source.mesh.mesh;
         let morphed = morph_vertices(
             mesh.vertices(),
@@ -2592,6 +2656,26 @@ mod tests {
         assert_eq!(preview.takes.len(), original_count);
         assert!(preview.remove_session_take().is_err());
     }
+    #[test]
+    fn facial_expression_preview_is_atomic_and_undoable() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let name = source.morph_targets[0].name.clone();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let expression = FacialExpression::new([(name.clone(), 0.8)]).unwrap();
+        preview.set_facial_expression(&expression).unwrap();
+        let invalid = FacialExpression::new([("missing".into(), 1.)]).unwrap();
+        assert!(preview.set_facial_expression(&invalid).is_err());
+        assert_eq!(preview.facial_expression().weights()[&name], 0.8);
+        preview.undo_joint_edit().unwrap();
+        assert!(preview.facial_expression().weights().is_empty());
+        preview.redo_joint_edit().unwrap();
+        assert_eq!(preview.facial_expression().weights()[&name], 0.8);
+        let (x, y, _, _) = facial_expression_controls(1000, 700)[1];
+        assert_eq!(facial_expression_control_at(1000, 700, x, y), Some(1));
+    }
+
     #[test]
     fn retarget_preview_accepts_explicit_joint_maps() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

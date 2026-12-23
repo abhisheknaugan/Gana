@@ -388,3 +388,5 @@ A .gana-retarget map starts with gana-retarget-map 1 on its own line. Each follo
 Use joint map opens a .gana-retarget file and then a glTF character. The mapped joints must exist in both rigs. This editor action preserves target translations.
 
 Save map template writes a .gana-retarget file for the current rig. Edit the source column to match the other character, then choose Use joint map to import its animations.
+
+Save face and Load face write and read .gana-face expression files. Loaded weights override matching morph targets during playback. Undo and redo restore expression changes.
