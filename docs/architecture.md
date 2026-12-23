@@ -1591,3 +1591,5 @@ Vegetation frames report mesh and instance payload bytes and resident mesh count
 Scene mesh synchronization resolves requested IDs in one scene pass and rejects duplicates before uploads. Draw callbacks resolve material sources from the resident cache.
 
 SurfaceTextureSet resolves material images into color, normal and data usage keys. Invalid references fail before GPU upload.
+
+GlTextureDevice owns budgeted complete mip chains. Color uses sRGB storage while normal and data maps use linear storage. Failed uploads leave existing entries intact.

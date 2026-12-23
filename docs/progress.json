@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Store usage-aware OpenGL texture mip chains",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_texture_device.rs#uploads_usage_specific_mips_and_preserves_cache_on_failure"
+          },
+          {
             "name": "Resolve runtime material texture usage keys",
             "status": "done",
             "evidence": "crates/gana_runtime/src/surface_textures.rs#same_image_has_usage_specific_keys"

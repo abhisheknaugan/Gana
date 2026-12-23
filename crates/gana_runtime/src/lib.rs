@@ -30,6 +30,7 @@ mod fragments;
 mod gl_instance_device;
 mod gl_instanced_draw;
 mod gl_mesh_device;
+mod gl_texture_device;
 mod gl_vegetation_renderer;
 mod graph;
 mod graph_io;
@@ -168,6 +169,7 @@ pub use fragments::{FragmentAssembler, Fragmenter};
 pub use gl_instance_device::{GlInstanceApi, GlInstanceDevice};
 pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
 pub use gl_mesh_device::GlMeshDevice;
+pub use gl_texture_device::{GlTextureApi, GlTextureDevice};
 pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
