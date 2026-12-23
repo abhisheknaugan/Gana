@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Cell-local transform staging",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_changes.rs#set_transforms"
+          },
+          {
             "name": "Atomic cross-cell transform history",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_history.rs#set_world_transforms"

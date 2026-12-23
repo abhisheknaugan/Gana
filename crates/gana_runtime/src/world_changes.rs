@@ -59,7 +59,12 @@ impl WorldChanges {
         }
         let objects: BTreeMap<_, _> = base.objects.iter().map(|o| (o.id, &o.transform)).collect();
         let mut seen = std::collections::BTreeSet::new();
-        let mut next = self.clone();
+        let previous = self.transforms.get(&cell).cloned().unwrap_or_default();
+        let previous_count = previous.len();
+        let mut next = Self::default();
+        if !previous.is_empty() {
+            next.transforms.insert(cell, previous);
+        }
         for (id, transform) in updates {
             Self::validate_transform(*id, transform)?;
             if !seen.insert(*id) {
@@ -80,12 +85,19 @@ impl WorldChanges {
                 );
             }
         }
-        if next.transforms.values().map(BTreeMap::len).sum::<usize>() > MAX_CHANGES {
+        let next_count = self.transforms.values().map(BTreeMap::len).sum::<usize>()
+            - previous_count
+            + next.transforms.get(&cell).map_or(0, BTreeMap::len);
+        if next_count > MAX_CHANGES {
             return Err("World change limit reached".into());
         }
         let mut candidate = base.clone();
         next.apply_to_cell(catalog, cell, &mut candidate)?;
-        *self = next;
+        if let Some(updated) = next.transforms.remove(&cell) {
+            self.transforms.insert(cell, updated);
+        } else {
+            self.transforms.remove(&cell);
+        }
         Ok(())
     }
 

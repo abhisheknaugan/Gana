@@ -1441,3 +1441,5 @@ Multiple transforms in one cell can be validated and recorded as a single undoab
 World edit history limits both groups and total stored transform edits. Undo and redo depths are available to callers.
 
 WorldChangeHistory::set_world_transforms stages edits across cells as one undoable group. Invalid updates leave the original changes and history untouched. Undo and redo check every affected object for conflicting edits and restore overrides on validation failure. Validation loads one cell at a time. Staging currently clones the persistent change map.
+
+Single-cell transform edits stage only that cell's overrides. The global change limit remains enforced before committing the validated cell, reducing copying when editing many cells.
