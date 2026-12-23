@@ -1619,3 +1619,5 @@ The material program requires a valid frame before surface binding. Invalid fram
 MaterialFrame can derive validated directional and ambient intensities from saved scene lighting. Exposure and environment reflections remain compositing responsibilities.
 
 The shared shader uses scene sky and ground colors for hemisphere diffuse and a roughness-filtered environment reflection approximation. Frame inputs validate the environment range.
+
+The WGL smoke checks red and blue environment lighting and confirms reflection strength changes metallic pixels.

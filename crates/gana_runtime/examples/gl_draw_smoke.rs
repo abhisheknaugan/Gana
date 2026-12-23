@@ -669,6 +669,72 @@ mod windows {
         if u16::from(lit[1]) < u16::from(lit[0]) + 50 {
             return Err(format!("PBR material readback failed: {lit:?}"));
         }
+        let plain = gana_runtime::RenderSurface {
+            material: Material {
+                base_color: [1.; 4],
+                roughness: 1.,
+                metallic: 0.,
+                ..Default::default()
+            },
+            base: None,
+            ..surface
+        };
+        let mut environment = MaterialFrame {
+            light_color: [0.; 3],
+            ambient_color: [1.; 3],
+            sky_color: [1., 0., 0.],
+            ground_color: [1., 0., 0.],
+            environment_reflection: 0.,
+            ..frame
+        };
+        for (rgb, channel) in [([1., 0., 0.], 0usize), ([0., 0., 1.], 2usize)] {
+            environment.sky_color = rgb;
+            environment.ground_color = rgb;
+            material_program.bind_frame(&environment)?;
+            unsafe {
+                glClear(0x4000);
+            }
+            draw.draw_batches(&meshes, &instances, &textured_batches, |_, _, _| {
+                let keys = textures.bind_surface(&textured, plain)?;
+                material_program.bind_surface(plain, keys)
+            })?;
+            let mut pixel = [0u8; 4];
+            unsafe {
+                glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+            }
+            if pixel[channel] < 150 || pixel[1] > 20 {
+                return Err(format!("Environment color failed: {pixel:?}"));
+            }
+        }
+        let metal = gana_runtime::RenderSurface {
+            material: Material {
+                metallic: 1.,
+                ..plain.material
+            },
+            ..plain
+        };
+        let mut reflection_pixels = Vec::new();
+        for strength in [0., 1.] {
+            environment.sky_color = [1.; 3];
+            environment.ground_color = [1.; 3];
+            environment.environment_reflection = strength;
+            material_program.bind_frame(&environment)?;
+            unsafe {
+                glClear(0x4000);
+            }
+            draw.draw_batches(&meshes, &instances, &textured_batches, |_, _, _| {
+                let keys = textures.bind_surface(&textured, metal)?;
+                material_program.bind_surface(metal, keys)
+            })?;
+            let mut pixel = [0u8; 4];
+            unsafe {
+                glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+            }
+            reflection_pixels.push(pixel[0]);
+        }
+        if reflection_pixels[1] <= reflection_pixels[0] + 20 {
+            return Err("Environment reflection did not affect metal".into());
+        }
         let mut vegetation =
             unsafe { GlVegetationRenderer::new(api, draw_api, 1_000_000, 1_000_000)? };
         let vegetation_frame = MaterialFrame {
