@@ -54,6 +54,9 @@ impl WorldChanges {
         if catalog.coverage(cell).is_none() {
             return Err("Unknown world cell".into());
         }
+        if updates.len() > MAX_CHANGES {
+            return Err("World transform batch exceeds the change limit".into());
+        }
         let objects: BTreeMap<_, _> = base.objects.iter().map(|o| (o.id, &o.transform)).collect();
         let mut seen = std::collections::BTreeSet::new();
         let mut next = self.clone();
@@ -495,9 +498,12 @@ mod tests {
                 &[(1, moved.clone()), (2, second_move.clone())],
             )
             .unwrap();
+        assert_eq!(group_history.depths(), (1, 0));
         assert!(group_history.undo(&mut grouped, &bundle).unwrap());
+        assert_eq!(group_history.depths(), (0, 1));
         assert!(grouped.transform(first, 1).is_none() && grouped.transform(first, 2).is_none());
         assert!(group_history.redo(&mut grouped, &bundle).unwrap());
+        assert_eq!(group_history.depths(), (1, 0));
         assert_eq!(grouped.transform(first, 2), Some(&second_move));
         let grouped_before = grouped.encode().unwrap();
         assert!(group_history

@@ -3,6 +3,8 @@ use crate::WorldBundle;
 use gana_core::{CellCoord, Transform};
 use std::collections::VecDeque;
 
+const MAX_HISTORY_ITEMS: usize = 100_000;
+
 #[derive(Clone)]
 struct Item {
     object: u64,
@@ -56,6 +58,16 @@ impl WorldChangeHistory {
         }
     }
 
+    /// Number of undoable and redoable groups.
+    pub fn depths(&self) -> (usize, usize) {
+        (self.undo.len(), self.redo.len())
+    }
+
+    pub fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+
     pub fn set_transform(
         &mut self,
         changes: &mut WorldChanges,
@@ -75,6 +87,9 @@ impl WorldChangeHistory {
         cell: CellCoord,
         updates: &[(u64, Transform)],
     ) -> Result<(), String> {
+        if updates.len() > MAX_HISTORY_ITEMS {
+            return Err("World edit exceeds the history item limit".into());
+        }
         let base = bundle.store.load(cell)?;
         let before: Vec<_> = updates
             .iter()
@@ -95,11 +110,16 @@ impl WorldChangeHistory {
         if items.is_empty() {
             return Ok(());
         }
-        if self.undo.len() == self.capacity {
-            self.undo.pop_front();
+        self.redo.clear();
+        let mut item_count: usize = self.undo.iter().map(|edit| edit.items.len()).sum();
+        while self.undo.len() >= self.capacity || item_count + items.len() > MAX_HISTORY_ITEMS {
+            if let Some(oldest) = self.undo.pop_front() {
+                item_count -= oldest.items.len();
+            } else {
+                break;
+            }
         }
         self.undo.push_back(Edit { cell, items });
-        self.redo.clear();
         Ok(())
     }
 

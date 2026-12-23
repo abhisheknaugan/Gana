@@ -1437,3 +1437,5 @@ A background audit checks changed cells without blocking the caller, exposes pro
 Persistent transform edits support bounded undo and redo. History checks for intervening edits and validates the source cell before applying a change.
 
 Multiple transforms in one cell can be validated and recorded as a single undoable edit. Duplicate IDs and conflicting history changes are rejected atomically.
+
+World edit history limits both groups and total stored transform edits. Undo and redo depths are available to callers.
