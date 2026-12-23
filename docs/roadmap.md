@@ -467,3 +467,5 @@ The server supports caller-selected remote player state delivery.
 Remote interest rosters synchronize reliably and gate late state packets.
 
 A deterministic 64-player test and a configurable synthetic shared-world CPU benchmark cover basic scaling.
+
+Optional start-of-tick player collision boxes block character movement.

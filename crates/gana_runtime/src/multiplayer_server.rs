@@ -57,6 +57,11 @@ impl MultiplayerServer {
         self.peers.local_addr()
     }
 
+    /// Enable start-of-tick character collision boxes in the shared world.
+    pub fn set_player_collisions(&mut self, enabled: bool) {
+        self.world.set_player_collisions(enabled);
+    }
+
     /// Call after authenticating the identity and verifying the address.
     pub fn admit_authenticated(
         &mut self,

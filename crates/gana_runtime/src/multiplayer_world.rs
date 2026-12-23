@@ -1,6 +1,6 @@
 use crate::{
-    BoxCollider, Character, InputInbox, NetworkInput, PlaySession, PlayerCommand, PlayerId,
-    PlayerSnapshot, PlayerState,
+    BoxCollider, Character, CollisionWorld, InputInbox, NetworkInput, PlaySession, PlayerCommand,
+    PlayerId, PlayerSnapshot, PlayerState,
 };
 use gana_core::Scene;
 use std::collections::BTreeMap;
@@ -15,12 +15,13 @@ struct Player {
 }
 
 /// One shared scene simulation with separately controlled characters.
-/// Characters collide with scene geometry, currently not with each other.
+/// Character-to-character collision is optional.
 pub struct MultiplayerWorld {
     session: PlaySession,
     players: BTreeMap<PlayerId, Player>,
     tick: u64,
     input_timeout: u32,
+    player_collisions: bool,
 }
 
 pub struct WorldStep {
@@ -45,6 +46,7 @@ impl MultiplayerWorld {
             players: BTreeMap::new(),
             tick: 0,
             input_timeout,
+            player_collisions: false,
         })
     }
     pub fn join(&mut self, id: PlayerId, spawn: [f32; 3]) -> Result<(), String> {
@@ -63,6 +65,10 @@ impl MultiplayerWorld {
     }
     pub fn leave(&mut self, id: PlayerId) -> bool {
         self.players.remove(&id).is_some()
+    }
+    /// Enable character boxes as start-of-tick collision blockers.
+    pub fn set_player_collisions(&mut self, enabled: bool) {
+        self.player_collisions = enabled;
     }
     pub fn receive(&mut self, id: PlayerId, input: NetworkInput) -> Result<bool, String> {
         self.players
@@ -110,6 +116,13 @@ impl MultiplayerWorld {
         let mut snapshots = Vec::with_capacity(players.len());
         let mut interacting_players = Vec::new();
         let mut targets = Vec::new();
+        let player_queries = self.player_collisions.then(|| {
+            CollisionWorld::player_queries(
+                self.players
+                    .iter()
+                    .map(|(id, player)| (id.0, &player.character)),
+            )
+        });
         for (&id, player) in &mut players {
             let input = player.input.tick();
             if input.interact_pressed {
@@ -124,8 +137,11 @@ impl MultiplayerWorld {
                 };
                 targets.push(target);
             }
-            self.session
-                .step_world_character(&mut player.character, input)?;
+            self.session.step_world_character(
+                &mut player.character,
+                input,
+                player_queries.as_ref().map(|world| (world, id.0)),
+            )?;
             let state = PlayerState {
                 tick,
                 processed_input: player.input.processed_sequence(),
@@ -398,5 +414,30 @@ mod tests {
             let right = b.tick().unwrap();
             assert_eq!(left.players, right.players);
         }
+    }
+
+    #[test]
+    fn optional_player_boxes_block_character_movement() {
+        let mut world = MultiplayerWorld::new(&Scene::default(), &[], 3).unwrap();
+        world.set_player_collisions(true);
+        world.join(PlayerId(1), [0.; 3]).unwrap();
+        world.join(PlayerId(2), [1., 0., 0.]).unwrap();
+        for sequence in 1..=30 {
+            world
+                .receive(
+                    PlayerId(1),
+                    NetworkInput {
+                        sequence,
+                        frame: InputFrame {
+                            movement: [1., 0.],
+                            ..Default::default()
+                        },
+                    },
+                )
+                .unwrap();
+            world.tick().unwrap();
+        }
+        assert!((0.49..=0.501).contains(&world.player(PlayerId(1)).unwrap().position[0]));
+        assert_eq!(world.player(PlayerId(2)).unwrap().position[0], 1.);
     }
 }

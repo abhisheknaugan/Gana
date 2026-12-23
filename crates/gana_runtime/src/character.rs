@@ -37,6 +37,14 @@ pub struct Character {
     pub config: CharacterConfig,
 }
 
+#[derive(Default)]
+pub(crate) struct CharacterQueries<'a> {
+    pub(crate) colliders: Option<&'a CollisionWorld>,
+    pub(crate) dynamic: Option<&'a CollisionWorld>,
+    pub(crate) players: Option<(&'a CollisionWorld, u64)>,
+    pub(crate) terrain: Option<&'a TerrainCollision>,
+}
+
 fn ground(scene: &Scene, x: f32, z: f32) -> Result<Option<TerrainHit>, String> {
     let transforms = scene.world_transforms()?;
     let (mut top, mut bottom) = (f32::NEG_INFINITY, f32::INFINITY);
@@ -71,7 +79,7 @@ impl Character {
     }
 
     pub fn step(&mut self, scene: &Scene, input: InputFrame, dt: f32) -> Result<(), String> {
-        self.step_internal(scene, None, None, None, input, dt)
+        self.step_internal(scene, CharacterQueries::default(), input, dt)
     }
 
     pub fn step_with_colliders(
@@ -81,30 +89,40 @@ impl Character {
         input: InputFrame,
         dt: f32,
     ) -> Result<(), String> {
-        self.step_internal(scene, Some(colliders), None, None, input, dt)
+        self.step_internal(
+            scene,
+            CharacterQueries {
+                colliders: Some(colliders),
+                ..Default::default()
+            },
+            input,
+            dt,
+        )
     }
 
     pub(crate) fn step_cached(
         &mut self,
         scene: &Scene,
-        colliders: Option<&CollisionWorld>,
-        dynamic: Option<&CollisionWorld>,
-        terrain: &TerrainCollision,
+        queries: CharacterQueries<'_>,
         input: InputFrame,
         dt: f32,
     ) -> Result<(), String> {
-        self.step_internal(scene, colliders, dynamic, Some(terrain), input, dt)
+        self.step_internal(scene, queries, input, dt)
     }
 
     fn step_internal(
         &mut self,
         scene: &Scene,
-        colliders: Option<&CollisionWorld>,
-        dynamic: Option<&CollisionWorld>,
-        terrain: Option<&TerrainCollision>,
+        queries: CharacterQueries<'_>,
         input: InputFrame,
         dt: f32,
     ) -> Result<(), String> {
+        let CharacterQueries {
+            colliders,
+            dynamic,
+            players,
+            terrain,
+        } = queries;
         let c = self.config;
         if !(0.00001..=0.1).contains(&dt)
             || !self
@@ -140,12 +158,22 @@ impl Character {
                 Some(world) => world.cast_box(center, half, direction, distance, false, None)?,
                 None => None,
             };
-            Ok(match (a, b) {
+            let nearest = match (a, b) {
+                (Some(a), Some(b)) => Some(if a.distance <= b.distance { a } else { b }),
+                (a, b) => a.or(b),
+            };
+            let player = match players {
+                Some((world, id)) => {
+                    world.cast_box(center, half, direction, distance, false, Some(id))?
+                }
+                None => None,
+            };
+            Ok(match (nearest, player) {
                 (Some(a), Some(b)) => Some(if a.distance <= b.distance { a } else { b }),
                 (a, b) => a.or(b),
             })
         };
-        if colliders.is_some() {
+        if colliders.is_some() || dynamic.is_some() || players.is_some() {
             let mut center = [x, y + half[1], z];
             let mut movement = [nx - x, 0., nz - z];
             for _ in 0..2 {
@@ -212,7 +240,7 @@ impl Character {
                 grounded = true;
             }
         }
-        if colliders.is_some() {
+        if colliders.is_some() || dynamic.is_some() || players.is_some() {
             let dy = ny - y;
             if dy.abs() > 1e-6 {
                 if let Some(hit) = cast([nx, y + half[1], nz], [0., dy.signum(), 0.], dy.abs())? {

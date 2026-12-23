@@ -261,6 +261,57 @@ pub struct CollisionWorld {
 }
 
 impl CollisionWorld {
+    /// Build a shared start-of-tick broad phase for character boxes.
+    pub(crate) fn player_queries<'a>(
+        players: impl Iterator<Item = (u64, &'a crate::Character)>,
+    ) -> Self {
+        let mut shapes: Vec<_> = players
+            .map(|(id, character)| {
+                let c = character.config;
+                let half = [c.radius, c.height * 0.5, c.radius];
+                let center = [
+                    character.position[0],
+                    character.position[1] + half[1],
+                    character.position[2],
+                ];
+                Shape {
+                    spec: BoxCollider {
+                        object: id,
+                        half_extents: half,
+                        trigger: false,
+                        body: None,
+                    },
+                    world: Affine {
+                        translation: center,
+                        ..Affine::default()
+                    },
+                    inverse: Affine {
+                        translation: center.map(|v| -v),
+                        ..Affine::default()
+                    },
+                    normal: Affine::default(),
+                    edges: std::array::from_fn(|i| {
+                        let mut edge = [0.; 3];
+                        edge[i] = half[i];
+                        edge
+                    }),
+                    bounds: [
+                        sub(center, half),
+                        std::array::from_fn(|i| center[i] + half[i]),
+                    ],
+                }
+            })
+            .collect();
+        shapes.sort_by(|a, b| {
+            a.bounds[0][0]
+                .total_cmp(&b.bounds[0][0])
+                .then(a.spec.object.cmp(&b.spec.object))
+        });
+        Self {
+            shapes,
+            overlaps: HashSet::new(),
+        }
+    }
     pub(crate) fn dynamic_trigger_overlaps(
         &self,
         dynamic: &CollisionWorld,

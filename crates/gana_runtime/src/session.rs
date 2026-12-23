@@ -674,9 +674,12 @@ impl PlaySession {
     ) -> Result<(), String> {
         character.step_cached(
             &self.scene,
-            self.colliders.as_ref(),
-            dynamic,
-            &self.terrain,
+            crate::character::CharacterQueries {
+                colliders: self.colliders.as_ref(),
+                dynamic,
+                players: None,
+                terrain: Some(&self.terrain),
+            },
             input,
             dt,
         )
@@ -686,9 +689,20 @@ impl PlaySession {
         &self,
         character: &mut crate::Character,
         input: crate::InputFrame,
+        players: Option<(&CollisionWorld, u64)>,
     ) -> Result<(), String> {
         let dynamic = self.dynamics.as_ref().map(CollisionWorld::dynamic_queries);
-        self.step_character(character, dynamic.as_ref(), input, 1. / 60.)
+        character.step_cached(
+            &self.scene,
+            crate::character::CharacterQueries {
+                colliders: self.colliders.as_ref(),
+                dynamic: dynamic.as_ref(),
+                players,
+                terrain: Some(&self.terrain),
+            },
+            input,
+            1. / 60.,
+        )
     }
 
     fn step_dynamics(

@@ -4236,6 +4236,11 @@
             "evidence": "crates/gana_runtime/src/multiplayer_world.rs#many_players_remain_deterministic_across_worlds"
           },
           {
+            "name": "Enable optional shared player collision boxes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_world.rs#optional_player_boxes_block_character_movement"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }
