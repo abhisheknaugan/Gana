@@ -5,6 +5,9 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+#[path = "behavior_lod_checkpoint.rs"]
+mod checkpoint;
+
 /// World callbacks for distance-scheduled behavior trees.
 pub trait EntityBehaviorContext {
     fn condition(&mut self, entity: u64, name: &str) -> bool;

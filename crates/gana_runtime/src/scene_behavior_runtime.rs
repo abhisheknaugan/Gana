@@ -112,6 +112,20 @@ impl SceneBehaviorRuntime {
         self.machines.tier(entity)
     }
 
+    /// Save machine and scheduling state. Host effects and timers are not included.
+    pub fn encode_checkpoint(&self) -> Result<String, String> {
+        self.machines.encode_checkpoint()
+    }
+
+    /// Restore machine and scheduling state; host actions must be recreated.
+    pub fn restore_checkpoint(&mut self, text: &str) -> Result<(), String> {
+        self.machines.restore_checkpoint(text, &mut self.mailbox)?;
+        if let Some(actions) = &mut self.timed_actions {
+            actions.clear_running();
+        }
+        Ok(())
+    }
+
     pub fn checkpoint(&self, entity: u64) -> Result<Option<BehaviorMachineCheckpoint>, String> {
         self.machines.checkpoint(entity)
     }

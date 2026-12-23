@@ -3949,6 +3949,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Scene behavior scheduling checkpoints",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior_lod_checkpoint.rs#machine_lod_checkpoint_restores_atomically_and_cancels_host_actions"
+          },
+          {
             "name": "Simulation scheduler checkpoints",
             "status": "done",
             "evidence": "crates/gana_runtime/src/simulation_lod.rs#scheduler_checkpoint_preserves_fairness_and_rejects_bad_restore"

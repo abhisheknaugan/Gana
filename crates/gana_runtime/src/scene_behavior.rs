@@ -72,6 +72,20 @@ impl SceneBehaviorMachines {
         self.objects.iter().copied()
     }
 
+    /// Save all machine and scheduler state for this scene.
+    pub fn encode_checkpoint(&self) -> Result<String, String> {
+        self.machines.encode_checkpoint()
+    }
+
+    /// Restore matching machines and scheduler state, cancelling current actions.
+    pub fn restore_checkpoint(
+        &mut self,
+        text: &str,
+        context: &mut impl EntityBehaviorContext,
+    ) -> Result<(), String> {
+        self.machines.restore_checkpoint(text, context)
+    }
+
     pub fn checkpoint(&self, id: u64) -> Result<Option<BehaviorMachineCheckpoint>, String> {
         self.machines.checkpoint(id)
     }

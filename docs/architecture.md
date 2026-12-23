@@ -1395,3 +1395,5 @@ The standalone player drains behavior lifecycle events and explicitly fails acti
 Bundle edits copy, remove and remap behavior and graph bindings together. Colliding ID remaps are rejected without changing the bundle.
 
 Simulation schedulers can save and restore their tick, positions, tiers and due times with matching configuration and entity IDs. Invalid restores leave the scheduler unchanged.
+
+Behavior checkpoints now include scheduler timing and all machine states. Restore validates the complete snapshot before cancelling active host actions. Host effects and timed action progress must be recreated separately.
