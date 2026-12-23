@@ -3277,6 +3277,11 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Undo and redo sparse vegetation density strokes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/vegetation_density.rs#sparse_strokes_undo_redo_and_reject_conflicts_atomically"
+          },
+          {
             "name": "Save and sample bounded vegetation density maps",
             "status": "done",
             "evidence": "crates/gana_core/src/vegetation_density.rs#samples_and_round_trips_density"

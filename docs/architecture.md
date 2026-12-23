@@ -1529,3 +1529,5 @@ SceneVegetation coordinates budgeted streaming against cached terrain collision 
 VegetationRenderCache::prepare_and_submit stages upload history until the graphics callback succeeds. On failure it records all possibly touched keys and requests full writes and stale-key removals on the next frame. Consumers should make writes and removals safe to retry.
 
 VegetationDensityMap stores a bounded world-space grid with bilinear sampling and a versioned text format. Circular brush edits return interpolation bounds. SceneVegetation can sample the map and invalidate affected chunks after painting. Density maps remain separate files supplied by the caller.
+
+VegetationDensityEdit records changed samples and interpolation bounds. Undo and redo validate grid geometry and affected values before changing any samples.

@@ -89,7 +89,7 @@ pub use vegetation::{
     scatter_vegetation, VegetationInstance, VegetationLod, VegetationRegion, VegetationSettings,
     VegetationSpecies, VegetationSurface,
 };
-pub use vegetation_density::VegetationDensityMap;
+pub use vegetation_density::{VegetationDensityEdit, VegetationDensityMap};
 pub use vegetation_profile::{VegetationMeshBinding, VegetationProfile};
 pub use water::{water_mesh, water_mesh_id, water_wave_mesh, WaterHit, WaterSurfaceIndex};
 pub use world_catalog::WorldCellCatalog;

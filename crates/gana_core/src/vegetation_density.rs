@@ -3,6 +3,58 @@ use std::{fmt::Write, io::Read, path::Path};
 
 const MAX_SAMPLES: usize = 4_194_304;
 
+#[derive(Clone, Debug, PartialEq)]
+struct DensityChange {
+    index: usize,
+    before: u8,
+    after: u8,
+}
+
+/// A reversible brush stroke tied to the grid geometry it was created on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegetationDensityEdit {
+    origin: [f64; 2],
+    spacing: f64,
+    dimensions: [usize; 2],
+    bounds: [[f64; 2]; 2],
+    changes: Vec<DensityChange>,
+}
+
+impl VegetationDensityEdit {
+    pub fn bounds(&self) -> [[f64; 2]; 2] {
+        self.bounds
+    }
+    pub fn changed_samples(&self) -> usize {
+        self.changes.len()
+    }
+
+    pub fn undo(&self, map: &mut VegetationDensityMap) -> Result<(), String> {
+        self.apply(map, false)
+    }
+    pub fn redo(&self, map: &mut VegetationDensityMap) -> Result<(), String> {
+        self.apply(map, true)
+    }
+    fn apply(&self, map: &mut VegetationDensityMap, forward: bool) -> Result<(), String> {
+        if self.origin != map.origin
+            || self.spacing != map.spacing
+            || self.dimensions != [map.width, map.depth]
+        {
+            return Err("Vegetation density grid geometry changed".into());
+        }
+        if self
+            .changes
+            .iter()
+            .any(|c| map.samples[c.index] != if forward { c.before } else { c.after })
+        {
+            return Err("Vegetation density edit conflicts with current samples".into());
+        }
+        for c in &self.changes {
+            map.samples[c.index] = if forward { c.after } else { c.before };
+        }
+        Ok(())
+    }
+}
+
 /// A bounded, bilinearly sampled XZ density grid. Outside the grid density is zero.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegetationDensityMap {
@@ -72,6 +124,19 @@ impl VegetationDensityMap {
         target: f64,
         strength: f64,
     ) -> Result<Option<[[f64; 2]; 2]>, String> {
+        Ok(self
+            .paint_edit(center, radius, target, strength)?
+            .map(|edit| edit.bounds()))
+    }
+
+    /// Paint and retain a sparse reversible record of changed samples.
+    pub fn paint_edit(
+        &mut self,
+        center: [f64; 2],
+        radius: f64,
+        target: f64,
+        strength: f64,
+    ) -> Result<Option<VegetationDensityEdit>, String> {
         if !center.iter().all(|v| v.is_finite())
             || !radius.is_finite()
             || radius <= 0.
@@ -81,6 +146,7 @@ impl VegetationDensityMap {
             return Err("Invalid vegetation density brush".into());
         }
         let mut bounds: Option<[[usize; 2]; 2]> = None;
+        let mut changes = Vec::new();
         let range = |axis: usize, count: usize| {
             let lo = ((center[axis] - radius - self.origin[axis]) / self.spacing)
                 .floor()
@@ -109,6 +175,11 @@ impl VegetationDensityMap {
                     continue;
                 }
                 self.samples[index] = new;
+                changes.push(DensityChange {
+                    index,
+                    before: old,
+                    after: new,
+                });
                 let b = bounds.get_or_insert([[x, z], [x, z]]);
                 b[0][0] = b[0][0].min(x);
                 b[0][1] = b[0][1].min(z);
@@ -117,7 +188,7 @@ impl VegetationDensityMap {
             }
         }
         Ok(bounds.map(|b| {
-            [
+            let bounds = [
                 [
                     self.origin[0] + b[0][0].saturating_sub(1) as f64 * self.spacing,
                     self.origin[1] + b[0][1].saturating_sub(1) as f64 * self.spacing,
@@ -126,7 +197,14 @@ impl VegetationDensityMap {
                     self.origin[0] + (b[1][0] + 1).min(self.width - 1) as f64 * self.spacing,
                     self.origin[1] + (b[1][1] + 1).min(self.depth - 1) as f64 * self.spacing,
                 ],
-            ]
+            ];
+            VegetationDensityEdit {
+                origin: self.origin,
+                spacing: self.spacing,
+                dimensions: [self.width, self.depth],
+                bounds,
+                changes,
+            }
         }))
     }
 
@@ -227,6 +305,26 @@ mod tests {
             "gana-vegetation-density 1\ngrid 0 0 1 999999999 999999999\n"
         )
         .is_err());
+    }
+
+    #[test]
+    fn sparse_strokes_undo_redo_and_reject_conflicts_atomically() {
+        let mut map = VegetationDensityMap::new([-2., -2.], 1., 5, 5, vec![0; 25]).unwrap();
+        let initial = map.clone();
+        let edit = map.paint_edit([0., 0.], 1.5, 1., 1.).unwrap().unwrap();
+        let painted = map.clone();
+        assert!(edit.changed_samples() > 1);
+        edit.undo(&mut map).unwrap();
+        assert_eq!(map, initial);
+        edit.redo(&mut map).unwrap();
+        assert_eq!(map, painted);
+        let mut conflicting = painted.clone();
+        conflicting.paint([0., 0.], 0.9, 0., 1.).unwrap();
+        let snapshot = conflicting.clone();
+        assert!(edit.undo(&mut conflicting).is_err());
+        assert_eq!(conflicting, snapshot);
+        let mut different = VegetationDensityMap::new([0., 0.], 1., 5, 5, vec![0; 25]).unwrap();
+        assert!(edit.redo(&mut different).is_err());
     }
 
     #[test]
