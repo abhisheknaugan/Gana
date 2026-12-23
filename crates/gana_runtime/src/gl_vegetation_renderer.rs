@@ -84,12 +84,13 @@ impl GlVegetationRenderer {
             .meshes
             .sync(scene, frame.batches.iter().map(|b| b.mesh))?;
         self.instances.submit(&frame.batches)?;
+        let sources = &self.meshes;
         let draws = self.draw.draw_batches(
             self.meshes.device(),
             self.instances.device(),
             &frame.batches,
             |key, range, material| {
-                let mesh = &scene.asset(key.mesh).ok_or("Missing vegetation mesh")?.mesh;
+                let mesh = sources.source(key.mesh).ok_or("Missing vegetation mesh")?;
                 let surface = crate::resolve_render_surface(mesh, range.material, material);
                 bind_material(key.mesh, mesh, surface)
             },

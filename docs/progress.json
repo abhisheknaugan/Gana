@@ -1441,6 +1441,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Validate and index scene meshes for material lookup",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_mesh_cache.rs#duplicate_scene_ids_are_rejected_before_upload"
+          },
+          {
             "name": "Report vegetation GPU payload memory",
             "status": "done",
             "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"

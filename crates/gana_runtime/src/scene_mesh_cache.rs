@@ -44,6 +44,11 @@ impl<D: MeshBufferDevice> SceneMeshCache<D> {
     pub fn device(&self) -> &D {
         &self.device
     }
+    /// Source corresponding to a resident buffer.
+    pub fn source(&self, id: u64) -> Option<&Mesh> {
+        self.sources.get(&id).map(Arc::as_ref)
+    }
+
     pub fn len(&self) -> usize {
         self.sources.len()
     }
@@ -59,9 +64,17 @@ impl<D: MeshBufferDevice> SceneMeshCache<D> {
         ids: impl IntoIterator<Item = u64>,
     ) -> Result<MeshSyncStats, String> {
         let ids: BTreeSet<_> = ids.into_iter().collect();
+        // Resolve requested assets in one scene pass. Reject ambiguous IDs
+        // before issuing any device calls.
+        let mut assets = BTreeMap::new();
+        for asset in &scene.assets {
+            if ids.contains(&asset.id) && assets.insert(asset.id, &asset.mesh).is_some() {
+                return Err("Duplicate scene mesh ID".into());
+            }
+        }
         let mut sources = Vec::with_capacity(ids.len());
         for id in ids {
-            let mesh = &scene.asset(id).ok_or("Missing scene mesh")?.mesh;
+            let mesh = *assets.get(&id).ok_or("Missing scene mesh")?;
             if !self
                 .sources
                 .get(&id)
@@ -164,6 +177,15 @@ mod tests {
         }
         ids.sort();
         (scene, ids)
+    }
+
+    #[test]
+    fn duplicate_scene_ids_are_rejected_before_upload() {
+        let (mut scene, ids) = scene();
+        scene.assets.push(scene.assets[0].clone());
+        let mut cache = SceneMeshCache::new(Device::default());
+        assert!(cache.sync(&scene, ids).is_err());
+        assert!(cache.device().uploaded.is_empty());
     }
 
     #[test]

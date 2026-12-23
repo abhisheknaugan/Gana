@@ -1587,3 +1587,5 @@ The WGL draw smoke now creates a saved vegetation scene, renders it through GlVe
 SceneMeshCache can retain a configured set of mesh IDs. The vegetation renderer evicts meshes from prior scenes before new allocations, while keeping currently configured species across visibility changes.
 
 Vegetation frames report mesh and instance payload bytes and resident mesh count, excluding driver overhead. The WGL smoke verifies allocation and release counters.
+
+Scene mesh synchronization resolves requested IDs in one scene pass and rejects duplicates before uploads. Draw callbacks resolve material sources from the resident cache.
