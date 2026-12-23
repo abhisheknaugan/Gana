@@ -16,6 +16,14 @@ pub enum RouteGoal {
     Complete,
 }
 
+/// Waypoint transitions observed during one update. Indices refer to the authored route.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RouteTransition {
+    pub goal: RouteGoal,
+    pub arrived: Option<usize>,
+    pub departed: Option<usize>,
+}
+
 /// Runtime state for resuming the same authored route after a save or stream-out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RouteCheckpoint {
@@ -120,12 +128,26 @@ impl WaypointRoute {
     }
     /// Update after moving the agent. At most one waypoint is advanced per call.
     pub fn update(&mut self, position: [f32; 3], elapsed: f64) -> Result<RouteGoal, String> {
+        Ok(self.update_with_transition(position, elapsed)?.goal)
+    }
+
+    pub fn update_with_transition(
+        &mut self,
+        position: [f32; 3],
+        elapsed: f64,
+    ) -> Result<RouteTransition, String> {
         if !position.iter().all(|v| v.is_finite()) || !elapsed.is_finite() || elapsed < 0. {
             return Err("Invalid waypoint update".into());
         }
         if self.complete {
-            return Ok(RouteGoal::Complete);
+            return Ok(RouteTransition {
+                goal: RouteGoal::Complete,
+                arrived: None,
+                departed: None,
+            });
         }
+        let mut arrived = None;
+        let mut departed = None;
         let point = self.points[self.index];
         let distance = (0..3)
             .map(|i| (point.position[i] - position[i]).powi(2))
@@ -134,19 +156,30 @@ impl WaypointRoute {
         if !self.arrived && distance <= self.tolerance {
             self.arrived = true;
             self.wait = point.wait;
+            arrived = Some(self.index);
         }
         if self.arrived {
             self.wait = (self.wait - elapsed).max(0.);
             if self.wait > 0. {
-                return Ok(RouteGoal::Waiting);
+                return Ok(RouteTransition {
+                    goal: RouteGoal::Waiting,
+                    arrived,
+                    departed,
+                });
             }
+            departed = Some(self.index);
             self.next();
             self.arrived = false;
         }
-        Ok(if self.complete {
+        let goal = if self.complete {
             RouteGoal::Complete
         } else {
             RouteGoal::Move(self.points[self.index].position)
+        };
+        Ok(RouteTransition {
+            goal,
+            arrived,
+            departed,
         })
     }
 }
@@ -154,6 +187,44 @@ impl WaypointRoute {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transitions_report_arrival_once_and_departure_after_wait() {
+        let mut route = WaypointRoute::new(
+            vec![
+                Waypoint {
+                    position: [0.; 3],
+                    wait: 1.,
+                },
+                Waypoint {
+                    position: [1., 0., 0.],
+                    wait: 0.,
+                },
+            ],
+            RouteMode::Once,
+            0.1,
+        )
+        .unwrap();
+        let first = route.update_with_transition([0.; 3], 0.25).unwrap();
+        assert_eq!(
+            (first.goal, first.arrived, first.departed),
+            (RouteGoal::Waiting, Some(0), None)
+        );
+        let second = route.update_with_transition([0.; 3], 0.75).unwrap();
+        assert_eq!((second.arrived, second.departed), (None, Some(0)));
+        let last = route.update_with_transition([1., 0., 0.], 0.).unwrap();
+        assert_eq!(
+            (last.goal, last.arrived, last.departed),
+            (RouteGoal::Complete, Some(1), Some(1))
+        );
+        assert_eq!(
+            route
+                .update_with_transition([1., 0., 0.], 1.)
+                .unwrap()
+                .arrived,
+            None
+        );
+    }
     #[test]
     fn checkpoints_resume_waits_and_reject_invalid_state() {
         let points = vec![

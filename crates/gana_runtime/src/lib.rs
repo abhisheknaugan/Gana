@@ -187,7 +187,9 @@ pub use transport::{DatagramPeer, DatagramSocket, Delivery};
 pub use ui::{UiContent, UiDraw, UiEvent, UiInput, UiLayout, UiLength, UiNode, UiRect, UiTree};
 pub use ui_io::UiDocument;
 pub use virtual_texture::{PageInstall, TexturePage, VirtualTextureCache, VirtualTextureInfo};
-pub use waypoints::{RouteCheckpoint, RouteGoal, RouteMode, Waypoint, WaypointRoute};
+pub use waypoints::{
+    RouteCheckpoint, RouteGoal, RouteMode, RouteTransition, Waypoint, WaypointRoute,
+};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
 pub use world_runtime::{StreamedWorld, WorldDiagnostics, WorldUpdate};
 pub use world_store::{WorldBundle, WorldCellStore};
