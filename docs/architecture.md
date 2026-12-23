@@ -1511,3 +1511,5 @@ VegetationStream::update_budgeted limits newly generated chunks per call and pri
 RenderBatcher::build_vegetation maps species to scene mesh and material bindings, sorts stable site identifiers and splits instance batches. InstanceUploadTracker can compare these CPU batches across frames. GPU submission remains a separate integration.
 
 A synthetic Windows release run of vegetation_stream_bench built batches for 1,497 instances over 10 iterations in 1.913 ms. This includes validation and sorting. Measurements vary by machine.
+
+VegetationStream::invalidate_bounds evicts resident chunks intersecting a closed world-space XZ rectangle. Callers supply affected terrain or density bounds and regenerate through the normal update budget. set_profile preserves cached placements for distance-only changes and clears them when placement settings or species change. Automatic terrain edit notifications remain open.

@@ -3277,6 +3277,16 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Invalidate vegetation by world bounds",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/vegetation_stream.rs#invalidate_bounds"
+          },
+          {
+            "name": "Apply changed vegetation profiles without unnecessary regeneration",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/vegetation_stream.rs#set_profile"
+          },
+          {
             "name": "Build stable instanced render batches for vegetation species",
             "status": "done",
             "evidence": "crates/gana_runtime/src/render_batches.rs#build_vegetation"

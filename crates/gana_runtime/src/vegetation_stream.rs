@@ -74,6 +74,23 @@ impl VegetationStream {
         VegetationProfile::new(self.settings, self.species.clone(), self.lod)
     }
 
+    /// Apply a validated profile. Distance-only changes preserve generated
+    /// chunks. Placement changes evict all chunks for budgeted regeneration.
+    pub fn set_profile(&mut self, profile: &VegetationProfile) -> Vec<[i32; 2]> {
+        let placement_changed =
+            self.settings != profile.settings() || self.species != profile.species();
+        self.settings = profile.settings();
+        self.species = profile.species().to_vec();
+        self.lod = profile.lod();
+        if placement_changed {
+            let removed = self.chunks.keys().copied().collect();
+            self.chunks.clear();
+            removed
+        } else {
+            Vec::new()
+        }
+    }
+
     fn region(&self, chunk: [i32; 2]) -> Result<VegetationRegion, String> {
         let mut min = [0; 2];
         let mut max = [0; 2];
@@ -200,6 +217,39 @@ impl VegetationStream {
     /// Invalidate a chunk after terrain or density changes. The next update regenerates it.
     pub fn invalidate(&mut self, chunk: [i32; 2]) -> bool {
         self.chunks.remove(&chunk).is_some()
+    }
+
+    /// Evict resident chunks intersecting a closed world-space XZ rectangle.
+    /// The next budgeted update regenerates desired chunks using the new surface.
+    /// Chunk bounds are half-open, so a point on a boundary belongs to the
+    /// chunk on its positive side. Invalid bounds leave the cache unchanged.
+    pub fn invalidate_bounds(
+        &mut self,
+        min: [f64; 2],
+        max: [f64; 2],
+    ) -> Result<Vec<[i32; 2]>, String> {
+        if !min.iter().chain(&max).all(|v| v.is_finite())
+            || (0..2).any(|axis| min[axis] > max[axis])
+        {
+            return Err("Invalid vegetation invalidation bounds".into());
+        }
+        let size = f64::from(self.sites_per_chunk) * self.settings.spacing;
+        let affected: Vec<_> = self
+            .chunks
+            .keys()
+            .filter(|chunk| {
+                (0..2).all(|axis| {
+                    let start = f64::from(chunk[axis]) * size;
+                    let end = (f64::from(chunk[axis]) + 1.) * size;
+                    start <= max[axis] && end > min[axis]
+                })
+            })
+            .copied()
+            .collect();
+        for chunk in &affected {
+            self.chunks.remove(chunk);
+        }
+        Ok(affected)
     }
 
     /// Sample a cached terrain index with a world-space density mask.
@@ -384,6 +434,71 @@ mod tests {
         assert_eq!(stream.chunks(), &snapshot);
         assert!(stream.update(&[], flat).is_err());
         assert!(stream.visible(&[[f64::NAN, 0.]]).is_err());
+    }
+
+    #[test]
+    fn profile_changes_only_regenerate_when_placement_changes() {
+        let mut stream = stream();
+        stream.update(&[[0., 0.]], flat).unwrap();
+        let before = stream.chunks().clone();
+        let profile = stream.profile().unwrap();
+        assert!(stream.set_profile(&profile).is_empty());
+        assert_eq!(stream.chunks(), &before);
+        let lod_only = VegetationProfile::new(
+            profile.settings(),
+            profile.species().to_vec(),
+            VegetationLod::new(2., 5., 8., 0.2, 4).unwrap(),
+        )
+        .unwrap();
+        assert!(stream.set_profile(&lod_only).is_empty());
+        assert_eq!(stream.chunks(), &before);
+        let mut settings = profile.settings();
+        settings.seed += 1;
+        let changed =
+            VegetationProfile::new(settings, profile.species().to_vec(), lod_only.lod()).unwrap();
+        let removed = stream.set_profile(&changed);
+        assert_eq!(removed.len(), before.len());
+        assert!(stream.chunks().is_empty());
+        let update = stream.update_budgeted(&[[0., 0.]], 1, flat).unwrap();
+        assert_eq!(update.loaded.len(), 1);
+        assert_eq!(stream.profile().unwrap().settings(), settings);
+    }
+
+    #[test]
+    fn bounds_invalidation_preserves_unaffected_chunks_and_regenerates() {
+        let mut stream = stream();
+        stream.update(&[[0., 0.]], flat).unwrap();
+        let before = stream.chunks().clone();
+        let removed = stream.invalidate_bounds([0., 0.], [0., 0.]).unwrap();
+        assert_eq!(removed, vec![[0, 0]]);
+        assert_eq!(stream.chunks().len(), before.len() - 1);
+        for (key, value) in stream.chunks() {
+            assert_eq!(Some(value), before.get(key));
+        }
+        let remaining = stream.chunks().clone();
+        assert!(stream.invalidate_bounds([f64::NAN, 0.], [1., 1.]).is_err());
+        assert!(stream.invalidate_bounds([1., 0.], [0., 1.]).is_err());
+        assert_eq!(stream.chunks(), &remaining);
+        let update = stream.update_budgeted(&[[0., 0.]], 1, flat).unwrap();
+        assert_eq!(update.loaded, removed);
+        assert_eq!(stream.chunks(), &before);
+    }
+
+    #[test]
+    fn bounds_invalidation_handles_negative_and_shared_edges() {
+        let mut stream = stream();
+        stream.update(&[[0., 0.]], flat).unwrap();
+        let size = f64::from(stream.sites_per_chunk) * stream.settings.spacing;
+        let removed = stream.invalidate_bounds([-size, -size], [0., 0.]).unwrap();
+        assert!(removed.contains(&[-1, -1]));
+        assert!(removed.contains(&[0, 0]));
+        assert!(removed
+            .iter()
+            .all(|p| p.iter().all(|v| (-1..=0).contains(v))));
+        assert!(stream
+            .invalidate_bounds([1000., 1000.], [1001., 1001.])
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
