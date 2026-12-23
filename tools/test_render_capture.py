@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from render_capture import read_pfm, read_ppm
+from render_capture import read_pfm, read_ppm, tone_map_srgb
 
 
 class CaptureTests(unittest.TestCase):
@@ -12,6 +12,18 @@ class CaptureTests(unittest.TestCase):
             path = Path(directory) / "capture"
             path.write_bytes(data)
             return reader(path)
+
+    def test_tone_mapping_exposure_and_highlights(self):
+        rgb = tone_map_srgb((0, 0.001, 0.4), 1)
+        self.assertEqual(rgb[0], 0)
+        self.assertAlmostEqual(rgb[1], 0.02584)
+        self.assertAlmostEqual(rgb[2], 1.055 * 0.8 ** (1 / 2.4) - 0.055)
+        white = tone_map_srgb((4, 4, 4))
+        self.assertTrue(0.99 < white[0] <= 1)
+        self.assertEqual(white[0], white[2])
+        for color, exposure in [((-1, 0, 0), 0), ((float("inf"), 0, 0), 0), ((1, 1, 1), 9)]:
+            with self.assertRaises(ValueError):
+                tone_map_srgb(color, exposure)
 
     def test_ppm_preserves_binary_whitespace_and_hash(self):
         image = self.read(b"P6\n1 1\n255\n" + bytes([10, 32, 35]), read_ppm)

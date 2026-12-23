@@ -80,3 +80,20 @@ def read_ppm(path):
         if len(data) != size:
             raise ValueError("PPM payload size mismatch")
     return Capture(width, height, array("f", (v / 255 for v in data)))
+
+
+def tone_map_srgb(rgb, exposure=0.0):
+    """Match the runtime's peak-preserving highlight compression and sRGB encoding."""
+    if not math.isfinite(exposure) or not -8 <= exposure <= 8:
+        raise ValueError("Exposure must be between -8 and 8 EV")
+    if len(rgb) != 3 or not all(math.isfinite(v) and v >= 0 for v in rgb):
+        raise ValueError("HDR color must be finite and nonnegative")
+    values = [v * 2 ** exposure for v in rgb]
+    if not all(math.isfinite(v) for v in values):
+        raise ValueError("Exposure overflow")
+    peak = max(values)
+    if peak > 0.8:
+        scale = (0.8 + 0.2 * (1 - math.exp(-(peak - 0.8) / 0.2))) / peak
+        values = [v * scale for v in values]
+    return tuple(12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
+                 for v in (min(1.0, max(0.0, v)) for v in values))
