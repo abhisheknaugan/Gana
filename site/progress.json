@@ -3884,6 +3884,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Interrupt lower priority branches with reactive selection",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior.rs#reactive_selector_interrupts_lower_priority_action"
+          },
+          {
             "name": "Bind behavior actions to perception snapshots",
             "status": "done",
             "evidence": "crates/gana_runtime/src/perception_behavior.rs#tree_uses_bound_snapshot_targets"

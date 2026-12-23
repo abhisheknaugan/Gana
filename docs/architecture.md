@@ -1303,3 +1303,5 @@ perceived_contacts combines sight and hearing memory by source ID. Visible conta
 PerceptionSnapshot captures ranked contacts for a tick and supports validated visibility, evidence, confidence and age filters.
 
 PerceptionBindings maps behavior names to validated queries. PerceptionBehaviorContext supplies one snapshot per tick and delegates action effects and cancellation to gameplay.
+
+ReactiveSelector reevaluates branches in priority order each tick and aborts the previously running branch when selection changes. ReactiveSequence reevaluates guards and aborts a running child when a guard fails. Ordinary selectors and sequences remain memoryful.

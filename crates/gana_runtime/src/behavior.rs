@@ -9,6 +9,8 @@ pub enum BehaviorStatus {
 pub enum BehaviorNode {
     Sequence(Vec<usize>),
     Selector(Vec<usize>),
+    ReactiveSelector(Vec<usize>),
+    ReactiveSequence(Vec<usize>),
     Invert(usize),
     Repeat { child: usize, count: u32 },
     Wait(f64),
@@ -61,7 +63,10 @@ impl BehaviorTree {
             }
             seen[i] = true;
             match &nodes[i] {
-                BehaviorNode::Sequence(c) | BehaviorNode::Selector(c) => {
+                BehaviorNode::Sequence(c)
+                | BehaviorNode::Selector(c)
+                | BehaviorNode::ReactiveSelector(c)
+                | BehaviorNode::ReactiveSequence(c) => {
                     if c.is_empty() {
                         return Err("Empty behavior branch".into());
                     }
@@ -116,7 +121,10 @@ impl BehaviorTree {
         let mut stack = vec![root];
         while let Some(i) = stack.pop() {
             match &self.nodes[i] {
-                BehaviorNode::Sequence(c) | BehaviorNode::Selector(c) => stack.extend(c),
+                BehaviorNode::Sequence(c)
+                | BehaviorNode::Selector(c)
+                | BehaviorNode::ReactiveSelector(c)
+                | BehaviorNode::ReactiveSequence(c) => stack.extend(c),
                 BehaviorNode::Invert(c) | BehaviorNode::Repeat { child: c, .. } => stack.push(*c),
                 BehaviorNode::Action(name) if self.states[i].active => context.abort(name),
                 _ => {}
@@ -178,6 +186,31 @@ impl BehaviorTree {
                         break;
                     }
                     self.states[i].cursor += 1;
+                }
+                result
+            }
+            BehaviorNode::ReactiveSelector(children) | BehaviorNode::ReactiveSequence(children) => {
+                let sequence = matches!(self.nodes[i], BehaviorNode::ReactiveSequence(_));
+                let previous =
+                    (self.states[i].last == Some(Running)).then_some(self.states[i].cursor);
+                let mut result = if sequence { Success } else { Failure };
+                for (index, &child) in children.iter().enumerate() {
+                    let status = self.tick_node(child, dt, remaining, budget, context);
+                    if (sequence && status == Success) || (!sequence && status == Failure) {
+                        self.clear_subtree(child, context);
+                        continue;
+                    }
+                    if let Some(old) = previous.filter(|&old| old != index) {
+                        self.clear_subtree(children[old], context);
+                    }
+                    self.states[i].cursor = index;
+                    result = status;
+                    break;
+                }
+                if (sequence && result == Success) || (!sequence && result == Failure) {
+                    if let Some(old) = previous {
+                        self.clear_subtree(children[old], context);
+                    }
                 }
                 result
             }
@@ -277,5 +310,43 @@ mod tests {
             tree.tick(0., &mut Context::default()).unwrap(),
             BehaviorStatus::Running
         );
+    }
+
+    #[test]
+    fn reactive_selector_interrupts_lower_priority_action() {
+        struct ReactiveContext {
+            alert: bool,
+            aborted: Vec<String>,
+        }
+        impl BehaviorContext for ReactiveContext {
+            fn condition(&mut self, _: &str) -> bool {
+                self.alert
+            }
+            fn action(&mut self, _: &str, _: f64) -> BehaviorStatus {
+                BehaviorStatus::Running
+            }
+            fn abort(&mut self, name: &str) {
+                self.aborted.push(name.into());
+            }
+        }
+        let mut tree = BehaviorTree::new(vec![
+            BehaviorNode::ReactiveSelector(vec![1, 4]),
+            BehaviorNode::ReactiveSequence(vec![2, 3]),
+            BehaviorNode::Condition("alert".into()),
+            BehaviorNode::Action("investigate".into()),
+            BehaviorNode::Action("patrol".into()),
+        ])
+        .unwrap();
+        let mut ctx = ReactiveContext {
+            alert: false,
+            aborted: vec![],
+        };
+        assert_eq!(tree.tick(0.1, &mut ctx).unwrap(), BehaviorStatus::Running);
+        ctx.alert = true;
+        assert_eq!(tree.tick(0.1, &mut ctx).unwrap(), BehaviorStatus::Running);
+        assert_eq!(ctx.aborted, ["patrol"]);
+        ctx.alert = false;
+        tree.tick(0.1, &mut ctx).unwrap();
+        assert_eq!(ctx.aborted, ["patrol", "investigate"]);
     }
 }
