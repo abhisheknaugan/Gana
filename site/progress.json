@@ -3918,6 +3918,11 @@
         "name": "AI debugging",
         "checks": [
           {
+            "name": "Inspect authored behavior hierarchy",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior.rs#structure_preserves_authored_order_and_parent_links"
+          },
+          {
             "name": "Record bounded behavior changes at tick boundaries",
             "status": "done",
             "evidence": "crates/gana_runtime/src/behavior_debug.rs#history_bounds_changes_and_rejects_repeated_ticks"

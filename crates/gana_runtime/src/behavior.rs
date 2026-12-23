@@ -18,6 +18,27 @@ pub enum BehaviorNode {
     Action(String),
 }
 
+impl BehaviorNode {
+    pub fn children(&self) -> &[usize] {
+        match self {
+            Self::Sequence(c)
+            | Self::Selector(c)
+            | Self::ReactiveSelector(c)
+            | Self::ReactiveSequence(c) => c,
+            Self::Invert(c) | Self::Repeat { child: c, .. } => std::slice::from_ref(c),
+            _ => &[],
+        }
+    }
+}
+
+/// A node's position in the authored hierarchy, in depth-first order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BehaviorNodeInfo {
+    pub node: usize,
+    pub parent: Option<usize>,
+    pub depth: usize,
+}
+
 pub trait BehaviorContext {
     fn condition(&mut self, name: &str) -> bool;
     fn action(&mut self, name: &str, elapsed: f64) -> BehaviorStatus;
@@ -92,6 +113,30 @@ impl BehaviorTree {
     }
     pub fn status(&self, node: usize) -> Option<BehaviorStatus> {
         self.states.get(node).and_then(|s| s.last)
+    }
+
+    pub fn nodes(&self) -> &[BehaviorNode] {
+        &self.nodes
+    }
+
+    pub fn structure(&self) -> Vec<BehaviorNodeInfo> {
+        let mut result = Vec::with_capacity(self.nodes.len());
+        let mut stack = vec![BehaviorNodeInfo {
+            node: 0,
+            parent: None,
+            depth: 0,
+        }];
+        while let Some(info) = stack.pop() {
+            result.push(info);
+            stack.extend(self.nodes[info.node].children().iter().rev().map(|&node| {
+                BehaviorNodeInfo {
+                    node,
+                    parent: Some(info.node),
+                    depth: info.depth + 1,
+                }
+            }));
+        }
+        result
     }
     pub fn debug_nodes(&self) -> Vec<BehaviorNodeDebug> {
         self.states
@@ -348,5 +393,42 @@ mod tests {
         ctx.alert = false;
         tree.tick(0.1, &mut ctx).unwrap();
         assert_eq!(ctx.aborted, ["patrol", "investigate"]);
+    }
+
+    #[test]
+    fn structure_preserves_authored_order_and_parent_links() {
+        let tree = BehaviorTree::new(vec![
+            BehaviorNode::Selector(vec![3, 1]),
+            BehaviorNode::Invert(2),
+            BehaviorNode::Condition("visible".into()),
+            BehaviorNode::Action("patrol".into()),
+        ])
+        .unwrap();
+        assert_eq!(
+            tree.structure(),
+            vec![
+                BehaviorNodeInfo {
+                    node: 0,
+                    parent: None,
+                    depth: 0
+                },
+                BehaviorNodeInfo {
+                    node: 3,
+                    parent: Some(0),
+                    depth: 1
+                },
+                BehaviorNodeInfo {
+                    node: 1,
+                    parent: Some(0),
+                    depth: 1
+                },
+                BehaviorNodeInfo {
+                    node: 2,
+                    parent: Some(1),
+                    depth: 2
+                },
+            ]
+        );
+        assert!(matches!(&tree.nodes()[3], BehaviorNode::Action(name) if name == "patrol"));
     }
 }
