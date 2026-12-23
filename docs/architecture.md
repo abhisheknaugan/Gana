@@ -1371,3 +1371,5 @@ SceneBehaviorDocument loads bounded files and validates scene references before 
 Scene behavior bindings can be copied for duplicated objects or remapped atomically when object IDs change. Collisions leave the document unchanged.
 
 SceneBehaviorRuntime owns scene scheduling and the action mailbox. Named graph bindings synchronize before each fixed tick. Missing graph state is rejected before advancing.
+
+PlaySession can opt into scene behavior scheduling on fixed ticks. It stages behavior state with the rest of the simulation, exposes the action mailbox to the host, and cancels running actions on detach. Gameplay action effects still require a host.

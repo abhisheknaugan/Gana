@@ -68,6 +68,10 @@ impl SceneBehaviorMachines {
         self.machines.tier(id)
     }
 
+    pub fn entities(&self) -> impl Iterator<Item = u64> + '_ {
+        self.objects.iter().copied()
+    }
+
     pub fn checkpoint(&self, id: u64) -> Result<Option<BehaviorMachineCheckpoint>, String> {
         self.machines.checkpoint(id)
     }

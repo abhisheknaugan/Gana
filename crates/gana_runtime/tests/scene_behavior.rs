@@ -117,3 +117,68 @@ fn authored_scene_actions_start_cancel_and_complete() {
     assert!(runtime.remove(7, &mut mailbox));
     mailbox.remove_entity(7);
 }
+
+#[test]
+fn play_session_ticks_behaviors_and_cancels_on_detach() {
+    use gana_runtime::PlaySession;
+    let mut scene = Scene::default();
+    scene.objects.push(SceneObject {
+        id: 7,
+        parent: None,
+        mesh: None,
+        material: None,
+        name: "Actor".into(),
+        transform: Transform::default(),
+    });
+    let machine = BehaviorMachineDocument::new(
+        vec![MachineDocumentState {
+            name: "idle".into(),
+            behavior: BehaviorDocument::new(vec![BehaviorNode::Action("wait".into())]).unwrap(),
+        }],
+        vec![],
+        0,
+    )
+    .unwrap();
+    let mut document = SceneBehaviorDocument::default();
+    document.set(7, machine).unwrap();
+    let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+    play.attach_scene_behaviors(&document, SimulationLodConfig::default(), 16)
+        .unwrap();
+    assert!(play
+        .attach_scene_behaviors(&document, SimulationLodConfig::default(), 16)
+        .is_err());
+    let mut bindings = GraphBehaviorBindings::default();
+    bindings
+        .bind_condition("ready", 0, GraphComparison::Greater, 0.)
+        .unwrap();
+    play.scene_behaviors_mut()
+        .unwrap()
+        .bind_graph(7, bindings)
+        .unwrap();
+    let before = play.character().clone();
+    assert!(play.advance(1. / 60.).is_err());
+    assert_eq!(play.character(), &before);
+    assert_eq!(play.water_seconds(), 0.);
+    assert!(play.scene_behaviors_mut().unwrap().unbind_graph(7));
+    play.set_paused(true);
+    assert_eq!(play.advance(1.).unwrap().steps, 0);
+    play.step_once().unwrap();
+    let runtime = play.scene_behaviors_mut().unwrap();
+    assert_eq!(
+        runtime.mailbox_mut().drain_events().collect::<Vec<_>>(),
+        [BehaviorActionEvent::Started {
+            entity: 7,
+            name: "wait".into()
+        }]
+    );
+    let mut detached = play.detach_scene_behaviors().unwrap();
+    assert!(play.scene_behaviors().is_none());
+    assert_eq!(
+        detached.mailbox_mut().drain_events().collect::<Vec<_>>(),
+        [BehaviorActionEvent::Cancelled {
+            entity: 7,
+            name: "wait".into()
+        }]
+    );
+    assert_eq!(detached.mailbox().active_actions().count(), 0);
+}

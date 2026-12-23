@@ -77,6 +77,14 @@ impl SceneBehaviorRuntime {
         true
     }
 
+    /// Cancel all running actions and retain their events in the mailbox.
+    pub fn shutdown(&mut self) {
+        let entities: Vec<_> = self.machines.entities().collect();
+        for entity in entities {
+            self.remove(entity);
+        }
+    }
+
     /// Advance one fixed tick using the current graph state. Invalid inputs leave
     /// the mailbox unchanged.
     pub fn tick(

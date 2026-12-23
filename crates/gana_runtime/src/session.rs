@@ -5,6 +5,7 @@ use crate::{
 };
 use crate::{Graph, GraphEvent, GraphState, Program};
 use gana_core::Scene;
+use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -40,6 +41,7 @@ pub struct PlaySession {
     terrain: TerrainCollision,
     mesh_collision: crate::MeshCollision,
     graph: Option<(Program, GraphState)>,
+    behaviors: Option<crate::SceneBehaviorRuntime>,
     ui: Option<crate::UiTree>,
     localization: Option<crate::LocalizationCatalog>,
     locale: Option<String>,
@@ -83,6 +85,7 @@ impl PlaySession {
             terrain: TerrainCollision::new(scene)?,
             mesh_collision: crate::MeshCollision::default(),
             graph: None,
+            behaviors: None,
             ui: scene
                 .visual_ui
                 .as_deref()
@@ -655,6 +658,69 @@ impl PlaySession {
         Ok(())
     }
 
+    /// Attach authored behaviors to this session. Actions are serviced through the mailbox.
+    pub fn attach_scene_behaviors(
+        &mut self,
+        document: &crate::SceneBehaviorDocument,
+        config: crate::SimulationLodConfig,
+        mailbox_capacity: usize,
+    ) -> Result<(), String> {
+        if self.behaviors.is_some() {
+            return Err("Scene behaviors already attached".into());
+        }
+        self.behaviors = Some(crate::SceneBehaviorRuntime::new(
+            document,
+            &self.scene,
+            config,
+            1. / 60.,
+            mailbox_capacity,
+        )?);
+        Ok(())
+    }
+
+    pub fn scene_behaviors(&self) -> Option<&crate::SceneBehaviorRuntime> {
+        self.behaviors.as_ref()
+    }
+
+    pub fn scene_behaviors_mut(&mut self) -> Option<&mut crate::SceneBehaviorRuntime> {
+        self.behaviors.as_mut()
+    }
+
+    /// Cancel running actions before returning the runtime and its pending events.
+    pub fn detach_scene_behaviors(&mut self) -> Option<crate::SceneBehaviorRuntime> {
+        let mut runtime = self.behaviors.take()?;
+        runtime.shutdown();
+        Some(runtime)
+    }
+
+    fn tick_scene_behaviors(
+        &self,
+        behaviors: &mut Option<crate::SceneBehaviorRuntime>,
+        dynamics: Option<&BoxDynamics>,
+        position: [f32; 3],
+        graph: Option<&GraphState>,
+    ) -> Result<(), String> {
+        let Some(runtime) = behaviors else {
+            return Ok(());
+        };
+        // Dynamic bodies are staged until the entire advance succeeds.
+        let mut scene = Cow::Borrowed(&self.scene);
+        if let Some(dynamics) = dynamics.filter(|_| !self.body_objects.is_empty()) {
+            let scene = scene.to_mut();
+            for &(index, id) in &self.body_objects {
+                if let Some(body) = dynamics.body(id) {
+                    scene.objects[index].transform.position = body.position;
+                }
+            }
+        }
+        runtime.tick(
+            &scene,
+            [f64::from(position[0]), f64::from(position[2])],
+            graph,
+        )?;
+        Ok(())
+    }
+
     fn apply_bodies(&mut self) {
         if let Some(dynamics) = &self.dynamics {
             for &(index, id) in &self.body_objects {
@@ -1058,6 +1124,11 @@ impl PlaySession {
         let mut graph_signals = self.graph_signals.clone();
         let ui_clicks: Vec<_> = self.pending_ui_clicks.iter().copied().collect();
         let mut audio_interactions = self.audio_interactions.clone();
+        let mut behaviors = if plan.steps > 0 {
+            self.behaviors.clone()
+        } else {
+            None
+        };
         let mut previous = self.previous;
         for step in 0..plan.steps {
             let cinematic_markers = Self::advance_cinematic(&mut cinematic, plan.step_seconds)?;
@@ -1117,6 +1188,12 @@ impl PlaySession {
                 frame,
                 plan.step_seconds as f32,
             )?;
+            self.tick_scene_behaviors(
+                &mut behaviors,
+                dynamics.as_ref(),
+                character.position,
+                graph_state.as_ref(),
+            )?;
         }
         if let Some(id) = graph_state
             .as_mut()
@@ -1129,6 +1206,9 @@ impl PlaySession {
                 .locale_for_id(id)?
                 .to_owned();
             self.set_locale(&locale)?;
+        }
+        if plan.steps > 0 {
+            self.behaviors = behaviors;
         }
         self.clock = clock;
         self.cinematic = cinematic;
@@ -1202,6 +1282,13 @@ impl PlaySession {
             )?;
         }
         self.step_character(&mut character, dynamic.as_ref(), frame, 1. / 60.)?;
+        let mut behaviors = self.behaviors.clone();
+        self.tick_scene_behaviors(
+            &mut behaviors,
+            dynamics.as_ref(),
+            character.position,
+            graph_state.as_ref(),
+        )?;
         if graph_state
             .as_mut()
             .is_some_and(GraphState::take_cinematic_request)
@@ -1220,6 +1307,7 @@ impl PlaySession {
                 .to_owned();
             self.set_locale(&locale)?;
         }
+        self.behaviors = behaviors;
         self.previous = self.character.position;
         self.character = character;
         self.input = input;
