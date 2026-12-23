@@ -3003,6 +3003,11 @@
         "name": "Distance-based simulation",
         "checks": [
           {
+            "name": "Associate scheduled AI with scene objects",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_behavior.rs#scene_machines_follow_parent_positions_and_require_explicit_removal"
+          },
+          {
             "name": "Schedule state machines by distance",
             "status": "done",
             "evidence": "crates/gana_runtime/src/behavior_lod.rs#scheduled_machines_restore_and_cancel_per_entity"

@@ -1351,3 +1351,5 @@ The Windows renderer and runtime share transparent object classification and tra
 BehaviorMachineLod schedules guarded machines on fixed ticks. Per-entity checkpoints and removal preserve action cancellation semantics.
 
 Synthetic CPU benchmark: cargo run --release -p gana_runtime --example behavior_machine_lod_bench. One local Windows run used 1,000 stationary machines over 600 ticks. Intervals [1, 1, 1] produced 600,000 actions at 0.059 ms/tick; [1, 4, 16] produced 121,508 actions at 0.017 ms/tick. This measures scheduling and trivial callbacks only. It excludes gameplay, rendering and physics. Repeat on target hardware before setting budgets.
+
+SceneBehaviorMachines registers machines against stable object IDs and updates their world positions before scheduling. Removed objects must be explicitly unregistered.
