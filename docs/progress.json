@@ -3033,6 +3033,11 @@
         "name": "Skeletal meshes",
         "checks": [
           {
+            "name": "Show joint offset file feedback",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#loading_multiple_offsets_is_one_undoable_action"
+          },
+          {
             "name": "Clickable joint offset file controls",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#offset_buttons_match_their_hit_regions"

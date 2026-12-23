@@ -1145,3 +1145,5 @@ In character preview, Ctrl+S saves named rotation offsets to a .gana-offsets doc
 Loading an offset document creates one undoable action across all affected joints. Undo and redo apply the group together and re-evaluate the preview once.
 
 Character preview also exposes Save offsets and Load offsets buttons for the named joint-offset document dialogs.
+
+The preview shows Saved or Loaded beside the offset controls. Editing, undoing or redoing offsets clears the confirmation.

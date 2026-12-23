@@ -226,6 +226,7 @@ fn character_offsets_dialog(
     })();
     match result {
         Ok(()) => {
+            preview.set_file_notice(if save { "Saved" } else { "Loaded" });
             preview.view.status = if save {
                 "Joint offsets saved"
             } else {
@@ -3462,7 +3463,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                         }
                         let (time, duration) = preview.timeline();
-                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), preview.take_info(), preview.skeleton_visible());
+                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), (preview.take_info(), preview.file_notice()), preview.skeleton_visible());
                         if win.smoke && !win.painted {
                             if let Err(error) = preview.tick(0.1) {
                                 win.smoke_error = Some(error);
@@ -3474,7 +3475,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                             }
                             let (time, duration) = preview.timeline();
-                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), preview.take_info(), preview.skeleton_visible());
+                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), (preview.take_info(), preview.file_notice()), preview.skeleton_visible());
                         }
                         SwapBuffers(win.dc);
                         if render::pending_texture_uploads() { SetTimer(hwnd, 5, 16, 0); }

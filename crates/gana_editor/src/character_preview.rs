@@ -108,6 +108,7 @@ pub struct CharacterPreview {
     joint_overrides: HashMap<usize, Rotation>,
     undo: Vec<Vec<JointEdit>>,
     redo: Vec<Vec<JointEdit>>,
+    file_notice: Option<&'static str>,
     pub scrubbing: bool,
     last_tick: Instant,
     pub playing: bool,
@@ -117,6 +118,13 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    pub fn file_notice(&self) -> Option<&'static str> {
+        self.file_notice
+    }
+
+    pub fn set_file_notice(&mut self, notice: &'static str) {
+        self.file_notice = Some(notice);
+    }
     pub fn offset_document(&self) -> Result<JointRotationOffsets, String> {
         let joints = self.source.rig.skeleton.joints();
         JointRotationOffsets::new(
@@ -201,6 +209,7 @@ impl CharacterPreview {
         if edits.is_empty() {
             return;
         }
+        self.file_notice = None;
         if self.undo.len() == 128 {
             self.undo.remove(0);
         }
@@ -230,6 +239,7 @@ impl CharacterPreview {
     pub fn undo_joint_edit(&mut self) -> Result<(), String> {
         if let Some(edits) = self.undo.last().cloned() {
             self.apply_joint_edits(&edits, false)?;
+            self.file_notice = None;
             self.undo.pop();
             self.redo.push(edits);
         }
@@ -239,6 +249,7 @@ impl CharacterPreview {
     pub fn redo_joint_edit(&mut self) -> Result<(), String> {
         if let Some(edits) = self.redo.last().cloned() {
             self.apply_joint_edits(&edits, true)?;
+            self.file_notice = None;
             self.redo.pop();
             self.undo.push(edits);
         }
@@ -435,6 +446,7 @@ impl CharacterPreview {
             joint_overrides: HashMap::new(),
             undo: Vec::new(),
             redo: Vec::new(),
+            file_notice: None,
             scrubbing: false,
             playing: false,
             upload_pending: true,
@@ -593,7 +605,9 @@ mod tests {
                 .unwrap();
         preview.load_offsets(&document).unwrap();
         assert_eq!(preview.joint_overrides.len(), 2);
+        preview.set_file_notice("Loaded");
         preview.undo_joint_edit().unwrap();
+        assert!(preview.file_notice().is_none());
         assert!(preview.joint_overrides.is_empty());
         preview.redo_joint_edit().unwrap();
         assert_eq!(preview.joint_overrides.len(), 2);
