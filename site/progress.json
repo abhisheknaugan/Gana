@@ -3277,6 +3277,11 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Bound vegetation density stroke history",
+            "status": "done",
+            "evidence": "crates/gana_core/src/vegetation_density.rs#bounded_history_branches_and_preserves_conflicts"
+          },
+          {
             "name": "Undo and redo sparse vegetation density strokes",
             "status": "done",
             "evidence": "crates/gana_core/src/vegetation_density.rs#sparse_strokes_undo_redo_and_reject_conflicts_atomically"

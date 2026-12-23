@@ -55,6 +55,93 @@ impl VegetationDensityEdit {
     }
 }
 
+/// Bounded stroke history. Failed operations leave both the grid and history unchanged.
+#[derive(Debug)]
+pub struct VegetationDensityHistory {
+    undo: std::collections::VecDeque<VegetationDensityEdit>,
+    redo: Vec<VegetationDensityEdit>,
+    max_strokes: usize,
+    max_samples: usize,
+    samples: usize,
+}
+
+impl VegetationDensityHistory {
+    pub fn new(max_strokes: usize, max_samples: usize) -> Result<Self, String> {
+        if max_strokes == 0 || max_samples == 0 {
+            return Err("Invalid vegetation history limits".into());
+        }
+        Ok(Self {
+            undo: Default::default(),
+            redo: Vec::new(),
+            max_strokes,
+            max_samples,
+            samples: 0,
+        })
+    }
+
+    pub fn paint(
+        &mut self,
+        map: &mut VegetationDensityMap,
+        center: [f64; 2],
+        radius: f64,
+        target: f64,
+        strength: f64,
+    ) -> Result<Option<[[f64; 2]; 2]>, String> {
+        let Some(edit) = map.paint_edit(center, radius, target, strength)? else {
+            return Ok(None);
+        };
+        if edit.changed_samples() > self.max_samples {
+            edit.undo(map)?;
+            return Err("Vegetation stroke exceeds history sample budget".into());
+        }
+        self.samples -= self
+            .redo
+            .iter()
+            .map(VegetationDensityEdit::changed_samples)
+            .sum::<usize>();
+        self.redo.clear();
+        while self.undo.len() >= self.max_strokes
+            || self.samples > self.max_samples - edit.changed_samples()
+        {
+            let old = self
+                .undo
+                .pop_front()
+                .expect("nonempty history exceeds budget");
+            self.samples -= old.changed_samples();
+        }
+        self.samples += edit.changed_samples();
+        let bounds = edit.bounds();
+        self.undo.push_back(edit);
+        Ok(Some(bounds))
+    }
+
+    pub fn undo(
+        &mut self,
+        map: &mut VegetationDensityMap,
+    ) -> Result<Option<[[f64; 2]; 2]>, String> {
+        let Some(edit) = self.undo.back() else {
+            return Ok(None);
+        };
+        edit.undo(map)?;
+        let bounds = edit.bounds();
+        self.redo.push(self.undo.pop_back().unwrap());
+        Ok(Some(bounds))
+    }
+
+    pub fn redo(
+        &mut self,
+        map: &mut VegetationDensityMap,
+    ) -> Result<Option<[[f64; 2]; 2]>, String> {
+        let Some(edit) = self.redo.last() else {
+            return Ok(None);
+        };
+        edit.redo(map)?;
+        let bounds = edit.bounds();
+        self.undo.push_back(self.redo.pop().unwrap());
+        Ok(Some(bounds))
+    }
+}
+
 /// A bounded, bilinearly sampled XZ density grid. Outside the grid density is zero.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegetationDensityMap {
@@ -305,6 +392,25 @@ mod tests {
             "gana-vegetation-density 1\ngrid 0 0 1 999999999 999999999\n"
         )
         .is_err());
+    }
+
+    #[test]
+    fn bounded_history_branches_and_preserves_conflicts() {
+        let mut map = VegetationDensityMap::new([-2., -2.], 1., 5, 5, vec![0; 25]).unwrap();
+        let mut history = VegetationDensityHistory::new(2, 4).unwrap();
+        history.paint(&mut map, [0., 0.], 0.9, 1., 1.).unwrap();
+        history.paint(&mut map, [1., 0.], 0.9, 1., 1.).unwrap();
+        history.undo(&mut map).unwrap().unwrap();
+        history.redo(&mut map).unwrap().unwrap();
+        history.undo(&mut map).unwrap().unwrap();
+        history.paint(&mut map, [-1., 0.], 0.9, 1., 1.).unwrap();
+        assert!(history.redo(&mut map).unwrap().is_none());
+        let snapshot = map.clone();
+        assert!(history.paint(&mut map, [0., 0.], 10., 1., 1.).is_err());
+        assert_eq!(map, snapshot);
+        map.paint([-1., 0.], 0.9, 0., 1.).unwrap();
+        assert!(history.undo(&mut map).is_err());
+        assert!(history.undo(&mut map).is_err());
     }
 
     #[test]

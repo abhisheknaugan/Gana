@@ -1531,3 +1531,5 @@ VegetationRenderCache::prepare_and_submit stages upload history until the graphi
 VegetationDensityMap stores a bounded world-space grid with bilinear sampling and a versioned text format. Circular brush edits return interpolation bounds. SceneVegetation can sample the map and invalidate affected chunks after painting. Density maps remain separate files supplied by the caller.
 
 VegetationDensityEdit records changed samples and interpolation bounds. Undo and redo validate grid geometry and affected values before changing any samples.
+
+VegetationDensityHistory limits retained strokes and changed samples. It discards redo on a new stroke and rejects oversized strokes without changing the map.
