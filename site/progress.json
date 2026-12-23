@@ -4573,6 +4573,11 @@
         "name": "Dynamic resolution",
         "checks": [
           {
+            "name": "Viewport timing requests frames while enabled",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#sync_viewport_timing_timer"
+          },
+          {
             "name": "Adaptive preview reports timing and target availability",
             "status": "done",
             "evidence": "crates/gana_editor/src/adaptive_resolution.rs#preview_labels_explain_missing_measurements_and_targets"

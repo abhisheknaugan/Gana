@@ -1854,6 +1854,24 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
     };
 }
 
+/// GPU timestamps complete asynchronously, so request frames while a timing
+/// consumer is enabled, including when the pointer and camera are stationary.
+fn sync_viewport_timing_timer(hwnd: Handle, e: &mut Editor) {
+    unsafe {
+        if !e.player_mode && (e.adaptive_resolution || e.viewport_diagnostics) {
+            let interval = if e.adaptive_resolution { 16 } else { 100 };
+            if SetTimer(hwnd, 13, interval, 0) == 0 {
+                e.adaptive_resolution = false;
+                e.viewport_diagnostics = false;
+                e.status = "Could not start viewport timing updates".into();
+                KillTimer(hwnd, 13);
+            }
+        } else {
+            KillTimer(hwnd, 13);
+        }
+    }
+}
+
 fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
     if !matches!(
         command,
@@ -2444,8 +2462,14 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleWaterDrag => e.edit_box_body(7),
         Command::TogglePhysicsDebug => e.toggle_physics_debug(),
         Command::ToggleBloom => e.toggle_bloom(),
-        Command::ToggleViewportDiagnostics => e.toggle_viewport_diagnostics(),
-        Command::ToggleAdaptiveResolution => e.toggle_adaptive_resolution(),
+        Command::ToggleViewportDiagnostics => {
+            e.toggle_viewport_diagnostics();
+            sync_viewport_timing_timer(hwnd, e);
+        }
+        Command::ToggleAdaptiveResolution => {
+            e.toggle_adaptive_resolution();
+            sync_viewport_timing_timer(hwnd, e);
+        }
         Command::CycleAdaptiveTarget => e.cycle_adaptive_target(),
         Command::ToggleContactShading => e.toggle_contact_shading(),
         Command::New => new_scene(hwnd, e),
@@ -3434,7 +3458,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if !win.painted && std::env::args().any(|arg| arg == "--adaptive-resolution-smoke-test") {
                         let enabled = win.editor.adaptive_resolution;
                         let post = win.editor.scene.post_processing;
-                        win.editor.adaptive_resolution = true;
+                        if !enabled {
+                            execute(hwnd, &mut win.editor, Command::ToggleAdaptiveResolution);
+                        }
                         win.editor.scene.post_processing.render_scale = 0.75;
                         for _ in 0..24 {
                             render::draw(&win.editor, w, h, win.font);
@@ -3442,10 +3468,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         let scale = render::adaptive_scale();
                         let measured = crate::gpu_timing::sample().is_some();
-                        win.editor.adaptive_resolution = false;
+                        if win.editor.adaptive_resolution {
+                            execute(hwnd, &mut win.editor, Command::ToggleAdaptiveResolution);
+                        }
                         render::draw(&win.editor, w, h, win.font);
                         let reset = render::adaptive_scale().is_none();
                         win.editor.adaptive_resolution = enabled;
+                        sync_viewport_timing_timer(hwnd, &mut win.editor);
                         win.editor.scene.post_processing = post;
                         let error = glGetError();
                         println!("Adaptive resolution smoke test -- scale {scale:?}, measured {measured}, reset {reset}, OpenGL error {error}");
@@ -5862,6 +5891,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.finish_gizmo(true);
                 e.right_drag = None;
                 KillTimer(hwnd, 1);
+            }
+            TIMER if wp == 13 => {
+                if !e.player_mode && (e.adaptive_resolution || e.viewport_diagnostics) {
+                    invalidate(hwnd);
+                } else {
+                    KillTimer(hwnd, 13);
+                }
             }
             TIMER if wp == 12 => {
                 if e.water_preview.as_ref().is_some_and(|p| !p.paused) {

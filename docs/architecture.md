@@ -1065,3 +1065,5 @@ The Windows editor offers session-only adaptive viewport resolution. It uses com
 The editor adaptive preview can target 30, 60 or 120 FPS. Changing the target resets timing history. These are GPU budgets and do not guarantee the requested game frame rate.
 
 The viewport shows the adaptive scale and FPS target, or reports missing GPU timing or render-target support. This status is visible even when the diagnostics overlay is off.
+
+The Windows editor requests repaint frames while adaptive resolution or viewport diagnostics is enabled so delayed GPU queries can complete even with a stationary camera. The timer stops when both are disabled.
