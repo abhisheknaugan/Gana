@@ -5,11 +5,20 @@ use crate::{
 };
 use gana_core::{Mesh, Scene};
 
+/// GPU payload sizes, excluding driver and allocator overhead.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GlVegetationMemory {
+    pub mesh_bytes: usize,
+    pub instance_bytes: usize,
+    pub resident_meshes: usize,
+}
+
 #[derive(Debug)]
 pub struct GlVegetationFrame {
     pub streaming: VegetationUpdate,
     pub meshes: MeshSyncStats,
     pub draws: GlDrawStats,
+    pub memory: GlVegetationMemory,
 }
 
 /// Owns the GPU resources and upload history for vegetation presentation.
@@ -89,7 +98,16 @@ impl GlVegetationRenderer {
             streaming: frame.streaming,
             meshes,
             draws,
+            memory: self.memory(),
         })
+    }
+
+    pub fn memory(&self) -> GlVegetationMemory {
+        GlVegetationMemory {
+            mesh_bytes: self.meshes.device().bytes(),
+            instance_bytes: self.instances.device().bytes(),
+            resident_meshes: self.meshes.len(),
+        }
     }
 
     /// Release resources while the context is still current.

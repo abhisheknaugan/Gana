@@ -1585,3 +1585,5 @@ GlVegetationRenderer owns mesh and instance resources, prepares session vegetati
 The WGL draw smoke now creates a saved vegetation scene, renders it through GlVegetationRenderer, checks pixels and verifies mesh reuse on the next frame.
 
 SceneMeshCache can retain a configured set of mesh IDs. The vegetation renderer evicts meshes from prior scenes before new allocations, while keeping currently configured species across visibility changes.
+
+Vegetation frames report mesh and instance payload bytes and resident mesh count, excluding driver overhead. The WGL smoke verifies allocation and release counters.

@@ -167,7 +167,7 @@ pub use fragments::{FragmentAssembler, Fragmenter};
 pub use gl_instance_device::{GlInstanceApi, GlInstanceDevice};
 pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
 pub use gl_mesh_device::GlMeshDevice;
-pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationRenderer};
+pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
     Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,

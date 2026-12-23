@@ -434,6 +434,12 @@ mod windows {
         if first.meshes.uploaded != 1 || first.draws.triangles == 0 {
             return Err(format!("No vegetation drawn: {first:?}"));
         }
+        if first.memory.mesh_bytes == 0
+            || first.memory.instance_bytes == 0
+            || first.memory.resident_meshes != 1
+        {
+            return Err(format!("Invalid vegetation memory: {:?}", first.memory));
+        }
         let mut pixels = vec![0u8; 128 * 128 * 4];
         unsafe {
             glReadPixels(0, 0, 128, 128, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
@@ -453,6 +459,9 @@ mod windows {
             return Err("Vegetation mesh was not reused".into());
         }
         vegetation.release()?;
+        if vegetation.memory() != Default::default() {
+            return Err("Vegetation resources were not released".into());
+        }
         drop(vegetation);
         unsafe {
             use_program(0);
