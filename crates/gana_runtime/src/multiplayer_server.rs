@@ -57,6 +57,15 @@ impl MultiplayerServer {
         self.peers.local_addr()
     }
 
+    /// Return counters for a connected player, including RTT when measured.
+    pub fn peer_stats(&self, player: PlayerId) -> Result<crate::NetworkStats, String> {
+        let key = *self
+            .connections
+            .get(&player)
+            .ok_or("Player not connected")?;
+        self.peers.peer_stats(key)
+    }
+
     /// Enable start-of-tick character collision boxes in the shared world.
     pub fn set_player_collisions(&mut self, enabled: bool) {
         self.world.set_player_collisions(enabled);

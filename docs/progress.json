@@ -4157,6 +4157,11 @@
             "evidence": "crates/gana_runtime/src/multiplayer_server.rs#shared_server_routes_two_clients_and_returns_snapshots"
           },
           {
+            "name": "Expose active peer transport diagnostics",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/server_peers.rs#routes_authenticated_peers_and_rejects_stale_connections"
+          },
+          {
             "name": "Implement, test and document Dedicated server",
             "status": "todo"
           }

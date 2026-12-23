@@ -328,3 +328,5 @@ Run cargo run --release -p gana_runtime --example multiplayer_world_bench -- PLA
 Enable player blockers with MultiplayerWorld::set_player_collisions or MultiplayerServer::set_player_collisions. Spawn characters without overlap.
 
 Moving box blockers are sampled once per shared tick for consistent player collision queries.
+
+Use MultiplayerServer::peer_stats to inspect a connected player's packet counts, retransmissions, pending reliable messages and measured RTT.

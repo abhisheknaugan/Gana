@@ -85,6 +85,15 @@ impl ServerPeers {
         self.peer_mut(key)?.transport.queue_unreliable(data)
     }
 
+    /// Inspect transport counters for the current connection generation.
+    pub fn peer_stats(&self, key: ConnectionKey) -> Result<crate::NetworkStats, String> {
+        self.peers
+            .get(&key.player)
+            .filter(|peer| peer.key == key)
+            .map(|peer| peer.transport.stats())
+            .ok_or_else(|| "Stale connection".into())
+    }
+
     /// Queue the next bounded portion of this client's snapshot.
     pub fn pump_snapshot(
         &mut self,
@@ -273,7 +282,10 @@ mod tests {
         }
         assert!(received && rejected > 0);
         server.queue_reliable(key, b"reply").unwrap();
+        assert_eq!(server.peer_stats(key).unwrap().pending_reliable, 1);
         server.poll(0.2).unwrap();
+        let stats = server.peer_stats(key).unwrap();
+        assert!(stats.packets_received > 0 && stats.packets_sent > 0);
         let mut buffer = [0u8; 2048];
         let mut reply = false;
         while Instant::now() < deadline && !reply {
@@ -291,6 +303,7 @@ mod tests {
             [SessionEvent::Disconnected(key.player)]
         );
         assert!(server.queue_reliable(key, b"stale").is_err());
+        assert!(server.peer_stats(key).is_err());
         let SessionEvent::Reconnected(new_key) = server
             .admit_authenticated(7, client.local_addr().unwrap(), 92, 2.2)
             .unwrap()
@@ -299,6 +312,8 @@ mod tests {
         };
         assert_eq!(key.player, new_key.player);
         assert_ne!(key.generation, new_key.generation);
+        assert_eq!(server.peer_stats(new_key).unwrap().packets_received, 0);
+        assert!(server.peer_stats(key).is_err());
         assert!(server.queue_reliable(key, b"stale").is_err());
     }
 }

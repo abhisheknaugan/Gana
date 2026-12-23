@@ -999,3 +999,5 @@ A synthetic Windows release benchmark on the local development PC ran 120 ticks 
 Optional player collision boxes use a shared start-of-tick broad phase and exclude the moving character. Simultaneous moves use the same prior positions. This does not resolve existing overlaps or guarantee crowd separation.
 
 Shared-world ticks reuse one dynamic collision query cache for all players before advancing scene physics.
+
+Server peer diagnostics expose transport counters for the current connection generation. RTT is available after acknowledgment samples arrive.
