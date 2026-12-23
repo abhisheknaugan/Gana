@@ -205,6 +205,37 @@ impl AnimationClip {
         &self.tracks
     }
 
+    fn apply_track(track: &AnimationTrack, joint: &mut JointPose, time: f32) -> Result<(), String> {
+        let v = track.sample(time)?;
+        match track.property {
+            TrackProperty::Translation => joint.translation = [v[0], v[1], v[2]],
+            TrackProperty::Scale => joint.scale = [v[0], v[1], v[2]],
+            TrackProperty::Rotation => joint.rotation = Rotation::from_xyzw(v)?,
+        }
+        Ok(())
+    }
+
+    /// Sample one local joint without allocating a full skeleton pose.
+    pub fn sample_joint(
+        &self,
+        skeleton: &Skeleton,
+        joint: usize,
+        time: f32,
+    ) -> Result<JointPose, String> {
+        if !time.is_finite()
+            || skeleton.joints().len() != self.joint_count
+            || joint >= self.joint_count
+        {
+            return Err("Invalid animation time, joint or skeleton".into());
+        }
+        let mut pose = skeleton.joints()[joint].rest;
+        for track in self.tracks.iter().filter(|track| track.joint == joint) {
+            Self::apply_track(track, &mut pose, time)?;
+        }
+        pose.validate()?;
+        Ok(pose)
+    }
+
     /// Sample in seconds, clamping each channel to its endpoint keys.
     pub fn sample(&self, skeleton: &Skeleton, time: f32) -> Result<Vec<JointPose>, String> {
         if !time.is_finite() || skeleton.joints().len() != self.joint_count {
@@ -212,13 +243,7 @@ impl AnimationClip {
         }
         let mut pose = skeleton.rest_pose();
         for track in &self.tracks {
-            let v = track.sample(time)?;
-            let joint = &mut pose[track.joint];
-            match track.property {
-                TrackProperty::Translation => joint.translation = [v[0], v[1], v[2]],
-                TrackProperty::Scale => joint.scale = [v[0], v[1], v[2]],
-                TrackProperty::Rotation => joint.rotation = Rotation::from_xyzw(v)?,
-            }
+            Self::apply_track(track, &mut pose[track.joint], time)?;
         }
         for joint in &pose {
             joint.validate()?;
@@ -261,6 +286,91 @@ mod tests {
             );
             assert_eq!(clip.sample(&skeleton(), 5.).unwrap()[0].translation[0], 4.);
             assert_eq!(clip.sample(&skeleton(), -1.).unwrap()[0].translation[0], 0.);
+        }
+    }
+    #[test]
+    fn joint_sampling_matches_full_pose_and_validates_inputs() {
+        let rig = Skeleton::new(vec![
+            Joint {
+                name: "root".into(),
+                parent: None,
+                rest: JointPose::default(),
+            },
+            Joint {
+                name: "child".into(),
+                parent: Some(0),
+                rest: JointPose {
+                    translation: [2., 0., 0.],
+                    ..Default::default()
+                },
+            },
+        ])
+        .unwrap();
+        let child = AnimationTrack::new(
+            1,
+            TrackProperty::Scale,
+            Interpolation::Linear,
+            vec![
+                Keyframe::new(0., [1., 1., 1., 0.]),
+                Keyframe::new(2., [2., 3., 4., 0.]),
+            ],
+        )
+        .unwrap();
+        let clip = AnimationClip::new("test".into(), 2, vec![track(Interpolation::Linear), child])
+            .unwrap();
+        for time in [-1., 0., 0.5, 2., 3.] {
+            let pose = clip.sample(&rig, time).unwrap();
+            for (joint, expected) in pose.iter().enumerate() {
+                assert_eq!(clip.sample_joint(&rig, joint, time).unwrap(), *expected);
+            }
+        }
+        assert!(clip.sample_joint(&rig, 2, 0.).is_err());
+        assert!(clip.sample_joint(&rig, 0, f32::NAN).is_err());
+        assert!(clip.sample_joint(&skeleton(), 0, 0.).is_err());
+    }
+    #[test]
+    #[ignore = "manual release-mode benchmark"]
+    fn joint_sampling_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        let count: usize = 256;
+        let rig = Skeleton::new(
+            (0..count)
+                .map(|i| Joint {
+                    name: format!("joint {i}"),
+                    parent: i.checked_sub(1),
+                    rest: JointPose::default(),
+                })
+                .collect(),
+        )
+        .unwrap();
+        let tracks = (0..count)
+            .map(|i| {
+                AnimationTrack::new(
+                    i,
+                    TrackProperty::Translation,
+                    Interpolation::Linear,
+                    vec![
+                        Keyframe::new(0., [0.; 4]),
+                        Keyframe::new(2., [1., 0., 0., 0.]),
+                    ],
+                )
+                .unwrap()
+            })
+            .collect();
+        let clip = AnimationClip::new("benchmark".into(), count, tracks).unwrap();
+        for joint_only in [false, true] {
+            let start = Instant::now();
+            for _ in 0..1000 {
+                if joint_only {
+                    black_box(clip.sample_joint(black_box(&rig), 0, 1.).unwrap());
+                } else {
+                    black_box(clip.sample(black_box(&rig), 1.).unwrap());
+                }
+            }
+            println!(
+                "joint_only={joint_only}: 256 joints, 1000 samples in {:?}",
+                start.elapsed()
+            );
         }
     }
     #[test]

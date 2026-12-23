@@ -3151,6 +3151,11 @@
         "name": "Root motion",
         "checks": [
           {
+            "name": "Root motion samples only the requested joint",
+            "status": "done",
+            "evidence": "crates/gana_core/src/animation.rs#joint_sampling_matches_full_pose_and_validates_inputs"
+          },
+          {
             "name": "Extract rigid displacement across clip loops",
             "status": "done",
             "evidence": "crates/gana_runtime/src/root_motion.rs#extracts_forward_reverse_and_wrapped_translation"

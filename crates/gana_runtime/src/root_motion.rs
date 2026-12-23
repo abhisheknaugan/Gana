@@ -79,9 +79,11 @@ pub fn root_motion(
         return Ok(RootMotion::default());
     }
     let sample = |time: f64| -> Result<RootMotion, String> {
-        Ok(RootMotion::from_pose(
-            clip.sample(skeleton, time as f32)?[root],
-        ))
+        Ok(RootMotion::from_pose(clip.sample_joint(
+            skeleton,
+            root,
+            time as f32,
+        )?))
     };
     let origin = sample(0.)?.inverse();
     let cycle = origin.compose(sample(duration)?);
