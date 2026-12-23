@@ -257,6 +257,7 @@ pub struct TakePickerRow<'a> {
     pub name: &'a str,
     pub selected: bool,
     pub session: bool,
+    pub focused: bool,
 }
 
 pub struct TakePickerPage<'a> {
@@ -321,6 +322,7 @@ pub struct CharacterPreview {
     selected_joint: Option<usize>,
     selected_rotation_key: Option<(usize, usize, f32)>,
     take_picker_page: Option<usize>,
+    take_picker_cursor: usize,
     joint_overrides: HashMap<usize, Rotation>,
     undo: Vec<PreviewEdit>,
     redo: Vec<PreviewEdit>,
@@ -354,6 +356,7 @@ impl CharacterPreview {
                 name: &take.name,
                 selected: index == self.take,
                 session: take.session,
+                focused: index == self.take_picker_cursor,
             })
             .collect();
         Some(TakePickerPage { page, pages, rows })
@@ -364,12 +367,43 @@ impl CharacterPreview {
         self.take_picker_page = if self.take_picker_page.is_some() {
             None
         } else {
+            self.take_picker_cursor = self.take;
             Some(self.take / TAKE_PICKER_PAGE_SIZE)
         };
     }
 
     pub fn dismiss_take_picker(&mut self) {
         self.take_picker_page = None;
+    }
+
+    /// Navigate the open take picker with arrows, Page Up/Down, Enter and Escape.
+    pub fn take_picker_key(&mut self, key: usize) -> Result<bool, String> {
+        if self.take_picker_page.is_none() {
+            return Ok(false);
+        }
+        match key {
+            27 => self.dismiss_take_picker(),
+            13 => {
+                self.select_take(self.take_picker_cursor)?;
+                self.dismiss_take_picker();
+            }
+            38 => self.take_picker_cursor = self.take_picker_cursor.saturating_sub(1),
+            40 => self.take_picker_cursor = (self.take_picker_cursor + 1).min(self.takes.len() - 1),
+            33 => {
+                self.take_picker_cursor = self
+                    .take_picker_cursor
+                    .saturating_sub(TAKE_PICKER_PAGE_SIZE)
+            }
+            34 => {
+                self.take_picker_cursor =
+                    (self.take_picker_cursor + TAKE_PICKER_PAGE_SIZE).min(self.takes.len() - 1)
+            }
+            _ => {}
+        }
+        if self.take_picker_page.is_some() {
+            self.take_picker_page = Some(self.take_picker_cursor / TAKE_PICKER_PAGE_SIZE);
+        }
+        Ok(true)
     }
 
     /// Handle a click in the take picker, including its page controls.
@@ -390,6 +424,8 @@ impl CharacterPreview {
             } else {
                 (page + 1).min(pages - 1)
             });
+            self.take_picker_cursor =
+                (self.take_picker_page.unwrap() * TAKE_PICKER_PAGE_SIZE).min(self.takes.len() - 1);
         } else if line > 0 {
             let index = page * TAKE_PICKER_PAGE_SIZE + line - 1;
             if index < self.takes.len() {
@@ -1579,6 +1615,7 @@ impl CharacterPreview {
             selected_joint: None,
             selected_rotation_key: None,
             take_picker_page: None,
+            take_picker_cursor: 0,
             joint_overrides: HashMap::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -1798,6 +1835,17 @@ mod tests {
         assert!(!preview.pick_take(1000, left + width, top).unwrap());
         assert!(preview.select_take(usize::MAX).is_err());
         assert!(take_picker_toggle_at(692, 12));
+        preview.toggle_take_picker();
+        assert!(preview.take_picker_key(34).unwrap());
+        assert_eq!(preview.take_picker().unwrap().page, 1);
+        assert!(preview.take_picker().unwrap().rows[0].focused);
+        assert!(preview.take_picker_key(27).unwrap());
+        assert_eq!(preview.take, original);
+        preview.toggle_take_picker();
+        preview.take_picker_key(40).unwrap();
+        preview.take_picker_key(13).unwrap();
+        assert_eq!(preview.take, original + 1);
+        assert!(preview.take_picker().is_none());
     }
     #[test]
     fn session_take_rename_is_validated_and_undoable() {

@@ -5734,6 +5734,22 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     return true;
                 }
             }
+            if msg == KEY {
+                let preview = e.character_preview.as_mut().unwrap();
+                match preview.take_picker_key(wp) {
+                    Ok(true) => {
+                        KillTimer(hwnd, 6);
+                        invalidate(hwnd);
+                        return true;
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        preview.view.status = error;
+                        invalidate(hwnd);
+                        return true;
+                    }
+                }
+            }
             let action = if msg == KEY {
                 Some(wp)
             } else if msg == DOWN {

@@ -4232,6 +4232,9 @@ pub fn draw_character_controls(
             if take.selected {
                 rect(x + 2., top, width - 4., row, 0.25);
             }
+            if take.focused {
+                border(x + 2., top, width - 4., row, 0.85);
+            }
             let name: String = take.name.chars().take(25).collect();
             label(
                 base,
