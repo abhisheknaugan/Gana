@@ -1,8 +1,8 @@
 use crate::math::{Camera, Frustum, V3};
 use gana_core::PointLight;
-pub use gana_runtime::{
-    LocalLightSelection as LightSelection, MAX_SELECTED_LIGHTS as PREVIEW_LIGHTS,
-};
+pub use gana_runtime::LocalLightSelection as LightSelection;
+#[cfg(windows)]
+pub use gana_runtime::MAX_SELECTED_LIGHTS as PREVIEW_LIGHTS;
 
 pub fn select(
     lights: impl Iterator<Item = PointLight>,
