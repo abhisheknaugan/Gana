@@ -177,36 +177,47 @@ impl WorldChanges {
             return Ok(());
         };
         let coverage = catalog.coverage(cell).ok_or("Unknown world cell")?;
-        let mut next = scene.clone();
-        let indices: BTreeMap<_, _> = next
+        let indices: BTreeMap<_, _> = scene
             .objects
             .iter()
             .enumerate()
             .map(|(i, o)| (o.id, i))
             .collect();
+        let mut updates = Vec::with_capacity(changes.len());
         for (&id, change) in changes {
             Self::validate_transform(id, &change.value)?;
             let index = *indices
                 .get(&id)
                 .ok_or("World change references a missing object")?;
+            let original = &scene.objects[index].transform;
             if change
                 .source
                 .as_ref()
-                .is_some_and(|source| *source != next.objects[index].transform)
+                .is_some_and(|source| source != original)
             {
                 return Err(format!(
                     "World object {id} changed since the override was recorded"
                 ));
             }
-            next.objects[index].transform = change.value.clone();
+            updates.push((index, original.clone(), change.value.clone()));
         }
-        let bounds = WorldSceneCells::coverage_in_cell(&next, catalog.cell_size(), cell)?
-            .ok_or("World change references an empty cell")?;
-        if (0..2).any(|i| bounds.min[i] < coverage.min[i] || bounds.max[i] > coverage.max[i]) {
-            return Err("World change exceeds original cell coverage".into());
+        for (index, _, value) in &updates {
+            scene.objects[*index].transform = value.clone();
         }
-        *scene = next;
-        Ok(())
+        let result = (|| -> Result<(), String> {
+            let bounds = WorldSceneCells::coverage_in_cell(scene, catalog.cell_size(), cell)?
+                .ok_or("World change references an empty cell")?;
+            if (0..2).any(|i| bounds.min[i] < coverage.min[i] || bounds.max[i] > coverage.max[i]) {
+                return Err("World change exceeds original cell coverage".into());
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            for (index, original, _) in updates {
+                scene.objects[index].transform = original;
+            }
+        }
+        result
     }
 
     pub fn encode(&self) -> Result<String, String> {
@@ -438,6 +449,19 @@ mod tests {
         let mut combined = changes.clone();
         combined.merge(&independent, &bundle).unwrap();
         assert_eq!(combined.transform(first, 2), Some(&second));
+        let mut conflicting_base = base.clone();
+        conflicting_base
+            .objects
+            .iter_mut()
+            .find(|o| o.id == 2)
+            .unwrap()
+            .transform
+            .position[1] = 7.;
+        let unchanged = conflicting_base.clone();
+        assert!(combined
+            .apply_to_cell(&bundle.catalog, first, &mut conflicting_base)
+            .is_err());
+        assert_eq!(conflicting_base, unchanged);
         let mut conflicting = WorldChanges::default();
         conflicting
             .set_transform(

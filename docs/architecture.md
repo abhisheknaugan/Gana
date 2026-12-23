@@ -1427,3 +1427,5 @@ Streaming tests cover disk changes during replacement and cancellation of pendin
 A synthetic benchmark measures transform override validation and application on a single cell. It reports object count, iterations and milliseconds per application.
 
 World override validation computes single-cell coverage without copying assets into split scenes. It retains scene validation and checks root ownership and hierarchy overhangs.
+
+World override application validates source transforms first and rolls back staged transform edits if coverage validation fails. This avoids copying the entire scene and its assets.
