@@ -1175,3 +1175,5 @@ Character preview can add named events at the playhead, seek between event times
 Character preview saves and loads .gana-events lists. Loading validates the complete list against the selected clip and records a single undoable edit.
 
 Event renaming preserves the event time and participates in shared preview undo. Removing a session take prunes its event history and updates remaining clip references.
+
+Preview navigation distinguishes equal-time events. Move retimes the selected event to the playhead and records the change in undo history.

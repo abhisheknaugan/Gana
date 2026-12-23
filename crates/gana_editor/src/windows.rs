@@ -3583,7 +3583,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                         }
                         let (time, duration) = preview.timeline();
-                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), events: preview.events() }, preview.skeleton_visible());
+                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), events: preview.events(), selected_event: preview.selected_event() }, preview.skeleton_visible());
                         if win.smoke && !win.painted {
                             if let Err(error) = preview.tick(0.1) {
                                 win.smoke_error = Some(error);
@@ -3595,7 +3595,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                             }
                             let (time, duration) = preview.timeline();
-                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), events: preview.events() }, preview.skeleton_visible());
+                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), events: preview.events(), selected_event: preview.selected_event() }, preview.skeleton_visible());
                         }
                         SwapBuffers(win.dc);
                         if render::pending_texture_uploads() { SetTimer(hwnd, 5, 16, 0); }
@@ -5515,9 +5515,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 let (x, y) = xy(lp);
                 if let Some(action) = crate::character_preview::event_file_control_at(w, h, x, y) {
                     let preview = e.character_preview.as_mut().unwrap();
-                    if action == 2 {
+                    if action >= 2 {
                         KillTimer(hwnd, 6);
-                        if let Err(error) = preview.begin_event_rename() {
+                        let result = if action == 2 {
+                            preview.begin_event_rename()
+                        } else {
+                            preview.move_event_to_playhead()
+                        };
+                        if let Err(error) = result {
                             preview.view.status = error;
                             alert(hwnd, &preview.view.status);
                         }
@@ -5672,6 +5677,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         113 => {
                             KillTimer(hwnd, 6);
                             if let Err(error) = preview.begin_event_rename() {
+                                preview.view.status = error;
+                                alert(hwnd, &preview.view.status);
+                            }
+                        }
+                        77 => {
+                            KillTimer(hwnd, 6);
+                            if let Err(error) = preview.move_event_to_playhead() {
                                 preview.view.status = error;
                                 alert(hwnd, &preview.view.status);
                             }

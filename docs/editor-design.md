@@ -294,3 +294,5 @@ Character preview displays skeletal event markers above the timeline. Add event 
 Save events and Load events in character preview write and read .gana-events files. Ctrl+Shift+S and Ctrl+Shift+O open the same dialogs. Loading validates the entire list against the selected clip duration before applying it as one undoable edit.
 
 Rename or F2 edits the first event at the playhead. Enter commits the name and Esc cancels. Event time is preserved.
+
+Prev/Next event select individual events, including events at the same time. The selected marker is highlighted. Seek to a new time and choose Move or press M to retime the selected event. Rename and Remove operate on the selected event at the playhead when times overlap.

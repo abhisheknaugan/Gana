@@ -117,13 +117,9 @@ pub fn event_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize
         .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
 }
 
-pub fn event_file_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 3] {
+pub fn event_file_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 4] {
     let left = (width - 332) / 2;
-    [
-        (left, height - 370, 100, 24),
-        (left + 106, height - 370, 100, 24),
-        (left + 212, height - 370, 116, 24),
-    ]
+    std::array::from_fn(|i| (left + i as i32 * 83, height - 370, 78, 24))
 }
 
 pub fn event_file_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize> {
@@ -189,6 +185,7 @@ pub struct CharacterPreview {
     redo: Vec<PreviewEdit>,
     event_input: Option<Vec<u16>>,
     editing_event: Option<usize>,
+    selected_event: Option<usize>,
     file_notice: Option<&'static str>,
     pub scrubbing: bool,
     last_tick: Instant,
@@ -199,6 +196,17 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    pub fn selected_event(&self) -> Option<usize> {
+        self.selected_event
+    }
+
+    fn event_at_playhead(&self) -> Option<usize> {
+        let matches = |event: &AnimationEvent| (f64::from(event.time) - self.time).abs() < 0.00001;
+        self.selected_event
+            .filter(|&i| self.events().get(i).is_some_and(matches))
+            .or_else(|| self.events().iter().position(matches))
+    }
+
     pub fn events(&self) -> &[AnimationEvent] {
         self.selected_clip()
             .ok()
@@ -219,9 +227,7 @@ impl CharacterPreview {
 
     pub fn begin_event_rename(&mut self) -> Result<(), String> {
         let index = self
-            .events()
-            .iter()
-            .position(|event| (f64::from(event.time) - self.time).abs() < 0.00001)
+            .event_at_playhead()
             .ok_or("Seek to an event before renaming it")?;
         self.event_input = Some(self.events()[index].name.encode_utf16().collect());
         self.editing_event = Some(index);
@@ -294,6 +300,7 @@ impl CharacterPreview {
         let after = updated.events().to_vec();
         if before != after {
             self.source.rig.clips[clip] = updated;
+            self.selected_event = None;
             self.record_edit(PreviewEdit::Events {
                 clip,
                 before,
@@ -314,31 +321,58 @@ impl CharacterPreview {
 
     pub fn remove_event_at_playhead(&mut self) -> Result<(), String> {
         let mut events = self.event_document()?.events().to_vec();
-        let index = events
-            .iter()
-            .position(|event| (f64::from(event.time) - self.time).abs() < 0.00001)
+        let index = self
+            .event_at_playhead()
             .ok_or("Seek to an event before removing it")?;
         events.remove(index);
         self.set_event_document(&AnimationEventDocument::new(events)?)
     }
 
     pub fn seek_event(&mut self, forward: bool) -> Result<(), String> {
-        let events = self.event_document()?;
-        let time = if forward {
+        let events = self.events();
+        let current = self.selected_event.filter(|&i| {
             events
-                .events()
+                .get(i)
+                .is_some_and(|e| (f64::from(e.time) - self.time).abs() < 0.00001)
+        });
+        let index = if let Some(current) = current {
+            if forward {
+                current.checked_add(1).filter(|&i| i < events.len())
+            } else {
+                current.checked_sub(1)
+            }
+        } else if forward {
+            events
                 .iter()
-                .find(|e| f64::from(e.time) > self.time + 0.00001)
+                .position(|e| f64::from(e.time) >= self.time - 0.00001)
         } else {
             events
-                .events()
                 .iter()
-                .rev()
-                .find(|e| f64::from(e.time) < self.time - 0.00001)
+                .rposition(|e| f64::from(e.time) <= self.time + 0.00001)
         }
-        .ok_or("No further animation event")?
-        .time;
-        self.seek(f64::from(time))
+        .ok_or("No further animation event")?;
+        let time = events[index].time;
+        self.seek(f64::from(time))?;
+        self.selected_event = Some(index);
+        Ok(())
+    }
+
+    /// Move the selected event to the playhead, preserving equal-time ordering.
+    pub fn move_event_to_playhead(&mut self) -> Result<(), String> {
+        self.playing = false;
+        let index = self
+            .selected_event
+            .ok_or("Select an event with Prev or Next first")?;
+        let mut events = self.event_document()?.events().to_vec();
+        let event = events.get_mut(index).ok_or("Event no longer exists")?;
+        event.time = self.time as f32;
+        let mut ordered: Vec<_> = events.into_iter().enumerate().collect();
+        ordered.sort_by(|a, b| a.1.time.total_cmp(&b.1.time));
+        let next = ordered.iter().position(|(old, _)| *old == index).unwrap();
+        let document = AnimationEventDocument::new(ordered.into_iter().map(|(_, e)| e).collect())?;
+        self.set_event_document(&document)?;
+        self.selected_event = Some(next);
+        self.seek(self.time)
     }
 
     /// Bake the current preview offsets into the selected skeletal take.
@@ -388,6 +422,7 @@ impl CharacterPreview {
         }
         self.playing = false;
         self.clear_loop_range();
+        self.selected_event = None;
         self.record_joint_edits(
             offsets
                 .into_iter()
@@ -436,6 +471,7 @@ impl CharacterPreview {
         }
         self.playing = false;
         self.clear_loop_range();
+        self.selected_event = None;
         for history in [&mut self.undo, &mut self.redo] {
             history.retain_mut(|edit| match edit {
                 PreviewEdit::Events { clip, .. } if *clip == index => false,
@@ -593,6 +629,7 @@ impl CharacterPreview {
                     before.clone()
                 })?;
                 self.source.rig.clips[*clip] = updated;
+                self.selected_event = None;
                 Ok(())
             }
         }
@@ -874,6 +911,7 @@ impl CharacterPreview {
             redo: Vec::new(),
             event_input: None,
             editing_event: None,
+            selected_event: None,
             file_notice: None,
             scrubbing: false,
             playing: false,
@@ -1021,6 +1059,7 @@ impl CharacterPreview {
         };
         self.time = 0.;
         self.clear_loop_range();
+        self.selected_event = None;
         self.pose()
     }
 }
@@ -1028,6 +1067,42 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn duplicate_events_can_be_selected_and_retimed_individually() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let duration = preview.timeline().1;
+        let at = (duration * 0.25) as f32;
+        preview
+            .set_event_document(
+                &AnimationEventDocument::new(vec![
+                    AnimationEvent {
+                        time: at,
+                        name: "left".into(),
+                    },
+                    AnimationEvent {
+                        time: at,
+                        name: "right".into(),
+                    },
+                ])
+                .unwrap(),
+            )
+            .unwrap();
+        preview.seek(0.).unwrap();
+        preview.seek_event(true).unwrap();
+        assert_eq!(preview.selected_event(), Some(0));
+        preview.seek_event(true).unwrap();
+        assert_eq!(preview.selected_event(), Some(1));
+        preview.seek(duration * 0.75).unwrap();
+        preview.move_event_to_playhead().unwrap();
+        assert_eq!(preview.events()[0].name, "left");
+        assert_eq!(preview.events()[1].name, "right");
+        assert!((f64::from(preview.events()[1].time) - duration * 0.75).abs() < 1e-5);
+        preview.undo_joint_edit().unwrap();
+        assert_eq!(preview.events()[1].time, at);
+    }
     #[test]
     fn renaming_event_preserves_time_and_supports_undo() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

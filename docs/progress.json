@@ -3258,6 +3258,11 @@
         "name": "Animation events",
         "checks": [
           {
+            "name": "Select and retime individual preview events",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#duplicate_events_can_be_selected_and_retimed_individually"
+          },
+          {
             "name": "Rename preview events without changing their time",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#renaming_event_preserves_time_and_supports_undo"

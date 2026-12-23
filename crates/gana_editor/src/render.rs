@@ -3892,6 +3892,7 @@ pub struct CharacterControls<'a> {
     pub notice: Option<&'a str>,
     pub event_input: Option<&'a [u16]>,
     pub events: &'a [gana_core::AnimationEvent],
+    pub selected_event: Option<usize>,
 }
 
 pub fn draw_character_controls(
@@ -3917,6 +3918,7 @@ pub fn draw_character_controls(
         notice,
         event_input,
         events,
+        selected_event,
     } = take;
     let (x, y, bw, bh) = crate::character_preview::animation_export_control(w, h);
     rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
@@ -3956,7 +3958,7 @@ pub fn draw_character_controls(
     }
     for ((x, y, bw, bh), name) in crate::character_preview::event_file_controls(w, h)
         .into_iter()
-        .zip(["Save events", "Load events", "Rename [F2]"])
+        .zip(["Save", "Load", "Rename", "Move"])
     {
         rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
         border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
@@ -4051,6 +4053,11 @@ pub fn draw_character_controls(
         }
         for (pixel, _) in occupied.iter().enumerate().filter(|(_, used)| **used) {
             rect(x as f32 + pixel as f32 - 1., y as f32 - 6., 3., 4., 0.75);
+        }
+        if let Some(event) = selected_event.and_then(|i| events.get(i)) {
+            let px =
+                x as f32 + width as f32 * (f64::from(event.time) / duration).clamp(0., 1.) as f32;
+            rect(px - 2., y as f32 - 9., 5., 7., 1.);
         }
     }
     label(
