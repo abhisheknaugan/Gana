@@ -5,6 +5,7 @@ mod animation_lod;
 mod animation_machine;
 mod audio;
 mod behavior;
+mod behavior_debug;
 mod behavior_lod;
 mod camera;
 mod character;
@@ -92,6 +93,7 @@ pub use audio::{
 pub use behavior::{
     BehaviorContext, BehaviorNode, BehaviorNodeDebug, BehaviorStatus, BehaviorTree,
 };
+pub use behavior_debug::{BehaviorChange, BehaviorHistory};
 pub use behavior_lod::{BehaviorLod, EntityBehaviorContext};
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};

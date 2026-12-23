@@ -3918,6 +3918,11 @@
         "name": "AI debugging",
         "checks": [
           {
+            "name": "Record bounded behavior changes at tick boundaries",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior_debug.rs#history_bounds_changes_and_rejects_repeated_ticks"
+          },
+          {
             "name": "Inspect behavior node status",
             "status": "done",
             "evidence": "crates/gana_runtime/src/behavior.rs#sequence_waits_and_aborts_running_action"

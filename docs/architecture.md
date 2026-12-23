@@ -1309,3 +1309,5 @@ ReactiveSelector reevaluates branches in priority order each tick and aborts the
 ContactTracker retains a qualifying target within a configurable confidence margin, switches immediately to visible evidence and clears missing targets.
 
 A runtime integration test drives a navigation agent through a perception-bound reactive tree. Losing sight cancels movement even while the sensor remembers the target.
+
+BehaviorHistory records bounded changes between observed tick boundaries. It does not record intermediate transitions within a tick. Clear it when replacing the tree.
