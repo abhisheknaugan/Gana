@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Atomic world change merging",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_changes.rs#merge"
+          },
+          {
             "name": "World change rebasing and budgets",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_changes.rs#rebase_cell"

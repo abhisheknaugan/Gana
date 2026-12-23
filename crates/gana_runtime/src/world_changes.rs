@@ -6,7 +6,7 @@ const LEGACY_HEADER: &str = "gana-world-changes 1";
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CHANGES: usize = 100_000;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct TransformOverride {
     value: Transform,
     // Version 1 files did not record a source transform.
@@ -76,6 +76,28 @@ impl WorldChanges {
         {
             return Err("Invalid world transform override".into());
         }
+        Ok(())
+    }
+
+    /// Merge independent change sets, rejecting conflicting edits before changing either set.
+    pub fn merge(&mut self, incoming: &Self, bundle: &crate::WorldBundle) -> Result<(), String> {
+        let mut next = self.clone();
+        for (&cell, changes) in &incoming.transforms {
+            let target = next.transforms.entry(cell).or_default();
+            for (&id, change) in changes {
+                if target.get(&id).is_some_and(|previous| previous != change) {
+                    return Err(format!("Conflicting world changes for object {id}"));
+                }
+                target.insert(id, change.clone());
+            }
+        }
+        let count: usize = next.transforms.values().map(BTreeMap::len).sum();
+        if count > MAX_CHANGES {
+            return Err("World change limit reached".into());
+        }
+        next.encode()?;
+        next.validate_bundle(bundle)?;
+        *self = next;
         Ok(())
     }
 
@@ -378,6 +400,33 @@ mod tests {
         assert_eq!(rebased.changed_cells().collect::<Vec<_>>(), [first]);
         assert_eq!(rebased.transform(first, 1), Some(&moved));
         changes.validate_bundle(&bundle).unwrap();
+        let mut independent = WorldChanges::default();
+        let second = Transform {
+            position: [8., 2., 8.],
+            ..Default::default()
+        };
+        independent
+            .set_transform(&bundle.catalog, first, &base, 2, second.clone())
+            .unwrap();
+        let mut combined = changes.clone();
+        combined.merge(&independent, &bundle).unwrap();
+        assert_eq!(combined.transform(first, 2), Some(&second));
+        let mut conflicting = WorldChanges::default();
+        conflicting
+            .set_transform(
+                &bundle.catalog,
+                first,
+                &base,
+                1,
+                Transform {
+                    position: [1., 9., 1.],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let combined_before = combined.encode().unwrap();
+        assert!(combined.merge(&conflicting, &bundle).is_err());
+        assert_eq!(combined.encode().unwrap(), combined_before);
         let legacy =
             WorldChanges::decode("gana-world-changes 1\ntransform 0 0 1 2 3 2 0 0 0 1 1 1\n")
                 .unwrap();
