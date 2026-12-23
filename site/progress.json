@@ -3850,6 +3850,11 @@
         "name": "Perception",
         "checks": [
           {
+            "name": "Fuse sight and hearing contacts",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/perception.rs#fused_contacts_prefer_visible_and_deduplicate_sources"
+          },
+          {
             "name": "Remember and rank identifiable sounds",
             "status": "done",
             "evidence": "crates/gana_runtime/src/perception.rs#hearing_ranks_remembers_and_validates_atomically"

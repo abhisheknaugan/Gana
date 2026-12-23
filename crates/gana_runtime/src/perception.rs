@@ -283,9 +283,126 @@ impl HearingSensor {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContactEvidence {
+    Sight,
+    Hearing,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PerceptionContact {
+    pub id: u64,
+    pub position: V,
+    pub evidence: ContactEvidence,
+    pub visible: bool,
+    pub age: f64,
+    pub confidence: f64,
+}
+
+/// Fuse sensor memories by source ID. Visible contacts rank first, followed by
+/// strength discounted by age. A contact's position comes from its best evidence.
+pub fn perceived_contacts(sight: &SightSensor, hearing: &HearingSensor) -> Vec<PerceptionContact> {
+    fn compare(a: &PerceptionContact, b: &PerceptionContact) -> std::cmp::Ordering {
+        b.visible
+            .cmp(&a.visible)
+            .then(b.confidence.total_cmp(&a.confidence))
+            .then(a.age.total_cmp(&b.age))
+            .then(a.id.cmp(&b.id))
+            .then(
+                (a.evidence == ContactEvidence::Hearing)
+                    .cmp(&(b.evidence == ContactEvidence::Hearing)),
+            )
+    }
+    let mut contacts = HashMap::<u64, PerceptionContact>::new();
+    let mut insert = |contact: PerceptionContact| {
+        let current = contacts.entry(contact.id).or_insert(contact);
+        if compare(&contact, current).is_lt() {
+            *current = contact;
+        }
+    };
+    for target in sight.memory.values() {
+        insert(PerceptionContact {
+            id: target.id,
+            position: target.position,
+            evidence: ContactEvidence::Sight,
+            visible: target.visible,
+            age: target.age,
+            confidence: 1. / (1. + target.age),
+        });
+    }
+    for target in hearing.memory.values() {
+        insert(PerceptionContact {
+            id: target.id,
+            position: target.position,
+            evidence: ContactEvidence::Hearing,
+            visible: false,
+            age: target.age,
+            confidence: f64::from(target.strength) / (1. + target.age),
+        });
+    }
+    let mut result: Vec<_> = contacts.into_values().collect();
+    result.sort_by(compare);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fused_contacts_prefer_visible_and_deduplicate_sources() {
+        let mut sight = SightSensor::new(SightSettings {
+            range: 10.,
+            half_angle: 1.,
+            memory_seconds: 2.,
+        })
+        .unwrap();
+        let mut hearing = HearingSensor::new(1., 2.).unwrap();
+        sight
+            .update(
+                [0.; 3],
+                [0., 0., 1.],
+                0.,
+                &[SenseTarget {
+                    id: 2,
+                    position: [0., 0., 5.],
+                }],
+                |_, _| true,
+            )
+            .unwrap();
+        hearing
+            .update(
+                [0.; 3],
+                0.,
+                &[
+                    SoundEvent {
+                        source: 1,
+                        position: [0., 0., 1.],
+                        radius: 10.,
+                    },
+                    SoundEvent {
+                        source: 2,
+                        position: [0., 0., 1.],
+                        radius: 10.,
+                    },
+                ],
+                |_, _| 1.,
+            )
+            .unwrap();
+        let contacts = perceived_contacts(&sight, &hearing);
+        assert_eq!(contacts.len(), 2);
+        assert_eq!(
+            (contacts[0].id, contacts[0].evidence),
+            (2, ContactEvidence::Sight)
+        );
+        assert_eq!(contacts[1].id, 1);
+        sight
+            .update([0.; 3], [0., 0., 1.], 1., &[], |_, _| true)
+            .unwrap();
+        let contacts = perceived_contacts(&sight, &hearing);
+        assert_eq!(contacts[1].id, 2);
+        assert_eq!(contacts[1].evidence, ContactEvidence::Hearing);
+    }
 
     #[test]
     fn hearing_ranks_remembers_and_validates_atomically() {

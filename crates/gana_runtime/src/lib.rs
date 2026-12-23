@@ -153,8 +153,8 @@ pub use network_input::{InputInbox, NetworkInput, PlayerCommand};
 pub use network_session::{ConnectionKey, PlayerId, SessionEvent, SessionHost, SessionSettings};
 pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, ParticleStep};
 pub use perception::{
-    hear, HeardTarget, HearingSensor, Noise, SeenTarget, SenseTarget, SightSensor, SightSettings,
-    SoundEvent,
+    hear, perceived_contacts, ContactEvidence, HeardTarget, HearingSensor, Noise,
+    PerceptionContact, SeenTarget, SenseTarget, SightSensor, SightSettings, SoundEvent,
 };
 pub use player_authority::{PlayerAuthority, PlayerPrediction, PlayerSnapshot, PlayerState};
 pub use prediction::PredictionBuffer;

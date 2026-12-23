@@ -1297,3 +1297,5 @@ WaypointRoute can report arrival and departure indices alongside the current goa
 RouteNavigator can return waypoint transitions with the agent state. Paused updates emit no transitions.
 
 HearingSensor retains identifiable sound sources with age and relative strength. Caller-supplied attenuation reduces audible range, and invalid updates leave memory unchanged.
+
+perceived_contacts combines sight and hearing memory by source ID. Visible contacts rank first, followed by age-discounted confidence with deterministic ties.
