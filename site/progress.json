@@ -3604,6 +3604,11 @@
         "name": "Facial animation",
         "checks": [
           {
+            "name": "Key facial expressions into session takes",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#keyed_face_takes_keep_shared_morphs_until_last_removal"
+          },
+          {
             "name": "Insert and replace morph weight keys",
             "status": "done",
             "evidence": "crates/gana_core/src/morph_animation.rs#weight_keys_insert_replace_and_validate_without_changing_source"

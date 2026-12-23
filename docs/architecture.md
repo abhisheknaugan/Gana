@@ -1267,3 +1267,5 @@ Character preview applies named facial expressions over sampled morph weights. U
 Character preview provides a paginated facial target picker with weight adjustments and override reset. Changes share the preview undo history.
 
 MorphAnimation supports immutable weight-key insertion and replacement. Replacement retains cubic tangents; inserted cubic keys use zero tangents.
+
+Keying a facial expression creates a session take with a copied skeletal clip and a keyed morph animation. Shared session morphs are released when their last take is removed.

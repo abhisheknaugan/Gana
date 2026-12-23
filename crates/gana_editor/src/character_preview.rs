@@ -187,6 +187,15 @@ pub fn face_picker_rect(width: i32) -> (i32, i32, i32, i32) {
     ((width - 252).max(0), 76, 240, 24)
 }
 
+pub fn face_key_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
+    ((width - 332) / 2, height - 460, 150, 24)
+}
+
+pub fn face_key_at(width: i32, height: i32, x: i32, y: i32) -> bool {
+    let (left, top, w, h) = face_key_control(width, height);
+    x >= left && x < left + w && y >= top && y < top + h
+}
+
 pub struct FacePickerRow<'a> {
     pub name: &'a str,
     pub weight: f32,
@@ -401,6 +410,7 @@ pub struct CharacterPreview {
     expression: FacialExpression,
     face_page: Option<usize>,
     face_target: Option<usize>,
+    source_morph_count: usize,
     undo: Vec<PreviewEdit>,
     redo: Vec<PreviewEdit>,
     event_input: Option<Vec<u16>>,
@@ -1163,6 +1173,60 @@ impl CharacterPreview {
         Ok(())
     }
 
+    /// Bake the current facial overrides into a new session take at the playhead.
+    pub fn key_facial_expression(&mut self) -> Result<(), String> {
+        if self.expression.weights().is_empty() {
+            return Err("Adjust a facial target before keying".into());
+        }
+        let mut clip = self.baked_animation()?;
+        clip.name = format!("{} face", clip.name.chars().take(80).collect::<String>());
+        let time = self.time as f32;
+        let values = self.facial_weights()?;
+        let morph = match self.takes[self.take].morph {
+            Some(index) => self.source.morph_animations[index].with_weight_key(time, values)?,
+            None => {
+                let count = self.source.morph_targets.len();
+                let initial = gana_core::MorphKey {
+                    time: 0.,
+                    values: self.source.morph_weights.clone(),
+                    incoming: vec![0.; count],
+                    outgoing: vec![0.; count],
+                };
+                let mut keys = vec![initial];
+                if time == 0. {
+                    keys[0].values = values;
+                } else {
+                    keys.push(gana_core::MorphKey {
+                        time,
+                        values,
+                        incoming: vec![0.; count],
+                        outgoing: vec![0.; count],
+                    });
+                }
+                gana_core::MorphAnimation::new(
+                    clip.name.clone(),
+                    gana_core::Interpolation::Linear,
+                    keys,
+                    count,
+                )?
+            }
+        };
+        let before = self.expression.clone();
+        self.apply_facial_expression(&FacialExpression::default())?;
+        let index = self.source.morph_animations.len();
+        self.source.morph_animations.push(morph);
+        if let Err(error) = self.add_session_clip(clip, self.time, Some(index)) {
+            self.source.morph_animations.pop();
+            self.apply_facial_expression(&before)?;
+            return Err(error);
+        }
+        self.record_edit(PreviewEdit::Expression {
+            before,
+            after: FacialExpression::default(),
+        });
+        Ok(())
+    }
+
     /// Import skeletal takes from another character using exact joint names.
     /// The target keeps its proportions and does not import source morphs.
     pub fn retarget_character(
@@ -1397,6 +1461,20 @@ impl CharacterPreview {
         self.take_picker_page = None;
         self.selected_event = None;
         self.playback_events.clear();
+        if let Some(morph) = removed_take.morph {
+            if morph >= self.source_morph_count
+                && !self.takes.iter().any(|take| take.morph == Some(morph))
+            {
+                self.source.morph_animations.remove(morph);
+                for take in &mut self.takes {
+                    if let Some(index) = &mut take.morph {
+                        if *index > morph {
+                            *index -= 1;
+                        }
+                    }
+                }
+            }
+        }
         for history in [&mut self.undo, &mut self.redo] {
             history.retain_mut(|edit| match edit {
                 PreviewEdit::Events { clip, .. }
@@ -1914,6 +1992,7 @@ impl CharacterPreview {
             name: source.mesh.name.clone(),
             transform: Transform::default(),
         });
+        let source_morph_count = source.morph_animations.len();
         let mut preview = Self {
             source,
             normals,
@@ -1934,6 +2013,7 @@ impl CharacterPreview {
             expression: FacialExpression::default(),
             face_page: None,
             face_target: None,
+            source_morph_count,
             undo: Vec::new(),
             redo: Vec::new(),
             event_input: None,
@@ -2782,6 +2862,32 @@ mod tests {
         assert_eq!(preview.takes.len(), original_count);
         assert!(preview.remove_session_take().is_err());
     }
+    #[test]
+    fn keyed_face_takes_keep_shared_morphs_until_last_removal() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let name = source.morph_targets[0].name.clone();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let original_morphs = preview.source.morph_animations.len();
+        preview.seek(0.25).unwrap();
+        assert!(preview.key_facial_expression().is_err());
+        preview
+            .set_facial_expression(&FacialExpression::new([(name, 0.8)]).unwrap())
+            .unwrap();
+        preview.key_facial_expression().unwrap();
+        assert!(preview.facial_expression().weights().is_empty());
+        assert!((preview.facial_weights().unwrap()[0] - 0.8).abs() < 1e-5);
+        assert_eq!(preview.source.morph_animations.len(), original_morphs + 1);
+        preview.duplicate_take().unwrap();
+        preview.remove_session_take().unwrap();
+        assert_eq!(preview.source.morph_animations.len(), original_morphs + 1);
+        preview.remove_session_take().unwrap();
+        assert_eq!(preview.source.morph_animations.len(), original_morphs);
+        let (x, y, _, _) = face_key_control(1000, 700);
+        assert!(face_key_at(1000, 700, x, y));
+    }
+
     #[test]
     fn face_picker_edits_and_resets_named_weights() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

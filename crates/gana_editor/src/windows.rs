@@ -5876,6 +5876,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     invalidate(hwnd);
                     return true;
                 }
+                if crate::character_preview::face_key_at(w, h, x, y) {
+                    KillTimer(hwnd, 6);
+                    let preview = e.character_preview.as_mut().unwrap();
+                    match preview.key_facial_expression() {
+                        Ok(()) => preview.set_file_notice("Facial take created"),
+                        Err(error) => {
+                            preview.view.status = error;
+                            alert(hwnd, &preview.view.status);
+                        }
+                    }
+                    invalidate(hwnd);
+                    return true;
+                }
                 if let Some(action) =
                     crate::character_preview::facial_expression_control_at(w, h, x, y)
                 {

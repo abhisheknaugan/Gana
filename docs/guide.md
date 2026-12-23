@@ -392,3 +392,5 @@ Save map template writes a .gana-retarget file for the current rig. Edit the sou
 Save face and Load face write and read .gana-face expression files. Loaded weights override matching morph targets during playback. Undo and redo restore expression changes.
 
 Edit face opens a paginated list of morph targets. Select a target and use - or + to adjust its weight. Reset restores that target's animated weight, and Clear removes all facial overrides. Click Close to dismiss the panel.
+
+After adjusting facial weights, seek to a time and choose Key face take. The new take contains the keyed weights and clears live overrides. This requires a skeletal take. Export clip currently exports skeletal animation only.
