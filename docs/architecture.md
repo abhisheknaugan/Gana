@@ -1221,3 +1221,5 @@ Foot placement accepts a skeleton-space ground contact, surface normal, sole dir
 Terrain foot placement probes vertically from the animated foot using cached terrain collision. It converts the contact and normal into skeleton space, supports object exclusion and leaves the pose unchanged on a miss. Skeleton transforms must have unit scale.
 
 Terrain foot probes reject contacts above a caller-specified world-space slope limit. Rejected contacts leave the pose unchanged.
+
+Foot locks retain a normalized world-space contact while planted and blend in and out over configurable times. A releasing lock finishes fading before acquiring a new contact. The caller supplies the planted state and ground contact.

@@ -17,6 +17,7 @@ mod dynamic_resolution;
 mod dynamics;
 mod environment;
 mod facial;
+mod foot_lock;
 mod fragments;
 mod graph;
 mod graph_io;
@@ -101,6 +102,7 @@ pub use environment::{
     sky_radiance, sun_direction, HeightFog, Weather, WeatherKey, WeatherTimeline,
 };
 pub use facial::FacialAnimator;
+pub use foot_lock::{FootContact, FootLock, FootLockSettings, LockedFoot};
 pub use fragments::{FragmentAssembler, Fragmenter};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
