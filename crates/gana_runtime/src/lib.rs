@@ -102,7 +102,7 @@ pub use environment::{
     sky_radiance, sun_direction, HeightFog, Weather, WeatherKey, WeatherTimeline,
 };
 pub use facial::FacialAnimator;
-pub use foot_lock::{FootContact, FootLock, FootLockSettings, LockedFoot};
+pub use foot_lock::{FootContact, FootLock, FootLockRig, FootLockSettings, LockedFoot};
 pub use fragments::{FragmentAssembler, Fragmenter};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,

@@ -1,3 +1,6 @@
+use crate::{place_foot, FootPlacement, IkResult};
+use gana_core::{JointPose, Skeleton};
+
 /// A world-space foot contact. The normal is normalized when a lock is acquired.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FootContact {
@@ -9,6 +12,15 @@ pub struct FootContact {
 pub struct LockedFoot {
     pub contact: FootContact,
     pub weight: f32,
+}
+
+/// Skeleton-space settings for applying a world-space foot lock to a limb.
+#[derive(Clone, Copy, Debug)]
+pub struct FootLockRig {
+    pub chain: [usize; 3],
+    pub sole_up: [f32; 3],
+    pub sole_height: f32,
+    pub pole: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +66,34 @@ impl FootLock {
         self.phase = Phase::Free;
         self.contact = None;
         self.weight = 0.;
+    }
+
+    /// Apply the current world-space anchor to a skeleton with a rigid world transform.
+    pub fn apply(
+        &self,
+        skeleton: &Skeleton,
+        pose: &mut [JointPose],
+        skeleton_world: JointPose,
+        rig: FootLockRig,
+    ) -> Result<Option<IkResult>, String> {
+        let Some(contact) = self.contact else {
+            return Ok(None);
+        };
+        skeleton_world.validate()?;
+        if skeleton_world.scale.iter().any(|v| (*v - 1.).abs() > 1e-5) {
+            return Err("Foot lock requires unit world scale".into());
+        }
+        let inverse = skeleton_world.rotation.inverse();
+        let delta = std::array::from_fn(|i| contact.position[i] - skeleton_world.translation[i]);
+        let placement = FootPlacement {
+            contact: inverse.rotate_vector(delta),
+            normal: inverse.rotate_vector(contact.normal),
+            sole_up: rig.sole_up,
+            sole_height: rig.sole_height,
+            pole: rig.pole,
+            weight: self.weight,
+        };
+        place_foot(skeleton, pose, rig.chain, placement).map(Some)
     }
 
     /// The caller supplies the animation's planted state and the latest ground contact.
@@ -115,6 +155,66 @@ impl FootLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locked_foot_stays_at_world_contact_as_actor_moves() {
+        use gana_core::Joint;
+        let skeleton = Skeleton::new(
+            (0_usize..3)
+                .map(|i| Joint {
+                    name: i.to_string(),
+                    parent: i.checked_sub(1),
+                    rest: JointPose {
+                        translation: if i == 0 { [0.; 3] } else { [1., 0., 0.] },
+                        ..Default::default()
+                    },
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut lock = FootLock::new(FootLockSettings {
+            blend_in_seconds: 0.,
+            blend_out_seconds: 0.2,
+        })
+        .unwrap();
+        let contact = FootContact {
+            position: [1., 1., 0.],
+            normal: [0., 1., 0.],
+        };
+        let rig = FootLockRig {
+            chain: [0, 1, 2],
+            sole_up: [0., 1., 0.],
+            sole_height: 0.,
+            pole: [0., 1., 0.],
+        };
+        lock.update(0.1, true, Some(contact)).unwrap();
+        for x in [0., 0.2] {
+            let world = JointPose {
+                translation: [x, 0., 0.],
+                ..Default::default()
+            };
+            let mut pose = skeleton.rest_pose();
+            let result = lock
+                .apply(&skeleton, &mut pose, world, rig)
+                .unwrap()
+                .unwrap();
+            assert!(result.target_error < 1e-4);
+            assert!((result.end[0] + x - contact.position[0]).abs() < 1e-4);
+        }
+        let mut pose = skeleton.rest_pose();
+        let before = pose.clone();
+        let invalid = JointPose {
+            scale: [2.; 3],
+            ..Default::default()
+        };
+        assert!(lock.apply(&skeleton, &mut pose, invalid, rig).is_err());
+        assert_eq!(pose, before);
+        lock.reset();
+        assert!(lock
+            .apply(&skeleton, &mut pose, JointPose::default(), rig)
+            .unwrap()
+            .is_none());
+    }
 
     #[test]
     fn lock_retains_anchor_until_release_finishes() {

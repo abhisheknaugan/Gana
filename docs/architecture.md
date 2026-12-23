@@ -1223,3 +1223,5 @@ Terrain foot placement probes vertically from the animated foot using cached ter
 Terrain foot probes reject contacts above a caller-specified world-space slope limit. Rejected contacts leave the pose unchanged.
 
 Foot locks retain a normalized world-space contact while planted and blend in and out over configurable times. A releasing lock finishes fading before acquiring a new contact. The caller supplies the planted state and ground contact.
+
+A foot lock can apply its retained world contact to a configured two-bone chain as the actor moves. The caller provides a unit-scale skeleton-to-world transform and a skeleton-space pole.

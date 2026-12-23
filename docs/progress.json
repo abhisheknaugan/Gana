@@ -3392,6 +3392,11 @@
         "name": "Inverse kinematics",
         "checks": [
           {
+            "name": "Apply world-space foot locks to IK",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/foot_lock.rs#locked_foot_stays_at_world_contact_as_actor_moves"
+          },
+          {
             "name": "World-space foot contact locks",
             "status": "done",
             "evidence": "crates/gana_runtime/src/foot_lock.rs#lock_retains_anchor_until_release_finishes"
