@@ -3277,6 +3277,11 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Prepare incremental vegetation render frames",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/vegetation_render.rs#prepares_incremental_frames_without_advancing_on_error"
+          },
+          {
             "name": "Apply terrain sculpts and vegetation invalidation together",
             "status": "done",
             "evidence": "crates/gana_runtime/src/vegetation_stream.rs#sculpt_terrain"

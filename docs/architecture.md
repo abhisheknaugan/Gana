@@ -1517,3 +1517,5 @@ VegetationStream::invalidate_bounds evicts resident chunks intersecting a closed
 VegetationStream::invalidate_terrain_grid converts inclusive sculpt bounds to world XZ bounds with a one-vertex margin for interpolation and normals. Tilted terrain uses the full permitted height range to conservatively include previous and current surfaces. Callers must forward terrain changes explicitly.
 
 VegetationStream::sculpt_terrain stages a heightfield sculpt and invalidates affected chunks before installing the field. Failed edits leave both unchanged. Derived mesh, collision and surface indexes must be refreshed by the caller.
+
+VegetationRenderCache prepares visible batches and incremental upload requests together. It keeps vegetation buffer history separate from ordinary scene buffers and preserves history on validation errors. Release returns removal requests for the graphics consumer. GPU submission is still the consumer's responsibility.

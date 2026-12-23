@@ -1,0 +1,119 @@
+//! CPU preparation of vegetation batches and incremental upload requests.
+use crate::{
+    InstanceBufferUpdate, InstanceUploadTracker, RenderBatch, RenderBatcher,
+    VegetationRenderBinding, VegetationStream,
+};
+use gana_core::Scene;
+
+/// Render batches and the buffer changes required to display them.
+#[derive(Debug)]
+pub struct VegetationRenderFrame {
+    pub batches: Vec<RenderBatch>,
+    pub uploads: Vec<InstanceBufferUpdate>,
+}
+
+/// Maintains a separate upload history for vegetation. Consumers must keep
+/// these buffers in a separate namespace from ordinary scene batches.
+#[derive(Default)]
+pub struct VegetationRenderCache {
+    batcher: RenderBatcher,
+    uploads: InstanceUploadTracker,
+}
+
+impl VegetationRenderCache {
+    /// Prepare visible placements. Validation failures preserve upload history.
+    pub fn prepare(
+        &mut self,
+        stream: &VegetationStream,
+        scene: &Scene,
+        observers: &[[f64; 2]],
+        bindings: &[VegetationRenderBinding],
+        max_instances: usize,
+    ) -> Result<VegetationRenderFrame, String> {
+        let visible = stream.visible(observers)?;
+        let batches = self
+            .batcher
+            .build_vegetation(scene, &visible, bindings, max_instances)?;
+        let uploads = self.uploads.update(&batches);
+        Ok(VegetationRenderFrame { batches, uploads })
+    }
+
+    /// Release all tracked buffers. Submit these removals before discarding
+    /// the cache when the graphics device remains alive.
+    pub fn release(&mut self) -> Vec<InstanceBufferUpdate> {
+        self.uploads.update(&[])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::{
+        Mesh, MeshAsset, VegetationLod, VegetationSettings, VegetationSpecies, VegetationSurface,
+    };
+
+    #[test]
+    fn prepares_incremental_frames_without_advancing_on_error() {
+        let mut scene = Scene::default();
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("mesh".into(), mesh).unwrap())
+            .unwrap();
+        let bindings = [VegetationRenderBinding {
+            species: 1,
+            mesh,
+            material: None,
+        }];
+        let mut stream = VegetationStream::new(
+            VegetationSettings {
+                spacing: 2.,
+                density: 1.,
+                max_slope_degrees: 45.,
+                seed: 7,
+            },
+            vec![VegetationSpecies {
+                id: 1,
+                weight: 1.,
+                scale: [1., 1.],
+            }],
+            VegetationLod::new(3., 6., 9., 0.4, 3).unwrap(),
+            4,
+            8,
+        )
+        .unwrap();
+        stream
+            .update(&[[0., 0.]], |_, _| {
+                Ok(Some(VegetationSurface {
+                    height: 0.,
+                    normal: [0., 1., 0.],
+                    density: 1.,
+                }))
+            })
+            .unwrap();
+        let mut cache = VegetationRenderCache::default();
+        let first = cache
+            .prepare(&stream, &scene, &[[0., 0.]], &bindings, 2)
+            .unwrap();
+        assert!(!first.batches.is_empty() && !first.uploads.is_empty());
+        assert!(cache.prepare(&stream, &scene, &[[0., 0.]], &[], 2).is_err());
+        let same = cache
+            .prepare(&stream, &scene, &[[0., 0.]], &bindings, 2)
+            .unwrap();
+        assert!(same.uploads.is_empty());
+        let removed = cache.release();
+        assert_eq!(removed.len(), first.batches.len());
+        assert!(removed
+            .iter()
+            .all(|u| matches!(u, InstanceBufferUpdate::Remove(_))));
+        assert!(cache.release().is_empty());
+        assert!(!cache
+            .prepare(&stream, &scene, &[[0., 0.]], &bindings, 2)
+            .unwrap()
+            .uploads
+            .is_empty());
+    }
+}
