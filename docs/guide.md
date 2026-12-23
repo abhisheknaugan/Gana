@@ -279,7 +279,7 @@ Set the localization locale in Ctrl+P, declare it in the catalog, then use Add g
 
 Generate a localized example with python tools/new_project.py DEST --name demo --template localized_ui. Run cargo run in DEST to see the UI click switch the active language.
 
-Run python tools/package_game.py verify PACKAGE.zip to verify the manifest and file hashes. Packages reject unsafe paths and conflicting filenames.
+Run python tools/package_game.py verify PACKAGE.zip to verify the manifest and file hashes. Use inspect PACKAGE.zip for verified file metadata, compare OLD.zip NEW.zip for release changes, or unpack PACKAGE.zip NEW_DIRECTORY to extract into a new directory. These commands do not run the packaged game.
 
 Set GANA_CRASH_REPORT_DIR to a local folder before starting the editor or exported player to record panics. Set GANA_CRASH_BACKTRACE to 1 to include a backtrace. Reports can contain paths and error messages.
 
