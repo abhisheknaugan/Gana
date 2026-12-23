@@ -340,3 +340,5 @@ Use send_predicted with the shared movement step to queue the same quantized inp
 Set the client's keepalive interval below the server session timeout. Poll regularly to send idle control packets.
 
 Call MultiplayerServer::remove_player after a verified logout to release the slot immediately. Interest rosters update on their next delivery pass.
+
+Wrap the server in MultiplayerRunner to advance at 60 Hz with bounded catch-up. Poll networking separately and inspect the returned tick events and dropped time.

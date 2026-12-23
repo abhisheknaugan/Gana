@@ -4187,6 +4187,11 @@
             "evidence": "crates/gana_runtime/src/multiplayer_client.rs#predicted_commands_preserve_history_when_queue_or_view_is_invalid"
           },
           {
+            "name": "Schedule bounded fixed-rate server ticks",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_server.rs#runner_bounds_catchup_and_retains_fractional_time"
+          },
+          {
             "name": "Implement, test and document Dedicated server",
             "status": "todo"
           }

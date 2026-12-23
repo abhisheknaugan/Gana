@@ -21,6 +21,40 @@ pub struct MultiplayerTick {
     pub dropped_snapshots: usize,
 }
 
+pub struct ServerAdvance {
+    pub plan: crate::StepPlan,
+    pub ticks: Vec<MultiplayerTick>,
+}
+
+/// Bounded 60 Hz scheduling for a shared server. Poll networking separately.
+pub struct MultiplayerRunner {
+    server: MultiplayerServer,
+    clock: crate::FixedClock,
+}
+
+impl MultiplayerRunner {
+    pub fn new(server: MultiplayerServer, max_catchup: u32) -> Result<Self, String> {
+        Ok(Self {
+            server,
+            clock: crate::FixedClock::new(60., max_catchup)?,
+        })
+    }
+
+    pub fn server_mut(&mut self) -> &mut MultiplayerServer {
+        &mut self.server
+    }
+
+    /// Advance bounded fixed ticks and return their events and delivery results.
+    pub fn advance(&mut self, elapsed: f64) -> Result<ServerAdvance, String> {
+        let plan = self.clock.advance(elapsed)?;
+        let mut ticks = Vec::with_capacity(plan.steps as usize);
+        for _ in 0..plan.steps {
+            ticks.push(self.server.tick()?);
+        }
+        Ok(ServerAdvance { plan, ticks })
+    }
+}
+
 #[derive(Default)]
 pub struct RemoteDelivery {
     pub queued_batches: usize,
@@ -256,6 +290,27 @@ mod tests {
     use super::*;
     use crate::{DatagramPeer, DatagramSocket, InputFrame, NetworkInput, PlayerSnapshot};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn runner_bounds_catchup_and_retains_fractional_time() {
+        let server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &Scene::default(),
+            &[],
+            SessionSettings::default(),
+            3,
+        )
+        .unwrap();
+        let mut runner = MultiplayerRunner::new(server, 3).unwrap();
+        assert_eq!(runner.advance(1. / 120.).unwrap().ticks.len(), 0);
+        let advance = runner.advance(0.2).unwrap();
+        assert_eq!(advance.ticks.len(), 3);
+        assert!((advance.plan.dropped_seconds - 9. / 60.).abs() < 1e-8);
+        assert!((advance.plan.alpha - 0.5).abs() < 1e-8);
+        assert_eq!(advance.ticks[2].world.tick, 3);
+        assert!(runner.advance(f64::NAN).is_err());
+        assert_eq!(runner.advance(1. / 120.).unwrap().ticks[0].world.tick, 4);
+    }
 
     #[test]
     fn verified_logout_releases_slot_and_removes_world_player() {

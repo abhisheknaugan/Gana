@@ -116,7 +116,10 @@ pub use mesh_collision::MeshCollision;
 pub use mesh_lod::MeshLodSelector;
 pub use morph::morph_vertices;
 pub use multiplayer_client::{ClientPoll, MultiplayerClient};
-pub use multiplayer_server::{MultiplayerPoll, MultiplayerServer, MultiplayerTick, RemoteDelivery};
+pub use multiplayer_server::{
+    MultiplayerPoll, MultiplayerRunner, MultiplayerServer, MultiplayerTick, RemoteDelivery,
+    ServerAdvance,
+};
 pub use multiplayer_world::{MultiplayerWorld, WorldStep};
 pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
