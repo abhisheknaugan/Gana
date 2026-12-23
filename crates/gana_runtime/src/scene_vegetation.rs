@@ -104,6 +104,35 @@ impl SceneVegetation {
         })
     }
 
+    /// Sample a persistent world-space density map for this update.
+    pub fn update_density_map(
+        &mut self,
+        scene: &Scene,
+        terrain: &TerrainCollision,
+        observers: &[[f64; 2]],
+        density: &gana_core::VegetationDensityMap,
+    ) -> Result<SceneVegetationFrame, String> {
+        // Placement coordinates are finite by construction.
+        self.update(scene, terrain, observers, |x, z| {
+            density.sample([x, z]).unwrap_or(0.)
+        })
+    }
+
+    /// Paint a density map and evict only chunks affected by interpolation.
+    pub fn paint_density(
+        &mut self,
+        density: &mut gana_core::VegetationDensityMap,
+        center: [f64; 2],
+        radius: f64,
+        target: f64,
+        strength: f64,
+    ) -> Result<Vec<[i32; 2]>, String> {
+        let Some([min, max]) = density.paint(center, radius, target, strength)? else {
+            return Ok(Vec::new());
+        };
+        self.stream.invalidate_bounds(min, max)
+    }
+
     pub fn invalidate_bounds(
         &mut self,
         min: [f64; 2],
@@ -206,6 +235,48 @@ mod tests {
         assert!(stable.rendering.uploads.is_empty());
         assert!(!session.release_vegetation().is_empty());
         assert_eq!(session.character().position, [0.; 3]);
+    }
+
+    #[test]
+    fn density_paint_invalidates_and_regenerates_scene_vegetation() {
+        let scene = scene();
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let config = SceneVegetationConfig {
+            loads_per_update: 32,
+            ..Default::default()
+        };
+        let mut vegetation = SceneVegetation::from_scene(&scene, config)
+            .unwrap()
+            .unwrap();
+        let mut density =
+            gana_core::VegetationDensityMap::new([-32., -32.], 1., 65, 65, vec![255; 65 * 65])
+                .unwrap();
+        let first = vegetation
+            .update_density_map(&scene, &terrain, &[[0., 0.]], &density)
+            .unwrap();
+        assert!(!first.rendering.batches.is_empty());
+        let invalidated = vegetation
+            .paint_density(&mut density, [0., 0.], 6., 0., 1.)
+            .unwrap();
+        assert!(!invalidated.is_empty());
+        let after = vegetation
+            .update_density_map(&scene, &terrain, &[[0., 0.]], &density)
+            .unwrap();
+        assert!(!after.streaming.loaded.is_empty());
+        assert!(
+            after
+                .rendering
+                .batches
+                .iter()
+                .map(|b| b.instances.len())
+                .sum::<usize>()
+                < first
+                    .rendering
+                    .batches
+                    .iter()
+                    .map(|b| b.instances.len())
+                    .sum::<usize>()
+        );
     }
 
     #[test]

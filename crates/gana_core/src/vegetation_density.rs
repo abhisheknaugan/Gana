@@ -1,0 +1,246 @@
+//! World-space density masks for deterministic vegetation placement.
+use std::{fmt::Write, io::Read, path::Path};
+
+const MAX_SAMPLES: usize = 4_194_304;
+
+/// A bounded, bilinearly sampled XZ density grid. Outside the grid density is zero.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegetationDensityMap {
+    origin: [f64; 2],
+    spacing: f64,
+    width: usize,
+    depth: usize,
+    samples: Vec<u8>,
+}
+
+impl VegetationDensityMap {
+    pub fn new(
+        origin: [f64; 2],
+        spacing: f64,
+        width: usize,
+        depth: usize,
+        samples: Vec<u8>,
+    ) -> Result<Self, String> {
+        if !origin.iter().all(|v| v.is_finite())
+            || !spacing.is_finite()
+            || spacing <= 0.
+            || width < 2
+            || depth < 2
+            || width
+                .checked_mul(depth)
+                .is_none_or(|n| n > MAX_SAMPLES || n != samples.len())
+            || !(origin[0] + (width - 1) as f64 * spacing).is_finite()
+            || !(origin[1] + (depth - 1) as f64 * spacing).is_finite()
+        {
+            return Err("Invalid vegetation density grid".into());
+        }
+        Ok(Self {
+            origin,
+            spacing,
+            width,
+            depth,
+            samples,
+        })
+    }
+
+    pub fn sample(&self, point: [f64; 2]) -> Result<f64, String> {
+        if !point.iter().all(|v| v.is_finite()) {
+            return Err("Invalid vegetation density position".into());
+        }
+        let x = (point[0] - self.origin[0]) / self.spacing;
+        let z = (point[1] - self.origin[1]) / self.spacing;
+        if !(0. ..=(self.width - 1) as f64).contains(&x)
+            || !(0. ..=(self.depth - 1) as f64).contains(&z)
+        {
+            return Ok(0.);
+        }
+        let ix = (x.floor() as usize).min(self.width - 2);
+        let iz = (z.floor() as usize).min(self.depth - 2);
+        let (tx, tz) = (x - ix as f64, z - iz as f64);
+        let value = |a, b| f64::from(self.samples[b * self.width + a]) / 255.;
+        let a = value(ix, iz) * (1. - tx) + value(ix + 1, iz) * tx;
+        let b = value(ix, iz + 1) * (1. - tx) + value(ix + 1, iz + 1) * tx;
+        Ok(a * (1. - tz) + b * tz)
+    }
+
+    /// Blend samples inside a circular brush. Return world bounds expanded
+    /// by one grid cell to cover all affected interpolation neighborhoods.
+    pub fn paint(
+        &mut self,
+        center: [f64; 2],
+        radius: f64,
+        target: f64,
+        strength: f64,
+    ) -> Result<Option<[[f64; 2]; 2]>, String> {
+        if !center.iter().all(|v| v.is_finite())
+            || !radius.is_finite()
+            || radius <= 0.
+            || !(0. ..=1.).contains(&target)
+            || !(0. ..=1.).contains(&strength)
+        {
+            return Err("Invalid vegetation density brush".into());
+        }
+        let mut bounds: Option<[[usize; 2]; 2]> = None;
+        let range = |axis: usize, count: usize| {
+            let lo = ((center[axis] - radius - self.origin[axis]) / self.spacing)
+                .floor()
+                .clamp(0., (count - 1) as f64) as usize;
+            let hi = ((center[axis] + radius - self.origin[axis]) / self.spacing)
+                .ceil()
+                .clamp(0., (count - 1) as f64) as usize;
+            lo..=hi
+        };
+        let xs = range(0, self.width);
+        let zs = range(1, self.depth);
+        for z in zs {
+            for x in xs.clone() {
+                let dx = self.origin[0] + x as f64 * self.spacing - center[0];
+                let dz = self.origin[1] + z as f64 * self.spacing - center[1];
+                let distance = dx.hypot(dz);
+                if distance >= radius {
+                    continue;
+                }
+                let t = 1. - distance / radius;
+                let alpha = t * t * (3. - 2. * t) * strength;
+                let index = z * self.width + x;
+                let old = self.samples[index];
+                let new = (f64::from(old) + (target * 255. - f64::from(old)) * alpha).round() as u8;
+                if old == new {
+                    continue;
+                }
+                self.samples[index] = new;
+                let b = bounds.get_or_insert([[x, z], [x, z]]);
+                b[0][0] = b[0][0].min(x);
+                b[0][1] = b[0][1].min(z);
+                b[1][0] = b[1][0].max(x);
+                b[1][1] = b[1][1].max(z);
+            }
+        }
+        Ok(bounds.map(|b| {
+            [
+                [
+                    self.origin[0] + b[0][0].saturating_sub(1) as f64 * self.spacing,
+                    self.origin[1] + b[0][1].saturating_sub(1) as f64 * self.spacing,
+                ],
+                [
+                    self.origin[0] + (b[1][0] + 1).min(self.width - 1) as f64 * self.spacing,
+                    self.origin[1] + (b[1][1] + 1).min(self.depth - 1) as f64 * self.spacing,
+                ],
+            ]
+        }))
+    }
+
+    /// Versioned text format with two hex digits per sample.
+    pub fn encode(&self) -> Result<String, String> {
+        let mut text = format!(
+            "gana-vegetation-density 1\ngrid {} {} {} {} {}\n",
+            self.origin[0], self.origin[1], self.spacing, self.width, self.depth
+        );
+        for row in self.samples.chunks(self.width) {
+            for value in row {
+                write!(&mut text, "{value:02x}").map_err(|e| e.to_string())?;
+            }
+            text.push('\n');
+        }
+        Ok(text)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        crate::scene_io::save_text(path, &self.encode()?)
+    }
+
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut text = String::new();
+        file.take((MAX_SAMPLES * 3 + 257) as u64)
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        Self::decode(&text)
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        if text.len() > MAX_SAMPLES * 3 + 256 {
+            return Err("Vegetation density document is too large".into());
+        }
+        let invalid = || "Invalid vegetation density document".to_string();
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-vegetation-density 1") {
+            return Err(invalid());
+        }
+        let fields: Vec<_> = lines
+            .next()
+            .ok_or_else(invalid)?
+            .split_whitespace()
+            .collect();
+        let ["grid", ox, oz, spacing, width, depth] = fields.as_slice() else {
+            return Err(invalid());
+        };
+        let origin = [
+            ox.parse().map_err(|_| invalid())?,
+            oz.parse().map_err(|_| invalid())?,
+        ];
+        let spacing = spacing.parse().map_err(|_| invalid())?;
+        let width: usize = width.parse().map_err(|_| invalid())?;
+        let depth: usize = depth.parse().map_err(|_| invalid())?;
+        let count = width
+            .checked_mul(depth)
+            .filter(|n| *n <= MAX_SAMPLES)
+            .ok_or_else(invalid)?;
+        if width < 2 || depth < 2 {
+            return Err(invalid());
+        }
+        let mut samples = Vec::with_capacity(count);
+        for _ in 0..depth {
+            let row = lines.next().ok_or_else(invalid)?;
+            if row.len() != width * 2 || !row.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(invalid());
+            }
+            for pair in row.as_bytes().as_chunks::<2>().0 {
+                samples.push(
+                    u8::from_str_radix(std::str::from_utf8(pair).map_err(|_| invalid())?, 16)
+                        .map_err(|_| invalid())?,
+                );
+            }
+        }
+        if lines.next().is_some() {
+            return Err(invalid());
+        }
+        Self::new(origin, spacing, width, depth, samples)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn samples_and_round_trips_density() {
+        let map = VegetationDensityMap::new([-1., -1.], 2., 2, 2, vec![0, 255, 255, 0]).unwrap();
+        assert_eq!(map.sample([0., 0.]).unwrap(), 0.5);
+        assert_eq!(map.sample([1., -1.]).unwrap(), 1.);
+        assert_eq!(map.sample([2., 0.]).unwrap(), 0.);
+        assert!(map.sample([f64::NAN, 0.]).is_err());
+        let text = map.encode().unwrap();
+        assert_eq!(VegetationDensityMap::decode(&text).unwrap(), map);
+        assert!(VegetationDensityMap::decode(&(text + "bad\n")).is_err());
+        assert!(VegetationDensityMap::decode(
+            "gana-vegetation-density 1\ngrid 0 0 1 999999999 999999999\n"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn painting_reports_interpolation_bounds_and_rejects_invalid_inputs() {
+        let mut map = VegetationDensityMap::new([-2., -2.], 1., 5, 5, vec![0; 25]).unwrap();
+        let original = map.clone();
+        assert!(map.paint([0., 0.], 1., f64::NAN, 1.).is_err());
+        assert_eq!(map, original);
+        assert_eq!(
+            map.paint([0., 0.], 0.9, 1., 1.).unwrap(),
+            Some([[-1., -1.], [1., 1.]])
+        );
+        assert_eq!(map.sample([0., 0.]).unwrap(), 1.);
+        assert_eq!(map.sample([0.5, 0.]).unwrap(), 0.5);
+        assert!(map.paint([100., 100.], 1., 1., 1.).unwrap().is_none());
+    }
+}

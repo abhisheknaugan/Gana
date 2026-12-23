@@ -487,3 +487,5 @@ Scene format 46 saves optional vegetation profiles and runtime streams can initi
 Scene format 47 saves validated vegetation mesh bindings and runtime render preparation can consume them. GPU submission and authoring controls remain open.
 
 Play sessions can prepare budgeted vegetation frames from saved scene configuration and cached terrain. Graphics submission and editor authoring remain open.
+
+Runtime vegetation supports saved density maps and brush-driven chunk invalidation. Maps are supplied separately from the scene.
