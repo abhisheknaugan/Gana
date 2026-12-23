@@ -67,6 +67,25 @@ def read_pfm(path):
     return Capture(width, height, result)
 
 
+
+def write_pfm(path, hdr):
+    """Write a bounded RGB capture as little-endian, bottom-up PFM."""
+    if hdr.width <= 0 or hdr.height <= 0 or hdr.width * hdr.height > MAX_PIXELS:
+        raise ValueError("Invalid capture dimensions")
+    if len(hdr.rgb) != hdr.width * hdr.height * 3:
+        raise ValueError("Invalid capture buffer size")
+    if not all(math.isfinite(v) and 0 <= v <= 3.4028234e38 for v in hdr.rgb):
+        raise ValueError("HDR color must be finite, nonnegative and representable as float32")
+    stride = hdr.width * 3
+    with Path(path).open("wb") as stream:
+        stream.write(f"PF\n{hdr.width} {hdr.height}\n-1\n".encode("ascii"))
+        for row in range(hdr.height - 1, -1, -1):
+            values = array("f", hdr.rgb[row * stride:(row + 1) * stride])
+            if sys.byteorder != "little":
+                values.byteswap()
+            stream.write(values.tobytes())
+
+
 def read_ppm(path):
     """Read a binary P6, 8-bit RGB capture without skipping pixel bytes."""
     with Path(path).open("rb") as stream:

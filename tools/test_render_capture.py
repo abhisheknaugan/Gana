@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from render_capture import Capture, compare_captures, compare_displays, read_pfm, read_ppm, tone_map_srgb, write_error_map, write_reference
+from render_capture import Capture, compare_captures, compare_displays, read_pfm, read_ppm, tone_map_srgb, write_error_map, write_reference, write_pfm
 
 
 class CaptureTests(unittest.TestCase):
@@ -16,6 +16,18 @@ class CaptureTests(unittest.TestCase):
             path = Path(directory) / "capture"
             path.write_bytes(data)
             return reader(path)
+
+    def test_pfm_round_trip(self):
+        image = Capture(1, 2, array("f", [1, 2, 3, 4, 5, 6]))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "test.pfm"
+            write_pfm(path, image)
+            self.assertEqual(read_pfm(path), image)
+            before = path.read_bytes()
+            image.rgb[0] = float("nan")
+            with self.assertRaises(ValueError):
+                write_pfm(path, image)
+            self.assertEqual(path.read_bytes(), before)
 
     def test_display_cli_and_heatmap(self):
         with tempfile.TemporaryDirectory() as directory:
