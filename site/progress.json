@@ -1458,6 +1458,11 @@
         "name": "HDR and tone mapping",
         "checks": [
           {
+            "name": "Allocate budgeted runtime HDR render targets",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_hdr_target.rs#resize_keeps_old_target_when_allocation_fails"
+          },
+          {
             "name": "Share runtime OpenGL program compilation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/gl_material_program.rs#compile_gl_program"

@@ -27,6 +27,7 @@ mod facial;
 mod foot_lock;
 mod foot_plant;
 mod fragments;
+mod gl_hdr_target;
 mod gl_instance_device;
 mod gl_instanced_draw;
 mod gl_material_program;
@@ -170,6 +171,7 @@ pub use foot_plant::{
     FootPlantSettings, FootPlantStatus, TerrainPlantFrame, TerrainPosePlantFrame,
 };
 pub use fragments::{FragmentAssembler, Fragmenter};
+pub use gl_hdr_target::{GlHdrTarget, GlHdrTargetApi};
 pub use gl_instance_device::{GlInstanceApi, GlInstanceDevice};
 pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
 pub use gl_material_program::{GlMaterialApi, GlMaterialProgram, MaterialFrame};
