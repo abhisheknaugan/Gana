@@ -86,6 +86,25 @@ thread_local! {
     static DRAWS: Cell<usize> = const { Cell::new(0) };
     static SHADOW_DRAWS: Cell<usize> = const { Cell::new(0) };
     static STATS: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
+    static FRAME: Cell<FrameStats> = const { Cell::new(FrameStats {
+        draws: 0, instances: 0, shadow_draws: 0, shadow_instances: 0,
+    }) };
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameStats {
+    pub draws: usize,
+    pub instances: usize,
+    pub shadow_draws: usize,
+    pub shadow_instances: usize,
+}
+
+pub fn begin_frame() {
+    FRAME.set(FrameStats::default());
+}
+
+pub fn frame_stats() -> FrameStats {
+    FRAME.get()
 }
 
 pub fn force_off(off: bool) {
@@ -106,6 +125,10 @@ pub fn begin_shadow_pass() {
 pub fn draw_shadow(mesh: [u32; 2], instances: u32, run: Run, count: usize) {
     draw(mesh, instances, run, count);
     SHADOW_DRAWS.set(SHADOW_DRAWS.get() + 1);
+    let mut frame = FRAME.get();
+    frame.shadow_draws += 1;
+    frame.shadow_instances += count;
+    FRAME.set(frame);
 }
 
 fn changed_ranges(old: &[Affine], new: &[Affine]) -> Vec<std::ops::Range<usize>> {
@@ -308,6 +331,10 @@ pub fn draw(mesh: [u32; 2], instances: u32, run: Run, count: usize) {
             (api.bind)(ELEMENT, 0);
         }
         DRAWS.set(DRAWS.get() + 1);
+        let mut frame = FRAME.get();
+        frame.draws += 1;
+        frame.instances += count;
+        FRAME.set(frame);
     });
 }
 
@@ -325,6 +352,7 @@ pub fn shutdown() {
         DRAWS.set(0);
         SHADOW_DRAWS.set(0);
         STATS.set((0, 0, 0));
+        begin_frame();
         OFF.set(false);
     });
 }

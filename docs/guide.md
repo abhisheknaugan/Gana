@@ -370,3 +370,5 @@ Run cargo run -p gana_editor -- --instancing-cube-smoke-test to compare built-in
 The cube instancing smoke test compares both shadow and viewport output against individual draws.
 
 Run cargo run -p gana_editor -- --instancing-cube-bench for alternating warmed cube draws with synchronized p50 and p95 frame timings. Use a release build for performance comparisons.
+
+Viewport diagnostics show submitted instances and draws, including shadow submissions. Counts reset for each viewport draw.

@@ -2006,6 +2006,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     if w < 1 || h < 1 {
         return;
     }
+    instancing::begin_frame();
     let timing = (e.viewport_diagnostics && !e.player_mode).then(std::time::Instant::now);
     if DIAGNOSTICS_ACTIVE.replace(timing.is_some()) && timing.is_none() {
         VIEWPORT_HISTORY.with(|history| *history.borrow_mut() = Default::default());
@@ -2321,10 +2322,10 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     );
     if let Some((snapshot, width, height, bytes, fallback)) = diagnostics {
         let left = vx as f32 + 14.;
-        let top = (h - BOTTOM - 112).max(TOP + 30) as f32;
+        let top = (h - BOTTOM - 130).max(TOP + 30) as f32;
         let panel_width = 310.0_f32.min((vw - 28).max(1) as f32);
-        rect(left, top, panel_width, 98., 0.025);
-        border(left, top, panel_width, 98., 0.25);
+        rect(left, top, panel_width, 116., 0.025);
+        border(left, top, panel_width, 116., 0.25);
         label(
             base,
             left + 8.,
@@ -2384,6 +2385,20 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             )
         };
         label(base, left + 8., top + 73., &detail, 0.65);
+        let instances = instancing::frame_stats();
+        label(
+            base,
+            left + 8.,
+            top + 90.,
+            &format!(
+                "Inst {} ({} shadow) / draws {} ({})",
+                instances.instances,
+                instances.shadow_instances,
+                instances.draws,
+                instances.shadow_draws
+            ),
+            0.65,
+        );
     }
     if crate::terrain_toolbar::visible(e) {
         let title = if let Some(path) = &e.terrain_path {
