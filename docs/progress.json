@@ -3909,6 +3909,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Insert and move authored subtrees",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior_document.rs#subtree_insertion_and_moves_are_atomic"
+          },
+          {
             "name": "Edit authored behavior branches transactionally",
             "status": "done",
             "evidence": "crates/gana_runtime/src/behavior_document.rs#document_edits_validate_and_remap_subtrees"

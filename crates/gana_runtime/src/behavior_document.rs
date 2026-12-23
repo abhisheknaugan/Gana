@@ -81,6 +81,67 @@ impl BehaviorDocument {
         self.commit(nodes)
     }
 
+    /// Insert a complete authored tree below a branch. Return its new root index.
+    pub fn insert_subtree(
+        &mut self,
+        parent: usize,
+        position: usize,
+        subtree: &Self,
+    ) -> Result<usize, String> {
+        let mut nodes = self.nodes.clone();
+        let offset = nodes.len();
+        let children = nodes
+            .get_mut(parent)
+            .and_then(branch)
+            .ok_or("Expected a behavior branch")?;
+        if position > children.len() {
+            return Err("Invalid child position".into());
+        }
+        children.insert(position, offset);
+        for mut node in subtree.nodes.clone() {
+            if let Some(children) = branch(&mut node) {
+                for child in children {
+                    *child += offset;
+                }
+            } else if let BehaviorNode::Invert(child) | BehaviorNode::Repeat { child, .. } =
+                &mut node
+            {
+                *child += offset;
+            }
+            nodes.push(node);
+        }
+        self.commit(nodes)?;
+        Ok(offset)
+    }
+
+    /// Move a child between branches. The destination position is measured after removal.
+    pub fn move_child(
+        &mut self,
+        from_parent: usize,
+        position: usize,
+        to_parent: usize,
+        destination: usize,
+    ) -> Result<(), String> {
+        let mut nodes = self.nodes.clone();
+        let source = nodes
+            .get_mut(from_parent)
+            .and_then(branch)
+            .ok_or("Expected a behavior branch")?;
+        if position >= source.len() {
+            return Err("Invalid child position".into());
+        }
+        let child = source.remove(position);
+        let target = nodes
+            .get_mut(to_parent)
+            .and_then(branch)
+            .ok_or("Expected a behavior branch")?;
+        if destination > target.len() {
+            return Err("Invalid child position".into());
+        }
+        target.insert(destination, child);
+        self.commit(nodes)
+    }
+
     /// Remove a subtree and return the old-to-new index map for selection remapping.
     pub fn remove_child(
         &mut self,
@@ -162,5 +223,30 @@ mod tests {
         assert_eq!(index, 2);
         assert_eq!(doc.nodes()[0].children(), [2, 1]);
         assert!(doc.build().is_ok());
+    }
+
+    #[test]
+    fn subtree_insertion_and_moves_are_atomic() {
+        let mut doc = BehaviorDocument::new(vec![
+            BehaviorNode::Sequence(vec![1, 2]),
+            BehaviorNode::Action("walk".into()),
+            BehaviorNode::Selector(vec![3]),
+            BehaviorNode::Action("wait".into()),
+        ])
+        .unwrap();
+        let subtree = BehaviorDocument::new(vec![
+            BehaviorNode::Invert(1),
+            BehaviorNode::Condition("seen".into()),
+        ])
+        .unwrap();
+        let root = doc.insert_subtree(2, 0, &subtree).unwrap();
+        assert_eq!(root, 4);
+        assert_eq!(doc.nodes()[root].children(), [5]);
+        doc.move_child(0, 0, 2, 2).unwrap();
+        assert_eq!(doc.nodes()[0].children(), [2]);
+        assert_eq!(doc.nodes()[2].children(), [4, 3, 1]);
+        let before = doc.build().unwrap().encode().unwrap();
+        assert!(doc.move_child(0, 0, 2, 0).is_err());
+        assert_eq!(doc.build().unwrap().encode().unwrap(), before);
     }
 }
