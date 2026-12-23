@@ -1611,3 +1611,5 @@ GlMaterialProgram owns compiled shader programs and validates frame and surface 
 The WGL smoke compiles the shared material shader, validates light input and reads back a lit textured triangle.
 
 GlVegetationRenderer::render_lit binds the shared material program, frame lighting and texture maps. It clears the program and texture units after rendering.
+
+The WGL smoke draws saved vegetation through render_lit and verifies the lit texture pixels.

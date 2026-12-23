@@ -652,6 +652,44 @@ mod windows {
         if u16::from(lit[1]) < u16::from(lit[0]) + 50 {
             return Err(format!("PBR material readback failed: {lit:?}"));
         }
+        let mut vegetation =
+            unsafe { GlVegetationRenderer::new(api, draw_api, 1_000_000, 1_000_000)? };
+        let vegetation_frame = MaterialFrame {
+            view_projection: [
+                0.08, 0., 0., 0., 0., 0., 0., 0., 0., 0.08, 0., 0., 0., 0., 0., 1.,
+            ],
+            eye: [0., -10., 0.],
+            light_direction: [0., -1., 0.],
+            light_color: [2.; 3],
+            ambient_color: [0.2; 3],
+        };
+        unsafe {
+            glClear(0x4000);
+        }
+        let lit_frame = vegetation
+            .render_lit(
+                &mut session,
+                &[[0., 0.]],
+                |_, _| 1.,
+                &mut textures,
+                &material_program,
+                &vegetation_frame,
+            )?
+            .ok_or("Missing lit vegetation")?;
+        unsafe {
+            glReadPixels(0, 0, 128, 128, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+        }
+        if lit_frame.draws.triangles == 0
+            || !pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| u16::from(p[1]) > u16::from(p[0]) + 50)
+        {
+            return Err("No lit vegetation pixels".into());
+        }
+        vegetation.release()?;
+        drop(vegetation);
         material_program.unbind();
         textures.unbind_surface()?;
         drop(material_program);
