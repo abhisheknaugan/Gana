@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Connect shared material lighting to vegetation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_vegetation_renderer.rs#render_lit"
+          },
+          {
             "name": "Verify shared PBR shader rendering on Windows",
             "status": "done",
             "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"

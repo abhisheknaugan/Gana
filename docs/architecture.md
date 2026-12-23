@@ -1609,3 +1609,5 @@ The runtime provides GLSL 330 instanced shaders with linear RGB output, directio
 GlMaterialProgram owns compiled shader programs and validates frame and surface uniforms. Material texture units match SurfaceTextureSet.
 
 The WGL smoke compiles the shared material shader, validates light input and reads back a lit textured triangle.
+
+GlVegetationRenderer::render_lit binds the shared material program, frame lighting and texture maps. It clears the program and texture units after rendering.

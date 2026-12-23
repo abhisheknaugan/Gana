@@ -95,6 +95,28 @@ impl GlVegetationRenderer {
         }
     }
 
+    /// Render with the shared instanced material shader and managed textures.
+    /// The frame supplies camera and lighting in world space. The program
+    /// and material units are unbound when this call returns.
+    pub fn render_lit(
+        &mut self,
+        session: &mut PlaySession,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+        textures: &mut crate::GlTextureDevice,
+        program: &crate::GlMaterialProgram,
+        frame: &crate::MaterialFrame,
+    ) -> Result<Option<GlVegetationFrame>, String> {
+        let result = (|| {
+            program.bind_frame(frame)?;
+            self.render_textured(session, observers, density, textures, |_, surface, keys| {
+                program.bind_surface(surface, keys)
+            })
+        })();
+        program.unbind();
+        result
+    }
+
     fn draw_frame(
         &mut self,
         scene: &Scene,
