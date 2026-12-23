@@ -22,6 +22,6 @@ Repeat the process for a candidate, then compare the summaries
 python tools/compare_benchmarks.py baseline.json candidate.json --relative 0.05
 ```
 
-Comparison exits with 1 on regression and 2 on invalid input. Workloads, metric units and directions must match. Machine labels must match when present. Older unlabeled samples can still be compared with each other.
+Add `--json` for a machine-readable comparison report. Comparison exits with 1 on regression and 2 on invalid input. Workloads, metric units and directions must match. Machine labels must match when present. Older unlabeled samples can still be compared with each other.
 
 For an explicit machine budget, pass individual run files to `check_budgets.py` with the matching profile and `--machine` label. Duplicate paths and summaries are rejected as independent runs. Use a profile measured for your own hardware and workload.
