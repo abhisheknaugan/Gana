@@ -398,3 +398,5 @@ After adjusting facial weights, seek to a time and choose Key face take. The new
 Save morph exports the selected take's morph animation as .gana-morph. Load morph creates a session take paired with the selected skeletal animation. Clear live facial overrides before loading or saving. Target names must match.
 
 Save take and Load take exchange .gana-take files with skeletal and facial tracks together. Key or clear live facial overrides first. The destination must match the skeleton and morph target names.
+
+Compare saved HDR and display captures with the [render capture validation tool](render-capture-validation.md).
