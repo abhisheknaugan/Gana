@@ -3,6 +3,16 @@ use std::{collections::VecDeque, time::Duration};
 
 const HISTORY: usize = 120;
 
+pub fn transform_label(update: gana_core::WorldTransformUpdate) -> String {
+    use gana_core::WorldTransformUpdate::*;
+    match update {
+        Invalid => "Transforms / invalid scene".into(),
+        Cached => "Transforms / cached".into(),
+        Incremental { recomposed } => format!("Transforms / {recomposed} updated"),
+        Rebuilt { objects } => format!("Transforms / {objects} rebuilt"),
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Snapshot {
     pub median_ms: f64,
@@ -57,6 +67,21 @@ pub fn target_bytes(width: i32, height: i32, bloom: bool) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transform_labels_distinguish_cache_results() {
+        use gana_core::WorldTransformUpdate::*;
+        assert_eq!(transform_label(Cached), "Transforms / cached");
+        assert_eq!(
+            transform_label(Incremental { recomposed: 3 }),
+            "Transforms / 3 updated"
+        );
+        assert_eq!(
+            transform_label(Rebuilt { objects: 9 }),
+            "Transforms / 9 rebuilt"
+        );
+        assert_eq!(transform_label(Invalid), "Transforms / invalid scene");
+    }
 
     #[test]
     fn history_is_bounded_and_reports_percentiles() {

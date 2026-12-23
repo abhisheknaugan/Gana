@@ -23,6 +23,16 @@
         "name": "Scene data",
         "checks": [
           {
+            "name": "Transform cache reports rebuilds and affected object counts",
+            "status": "done",
+            "evidence": "crates/gana_core/src/hierarchy.rs#world_cache_reports_rebuilt_cached_incremental_and_invalid_updates"
+          },
+          {
+            "name": "Viewport diagnostics display transform cache status",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/viewport_stats.rs#transform_labels_distinguish_cache_results"
+          },
+          {
             "name": "Pose edits update affected descendants in the transform cache",
             "status": "done",
             "evidence": "crates/gana_core/src/hierarchy.rs#world_cache_updates_descendants_and_preserves_valid_snapshot_on_overflow"

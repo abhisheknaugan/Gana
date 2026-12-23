@@ -1047,3 +1047,5 @@ Instancing benchmarks emit validated JSON with scene, viewport, driver identity 
 ## Viewport world transforms
 
 The viewport reuses immutable world-transform snapshots while object IDs, order, parents and local poses are unchanged. Metadata edits do not invalidate the snapshot. Invalid hierarchy changes leave the last valid cache intact and return an error. The cache scans for changes and recomposes only changed poses and their descendants. Structural changes rebuild the hierarchy. Updating a pose still copies the transform snapshot to preserve existing readers. The synthetic benchmark is available through `cargo run --release -p gana_core --example world_transform_bench -- 10000 50`.
+
+The transform cache reports whether its latest resolution reused a snapshot, updated affected objects, rebuilt the hierarchy or rejected an invalid scene.

@@ -46,7 +46,7 @@ pub use decal::{
     bake_decal, bake_decal_transformed, project_decal, DecalBakeSettings, DecalGeometry,
 };
 pub use depth_pyramid::{DepthPyramid, ScreenBounds};
-pub use hierarchy::WorldTransformCache;
+pub use hierarchy::{WorldTransformCache, WorldTransformUpdate};
 pub use light_probes::{LightProbe, ProbeGrid};
 pub use lighting::{
     Antialiasing, EnvironmentLighting, PointLight, PostProcessing, RenderQuality, SceneLighting,

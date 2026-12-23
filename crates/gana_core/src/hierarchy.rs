@@ -8,6 +8,20 @@ pub struct WorldTransformCache {
     parents: Vec<Option<usize>>,
     order: Vec<usize>,
     world: Option<Arc<[Affine]>>,
+    update: WorldTransformUpdate,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WorldTransformUpdate {
+    #[default]
+    Invalid,
+    Cached,
+    Incremental {
+        recomposed: usize,
+    },
+    Rebuilt {
+        objects: usize,
+    },
 }
 
 fn compose_world(parent: Option<Affine>, transform: &Transform) -> Result<Affine, String> {
@@ -25,9 +39,16 @@ impl WorldTransformCache {
         self.parents.clear();
         self.order.clear();
         self.world = None;
+        self.update = WorldTransformUpdate::Invalid;
+    }
+
+    /// Describes the most recent resolve, including rejected scene changes.
+    pub fn last_update(&self) -> WorldTransformUpdate {
+        self.update
     }
 
     pub fn resolve(&mut self, scene: &Scene) -> Result<Arc<[Affine]>, String> {
+        self.update = WorldTransformUpdate::Invalid;
         let same_layout = self.world.is_some()
             && self.inputs.len() == scene.objects.len()
             && self
@@ -42,11 +63,13 @@ impl WorldTransformCache {
                 .zip(&scene.objects)
                 .all(|((_, _, transform), object)| *transform == object.transform)
             {
+                self.update = WorldTransformUpdate::Cached;
                 return Ok(self.world.as_ref().unwrap().clone());
             }
             // Work on a copy so existing snapshots and the last valid cache survive errors.
             let mut world = self.world.as_ref().unwrap().to_vec();
             let mut changed = vec![false; world.len()];
+            let mut recomposed = 0;
             for &i in &self.order {
                 let parent = self.parents[i];
                 if self.inputs[i].2 != scene.objects[i].transform
@@ -55,6 +78,7 @@ impl WorldTransformCache {
                     world[i] =
                         compose_world(parent.map(|p| world[p]), &scene.objects[i].transform)?;
                     changed[i] = true;
+                    recomposed += 1;
                 }
             }
             for (input, object) in self.inputs.iter_mut().zip(&scene.objects) {
@@ -62,6 +86,7 @@ impl WorldTransformCache {
             }
             let world: Arc<[Affine]> = world.into();
             self.world = Some(world.clone());
+            self.update = WorldTransformUpdate::Incremental { recomposed };
             return Ok(world);
         }
         let ids = scene.indices()?;
@@ -89,6 +114,9 @@ impl WorldTransformCache {
         self.parents = parents;
         self.order = order;
         self.world = Some(world.clone());
+        self.update = WorldTransformUpdate::Rebuilt {
+            objects: scene.objects.len(),
+        };
         Ok(world)
     }
 }
@@ -338,6 +366,35 @@ mod tests {
                 .zip(actual.iter())
                 .all(|(a, b)| a.approximately_equals(*b)));
         }
+    }
+
+    #[test]
+    fn world_cache_reports_rebuilt_cached_incremental_and_invalid_updates() {
+        let mut scene = Scene {
+            objects: vec![
+                object(1, None, 0.),
+                object(2, Some(1), 1.),
+                object(3, None, 2.),
+            ],
+            ..Scene::default()
+        };
+        let mut cache = WorldTransformCache::default();
+        cache.resolve(&scene).unwrap();
+        assert_eq!(
+            cache.last_update(),
+            WorldTransformUpdate::Rebuilt { objects: 3 }
+        );
+        cache.resolve(&scene).unwrap();
+        assert_eq!(cache.last_update(), WorldTransformUpdate::Cached);
+        scene.objects[0].transform.position[0] = 1.;
+        cache.resolve(&scene).unwrap();
+        assert_eq!(
+            cache.last_update(),
+            WorldTransformUpdate::Incremental { recomposed: 2 }
+        );
+        scene.objects[0].parent = Some(2);
+        assert!(cache.resolve(&scene).is_err());
+        assert_eq!(cache.last_update(), WorldTransformUpdate::Invalid);
     }
     #[test]
     fn hierarchy_composes_and_rejects_cycles() {

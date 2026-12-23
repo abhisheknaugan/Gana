@@ -2072,11 +2072,10 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glLoadIdentity();
         glMultMatrixf(e.camera.view_matrix().as_ptr());
     }
-    let transforms = WORLD_TRANSFORMS.with(|cache| {
-        cache
-            .borrow_mut()
-            .resolve(e.render_scene())
-            .unwrap_or_default()
+    let (transforms, transform_update) = WORLD_TRANSFORMS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let transforms = cache.resolve(e.render_scene()).unwrap_or_default();
+        (transforms, cache.last_update())
     });
     let frustum = Frustum::new(e.camera, vw as f32 / vh as f32);
     let hlod = HLOD.with(|preview| {
@@ -2341,10 +2340,10 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     );
     if let Some((snapshot, width, height, bytes, fallback)) = diagnostics {
         let left = vx as f32 + 14.;
-        let top = (h - BOTTOM - 130).max(TOP + 30) as f32;
+        let top = (h - BOTTOM - 147).max(TOP + 30) as f32;
         let panel_width = 310.0_f32.min((vw - 28).max(1) as f32);
-        rect(left, top, panel_width, 116., 0.025);
-        border(left, top, panel_width, 116., 0.25);
+        rect(left, top, panel_width, 133., 0.025);
+        border(left, top, panel_width, 133., 0.25);
         label(
             base,
             left + 8.,
@@ -2416,6 +2415,17 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 instances.draws,
                 instances.shadow_draws
             ),
+            0.65,
+        );
+    }
+    if e.viewport_diagnostics && !e.player_mode {
+        let left = vx as f32 + 14.;
+        let top = (h - BOTTOM - 147).max(TOP + 30) as f32;
+        label(
+            base,
+            left + 8.,
+            top + 107.,
+            &crate::viewport_stats::transform_label(transform_update),
             0.65,
         );
     }

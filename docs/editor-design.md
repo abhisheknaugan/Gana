@@ -278,3 +278,5 @@ Localized UI preview holds a catalog snapshot and rebuilds after UI edits. It ne
 Add graph set selected locale creates a graph action from the current localization locale. The catalog must declare the locale.
 
 The Windows viewport reuses world transforms across frames when scene poses and hierarchy remain unchanged. Renaming objects does not force a transform rebuild.
+
+Viewport diagnostics include the latest transform cache result and the number of recomposed or rebuilt objects. A later frame may already show a cache hit after an edit.
