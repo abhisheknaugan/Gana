@@ -198,7 +198,7 @@ pub use jobs::{CancelToken, Job, JobError, JobPool};
 pub use light_clusters::{ClusterLight, LightClusters};
 pub use local_light_selection::{select_local_lights, LocalLightSelection, MAX_SELECTED_LIGHTS};
 pub use localization::{format_message, locale_id, LocalizationCatalog, PluralForm, PluralRule};
-pub use material_local_lights::MaterialLocalLights;
+pub use material_local_lights::{MaterialLightSelector, MaterialLocalLights};
 pub use material_shader::{INSTANCED_MATERIAL_FRAGMENT, INSTANCED_MATERIAL_VERTEX};
 pub use memory::{MemoryKind, MemoryReservation, MemorySnapshot, MemoryTracker, MemoryUsage};
 pub use mesh_collision::MeshCollision;

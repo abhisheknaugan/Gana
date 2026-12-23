@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Select visible scene lights with retention",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/material_local_lights.rs#selects_visible_scene_lights_and_resets_history"
+          },
+          {
             "name": "Pack validated runtime point and spot lights",
             "status": "done",
             "evidence": "crates/gana_runtime/src/material_local_lights.rs#validates_and_packs_local_lights"

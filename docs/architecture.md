@@ -1623,3 +1623,5 @@ The shared shader uses scene sky and ground colors for hemisphere diffuse and a 
 The WGL smoke checks red and blue environment lighting and confirms reflection strength changes metallic pixels.
 
 MaterialLocalLights packs up to four selected points and four spots into validated shader inputs. Spot cone angles are converted to cosines.
+
+MaterialLightSelector uses the existing visibility and retention scoring independently for point and spot lights. Selection history updates only after packing succeeds.

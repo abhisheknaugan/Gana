@@ -65,9 +65,84 @@ impl MaterialLocalLights {
     }
 }
 
+/// Retains selection history to reduce light switching as the camera moves.
+#[derive(Default)]
+pub struct MaterialLightSelector {
+    points: crate::LocalLightSelection,
+    spots: crate::LocalLightSelection,
+}
+
+impl MaterialLightSelector {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The visibility callback should conservatively intersect each light's
+    /// sphere with the view. Selection is independent for points and spots.
+    pub fn select(
+        &mut self,
+        scene: &gana_core::Scene,
+        camera: [f32; 3],
+        mut intersects: impl FnMut([f32; 3], f32) -> bool,
+    ) -> Result<MaterialLocalLights, String> {
+        if !camera.iter().all(|v| v.is_finite())
+            || scene.point_lights.len() > gana_core::MAX_POINT_LIGHTS
+            || scene.spot_lights.len() > gana_core::MAX_SPOT_LIGHTS
+        {
+            return Err("Invalid local light selection input".into());
+        }
+        let points = crate::select_local_lights(
+            scene.point_lights.iter().copied(),
+            camera,
+            &mut intersects,
+            self.points,
+            None,
+        );
+        let spots = crate::select_local_lights(
+            scene.spot_lights.iter().map(|s| s.point),
+            camera,
+            &mut intersects,
+            self.spots,
+            None,
+        );
+        let selected_points: Vec<_> = points
+            .indices()
+            .iter()
+            .map(|&i| scene.point_lights[i])
+            .collect();
+        let selected_spots: Vec<_> = spots
+            .indices()
+            .iter()
+            .map(|&i| scene.spot_lights[i])
+            .collect();
+        let packed = MaterialLocalLights::new(&selected_points, &selected_spots)?;
+        self.points = points;
+        self.spots = spots;
+        Ok(packed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selects_visible_scene_lights_and_resets_history() {
+        let mut scene = gana_core::Scene {
+            point_lights: vec![PointLight::default(); 6],
+            spot_lights: vec![SpotLight::default()],
+            ..Default::default()
+        };
+        scene.point_lights[5].intensity = 100.;
+        let mut selector = MaterialLightSelector::default();
+        let lights = selector.select(&scene, [0.; 3], |_, _| true).unwrap();
+        assert_eq!(lights.counts(), (4, 1));
+        assert_eq!(lights.point_color[0][3], 100.);
+        let hidden = selector.select(&scene, [0.; 3], |_, _| false).unwrap();
+        assert_eq!(hidden.counts(), (0, 0));
+        assert!(selector.select(&scene, [f32::NAN; 3], |_, _| true).is_err());
+        selector.reset();
+    }
+
     #[test]
     fn validates_and_packs_local_lights() {
         let point = PointLight {
