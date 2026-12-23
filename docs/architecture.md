@@ -1001,3 +1001,5 @@ Optional player collision boxes use a shared start-of-tick broad phase and exclu
 Shared-world ticks reuse one dynamic collision query cache for all players before advancing scene physics.
 
 Server peer diagnostics expose transport counters for the current connection generation. RTT is available after acknowledgment samples arrive.
+
+MultiplayerClient routes local snapshots and reliable roster events, and applies remote batches to roster-gated interpolation. The caller establishes the session and schedules polling.

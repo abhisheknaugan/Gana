@@ -330,3 +330,5 @@ Enable player blockers with MultiplayerWorld::set_player_collisions or Multiplay
 Moving box blockers are sampled once per shared tick for consistent player collision queries.
 
 Use MultiplayerServer::peer_stats to inspect a connected player's packet counts, retransmissions, pending reliable messages and measured RTT.
+
+Bind MultiplayerClient with the verified server address and session ID, queue sequenced commands, and call poll with monotonic time. Use its roster for remote poses.

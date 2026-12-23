@@ -471,3 +471,5 @@ A deterministic 64-player test and a configurable synthetic shared-world CPU ben
 Optional start-of-tick player collision boxes block character movement.
 
 Dynamic collision queries are shared across player steps within each world tick.
+
+A typed client endpoint now connects command submission, snapshot reception and remote roster updates to the shared server.

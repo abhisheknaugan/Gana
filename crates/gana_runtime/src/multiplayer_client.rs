@@ -1,0 +1,186 @@
+use crate::{
+    DatagramPeer, DatagramSocket, Delivery, NetworkStats, PlayerCommand, PlayerSnapshot,
+    RemotePlayerBatch, RemoteRoster, RemoteRosterEvent,
+};
+use std::net::SocketAddr;
+
+#[derive(Default)]
+pub struct ClientPoll {
+    /// Most recent newly received local authoritative snapshot.
+    pub snapshot: Option<PlayerSnapshot>,
+    pub remote_updates: usize,
+    pub rejected_packets: usize,
+}
+
+/// Client endpoint for a session established and authenticated by the caller.
+/// Session IDs and source-address checks do not provide cryptographic security.
+pub struct MultiplayerClient {
+    socket: DatagramSocket,
+    server: SocketAddr,
+    transport: DatagramPeer,
+    roster: RemoteRoster,
+    last_snapshot_tick: u64,
+}
+
+impl MultiplayerClient {
+    pub fn bind(
+        address: SocketAddr,
+        server: SocketAddr,
+        session: u64,
+        track_capacity: usize,
+        extrapolation: f64,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            socket: DatagramSocket::bind(address).map_err(|e| e.to_string())?,
+            server,
+            transport: DatagramPeer::new(session)?,
+            roster: RemoteRoster::new(track_capacity, extrapolation)?,
+            last_snapshot_tick: 0,
+        })
+    }
+
+    pub fn local_addr(&self) -> Result<SocketAddr, String> {
+        self.socket.local_addr().map_err(|e| e.to_string())
+    }
+
+    pub fn roster(&self) -> &RemoteRoster {
+        &self.roster
+    }
+
+    pub fn stats(&self) -> NetworkStats {
+        self.transport.stats()
+    }
+
+    /// Queue a best-effort command. Sequence numbers are assigned by the caller.
+    pub fn send_command(&mut self, command: PlayerCommand) -> Result<(), String> {
+        self.transport.queue_unreliable(&command.encode()?)
+    }
+
+    /// Receive bounded traffic, apply roster events and flush outgoing packets.
+    pub fn poll(&mut self, now: f64) -> Result<ClientPoll, String> {
+        let mut result = ClientPoll::default();
+        let mut buffer = [0u8; 65535];
+        for _ in 0..256 {
+            let Some((size, address)) = self
+                .socket
+                .receive(&mut buffer)
+                .map_err(|e| e.to_string())?
+            else {
+                break;
+            };
+            if address != self.server {
+                result.rejected_packets += 1;
+                continue;
+            }
+            let Ok(deliveries) = self.transport.receive(&buffer[..size], now) else {
+                result.rejected_packets += 1;
+                continue;
+            };
+            for delivery in deliveries {
+                let accepted = match delivery {
+                    Delivery::Reliable(data) => RemoteRosterEvent::decode(&data)
+                        .and_then(|event| self.roster.apply_event(event))
+                        .map(|()| 0),
+                    Delivery::Unreliable(data) if data.starts_with(b"GPS1") => {
+                        PlayerSnapshot::decode(&data).map(|snapshot| {
+                            if snapshot.tick > self.last_snapshot_tick {
+                                self.last_snapshot_tick = snapshot.tick;
+                                result.snapshot = Some(snapshot);
+                            }
+                            0
+                        })
+                    }
+                    Delivery::Unreliable(data) => RemotePlayerBatch::decode(&data)
+                        .and_then(|batch| self.roster.apply_batch(&batch)),
+                };
+                match accepted {
+                    Ok(updates) => result.remote_updates += updates,
+                    Err(_) => result.rejected_packets += 1,
+                }
+            }
+        }
+        for _ in 0..64 {
+            let Some(packet) = self.transport.poll_send(now)? else {
+                break;
+            };
+            self.socket
+                .send(&packet, self.server)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{InputFrame, MultiplayerServer, NetworkInput, PlayerId, SessionSettings};
+    use gana_core::Scene;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn client_routes_commands_snapshots_and_remote_rosters() {
+        let mut server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &Scene::default(),
+            &[],
+            SessionSettings::default(),
+            3,
+        )
+        .unwrap();
+        let address = server.local_addr().unwrap();
+        let mut client =
+            MultiplayerClient::bind("127.0.0.1:0".parse().unwrap(), address, 42, 8, 0.1).unwrap();
+        let other = DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        server
+            .admit_authenticated(1, client.local_addr().unwrap(), 42, [0.; 3], 0.)
+            .unwrap();
+        server
+            .admit_authenticated(2, other.local_addr().unwrap(), 43, [10., 0., 0.], 0.)
+            .unwrap();
+        other
+            .send(b"unknown", client.local_addr().unwrap())
+            .unwrap();
+        client
+            .send_command(PlayerCommand {
+                input: NetworkInput {
+                    sequence: 1,
+                    frame: InputFrame {
+                        movement: [1., 0.],
+                        ..Default::default()
+                    },
+                },
+                yaw: 0.,
+                pitch: 0.,
+            })
+            .unwrap();
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(5);
+        let mut rejected = client.poll(0.).unwrap().rejected_packets;
+        let mut snapshot = None;
+        let mut updates = 0;
+        while Instant::now() < deadline
+            && (snapshot.is_none_or(|s: PlayerSnapshot| s.processed_input != 1)
+                || updates == 0
+                || rejected == 0)
+        {
+            let now = start.elapsed().as_secs_f64();
+            assert_eq!(server.poll(now).unwrap().rejected_commands, 0);
+            server.tick().unwrap();
+            server
+                .send_remote_players(PlayerId(1), &[PlayerId(2)])
+                .unwrap();
+            server.poll(now).unwrap();
+            let poll = client.poll(now).unwrap();
+            rejected += poll.rejected_packets;
+            updates += poll.remote_updates;
+            if poll.snapshot.is_some() {
+                snapshot = poll.snapshot;
+            }
+            std::thread::yield_now();
+        }
+        assert!(rejected > 0 && updates > 0);
+        assert_eq!(snapshot.unwrap().processed_input, 1);
+        assert!(client.roster().tracks().grounded(PlayerId(2)).is_some());
+    }
+}
