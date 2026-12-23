@@ -48,6 +48,22 @@ impl SceneBehaviorRuntime {
         Ok(())
     }
 
+    /// Replace all graph bindings after validating every entity.
+    pub fn apply_graph_document(
+        &mut self,
+        document: &crate::SceneBehaviorGraphDocument,
+    ) -> Result<(), String> {
+        if document
+            .bindings()
+            .keys()
+            .any(|id| self.machines.tier(*id).is_none())
+        {
+            return Err("Graph binding references an unknown behavior entity".into());
+        }
+        self.graph_bindings = document.bindings().clone();
+        Ok(())
+    }
+
     pub fn unbind_graph(&mut self, entity: u64) -> bool {
         self.graph_bindings.remove(&entity).is_some()
     }

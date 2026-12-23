@@ -1375,3 +1375,5 @@ SceneBehaviorRuntime owns scene scheduling and the action mailbox. Named graph b
 PlaySession can opt into scene behavior scheduling on fixed ticks. It stages behavior state with the rest of the simulation, exposes the action mailbox to the host, and cancels running actions on detach. Gameplay action effects still require a host.
 
 Graph behavior conditions have a bounded, versioned text codec. Names and exact float bits round-trip, with invalid slots, duplicate names and nonfinite thresholds rejected on load.
+
+Scene graph binding documents persist condition mappings by entity ID. Loading validates references against the behavior document, and runtime replacement rejects unknown entities before changing active bindings.
