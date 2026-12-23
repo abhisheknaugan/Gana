@@ -2,6 +2,7 @@
 
 mod affine;
 mod animation;
+mod animation_document;
 mod audio;
 mod collider;
 mod decal;

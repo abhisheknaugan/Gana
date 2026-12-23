@@ -204,6 +204,9 @@ impl AnimationClip {
     pub fn tracks(&self) -> &[AnimationTrack] {
         &self.tracks
     }
+    pub fn joint_count(&self) -> usize {
+        self.joint_count
+    }
 
     /// Post-compose named local rotation offsets onto every key in the clip.
     /// Cubic quaternion tangents receive the same linear multiplication.
