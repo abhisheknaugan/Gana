@@ -7,10 +7,28 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from package_game import inspect_package, package, safe_name, validate_path_set, verify
+from package_game import inspect_package, package, safe_name, unpack_package, validate_path_set, verify
 
 
 class PackageTests(unittest.TestCase):
+    def test_unpack_verified_package_to_new_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            exe, output, target = root / "game.exe", root / "game.zip", root / "unpacked"
+            exe.write_bytes(b"game")
+            package(exe, None, output, "windows")
+            unpack_package(output, target)
+            self.assertEqual((target / "bin/game.exe").read_bytes(), b"game")
+            self.assertTrue((target / "manifest.json").is_file())
+            with self.assertRaises(FileExistsError):
+                unpack_package(output, target)
+            broken = root / "broken.zip"
+            with zipfile.ZipFile(broken, "w") as archive:
+                archive.writestr("../escape", "bad")
+            with self.assertRaises(ValueError):
+                unpack_package(broken, root / "bad")
+            self.assertFalse((root / "bad").exists())
+
     def test_inspect_verifies_and_reports_contents(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

@@ -158,6 +158,49 @@ def verify(path: Path) -> dict:
     return manifest
 
 
+
+def unpack_package(path: Path, destination: Path) -> None:
+    """Extract a verified package into a new directory without executing it."""
+    with path.open("rb") as stream:
+        manifest = verify(stream)
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as archive:
+            destination.mkdir(exist_ok=False)
+            files, directories = [], []
+            try:
+                for name in archive.namelist():
+                    target = destination.joinpath(*name.split("/"))
+                    missing = []
+                    parent = target.parent
+                    while parent != destination and not parent.exists():
+                        missing.append(parent)
+                        parent = parent.parent
+                    for directory in reversed(missing):
+                        directory.mkdir()
+                        directories.append(directory)
+                    with target.open("xb") as output:
+                        files.append(target)
+                        digest, size = hashlib.sha256(), 0
+                        with archive.open(name) as source:
+                            while block := source.read(BLOCK):
+                                size += len(block)
+                                if size > MAX_FILE:
+                                    raise ValueError("Extracted file exceeds size limit")
+                                digest.update(block)
+                                output.write(block)
+                        if name != "manifest.json":
+                            record = manifest["files"][name]
+                            if size != record["size"] or digest.hexdigest() != record["sha256"]:
+                                raise ValueError("Extracted file checksum mismatch")
+            except Exception:
+                for file in reversed(files):
+                    file.unlink(missing_ok=True)
+                for directory in reversed(directories):
+                    directory.rmdir()
+                destination.rmdir()
+                raise
+
+
 def inspect_package(path: Path) -> dict:
     """Return verified package metadata without extracting or running anything."""
     manifest = verify(path)
@@ -186,10 +229,15 @@ def main() -> None:
     check.add_argument("package", type=Path)
     inspect = commands.add_parser("inspect")
     inspect.add_argument("package", type=Path)
+    unpack = commands.add_parser("unpack")
+    unpack.add_argument("package", type=Path)
+    unpack.add_argument("destination", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "build":
             package(args.executable, args.assets, args.output, args.platform, args.scene)
+        elif args.command == "unpack":
+            unpack_package(args.package, args.destination)
         elif args.command == "inspect":
             print(json.dumps(inspect_package(args.package), indent=2, sort_keys=True))
         else:
