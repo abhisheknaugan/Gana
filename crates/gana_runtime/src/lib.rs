@@ -44,6 +44,7 @@ mod perception;
 mod player_authority;
 mod prediction;
 mod quality;
+mod remote_players;
 mod render_batches;
 mod replication;
 mod retarget;
@@ -127,6 +128,9 @@ pub use perception::{hear, Noise, SeenTarget, SenseTarget, SightSensor, SightSet
 pub use player_authority::{PlayerAuthority, PlayerPrediction, PlayerSnapshot, PlayerState};
 pub use prediction::PredictionBuffer;
 pub use quality::{QualitySettings, QualityTier};
+pub use remote_players::{
+    RemotePlayerBatch, RemotePlayerSample, RemotePlayerTracks, MAX_REMOTE_SAMPLES,
+};
 pub use render_batches::{
     InstanceBufferKey, InstanceBufferUpdate, InstanceUploadTracker, RenderBatch, RenderBatcher,
     RenderInstance,

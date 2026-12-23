@@ -314,3 +314,7 @@ Set each player's view using MultiplayerWorld::set_view_direction before process
 Encode PlayerCommand for directional interactions. Decode it and call MultiplayerWorld::receive_command for the authenticated player.
 
 Bind MultiplayerServer, admit externally authenticated clients, poll regularly and call tick at 60 Hz. Poll again to flush queued snapshots. The server currently sends each client its own movement state.
+
+Use RemotePlayerSample::from_snapshot to build remote batches. Encode and send batches as unreliable messages. Player removal requires a separate roster update.
+
+Decode RemotePlayerBatch, apply it to RemotePlayerTracks, then sample at the desired server time in seconds. Remove tracks when roster updates report departure.

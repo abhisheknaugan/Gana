@@ -985,3 +985,7 @@ MultiplayerWorld accepts validated per-player view directions for interaction ra
 PlayerCommand adds bounded quantized yaw and pitch to NetworkInput. MultiplayerWorld accepts a view only when the associated input sequence is newer.
 
 MultiplayerServer coordinates ServerPeers and MultiplayerWorld. It routes sequenced commands and queues each connected player's own snapshot. Callers provide authentication and schedule polling and fixed ticks.
+
+RemotePlayerBatch carries up to 40 independent player samples for a single tick. Each packet fits the current unreliable transport payload limit. Duplicate IDs and invalid values are rejected.
+
+RemotePlayerTracks maintains bounded interpolation histories per player. It ignores stale samples independently and limits extrapolation through PoseInterpolator. Removing departed players is explicit.

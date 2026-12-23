@@ -4273,6 +4273,16 @@
             "evidence": "crates/gana_runtime/src/interpolation.rs#interpolates_reordered_samples_and_limits_extrapolation"
           },
           {
+            "name": "Encode bounded batches of remote player states",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/remote_players.rs#remote_batches_are_bounded_and_reject_duplicate_players"
+          },
+          {
+            "name": "Interpolate remote players with bounded histories",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/remote_players.rs#remote_tracks_interpolate_and_ignore_stale_batches"
+          },
+          {
             "name": "Implement, test and document Interpolation",
             "status": "todo"
           }

@@ -457,3 +457,7 @@ Shared player view rays can trigger object graphs and audio.
 Player commands carry validated view angles for shared interaction raycasts.
 
 The shared multiplayer server routes player commands and returns per-client snapshots in a two-client loopback test.
+
+Remote player states have a bounded batch codec.
+
+Remote player tracks interpolate bounded histories and ignore stale samples.

@@ -1,0 +1,241 @@
+use crate::{PlayerId, PlayerSnapshot, PoseInterpolator, RemotePose};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const MAX_REMOTE_SAMPLES: usize = 40;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RemotePlayerSample {
+    pub player: PlayerId,
+    pub position: [f32; 3],
+    pub vertical_velocity: f32,
+    pub grounded: bool,
+}
+impl RemotePlayerSample {
+    pub fn from_snapshot(player: PlayerId, snapshot: PlayerSnapshot) -> Self {
+        Self {
+            player,
+            position: snapshot.position,
+            vertical_velocity: snapshot.vertical_velocity,
+            grounded: snapshot.grounded,
+        }
+    }
+}
+
+/// An independently deliverable batch of remote player states for one tick.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RemotePlayerBatch {
+    pub tick: u64,
+    pub players: Vec<RemotePlayerSample>,
+}
+impl RemotePlayerBatch {
+    fn validate(&self) -> Result<(), String> {
+        if self.tick == 0 || self.players.is_empty() || self.players.len() > MAX_REMOTE_SAMPLES {
+            return Err("Invalid remote player batch".into());
+        }
+        let mut ids = BTreeSet::new();
+        for player in &self.players {
+            if player.player.0 == 0
+                || !ids.insert(player.player)
+                || !player
+                    .position
+                    .iter()
+                    .all(|v| v.is_finite() && v.abs() <= 1e9)
+                || !player.vertical_velocity.is_finite()
+                || player.vertical_velocity.abs() > 1e6
+            {
+                return Err("Invalid remote player sample".into());
+            }
+        }
+        Ok(())
+    }
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        let mut bytes = b"GRP1".to_vec();
+        bytes.extend(self.tick.to_le_bytes());
+        bytes.push(self.players.len() as u8);
+        for player in &self.players {
+            bytes.extend(player.player.0.to_le_bytes());
+            for value in player
+                .position
+                .into_iter()
+                .chain([player.vertical_velocity])
+            {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.push(u8::from(player.grounded));
+        }
+        Ok(bytes)
+    }
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        const RECORD: usize = 25;
+        if bytes.len() < 13 || &bytes[..4] != b"GRP1" {
+            return Err("Invalid remote player packet".into());
+        }
+        let count = usize::from(bytes[12]);
+        if count > MAX_REMOTE_SAMPLES || bytes.len() != 13 + count * RECORD {
+            return Err("Invalid remote player count".into());
+        }
+        let tick = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
+        let mut players = Vec::with_capacity(count);
+        let (records, _) = bytes[13..].as_chunks::<RECORD>();
+        for record in records {
+            if record[24] > 1 {
+                return Err("Invalid remote grounded flag".into());
+            }
+            let value = |i| f32::from_le_bytes(record[i..i + 4].try_into().unwrap());
+            players.push(RemotePlayerSample {
+                player: PlayerId(u64::from_le_bytes(record[..8].try_into().unwrap())),
+                position: [value(8), value(12), value(16)],
+                vertical_velocity: value(20),
+                grounded: record[24] != 0,
+            });
+        }
+        let batch = Self { tick, players };
+        batch.validate()?;
+        Ok(batch)
+    }
+}
+
+struct Track {
+    tick: u64,
+    position: [f32; 3],
+    grounded: bool,
+    poses: PoseInterpolator,
+}
+
+/// Per-player interpolation histories. Remove tracks when roster membership ends.
+pub struct RemotePlayerTracks {
+    tracks: BTreeMap<PlayerId, Track>,
+    capacity: usize,
+    extrapolation: f64,
+}
+impl RemotePlayerTracks {
+    pub fn new(capacity: usize, extrapolation: f64) -> Result<Self, String> {
+        PoseInterpolator::new(capacity, extrapolation)?;
+        Ok(Self {
+            tracks: BTreeMap::new(),
+            capacity,
+            extrapolation,
+        })
+    }
+    /// Ignore older or duplicate samples independently for each player.
+    pub fn apply(&mut self, batch: &RemotePlayerBatch) -> Result<usize, String> {
+        batch.validate()?;
+        let new = batch
+            .players
+            .iter()
+            .filter(|p| !self.tracks.contains_key(&p.player))
+            .count();
+        if self.tracks.len() + new > 1024 {
+            return Err("Remote player limit exceeded".into());
+        }
+        let mut updated = 0;
+        for player in &batch.players {
+            if self
+                .tracks
+                .get(&player.player)
+                .is_some_and(|t| t.tick >= batch.tick)
+            {
+                continue;
+            }
+            let velocity =
+                self.tracks
+                    .get(&player.player)
+                    .map_or([0., player.vertical_velocity, 0.], |t| {
+                        let seconds = (batch.tick - t.tick) as f64 / 60.;
+                        let mut v = std::array::from_fn(|i| {
+                            ((f64::from(player.position[i]) - f64::from(t.position[i])) / seconds)
+                                .clamp(-1e6, 1e6) as f32
+                        });
+                        v[1] = player.vertical_velocity;
+                        v
+                    });
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                self.tracks.entry(player.player)
+            {
+                entry.insert(Track {
+                    tick: batch.tick,
+                    position: player.position,
+                    grounded: player.grounded,
+                    poses: PoseInterpolator::new(self.capacity, self.extrapolation)?,
+                });
+            }
+            let track = self.tracks.get_mut(&player.player).unwrap();
+            track.poses.push(RemotePose {
+                time: batch.tick as f64 / 60.,
+                position: player.position,
+                velocity,
+                rotation: Default::default(),
+            })?;
+            track.tick = batch.tick;
+            track.position = player.position;
+            track.grounded = player.grounded;
+            updated += 1;
+        }
+        Ok(updated)
+    }
+    pub fn sample(&self, player: PlayerId, time: f64) -> Result<Option<RemotePose>, String> {
+        match self.tracks.get(&player) {
+            Some(track) => track.poses.sample(time),
+            None => Ok(None),
+        }
+    }
+    pub fn grounded(&self, player: PlayerId) -> Option<bool> {
+        self.tracks.get(&player).map(|t| t.grounded)
+    }
+    pub fn remove(&mut self, player: PlayerId) -> bool {
+        self.tracks.remove(&player).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn remote_batches_are_bounded_and_reject_duplicate_players() {
+        let sample = RemotePlayerSample {
+            player: PlayerId(1),
+            position: [1., 2., 3.],
+            vertical_velocity: -1.,
+            grounded: false,
+        };
+        let batch = RemotePlayerBatch {
+            tick: 10,
+            players: vec![sample],
+        };
+        let bytes = batch.encode().unwrap();
+        assert_eq!(RemotePlayerBatch::decode(&bytes).unwrap(), batch);
+        assert!(RemotePlayerBatch {
+            tick: 10,
+            players: vec![sample, sample]
+        }
+        .encode()
+        .is_err());
+        let mut invalid = bytes;
+        invalid[21..25].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(RemotePlayerBatch::decode(&invalid).is_err());
+    }
+
+    #[test]
+    fn remote_tracks_interpolate_and_ignore_stale_batches() {
+        let mut tracks = RemotePlayerTracks::new(4, 0.1).unwrap();
+        let batch = |tick, x| RemotePlayerBatch {
+            tick,
+            players: vec![RemotePlayerSample {
+                player: PlayerId(1),
+                position: [x, 0., 0.],
+                vertical_velocity: 0.,
+                grounded: true,
+            }],
+        };
+        assert_eq!(tracks.apply(&batch(60, 0.)).unwrap(), 1);
+        assert_eq!(tracks.apply(&batch(120, 2.)).unwrap(), 1);
+        assert_eq!(tracks.apply(&batch(90, 99.)).unwrap(), 0);
+        assert_eq!(
+            tracks.sample(PlayerId(1), 1.5).unwrap().unwrap().position[0],
+            1.
+        );
+        assert!(tracks.remove(PlayerId(1)));
+        assert!(tracks.sample(PlayerId(1), 1.5).unwrap().is_none());
+    }
+}
