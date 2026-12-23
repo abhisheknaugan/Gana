@@ -508,6 +508,10 @@ mod tests {
             )
             .unwrap();
         let resolved = layers.resolved().encode().unwrap();
+        layers.rename(1, "Placement revised".into()).unwrap();
+        assert!(layers.rename(1, "\n".into()).is_err());
+        assert!(layers.replace_patch(1, patch.inverse(), &bundle).is_err());
+        assert_eq!(layers.layers()[0].name(), "Placement revised");
         assert!(layers.set_enabled(1, false, &bundle).is_err());
         assert!(layers.move_to(2, 0, &bundle).is_err());
         assert!(layers.remove(1, &bundle).is_err());

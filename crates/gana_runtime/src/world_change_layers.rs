@@ -16,11 +16,7 @@ pub struct WorldChangeLayer {
 
 impl WorldChangeLayer {
     pub fn new(id: u64, name: String, patch: WorldChangePatch) -> Result<Self, String> {
-        if id == 0
-            || name.trim().is_empty()
-            || name.len() > 128
-            || name.chars().any(char::is_control)
-        {
+        if id == 0 || !Self::valid_name(&name) {
             return Err("Invalid world layer ID or name".into());
         }
         Ok(Self {
@@ -30,6 +26,10 @@ impl WorldChangeLayer {
             patch: Arc::new(patch),
         })
     }
+    fn valid_name(name: &str) -> bool {
+        !name.trim().is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
+    }
+
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -230,6 +230,36 @@ impl WorldChangeLayers {
             .position(|l| l.id == id)
             .ok_or("Unknown world layer")?;
         layers.remove(index);
+        self.install(self.base.clone(), layers, bundle)
+    }
+
+    /// Rename a layer without changing its resolved overrides.
+    pub fn rename(&mut self, id: u64, name: String) -> Result<(), String> {
+        if !WorldChangeLayer::valid_name(&name) {
+            return Err("Invalid world layer name".into());
+        }
+        let layer = self
+            .layers
+            .iter_mut()
+            .find(|l| l.id == id)
+            .ok_or("Unknown world layer")?;
+        layer.name = name;
+        Ok(())
+    }
+
+    /// Replace a layer patch after validating all enabled downstream layers.
+    pub fn replace_patch(
+        &mut self,
+        id: u64,
+        patch: WorldChangePatch,
+        bundle: &WorldBundle,
+    ) -> Result<(), String> {
+        let mut layers = self.layers.clone();
+        let layer = layers
+            .iter_mut()
+            .find(|l| l.id == id)
+            .ok_or("Unknown world layer")?;
+        layer.patch = Arc::new(patch);
         self.install(self.base.clone(), layers, bundle)
     }
 

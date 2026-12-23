@@ -1473,3 +1473,5 @@ WorldChangeLayers resolves named, ordered patches over a validated base. Layer c
 World layer documents store a bounded base, ordered layer metadata and patches with byte lengths. Loading validates IDs, names and enabled dependencies before resolving the stack. Disabled layers are retained.
 
 Live layer replacement checks the previous resolved overrides against the current world, refreshes affected cells and clears history only after success. Unchanged results preserve history.
+
+World layers can be renamed or have their patches replaced. Patch replacement validates downstream dependencies before committing the stack.
