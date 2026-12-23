@@ -235,6 +235,13 @@ enum PreviewEdit {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RotationKeyOperation {
+    Remove,
+    Move,
+    Duplicate,
+}
+
 /// A read-only, isolated view of an imported character.
 pub struct CharacterPreview {
     source: ImportedCharacter,
@@ -503,6 +510,19 @@ impl CharacterPreview {
 
     /// Remove or move the selected key in a session take. The playhead is the move destination.
     pub fn edit_selected_joint_key(&mut self, move_to_playhead: bool) -> Result<(), String> {
+        self.edit_joint_key(if move_to_playhead {
+            RotationKeyOperation::Move
+        } else {
+            RotationKeyOperation::Remove
+        })
+    }
+
+    /// Copy the selected key to the playhead in the current session take.
+    pub fn duplicate_selected_joint_key(&mut self) -> Result<(), String> {
+        self.edit_joint_key(RotationKeyOperation::Duplicate)
+    }
+
+    fn edit_joint_key(&mut self, operation: RotationKeyOperation) -> Result<(), String> {
         let time = self
             .selected_joint_key_time()
             .ok_or("Select a rotation key first")?;
@@ -512,17 +532,21 @@ impl CharacterPreview {
         let clip = self.selected_clip()?;
         let joint = self.selected_joint.unwrap();
         let before = self.source.rig.clips[clip].clone();
-        let after = if move_to_playhead {
-            before.with_retimed_joint_rotation_key(joint, time, self.time as f32)?
-        } else {
-            before.without_joint_rotation_key(joint, time)?
+        let after = match operation {
+            RotationKeyOperation::Move => {
+                before.with_retimed_joint_rotation_key(joint, time, self.time as f32)?
+            }
+            RotationKeyOperation::Duplicate => {
+                before.with_duplicated_joint_rotation_key(joint, time, self.time as f32)?
+            }
+            RotationKeyOperation::Remove => before.without_joint_rotation_key(joint, time)?,
         };
         self.source.rig.clips[clip] = after.clone();
         if let Err(error) = self.pose() {
             self.source.rig.clips[clip] = before;
             return Err(error);
         }
-        self.selected_rotation_key = if move_to_playhead {
+        self.selected_rotation_key = if operation != RotationKeyOperation::Remove {
             Some((clip, joint, self.time as f32))
         } else {
             None
@@ -1506,6 +1530,30 @@ mod tests {
             .joint_rotation_keys()
             .iter()
             .any(|key| key.time == time));
+        assert!(preview
+            .pick_joint_key_marker(1000, 700, x, top + height - 2)
+            .unwrap());
+        preview.seek(duration * 0.8).unwrap();
+        preview.duplicate_selected_joint_key().unwrap();
+        let copied = preview.selected_joint_key_time().unwrap();
+        assert!(preview
+            .joint_rotation_keys()
+            .iter()
+            .any(|key| key.time == time));
+        assert!(preview
+            .joint_rotation_keys()
+            .iter()
+            .any(|key| key.time == copied));
+        preview.undo_joint_edit().unwrap();
+        assert!(!preview
+            .joint_rotation_keys()
+            .iter()
+            .any(|key| key.time == copied));
+        preview.redo_joint_edit().unwrap();
+        assert!(preview
+            .joint_rotation_keys()
+            .iter()
+            .any(|key| key.time == copied));
     }
     #[test]
     fn joint_key_navigation_stops_at_track_endpoints() {

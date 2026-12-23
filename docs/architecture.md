@@ -1195,3 +1195,5 @@ The character timeline shows selected joint rotation keys along its lower edge. 
 Rotation keys can be moved or removed immutably. Edits preserve tangents, events and clip duration, and reject time collisions or removal of the only channel key.
 
 Click a selected joint's timeline key to select it. In session takes, Ctrl+M moves the key to the playhead and Ctrl+Delete removes it. Both operations support undo and redo.
+
+Ctrl+D copies the selected rotation key to the playhead in a session take. Cubic tangents are retained and duplicate key times are rejected. The copy participates in undo and redo.

@@ -5701,6 +5701,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 preview.view.status = error;
                             }
                         }
+                        68 if GetAsyncKeyState(17) < 0 => {
+                            KillTimer(hwnd, 6);
+                            match preview.duplicate_selected_joint_key() {
+                                Ok(()) => preview.set_file_notice("Rotation key duplicated"),
+                                Err(error) => {
+                                    preview.view.status = error;
+                                    alert(hwnd, &preview.view.status);
+                                }
+                            }
+                        }
                         88..=90 if preview.selected_joint().is_some() => {
                             let mut axis = [0.; 3];
                             axis[action - 88] = if GetAsyncKeyState(16) < 0 { -1. } else { 1. };

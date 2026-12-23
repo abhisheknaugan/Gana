@@ -273,6 +273,36 @@ impl AnimationClip {
         self.edit_joint_rotation_keys(joint, time, Some(new_time))
     }
 
+    /// Copy a rotation key, including its cubic tangents, within the clip.
+    pub fn with_duplicated_joint_rotation_key(
+        &self,
+        joint: usize,
+        time: f32,
+        new_time: f32,
+    ) -> Result<Self, String> {
+        if !new_time.is_finite() || new_time < 0. || new_time > self.duration {
+            return Err("Invalid rotation key time".into());
+        }
+        let mut tracks = self.tracks.clone();
+        let track = tracks
+            .iter_mut()
+            .find(|t| t.joint == joint && t.property == TrackProperty::Rotation)
+            .ok_or("Joint has no rotation channel")?;
+        let mut keys = track.keys.clone();
+        let mut key = *keys
+            .iter()
+            .find(|key| key.time == time)
+            .ok_or("Rotation key not found")?;
+        let index = keys.partition_point(|key| key.time < new_time);
+        if keys.get(index).is_some_and(|key| key.time == new_time) {
+            return Err("A rotation key already exists at that time".into());
+        }
+        key.time = new_time;
+        keys.insert(index, key);
+        *track = AnimationTrack::new(joint, TrackProperty::Rotation, track.interpolation, keys)?;
+        Self::new(self.name.clone(), self.joint_count, tracks)?.with_events(self.events.clone())
+    }
+
     fn edit_joint_rotation_keys(
         &self,
         joint: usize,
@@ -447,6 +477,13 @@ mod tests {
             }])
             .unwrap();
         let moved = clip.with_retimed_joint_rotation_key(0, 0.5, 0.25).unwrap();
+        let copied = clip
+            .with_duplicated_joint_rotation_key(0, 0.5, 0.75)
+            .unwrap();
+        assert_eq!(copied.tracks()[0].keys()[2].outgoing, middle.outgoing);
+        assert_eq!(copied.events(), clip.events());
+        assert_eq!(copied.duration(), clip.duration());
+        assert!(clip.with_duplicated_joint_rotation_key(0, 0.5, 1.).is_err());
         assert_eq!(moved.tracks()[0].keys()[1].outgoing, middle.outgoing);
         assert_eq!(moved.events(), clip.events());
         let removed = moved.without_joint_rotation_key(0, 0.25).unwrap();

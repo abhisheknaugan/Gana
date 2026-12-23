@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Duplicate rotation keys in preview",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#selected_rotation_keys_move_and_delete_with_undo"
+          },
+          {
             "name": "Preview rotation key retiming and deletion",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#selected_rotation_keys_move_and_delete_with_undo"
