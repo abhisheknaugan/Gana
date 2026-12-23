@@ -49,14 +49,33 @@ pub enum InstanceBufferUpdate {
 #[derive(Default)]
 pub struct InstanceUploadTracker {
     previous: BTreeMap<InstanceBufferKey, Vec<RenderInstance>>,
+    force_write: bool,
 }
 
 impl InstanceUploadTracker {
     pub fn clear(&mut self) {
         self.previous.clear();
+        self.force_write = false;
+    }
+
+    /// The consumer may have applied any subset of a failed upload. Remember
+    /// both sets of keys and rewrite every surviving buffer on the next update.
+    pub(crate) fn mark_unknown(&mut self, attempted: &Self) {
+        for (key, instances) in &attempted.previous {
+            self.previous
+                .entry(*key)
+                .or_insert_with(|| instances.clone());
+        }
+        self.force_write = true;
     }
 
     pub fn update(&mut self, batches: &[RenderBatch]) -> Vec<InstanceBufferUpdate> {
+        let (updates, next) = self.stage(batches);
+        *self = next;
+        updates
+    }
+
+    pub(crate) fn stage(&self, batches: &[RenderBatch]) -> (Vec<InstanceBufferUpdate>, Self) {
         let mut next = BTreeMap::new();
         let mut chunks = BTreeMap::new();
         let mut updates = Vec::new();
@@ -74,7 +93,11 @@ impl InstanceUploadTracker {
                 chunk: *chunk,
             };
             *chunk += 1;
-            let old = self.previous.get(&key);
+            let old = if self.force_write {
+                None
+            } else {
+                self.previous.get(&key)
+            };
             let mut ranges = Vec::new();
             let mut start = None;
             for (i, instance) in batch.instances.iter().enumerate() {
@@ -99,8 +122,13 @@ impl InstanceUploadTracker {
         for key in self.previous.keys().filter(|key| !next.contains_key(key)) {
             updates.push(InstanceBufferUpdate::Remove(*key));
         }
-        self.previous = next;
-        updates
+        (
+            updates,
+            Self {
+                previous: next,
+                force_write: false,
+            },
+        )
     }
 }
 

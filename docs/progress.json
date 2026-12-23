@@ -3277,6 +3277,11 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Recover vegetation buffer uploads after partial submission failure",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/vegetation_render.rs#prepare_and_submit"
+          },
+          {
             "name": "Prepare scene vegetation in play sessions using cached terrain",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_vegetation.rs#play_session_prepares_saved_vegetation_without_advancing_simulation"

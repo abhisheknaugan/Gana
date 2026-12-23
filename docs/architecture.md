@@ -1525,3 +1525,5 @@ Scene format 46 embeds an optional validated vegetation profile. Older scenes lo
 Scene format 47 adds species-to-mesh bindings. Scene load and save validate species references, mesh existence and duplicates. VegetationRenderCache::prepare_scene uses the saved bindings with the mesh materials. Profiles may omit bindings for externally supplied rendering configurations.
 
 SceneVegetation coordinates budgeted streaming against cached terrain collision surfaces and prepares render frames from saved bindings. PlaySession exposes explicit presentation updates so vegetation work stays outside fixed-step simulation. Graphics submission remains the caller's responsibility.
+
+VegetationRenderCache::prepare_and_submit stages upload history until the graphics callback succeeds. On failure it records all possibly touched keys and requests full writes and stale-key removals on the next frame. Consumers should make writes and removals safe to retry.

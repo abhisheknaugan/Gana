@@ -38,7 +38,32 @@ impl VegetationRenderCache {
         Ok(VegetationRenderFrame { batches, uploads })
     }
 
-    /// Prepare using the scene's validated species-to-mesh bindings.
+    /// Submit a prepared frame through a fallible graphics consumer. If it
+    /// fails after partial writes, the next frame rewrites all live buffers
+    /// and removes stale keys from both the previous and attempted frames.
+    pub fn prepare_and_submit(
+        &mut self,
+        stream: &VegetationStream,
+        scene: &Scene,
+        observers: &[[f64; 2]],
+        bindings: &[VegetationRenderBinding],
+        max_instances: usize,
+        submit: impl FnOnce(&VegetationRenderFrame) -> Result<(), String>,
+    ) -> Result<VegetationRenderFrame, String> {
+        let visible = stream.visible(observers)?;
+        let batches = self
+            .batcher
+            .build_vegetation(scene, &visible, bindings, max_instances)?;
+        let (uploads, next) = self.uploads.stage(&batches);
+        let frame = VegetationRenderFrame { batches, uploads };
+        if let Err(error) = submit(&frame) {
+            self.uploads.mark_unknown(&next);
+            return Err(error);
+        }
+        self.uploads = next;
+        Ok(frame)
+    }
+
     pub fn prepare_scene(
         &mut self,
         stream: &VegetationStream,
@@ -140,6 +165,31 @@ mod tests {
             .prepare_scene(&stream, &scene, &[[0., 0.]], 2)
             .is_err());
         scene.vegetation_mesh_bindings.pop();
+        let failed = cache.prepare_and_submit(&stream, &scene, &[[0., 0.]], &bindings, 1, |_| {
+            Err("partial upload".into())
+        });
+        assert!(failed.is_err());
+        let recovered = cache
+            .prepare_and_submit(&stream, &scene, &[[0., 0.]], &bindings, 2, |frame| {
+                assert!(frame
+                    .uploads
+                    .iter()
+                    .any(|u| matches!(u, InstanceBufferUpdate::Remove(_))));
+                let writes = frame
+                    .uploads
+                    .iter()
+                    .filter(|u| matches!(u, InstanceBufferUpdate::Write { .. }))
+                    .count();
+                assert_eq!(writes, frame.batches.len());
+                Ok(())
+            })
+            .unwrap();
+        assert!(!recovered.uploads.is_empty());
+        assert!(cache
+            .prepare(&stream, &scene, &[[0., 0.]], &bindings, 2)
+            .unwrap()
+            .uploads
+            .is_empty());
         let removed = cache.release();
         assert_eq!(removed.len(), first.batches.len());
         assert!(removed
