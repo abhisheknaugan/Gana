@@ -1441,6 +1441,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Recover scene vegetation device submission failures",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_vegetation.rs#device_failure_retries_scene_uploads"
+          },
+          {
             "name": "Submit packed instance updates through a validated device contract",
             "status": "done",
             "evidence": "crates/gana_runtime/src/instance_device.rs#submission_validates_before_touching_device_and_preserves_prefix"

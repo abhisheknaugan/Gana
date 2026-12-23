@@ -1547,3 +1547,5 @@ InstanceUploadQueue drains validated packed updates within a byte budget. Consum
 InstanceBufferDevice defines prefix-preserving resize, writes and idempotent removal. CpuInstanceDevice provides a bounded headless reference implementation. No graphics device is connected yet.
 
 submit_instance_updates validates packed packets before device calls and removes obsolete buffers before allocating replacements. Device errors can leave partial submissions.
+
+SceneVegetation::update_and_submit packs and submits saved scene bindings through the device contract. Failed submissions trigger full resynchronization on retry.

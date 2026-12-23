@@ -84,6 +84,28 @@ impl VegetationRenderCache {
         self.prepare(stream, scene, observers, &bindings, max_instances)
     }
 
+    /// Submit using saved species bindings and commit history on success.
+    pub fn prepare_scene_and_submit(
+        &mut self,
+        stream: &VegetationStream,
+        scene: &Scene,
+        observers: &[[f64; 2]],
+        max_instances: usize,
+        submit: impl FnOnce(&VegetationRenderFrame) -> Result<(), String>,
+    ) -> Result<VegetationRenderFrame, String> {
+        scene.validate_vegetation_bindings()?;
+        let bindings: Vec<_> = scene
+            .vegetation_mesh_bindings
+            .iter()
+            .map(|binding| VegetationRenderBinding {
+                species: binding.species,
+                mesh: binding.mesh,
+                material: None,
+            })
+            .collect();
+        self.prepare_and_submit(stream, scene, observers, &bindings, max_instances, submit)
+    }
+
     /// Release all tracked buffers. Submit these removals before discarding
     /// the cache when the graphics device remains alive.
     pub fn release(&mut self) -> Vec<InstanceBufferUpdate> {

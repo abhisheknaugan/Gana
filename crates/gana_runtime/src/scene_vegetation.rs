@@ -73,6 +73,26 @@ impl SceneVegetation {
         observers: &[[f64; 2]],
         density: impl FnMut(f64, f64) -> f64,
     ) -> Result<SceneVegetationFrame, String> {
+        let streaming = self.update_stream(scene, terrain, observers, density)?;
+        let rendering = self.render.prepare_scene(
+            &self.stream,
+            scene,
+            observers,
+            self.config.instances_per_batch,
+        )?;
+        Ok(SceneVegetationFrame {
+            streaming,
+            rendering,
+        })
+    }
+
+    fn update_stream(
+        &mut self,
+        scene: &Scene,
+        terrain: &TerrainCollision,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+    ) -> Result<VegetationUpdate, String> {
         scene.validate_vegetation_bindings()?;
         let profile = self.stream.profile()?;
         if scene.vegetation_profile.as_ref() != Some(&profile) {
@@ -86,17 +106,34 @@ impl SceneVegetation {
         }) {
             return Err("Missing scene vegetation mesh binding".into());
         }
-        let streaming = self.stream.update_collision_budgeted(
+        self.stream.update_collision_budgeted(
             observers,
             self.config.loads_per_update,
             terrain,
             density,
-        )?;
-        let rendering = self.render.prepare_scene(
+        )
+    }
+
+    /// Submit through a device. Failed submissions force a complete
+    /// buffer resynchronization on the next call.
+    pub fn update_and_submit(
+        &mut self,
+        scene: &Scene,
+        terrain: &TerrainCollision,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+        device: &mut impl crate::InstanceBufferDevice,
+    ) -> Result<SceneVegetationFrame, String> {
+        let streaming = self.update_stream(scene, terrain, observers, density)?;
+        let rendering = self.render.prepare_scene_and_submit(
             &self.stream,
             scene,
             observers,
             self.config.instances_per_batch,
+            |frame| {
+                let packed = crate::pack_instance_updates(&frame.batches, &frame.uploads)?;
+                crate::submit_instance_updates(device, &packed)
+            },
         )?;
         Ok(SceneVegetationFrame {
             streaming,
@@ -274,6 +311,33 @@ mod tests {
         assert!(stable.rendering.uploads.is_empty());
         assert!(!session.release_vegetation().is_empty());
         assert_eq!(session.character().position, [0.; 3]);
+    }
+
+    #[test]
+    fn device_failure_retries_scene_uploads() {
+        let scene = scene();
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let config = SceneVegetationConfig {
+            loads_per_update: 32,
+            ..Default::default()
+        };
+        let mut vegetation = SceneVegetation::from_scene(&scene, config)
+            .unwrap()
+            .unwrap();
+        let mut failed = crate::CpuInstanceDevice::new(0);
+        assert!(vegetation
+            .update_and_submit(&scene, &terrain, &[[0., 0.]], |_, _| 1., &mut failed)
+            .is_err());
+        let mut device = crate::CpuInstanceDevice::new(1_000_000);
+        let recovered = vegetation
+            .update_and_submit(&scene, &terrain, &[[0., 0.]], |_, _| 1., &mut device)
+            .unwrap();
+        assert!(device.bytes() > 0);
+        assert!(!recovered.rendering.uploads.is_empty());
+        let stable = vegetation
+            .update_and_submit(&scene, &terrain, &[[0., 0.]], |_, _| 1., &mut device)
+            .unwrap();
+        assert!(stable.rendering.uploads.is_empty());
     }
 
     #[test]
