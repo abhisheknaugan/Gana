@@ -133,6 +133,45 @@ impl SceneVegetation {
         self.stream.invalidate_bounds(min, max)
     }
 
+    /// Paint with bounded history and invalidate the affected resident chunks.
+    pub fn paint_density_with_history(
+        &mut self,
+        history: &mut gana_core::VegetationDensityHistory,
+        density: &mut gana_core::VegetationDensityMap,
+        center: [f64; 2],
+        radius: f64,
+        target: f64,
+        strength: f64,
+    ) -> Result<Vec<[i32; 2]>, String> {
+        self.invalidate_density_edit(history.paint(density, center, radius, target, strength)?)
+    }
+
+    pub fn undo_density(
+        &mut self,
+        history: &mut gana_core::VegetationDensityHistory,
+        density: &mut gana_core::VegetationDensityMap,
+    ) -> Result<Vec<[i32; 2]>, String> {
+        self.invalidate_density_edit(history.undo(density)?)
+    }
+
+    pub fn redo_density(
+        &mut self,
+        history: &mut gana_core::VegetationDensityHistory,
+        density: &mut gana_core::VegetationDensityMap,
+    ) -> Result<Vec<[i32; 2]>, String> {
+        self.invalidate_density_edit(history.redo(density)?)
+    }
+
+    fn invalidate_density_edit(
+        &mut self,
+        bounds: Option<[[f64; 2]; 2]>,
+    ) -> Result<Vec<[i32; 2]>, String> {
+        match bounds {
+            Some([min, max]) => self.stream.invalidate_bounds(min, max),
+            None => Ok(Vec::new()),
+        }
+    }
+
     pub fn invalidate_bounds(
         &mut self,
         min: [f64; 2],
@@ -277,6 +316,52 @@ mod tests {
                     .map(|b| b.instances.len())
                     .sum::<usize>()
         );
+    }
+
+    #[test]
+    fn density_undo_redo_regenerates_the_same_placements() {
+        let scene = scene();
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let config = SceneVegetationConfig {
+            loads_per_update: 32,
+            ..Default::default()
+        };
+        let mut vegetation = SceneVegetation::from_scene(&scene, config)
+            .unwrap()
+            .unwrap();
+        let mut density =
+            gana_core::VegetationDensityMap::new([-32., -32.], 1., 65, 65, vec![255; 65 * 65])
+                .unwrap();
+        let mut history = gana_core::VegetationDensityHistory::new(8, 4096).unwrap();
+        vegetation
+            .update_density_map(&scene, &terrain, &[[0., 0.]], &density)
+            .unwrap();
+        let initial = vegetation.stream().chunks().clone();
+        assert!(!vegetation
+            .paint_density_with_history(&mut history, &mut density, [0., 0.], 6., 0., 1.)
+            .unwrap()
+            .is_empty());
+        vegetation
+            .update_density_map(&scene, &terrain, &[[0., 0.]], &density)
+            .unwrap();
+        let painted = vegetation.stream().chunks().clone();
+        assert_ne!(initial, painted);
+        assert!(!vegetation
+            .undo_density(&mut history, &mut density)
+            .unwrap()
+            .is_empty());
+        vegetation
+            .update_density_map(&scene, &terrain, &[[0., 0.]], &density)
+            .unwrap();
+        assert_eq!(vegetation.stream().chunks(), &initial);
+        assert!(!vegetation
+            .redo_density(&mut history, &mut density)
+            .unwrap()
+            .is_empty());
+        vegetation
+            .update_density_map(&scene, &terrain, &[[0., 0.]], &density)
+            .unwrap();
+        assert_eq!(vegetation.stream().chunks(), &painted);
     }
 
     #[test]

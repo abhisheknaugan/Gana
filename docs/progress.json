@@ -3277,6 +3277,11 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Invalidate streamed vegetation on density undo and redo",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_vegetation.rs#density_undo_redo_regenerates_the_same_placements"
+          },
+          {
             "name": "Bound vegetation density stroke history",
             "status": "done",
             "evidence": "crates/gana_core/src/vegetation_density.rs#bounded_history_branches_and_preserves_conflicts"

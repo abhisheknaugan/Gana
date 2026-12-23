@@ -1533,3 +1533,5 @@ VegetationDensityMap stores a bounded world-space grid with bilinear sampling an
 VegetationDensityEdit records changed samples and interpolation bounds. Undo and redo validate grid geometry and affected values before changing any samples.
 
 VegetationDensityHistory limits retained strokes and changed samples. It discards redo on a new stroke and rejects oversized strokes without changing the map.
+
+SceneVegetation connects bounded density history to targeted chunk invalidation for painting, undo and redo.
