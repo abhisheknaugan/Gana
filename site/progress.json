@@ -23,6 +23,16 @@
         "name": "Scene data",
         "checks": [
           {
+            "name": "World transforms are reused for unchanged scene poses",
+            "status": "done",
+            "evidence": "crates/gana_core/src/hierarchy.rs#world_cache_reuses_metadata_changes_and_invalidates_pose_and_order"
+          },
+          {
+            "name": "Invalid hierarchy changes preserve the last valid cache",
+            "status": "done",
+            "evidence": "crates/gana_core/src/hierarchy.rs#world_cache_keeps_last_valid_result_after_invalid_scene"
+          },
+          {
             "name": "New scenes start empty",
             "status": "done",
             "evidence": "crates/gana_core/src/lib.rs#new_scene_is_empty"

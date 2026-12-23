@@ -1,5 +1,44 @@
-use crate::{Affine, Scene};
-use std::collections::HashMap;
+use crate::{Affine, Scene, Transform};
+use std::{collections::HashMap, sync::Arc};
+
+/// Reuse world transforms until object order, parenting or local poses change.
+#[derive(Default)]
+pub struct WorldTransformCache {
+    inputs: Vec<(u64, Option<u64>, Transform)>,
+    world: Option<Arc<[Affine]>>,
+}
+
+impl WorldTransformCache {
+    pub fn clear(&mut self) {
+        self.inputs.clear();
+        self.world = None;
+    }
+
+    pub fn resolve(&mut self, scene: &Scene) -> Result<Arc<[Affine]>, String> {
+        if self.inputs.len() == scene.objects.len()
+            && self
+                .inputs
+                .iter()
+                .zip(&scene.objects)
+                .all(|((id, parent, transform), object)| {
+                    *id == object.id && *parent == object.parent && *transform == object.transform
+                })
+        {
+            if let Some(world) = &self.world {
+                return Ok(world.clone());
+            }
+        }
+        // Commit the cache only after validation succeeds.
+        let world: Arc<[Affine]> = scene.world_transforms()?.into();
+        self.inputs = scene
+            .objects
+            .iter()
+            .map(|object| (object.id, object.parent, object.transform.clone()))
+            .collect();
+        self.world = Some(world.clone());
+        Ok(world)
+    }
+}
 
 impl Scene {
     fn indices(&self) -> Result<HashMap<u64, usize>, String> {
@@ -163,6 +202,43 @@ mod tests {
                 ..Transform::default()
             },
         }
+    }
+    #[test]
+    fn world_cache_reuses_metadata_changes_and_invalidates_pose_and_order() {
+        let mut scene = Scene {
+            objects: vec![object(1, None, 3.), object(2, Some(1), 2.)],
+            ..Scene::default()
+        };
+        let mut cache = WorldTransformCache::default();
+        let first = cache.resolve(&scene).unwrap();
+        scene.objects[0].name = "Renamed".into();
+        assert!(Arc::ptr_eq(&first, &cache.resolve(&scene).unwrap()));
+        scene.objects[0].transform.position[0] = 7.;
+        let moved = cache.resolve(&scene).unwrap();
+        assert!(!Arc::ptr_eq(&first, &moved));
+        assert_eq!(moved[1].translation, [9., 0., 0.]);
+        assert_eq!(first[1].translation, [5., 0., 0.]);
+        scene.objects.swap(0, 1);
+        let reordered = cache.resolve(&scene).unwrap();
+        assert_eq!(reordered[0].translation, [9., 0., 0.]);
+        cache.clear();
+        assert!(!Arc::ptr_eq(&reordered, &cache.resolve(&scene).unwrap()));
+    }
+
+    #[test]
+    fn world_cache_keeps_last_valid_result_after_invalid_scene() {
+        let mut scene = Scene {
+            objects: vec![object(1, None, 3.), object(2, Some(1), 2.)],
+            ..Scene::default()
+        };
+        let mut cache = WorldTransformCache::default();
+        let valid = cache.resolve(&scene).unwrap();
+        scene.objects[0].parent = Some(2);
+        assert!(cache.resolve(&scene).is_err());
+        scene.objects[0].parent = None;
+        assert!(Arc::ptr_eq(&valid, &cache.resolve(&scene).unwrap()));
+        scene.objects[0].transform.position[0] = f32::INFINITY;
+        assert!(cache.resolve(&scene).is_err());
     }
     #[test]
     fn hierarchy_composes_and_rejects_cycles() {

@@ -2012,6 +2012,7 @@ fn retain_resources(e: &Editor, terrain: &BTreeMap<usize, Vec<gana_core::MeshAss
 
 thread_local! {
     static VIEWPORT_HISTORY: std::cell::RefCell<crate::viewport_stats::FrameHistory> = Default::default();
+    static WORLD_TRANSFORMS: RefCell<gana_core::WorldTransformCache> = Default::default();
     static DIAGNOSTICS_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -2071,7 +2072,12 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glLoadIdentity();
         glMultMatrixf(e.camera.view_matrix().as_ptr());
     }
-    let transforms = e.render_scene().world_transforms().unwrap_or_default();
+    let transforms = WORLD_TRANSFORMS.with(|cache| {
+        cache
+            .borrow_mut()
+            .resolve(e.render_scene())
+            .unwrap_or_default()
+    });
     let frustum = Frustum::new(e.camera, vw as f32 / vh as f32);
     let hlod = HLOD.with(|preview| {
         let mut preview = preview.borrow_mut();

@@ -1043,3 +1043,7 @@ Instancing diagnostics distinguish shadow submissions within per-frame totals.
 Instance buffers are released when their source mesh leaves the scene. Remaining buffers are still subject to the cache budget.
 
 Instancing benchmarks emit validated JSON with scene, viewport, driver identity and synchronized frame percentiles for regression checks.
+
+## Viewport world transforms
+
+The viewport reuses immutable world-transform snapshots while object IDs, order, parents and local poses are unchanged. Metadata edits do not invalidate the snapshot. Invalid hierarchy changes leave the last valid cache intact and return an error. The cache still scans the scene for changes and recomputes the hierarchy when a pose changes. The synthetic benchmark is available through `cargo run --release -p gana_core --example world_transform_bench -- 10000 50`.
