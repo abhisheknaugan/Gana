@@ -1009,3 +1009,5 @@ A disconnected player's input and view are cleared immediately. A new authentica
 The client checks view validity and queue capacity before advancing prediction history.
 
 Idle client keepalives carry transport acknowledgments and refresh the server session timeout.
+
+Explicit player removal releases the session slot and removes the character without waiting for reconnect expiry.

@@ -4143,6 +4143,11 @@
             "evidence": "crates/gana_runtime/src/multiplayer_client.rs#idle_keepalives_preserve_a_connected_session"
           },
           {
+            "name": "Release connected players on verified logout",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_server.rs#verified_logout_releases_slot_and_removes_world_player"
+          },
+          {
             "name": "Implement, test and document Session management",
             "status": "todo"
           }

@@ -94,6 +94,14 @@ impl ServerPeers {
             .ok_or_else(|| "Stale connection".into())
     }
 
+    /// Permanently remove a connected peer without a reconnect grace period.
+    pub fn leave(&mut self, key: ConnectionKey) -> Result<SessionEvent, String> {
+        self.peer_mut(key)?;
+        let event = self.host.leave(key)?;
+        self.peers.remove(&key.player);
+        Ok(event)
+    }
+
     /// Queue the next bounded portion of this client's snapshot.
     pub fn pump_snapshot(
         &mut self,

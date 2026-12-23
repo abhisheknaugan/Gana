@@ -66,6 +66,20 @@ impl MultiplayerServer {
         self.peers.peer_stats(key)
     }
 
+    /// Remove a connected player immediately, for example after a verified logout.
+    pub fn remove_player(&mut self, player: PlayerId) -> Result<SessionEvent, String> {
+        let key = *self
+            .connections
+            .get(&player)
+            .ok_or("Player not connected")?;
+        let event = self.peers.leave(key)?;
+        self.connections.remove(&player);
+        self.latest.remove(&player);
+        self.rosters.remove(&player);
+        self.world.leave(player);
+        Ok(event)
+    }
+
     /// Enable start-of-tick character collision boxes in the shared world.
     pub fn set_player_collisions(&mut self, enabled: bool) {
         self.world.set_player_collisions(enabled);
@@ -242,6 +256,43 @@ mod tests {
     use super::*;
     use crate::{DatagramPeer, DatagramSocket, InputFrame, NetworkInput, PlayerSnapshot};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn verified_logout_releases_slot_and_removes_world_player() {
+        let mut server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &Scene::default(),
+            &[],
+            SessionSettings {
+                capacity: 1,
+                ..Default::default()
+            },
+            3,
+        )
+        .unwrap();
+        let socket = DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = socket.local_addr().unwrap();
+        let SessionEvent::Joined(first) = server
+            .admit_authenticated(7, address, 11, [0.; 3], 0.)
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            server.remove_player(first.player).unwrap(),
+            SessionEvent::Left(first.player)
+        );
+        assert!(server.remove_player(first.player).is_err());
+        assert!(server.peer_stats(first.player).is_err());
+        assert!(server.tick().unwrap().world.players.is_empty());
+        let SessionEvent::Joined(second) = server
+            .admit_authenticated(7, address, 12, [0.; 3], 0.)
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_ne!(first.player, second.player);
+    }
 
     #[test]
     fn reconnect_clears_held_input_and_accepts_fresh_sequences() {
