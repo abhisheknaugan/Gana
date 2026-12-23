@@ -3392,6 +3392,11 @@
         "name": "Inverse kinematics",
         "checks": [
           {
+            "name": "Terrain-driven foot plant controller",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/foot_plant.rs#terrain_controller_keeps_contact_when_actor_moves"
+          },
+          {
             "name": "Integrated foot plant controller",
             "status": "done",
             "evidence": "crates/gana_runtime/src/foot_plant.rs#controller_locks_detected_contact_and_rolls_back_failed_frames"

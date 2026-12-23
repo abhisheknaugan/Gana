@@ -1,4 +1,7 @@
-use crate::{FootContact, FootLock, FootLockFrame, FootLockRig, FootLockSettings, IkResult};
+use crate::{
+    probe_foot_contact, FootContact, FootLock, FootLockFrame, FootLockRig, FootLockSettings,
+    IkResult, TerrainCollision, TerrainFootProbe,
+};
 use gana_core::{JointPose, Skeleton};
 
 /// World-space thresholds for detecting a planted foot from the uncorrected animation.
@@ -29,6 +32,16 @@ pub struct FootPlantFrame {
     pub rig: FootLockRig,
 }
 
+/// Inputs for a plant frame using cached world terrain.
+#[derive(Clone, Copy, Debug)]
+pub struct TerrainPlantFrame {
+    pub dt: f32,
+    pub sole_world: [f32; 3],
+    pub skeleton_world: JointPose,
+    pub rig: FootLockRig,
+    pub probe: TerrainFootProbe,
+}
+
 /// Detect plants and retain their contacts before applying foot IK.
 #[derive(Clone, Debug)]
 pub struct FootPlantController {
@@ -47,6 +60,35 @@ impl FootPlantController {
     pub fn reset(&mut self) {
         self.detector.reset();
         self.lock.reset();
+    }
+
+    /// Query terrain, detect a plant and apply the retained contact.
+    pub fn update_on_terrain(
+        &mut self,
+        skeleton: &Skeleton,
+        pose: &mut [JointPose],
+        terrain: &TerrainCollision,
+        frame: TerrainPlantFrame,
+    ) -> Result<Option<IkResult>, String> {
+        let contact = probe_foot_contact(
+            skeleton,
+            pose,
+            frame.rig.chain,
+            terrain,
+            frame.skeleton_world,
+            frame.probe,
+        )?;
+        self.update_and_apply(
+            skeleton,
+            pose,
+            FootPlantFrame {
+                dt: frame.dt,
+                sole_world: frame.sole_world,
+                contact,
+                skeleton_world: frame.skeleton_world,
+                rig: frame.rig,
+            },
+        )
     }
 
     /// The sole sample must come from the pose before foot correction.
@@ -166,6 +208,110 @@ impl FootPlantDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn terrain_controller_keeps_contact_when_actor_moves() {
+        use gana_core::{HeightField, Joint, MeshAsset, Scene, SceneObject, TerrainAsset};
+        let field = HeightField::flat(5, 5, 1., 0.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Ground".into(),
+            transform: Default::default(),
+        });
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let skeleton = Skeleton::new(
+            (0_usize..3)
+                .map(|i| Joint {
+                    name: i.to_string(),
+                    parent: i.checked_sub(1),
+                    rest: JointPose {
+                        translation: if i == 0 { [0.; 3] } else { [1., 0., 0.] },
+                        ..Default::default()
+                    },
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut controller = FootPlantController::new(
+            FootPlantSettings {
+                enter_speed: 1.,
+                exit_speed: 2.,
+                enter_height: 0.1,
+                exit_height: 0.2,
+                enter_seconds: 0.,
+            },
+            FootLockSettings {
+                blend_in_seconds: 0.,
+                blend_out_seconds: 0.,
+            },
+        )
+        .unwrap();
+        let frame = TerrainPlantFrame {
+            dt: 0.1,
+            sole_world: [0., 0.05, 0.],
+            skeleton_world: JointPose {
+                translation: [-2., 0.05, 0.],
+                ..Default::default()
+            },
+            rig: FootLockRig {
+                chain: [0, 1, 2],
+                sole_up: [0., 1., 0.],
+                sole_height: 0.05,
+                pole: [0., 1., 0.],
+            },
+            probe: TerrainFootProbe {
+                up: 0.1,
+                down: 0.2,
+                sole_up: [0., 1., 0.],
+                sole_height: 0.05,
+                pole: [0., 1., 0.],
+                weight: 1.,
+                max_slope_degrees: 45.,
+                exclude: None,
+            },
+        };
+        let mut pose = skeleton.rest_pose();
+        assert!(controller
+            .update_on_terrain(&skeleton, &mut pose, &terrain, frame)
+            .unwrap()
+            .is_none());
+        assert!(controller
+            .update_on_terrain(&skeleton, &mut pose, &terrain, frame)
+            .unwrap()
+            .is_some());
+        pose = skeleton.rest_pose();
+        let moved = TerrainPlantFrame {
+            sole_world: [0.05, 0.05, 0.],
+            skeleton_world: JointPose {
+                translation: [-1.95, 0.05, 0.],
+                ..Default::default()
+            },
+            ..frame
+        };
+        let result = controller
+            .update_on_terrain(&skeleton, &mut pose, &terrain, moved)
+            .unwrap()
+            .unwrap();
+        assert!((result.end[0] + moved.skeleton_world.translation[0]).abs() < 1e-4);
+        let excluded = TerrainPlantFrame {
+            probe: TerrainFootProbe {
+                exclude: Some(1),
+                ..frame.probe
+            },
+            ..moved
+        };
+        assert!(controller
+            .update_on_terrain(&skeleton, &mut pose, &terrain, excluded)
+            .unwrap()
+            .is_none());
+    }
     #[test]
     fn controller_locks_detected_contact_and_rolls_back_failed_frames() {
         use gana_core::Joint;

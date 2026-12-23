@@ -1233,3 +1233,5 @@ FootLock can update its contact state and apply IK in one frame. Failed applicat
 The optional foot plant detector uses uncorrected world-space sole velocity and contact height with separate enter and exit thresholds. A dwell time delays acquisition, and missing contacts release the plant.
 
 FootPlantController combines detection, contact locking and IK. It uses the uncorrected sole position and restores detector and lock state if applying the frame fails.
+
+The foot plant controller can query cached terrain, detect a plant and apply the retained contact in one call. The sole sample comes from the uncorrected animation.
