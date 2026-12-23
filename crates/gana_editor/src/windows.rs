@@ -3411,7 +3411,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         render::draw(&preview.view, w, h, win.font);
                         let (time, duration) = preview.timeline();
-                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()));
+                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), preview.take_info());
                         if win.smoke && !win.painted {
                             if let Err(error) = preview.tick(0.1) {
                                 win.smoke_error = Some(error);
@@ -3420,7 +3420,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             mesh_buffer::update_dynamic(asset.id, &asset.mesh);
                             render::draw(&preview.view, w, h, win.font);
                             let (time, duration) = preview.timeline();
-                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()));
+                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), preview.take_info());
                         }
                         SwapBuffers(win.dc);
                         if render::pending_texture_uploads() { SetTimer(hwnd, 5, 16, 0); }
@@ -5341,7 +5341,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     .map(|i| [37, 32, 39, 27][i])
                     .or_else(|| {
                         crate::character_preview::transport_control_at(w, h, x, y)
-                            .map(|i| [189, 187, 76][i])
+                            .map(|i| [189, 187, 76, 188, 190][i])
                     })
             } else {
                 None

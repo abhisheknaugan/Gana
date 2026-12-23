@@ -25,9 +25,15 @@ pub fn timeline_rect(width: i32, height: i32) -> (i32, i32, i32, i32) {
     ((width - 332) / 2, height - 108, 330, 18)
 }
 
-pub fn transport_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 3] {
+pub fn transport_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 5] {
     let left = (width - 332) / 2;
-    std::array::from_fn(|i| (left + i as i32 * 84, height - 158, 78, 24))
+    [
+        (left, height - 158, 78, 24),
+        (left + 84, height - 158, 78, 24),
+        (left + 168, height - 158, 78, 24),
+        (left + 252, height - 158, 36, 24),
+        (left + 292, height - 158, 36, 24),
+    ]
 }
 
 pub fn transport_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize> {
@@ -74,6 +80,12 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    pub fn take_info(&self) -> (&str, usize, usize) {
+        match self.takes.get(self.take) {
+            Some(take) => (&take.name, self.take + 1, self.takes.len()),
+            None => ("Bind pose", 0, 0),
+        }
+    }
     pub fn looping(&self) -> bool {
         self.looping
     }
@@ -331,6 +343,8 @@ mod tests {
             .join("../../examples/assets/animated-character.gltf");
         let source = gana_assets::import_first_gltf_character(&path).unwrap();
         let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let (name, index, count) = preview.take_info();
+        assert!(!name.is_empty() && index == 1 && count >= 1);
         let (x, y, width, _) = timeline_rect(1000, 700);
         assert_eq!(timeline_fraction(1000, 700, x, y), Some(0.));
         assert_eq!(timeline_fraction(1000, 700, x + width - 1, y), Some(1.));

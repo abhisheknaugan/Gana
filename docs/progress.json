@@ -3033,6 +3033,11 @@
         "name": "Skeletal meshes",
         "checks": [
           {
+            "name": "Visible clip identity and frame buttons",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#preview_timeline_scrubs_and_steps_without_playing"
+          },
+          {
             "name": "Clickable character transport controls",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#preview_timeline_scrubs_and_steps_without_playing"

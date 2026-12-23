@@ -1125,3 +1125,5 @@ The character preview smoke test exercises seeking, stepping and speed changes b
 Press L in character preview to toggle looping. One-shot playback holds the final pose and restarts from the beginning when played again.
 
 Character preview provides clickable slower, faster and loop controls alongside the timeline. Keyboard shortcuts remain available.
+
+Character preview displays the selected take name and its position in the clip list. Click the frame-step buttons to move backward or forward by 1/30 second.

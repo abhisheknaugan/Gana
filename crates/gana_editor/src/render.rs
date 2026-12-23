@@ -3853,6 +3853,7 @@ pub fn draw_character_controls(
     base: u32,
     playing: bool,
     transport: (f64, f64, f64, bool),
+    take: (&str, usize, usize),
 ) {
     let (time, duration, speed, looping) = transport;
     unsafe {
@@ -3863,6 +3864,15 @@ pub fn draw_character_controls(
         glMatrixMode(MODELVIEW);
         glLoadIdentity();
     }
+    let (name, index, count) = take;
+    let short_name: String = name.chars().take(35).collect();
+    label(
+        base,
+        ((w - 332) / 2) as f32,
+        (h - 185) as f32,
+        &format!("{index}/{count}  {short_name}"),
+        0.95,
+    );
     for ((x, y, bw, bh), name) in crate::character_preview::transport_controls(w, h)
         .into_iter()
         .zip([
@@ -3873,6 +3883,8 @@ pub fn draw_character_controls(
             } else {
                 "Loop off [L]"
             },
+            "|<",
+            ">|",
         ])
     {
         rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
