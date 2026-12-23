@@ -47,6 +47,8 @@ pub struct TerrainFootProbe {
     pub sole_height: f32,
     pub pole: V,
     pub weight: f32,
+    /// Maximum accepted ground slope in degrees from world up.
+    pub max_slope_degrees: f32,
     pub exclude: Option<u64>,
 }
 
@@ -71,6 +73,7 @@ pub fn place_foot_on_terrain(
         || probe.sole_height < 0.
         || !probe.weight.is_finite()
         || !(0. ..=1.).contains(&probe.weight)
+        || !(0. ..=90.).contains(&probe.max_slope_degrees)
         || unit(probe.sole_up).is_none()
         || !probe.pole.iter().all(|v| v.is_finite())
     {
@@ -98,6 +101,9 @@ pub fn place_foot_on_terrain(
     else {
         return Ok(None);
     };
+    if hit.normal[1] + 1e-6 < probe.max_slope_degrees.to_radians().cos() {
+        return Ok(None);
+    }
     let inverse = skeleton_world.rotation.inverse();
     let placement = FootPlacement {
         contact: inverse.rotate_vector(sub(hit.position, skeleton_world.translation)),
@@ -434,6 +440,7 @@ mod tests {
             sole_height: 0.,
             pole: [0., 1., 0.],
             weight: 1.,
+            max_slope_degrees: 45.,
             exclude: None,
         };
         let rest = pose.clone();
@@ -457,5 +464,39 @@ mod tests {
         assert!(result.target_error < 1e-4);
         let world_foot = add(world.translation, world.rotation.rotate_vector(result.end));
         assert!(world_foot[1].abs() < 1e-4);
+        scene.objects[0].transform.rotation = [0., 0., 30.];
+        let slope = crate::TerrainCollision::new(&scene).unwrap();
+        pose = rest.clone();
+        assert!(place_foot_on_terrain(
+            &skeleton,
+            &mut pose,
+            [0, 1, 2],
+            &slope,
+            world,
+            TerrainFootProbe {
+                max_slope_degrees: 10.,
+                ..probe
+            }
+        )
+        .unwrap()
+        .is_none());
+        assert_eq!(pose, rest);
+        assert!(
+            place_foot_on_terrain(&skeleton, &mut pose, [0, 1, 2], &slope, world, probe)
+                .unwrap()
+                .is_some()
+        );
+        assert!(place_foot_on_terrain(
+            &skeleton,
+            &mut pose,
+            [0, 1, 2],
+            &slope,
+            world,
+            TerrainFootProbe {
+                max_slope_degrees: f32::NAN,
+                ..probe
+            }
+        )
+        .is_err());
     }
 }

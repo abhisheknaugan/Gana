@@ -1219,3 +1219,5 @@ Two-bone IK supports a weight from zero to one, blending solved local rotations 
 Foot placement accepts a skeleton-space ground contact, surface normal, sole direction and height. It blends the two-bone solve and aligns the foot to the normal. Ground queries and world-to-skeleton conversion remain caller-owned.
 
 Terrain foot placement probes vertically from the animated foot using cached terrain collision. It converts the contact and normal into skeleton space, supports object exclusion and leaves the pose unchanged on a miss. Skeleton transforms must have unit scale.
+
+Terrain foot probes reject contacts above a caller-specified world-space slope limit. Rejected contacts leave the pose unchanged.
