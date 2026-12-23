@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Rename session takes with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#session_take_rename_is_validated_and_undoable"
+          },
+          {
             "name": "Duplicate skeletal preview takes",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#duplicate_take_bakes_offsets_without_changing_source"

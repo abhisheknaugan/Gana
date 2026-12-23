@@ -1209,3 +1209,5 @@ Rotation channels can fit cubic tangents from neighboring keys. The fit aligns q
 Smooth fits cubic tangents for the selected joint in a session take. The operation is undoable and leaves the imported source unchanged.
 
 A duplicate take retains the source morph reference and bakes pending joint offsets into a new session-only skeletal clip. The original remains unchanged.
+
+Rename take edits the name of a session-only skeletal take and its exported clip. Names are validated and changes support undo and redo. Imported takes cannot be renamed here.

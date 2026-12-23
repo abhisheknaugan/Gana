@@ -3891,6 +3891,7 @@ pub struct CharacterControls<'a> {
     pub take: (&'a str, usize, usize),
     pub notice: Option<&'a str>,
     pub event_input: Option<&'a [u16]>,
+    pub editing_take_name: bool,
     pub events: &'a [gana_core::AnimationEvent],
     pub joint_keys: &'a [gana_core::Keyframe],
     pub selected_joint_key: Option<f32>,
@@ -3923,6 +3924,7 @@ pub fn draw_character_controls(
         take: (name, index, count),
         notice,
         event_input,
+        editing_take_name,
         events,
         joint_keys,
         selected_joint_key,
@@ -4016,6 +4018,10 @@ pub fn draw_character_controls(
     rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
     border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
     label(base, x as f32 + 3., y as f32 + 3., "Copy take", 0.95);
+    let (x, y, bw, bh) = crate::character_preview::animation_rename_control(w, h);
+    rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
+    border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
+    label(base, x as f32 + 3., y as f32 + 3., "Rename take", 0.95);
     for ((x, y, bw, bh), name) in crate::character_preview::offset_controls(w, h)
         .into_iter()
         .zip(["Save offsets", "Load offsets"])
@@ -4058,7 +4064,12 @@ pub fn draw_character_controls(
             ((w - 332) / 2) as f32,
             (h - 424) as f32,
             &format!(
-                "Event name: {} | Enter / Esc",
+                "{}: {} | Enter / Esc",
+                if editing_take_name {
+                    "Take name"
+                } else {
+                    "Event name"
+                },
                 text.chars().take(18).collect::<String>()
             ),
             0.95,

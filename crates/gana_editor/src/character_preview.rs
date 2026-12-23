@@ -154,6 +154,15 @@ pub fn animation_duplicate_at(width: i32, height: i32, x: i32, y: i32) -> bool {
     x >= left && x < left + w && y >= top && y < top + h
 }
 
+pub fn animation_rename_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
+    ((width - 332) / 2, height - 220, 100, 24)
+}
+
+pub fn animation_rename_at(width: i32, height: i32, x: i32, y: i32) -> bool {
+    let (left, top, w, h) = animation_rename_control(width, height);
+    x >= left && x < left + w && y >= top && y < top + h
+}
+
 pub fn loop_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 3] {
     let left = (width - 332) / 2;
     std::array::from_fn(|i| (left + i as i32 * 110, height - 310, 104, 24))
@@ -255,6 +264,11 @@ enum PreviewEdit {
         before: Box<gana_core::AnimationClip>,
         after: Box<gana_core::AnimationClip>,
     },
+    RenameTake {
+        clip: usize,
+        before: String,
+        after: String,
+    },
     Events {
         clip: usize,
         before: Vec<AnimationEvent>,
@@ -289,6 +303,7 @@ pub struct CharacterPreview {
     redo: Vec<PreviewEdit>,
     event_input: Option<Vec<u16>>,
     editing_event: Option<usize>,
+    editing_take_name: bool,
     selected_event: Option<usize>,
     playback_events: Vec<AnimationEvent>,
     event_log_visible: bool,
@@ -380,11 +395,27 @@ impl CharacterPreview {
         self.event_input.as_deref()
     }
 
+    pub fn editing_take_name(&self) -> bool {
+        self.editing_take_name
+    }
+
+    pub fn begin_take_rename(&mut self) -> Result<(), String> {
+        if !self.takes.get(self.take).is_some_and(|take| take.session) {
+            return Err("Only session takes can be renamed".into());
+        }
+        self.playing = false;
+        self.event_input = Some(self.takes[self.take].name.encode_utf16().collect());
+        self.editing_event = None;
+        self.editing_take_name = true;
+        Ok(())
+    }
+
     pub fn begin_event_input(&mut self) -> Result<(), String> {
         self.selected_clip()?;
         self.playing = false;
         self.event_input = Some(Vec::new());
         self.editing_event = None;
+        self.editing_take_name = false;
         Ok(())
     }
 
@@ -394,6 +425,7 @@ impl CharacterPreview {
             .ok_or("Seek to an event before renaming it")?;
         self.event_input = Some(self.events()[index].name.encode_utf16().collect());
         self.editing_event = Some(index);
+        self.editing_take_name = false;
         self.playing = false;
         Ok(())
     }
@@ -418,10 +450,26 @@ impl CharacterPreview {
             .take()
             .ok_or("No event name being edited")?;
         let editing = self.editing_event.take();
+        let renaming_take = std::mem::take(&mut self.editing_take_name);
         if commit {
-            let name = String::from_utf16(&input).map_err(|_| "Invalid event name")?;
+            let name = String::from_utf16(&input).map_err(|_| "Invalid name")?;
             let name = name.trim().to_string();
-            if let Some(index) = editing {
+            if renaming_take {
+                if name.is_empty() || name.len() > 256 {
+                    return Err("Take name must contain 1 to 256 UTF-8 bytes".into());
+                }
+                let clip = self.selected_clip()?;
+                let before = self.source.rig.clips[clip].name.clone();
+                if before != name {
+                    self.source.rig.clips[clip].name = name.clone();
+                    self.takes[self.take].name = name.clone();
+                    self.record_edit(PreviewEdit::RenameTake {
+                        clip,
+                        before,
+                        after: name,
+                    });
+                }
+            } else if let Some(index) = editing {
                 let mut events = self.event_document()?.events().to_vec();
                 events.get_mut(index).ok_or("Event no longer exists")?.name = name;
                 self.set_event_document(&AnimationEventDocument::new(events)?)?;
@@ -923,6 +971,7 @@ impl CharacterPreview {
             history.retain_mut(|edit| match edit {
                 PreviewEdit::Events { clip, .. }
                 | PreviewEdit::Keyed { clip, .. }
+                | PreviewEdit::RenameTake { clip, .. }
                 | PreviewEdit::RotationKeys { clip, .. }
                     if *clip == index =>
                 {
@@ -930,6 +979,7 @@ impl CharacterPreview {
                 }
                 PreviewEdit::Events { clip, .. }
                 | PreviewEdit::Keyed { clip, .. }
+                | PreviewEdit::RenameTake { clip, .. }
                 | PreviewEdit::RotationKeys { clip, .. } => {
                     if *clip > index {
                         *clip -= 1;
@@ -1067,6 +1117,27 @@ impl CharacterPreview {
     fn apply_edit(&mut self, edit: &PreviewEdit, after: bool) -> Result<(), String> {
         match edit {
             PreviewEdit::Joints(edits) => self.apply_joint_edits(edits, after),
+            PreviewEdit::RenameTake {
+                clip,
+                before,
+                after: next,
+            } => {
+                let take = self
+                    .takes
+                    .iter_mut()
+                    .find(|take| take.session && take.skeletal == Some(*clip))
+                    .ok_or("Session take no longer exists")?;
+                let source = self
+                    .source
+                    .rig
+                    .clips
+                    .get_mut(*clip)
+                    .ok_or("Animation clip no longer exists")?;
+                let name = if after { next } else { before };
+                source.name = name.clone();
+                take.name = name.clone();
+                Ok(())
+            }
             PreviewEdit::Keyed {
                 clip,
                 before,
@@ -1428,6 +1499,7 @@ impl CharacterPreview {
             redo: Vec::new(),
             event_input: None,
             editing_event: None,
+            editing_take_name: false,
             selected_event: None,
             playback_events: Vec::new(),
             event_log_visible: false,
@@ -1606,6 +1678,36 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_take_rename_is_validated_and_undoable() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        assert!(preview.begin_take_rename().is_err());
+        preview.duplicate_take().unwrap();
+        let before = preview.take_info().0.to_string();
+        preview.begin_take_rename().unwrap();
+        preview.finish_event_input(false).unwrap();
+        assert_eq!(preview.take_info().0, before);
+        preview.begin_take_rename().unwrap();
+        preview.event_input = Some("Walk variation".encode_utf16().collect());
+        preview.finish_event_input(true).unwrap();
+        assert_eq!(preview.take_info().0, "Walk variation");
+        assert_eq!(
+            preview.source.rig.clips[preview.selected_clip().unwrap()].name,
+            "Walk variation"
+        );
+        preview.undo_joint_edit().unwrap();
+        assert_eq!(preview.take_info().0, before);
+        preview.redo_joint_edit().unwrap();
+        assert_eq!(preview.take_info().0, "Walk variation");
+        preview.begin_take_rename().unwrap();
+        preview.event_input = Some(Vec::new());
+        assert!(preview.finish_event_input(true).is_err());
+        preview.remove_session_take().unwrap();
+        preview.undo_joint_edit().unwrap();
+    }
     #[test]
     fn duplicate_take_bakes_offsets_without_changing_source() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
