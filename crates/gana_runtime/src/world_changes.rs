@@ -523,6 +523,15 @@ mod tests {
         let layers_path = root.join("world.layers");
         layers.save(&layers_path).unwrap();
         let restored = crate::WorldChangeLayers::load(&layers_path, &bundle).unwrap();
+        let mut baked = restored.clone();
+        assert!(baked.bake_prefix(2, &bundle).is_err());
+        baked.bake_prefix(1, &bundle).unwrap();
+        assert_eq!(baked.layers().len(), 1);
+        assert_eq!(
+            baked.resolved().encode().unwrap(),
+            restored.resolved().encode().unwrap()
+        );
+        assert!(!baked.layers()[0].enabled());
         assert_eq!(restored.layers().len(), 2);
         assert!(!restored.layers()[1].enabled());
         assert_eq!(

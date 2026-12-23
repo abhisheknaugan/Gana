@@ -152,6 +152,22 @@ fn patch_cli_inspects_composes_and_applies_without_writing_on_conflict() {
             .layers()[0]
             .enabled()
     );
+    let baked_path = root.join("baked");
+    assert!(layers_cli(&[
+        &verb("bake"),
+        &bundle_path,
+        &layer_path,
+        &verb("1"),
+        &baked_path
+    ])
+    .status
+    .success());
+    let baked = gana_runtime::WorldChangeLayers::load(&baked_path, &bundle).unwrap();
+    assert!(baked.layers().is_empty());
+    assert_eq!(
+        baked.resolved().encode().unwrap(),
+        changed.encode().unwrap()
+    );
     let previous = std::fs::read(&output_path).unwrap();
     assert!(!cli(&[
         &verb("apply"),

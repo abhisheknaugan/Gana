@@ -2,7 +2,7 @@
 use gana_runtime::{WorldBundle, WorldChangeLayers};
 use std::{ffi::OsString, path::Path};
 
-const USAGE: &str = "Usage: gana_world_layers inspect BUNDLE LAYERS | resolve BUNDLE LAYERS OUTPUT | enable|disable BUNDLE LAYERS ID OUTPUT | move BUNDLE LAYERS ID INDEX OUTPUT";
+const USAGE: &str = "Usage: gana_world_layers inspect BUNDLE LAYERS | resolve BUNDLE LAYERS OUTPUT | enable|disable BUNDLE LAYERS ID OUTPUT | move BUNDLE LAYERS ID INDEX OUTPUT | bake BUNDLE LAYERS COUNT OUTPUT";
 
 fn run(args: &[OsString]) -> Result<(), String> {
     let command = args.first().and_then(|s| s.to_str()).ok_or(USAGE)?;
@@ -37,6 +37,15 @@ fn run(args: &[OsString]) -> Result<(), String> {
         ("resolve", [output]) => layers.resolved().save(Path::new(output))?,
         ("enable" | "disable", [layer_id, output]) => {
             layers.set_enabled(id(layer_id)?, command == "enable", &bundle)?;
+            layers.save(Path::new(output))?;
+        }
+        ("bake", [count, output]) => {
+            let count = count
+                .to_str()
+                .ok_or("Invalid layer count")?
+                .parse::<usize>()
+                .map_err(|_| "Invalid layer count")?;
+            layers.bake_prefix(count, &bundle)?;
             layers.save(Path::new(output))?;
         }
         ("move", [layer_id, index, output]) => {

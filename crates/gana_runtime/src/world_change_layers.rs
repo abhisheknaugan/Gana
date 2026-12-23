@@ -233,6 +233,23 @@ impl WorldChangeLayers {
         self.install(self.base.clone(), layers, bundle)
     }
 
+    /// Fold an enabled prefix into the base and remove those layers.
+    /// Disabled layers must be moved or enabled explicitly before baking.
+    pub fn bake_prefix(&mut self, count: usize, bundle: &WorldBundle) -> Result<(), String> {
+        if count == 0 || count > self.layers.len() {
+            return Err("Invalid world layer bake count".into());
+        }
+        if self.layers[..count].iter().any(|layer| !layer.enabled) {
+            return Err("Cannot bake disabled world layers".into());
+        }
+        let mut base = self.base.clone();
+        for layer in &self.layers[..count] {
+            base.apply_patch(&layer.patch, bundle)
+                .map_err(|e| format!("Layer {} ({}): {e}", layer.id, layer.name))?;
+        }
+        self.install(base, self.layers[count..].to_vec(), bundle)
+    }
+
     /// Rename a layer without changing its resolved overrides.
     pub fn rename(&mut self, id: u64, name: String) -> Result<(), String> {
         if !WorldChangeLayer::valid_name(&name) {

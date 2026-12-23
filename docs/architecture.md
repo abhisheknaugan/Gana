@@ -1477,3 +1477,5 @@ Live layer replacement checks the previous resolved overrides against the curren
 World layers can be renamed or have their patches replaced. Patch replacement validates downstream dependencies before committing the stack.
 
 The gana_world_layers binary can inspect, resolve, enable, disable and reorder saved layer stacks. It requires a world bundle to validate dependencies before writing output.
+
+An enabled prefix of world layers can be baked into the base. Baking rejects disabled layers in the prefix and validates the remaining stack before committing. The layer CLI exposes bake BUNDLE LAYERS COUNT OUTPUT.
