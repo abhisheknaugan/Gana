@@ -5,6 +5,8 @@ import math
 import statistics
 from pathlib import Path
 
+from compare_benchmarks import workload_signature
+
 
 
 def read_budget(path):
@@ -15,6 +17,7 @@ def read_budget(path):
             or data["minimum_runs"] < 1 or not isinstance(data.get("metrics"), dict)
             or not data["metrics"]):
         raise ValueError("Invalid budget profile")
+    workload_signature(data["workload"])
     for name, metric in data["metrics"].items():
         if not isinstance(metric, dict):
             raise ValueError(f"Invalid budget metric: {name}")
@@ -44,7 +47,7 @@ def check_budget(profile, machine, samples):
             raise ValueError(f"Machine label differs: {sample}")
         if "sample_count" in data:
             raise ValueError(f"Expected individual benchmark run: {sample}")
-        if data.get("workload") != profile["workload"]:
+        if workload_signature(data.get("workload")) != workload_signature(profile["workload"]):
             raise ValueError(f"Workload differs: {sample}")
         metrics = data.get("metrics")
         if not isinstance(metrics, dict) or metrics.keys() != values.keys():

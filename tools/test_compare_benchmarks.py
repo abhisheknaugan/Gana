@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from compare_benchmarks import check_workload, compare, read_metrics
+from compare_benchmarks import check_workload, compare, read_metrics, workload_signature
 
 
 class BenchmarkComparisonTests(unittest.TestCase):
@@ -39,6 +39,13 @@ class BenchmarkComparisonTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_workload(first, second)
             check_workload(first, first)
+
+    def test_workload_signature_preserves_types_and_rejects_nonfinite(self):
+        self.assertNotEqual(workload_signature({"size": True}), workload_signature({"size": 1}))
+        self.assertEqual(workload_signature({"a": 1, "b": 2}), workload_signature({"b": 2, "a": 1}))
+        for workload in ({}, {"size": float("nan")}, {"size": float("inf")}):
+            with self.assertRaises(ValueError):
+                workload_signature(workload)
 
     def test_machine_labels_must_match_when_present(self):
         with tempfile.TemporaryDirectory() as root:

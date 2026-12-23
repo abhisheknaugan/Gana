@@ -29,6 +29,15 @@ def parse_metrics(data):
     return result
 
 
+def workload_signature(workload):
+    if not isinstance(workload, dict) or not workload:
+        raise ValueError("Invalid benchmark workload")
+    try:
+        return json.dumps(workload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (ValueError, TypeError) as error:
+        raise ValueError("Invalid benchmark workload") from error
+
+
 def check_workload(baseline_path, candidate_path):
     def workload(path):
         data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
@@ -37,7 +46,7 @@ def check_workload(baseline_path, candidate_path):
         machine = data.get("machine")
         if "machine" in data and (not isinstance(machine, str) or not machine.strip() or machine != machine.strip()):
             raise ValueError("Invalid benchmark machine label")
-        return data["workload"], machine
+        return workload_signature(data["workload"]), machine
 
     old_workload, old_machine = workload(baseline_path)
     new_workload, new_machine = workload(candidate_path)

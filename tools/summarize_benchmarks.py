@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import statistics
 
-from compare_benchmarks import parse_metrics
+from compare_benchmarks import parse_metrics, workload_signature
 
 
 def summarize(paths, machine):
@@ -14,17 +14,22 @@ def summarize(paths, machine):
     if len(paths) < 2 or len(set(paths)) != len(paths):
         raise ValueError("At least two distinct sample files are required")
     workload = None
+    signature = None
     metadata = {}
     values = {}
     for path in paths:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict) or not isinstance(data.get("workload"), dict) or not data["workload"]:
             raise ValueError(f"Invalid workload: {path}")
+        if "sample_count" in data:
+            raise ValueError(f"Expected individual benchmark run: {path}")
         if "machine" in data and data["machine"] != machine:
             raise ValueError(f"Machine label differs: {path}")
+        current_signature = workload_signature(data["workload"])
         if workload is None:
             workload = data["workload"]
-        elif workload != data["workload"]:
+            signature = current_signature
+        elif signature != current_signature:
             raise ValueError(f"Workload differs: {path}")
         metrics = parse_metrics(data)
         if not metadata:
