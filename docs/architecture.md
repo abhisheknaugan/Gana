@@ -1457,3 +1457,5 @@ StreamedWorld installs external patches after checking expected overrides and re
 The world_edit_bench example measures synchronous edit and undo with preexisting overrides across a configurable number of cells. Run cargo run -p gana_runtime --release --example world_edit_bench -- 64 20. One Windows release run with 64 cells and 20 iterations measured 0.856 ms per edit and undo pair. The world is synthetic and no cells are resident during timing.
 
 World patches can be saved and loaded in a versioned text format. Both override documents are bounded and validated. Decoding rejects unchanged entries and unsupported formats. Applying a loaded patch still checks expected values and cell coverage.
+
+WorldChangePatch::then composes sequential changes, rejects incompatible overlapping values and removes changes that cancel. Cancelled entries no longer carry a precondition. Composition enforces file and change limits.

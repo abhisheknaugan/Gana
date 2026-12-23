@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "World patch composition",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_change_patch.rs#then"
+          },
+          {
             "name": "Versioned world patch files",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_patch.rs#decode"

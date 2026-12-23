@@ -62,6 +62,11 @@ impl WorldChangePatch {
                     .insert(id, value.clone());
             }
         }
+        if before.transforms.values().map(BTreeMap::len).sum::<usize>() > MAX_CHANGES
+            || after.transforms.values().map(BTreeMap::len).sum::<usize>() > MAX_CHANGES
+        {
+            return Err("World patch exceeds the change limit".into());
+        }
         let text = format!(
             "{PATCH_HEADER}\n{}{AFTER_MARKER}\n{}",
             before.encode()?,
@@ -123,6 +128,29 @@ impl WorldChangePatch {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Compose two sequential patches, rejecting incompatible intermediate values.
+    pub fn then(&self, next: &Self) -> Result<Self, String> {
+        let mut result = self.clone();
+        for (&key, (before, after)) in &next.entries {
+            if let Some((_, intermediate)) = result.entries.get(&key) {
+                if intermediate != before {
+                    return Err(format!("Incompatible world patches for object {}", key.1));
+                }
+            }
+            let original = result
+                .entries
+                .get(&key)
+                .map_or_else(|| before.clone(), |(original, _)| original.clone());
+            if &original == after {
+                result.entries.remove(&key);
+            } else {
+                result.entries.insert(key, (original, after.clone()));
+            }
+        }
+        result.encode()?;
+        Ok(result)
     }
 
     pub fn inverse(&self) -> Self {
@@ -188,6 +216,29 @@ impl WorldChanges {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sequential_patches_compose_and_cancel() {
+        let a = WorldChanges::default();
+        let b = WorldChanges::decode("gana-world-changes 2\ntransform 0 0 1 1 2 1 0 0 0 1 1 1\n")
+            .unwrap();
+        let c = WorldChanges::decode("gana-world-changes 2\ntransform 0 0 1 1 3 1 0 0 0 1 1 1\ntransform 1 0 2 11 2 1 0 0 0 1 1 1\n").unwrap();
+        let ab = WorldChangePatch::between(&a, &b);
+        let bc = WorldChangePatch::between(&b, &c);
+        let ac = WorldChangePatch::between(&a, &c);
+        assert_eq!(
+            ab.then(&bc).unwrap().encode().unwrap(),
+            ac.encode().unwrap()
+        );
+        assert!(ab.then(&ab.inverse()).unwrap().is_empty());
+        assert!(ab.then(&ac).is_err());
+        let independent = WorldChangePatch::between(
+            &a,
+            &WorldChanges::decode("gana-world-changes 2\ntransform 1 0 2 11 2 1 0 0 0 1 1 1\n")
+                .unwrap(),
+        );
+        assert_eq!(ab.then(&independent).unwrap().len(), 2);
+    }
 
     #[test]
     fn patch_documents_round_trip_and_reject_ambiguous_input() {
