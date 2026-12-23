@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Verify runtime material texture sampling on Windows",
+            "status": "done",
+            "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"
+          },
+          {
             "name": "Bind runtime material texture units",
             "status": "done",
             "evidence": "crates/gana_runtime/src/gl_texture_device.rs#binds_material_units_and_clears_missing_maps"

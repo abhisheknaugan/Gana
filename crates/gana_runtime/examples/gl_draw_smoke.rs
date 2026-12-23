@@ -2,14 +2,15 @@
 #[cfg(windows)]
 mod windows {
     use gana_core::{
-        Affine, HeightField, Mesh, MeshAsset, Scene, SceneObject, TerrainAsset, Transform,
-        VegetationLod, VegetationMeshBinding, VegetationProfile, VegetationSettings,
+        Affine, HeightField, Material, Mesh, MeshAsset, Scene, SceneObject, TerrainAsset, Texture,
+        Transform, VegetationLod, VegetationMeshBinding, VegetationProfile, VegetationSettings,
         VegetationSpecies,
     };
     use gana_runtime::{
         pack_instance_updates, submit_instance_updates, GlDrawApi, GlInstanceApi, GlInstanceDevice,
-        GlInstancedDraw, GlMeshDevice, GlVegetationRenderer, InstanceBufferDevice,
-        InstanceBufferKey, InstanceUploadTracker, MeshDrawData, RenderBatch, RenderInstance,
+        GlInstancedDraw, GlMeshDevice, GlTextureApi, GlTextureDevice, GlVegetationRenderer,
+        InstanceBufferDevice, InstanceBufferKey, InstanceUploadTracker, MeshDrawData, RenderBatch,
+        RenderInstance,
     };
     use std::ffi::c_void;
     type Handle = *mut c_void;
@@ -75,6 +76,21 @@ mod windows {
         fn wglDeleteContext(context: Handle) -> i32;
         fn wglGetProcAddress(name: *const u8) -> *const c_void;
         fn glGetError() -> u32;
+        fn glGenTextures(n: i32, names: *mut u32);
+        fn glDeleteTextures(n: i32, names: *const u32);
+        fn glBindTexture(target: u32, name: u32);
+        fn glTexImage2D(
+            target: u32,
+            level: i32,
+            internal: i32,
+            width: i32,
+            height: i32,
+            border: i32,
+            format: u32,
+            ty: u32,
+            pixels: *const c_void,
+        );
+        fn glTexParameteri(target: u32, parameter: u32, value: i32);
         fn glViewport(x: i32, y: i32, w: i32, h: i32);
         fn glClearColor(r: f32, g: f32, b: f32, a: f32);
         fn glClear(mask: u32);
@@ -239,8 +255,8 @@ mod windows {
         );
         let uniform_int = proc!("glUniform1i", unsafe extern "system" fn(i32, i32));
         let sources: [(u32, &[u8]); 2] = [
-            (0x8b31, b"#version 330\nlayout(location=0) in vec3 p; layout(location=3) in mat4 model; uniform int mode; void main(){vec4 w=model*vec4(p,1); gl_Position=mode==1?vec4(w.x*0.08,w.z*0.08,0,1):w;}"),
-            (0x8b30, b"#version 330\nout vec4 color; void main(){color=vec4(1,0,0,1);}"),
+            (0x8b31, b"#version 330\nlayout(location=0) in vec3 p; layout(location=2) in vec2 texcoord; out vec2 uv; layout(location=3) in mat4 model; uniform int mode; void main(){uv=texcoord; vec4 w=model*vec4(p,1); gl_Position=mode==1?vec4(w.x*0.08,w.z*0.08,0,1):w;}"),
+            (0x8b30, b"#version 330\nin vec2 uv; uniform int mode; uniform sampler2D base_map; out vec4 color; void main(){color=mode==2?texture(base_map,uv):vec4(1,0,0,1);}"),
         ];
         let program = unsafe { create_program() };
         for (kind, source) in sources {
@@ -463,6 +479,65 @@ mod windows {
             return Err("Vegetation resources were not released".into());
         }
         drop(vegetation);
+        let textured = Mesh::new(
+            vec![[-0.6, -0.6, 0.], [0.6, -0.6, 0.], [0., 0.6, 0.]],
+            vec![[0, 1, 2]],
+        )?
+        .with_materials(vec![Material::default()], vec![0])?
+        .with_textures(
+            vec![[0.; 2]; 3],
+            vec![Texture::new(1, 1, vec![0, 255, 0, 255])?],
+            vec![Some(0)],
+        )?;
+        meshes.upload(2, &MeshDrawData::from_mesh(&textured)?)?;
+        let textured_batches = [RenderBatch {
+            mesh: 2,
+            material: None,
+            mirrored: false,
+            instances: vec![RenderInstance {
+                object: 1,
+                world: Affine::from_transform(&Transform::default()),
+            }],
+        }];
+        let updates = InstanceUploadTracker::default().update(&textured_batches);
+        submit_instance_updates(
+            &mut instances,
+            &pack_instance_updates(&textured_batches, &updates)?,
+        )?;
+        let texture_api = GlTextureApi {
+            gen_textures: glGenTextures,
+            delete_textures: glDeleteTextures,
+            bind_texture: glBindTexture,
+            tex_image_2d: glTexImage2D,
+            tex_parameter_i: glTexParameteri,
+            active_texture: proc!("glActiveTexture", unsafe extern "system" fn(u32)),
+            get_error: glGetError,
+        };
+        let mut textures = unsafe { GlTextureDevice::new(texture_api, 1024) };
+        unsafe {
+            uniform_int(uniform_location(program, c"mode".as_ptr().cast()), 2);
+            glClear(0x4000);
+        }
+        draw.draw_batches(
+            &meshes,
+            &instances,
+            &textured_batches,
+            |_, range, material| {
+                textures.bind_surface(
+                    &textured,
+                    gana_runtime::resolve_render_surface(&textured, range.material, material),
+                )?;
+                Ok(())
+            },
+        )?;
+        let mut pixel = [0u8; 4];
+        unsafe {
+            glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+        }
+        if pixel[1] < 200 || pixel[0] > 20 || pixel[2] > 20 {
+            return Err(format!("Material texture readback failed: {pixel:?}"));
+        }
+        textures.unbind_surface()?;
         unsafe {
             use_program(0);
             delete_program(program);

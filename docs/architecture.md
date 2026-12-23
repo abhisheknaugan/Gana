@@ -1595,3 +1595,5 @@ SurfaceTextureSet resolves material images into color, normal and data usage key
 GlTextureDevice owns budgeted complete mip chains. Color uses sRGB storage while normal and data maps use linear storage. Failed uploads leave existing entries intact.
 
 GlTextureDevice binds the five material maps in a fixed order, clears absent maps and restores active unit zero. Failed uploads may remain cached for retry.
+
+The WGL draw smoke uploads and binds a green material texture and verifies the sampled pixel through readback.
