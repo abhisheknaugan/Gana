@@ -142,6 +142,14 @@ impl WorldChanges {
         self.transforms.keys().copied()
     }
 
+    /// Cells whose overrides or recorded source transforms differ.
+    pub fn differing_cells(&self, other: &Self) -> std::collections::BTreeSet<CellCoord> {
+        self.changed_cells()
+            .chain(other.changed_cells())
+            .filter(|cell| self.transforms.get(cell) != other.transforms.get(cell))
+            .collect()
+    }
+
     pub fn transform(&self, cell: CellCoord, object: u64) -> Option<&Transform> {
         self.transforms
             .get(&cell)?
@@ -539,6 +547,30 @@ mod tests {
             .edit_world_transforms(&mut live_history, &[(second, 999, moved)])
             .is_err());
         assert_eq!(live_history.depths(), (1, 0));
+        live.edit_world_transforms(&mut live_history, &[(second, 2, second_moved)])
+            .unwrap();
+        let second_base = bundle.store.load(second).unwrap();
+        let mut damaged_second = second_base.clone();
+        damaged_second
+            .objects
+            .iter_mut()
+            .find(|o| o.id == 2)
+            .unwrap()
+            .transform
+            .position[1] = 9.;
+        bundle.store.save(second, &damaged_second).unwrap();
+        // An unrelated cell does not need to be read for a live edit.
+        let first_again = Transform {
+            position: [1., 5., 1.],
+            ..Default::default()
+        };
+        live.edit_world_transforms(&mut live_history, &[(first, 1, first_again)])
+            .unwrap();
+        assert!(live.undo_world_edit(&mut live_history).unwrap());
+        assert!(live.undo_world_edit(&mut live_history).unwrap());
+        assert!(live.redo_world_edit(&mut live_history).is_err());
+        bundle.store.save(second, &second_base).unwrap();
+        assert!(live.redo_world_edit(&mut live_history).unwrap());
         live.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }

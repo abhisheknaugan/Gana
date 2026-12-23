@@ -1445,3 +1445,5 @@ WorldChangeHistory::set_world_transforms stages edits across cells as one undoab
 Single-cell transform edits stage only that cell's overrides. The global change limit remains enforced before committing the validated cell, reducing copying when editing many cells.
 
 StreamedWorld can apply grouped edits, undo and redo with a shared history. The history and change set are staged until the live refresh succeeds. A failed refresh preserves both, and unchanged edits avoid refreshing.
+
+Live history transactions compare override sets and refresh only affected cells. Explicit replace_changes still validates the full change set. Pending loads are cancelled when the active change set changes. Unrelated on-disk changes are detected when those cells are next affected or loaded.

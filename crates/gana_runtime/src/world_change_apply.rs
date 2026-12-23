@@ -21,7 +21,11 @@ impl StreamedWorld {
             *history = next_history;
             return Ok(true);
         }
-        self.replace_changes(next_changes)?;
+        let affected = match self.changes.as_deref() {
+            Some(previous) => previous.differing_cells(&next_changes),
+            None => next_changes.changed_cells().collect(),
+        };
+        self.replace_changes_selected(next_changes, Some(affected))?;
         *history = next_history;
         Ok(true)
     }
@@ -57,6 +61,15 @@ impl StreamedWorld {
     /// This explicitly reads changed files on the calling thread. Pending loads
     /// are discarded so results from the previous change set cannot be installed.
     pub fn replace_changes(&mut self, changes: WorldChanges) -> Result<(), String> {
+        self.replace_changes_selected(changes, None)
+    }
+
+    // Incremental history edits only need to reload cells whose overrides changed.
+    fn replace_changes_selected(
+        &mut self,
+        changes: WorldChanges,
+        selected: Option<BTreeSet<CellCoord>>,
+    ) -> Result<(), String> {
         changes.validate_catalog(&self.catalog)?;
         let mut cells: BTreeSet<_> = changes.changed_cells().collect();
         if let Some(old) = &self.changes {
@@ -64,6 +77,9 @@ impl StreamedWorld {
                 old.changed_cells()
                     .filter(|cell| self.cells.contains_key(cell)),
             );
+        }
+        if let Some(selected) = selected {
+            cells = selected;
         }
         let mut replacements = Vec::new();
         let mut memory = self.resident_estimated_bytes();
