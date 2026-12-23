@@ -23,6 +23,16 @@ pub struct FootLockRig {
     pub pole: [f32; 3],
 }
 
+/// Inputs for one animation frame of foot locking.
+#[derive(Clone, Copy, Debug)]
+pub struct FootLockFrame {
+    pub dt: f32,
+    pub planted: bool,
+    pub contact: Option<FootContact>,
+    pub skeleton_world: JointPose,
+    pub rig: FootLockRig,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FootLockSettings {
     pub blend_in_seconds: f32,
@@ -66,6 +76,25 @@ impl FootLock {
         self.phase = Phase::Free;
         self.contact = None;
         self.weight = 0.;
+    }
+
+    /// Update the lock and apply it to the pose as one operation.
+    /// Failed application leaves both the lock and pose unchanged.
+    pub fn update_and_apply(
+        &mut self,
+        skeleton: &Skeleton,
+        pose: &mut [JointPose],
+        frame: FootLockFrame,
+    ) -> Result<Option<IkResult>, String> {
+        let previous = self.clone();
+        self.update(frame.dt, frame.planted, frame.contact)?;
+        match self.apply(skeleton, pose, frame.skeleton_world, frame.rig) {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                *self = previous;
+                Err(error)
+            }
+        }
     }
 
     /// Apply the current world-space anchor to a skeleton with a rigid world transform.
@@ -214,6 +243,30 @@ mod tests {
             .apply(&skeleton, &mut pose, JointPose::default(), rig)
             .unwrap()
             .is_none());
+        let frame = FootLockFrame {
+            dt: 0.1,
+            planted: true,
+            contact: Some(contact),
+            skeleton_world: invalid,
+            rig,
+        };
+        assert!(lock.update_and_apply(&skeleton, &mut pose, frame).is_err());
+        assert_eq!(pose, before);
+        assert!(lock
+            .apply(&skeleton, &mut pose, JointPose::default(), rig)
+            .unwrap()
+            .is_none());
+        assert!(lock
+            .update_and_apply(
+                &skeleton,
+                &mut pose,
+                FootLockFrame {
+                    skeleton_world: JointPose::default(),
+                    ..frame
+                }
+            )
+            .unwrap()
+            .is_some());
     }
 
     #[test]

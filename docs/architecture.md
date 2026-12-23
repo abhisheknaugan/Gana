@@ -1227,3 +1227,5 @@ Foot locks retain a normalized world-space contact while planted and blend in an
 A foot lock can apply its retained world contact to a configured two-bone chain as the actor moves. The caller provides a unit-scale skeleton-to-world transform and a skeleton-space pole.
 
 Terrain foot probing can return a world-space contact without changing the pose. The contact can be passed to a foot lock before applying IK.
+
+FootLock can update its contact state and apply IK in one frame. Failed application restores the previous lock and leaves the pose unchanged.
