@@ -4525,6 +4525,18 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if reused.1 <= before.1 || changed.2 <= reused.2 || moved_different > (width as usize * height as usize / 2000).max(10) {
                             win.smoke_error = Some("Instance cache did not reuse or correctly update transforms".into());
                         }
+                        if std::env::args().any(|a| a == "--instancing-cube-smoke-test") {
+                            let before = instancing::cached_buffers();
+                            let objects = std::mem::take(&mut win.editor.scene.objects);
+                            render::draw(&win.editor, w, h, win.font);
+                            let after = instancing::cached_buffers();
+                            win.editor.scene.objects = objects;
+                            render::draw(&win.editor, w, h, win.font);
+                            println!("Instance cleanup smoke test -- {before} buffers before, {after} after");
+                            if before == 0 || after != 0 {
+                                win.smoke_error = Some("Removed scene meshes retained instance buffers".into());
+                            }
+                        }
                     }
                     SwapBuffers(win.dc);
                     if render::pending_texture_uploads() {

@@ -1039,3 +1039,5 @@ Opaque built-in cubes also share instanced shadow submissions.
 The instancing benchmark alternates draw modes and reports synchronized frame-time percentiles.
 
 Instancing diagnostics distinguish shadow submissions within per-frame totals.
+
+Instance buffers are released when their source mesh leaves the scene. Remaining buffers are still subject to the cache budget.

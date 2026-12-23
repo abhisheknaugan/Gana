@@ -3,7 +3,7 @@ use crate::{mesh_buffer::Run, native::*};
 use gana_core::{Affine, Material, MeshAsset};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::c_void,
 };
 
@@ -105,6 +105,27 @@ pub fn begin_frame() {
 
 pub fn frame_stats() -> FrameStats {
     FRAME.get()
+}
+pub fn cached_buffers() -> usize {
+    STATE.with(|state| state.borrow().batches.len())
+}
+
+/// Release instance buffers whose source meshes no longer belong to the scene.
+pub fn retain(ids: &HashSet<u64>) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let api = state.api.flatten();
+        state.batches.retain(|key, batch| {
+            if ids.contains(&key.0) {
+                true
+            } else {
+                if let Some(api) = api {
+                    unsafe { (api.delete)(1, &batch.buffer) };
+                }
+                false
+            }
+        });
+    });
 }
 
 pub fn force_off(off: bool) {

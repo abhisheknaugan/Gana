@@ -1987,14 +1987,27 @@ fn retain_resources(e: &Editor, terrain: &BTreeMap<usize, Vec<gana_core::MeshAss
             }
         })
     });
-    mesh_buffer::retain(
-        e.render_scene(),
-        terrain
-            .values()
-            .flatten()
-            .map(|asset| asset.id)
-            .chain([cube_asset().id]),
-    );
+    let cube = e
+        .render_scene()
+        .objects
+        .iter()
+        .any(|object| object.mesh.is_none())
+        .then(|| cube_asset().id);
+    let extra: Vec<_> = terrain
+        .values()
+        .flatten()
+        .map(|asset| asset.id)
+        .chain(cube)
+        .collect();
+    mesh_buffer::retain(e.render_scene(), extra.iter().copied());
+    let ids: HashSet<_> = e
+        .render_scene()
+        .assets
+        .iter()
+        .map(|asset| asset.id)
+        .chain(extra)
+        .collect();
+    instancing::retain(&ids);
 }
 
 thread_local! {

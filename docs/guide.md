@@ -372,3 +372,5 @@ The cube instancing smoke test compares both shadow and viewport output against 
 Run cargo run -p gana_editor -- --instancing-cube-bench for alternating warmed cube draws with synchronized p50 and p95 frame timings. Use a release build for performance comparisons.
 
 Viewport diagnostics show submitted instances and draws, including shadow submissions. Counts reset for each viewport draw.
+
+The cube instancing smoke test also checks that removing scene objects releases their instance buffers.
