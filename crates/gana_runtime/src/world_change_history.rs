@@ -1,12 +1,13 @@
 use super::{TransformOverride, WorldChanges};
 use crate::WorldBundle;
 use gana_core::{CellCoord, Transform};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const MAX_HISTORY_ITEMS: usize = 100_000;
 
 #[derive(Clone)]
 struct Item {
+    cell: CellCoord,
     object: u64,
     before: Option<TransformOverride>,
     after: Option<TransformOverride>,
@@ -14,7 +15,6 @@ struct Item {
 
 #[derive(Clone)]
 struct Edit {
-    cell: CellCoord,
     items: Vec<Item>,
 }
 
@@ -101,14 +101,60 @@ impl WorldChangeHistory {
             .filter_map(|(object, before)| {
                 let after = Self::get(changes, cell, object);
                 (before != after).then_some(Item {
+                    cell,
                     object,
                     before,
                     after,
                 })
             })
             .collect();
+        self.record(items);
+        Ok(())
+    }
+
+    /// Apply transforms across cells as one atomic, undoable operation.
+    pub fn set_world_transforms(
+        &mut self,
+        changes: &mut WorldChanges,
+        bundle: &WorldBundle,
+        updates: &[(CellCoord, u64, Transform)],
+    ) -> Result<(), String> {
+        if updates.len() > MAX_HISTORY_ITEMS {
+            return Err("World edit exceeds the history item limit".into());
+        }
+        let mut groups: BTreeMap<CellCoord, Vec<(u64, Transform)>> = BTreeMap::new();
+        for (cell, object, transform) in updates {
+            groups
+                .entry(*cell)
+                .or_default()
+                .push((*object, transform.clone()));
+        }
+        let mut staged = changes.clone();
+        let mut items = Vec::new();
+        for (cell, group) in groups {
+            let base = bundle.store.load(cell)?;
+            staged.set_transforms(&bundle.catalog, cell, &base, &group)?;
+            for (object, _) in group {
+                let before = Self::get(changes, cell, object);
+                let after = Self::get(&staged, cell, object);
+                if before != after {
+                    items.push(Item {
+                        cell,
+                        object,
+                        before,
+                        after,
+                    });
+                }
+            }
+        }
+        *changes = staged;
+        self.record(items);
+        Ok(())
+    }
+
+    fn record(&mut self, items: Vec<Item>) {
         if items.is_empty() {
-            return Ok(());
+            return;
         }
         self.redo.clear();
         let mut item_count: usize = self.undo.iter().map(|edit| edit.items.len()).sum();
@@ -119,8 +165,7 @@ impl WorldChangeHistory {
                 break;
             }
         }
-        self.undo.push_back(Edit { cell, items });
-        Ok(())
+        self.undo.push_back(Edit { items });
     }
 
     fn apply(
@@ -129,23 +174,30 @@ impl WorldChangeHistory {
         edit: &Edit,
         reverse: bool,
     ) -> Result<(), String> {
+        let mut cells = BTreeSet::new();
         for item in &edit.items {
             let expected = if reverse { &item.after } else { &item.before };
-            if Self::get(changes, edit.cell, item.object) != *expected {
+            if Self::get(changes, item.cell, item.object) != *expected {
                 return Err("World change history conflicts with current edits".into());
             }
+            cells.insert(item.cell);
         }
-        let mut base = bundle.store.load(edit.cell)?;
         for item in &edit.items {
             let replacement = if reverse { &item.before } else { &item.after };
-            Self::put(changes, edit.cell, item.object, replacement.clone());
+            Self::put(changes, item.cell, item.object, replacement.clone());
         }
-        if let Err(error) = changes.apply_to_cell(&bundle.catalog, edit.cell, &mut base) {
-            for item in &edit.items {
-                let original = if reverse { &item.after } else { &item.before };
-                Self::put(changes, edit.cell, item.object, original.clone());
+        for cell in cells {
+            let validation = bundle
+                .store
+                .load(cell)
+                .and_then(|mut base| changes.apply_to_cell(&bundle.catalog, cell, &mut base));
+            if let Err(error) = validation {
+                for item in &edit.items {
+                    let original = if reverse { &item.after } else { &item.before };
+                    Self::put(changes, item.cell, item.object, original.clone());
+                }
+                return Err(error);
             }
-            return Err(error);
         }
         Ok(())
     }

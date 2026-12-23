@@ -382,6 +382,87 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     #[test]
+    fn cross_cell_history_is_atomic_and_detects_conflicts() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-cross-cell-{nonce}"));
+        let scene = Scene {
+            objects: [[1., 0., 1.], [21., 0., 1.]]
+                .into_iter()
+                .enumerate()
+                .map(|(i, position)| SceneObject {
+                    id: i as u64 + 1,
+                    parent: None,
+                    mesh: None,
+                    material: None,
+                    name: format!("Object {i}"),
+                    transform: Transform {
+                        position,
+                        ..Default::default()
+                    },
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let bundle = WorldBundle::export_new(&root, &scene, 10.).unwrap();
+        let first = CellCoord { x: 0, z: 0 };
+        let second = CellCoord { x: 2, z: 0 };
+        let moved = Transform {
+            position: [1., 3., 1.],
+            ..Default::default()
+        };
+        let second_moved = Transform {
+            position: [21., 3., 1.],
+            ..Default::default()
+        };
+        let mut changes = WorldChanges::default();
+        let mut history = WorldChangeHistory::new(4).unwrap();
+        let empty = changes.encode().unwrap();
+        assert!(history
+            .set_world_transforms(
+                &mut changes,
+                &bundle,
+                &[(first, 1, moved.clone()), (second, 999, moved.clone())]
+            )
+            .is_err());
+        assert_eq!(changes.encode().unwrap(), empty);
+        assert_eq!(history.depths(), (0, 0));
+        history
+            .set_world_transforms(
+                &mut changes,
+                &bundle,
+                &[(first, 1, moved.clone()), (second, 2, second_moved.clone())],
+            )
+            .unwrap();
+        assert_eq!(history.depths(), (1, 0));
+        let edited = changes.encode().unwrap();
+        assert!(history.undo(&mut changes, &bundle).unwrap());
+        assert_eq!(changes.encode().unwrap(), empty);
+        assert!(history.redo(&mut changes, &bundle).unwrap());
+        assert_eq!(changes.encode().unwrap(), edited);
+        let base = bundle.store.load(second).unwrap();
+        changes
+            .set_transform(
+                &bundle.catalog,
+                second,
+                &base,
+                2,
+                Transform {
+                    position: [21., 4., 1.],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let conflicting = changes.encode().unwrap();
+        assert!(history.undo(&mut changes, &bundle).is_err());
+        assert_eq!(changes.encode().unwrap(), conflicting);
+        assert_eq!(history.depths(), (1, 0));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn persistent_transforms_survive_streaming_and_reject_unsafe_moves() {
         let nonce = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)

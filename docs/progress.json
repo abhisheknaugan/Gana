@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Atomic cross-cell transform history",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_change_history.rs#set_world_transforms"
+          },
+          {
             "name": "Bounded grouped history storage",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_history.rs#depths"
