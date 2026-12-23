@@ -3392,6 +3392,11 @@
         "name": "Inverse kinematics",
         "checks": [
           {
+            "name": "World-space terrain foot probes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/ik.rs#terrain_foot_probe_converts_world_space_and_preserves_misses"
+          },
+          {
             "name": "Ground contact foot placement",
             "status": "done",
             "evidence": "crates/gana_runtime/src/ik.rs#foot_placement_aligns_sole_to_slope_and_is_atomic"

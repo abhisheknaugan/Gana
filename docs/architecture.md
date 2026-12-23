@@ -1217,3 +1217,5 @@ The Takes panel lists imported and session takes in pages of eight. Selecting a 
 Two-bone IK supports a weight from zero to one, blending solved local rotations into the input pose and reporting the resulting target error. Invalid requests leave the pose unchanged.
 
 Foot placement accepts a skeleton-space ground contact, surface normal, sole direction and height. It blends the two-bone solve and aligns the foot to the normal. Ground queries and world-to-skeleton conversion remain caller-owned.
+
+Terrain foot placement probes vertically from the animated foot using cached terrain collision. It converts the contact and normal into skeleton space, supports object exclusion and leaves the pose unchanged on a miss. Skeleton transforms must have unit scale.

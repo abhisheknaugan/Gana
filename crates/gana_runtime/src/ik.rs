@@ -38,6 +38,78 @@ pub struct FootPlacement {
     pub weight: f32,
 }
 
+/// Probe settings for terrain-based foot placement. Pole and sole direction use skeleton and foot space respectively.
+#[derive(Clone, Copy, Debug)]
+pub struct TerrainFootProbe {
+    pub up: f32,
+    pub down: f32,
+    pub sole_up: V,
+    pub sole_height: f32,
+    pub pole: V,
+    pub weight: f32,
+    pub exclude: Option<u64>,
+}
+
+/// Probe vertically from the current foot in world space and place it on cached terrain.
+/// The skeleton-to-world transform must have unit scale. A miss leaves the pose unchanged.
+pub fn place_foot_on_terrain(
+    skeleton: &Skeleton,
+    pose: &mut [JointPose],
+    chain: [usize; 3],
+    terrain: &crate::TerrainCollision,
+    skeleton_world: JointPose,
+    probe: TerrainFootProbe,
+) -> Result<Option<IkResult>, String> {
+    skeleton_world.validate()?;
+    if skeleton_world.scale.iter().any(|v| (*v - 1.).abs() > 1e-5)
+        || !probe.up.is_finite()
+        || !probe.down.is_finite()
+        || probe.up < 0.
+        || probe.down < 0.
+        || !(probe.up + probe.down).is_finite()
+        || !probe.sole_height.is_finite()
+        || probe.sole_height < 0.
+        || !probe.weight.is_finite()
+        || !(0. ..=1.).contains(&probe.weight)
+        || unit(probe.sole_up).is_none()
+        || !probe.pole.iter().all(|v| v.is_finite())
+    {
+        return Err("Invalid terrain foot probe".into());
+    }
+    let [root, middle, end] = chain;
+    let joints = skeleton.joints();
+    if root >= joints.len()
+        || middle >= joints.len()
+        || end >= joints.len()
+        || joints[middle].parent != Some(root)
+        || joints[end].parent != Some(middle)
+    {
+        return Err("Invalid two bone chain".into());
+    }
+    let global = skeleton.global_pose(pose)?;
+    let foot = add(
+        skeleton_world.translation,
+        skeleton_world
+            .rotation
+            .rotate_vector(global[end].translation),
+    );
+    let origin = add(foot, [0., probe.up, 0.]);
+    let Some(hit) = terrain.raycast(origin, [0., -1., 0.], probe.up + probe.down, probe.exclude)?
+    else {
+        return Ok(None);
+    };
+    let inverse = skeleton_world.rotation.inverse();
+    let placement = FootPlacement {
+        contact: inverse.rotate_vector(sub(hit.position, skeleton_world.translation)),
+        normal: inverse.rotate_vector(hit.normal),
+        sole_up: probe.sole_up,
+        sole_height: probe.sole_height,
+        pole: probe.pole,
+        weight: probe.weight,
+    };
+    place_foot(skeleton, pose, chain, placement).map(Some)
+}
+
 /// Place and orient the end joint against a supplied ground contact.
 /// The caller supplies contact queries and converts world coordinates to skeleton space.
 pub fn place_foot(
@@ -328,5 +400,62 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pose, rest);
+    }
+    #[test]
+    fn terrain_foot_probe_converts_world_space_and_preserves_misses() {
+        use gana_core::{HeightField, MeshAsset, Scene, SceneObject, TerrainAsset};
+        let field = HeightField::flat(5, 5, 1., 0.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Ground".into(),
+            transform: Default::default(),
+        });
+        let terrain = crate::TerrainCollision::new(&scene).unwrap();
+        let skeleton = chain();
+        let mut pose = skeleton.rest_pose();
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let world = JointPose {
+            translation: [0., -1., 0.],
+            rotation: Rotation::from_xyzw([0., 0., half, half]).unwrap(),
+            ..Default::default()
+        };
+        let probe = TerrainFootProbe {
+            up: 0.2,
+            down: 2.,
+            sole_up: [0., 1., 0.],
+            sole_height: 0.,
+            pole: [0., 1., 0.],
+            weight: 1.,
+            exclude: None,
+        };
+        let rest = pose.clone();
+        assert!(place_foot_on_terrain(
+            &skeleton,
+            &mut pose,
+            [0, 1, 2],
+            &terrain,
+            world,
+            TerrainFootProbe {
+                exclude: Some(1),
+                ..probe
+            }
+        )
+        .unwrap()
+        .is_none());
+        assert_eq!(pose, rest);
+        let result = place_foot_on_terrain(&skeleton, &mut pose, [0, 1, 2], &terrain, world, probe)
+            .unwrap()
+            .unwrap();
+        assert!(result.target_error < 1e-4);
+        let world_foot = add(world.translation, world.rotation.rotate_vector(result.end));
+        assert!(world_foot[1].abs() < 1e-4);
     }
 }
