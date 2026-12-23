@@ -40,34 +40,45 @@ impl WorldChanges {
         object: u64,
         transform: Transform,
     ) -> Result<(), String> {
-        Self::validate_transform(object, &transform)?;
-        let count: usize = self.transforms.values().map(BTreeMap::len).sum();
-        if count >= MAX_CHANGES
-            && !self
-                .transforms
-                .get(&cell)
-                .is_some_and(|m| m.contains_key(&object))
-        {
-            return Err("World change limit reached".into());
+        self.set_transforms(catalog, cell, base, &[(object, transform)])
+    }
+
+    /// Apply a batch of local transforms to one cell as a single validated edit.
+    pub fn set_transforms(
+        &mut self,
+        catalog: &WorldCellCatalog,
+        cell: CellCoord,
+        base: &Scene,
+        updates: &[(u64, Transform)],
+    ) -> Result<(), String> {
+        if catalog.coverage(cell).is_none() {
+            return Err("Unknown world cell".into());
         }
-        let source = base
-            .objects
-            .iter()
-            .find(|o| o.id == object)
-            .ok_or("World change references a missing object")?
-            .transform
-            .clone();
+        let objects: BTreeMap<_, _> = base.objects.iter().map(|o| (o.id, &o.transform)).collect();
+        let mut seen = std::collections::BTreeSet::new();
         let mut next = self.clone();
-        if transform == source {
-            next.remove(cell, object);
-        } else {
-            next.transforms.entry(cell).or_default().insert(
-                object,
-                TransformOverride {
-                    value: transform,
-                    source: Some(source),
-                },
-            );
+        for (id, transform) in updates {
+            Self::validate_transform(*id, transform)?;
+            if !seen.insert(*id) {
+                return Err("Duplicate world transform edit".into());
+            }
+            let source = *objects
+                .get(id)
+                .ok_or("World change references a missing object")?;
+            if transform == source {
+                next.remove(cell, *id);
+            } else {
+                next.transforms.entry(cell).or_default().insert(
+                    *id,
+                    TransformOverride {
+                        value: transform.clone(),
+                        source: Some(source.clone()),
+                    },
+                );
+            }
+        }
+        if next.transforms.values().map(BTreeMap::len).sum::<usize>() > MAX_CHANGES {
+            return Err("World change limit reached".into());
         }
         let mut candidate = base.clone();
         next.apply_to_cell(catalog, cell, &mut candidate)?;
@@ -470,6 +481,34 @@ mod tests {
         assert_eq!(issues.len(), 2);
         assert_eq!(issues[0].cell.x, 98);
         assert_eq!(issues[1].cell.x, 99);
+        let mut grouped = WorldChanges::default();
+        let mut group_history = WorldChangeHistory::new(2).unwrap();
+        let second_move = Transform {
+            position: [8., 2., 8.],
+            ..Default::default()
+        };
+        group_history
+            .set_transforms(
+                &mut grouped,
+                &bundle,
+                first,
+                &[(1, moved.clone()), (2, second_move.clone())],
+            )
+            .unwrap();
+        assert!(group_history.undo(&mut grouped, &bundle).unwrap());
+        assert!(grouped.transform(first, 1).is_none() && grouped.transform(first, 2).is_none());
+        assert!(group_history.redo(&mut grouped, &bundle).unwrap());
+        assert_eq!(grouped.transform(first, 2), Some(&second_move));
+        let grouped_before = grouped.encode().unwrap();
+        assert!(group_history
+            .set_transforms(
+                &mut grouped,
+                &bundle,
+                first,
+                &[(1, moved.clone()), (1, second_move)]
+            )
+            .is_err());
+        assert_eq!(grouped.encode().unwrap(), grouped_before);
         let mut history = WorldChangeHistory::new(2).unwrap();
         let mut historical = WorldChanges::default();
         history

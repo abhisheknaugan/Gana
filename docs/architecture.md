@@ -1435,3 +1435,5 @@ A synthetic Windows release run of the 4,096-object, 20-iteration world-change b
 A background audit checks changed cells without blocking the caller, exposes progress, and supports cooperative cancellation between cell reads.
 
 Persistent transform edits support bounded undo and redo. History checks for intervening edits and validates the source cell before applying a change.
+
+Multiple transforms in one cell can be validated and recorded as a single undoable edit. Duplicate IDs and conflicting history changes are rejected atomically.
