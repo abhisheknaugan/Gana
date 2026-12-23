@@ -5357,6 +5357,11 @@
         "name": "Integration tests",
         "checks": [
           {
+            "name": "Exercise perception driven navigation and cancellation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/perception_navigation.rs#visible_target_drives_navigation_and_loss_cancels_it"
+          },
+          {
             "name": "Exercise streamed scenes, navigation, animation, physics and graphs in a repeatable runtime scenario",
             "status": "done",
             "evidence": "crates/gana_runtime/tests/streamed_gameplay.rs#streamed_gameplay_combines_navigation_animation_physics_and_graph"

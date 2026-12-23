@@ -1307,3 +1307,5 @@ PerceptionBindings maps behavior names to validated queries. PerceptionBehaviorC
 ReactiveSelector reevaluates branches in priority order each tick and aborts the previously running branch when selection changes. ReactiveSequence reevaluates guards and aborts a running child when a guard fails. Ordinary selectors and sequences remain memoryful.
 
 ContactTracker retains a qualifying target within a configurable confidence margin, switches immediately to visible evidence and clears missing targets.
+
+A runtime integration test drives a navigation agent through a perception-bound reactive tree. Losing sight cancels movement even while the sensor remembers the target.
