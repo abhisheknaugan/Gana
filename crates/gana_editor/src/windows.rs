@@ -339,6 +339,34 @@ fn character_animation_retarget_map(
     }
 }
 
+fn character_retarget_map_template(
+    hwnd: Handle,
+    preview: &mut crate::character_preview::CharacterPreview,
+) {
+    let Some(path) = choose_dialog(
+        hwnd,
+        true,
+        wide("Gana retarget map (*.gana-retarget)\0*.gana-retarget\0All files (*.*)\0*.*\0"),
+        wide("Save target joint mapping template"),
+        "gana-retarget",
+    ) else {
+        return;
+    };
+    match preview
+        .retarget_map_template()
+        .and_then(|text| scene_io::save_text(&path, &text))
+    {
+        Ok(()) => {
+            preview.set_file_notice("Map template saved");
+            preview.view.status = "Edit the source column to match your source rig".into();
+        }
+        Err(error) => {
+            preview.view.status = error.clone();
+            alert(hwnd, &error);
+        }
+    }
+}
+
 fn character_animation_export(
     hwnd: Handle,
     preview: &mut crate::character_preview::CharacterPreview,
@@ -5786,6 +5814,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
                 if crate::character_preview::animation_retarget_map_at(w, h, x, y) {
                     character_animation_retarget_map(hwnd, e.character_preview.as_mut().unwrap());
+                    invalidate(hwnd);
+                    return true;
+                }
+                if crate::character_preview::animation_save_map_at(w, h, x, y) {
+                    character_retarget_map_template(hwnd, e.character_preview.as_mut().unwrap());
                     invalidate(hwnd);
                     return true;
                 }

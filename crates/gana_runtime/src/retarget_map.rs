@@ -18,6 +18,13 @@ impl RetargetMap {
         let mut targets = HashSet::new();
         if pairs.is_empty()
             || pairs.len() > 4096
+            || Self::HEADER.len()
+                + 1
+                + pairs
+                    .iter()
+                    .map(|(s, t)| s.len() + t.len() + 2)
+                    .sum::<usize>()
+                > Self::MAX_BYTES
             || pairs.iter().any(|(s, t)| {
                 !valid(s) || !valid(t) || !sources.insert(s.clone()) || !targets.insert(t.clone())
             })
@@ -29,6 +36,17 @@ impl RetargetMap {
 
     pub fn pairs(&self) -> &[(String, String)] {
         &self.pairs
+    }
+
+    /// Create an editable template with the target rig's names in both columns.
+    pub fn for_target(skeleton: &Skeleton) -> Result<Self, String> {
+        Self::new(
+            skeleton
+                .joints()
+                .iter()
+                .map(|joint| (joint.name.clone(), joint.name.clone()))
+                .collect(),
+        )
     }
 
     pub fn encode(&self) -> String {
@@ -51,6 +69,7 @@ impl RetargetMap {
             return Err("Unsupported retarget map".into());
         }
         let pairs = lines
+            .take(4097)
             .map(|line| {
                 let (source, target) = line
                     .split_once('\t')
@@ -100,5 +119,7 @@ mod tests {
         assert!(RetargetMap::decode("gana-retarget-map 1\na\tb\na\tc\n").is_err());
         assert!(RetargetMap::decode("gana-retarget-map 2\na\tb\n").is_err());
         assert!(RetargetMap::decode("gana-retarget-map 1\na\tb\tc\n").is_err());
+        let template = RetargetMap::for_target(&rig("pelvis")).unwrap();
+        assert_eq!(template.pairs(), &[("pelvis".into(), "pelvis".into())]);
     }
 }

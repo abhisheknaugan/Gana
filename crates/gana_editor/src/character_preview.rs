@@ -163,6 +163,15 @@ pub fn animation_retarget_map_at(width: i32, height: i32, x: i32, y: i32) -> boo
     x >= left && x < left + w && y >= top && y < top + h
 }
 
+pub fn animation_save_map_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
+    ((width - 332) / 2, height - 400, 150, 24)
+}
+
+pub fn animation_save_map_at(width: i32, height: i32, x: i32, y: i32) -> bool {
+    let (left, top, w, h) = animation_save_map_control(width, height);
+    x >= left && x < left + w && y >= top && y < top + h
+}
+
 pub fn animation_remove_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
     ((width - 332) / 2, height - 250, 100, 24)
 }
@@ -962,6 +971,10 @@ impl CharacterPreview {
     pub fn load_animation_document(&mut self, text: &str) -> Result<(), String> {
         let clip = gana_core::AnimationClip::decode_for_skeleton(text, &self.source.rig.skeleton)?;
         self.add_session_clip(clip, 0., None)
+    }
+
+    pub fn retarget_map_template(&self) -> Result<String, String> {
+        Ok(gana_runtime::RetargetMap::for_target(&self.source.rig.skeleton)?.encode())
     }
 
     /// Import skeletal takes from another character using exact joint names.
@@ -2595,6 +2608,15 @@ mod tests {
         renamed.rig.skeleton = gana_core::Skeleton::new(joints).unwrap();
         let map = gana_runtime::RetargetMap::new(pairs).unwrap();
         let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let template =
+            gana_runtime::RetargetMap::decode(&preview.retarget_map_template().unwrap()).unwrap();
+        assert_eq!(
+            template.pairs().len(),
+            preview.source.rig.skeleton.joints().len()
+        );
+        assert!(template.pairs().iter().all(|(s, t)| s == t));
+        let (x, y, _, _) = animation_save_map_control(1000, 700);
+        assert!(animation_save_map_at(1000, 700, x, y));
         let before = preview.takes.len();
         assert!(preview.retarget_character(&renamed, false, None).is_err());
         let (clips, joints) = preview

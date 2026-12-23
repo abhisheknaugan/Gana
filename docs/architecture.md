@@ -1257,3 +1257,5 @@ The character preview also offers root motion retargeting for a single matching 
 RetargetMap stores validated one-to-one source and target joint names in a versioned UTF-8 document. Resolution rejects missing joints.
 
 Character preview can resolve a retarget map against both rigs before adding session takes. Explicit mappings can also transfer root motion through the runtime API.
+
+The editor can export a target-rig mapping template with identical names in both columns for manual source-name editing.

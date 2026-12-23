@@ -386,3 +386,5 @@ Retarget + root also transfers translation from the single matching root using u
 A .gana-retarget map starts with gana-retarget-map 1 on its own line. Each following line contains a source joint name, a tab and the target joint name. Names are case-sensitive.
 
 Use joint map opens a .gana-retarget file and then a glTF character. The mapped joints must exist in both rigs. This editor action preserves target translations.
+
+Save map template writes a .gana-retarget file for the current rig. Edit the source column to match the other character, then choose Use joint map to import its animations.
