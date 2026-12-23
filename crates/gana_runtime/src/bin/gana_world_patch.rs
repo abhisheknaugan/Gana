@@ -16,6 +16,11 @@ fn run(args: &[OsString]) -> Result<(), String> {
                 println!("  {} more cells", cells.len() - 20);
             }
         }
+        ("diff", [before, after, output]) => {
+            let before = WorldChanges::load(Path::new(before))?;
+            let after = WorldChanges::load(Path::new(after))?;
+            WorldChangePatch::between(&before, &after).save(Path::new(output))?;
+        }
         ("inverse", [input, output]) => {
             WorldChangePatch::load(Path::new(input))?
                 .inverse()
@@ -38,7 +43,7 @@ fn run(args: &[OsString]) -> Result<(), String> {
     Ok(())
 }
 
-const USAGE: &str = "Usage: gana_world_patch inspect PATCH | inverse PATCH OUTPUT | compose FIRST SECOND OUTPUT | apply BUNDLE CHANGES PATCH OUTPUT";
+const USAGE: &str = "Usage: gana_world_patch inspect PATCH | diff BEFORE AFTER OUTPUT | inverse PATCH OUTPUT | compose FIRST SECOND OUTPUT | apply BUNDLE CHANGES PATCH OUTPUT";
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();

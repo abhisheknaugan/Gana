@@ -62,6 +62,21 @@ fn patch_cli_inspects_composes_and_applies_without_writing_on_conflict() {
     patch.save(&patch_path).unwrap();
     empty.save(&empty_path).unwrap();
     let verb = |s: &str| std::path::PathBuf::from(s);
+    let changed_path = root.join("changed");
+    let diff_path = root.join("diff");
+    changed.save(&changed_path).unwrap();
+    assert!(
+        cli(&[&verb("diff"), &empty_path, &changed_path, &diff_path])
+            .status
+            .success()
+    );
+    assert_eq!(
+        WorldChangePatch::load(&diff_path)
+            .unwrap()
+            .encode()
+            .unwrap(),
+        patch.encode().unwrap()
+    );
     let inspect = cli(&[&verb("inspect"), &patch_path]);
     assert!(inspect.status.success());
     assert!(String::from_utf8(inspect.stdout)
