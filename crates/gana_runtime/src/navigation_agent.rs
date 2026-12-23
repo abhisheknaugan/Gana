@@ -63,6 +63,9 @@ impl<'a> NavAgent<'a> {
     pub fn path(&self) -> Option<&NavPath> {
         self.path.as_ref()
     }
+    pub fn target(&self) -> Option<Point> {
+        self.target
+    }
 
     pub fn set_speed(&mut self, speed: f32) -> Result<(), String> {
         if !speed.is_finite() || speed <= 0. {
@@ -127,9 +130,37 @@ impl<'a> NavAgent<'a> {
         if !target.iter().all(|v| v.is_finite()) {
             return Err("Invalid navigation target".into());
         }
-        self.target = Some(target);
-        self.replan(obstacles)?;
+        let previous = self.target.replace(target);
+        if let Err(error) = self.replan(obstacles) {
+            self.target = previous;
+            return Err(error);
+        }
         Ok(self.state)
+    }
+
+    /// Replan only after the tracked target moves beyond the given world-space distance.
+    /// The comparison is against the last planned target, so small moves accumulate.
+    pub fn set_target_if_moved(
+        &mut self,
+        target: Point,
+        threshold: f32,
+        obstacles: &NavObstacles<'_>,
+    ) -> Result<bool, String> {
+        self.check_mesh(obstacles)?;
+        if !threshold.is_finite() || threshold < 0. || !target.iter().all(|v| v.is_finite()) {
+            return Err("Invalid tracked navigation target".into());
+        }
+        let moved = self.target.is_none_or(|previous| {
+            let delta =
+                std::array::from_fn::<_, 3, _>(|i| f64::from(target[i]) - f64::from(previous[i]));
+            delta[0].hypot(delta[1]).hypot(delta[2]) > f64::from(threshold)
+        });
+        if moved || self.revision != obstacles.revision() {
+            self.set_target(target, obstacles)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }
 
     pub fn stop(&mut self) {
@@ -328,6 +359,34 @@ mod tests {
     use super::*;
     use crate::{NavBuildSettings, NavObstacle};
     use gana_core::HeightField;
+
+    #[test]
+    fn tracked_targets_accumulate_small_moves_and_validate_inputs() {
+        let mesh = NavMesh::new(
+            vec![[0., 0., 0.], [0., 0., 4.], [4., 0., 4.], [4., 0., 0.]],
+            vec![vec![0, 1, 2, 3]],
+        )
+        .unwrap();
+        let obstacles = NavObstacles::new(&mesh);
+        let mut agent = NavAgent::new(&obstacles, [1., 0., 1.], 1., 0.1).unwrap();
+        assert!(agent
+            .set_target_if_moved([3., 0., 1.], 0.2, &obstacles)
+            .unwrap());
+        assert!(!agent
+            .set_target_if_moved([3.1, 0., 1.], 0.2, &obstacles)
+            .unwrap());
+        assert!(agent
+            .set_target_if_moved([3.3, 0., 1.], 0.2, &obstacles)
+            .unwrap());
+        assert_eq!(agent.target(), Some([3.3, 0., 1.]));
+        assert!(agent
+            .set_target_if_moved([f32::NAN, 0., 0.], 0.2, &obstacles)
+            .is_err());
+        assert!(agent
+            .set_target_if_moved([2., 0., 1.], -1., &obstacles)
+            .is_err());
+        assert_eq!(agent.target(), Some([3.3, 0., 1.]));
+    }
 
     #[test]
     fn agents_replan_when_obstacles_block_and_release_a_route() {

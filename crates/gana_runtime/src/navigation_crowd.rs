@@ -112,6 +112,22 @@ impl<'a> NavCrowd<'a> {
         Ok(())
     }
 
+    /// Track a moving target without rebuilding the path for every small change.
+    pub fn set_target_if_moved(
+        &mut self,
+        id: u64,
+        target: Point,
+        threshold: f32,
+        obstacles: &NavObstacles<'_>,
+    ) -> Result<bool, String> {
+        self.check(obstacles)?;
+        self.agents
+            .get_mut(&id)
+            .ok_or("Unknown crowd agent")?
+            .agent
+            .set_target_if_moved(target, threshold, obstacles)
+    }
+
     /// Substep at 0.1 seconds or less. Counts refer to agent substeps.
     pub fn advance(
         &mut self,
@@ -265,6 +281,37 @@ fn choose_velocity(agent: Sample, neighbors: &[Sample], horizon: f32) -> [f32; 2
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crowd_tracks_targets_independently() {
+        let mesh = NavMesh::new(
+            vec![[0., 0., 0.], [0., 0., 4.], [4., 0., 4.], [4., 0., 0.]],
+            vec![vec![0, 1, 2, 3]],
+        )
+        .unwrap();
+        let obstacles = NavObstacles::new(&mesh);
+        let mut crowd = NavCrowd::new(&obstacles, 1.).unwrap();
+        crowd
+            .insert(1, [1., 0., 1.], 1., 0.2, 0.1, &obstacles)
+            .unwrap();
+        crowd
+            .insert(2, [1., 0., 2.], 1., 0.2, 0.1, &obstacles)
+            .unwrap();
+        assert!(crowd
+            .set_target_if_moved(1, [3., 0., 1.], 0.2, &obstacles)
+            .unwrap());
+        assert!(!crowd
+            .set_target_if_moved(1, [3.1, 0., 1.], 0.2, &obstacles)
+            .unwrap());
+        assert_eq!(crowd.agent(2).unwrap().target(), None);
+        assert!(crowd
+            .set_target_if_moved(99, [3., 0., 1.], 0.2, &obstacles)
+            .is_err());
+        let other = NavObstacles::new(&mesh);
+        assert!(crowd
+            .set_target_if_moved(1, [2., 0., 1.], 0.2, &other)
+            .is_err());
+    }
     use crate::{NavBuildSettings, NavMesh};
     use gana_core::HeightField;
     use std::collections::BTreeSet;

@@ -1283,3 +1283,9 @@ CharacterTakePlayer can morph and skin a mesh in one transaction. Invalid mesh i
 CharacterTakeLod samples skeletal and facial channels together at distance-based intervals. Events advance every update. Reset the cache when replacing the take or rig.
 
 Synthetic CPU benchmark: cargo run --release -p gana_runtime --example character_take_lod_bench. One Windows run on AMD64 Family 25 Model 97 (24 logical processors) used 128 joints, 16 morph channels and 2,000 frames. Full sampling averaged 7.626 us/frame, near LOD 7.796 us/frame and far LOD 1.905 us/frame with 500 samples. This measures CPU pose sampling only, without skinning, rendering or GPU work.
+
+Navigation agents can track a moving target with a world-space replan threshold. Small changes accumulate against the last planned target, and obstacle revisions still trigger replanning.
+
+NavCrowd exposes threshold-based target tracking per member. Other members retain their paths.
+
+Synthetic target tracking benchmark: cargo run --release -p gana_runtime --example target_tracking_bench. One Windows run used a flat 33 by 33 heightfield and 200 alternating targets 0.1 units apart. Threshold 0 produced 200 replans at 5.588 us/frame, while threshold 0.25 produced one replan at 0.026 us/frame. The latter average includes frames that skipped planning. This measures CPU target updates only.

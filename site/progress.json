@@ -3738,6 +3738,11 @@
       {
         "name": "Pathfinding",
         "checks": [
+          {
+            "name": "Track moving targets with a replan threshold",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation_agent.rs#tracked_targets_accumulate_small_moves_and_validate_inputs"
+          },
             {
               "name": "Adjust agent speed and measure remaining path distance",
               "status": "done",
@@ -3776,6 +3781,11 @@
       {
         "name": "Crowd movement",
         "checks": [
+          {
+            "name": "Track moving targets per crowd member",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation_crowd.rs#crowd_tracks_targets_independently"
+          },
             {
               "name": "Stop and change speed for individual crowd members",
               "status": "done",
