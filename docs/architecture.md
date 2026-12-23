@@ -1627,3 +1627,5 @@ MaterialLocalLights packs up to four selected points and four spots into validat
 MaterialLightSelector uses the existing visibility and retention scoring independently for point and spot lights. Selection history updates only after packing succeeds.
 
 The material shader evaluates bounded point and spot lights with smooth radius falloff and cone attenuation. Frame binding resets light counts each frame.
+
+The WGL smoke verifies point and spot contributions, radius and cone rejection, and clearing local lights on the next frame.

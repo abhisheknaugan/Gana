@@ -736,6 +736,61 @@ mod windows {
         if reflection_pixels[1] <= reflection_pixels[0] + 20 {
             return Err("Environment reflection did not affect metal".into());
         }
+        let point = gana_core::PointLight {
+            position: [0., 0., 2.],
+            radius: 5.,
+            color: [1., 0., 0.],
+            intensity: 10.,
+        };
+        let spot = gana_core::SpotLight {
+            point: gana_core::PointLight {
+                color: [0., 0., 1.],
+                ..point
+            },
+            direction: [0., 0., -1.],
+            ..Default::default()
+        };
+        let dark = MaterialFrame {
+            light_color: [0.; 3],
+            ambient_color: [0.; 3],
+            ..frame
+        };
+        for (points, spots, expect_red, expect_blue) in [
+            (vec![point], vec![spot], true, true),
+            (
+                vec![gana_core::PointLight {
+                    radius: 0.5,
+                    ..point
+                }],
+                vec![gana_core::SpotLight {
+                    direction: [0., 0., 1.],
+                    ..spot
+                }],
+                false,
+                false,
+            ),
+            (vec![], vec![], false, false),
+        ] {
+            let local_lights = gana_runtime::MaterialLocalLights::new(&points, &spots)?;
+            material_program.bind_frame(&MaterialFrame {
+                local_lights,
+                ..dark
+            })?;
+            unsafe {
+                glClear(0x4000);
+            }
+            draw.draw_batches(&meshes, &instances, &textured_batches, |_, _, _| {
+                let keys = textures.bind_surface(&textured, plain)?;
+                material_program.bind_surface(plain, keys)
+            })?;
+            let mut pixel = [0u8; 4];
+            unsafe {
+                glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+            }
+            if (pixel[0] > 30) != expect_red || (pixel[2] > 30) != expect_blue {
+                return Err(format!("Local light readback failed: {pixel:?}"));
+            }
+        }
         let mut vegetation =
             unsafe { GlVegetationRenderer::new(api, draw_api, 1_000_000, 1_000_000)? };
         let vegetation_frame = MaterialFrame {

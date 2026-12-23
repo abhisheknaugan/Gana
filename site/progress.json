@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Verify local light radius and cone pixels",
+            "status": "done",
+            "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"
+          },
+          {
             "name": "Shade selected point and spot lights",
             "status": "done",
             "evidence": "crates/gana_runtime/src/gl_material_program.rs#MaterialFrame"
