@@ -1441,6 +1441,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Reupload vegetation after graphics device recreation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_vegetation.rs#device_recreation_reuploads_unchanged_vegetation"
+          },
+          {
             "name": "Submit and release vegetation buffers from play sessions",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_vegetation.rs#play_session_submits_and_releases_device_buffers"

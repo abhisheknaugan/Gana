@@ -58,6 +58,12 @@ impl InstanceUploadTracker {
         self.force_write = false;
     }
 
+    /// Mark all tracked buffers unknown after device loss or recreation.
+    /// The next update rewrites every live buffer and removes stale keys.
+    pub fn invalidate_device_state(&mut self) {
+        self.force_write = true;
+    }
+
     /// The consumer may have applied any subset of a failed upload. Remember
     /// both sets of keys and rewrite every surviving buffer on the next update.
     pub(crate) fn mark_unknown(&mut self, attempted: &Self) {

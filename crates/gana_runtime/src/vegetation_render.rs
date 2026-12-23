@@ -106,6 +106,12 @@ impl VegetationRenderCache {
         self.prepare_and_submit(stream, scene, observers, &bindings, max_instances, submit)
     }
 
+    /// Call after device loss or replacement. Release the old device first
+    /// when it remains usable.
+    pub fn invalidate_device_state(&mut self) {
+        self.uploads.invalidate_device_state();
+    }
+
     /// Release buffers through a device. Failed removals remain tracked
     /// so a later release can retry them.
     pub fn release_and_submit(

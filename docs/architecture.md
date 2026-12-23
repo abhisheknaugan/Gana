@@ -1553,3 +1553,5 @@ SceneVegetation::update_and_submit packs and submits saved scene bindings throug
 GlInstanceDevice accepts OpenGL 3.1 entry points from a current context. It preserves buffer prefixes on resize and retains old buffers on allocation failure. Tests use a mock GL API; a real context is still needed to validate driver behavior.
 
 PlaySession can submit vegetation through an instance device and release tracked buffers with retryable error handling. Device calls remain explicit presentation operations.
+
+Device-state invalidation forces complete writes on the next frame. Callers should release buffers on the old device if it remains usable.

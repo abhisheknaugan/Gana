@@ -217,6 +217,10 @@ impl SceneVegetation {
         self.stream.invalidate_bounds(min, max)
     }
 
+    pub fn invalidate_device_state(&mut self) {
+        self.render.invalidate_device_state();
+    }
+
     pub fn release_device(
         &mut self,
         device: &mut impl crate::InstanceBufferDevice,
@@ -318,6 +322,25 @@ mod tests {
         assert!(stable.rendering.uploads.is_empty());
         assert!(!session.release_vegetation().is_empty());
         assert_eq!(session.character().position, [0.; 3]);
+    }
+
+    #[test]
+    fn device_recreation_reuploads_unchanged_vegetation() {
+        let scene = scene();
+        let mut session = crate::PlaySession::new(&scene, [0.; 3]).unwrap();
+        let mut old = crate::CpuInstanceDevice::new(1_000_000);
+        session
+            .submit_vegetation(&[[0., 0.]], |_, _| 1., &mut old)
+            .unwrap();
+        drop(old);
+        session.invalidate_vegetation_device_state();
+        let mut replacement = crate::CpuInstanceDevice::new(1_000_000);
+        let frame = session
+            .submit_vegetation(&[[0., 0.]], |_, _| 1., &mut replacement)
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame.rendering.uploads.len(), frame.rendering.batches.len());
+        assert!(replacement.bytes() > 0);
     }
 
     #[test]

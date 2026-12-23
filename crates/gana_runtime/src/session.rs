@@ -278,6 +278,13 @@ impl PlaySession {
             .transpose()
     }
 
+    /// Force complete vegetation uploads after the graphics device is lost.
+    pub fn invalidate_vegetation_device_state(&mut self) {
+        if let Some(vegetation) = &mut self.vegetation {
+            vegetation.invalidate_device_state();
+        }
+    }
+
     pub fn release_vegetation_device(
         &mut self,
         device: &mut impl crate::InstanceBufferDevice,
