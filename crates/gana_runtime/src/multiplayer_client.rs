@@ -21,6 +21,8 @@ pub struct MultiplayerClient {
     transport: DatagramPeer,
     roster: RemoteRoster,
     last_snapshot_tick: u64,
+    keepalive_interval: f64,
+    last_send: Option<f64>,
 }
 
 impl MultiplayerClient {
@@ -37,6 +39,8 @@ impl MultiplayerClient {
             transport: DatagramPeer::new(session)?,
             roster: RemoteRoster::new(track_capacity, extrapolation)?,
             last_snapshot_tick: 0,
+            keepalive_interval: 1.,
+            last_send: None,
         })
     }
 
@@ -50,6 +54,15 @@ impl MultiplayerClient {
 
     pub fn stats(&self) -> NetworkStats {
         self.transport.stats()
+    }
+
+    /// Set an idle heartbeat interval shorter than the server's session timeout.
+    pub fn set_keepalive_interval(&mut self, seconds: f64) -> Result<(), String> {
+        if !seconds.is_finite() || seconds <= 0. {
+            return Err("Invalid keepalive interval".into());
+        }
+        self.keepalive_interval = seconds;
+        Ok(())
     }
 
     /// Queue a best-effort command. Sequence numbers are assigned by the caller.
@@ -131,6 +144,17 @@ impl MultiplayerClient {
             self.socket
                 .send(&packet, self.server)
                 .map_err(|e| e.to_string())?;
+            self.last_send = Some(now);
+        }
+        if self
+            .last_send
+            .is_none_or(|last| now - last >= self.keepalive_interval)
+        {
+            let packet = self.transport.keepalive(now)?;
+            self.socket
+                .send(&packet, self.server)
+                .map_err(|e| e.to_string())?;
+            self.last_send = Some(now);
         }
         Ok(result)
     }
@@ -142,6 +166,46 @@ mod tests {
     use crate::{InputFrame, MultiplayerServer, NetworkInput, PlayerId, SessionSettings};
     use gana_core::Scene;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn idle_keepalives_preserve_a_connected_session() {
+        let mut server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &Scene::default(),
+            &[],
+            SessionSettings {
+                capacity: 1,
+                timeout: 0.5,
+                reconnect_grace: 1.,
+            },
+            3,
+        )
+        .unwrap();
+        let mut client = MultiplayerClient::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            server.local_addr().unwrap(),
+            42,
+            8,
+            0.1,
+        )
+        .unwrap();
+        server
+            .admit_authenticated(1, client.local_addr().unwrap(), 42, [0.; 3], 0.)
+            .unwrap();
+        assert!(client.set_keepalive_interval(f64::NAN).is_err());
+        client.set_keepalive_interval(0.19).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        for i in 0..8 {
+            let now = f64::from(i) * 0.2;
+            client.poll(now).unwrap();
+            while server.peer_stats(PlayerId(1)).unwrap().packets_received < i as u64 + 1 {
+                assert!(Instant::now() < deadline);
+                assert!(server.poll(now).unwrap().events.is_empty());
+                std::thread::yield_now();
+            }
+        }
+        assert!(server.peer_stats(PlayerId(1)).is_ok());
+    }
 
     #[test]
     fn predicted_commands_preserve_history_when_queue_or_view_is_invalid() {

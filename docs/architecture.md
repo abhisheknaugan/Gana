@@ -1007,3 +1007,5 @@ MultiplayerClient routes local snapshots and reliable roster events, and applies
 A disconnected player's input and view are cleared immediately. A new authenticated connection retains the character and starts a fresh input sequence.
 
 The client checks view validity and queue capacity before advancing prediction history.
+
+Idle client keepalives carry transport acknowledgments and refresh the server session timeout.

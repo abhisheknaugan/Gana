@@ -284,6 +284,15 @@ impl DatagramPeer {
         }
         Ok(None)
     }
+    /// Produce a control packet to keep an idle session alive.
+    /// This packet carries acknowledgments but no application data.
+    pub fn keepalive(&mut self, now: f64) -> Result<Vec<u8>, String> {
+        self.time(now)?;
+        if self.failed {
+            return Err("Peer timed out".into());
+        }
+        Ok(self.encode(Kind::Ack, 0, &[]).1)
+    }
     /// Validate and ingest a datagram. Reliable messages are returned in order.
     pub fn receive(&mut self, bytes: &[u8], now: f64) -> Result<Vec<Delivery>, String> {
         let packet = decode(bytes)?;

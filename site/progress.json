@@ -4138,6 +4138,11 @@
             "evidence": "crates/gana_runtime/src/multiplayer_server.rs#reconnect_clears_held_input_and_accepts_fresh_sequences"
           },
           {
+            "name": "Keep idle clients connected with periodic control packets",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_client.rs#idle_keepalives_preserve_a_connected_session"
+          },
+          {
             "name": "Implement, test and document Session management",
             "status": "todo"
           }

@@ -336,3 +336,5 @@ Bind MultiplayerClient with the verified server address and session ID, queue se
 After reconnecting, create a fresh client and restart command sequences at one.
 
 Use send_predicted with the shared movement step to queue the same quantized input that the local prediction buffer records. Reconcile newer snapshots through PlayerPrediction.
+
+Set the client's keepalive interval below the server session timeout. Poll regularly to send idle control packets.
