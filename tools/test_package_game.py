@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import tempfile
 import json
 import stat
@@ -5,10 +7,26 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from package_game import package, safe_name, validate_path_set, verify
+from package_game import inspect_package, package, safe_name, validate_path_set, verify
 
 
 class PackageTests(unittest.TestCase):
+    def test_inspect_verifies_and_reports_contents(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            exe, output = root / "game.exe", root / "game.zip"
+            exe.write_bytes(b"game")
+            package(exe, None, output, "windows")
+            report = inspect_package(output)
+            self.assertEqual(report["total_bytes"], 4)
+            self.assertEqual(report["file_count"], 1)
+            command = [sys.executable, str(Path(__file__).with_name("package_game.py")), "inspect", str(output)]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(json.loads(result.stdout), report)
+            output.write_bytes(b"invalid")
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+
     def test_scene_package_contains_player_and_scene(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

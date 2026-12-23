@@ -113,7 +113,7 @@ def package(executable: Path, assets: Path | None, output: Path, platform: str,
         raise
 
 
-def verify(path: Path) -> None:
+def verify(path: Path) -> dict:
     with zipfile.ZipFile(path) as archive:
         infos = archive.infolist()
         names = [safe_name(i.filename) for i in infos]
@@ -155,6 +155,23 @@ def verify(path: Path) -> None:
             if size != entry["size"] or digest.hexdigest() != entry["sha256"]:
                 raise ValueError(f"Package checksum mismatch: {name}")
 
+    return manifest
+
+
+def inspect_package(path: Path) -> dict:
+    """Return verified package metadata without extracting or running anything."""
+    manifest = verify(path)
+    files = manifest["files"]
+    return {
+        "format": manifest["format"],
+        "platform": manifest["platform"],
+        "file_count": len(files),
+        "total_bytes": sum(entry["size"] for entry in files.values()),
+        "entrypoint": manifest.get("entrypoint"),
+        "scene": manifest.get("scene"),
+        "files": files,
+    }
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -167,10 +184,14 @@ def main() -> None:
     build.add_argument("--platform", required=True)
     check = commands.add_parser("verify")
     check.add_argument("package", type=Path)
+    inspect = commands.add_parser("inspect")
+    inspect.add_argument("package", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "build":
             package(args.executable, args.assets, args.output, args.platform, args.scene)
+        elif args.command == "inspect":
+            print(json.dumps(inspect_package(args.package), indent=2, sort_keys=True))
         else:
             verify(args.package)
     except (ValueError, OSError, KeyError, zipfile.BadZipFile) as error:
