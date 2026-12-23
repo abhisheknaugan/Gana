@@ -106,6 +106,22 @@ impl VegetationRenderCache {
         self.prepare_and_submit(stream, scene, observers, &bindings, max_instances, submit)
     }
 
+    /// Release buffers through a device. Failed removals remain tracked
+    /// so a later release can retry them.
+    pub fn release_and_submit(
+        &mut self,
+        device: &mut impl crate::InstanceBufferDevice,
+    ) -> Result<(), String> {
+        let (updates, next) = self.uploads.stage(&[]);
+        let packed = crate::pack_instance_updates(&[], &updates)?;
+        if let Err(error) = crate::submit_instance_updates(device, &packed) {
+            self.uploads.mark_unknown(&next);
+            return Err(error);
+        }
+        self.uploads = next;
+        Ok(())
+    }
+
     /// Release all tracked buffers. Submit these removals before discarding
     /// the cache when the graphics device remains alive.
     pub fn release(&mut self) -> Vec<InstanceBufferUpdate> {

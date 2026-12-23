@@ -262,6 +262,31 @@ impl PlaySession {
             .transpose()
     }
 
+    /// Prepare and submit vegetation to the supplied device. Simulation
+    /// remains independent of presentation and device errors.
+    pub fn submit_vegetation(
+        &mut self,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+        device: &mut impl crate::InstanceBufferDevice,
+    ) -> Result<Option<crate::SceneVegetationFrame>, String> {
+        self.vegetation
+            .as_mut()
+            .map(|vegetation| {
+                vegetation.update_and_submit(&self.scene, &self.terrain, observers, density, device)
+            })
+            .transpose()
+    }
+
+    pub fn release_vegetation_device(
+        &mut self,
+        device: &mut impl crate::InstanceBufferDevice,
+    ) -> Result<(), String> {
+        self.vegetation
+            .as_mut()
+            .map_or(Ok(()), |v| v.release_device(device))
+    }
+
     /// Release tracked vegetation buffers before disposing of the graphics consumer.
     pub fn release_vegetation(&mut self) -> Vec<crate::InstanceBufferUpdate> {
         self.vegetation

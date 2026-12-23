@@ -217,6 +217,13 @@ impl SceneVegetation {
         self.stream.invalidate_bounds(min, max)
     }
 
+    pub fn release_device(
+        &mut self,
+        device: &mut impl crate::InstanceBufferDevice,
+    ) -> Result<(), String> {
+        self.render.release_and_submit(device)
+    }
+
     /// Return buffer removals to the graphics consumer.
     pub fn release(&mut self) -> Vec<InstanceBufferUpdate> {
         self.render.release()
@@ -311,6 +318,25 @@ mod tests {
         assert!(stable.rendering.uploads.is_empty());
         assert!(!session.release_vegetation().is_empty());
         assert_eq!(session.character().position, [0.; 3]);
+    }
+
+    #[test]
+    fn play_session_submits_and_releases_device_buffers() {
+        let scene = scene();
+        let mut session = crate::PlaySession::new(&scene, [0.; 3]).unwrap();
+        let mut device = crate::CpuInstanceDevice::new(1_000_000);
+        let first = session
+            .submit_vegetation(&[[0., 0.]], |_, _| 1., &mut device)
+            .unwrap()
+            .unwrap();
+        assert!(!first.rendering.uploads.is_empty());
+        assert!(device.bytes() > 0);
+        session.release_vegetation_device(&mut device).unwrap();
+        assert_eq!(device.bytes(), 0);
+        session
+            .submit_vegetation(&[[0., 0.]], |_, _| 1., &mut device)
+            .unwrap();
+        assert!(device.bytes() > 0);
     }
 
     #[test]
