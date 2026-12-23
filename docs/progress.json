@@ -3850,6 +3850,11 @@
         "name": "Perception",
         "checks": [
           {
+            "name": "Query immutable perception snapshots",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/perception.rs#snapshot_queries_filter_without_changing_sensor_memory"
+          },
+          {
             "name": "Fuse sight and hearing contacts",
             "status": "done",
             "evidence": "crates/gana_runtime/src/perception.rs#fused_contacts_prefer_visible_and_deduplicate_sources"

@@ -1299,3 +1299,5 @@ RouteNavigator can return waypoint transitions with the agent state. Paused upda
 HearingSensor retains identifiable sound sources with age and relative strength. Caller-supplied attenuation reduces audible range, and invalid updates leave memory unchanged.
 
 perceived_contacts combines sight and hearing memory by source ID. Visible contacts rank first, followed by age-discounted confidence with deterministic ties.
+
+PerceptionSnapshot captures ranked contacts for a tick and supports validated visibility, evidence, confidence and age filters.

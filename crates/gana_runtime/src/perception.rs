@@ -299,6 +299,49 @@ pub struct PerceptionContact {
     pub confidence: f64,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ContactQuery {
+    pub visible_only: bool,
+    pub evidence: Option<ContactEvidence>,
+    pub min_confidence: f64,
+    pub max_age: Option<f64>,
+}
+
+/// An immutable, ranked perception snapshot for a simulation tick.
+#[derive(Clone, Debug)]
+pub struct PerceptionSnapshot {
+    contacts: Vec<PerceptionContact>,
+}
+
+impl PerceptionSnapshot {
+    pub fn new(sight: &SightSensor, hearing: &HearingSensor) -> Self {
+        Self {
+            contacts: perceived_contacts(sight, hearing),
+        }
+    }
+
+    pub fn contacts(&self) -> &[PerceptionContact] {
+        &self.contacts
+    }
+
+    pub fn best(&self, query: ContactQuery) -> Result<Option<PerceptionContact>, String> {
+        if !query.min_confidence.is_finite()
+            || !(0. ..=1.).contains(&query.min_confidence)
+            || query
+                .max_age
+                .is_some_and(|age| !age.is_finite() || age < 0.)
+        {
+            return Err("Invalid perception query".into());
+        }
+        Ok(self.contacts.iter().copied().find(|c| {
+            (!query.visible_only || c.visible)
+                && query.evidence.is_none_or(|e| e == c.evidence)
+                && c.confidence >= query.min_confidence
+                && query.max_age.is_none_or(|age| c.age <= age)
+        }))
+    }
+}
+
 /// Fuse sensor memories by source ID. Visible contacts rank first, followed by
 /// strength discounted by age. A contact's position comes from its best evidence.
 pub fn perceived_contacts(sight: &SightSensor, hearing: &HearingSensor) -> Vec<PerceptionContact> {
@@ -402,6 +445,49 @@ mod tests {
         let contacts = perceived_contacts(&sight, &hearing);
         assert_eq!(contacts[1].id, 2);
         assert_eq!(contacts[1].evidence, ContactEvidence::Hearing);
+    }
+
+    #[test]
+    fn snapshot_queries_filter_without_changing_sensor_memory() {
+        let sight = SightSensor::new(SightSettings {
+            range: 10.,
+            half_angle: 1.,
+            memory_seconds: 2.,
+        })
+        .unwrap();
+        let mut hearing = HearingSensor::new(1., 2.).unwrap();
+        hearing
+            .update(
+                [0.; 3],
+                0.,
+                &[SoundEvent {
+                    source: 4,
+                    position: [0., 0., 2.],
+                    radius: 10.,
+                }],
+                |_, _| 1.,
+            )
+            .unwrap();
+        let snapshot = PerceptionSnapshot::new(&sight, &hearing);
+        assert_eq!(
+            snapshot.best(ContactQuery::default()).unwrap().unwrap().id,
+            4
+        );
+        assert!(snapshot
+            .best(ContactQuery {
+                visible_only: true,
+                ..Default::default()
+            })
+            .unwrap()
+            .is_none());
+        assert!(snapshot
+            .best(ContactQuery {
+                min_confidence: f64::NAN,
+                ..Default::default()
+            })
+            .is_err());
+        hearing.update([0.; 3], 3., &[], |_, _| 1.).unwrap();
+        assert_eq!(snapshot.contacts().len(), 1);
     }
 
     #[test]
