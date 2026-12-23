@@ -1361,3 +1361,5 @@ SceneBehaviorMailbox supplies per-entity conditions and action completion to sch
 A scene behavior integration test loads an authored binding, schedules its machine, and verifies action start, cancellation and completion through the host mailbox.
 
 SceneBehaviorMachines reuses validated world transforms and cached object indices. Reordered objects refresh the index mapping before scheduling.
+
+SceneBehaviorMailbox synchronizes named graph conditions atomically for one entity. A scene integration test drives a state transition from a visual graph.

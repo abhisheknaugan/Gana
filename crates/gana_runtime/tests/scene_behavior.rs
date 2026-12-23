@@ -1,8 +1,9 @@
 use gana_core::{Scene, SceneObject, Transform};
 use gana_runtime::{
     BehaviorActionEvent, BehaviorDocument, BehaviorMachineDocument, BehaviorNode, BehaviorStatus,
-    BehaviorTransition, MachineDocumentState, SceneBehaviorDocument, SceneBehaviorMailbox,
-    SimulationLodConfig,
+    BehaviorTransition, DataLink, ExecLink, ExecPort, Graph, GraphBehaviorBindings,
+    GraphComparison, GraphEvent, GraphNode, GraphState, MachineDocumentState, NodeKind,
+    SceneBehaviorDocument, SceneBehaviorMailbox, SimulationLodConfig,
 };
 
 #[test]
@@ -57,7 +58,41 @@ fn authored_scene_actions_start_cancel_and_complete() {
             name: "patrol".into()
         }]
     );
-    mailbox.set_condition(7, "alert", true).unwrap();
+    let graph = Graph {
+        nodes: vec![
+            GraphNode {
+                id: 1,
+                kind: NodeKind::Tick,
+            },
+            GraphNode {
+                id: 2,
+                kind: NodeKind::Number(1.),
+            },
+            GraphNode {
+                id: 3,
+                kind: NodeKind::SetNumber(0),
+            },
+        ],
+        exec: vec![ExecLink {
+            from: 1,
+            port: ExecPort::Next,
+            to: 3,
+        }],
+        data: vec![DataLink {
+            from: 2,
+            to: 3,
+            input: 0,
+        }],
+    }
+    .compile()
+    .unwrap();
+    let mut graph_state = GraphState::default();
+    let mut bindings = GraphBehaviorBindings::default();
+    bindings
+        .bind_condition("alert", 0, GraphComparison::Greater, 0.5)
+        .unwrap();
+    graph.run(GraphEvent::Tick, &mut graph_state).unwrap();
+    mailbox.sync_graph(7, &bindings, &graph_state).unwrap();
     let steps = runtime.tick(&scene, [0., 0.], &mut mailbox).unwrap();
     assert_eq!(steps[0].1.transition, Some((0, 1)));
     assert_eq!(

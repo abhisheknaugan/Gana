@@ -31,6 +31,7 @@ impl GraphBehaviorBindings {
     ) -> Result<(), String> {
         if name.trim().is_empty()
             || name.len() > 256
+            || name.chars().any(char::is_control)
             || usize::from(slot) >= GRAPH_VARIABLES
             || !value.is_finite()
         {
@@ -46,6 +47,20 @@ impl GraphBehaviorBindings {
         );
         Ok(())
     }
+
+    pub fn evaluate(&self, name: &str, graph: &GraphState) -> Option<bool> {
+        let condition = self.conditions.get(name)?;
+        let value = graph.number(condition.slot)?;
+        Some(match condition.comparison {
+            GraphComparison::Less => value < condition.value,
+            GraphComparison::Greater => value > condition.value,
+            GraphComparison::Equal => value == condition.value,
+        })
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.conditions.keys().map(String::as_str)
+    }
 }
 
 /// Reads a graph state snapshot and delegates other behavior callbacks.
@@ -57,17 +72,9 @@ pub struct GraphBehaviorContext<'a, C> {
 
 impl<C: BehaviorContext> BehaviorContext for GraphBehaviorContext<'_, C> {
     fn condition(&mut self, name: &str) -> bool {
-        let Some(condition) = self.bindings.conditions.get(name) else {
-            return self.fallback.condition(name);
-        };
-        let Some(value) = self.graph.number(condition.slot) else {
-            return false;
-        };
-        match condition.comparison {
-            GraphComparison::Less => value < condition.value,
-            GraphComparison::Greater => value > condition.value,
-            GraphComparison::Equal => value == condition.value,
-        }
+        self.bindings
+            .evaluate(name, self.graph)
+            .unwrap_or_else(|| self.fallback.condition(name))
     }
 
     fn action(&mut self, name: &str, elapsed: f64) -> BehaviorStatus {

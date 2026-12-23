@@ -1,4 +1,4 @@
-use crate::{BehaviorStatus, EntityBehaviorContext};
+use crate::{BehaviorStatus, EntityBehaviorContext, GraphBehaviorBindings, GraphState};
 use std::collections::{BTreeMap, VecDeque};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +55,43 @@ impl SceneBehaviorMailbox {
             .entry(entity)
             .or_default()
             .insert(name.into(), value);
+        Ok(())
+    }
+
+    /// Copy named visual-script conditions for one entity as a single update.
+    pub fn sync_graph(
+        &mut self,
+        entity: u64,
+        bindings: &GraphBehaviorBindings,
+        graph: &GraphState,
+    ) -> Result<(), String> {
+        if entity == 0 {
+            return Err("Invalid behavior entity".into());
+        }
+        let values: Vec<_> = bindings
+            .names()
+            .map(|name| {
+                bindings
+                    .evaluate(name, graph)
+                    .map(|value| (name.to_string(), value))
+                    .ok_or("Invalid graph condition")
+            })
+            .collect::<Result<_, _>>()?;
+        let existing = self.conditions.get(&entity);
+        let added = values
+            .iter()
+            .filter(|(name, _)| existing.is_none_or(|c| !c.contains_key(name)))
+            .count();
+        let count: usize = self.conditions.values().map(BTreeMap::len).sum();
+        if count + added > self.capacity {
+            return Err("Behavior condition capacity exceeded".into());
+        }
+        for (name, value) in values {
+            self.conditions
+                .entry(entity)
+                .or_default()
+                .insert(name, value);
+        }
         Ok(())
     }
 
@@ -209,5 +246,21 @@ mod tests {
         mailbox.abort(1, "walk");
         assert_eq!(mailbox.take_dropped_events(), 1);
         assert_eq!(mailbox.take_dropped_events(), 0);
+    }
+
+    #[test]
+    fn graph_sync_rejects_capacity_overflow_without_partial_updates() {
+        use crate::GraphComparison;
+        let mut mailbox = SceneBehaviorMailbox::new(1).unwrap();
+        mailbox.set_condition(1, "existing", true).unwrap();
+        let mut bindings = GraphBehaviorBindings::default();
+        bindings
+            .bind_condition("alert", 0, GraphComparison::Greater, 0.)
+            .unwrap();
+        assert!(mailbox
+            .sync_graph(2, &bindings, &GraphState::default())
+            .is_err());
+        assert!(!mailbox.condition(2, "alert"));
+        assert!(mailbox.condition(1, "existing"));
     }
 }
