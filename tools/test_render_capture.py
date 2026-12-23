@@ -26,6 +26,15 @@ class CaptureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare_captures(hdr, Capture(1, 1, array("f", [0, 0, float("nan")])))
 
+    def test_comparison_region(self):
+        hdr = Capture(2, 1, array("f", [0] * 6))
+        display = Capture(2, 1, array("f", [0, 0, 0, 1, 1, 1]))
+        self.assertEqual(compare_captures(hdr, display, region=(0, 0, 1, 1))["rmse"], 0)
+        self.assertEqual(compare_captures(hdr, display, region=(1, 0, 1, 1))["rmse"], 1)
+        for region in [(1, 0, 2, 1), (-1, 0, 1, 1), (0, 0, 0, 1), (0, 0, 1.0, 1)]:
+            with self.assertRaises(ValueError):
+                compare_captures(hdr, display, region=region)
+
     def test_tone_mapping_exposure_and_highlights(self):
         rgb = tone_map_srgb((0, 0.001, 0.4), 1)
         self.assertEqual(rgb[0], 0)

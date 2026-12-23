@@ -98,14 +98,24 @@ def tone_map_srgb(rgb, exposure=0.0):
     return tuple(12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
                  for v in (min(1.0, max(0.0, v)) for v in values))
 
-def compare_captures(hdr, display, exposure=0.0):
+def compare_captures(hdr, display, exposure=0.0, region=None):
     """Compare tone-mapped HDR against normalized sRGB display pixels."""
     if (hdr.width, hdr.height) != (display.width, display.height):
         raise ValueError("Capture dimensions differ")
     if len(hdr.rgb) != hdr.width * hdr.height * 3 or len(display.rgb) != len(hdr.rgb):
         raise ValueError("Invalid capture buffer size")
+    if region is None:
+        x, y, width, height = 0, 0, hdr.width, hdr.height
+    else:
+        if len(region) != 4 or not all(type(v) is int for v in region):
+            raise ValueError("Region must contain four integers")
+        x, y, width, height = region
+    if x < 0 or y < 0 or width <= 0 or height <= 0 or x + width > hdr.width or y + height > hdr.height:
+        raise ValueError("Region outside capture")
     total = squared = maximum = 0.0
-    for i in range(0, len(hdr.rgb), 3):
+    indices = ((row * hdr.width + col) * 3
+               for row in range(y, y + height) for col in range(x, x + width))
+    for i in indices:
         mapped = tone_map_srgb(hdr.rgb[i:i + 3], exposure)
         for actual, expected in zip(mapped, display.rgb[i:i + 3]):
             if not math.isfinite(expected) or not 0 <= expected <= 1:
@@ -114,7 +124,7 @@ def compare_captures(hdr, display, exposure=0.0):
             total += error
             squared += error * error
             maximum = max(maximum, error)
-    count = len(hdr.rgb)
+    count = width * height * 3
     if not count:
         raise ValueError("Empty capture")
     return {"mae": total / count, "rmse": math.sqrt(squared / count), "max_error": maximum}
