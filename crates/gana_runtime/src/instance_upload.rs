@@ -29,21 +29,7 @@ pub fn pack_instance_updates(
     updates: &[InstanceBufferUpdate],
 ) -> Result<Vec<PackedInstanceUpdate>, String> {
     let mut lookup = BTreeMap::new();
-    let mut chunks = BTreeMap::new();
-    for batch in batches {
-        let group = (
-            batch.mesh,
-            batch.material.map(|m| m.all_factors().map(f32::to_bits)),
-            batch.mirrored,
-        );
-        let chunk = chunks.entry(group).or_insert(0);
-        let key = InstanceBufferKey {
-            mesh: group.0,
-            material: group.1,
-            mirrored: group.2,
-            chunk: *chunk,
-        };
-        *chunk += 1;
+    for (key, batch) in crate::render_batches::keyed_batches(batches) {
         lookup.insert(key, batch);
     }
     let mut seen = BTreeSet::new();

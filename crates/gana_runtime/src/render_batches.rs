@@ -35,6 +35,29 @@ pub struct InstanceBufferKey {
     pub chunk: usize,
 }
 
+/// Assign the same stable buffer keys to batches for uploads and draws.
+pub(crate) fn keyed_batches(
+    batches: &[RenderBatch],
+) -> impl Iterator<Item = (InstanceBufferKey, &RenderBatch)> {
+    let mut chunks = BTreeMap::new();
+    batches.iter().map(move |batch| {
+        let group = (
+            batch.mesh,
+            batch.material.map(|m| m.all_factors().map(f32::to_bits)),
+            batch.mirrored,
+        );
+        let chunk = chunks.entry(group).or_insert(0);
+        let key = InstanceBufferKey {
+            mesh: group.0,
+            material: group.1,
+            mirrored: group.2,
+            chunk: *chunk,
+        };
+        *chunk += 1;
+        (key, batch)
+    })
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum InstanceBufferUpdate {
     Write {
@@ -83,22 +106,8 @@ impl InstanceUploadTracker {
 
     pub(crate) fn stage(&self, batches: &[RenderBatch]) -> (Vec<InstanceBufferUpdate>, Self) {
         let mut next = BTreeMap::new();
-        let mut chunks = BTreeMap::new();
         let mut updates = Vec::new();
-        for batch in batches {
-            let group = (
-                batch.mesh,
-                batch.material.map(|m| m.all_factors().map(f32::to_bits)),
-                batch.mirrored,
-            );
-            let chunk = chunks.entry(group).or_insert(0);
-            let key = InstanceBufferKey {
-                mesh: group.0,
-                material: group.1,
-                mirrored: group.2,
-                chunk: *chunk,
-            };
-            *chunk += 1;
+        for (key, batch) in keyed_batches(batches) {
             let old = if self.force_write {
                 None
             } else {
@@ -458,5 +467,31 @@ mod tests {
             1
         );
         assert!(batcher.build(&scene, [0.; 3], |_| true, 0).is_err());
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn batch_keys_distinguish_interleaved_chunks_and_winding() {
+        let batches: Vec<_> = [(1, false), (2, false), (1, true), (1, false)]
+            .into_iter()
+            .map(|(mesh, mirrored)| RenderBatch {
+                mesh,
+                mirrored,
+                material: None,
+                instances: Vec::new(),
+            })
+            .collect();
+        let keys: Vec<_> = keyed_batches(&batches).map(|(key, _)| key).collect();
+        assert_eq!(
+            keys.iter().map(|key| key.chunk).collect::<Vec<_>>(),
+            [0, 0, 0, 1]
+        );
+        assert_ne!(keys[0], keys[2]);
+        let updates = InstanceUploadTracker::default().update(&batches);
+        assert_eq!(updates.len(), keys.len());
     }
 }
