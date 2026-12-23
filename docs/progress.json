@@ -3249,6 +3249,11 @@
         "name": "Facial animation",
         "checks": [
           {
+            "name": "Validate facial rigs and interrupted fades",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/facial.rs#interrupted_fades_keep_continuity_and_invalid_rigs_are_rejected"
+          },
+          {
             "name": "Scrub facial animation clips",
             "status": "done",
             "evidence": "crates/gana_runtime/src/facial.rs#facial_scrubbing_wraps_or_clamps_and_cancels_fades"

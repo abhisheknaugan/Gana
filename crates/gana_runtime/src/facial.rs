@@ -29,8 +29,11 @@ impl FacialAnimator {
             return Err("Invalid facial target or clip dimensions".into());
         }
         let mut seen = HashSet::new();
-        if targets.iter().any(|t| !seen.insert(t.name.as_str())) {
-            return Err("Duplicate facial target name".into());
+        if targets
+            .iter()
+            .any(|t| t.name.is_empty() || !seen.insert(t.name.as_str()))
+        {
+            return Err("Invalid or duplicate facial target name".into());
         }
         seen.clear();
         if clips
@@ -277,5 +280,33 @@ mod tests {
         face.play("smile", false, 0.).unwrap();
         face.seek(10.).unwrap();
         assert_eq!(face.time(), 1.);
+    }
+
+    #[test]
+    fn interrupted_fades_keep_continuity_and_invalid_rigs_are_rejected() {
+        let targets = targets();
+        assert!(FacialAnimator::new(
+            &targets,
+            vec![clip("same", [1., 0.]), clip("same", [0., 1.])]
+        )
+        .is_err());
+        assert!(FacialAnimator::new(&targets[..1], vec![clip("smile", [1., 0.])]).is_err());
+        let mut duplicate = targets.clone();
+        duplicate[1].name = duplicate[0].name.clone();
+        assert!(FacialAnimator::new(&duplicate, vec![]).is_err());
+        let mut face = FacialAnimator::new(
+            &targets,
+            vec![clip("smile", [1., 0.]), clip("blink", [0., 1.])],
+        )
+        .unwrap();
+        face.play("smile", false, 0.).unwrap();
+        face.advance(1.).unwrap();
+        face.play("blink", false, 1.).unwrap();
+        face.advance(0.5).unwrap();
+        let before = face.weights().unwrap();
+        face.play("smile", false, 1.).unwrap();
+        assert_eq!(face.weights().unwrap(), before);
+        assert!(face.play("missing", false, 0.).is_err());
+        assert_eq!(face.weights().unwrap(), before);
     }
 }

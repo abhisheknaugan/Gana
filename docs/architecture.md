@@ -1111,3 +1111,5 @@ FacialAnimator accepts imported default weights and can fade back to them when p
 FacialAnimator::seek supports clip scrubbing, wrapping looping clips and clamping one-shot clips. Seeking cancels a fade and preserves expression overrides.
 
 Run cargo run -p gana_runtime --example facial_animation to scrub a named facial clip and apply its weights through the morph and skinning pipeline.
+
+Facial rig construction rejects empty or duplicate target names, duplicate clips and mismatched weight counts. Interrupted fades snapshot the current animation weights to preserve continuity.
