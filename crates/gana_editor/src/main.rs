@@ -1,5 +1,8 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
+#[cfg(any(windows, test))]
+mod adaptive_resolution;
+
 #[cfg(windows)]
 mod bloom;
 #[cfg(any(windows, test))]

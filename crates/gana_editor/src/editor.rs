@@ -170,6 +170,7 @@ pub enum Command {
     TogglePhysicsDebug,
     ToggleBloom,
     ToggleViewportDiagnostics,
+    ToggleAdaptiveResolution,
     ToggleContactShading,
     GraphEditor,
     GraphOpen,
@@ -378,7 +379,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 410] = [
+pub static COMMANDS: [(Command, &str, &str); 411] = [
     (
         Command::GraphAddNamedCinematicMarker,
         "Add graph selected cinematic marker event",
@@ -1000,6 +1001,11 @@ pub static COMMANDS: [(Command, &str, &str); 410] = [
         "",
     ),
     (
+        Command::ToggleAdaptiveResolution,
+        "Toggle adaptive viewport resolution",
+        "",
+    ),
+    (
         Command::ToggleContactShading,
         "Toggle viewport contact shading",
         "",
@@ -1514,6 +1520,7 @@ pub struct Editor {
     pub localization_form: gana_runtime::PluralForm,
     pub physics_debug: bool,
     pub viewport_diagnostics: bool,
+    pub adaptive_resolution: bool,
     pub contact_shading: bool,
     pub contact_settings: [f32; 2],
     pub view_decal_size: [f32; 3],
@@ -1631,6 +1638,7 @@ impl Default for Editor {
             localization_form: gana_runtime::PluralForm::Other,
             physics_debug: false,
             viewport_diagnostics: false,
+            adaptive_resolution: false,
             contact_shading: false,
             contact_settings: [0.65, 1.0],
             view_decal_size: [1., 1., 0.5],
@@ -1815,6 +1823,16 @@ impl Editor {
             "Viewport diagnostics on"
         } else {
             "Viewport diagnostics off"
+        }
+        .into();
+    }
+
+    pub fn toggle_adaptive_resolution(&mut self) {
+        self.adaptive_resolution = !self.adaptive_resolution;
+        self.status = if self.adaptive_resolution {
+            "Adaptive viewport resolution on"
+        } else {
+            "Adaptive viewport resolution off"
         }
         .into();
     }
@@ -8498,6 +8516,17 @@ mod tests {
         assert_eq!(editor.scene, scene);
         editor.toggle_viewport_diagnostics();
         assert!(!editor.viewport_diagnostics);
+    }
+
+    #[test]
+    fn adaptive_resolution_is_session_only() {
+        let mut editor = Editor::default();
+        let scene = editor.scene.clone();
+        editor.toggle_adaptive_resolution();
+        assert!(editor.adaptive_resolution);
+        assert_eq!(editor.scene, scene);
+        editor.toggle_adaptive_resolution();
+        assert!(!editor.adaptive_resolution);
     }
 
     #[test]

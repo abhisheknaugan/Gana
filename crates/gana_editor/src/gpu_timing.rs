@@ -192,6 +192,14 @@ mod gl {
             None => Status::Pending,
         })
     }
+    /// Return the sequence with the latest completed sample so consumers can
+    /// avoid feeding the same delayed GPU result into a controller twice.
+    pub fn sample() -> Option<(u64, GpuSample)> {
+        TIMER.with(|cell| match cell.borrow().as_ref() {
+            Some(Some(timer)) => timer.latest.map(|sample| (timer.latest_sequence, sample)),
+            _ => None,
+        })
+    }
     /// Call only while the owning OpenGL context is current.
     pub fn shutdown() {
         TIMER.with(|cell| unsafe {
@@ -203,7 +211,7 @@ mod gl {
 }
 
 #[cfg(windows)]
-pub use gl::{begin, end, shutdown, status, world_end};
+pub use gl::{begin, end, sample, shutdown, status, world_end};
 
 #[cfg(test)]
 mod tests {

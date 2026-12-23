@@ -280,3 +280,5 @@ Add graph set selected locale creates a graph action from the current localizati
 The Windows viewport reuses world transforms across frames when scene poses and hierarchy remain unchanged. Renaming objects does not force a transform rebuild.
 
 Viewport diagnostics include the latest transform cache result and the number of recomposed or rebuilt objects. A later frame may already show a cache hit after an edit.
+
+Search Toggle adaptive viewport resolution in Ctrl+P to enable or disable the session-only preview. Toggle viewport diagnostics to see the internal target dimensions and GPU timings. The scene render scale remains the upper limit. GPU timestamp support is required for automatic adjustment.

@@ -2445,6 +2445,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::TogglePhysicsDebug => e.toggle_physics_debug(),
         Command::ToggleBloom => e.toggle_bloom(),
         Command::ToggleViewportDiagnostics => e.toggle_viewport_diagnostics(),
+        Command::ToggleAdaptiveResolution => e.toggle_adaptive_resolution(),
         Command::ToggleContactShading => e.toggle_contact_shading(),
         Command::New => new_scene(hwnd, e),
         Command::Open => open(hwnd, e),
@@ -3429,6 +3430,28 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         return;
                     }
                     render::draw(&win.editor, w, h, win.font);
+                    if !win.painted && std::env::args().any(|arg| arg == "--adaptive-resolution-smoke-test") {
+                        let enabled = win.editor.adaptive_resolution;
+                        let post = win.editor.scene.post_processing;
+                        win.editor.adaptive_resolution = true;
+                        win.editor.scene.post_processing.render_scale = 0.75;
+                        for _ in 0..24 {
+                            render::draw(&win.editor, w, h, win.font);
+                            glFinish();
+                        }
+                        let scale = render::adaptive_scale();
+                        let measured = crate::gpu_timing::sample().is_some();
+                        win.editor.adaptive_resolution = false;
+                        render::draw(&win.editor, w, h, win.font);
+                        let reset = render::adaptive_scale().is_none();
+                        win.editor.adaptive_resolution = enabled;
+                        win.editor.scene.post_processing = post;
+                        let error = glGetError();
+                        println!("Adaptive resolution smoke test -- scale {scale:?}, measured {measured}, reset {reset}, OpenGL error {error}");
+                        if !scale.is_some_and(|s| (0.5..=0.75).contains(&s)) || !measured || !reset || error != 0 {
+                            win.smoke_error = Some("Adaptive resolution preview failed".into());
+                        }
+                    }
                     if !win.painted && std::env::args().any(|arg| arg == "--invalid-hierarchy-smoke-test") {
                         if let Some(object) = win.editor.scene.objects.first_mut() {
                             let parent = object.parent;
@@ -7309,6 +7332,7 @@ pub fn run() -> Result<(), String> {
             || ui_preview_smoke
             || std::env::args().any(|a| {
                 a == "--smoke-test"
+                    || a == "--adaptive-resolution-smoke-test"
                     || a == "--invalid-hierarchy-smoke-test"
                     || a == "--scene-camera-smoke-test"
                     || a == "--cinematic-smoke-test"

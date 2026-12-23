@@ -1059,3 +1059,5 @@ Visibility candidate snapshots are reference counted on the editor thread. Stati
 The viewport skips world drawing when transform validation fails and keeps editor controls available for repair. The Windows `--invalid-hierarchy-smoke-test` checks rejection and recovery. Player rendering also reports invalid transforms.
 
 Hierarchy validation identifies duplicate IDs, missing parents, cycle members and overflowing world transforms. The viewport displays the validation message for repair.
+
+The Windows editor offers session-only adaptive viewport resolution. It uses completed GPU world and post timings once per sample, targeting 16.67 ms with a 0.5 minimum and the authored render scale as its ceiling. Resizing resets the controller. Unsupported GPU timing leaves the authored scale unchanged. Exported players do not use this preview.

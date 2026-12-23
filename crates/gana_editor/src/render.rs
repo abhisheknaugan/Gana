@@ -2014,11 +2014,18 @@ thread_local! {
     static VIEWPORT_HISTORY: std::cell::RefCell<crate::viewport_stats::FrameHistory> = Default::default();
     static WORLD_TRANSFORMS: RefCell<gana_core::WorldTransformCache> = Default::default();
     static DIAGNOSTICS_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static GPU_TIMING_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static ADAPTIVE: RefCell<crate::adaptive_resolution::AdaptivePreview> = Default::default();
 }
 
 #[cfg(windows)]
 pub fn world_transform_update() -> gana_core::WorldTransformUpdate {
     WORLD_TRANSFORMS.with(|cache| cache.borrow().last_update())
+}
+
+#[cfg(windows)]
+pub fn adaptive_scale() -> Option<f32> {
+    ADAPTIVE.with(|preview| preview.borrow().scale())
 }
 
 pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
@@ -2029,9 +2036,13 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     let timing = (e.viewport_diagnostics && !e.player_mode).then(std::time::Instant::now);
     if DIAGNOSTICS_ACTIVE.replace(timing.is_some()) && timing.is_none() {
         VIEWPORT_HISTORY.with(|history| *history.borrow_mut() = Default::default());
+    }
+    let adaptive = e.adaptive_resolution && !e.player_mode;
+    let gpu_active = timing.is_some() || adaptive;
+    if GPU_TIMING_ACTIVE.replace(gpu_active) && !gpu_active {
         crate::gpu_timing::shutdown();
     }
-    if timing.is_some() {
+    if gpu_active {
         crate::gpu_timing::begin();
     }
     UPLOAD.with(|budget| budget.borrow_mut().begin_frame());
@@ -2049,6 +2060,17 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     } else {
         (h - TOP - BOTTOM).max(1)
     };
+    let mut post = e.render_scene().post_processing;
+    if adaptive {
+        let sample = crate::gpu_timing::sample().map(|(seq, s)| (seq, s.world_ms + s.post_ms));
+        post.render_scale = ADAPTIVE.with(|preview| {
+            preview
+                .borrow_mut()
+                .resolve(post.render_scale, [vw, vh], sample)
+        });
+    } else {
+        ADAPTIVE.with(|preview| preview.borrow_mut().reset());
+    }
     unsafe {
         glDisable(SCISSOR);
         glViewport(0, 0, w, h);
@@ -2187,7 +2209,6 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 |clip| shadow_geometry_tiles(e, &transforms, clip, &terrain, hlod.as_ref()),
             );
         }
-        let post = e.render_scene().post_processing;
         let (sw, sh) = post.target_size(vw, vh);
         let contact = e.contact_shading && e.play.is_none() && !e.player_mode;
         let hdr = (post.needs_hdr_target() || contact)
@@ -2201,20 +2222,13 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             sky_background(e.camera, vw, vh, e.render_scene().lighting);
         }
         world(e, &transforms, &visible, &terrain, hlod.as_ref(), &frustum);
-        if timing.is_some() {
+        if gpu_active {
             crate::gpu_timing::world_end();
         }
         if hdr {
-            crate::bloom::finish(
-                vx,
-                viewport_bottom,
-                vw,
-                vh,
-                e.render_scene().post_processing,
-                e.contact_settings,
-            );
+            crate::bloom::finish(vx, viewport_bottom, vw, vh, post, e.contact_settings);
         }
-        if timing.is_some() {
+        if gpu_active {
             crate::gpu_timing::end();
         }
         let (width, height) = if hdr { (sw, sh) } else { (vw, vh) };
@@ -2231,7 +2245,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             visible.len(),
         )
     } else {
-        if timing.is_some() {
+        if gpu_active {
             crate::gpu_timing::world_end();
             crate::gpu_timing::end();
         }
@@ -2403,10 +2417,11 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             left + 8.,
             top + 39.,
             &format!(
-                "{}x{}  targets {:.1} MiB",
+                "{}x{}  targets {:.1} MiB{}",
                 width,
                 height,
-                bytes as f64 / 1048576.
+                bytes as f64 / 1048576.,
+                if adaptive { "  adaptive" } else { "" }
             ),
             0.8,
         );

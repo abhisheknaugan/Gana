@@ -4573,6 +4573,11 @@
         "name": "Dynamic resolution",
         "checks": [
           {
+            "name": "Opt-in Windows viewport adapts to completed GPU timings",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--adaptive-resolution-smoke-test"
+          },
+          {
             "name": "Frame-time scale controller",
             "status": "done",
             "evidence": "crates/gana_runtime/src/dynamic_resolution.rs#DynamicResolution"
