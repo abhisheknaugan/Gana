@@ -3392,6 +3392,11 @@
         "name": "Inverse kinematics",
         "checks": [
           {
+            "name": "Pose-derived world-space sole samples",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/foot_plant.rs#animated_sole_uses_foot_and_world_rotations"
+          },
+          {
             "name": "Atomic paired terrain foot plants",
             "status": "done",
             "evidence": "crates/gana_runtime/src/foot_plant.rs#terrain_controller_keeps_contact_when_actor_moves"

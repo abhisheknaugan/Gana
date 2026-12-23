@@ -1237,3 +1237,5 @@ FootPlantController combines detection, contact locking and IK. It uses the unco
 The foot plant controller can query cached terrain, detect a plant and apply the retained contact in one call. The sole sample comes from the uncorrected animation.
 
 BipedFootPlants probes both feet against the original pose and applies the two controllers in order. A failed solve leaves both controllers and the pose unchanged.
+
+Sole samples can be derived from the uncorrected foot joint pose and its local sole offset. Single and paired terrain controllers accept pose-derived frames; both feet are sampled before correction.

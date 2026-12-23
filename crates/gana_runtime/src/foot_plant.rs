@@ -42,6 +42,47 @@ pub struct TerrainPlantFrame {
     pub probe: TerrainFootProbe,
 }
 
+/// A terrain frame whose sole sample is derived from the uncorrected pose.
+#[derive(Clone, Copy, Debug)]
+pub struct TerrainPosePlantFrame {
+    pub dt: f32,
+    pub skeleton_world: JointPose,
+    pub rig: FootLockRig,
+    pub probe: TerrainFootProbe,
+}
+
+/// Find the sole point in world space before applying foot correction.
+pub fn animated_sole_world(
+    skeleton: &Skeleton,
+    pose: &[JointPose],
+    skeleton_world: JointPose,
+    rig: FootLockRig,
+) -> Result<[f32; 3], String> {
+    skeleton_world.validate()?;
+    let norm = rig.sole_up.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if skeleton_world.scale.iter().any(|v| (*v - 1.).abs() > 1e-5)
+        || !norm.is_finite()
+        || norm < 1e-7
+        || !rig.sole_height.is_finite()
+        || rig.sole_height < 0.
+    {
+        return Err("Invalid animated sole transform".into());
+    }
+    let global = skeleton.global_pose(pose)?;
+    let foot = JointPose::from_affine(*global.get(rig.chain[2]).ok_or("Invalid foot joint")?)?;
+    if foot.scale.iter().any(|v| (*v - 1.).abs() > 1e-5) {
+        return Err("Animated sole requires unit foot scale".into());
+    }
+    let up = foot.rotation.rotate_vector(rig.sole_up.map(|v| v / norm));
+    let sole = std::array::from_fn(|i| foot.translation[i] - up[i] * rig.sole_height);
+    let world = skeleton_world.rotation.rotate_vector(sole);
+    let world = std::array::from_fn(|i| world[i] + skeleton_world.translation[i]);
+    if !world.iter().all(|v| v.is_finite()) {
+        return Err("Animated sole overflow".into());
+    }
+    Ok(world)
+}
+
 /// Detect plants and retain their contacts before applying foot IK.
 #[derive(Clone, Debug)]
 pub struct FootPlantController {
@@ -69,6 +110,27 @@ impl BipedFootPlants {
         for foot in &mut self.feet {
             foot.reset();
         }
+    }
+
+    /// Derive both sole samples from the original pose before either foot is corrected.
+    pub fn update_from_pose_on_terrain(
+        &mut self,
+        skeleton: &Skeleton,
+        pose: &mut [JointPose],
+        terrain: &TerrainCollision,
+        frames: [TerrainPosePlantFrame; 2],
+    ) -> Result<[Option<IkResult>; 2], String> {
+        let mut samples = Vec::with_capacity(2);
+        for frame in frames {
+            samples.push(TerrainPlantFrame {
+                dt: frame.dt,
+                sole_world: animated_sole_world(skeleton, pose, frame.skeleton_world, frame.rig)?,
+                skeleton_world: frame.skeleton_world,
+                rig: frame.rig,
+                probe: frame.probe,
+            });
+        }
+        self.update_on_terrain(skeleton, pose, terrain, [samples[0], samples[1]])
     }
 
     /// Probe both feet against the uncorrected pose, then solve in array order.
@@ -124,6 +186,29 @@ impl FootPlantController {
     pub fn reset(&mut self) {
         self.detector.reset();
         self.lock.reset();
+    }
+
+    /// Derive the sole sample from the uncorrected pose before probing terrain.
+    pub fn update_from_pose_on_terrain(
+        &mut self,
+        skeleton: &Skeleton,
+        pose: &mut [JointPose],
+        terrain: &TerrainCollision,
+        frame: TerrainPosePlantFrame,
+    ) -> Result<Option<IkResult>, String> {
+        let sole_world = animated_sole_world(skeleton, pose, frame.skeleton_world, frame.rig)?;
+        self.update_on_terrain(
+            skeleton,
+            pose,
+            terrain,
+            TerrainPlantFrame {
+                dt: frame.dt,
+                sole_world,
+                skeleton_world: frame.skeleton_world,
+                rig: frame.rig,
+                probe: frame.probe,
+            },
+        )
     }
 
     /// Query terrain, detect a plant and apply the retained contact.
@@ -273,6 +358,45 @@ impl FootPlantDetector {
 mod tests {
     use super::*;
     #[test]
+    fn animated_sole_uses_foot_and_world_rotations() {
+        use gana_core::{Joint, Rotation};
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let turn = Rotation::from_xyzw([0., 0., half, half]).unwrap();
+        let skeleton = Skeleton::new(vec![Joint {
+            name: "foot".into(),
+            parent: None,
+            rest: JointPose {
+                translation: [1., 2., 0.],
+                rotation: turn,
+                ..Default::default()
+            },
+        }])
+        .unwrap();
+        let world = JointPose {
+            translation: [3., 4., 0.],
+            rotation: turn,
+            ..Default::default()
+        };
+        let rig = FootLockRig {
+            chain: [0, 0, 0],
+            sole_up: [0., 2., 0.],
+            sole_height: 0.2,
+            pole: [0.; 3],
+        };
+        let sole = animated_sole_world(&skeleton, &skeleton.rest_pose(), world, rig).unwrap();
+        assert!((sole[0] - 1.).abs() < 1e-5 && (sole[1] - 5.2).abs() < 1e-5);
+        assert!(animated_sole_world(
+            &skeleton,
+            &skeleton.rest_pose(),
+            JointPose {
+                scale: [2.; 3],
+                ..world
+            },
+            rig
+        )
+        .is_err());
+    }
+    #[test]
     fn terrain_controller_keeps_contact_when_actor_moves() {
         use gana_core::{HeightField, Joint, MeshAsset, Scene, SceneObject, TerrainAsset};
         let field = HeightField::flat(5, 5, 1., 0.).unwrap();
@@ -406,6 +530,27 @@ mod tests {
         assert_eq!(pose, skeleton.rest_pose());
         assert!(biped
             .update_on_terrain(&skeleton, &mut pose, &terrain, [frame; 2])
+            .unwrap()
+            .iter()
+            .all(Option::is_some));
+        biped.reset();
+        pose = skeleton.rest_pose();
+        let derived = TerrainPosePlantFrame {
+            dt: frame.dt,
+            skeleton_world: frame.skeleton_world,
+            rig: frame.rig,
+            probe: frame.probe,
+        };
+        let sole =
+            animated_sole_world(&skeleton, &pose, derived.skeleton_world, derived.rig).unwrap();
+        assert!(sole.iter().all(|v| v.abs() < 1e-5));
+        assert!(biped
+            .update_from_pose_on_terrain(&skeleton, &mut pose, &terrain, [derived; 2])
+            .unwrap()
+            .iter()
+            .all(Option::is_none));
+        assert!(biped
+            .update_from_pose_on_terrain(&skeleton, &mut pose, &terrain, [derived; 2])
             .unwrap()
             .iter()
             .all(Option::is_some));
