@@ -117,6 +117,20 @@ pub fn event_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize
         .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
 }
 
+pub fn event_file_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 2] {
+    let left = (width - 332) / 2;
+    [
+        (left, height - 370, 156, 24),
+        (left + 166, height - 370, 162, 24),
+    ]
+}
+
+pub fn event_file_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize> {
+    event_file_controls(width, height)
+        .iter()
+        .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -990,6 +1004,37 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn loading_event_documents_is_atomic_and_undoable() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let original = preview.events().to_vec();
+        let duration = preview.timeline().1 as f32;
+        let invalid = AnimationEventDocument::new(vec![AnimationEvent {
+            time: duration + 1.,
+            name: "late".into(),
+        }])
+        .unwrap();
+        assert!(preview.set_event_document(&invalid).is_err());
+        assert_eq!(preview.events(), original);
+        let document = AnimationEventDocument::new(vec![AnimationEvent {
+            time: duration * 0.5,
+            name: "contact".into(),
+        }])
+        .unwrap();
+        let restored = AnimationEventDocument::decode(&document.encode().unwrap()).unwrap();
+        preview.set_event_document(&restored).unwrap();
+        assert_eq!(preview.events(), document.events());
+        preview.undo_joint_edit().unwrap();
+        assert_eq!(preview.events(), original);
+        preview.redo_joint_edit().unwrap();
+        assert_eq!(preview.events(), document.events());
+        for (i, (x, y, _, _)) in event_file_controls(1000, 700).into_iter().enumerate() {
+            assert_eq!(event_file_control_at(1000, 700, x, y), Some(i));
+        }
+    }
     #[test]
     fn preview_events_edit_export_and_undo_with_joint_edits() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -3954,15 +3954,23 @@ pub fn draw_character_controls(
         border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
         label(base, x as f32 + 3., y as f32 + 3., name, 0.95);
     }
+    for ((x, y, bw, bh), name) in crate::character_preview::event_file_controls(w, h)
+        .into_iter()
+        .zip(["Save events", "Load events"])
+    {
+        rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
+        border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
+        label(base, x as f32 + 3., y as f32 + 3., name, 0.95);
+    }
     if let Some(notice) = notice {
-        label(base, ((w - 332) / 2) as f32, (h - 370) as f32, notice, 0.95);
+        label(base, ((w - 332) / 2) as f32, (h - 400) as f32, notice, 0.95);
     }
     if let Some(input) = event_input {
         let text = String::from_utf16_lossy(input);
         label(
             base,
             ((w - 332) / 2) as f32,
-            (h - 394) as f32,
+            (h - 424) as f32,
             &format!(
                 "Event name: {} | Enter / Esc",
                 text.chars().take(18).collect::<String>()

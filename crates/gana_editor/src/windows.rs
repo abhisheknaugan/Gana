@@ -192,6 +192,58 @@ fn choose_file(hwnd: Handle, save: bool, mesh: bool) -> Option<PathBuf> {
     choose_dialog(hwnd, save, filter, title, "gana")
 }
 
+fn character_events_dialog(
+    hwnd: Handle,
+    preview: &mut crate::character_preview::CharacterPreview,
+    save: bool,
+) {
+    let Some(path) = choose_dialog(
+        hwnd,
+        save,
+        wide("Gana animation events (*.gana-events)\0*.gana-events\0All files (*.*)\0*.*\0"),
+        wide(if save {
+            "Save animation events"
+        } else {
+            "Open animation events"
+        }),
+        "gana-events",
+    ) else {
+        return;
+    };
+    let result = (|| -> Result<(), String> {
+        if save {
+            scene_io::save_text(&path, &preview.event_document()?.encode()?)
+        } else {
+            use std::io::Read;
+            let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+            let mut text = String::new();
+            file.take(gana_core::AnimationEventDocument::MAX_BYTES as u64 + 1)
+                .read_to_string(&mut text)
+                .map_err(|e| e.to_string())?;
+            preview.set_event_document(&gana_core::AnimationEventDocument::decode(&text)?)
+        }
+    })();
+    match result {
+        Ok(()) => {
+            preview.set_file_notice(if save {
+                "Events saved"
+            } else {
+                "Events loaded"
+            });
+            preview.view.status = if save {
+                "Animation events saved"
+            } else {
+                "Animation events loaded"
+            }
+            .into();
+        }
+        Err(error) => {
+            preview.view.status = error.clone();
+            alert(hwnd, &error);
+        }
+    }
+}
+
 fn character_animation_import(
     hwnd: Handle,
     preview: &mut crate::character_preview::CharacterPreview,
@@ -5461,6 +5513,15 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
+                if let Some(action) = crate::character_preview::event_file_control_at(w, h, x, y) {
+                    character_events_dialog(
+                        hwnd,
+                        e.character_preview.as_mut().unwrap(),
+                        action == 0,
+                    );
+                    invalidate(hwnd);
+                    return true;
+                }
                 if let Some(action) = crate::character_preview::event_control_at(w, h, x, y) {
                     let preview = e.character_preview.as_mut().unwrap();
                     KillTimer(hwnd, 6);
@@ -5559,6 +5620,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     }
                 } else if let Some(preview) = &mut e.character_preview {
                     match action {
+                        83 | 79 if GetAsyncKeyState(17) < 0 && GetAsyncKeyState(16) < 0 => {
+                            character_events_dialog(hwnd, preview, action == 83);
+                        }
                         83 | 79 if GetAsyncKeyState(17) < 0 => {
                             character_offsets_dialog(hwnd, preview, action == 83);
                         }

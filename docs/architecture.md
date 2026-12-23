@@ -1171,3 +1171,5 @@ Preview bracket keys jump to the loop markers, falling back to full-take endpoin
 Animation event documents store named, timed events in a versioned bounded format. Applying a document validates every event against the clip duration and leaves the source clip unchanged on failure.
 
 Character preview can add named events at the playhead, seek between event times and remove an event at the playhead. Event edits share undo and redo with joint edits and are included in exported skeletal clips.
+
+Character preview saves and loads .gana-events lists. Loading validates the complete list against the selected clip and records a single undoable edit.
