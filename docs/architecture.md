@@ -1469,3 +1469,5 @@ PreparedWorldPatch binds a background-validated candidate to its source override
 The gana_world_patch binary supports inspect PATCH, diff BEFORE AFTER OUTPUT, inverse PATCH OUTPUT, compose FIRST SECOND OUTPUT and apply BUNDLE CHANGES PATCH OUTPUT. Apply validates before writing the output. Run it with cargo run -p gana_runtime --bin gana_world_patch -- followed by the arguments.
 
 WorldChangeLayers resolves named, ordered patches over a validated base. Layer changes are atomic and reject downstream conflicts. Disabled layers do not contribute to the resolved overrides.
+
+World layer documents store a bounded base, ordered layer metadata and patches with byte lengths. Loading validates IDs, names and enabled dependencies before resolving the stack. Disabled layers are retained.

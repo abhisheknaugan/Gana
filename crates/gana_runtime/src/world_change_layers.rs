@@ -1,7 +1,9 @@
 use crate::{WorldBundle, WorldChangePatch, WorldChanges};
-use std::sync::Arc;
+use gana_core::scene_io;
+use std::{fmt::Write, io::Read, path::Path, sync::Arc};
 
 const MAX_LAYERS: usize = 256;
+const MAX_LAYER_BYTES: usize = 64 * 1024 * 1024;
 
 /// One ordered set of world overrides. IDs remain stable when layers are reordered.
 #[derive(Clone)]
@@ -64,6 +66,115 @@ impl WorldChangeLayers {
     }
     pub fn resolved(&self) -> &WorldChanges {
         &self.resolved
+    }
+
+    /// Encode the base and ordered layers in a bounded, length-prefixed document.
+    pub fn encode(&self) -> Result<String, String> {
+        let base = self.base.encode()?;
+        let mut text = format!("gana-world-layers 1\nbase {}\n", base.len());
+        text.push_str(&base);
+        writeln!(&mut text, "layers {}", self.layers.len()).map_err(|e| e.to_string())?;
+        for layer in &self.layers {
+            let patch = layer.patch.encode()?;
+            writeln!(
+                &mut text,
+                "layer {} {} {} {}",
+                layer.id,
+                u8::from(layer.enabled),
+                layer.name.len(),
+                patch.len()
+            )
+            .map_err(|e| e.to_string())?;
+            text.push_str(&layer.name);
+            text.push('\n');
+            text.push_str(&patch);
+            if text.len() > MAX_LAYER_BYTES {
+                return Err("World layers are too large".into());
+            }
+        }
+        Ok(text)
+    }
+
+    pub fn decode(text: &str, bundle: &WorldBundle) -> Result<Self, String> {
+        fn line<'a>(rest: &mut &'a str) -> Result<&'a str, String> {
+            let (head, tail) = rest.split_once('\n').ok_or("Truncated world layers")?;
+            *rest = tail;
+            Ok(head)
+        }
+        fn take<'a>(rest: &mut &'a str, len: usize) -> Result<&'a str, String> {
+            let head = rest.get(..len).ok_or("Invalid world layer length")?;
+            *rest = &rest[len..];
+            Ok(head)
+        }
+        fn number(text: &str) -> Result<usize, String> {
+            text.parse()
+                .map_err(|_| "Invalid world layer length".into())
+        }
+        if text.len() > MAX_LAYER_BYTES {
+            return Err("World layers are too large".into());
+        }
+        let mut rest = text;
+        if line(&mut rest)? != "gana-world-layers 1" {
+            return Err("Unsupported world layers".into());
+        }
+        let base_len = number(
+            line(&mut rest)?
+                .strip_prefix("base ")
+                .ok_or("Invalid world layer base")?,
+        )?;
+        let base = WorldChanges::decode(take(&mut rest, base_len)?)?;
+        let count = number(
+            line(&mut rest)?
+                .strip_prefix("layers ")
+                .ok_or("Invalid world layer count")?,
+        )?;
+        if count > MAX_LAYERS {
+            return Err("Too many world layers".into());
+        }
+        let mut layers = Vec::with_capacity(count);
+        for _ in 0..count {
+            let fields: Vec<_> = line(&mut rest)?.split_whitespace().collect();
+            let ["layer", id, enabled, name_len, patch_len] = fields.as_slice() else {
+                return Err("Invalid world layer header".into());
+            };
+            let id = id.parse::<u64>().map_err(|_| "Invalid world layer ID")?;
+            let enabled = match *enabled {
+                "0" => false,
+                "1" => true,
+                _ => return Err("Invalid world layer state".into()),
+            };
+            let name = take(&mut rest, number(name_len)?)?.to_owned();
+            if !rest.starts_with('\n') {
+                return Err("Invalid world layer name boundary".into());
+            }
+            rest = &rest[1..];
+            let patch = WorldChangePatch::decode(take(&mut rest, number(patch_len)?)?)?;
+            let mut layer = WorldChangeLayer::new(id, name, patch)?;
+            if layers.iter().any(|l: &WorldChangeLayer| l.id == id) {
+                return Err("Duplicate world layer ID".into());
+            }
+            layer.enabled = enabled;
+            layers.push(layer);
+        }
+        if !rest.is_empty() {
+            return Err("Trailing world layer data".into());
+        }
+        let mut result = Self::new(WorldChanges::default(), bundle)?;
+        result.install(base, layers, bundle)?;
+        Ok(result)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        scene_io::save_text(path, &self.encode()?)
+    }
+
+    pub fn load(path: &Path, bundle: &WorldBundle) -> Result<Self, String> {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut text = String::new();
+        file.take(MAX_LAYER_BYTES as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        Self::decode(&text, bundle)
     }
 
     fn install(

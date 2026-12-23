@@ -515,6 +515,21 @@ mod tests {
         layers.set_enabled(2, false, &bundle).unwrap();
         layers.set_enabled(1, false, &bundle).unwrap();
         assert_eq!(layers.resolved().encode().unwrap(), empty);
+        layers.set_enabled(1, true, &bundle).unwrap();
+        let layers_path = root.join("world.layers");
+        layers.save(&layers_path).unwrap();
+        let restored = crate::WorldChangeLayers::load(&layers_path, &bundle).unwrap();
+        assert_eq!(restored.layers().len(), 2);
+        assert!(!restored.layers()[1].enabled());
+        assert_eq!(
+            restored.resolved().encode().unwrap(),
+            changes.encode().unwrap()
+        );
+        let document = layers.encode().unwrap();
+        assert!(
+            crate::WorldChangeLayers::decode(&document[..document.len() - 1], &bundle).is_err()
+        );
+        assert!(crate::WorldChangeLayers::decode(&(document + "extra"), &bundle).is_err());
         layers.remove(2, &bundle).unwrap();
         validation.join().unwrap();
         replica.apply_patch(&patch, &bundle).unwrap();
