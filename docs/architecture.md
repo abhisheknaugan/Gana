@@ -1117,3 +1117,7 @@ Facial rig construction rejects empty or duplicate target names, duplicate clips
 The Windows character preview has a clickable timeline and comma/period frame stepping at 30 Hz. Seeking pauses playback and clamps to the clip endpoints.
 
 Character preview supports 0.25x through 4x playback. Use minus and plus to change speed; the current rate appears above the timeline.
+
+The character preview timeline supports captured mouse dragging. Dragging beyond either edge clamps to the clip endpoint, and releasing or losing capture ends the drag.
+
+The character preview smoke test exercises seeking, stepping and speed changes before rendering the animated mesh.

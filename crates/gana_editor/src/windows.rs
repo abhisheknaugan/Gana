@@ -5295,11 +5295,34 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
         };
         let e = &mut win.editor;
         if e.character_preview.is_some() {
+            if msg == CAPTURE_CHANGED {
+                e.character_preview.as_mut().unwrap().scrubbing = false;
+                return true;
+            }
+            if msg == MOVE || msg == UP {
+                let preview = e.character_preview.as_mut().unwrap();
+                if preview.scrubbing {
+                    let (w, _) = dimensions(hwnd);
+                    let (x, _) = xy(lp);
+                    let fraction = crate::character_preview::timeline_drag_fraction(w, x);
+                    if let Err(error) = preview.seek(fraction * preview.timeline().1) {
+                        preview.view.status = error;
+                    }
+                    if msg == UP {
+                        preview.scrubbing = false;
+                        ReleaseCapture();
+                    }
+                    invalidate(hwnd);
+                    return true;
+                }
+            }
             if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
                 if let Some(fraction) = crate::character_preview::timeline_fraction(w, h, x, y) {
                     let preview = e.character_preview.as_mut().unwrap();
+                    preview.scrubbing = true;
+                    SetCapture(hwnd);
                     let result = preview.seek(fraction * preview.timeline().1);
                     KillTimer(hwnd, 6);
                     if let Err(error) = result {
@@ -5321,6 +5344,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             if let Some(action) = action {
                 if action == 27 {
                     let preview = e.character_preview.take().unwrap();
+                    if preview.scrubbing {
+                        ReleaseCapture();
+                    }
                     e.camera = preview.saved_camera;
                     e.status = "Character preview closed".into();
                     KillTimer(hwnd, 6);
@@ -6623,8 +6649,19 @@ pub fn run() -> Result<(), String> {
             "examples/assets/animated-character.gltf",
         ))?;
         let mut preview = crate::character_preview::CharacterPreview::new(source, editor.camera)?;
+        let duration = preview.timeline().1;
+        if duration <= 0. {
+            return Err("Character preview smoke requires an animated take".into());
+        }
+        preview.seek(duration * 0.25)?;
+        preview.step_frame(true)?;
+        preview.change_speed(true);
+        let before = preview.timeline().0;
         preview.toggle();
         preview.tick(0.1)?;
+        if preview.speed() != 2. || preview.timeline().0 == before {
+            return Err("Character preview transport did not advance".into());
+        }
         editor.camera = preview.view.camera;
         editor.character_preview = Some(Box::new(preview));
     }

@@ -31,6 +31,12 @@ pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64>
         .then(|| f64::from(x - left) / f64::from(width - 1))
 }
 
+/// Clamp a captured drag to the timeline endpoints, even outside the control.
+pub fn timeline_drag_fraction(width: i32, x: i32) -> f64 {
+    let (left, _, span, _) = timeline_rect(width, 0);
+    f64::from(x.saturating_sub(left)).clamp(0., f64::from(span - 1)) / f64::from(span - 1)
+}
+
 #[derive(Debug)]
 struct Take {
     name: String,
@@ -47,6 +53,7 @@ pub struct CharacterPreview {
     take: usize,
     time: f64,
     speed: f64,
+    pub scrubbing: bool,
     last_tick: Instant,
     pub playing: bool,
     pub upload_pending: bool,
@@ -143,6 +150,7 @@ impl CharacterPreview {
             take: 0,
             time: 0.,
             speed: 1.,
+            scrubbing: false,
             playing: false,
             upload_pending: true,
             view,
@@ -278,6 +286,9 @@ mod tests {
         assert_eq!(timeline_fraction(1000, 700, x, y), Some(0.));
         assert_eq!(timeline_fraction(1000, 700, x + width - 1, y), Some(1.));
         assert_eq!(timeline_fraction(1000, 700, x - 1, y), None);
+        assert_eq!(timeline_drag_fraction(1000, x - 100), 0.);
+        assert_eq!(timeline_drag_fraction(1000, x + width + 100), 1.);
+        assert!((timeline_drag_fraction(1000, x + 100) - 100. / 329.).abs() < 1e-8);
         preview.toggle();
         preview.seek(0.25).unwrap();
         assert!(!preview.playing);
