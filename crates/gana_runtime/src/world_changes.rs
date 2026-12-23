@@ -17,6 +17,10 @@ struct TransformOverride {
     source: Option<Transform>,
 }
 
+#[path = "world_change_patch.rs"]
+mod patch;
+pub use patch::WorldChangePatch;
+
 /// A cell whose persistent changes could not be applied to the current world.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorldChangeIssue {
@@ -458,6 +462,15 @@ mod tests {
             .unwrap();
         assert_eq!(history.depths(), (1, 0));
         let edited = changes.encode().unwrap();
+        let patch = WorldChangePatch::between(&WorldChanges::default(), &changes);
+        assert_eq!(patch.len(), 2);
+        let mut replica = WorldChanges::default();
+        replica.apply_patch(&patch, &bundle).unwrap();
+        assert_eq!(replica.encode().unwrap(), edited);
+        assert!(replica.apply_patch(&patch, &bundle).is_err());
+        assert_eq!(replica.encode().unwrap(), edited);
+        replica.apply_patch(&patch.inverse(), &bundle).unwrap();
+        assert!(WorldChangePatch::between(&replica, &WorldChanges::default()).is_empty());
         assert!(history.undo(&mut changes, &bundle).unwrap());
         assert_eq!(changes.encode().unwrap(), empty);
         assert!(history.redo(&mut changes, &bundle).unwrap());

@@ -1449,3 +1449,5 @@ StreamedWorld can apply grouped edits, undo and redo with a shared history. The 
 Live history transactions compare override sets and refresh only affected cells. Explicit replace_changes still validates the full change set. Pending loads are cancelled when the active change set changes. Unrelated on-disk changes are detected when those cells are next affected or loaded.
 
 StreamedWorld exposes its active overrides and can save or load a change file. Loading validates and installs the file before clearing the supplied edit history. Failed loads preserve the current session.
+
+WorldChangePatch records per-object expected and replacement overrides between snapshots. Applying or reversing a patch validates affected cells and rejects conflicting values atomically. Patches are currently in-memory only.

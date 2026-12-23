@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Reversible world change patches",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_change_patch.rs#WorldChangePatch"
+          },
+          {
             "name": "Live change file sessions",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_apply.rs#load_changes"
