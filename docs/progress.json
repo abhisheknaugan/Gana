@@ -3949,6 +3949,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Remap scene behavior bindings with object IDs",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_behavior_document.rs#binding_remaps_are_atomic_and_support_object_copies"
+          },
+          {
             "name": "Load and save validated scene behavior files",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_behavior_document.rs#scene_behavior_files_validate_before_replacing"

@@ -34,6 +34,32 @@ impl SceneBehaviorDocument {
         self.bindings.remove(&id).is_some()
     }
 
+    /// Copy an authored binding when a scene object is duplicated.
+    pub fn copy_binding(&mut self, source: u64, destination: u64) -> Result<(), String> {
+        if destination == 0 || self.bindings.contains_key(&destination) {
+            return Err("Invalid destination behavior binding".into());
+        }
+        let machine = self
+            .bindings
+            .get(&source)
+            .ok_or("Missing source behavior binding")?
+            .clone();
+        self.set(destination, machine)
+    }
+
+    /// Apply object ID changes together, rejecting collisions with unchanged bindings.
+    pub fn remap_objects(&mut self, mapping: &BTreeMap<u64, u64>) -> Result<(), String> {
+        let mut next = BTreeMap::new();
+        for (&id, machine) in &self.bindings {
+            let destination = mapping.get(&id).copied().unwrap_or(id);
+            if destination == 0 || next.insert(destination, machine.clone()).is_some() {
+                return Err("Invalid or duplicate behavior object ID".into());
+            }
+        }
+        self.bindings = next;
+        Ok(())
+    }
+
     pub fn validate_scene(&self, scene: &Scene) -> Result<(), String> {
         scene.world_transforms()?;
         let ids: BTreeSet<_> = scene.objects.iter().map(|o| o.id).collect();
@@ -204,5 +230,28 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), original);
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn binding_remaps_are_atomic_and_support_object_copies() {
+        let machine = BehaviorMachineDocument::new(
+            vec![MachineDocumentState {
+                name: "idle".into(),
+                behavior: BehaviorDocument::new(vec![BehaviorNode::Wait(1.)]).unwrap(),
+            }],
+            vec![],
+            0,
+        )
+        .unwrap();
+        let mut doc = SceneBehaviorDocument::default();
+        doc.set(1, machine).unwrap();
+        doc.copy_binding(1, 2).unwrap();
+        let original = doc.encode().unwrap();
+        assert!(doc.remap_objects(&BTreeMap::from([(1, 2)])).is_err());
+        assert_eq!(doc.encode().unwrap(), original);
+        doc.remap_objects(&BTreeMap::from([(1, 2), (2, 1)]))
+            .unwrap();
+        assert_eq!(doc.bindings().keys().copied().collect::<Vec<_>>(), [1, 2]);
+        assert!(doc.copy_binding(1, 2).is_err());
     }
 }

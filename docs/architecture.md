@@ -1367,3 +1367,5 @@ SceneBehaviorMailbox synchronizes named graph conditions atomically for one enti
 Synthetic CPU benchmark: cargo run --release -p gana_runtime --example scene_behavior_bench. One local Windows run used 10,000 static objects, 100 actors and 120 ticks. Full transform resolution and a rebuilt position map averaged 1.038 ms/tick; the warmed scene cache averaged 0.041 ms/tick. Both scheduled 6,690 actions. This excludes rendering, physics and real gameplay callbacks. Moving scenes may cost more.
 
 SceneBehaviorDocument loads bounded files and validates scene references before saving. Invalid bindings leave the destination unchanged.
+
+Scene behavior bindings can be copied for duplicated objects or remapped atomically when object IDs change. Collisions leave the document unchanged.
