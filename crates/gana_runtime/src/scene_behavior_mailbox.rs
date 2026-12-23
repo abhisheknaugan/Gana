@@ -7,12 +7,19 @@ pub enum BehaviorActionEvent {
     Cancelled { entity: u64, name: String },
 }
 
+#[derive(Clone, Copy)]
+struct ActionInstance {
+    status: Option<BehaviorStatus>,
+    generation: u64,
+}
+
 /// Host-facing bridge for scheduled behavior actions and conditions.
 /// Drain events each simulation tick and report completion with finish_action.
 #[derive(Clone)]
 pub struct SceneBehaviorMailbox {
     conditions: BTreeMap<u64, BTreeMap<String, bool>>,
-    actions: BTreeMap<u64, BTreeMap<String, Option<BehaviorStatus>>>,
+    actions: BTreeMap<u64, BTreeMap<String, ActionInstance>>,
+    next_generation: u64,
     events: VecDeque<BehaviorActionEvent>,
     capacity: usize,
     dropped: u64,
@@ -26,6 +33,7 @@ impl SceneBehaviorMailbox {
         Ok(Self {
             conditions: BTreeMap::new(),
             actions: BTreeMap::new(),
+            next_generation: 1,
             events: VecDeque::new(),
             capacity,
             dropped: 0,
@@ -111,10 +119,10 @@ impl SceneBehaviorMailbox {
             .get_mut(&entity)
             .and_then(|a| a.get_mut(name))
             .ok_or("Unknown behavior action")?;
-        if result.is_some() {
+        if result.status.is_some() {
             return Err("Behavior action already completed".into());
         }
-        *result = Some(status);
+        result.status = Some(status);
         Ok(())
     }
 
@@ -143,6 +151,18 @@ impl SceneBehaviorMailbox {
         }
     }
 
+    /// Pending action instances, including a generation that changes on restart.
+    pub fn pending_actions(&self) -> impl Iterator<Item = (u64, &str, u64)> {
+        self.actions.iter().flat_map(|(&entity, actions)| {
+            actions.iter().filter_map(move |(name, action)| {
+                action
+                    .status
+                    .is_none()
+                    .then_some((entity, name.as_str(), action.generation))
+            })
+        })
+    }
+
     fn emit(&mut self, event: BehaviorActionEvent) {
         if self.events.len() < self.capacity {
             self.events.push_back(event);
@@ -166,7 +186,7 @@ impl EntityBehaviorContext for SceneBehaviorMailbox {
             return BehaviorStatus::Failure;
         }
         if let Some(result) = self.actions.get(&entity).and_then(|a| a.get(name)).copied() {
-            if let Some(status) = result {
+            if let Some(status) = result.status {
                 self.actions.get_mut(&entity).unwrap().remove(name);
                 if self.actions[&entity].is_empty() {
                     self.actions.remove(&entity);
@@ -179,10 +199,17 @@ impl EntityBehaviorContext for SceneBehaviorMailbox {
         if count >= self.capacity || self.events.len() >= self.capacity {
             return BehaviorStatus::Failure;
         }
-        self.actions
-            .entry(entity)
-            .or_default()
-            .insert(name.into(), None);
+        let Some(next) = self.next_generation.checked_add(1) else {
+            return BehaviorStatus::Failure;
+        };
+        self.actions.entry(entity).or_default().insert(
+            name.into(),
+            ActionInstance {
+                status: None,
+                generation: self.next_generation,
+            },
+        );
+        self.next_generation = next;
         self.emit(BehaviorActionEvent::Started {
             entity,
             name: name.into(),

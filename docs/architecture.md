@@ -1381,3 +1381,5 @@ Scene graph binding documents persist condition mappings by entity ID. Loading v
 A versioned scene behavior bundle stores machines and graph bindings together. Play sessions validate scene references and required graphs before attaching the bundle.
 
 Player export can include a validated scene behavior bundle beside the scene. The Windows player loads the optional sidecar and attaches it to the play session. The normal editor export currently has no behavior authoring UI.
+
+An optional timed-action host completes explicitly configured actions using fixed simulation time. Action generations prevent a restarted action from inheriting its previous timer.

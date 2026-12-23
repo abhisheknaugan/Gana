@@ -12,6 +12,8 @@ pub struct SceneBehaviorRuntime {
     machines: SceneBehaviorMachines,
     mailbox: SceneBehaviorMailbox,
     graph_bindings: BTreeMap<u64, GraphBehaviorBindings>,
+    timed_actions: Option<crate::TimedBehaviorActions>,
+    fixed_seconds: f64,
 }
 
 impl SceneBehaviorRuntime {
@@ -26,6 +28,8 @@ impl SceneBehaviorRuntime {
             machines: document.instantiate(scene, config, fixed_seconds)?,
             mailbox: SceneBehaviorMailbox::new(mailbox_capacity)?,
             graph_bindings: BTreeMap::new(),
+            timed_actions: None,
+            fixed_seconds,
         })
     }
 
@@ -34,6 +38,14 @@ impl SceneBehaviorRuntime {
     }
     pub fn mailbox_mut(&mut self) -> &mut SceneBehaviorMailbox {
         &mut self.mailbox
+    }
+
+    /// Install an optional host for explicitly configured timed actions.
+    pub fn set_timed_actions(&mut self, mut actions: Option<crate::TimedBehaviorActions>) {
+        if let Some(actions) = &mut actions {
+            actions.clear_running();
+        }
+        self.timed_actions = actions;
     }
 
     pub fn bind_graph(
@@ -109,16 +121,23 @@ impl SceneBehaviorRuntime {
         observer: [f64; 2],
         graph: Option<&GraphState>,
     ) -> Result<Vec<(u64, BehaviorMachineStep)>, String> {
-        if self.graph_bindings.is_empty() {
-            return self.machines.tick(scene, observer, &mut self.mailbox);
+        if !self.graph_bindings.is_empty() {
+            let graph = graph.ok_or("Scene behaviors require a visual graph state")?;
+            let mut mailbox = self.mailbox.clone();
+            for (&entity, bindings) in &self.graph_bindings {
+                mailbox.sync_graph(entity, bindings, graph)?;
+            }
+            let steps = self.machines.tick(scene, observer, &mut mailbox)?;
+            if let Some(actions) = &mut self.timed_actions {
+                actions.advance(&mut mailbox, self.fixed_seconds)?;
+            }
+            self.mailbox = mailbox;
+            return Ok(steps);
         }
-        let graph = graph.ok_or("Scene behaviors require a visual graph state")?;
-        let mut mailbox = self.mailbox.clone();
-        for (&entity, bindings) in &self.graph_bindings {
-            mailbox.sync_graph(entity, bindings, graph)?;
+        let steps = self.machines.tick(scene, observer, &mut self.mailbox)?;
+        if let Some(actions) = &mut self.timed_actions {
+            actions.advance(&mut self.mailbox, self.fixed_seconds)?;
         }
-        let steps = self.machines.tick(scene, observer, &mut mailbox)?;
-        self.mailbox = mailbox;
         Ok(steps)
     }
 }

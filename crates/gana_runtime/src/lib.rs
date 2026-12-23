@@ -83,6 +83,7 @@ mod simulation_lod;
 mod skinning;
 mod snapshot_channel;
 mod terrain_collision;
+mod timed_behavior_actions;
 mod timeline;
 mod transport;
 mod ui;
@@ -221,6 +222,7 @@ pub use simulation_lod::{SimulationLod, SimulationLodConfig, SimulationStep, Sim
 pub use skinning::{skin_vertices, SkinnedVertices};
 pub use snapshot_channel::{SnapshotReceiver, SnapshotSender};
 pub use terrain_collision::TerrainCollision;
+pub use timed_behavior_actions::TimedBehaviorActions;
 pub use timeline::{cinematic_marker_id, CinematicTimeline, TimelineEvent, TimelinePlayer};
 pub use transport::{DatagramPeer, DatagramSocket, Delivery};
 pub use ui::{UiContent, UiDraw, UiEvent, UiInput, UiLayout, UiLength, UiNode, UiRect, UiTree};
