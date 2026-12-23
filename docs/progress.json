@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Preview interpolation cycling with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#rotation_interpolation_cycles_in_session_with_undo"
+          },
+          {
             "name": "Rotation channel interpolation editing",
             "status": "done",
             "evidence": "crates/gana_core/src/animation.rs#rotation_interpolation_changes_sampling_without_changing_keys"

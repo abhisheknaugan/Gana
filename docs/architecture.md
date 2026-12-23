@@ -1201,3 +1201,5 @@ Ctrl+D copies the selected rotation key to the playhead in a session take. Cubic
 Move, Copy and Delete buttons expose rotation key edits in the character preview. Buttons indicate whether a selected key belongs to an editable session take. Move and Copy use the playhead as their destination.
 
 Rotation channels support immutable interpolation changes between step, linear and cubic. Key values, tangents and events are preserved. Cubic uses the stored tangents.
+
+The preview Interp button cycles the selected session joint through step, linear and cubic interpolation. Changes participate in undo and redo.

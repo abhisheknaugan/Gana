@@ -196,6 +196,10 @@ pub fn joint_key_control_at(x: i32, y: i32) -> Option<usize> {
         .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
 }
 
+pub fn interpolation_control_at(x: i32, y: i32) -> bool {
+    (468..590).contains(&x) && (12..36).contains(&y)
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -445,6 +449,48 @@ impl CharacterPreview {
                 track.joint() == joint && track.property() == gana_core::TrackProperty::Rotation
             })
             .map_or(&[], |track| track.keys())
+    }
+
+    pub fn joint_rotation_interpolation(&self) -> Option<gana_core::Interpolation> {
+        let joint = self.selected_joint?;
+        let clip = self.selected_clip().ok()?;
+        self.source.rig.clips[clip]
+            .tracks()
+            .iter()
+            .find(|track| {
+                track.joint() == joint && track.property() == gana_core::TrackProperty::Rotation
+            })
+            .map(|track| track.interpolation())
+    }
+
+    /// Cycle the selected session joint through step, linear and cubic interpolation.
+    pub fn cycle_joint_interpolation(&mut self) -> Result<(), String> {
+        let joint = self.selected_joint.ok_or("Select a skeleton joint first")?;
+        let clip = self.selected_clip()?;
+        if !self.takes[self.take].session {
+            return Err("Key the joint into a session take before editing interpolation".into());
+        }
+        let next = match self
+            .joint_rotation_interpolation()
+            .ok_or("Joint has no rotation channel")?
+        {
+            gana_core::Interpolation::Step => gana_core::Interpolation::Linear,
+            gana_core::Interpolation::Linear => gana_core::Interpolation::Cubic,
+            gana_core::Interpolation::Cubic => gana_core::Interpolation::Step,
+        };
+        let before = self.source.rig.clips[clip].clone();
+        let after = before.with_joint_rotation_interpolation(joint, next)?;
+        self.source.rig.clips[clip] = after.clone();
+        if let Err(error) = self.pose() {
+            self.source.rig.clips[clip] = before;
+            return Err(error);
+        }
+        self.record_edit(PreviewEdit::RotationKeys {
+            clip,
+            before: Box::new(before),
+            after: Box::new(after),
+        });
+        Ok(())
     }
 
     /// Seek to the next or previous rotation key without wrapping.
@@ -1520,6 +1566,28 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rotation_interpolation_cycles_in_session_with_undo() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        assert!(preview.cycle_joint_interpolation().is_err());
+        preview.seek(preview.timeline().1 * 0.5).unwrap();
+        preview.key_selected_joint().unwrap();
+        let initial = preview.joint_rotation_interpolation().unwrap();
+        preview.cycle_joint_interpolation().unwrap();
+        let next = preview.joint_rotation_interpolation().unwrap();
+        assert_ne!(initial, next);
+        preview.undo_joint_edit().unwrap();
+        assert_eq!(preview.joint_rotation_interpolation(), Some(initial));
+        preview.redo_joint_edit().unwrap();
+        assert_eq!(preview.joint_rotation_interpolation(), Some(next));
+        assert!(interpolation_control_at(468, 12));
+        assert!(!interpolation_control_at(590, 12));
+    }
     #[test]
     fn joint_key_buttons_match_their_bounds_and_session_state() {
         assert_eq!(joint_key_control_at(248, 12), Some(0));

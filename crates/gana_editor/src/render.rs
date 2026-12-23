@@ -3895,6 +3895,7 @@ pub struct CharacterControls<'a> {
     pub joint_keys: &'a [gana_core::Keyframe],
     pub selected_joint_key: Option<f32>,
     pub key_editable: bool,
+    pub interpolation: Option<gana_core::Interpolation>,
     pub selected_event: Option<usize>,
     pub playback_event: Option<&'a str>,
     pub event_log: Option<&'a [gana_core::AnimationEvent]>,
@@ -3926,6 +3927,7 @@ pub fn draw_character_controls(
         joint_keys,
         selected_joint_key,
         key_editable,
+        interpolation,
         selected_event,
         playback_event,
         event_log,
@@ -3966,6 +3968,20 @@ pub fn draw_character_controls(
             if key_editable { 0.95 } else { 0.4 },
         );
     }
+    rect(468., 12., 122., 24., 0.035);
+    border(468., 12., 122., 24., 0.4);
+    label(
+        base,
+        471.,
+        15.,
+        match interpolation {
+            Some(gana_core::Interpolation::Step) => "Interp: Step",
+            Some(gana_core::Interpolation::Linear) => "Interp: Linear",
+            Some(gana_core::Interpolation::Cubic) => "Interp: Cubic",
+            None => "Interp: None",
+        },
+        0.95,
+    );
     if let Some(log) = event_log {
         rect(12., 40., 250., 150., 0.035);
         border(12., 40., 250., 150., 0.4);
