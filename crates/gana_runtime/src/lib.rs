@@ -6,6 +6,7 @@ mod animation_machine;
 mod audio;
 mod behavior;
 mod behavior_debug;
+mod behavior_document;
 mod behavior_graph;
 mod behavior_io;
 mod behavior_lod;
@@ -98,6 +99,7 @@ pub use behavior::{
     BehaviorStatus, BehaviorTree,
 };
 pub use behavior_debug::{BehaviorChange, BehaviorHistory};
+pub use behavior_document::BehaviorDocument;
 pub use behavior_graph::{GraphBehaviorBindings, GraphBehaviorContext, GraphComparison};
 pub use behavior_lod::{BehaviorLod, EntityBehaviorContext};
 pub use behavior_machine::{

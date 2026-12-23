@@ -3909,6 +3909,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Edit authored behavior branches transactionally",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior_document.rs#document_edits_validate_and_remap_subtrees"
+          },
+          {
             "name": "Drive behavior conditions from visual script variables",
             "status": "done",
             "evidence": "crates/gana_runtime/src/behavior_graph.rs#visual_script_variables_drive_behavior_conditions"

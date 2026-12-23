@@ -1331,3 +1331,5 @@ BehaviorMachine encodes authored trees and ordered transitions in a bounded vers
 BehaviorMachine checkpoints retain the active state and its tree state. Restore requires an identical machine definition and cancels the current state's actions.
 
 Machine checkpoint documents retain the active state and its tree checkpoint. Loading validates that the checkpoint tree matches the active authored state.
+
+BehaviorDocument validates edits before committing. It supports leaf insertion, branch reordering and subtree removal with an index map for editor selection.
