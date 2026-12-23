@@ -116,6 +116,7 @@ impl MultiplayerWorld {
         let mut snapshots = Vec::with_capacity(players.len());
         let mut interacting_players = Vec::new();
         let mut targets = Vec::new();
+        let dynamic_queries = self.session.world_dynamic_queries();
         let player_queries = self.player_collisions.then(|| {
             CollisionWorld::player_queries(
                 self.players
@@ -140,6 +141,7 @@ impl MultiplayerWorld {
             self.session.step_world_character(
                 &mut player.character,
                 input,
+                dynamic_queries.as_ref(),
                 player_queries.as_ref().map(|world| (world, id.0)),
             )?;
             let state = PlayerState {
@@ -439,5 +441,53 @@ mod tests {
         }
         assert!((0.49..=0.501).contains(&world.player(PlayerId(1)).unwrap().position[0]));
         assert_eq!(world.player(PlayerId(2)).unwrap().position[0], 1.);
+    }
+
+    #[test]
+    fn shared_dynamic_boxes_block_each_player_before_scene_advances() {
+        use gana_core::{BoxBody, SceneObject, Transform};
+        let collider = BoxCollider {
+            object: 9,
+            half_extents: [0.1, 0.5, 0.5],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        };
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 9,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Moving box".into(),
+                transform: Transform {
+                    position: [0.4, 0.8, 0.],
+                    ..Default::default()
+                },
+            }],
+            box_colliders: vec![collider],
+            ..Default::default()
+        };
+        let mut world = MultiplayerWorld::new(&scene, &[collider], 3).unwrap();
+        for id in [PlayerId(1), PlayerId(2)] {
+            world.join(id, [0.; 3]).unwrap();
+            world
+                .receive(
+                    id,
+                    NetworkInput {
+                        sequence: 1,
+                        frame: InputFrame {
+                            movement: [1., 0.],
+                            ..Default::default()
+                        },
+                    },
+                )
+                .unwrap();
+        }
+        world.tick().unwrap();
+        for id in [PlayerId(1), PlayerId(2)] {
+            assert!((0.04..0.051).contains(&world.player(id).unwrap().position[0]));
+        }
+        let y = world.session.scene().objects[0].transform.position[1];
+        assert!(y < 0.8);
     }
 }

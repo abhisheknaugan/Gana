@@ -326,3 +326,5 @@ Apply reliable RemoteRosterEvent messages to RemoteRoster, then apply unreliable
 Run cargo run --release -p gana_runtime --example multiplayer_world_bench -- PLAYERS TICKS for the synthetic shared-world CPU benchmark.
 
 Enable player blockers with MultiplayerWorld::set_player_collisions or MultiplayerServer::set_player_collisions. Spawn characters without overlap.
+
+Moving box blockers are sampled once per shared tick for consistent player collision queries.

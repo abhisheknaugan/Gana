@@ -997,3 +997,5 @@ Reliable RemoteRosterEvent messages track interest membership. RemoteRoster gate
 A synthetic Windows release benchmark on the local development PC ran 120 ticks in an empty scene including input ingestion and world stepping. Observed averages were 0.026 ms for 128 players, 0.100 ms for 512 and 0.213 ms for 1024. These single-run CPU measurements exclude networking, rendering, terrain and scene complexity.
 
 Optional player collision boxes use a shared start-of-tick broad phase and exclude the moving character. Simultaneous moves use the same prior positions. This does not resolve existing overlaps or guarantee crowd separation.
+
+Shared-world ticks reuse one dynamic collision query cache for all players before advancing scene physics.

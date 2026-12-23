@@ -4241,6 +4241,11 @@
             "evidence": "crates/gana_runtime/src/multiplayer_world.rs#optional_player_boxes_block_character_movement"
           },
           {
+            "name": "Reuse dynamic collision queries across player steps",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_world.rs#shared_dynamic_boxes_block_each_player_before_scene_advances"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }
