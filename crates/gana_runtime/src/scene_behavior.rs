@@ -5,7 +5,7 @@ use crate::{
 use gana_core::Scene;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn positions(scene: &Scene) -> Result<BTreeMap<u64, [f64; 2]>, String> {
+pub(crate) fn positions(scene: &Scene) -> Result<BTreeMap<u64, [f64; 2]>, String> {
     Ok(scene
         .objects
         .iter()
@@ -45,6 +45,15 @@ impl SceneBehaviorMachines {
         let position = *positions(scene)?
             .get(&id)
             .ok_or("Missing behavior scene object")?;
+        self.register_position(id, position, machine)
+    }
+
+    pub(crate) fn register_position(
+        &mut self,
+        id: u64,
+        position: [f64; 2],
+        machine: BehaviorMachine,
+    ) -> Result<(), String> {
         self.machines.insert(id, position, machine)?;
         self.objects.insert(id);
         Ok(())
