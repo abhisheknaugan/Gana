@@ -1293,3 +1293,5 @@ Synthetic target tracking benchmark: cargo run --release -p gana_runtime --examp
 RouteNavigator pauses movement and waypoint waits. Resuming replans toward the current waypoint on the next update.
 
 WaypointRoute can report arrival and departure indices alongside the current goal. A zero-wait waypoint may report both in one update.
+
+RouteNavigator can return waypoint transitions with the agent state. Paused updates emit no transitions.

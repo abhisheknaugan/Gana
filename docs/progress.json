@@ -3811,6 +3811,11 @@
         "name": "Waypoints",
         "checks": [
           {
+            "name": "Deliver waypoint transitions from navigation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/route_navigation.rs#navigator_reports_waypoints_and_suppresses_paused_events"
+          },
+          {
             "name": "Report waypoint arrival and departure",
             "status": "done",
             "evidence": "crates/gana_runtime/src/waypoints.rs#transitions_report_arrival_once_and_departure_after_wait"

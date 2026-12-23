@@ -1,4 +1,4 @@
-use crate::{NavAgent, NavAgentState, NavObstacles, RouteGoal, WaypointRoute};
+use crate::{NavAgent, NavAgentState, NavObstacles, RouteGoal, RouteTransition, WaypointRoute};
 
 /// Follows a waypoint route over a navigation surface, including waypoint waits.
 pub struct RouteNavigator<'a> {
@@ -50,17 +50,27 @@ impl<'a> RouteNavigator<'a> {
         seconds: f32,
         obstacles: &NavObstacles<'_>,
     ) -> Result<NavAgentState, String> {
+        Ok(self.advance_with_transition(seconds, obstacles)?.0)
+    }
+
+    /// Advance navigation and report waypoint transitions. Paused updates emit none.
+    pub fn advance_with_transition(
+        &mut self,
+        seconds: f32,
+        obstacles: &NavObstacles<'_>,
+    ) -> Result<(NavAgentState, Option<RouteTransition>), String> {
         if !seconds.is_finite() || seconds < 0. {
             return Err("Invalid route navigation time step".into());
         }
         self.agent.check_mesh(obstacles)?;
         if self.paused {
-            return Ok(self.agent.state());
+            return Ok((self.agent.state(), None));
         }
         self.agent.advance(seconds, obstacles)?;
-        let goal = self
+        let transition = self
             .route
-            .update(self.agent.position(), f64::from(seconds))?;
+            .update_with_transition(self.agent.position(), f64::from(seconds))?;
+        let goal = transition.goal;
         match goal {
             RouteGoal::Move(target) if self.target != Some(target) => {
                 self.agent.set_target(target, obstacles)?;
@@ -73,7 +83,7 @@ impl<'a> RouteNavigator<'a> {
             }
         }
         self.goal = Some(goal);
-        Ok(self.agent.state())
+        Ok((self.agent.state(), Some(transition)))
     }
 }
 
@@ -81,6 +91,47 @@ impl<'a> RouteNavigator<'a> {
 mod tests {
     use super::*;
     use crate::{NavMesh, RouteMode, Waypoint};
+
+    #[test]
+    fn navigator_reports_waypoints_and_suppresses_paused_events() {
+        let mesh = NavMesh::new(
+            vec![[0., 0., 0.], [0., 0., 4.], [4., 0., 4.], [4., 0., 0.]],
+            vec![vec![0, 1, 2, 3]],
+        )
+        .unwrap();
+        let obstacles = NavObstacles::new(&mesh);
+        let agent = NavAgent::new(&obstacles, [1., 0., 1.], 1., 0.1).unwrap();
+        let route = WaypointRoute::new(
+            vec![
+                Waypoint {
+                    position: [1., 0., 1.],
+                    wait: 0.,
+                },
+                Waypoint {
+                    position: [3., 0., 1.],
+                    wait: 0.,
+                },
+            ],
+            RouteMode::Once,
+            0.01,
+        )
+        .unwrap();
+        let mut nav = RouteNavigator::new(agent, route);
+        let (_, first) = nav.advance_with_transition(0., &obstacles).unwrap();
+        assert_eq!(first.unwrap().arrived, Some(0));
+        nav.pause();
+        assert!(nav
+            .advance_with_transition(10., &obstacles)
+            .unwrap()
+            .1
+            .is_none());
+        nav.resume();
+        nav.advance_with_transition(0., &obstacles).unwrap();
+        let (state, last) = nav.advance_with_transition(3., &obstacles).unwrap();
+        assert_eq!(state, NavAgentState::Idle);
+        assert_eq!(last.unwrap().arrived, Some(1));
+        assert_eq!(nav.goal(), Some(RouteGoal::Complete));
+    }
 
     #[test]
     fn pause_freezes_waits_and_resume_replans() {
