@@ -13,6 +13,13 @@ struct TransformOverride {
     source: Option<Transform>,
 }
 
+/// A cell whose persistent changes could not be applied to the current world.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldChangeIssue {
+    pub cell: CellCoord,
+    pub error: String,
+}
+
 /// Persistent local transform overrides keyed by owning cell and object ID.
 /// Overrides must remain inside the original cell coverage.
 #[derive(Clone, Default)]
@@ -292,6 +299,24 @@ impl WorldChanges {
         Ok(result)
     }
 
+    /// Inspect every changed cell and collect errors without modifying world files.
+    pub fn audit_bundle(&self, bundle: &crate::WorldBundle) -> Vec<WorldChangeIssue> {
+        let mut issues = Vec::new();
+        for &cell in self.transforms.keys() {
+            let result = (|| -> Result<(), String> {
+                if bundle.catalog.coverage(cell).is_none() {
+                    return Err("World changes reference an unknown cell".into());
+                }
+                let mut scene = bundle.store.load(cell)?;
+                self.apply_to_cell(&bundle.catalog, cell, &mut scene)
+            })();
+            if let Err(error) = result {
+                issues.push(WorldChangeIssue { cell, error });
+            }
+        }
+        issues
+    }
+
     /// Check every modified cell against the current world files before starting a session.
     pub fn validate_bundle(&self, bundle: &crate::WorldBundle) -> Result<(), String> {
         self.validate_catalog(&bundle.catalog)?;
@@ -400,6 +425,11 @@ mod tests {
         assert_eq!(rebased.changed_cells().collect::<Vec<_>>(), [first]);
         assert_eq!(rebased.transform(first, 1), Some(&moved));
         changes.validate_bundle(&bundle).unwrap();
+        let invalid_cells = WorldChanges::decode("gana-world-changes 2\ntransform 99 0 8 1 0 1 0 0 0 1 1 1\ntransform 98 0 9 1 0 1 0 0 0 1 1 1\n").unwrap();
+        let issues = invalid_cells.audit_bundle(&bundle);
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].cell.x, 98);
+        assert_eq!(issues[1].cell.x, 99);
         let mut independent = WorldChanges::default();
         let second = Transform {
             position: [8., 2., 8.],

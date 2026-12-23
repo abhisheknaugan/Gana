@@ -1417,3 +1417,5 @@ Version 2 world changes record source transforms and reject conflicting base edi
 World changes expose their affected cells and transforms and support explicit validated rebasing. Streaming overrides can be combined with serialized and decoded memory budgets.
 
 Independent world change sets can be merged after validating the underlying cells. Conflicting edits are rejected without changing the destination.
+
+World change audits collect errors for every modified cell, including unknown cells, without changing the base world.

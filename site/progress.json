@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "World change audit reports",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_changes.rs#audit_bundle"
+          },
+          {
             "name": "Atomic world change merging",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_changes.rs#merge"
