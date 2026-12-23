@@ -169,3 +169,5 @@ mod tests {
         assert_eq!(ctx.aborted, ["patrol", "investigate", "patrol"]);
     }
 }
+#[path = "behavior_machine_io.rs"]
+mod machine_io;

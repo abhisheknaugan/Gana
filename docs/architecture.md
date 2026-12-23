@@ -1325,3 +1325,5 @@ BehaviorLod can capture and restore individual entity checkpoints without changi
 GraphBehaviorContext reads named conditions from visual script numeric variables and delegates other callbacks. It can wrap a perception behavior context.
 
 BehaviorMachine evaluates ordered guards and runs the active state's tree. A transition cancels running actions in the previous state. At most one transition occurs per tick.
+
+BehaviorMachine encodes authored trees and ordered transitions in a bounded versioned document. Loading starts in the initial state and validates byte lengths and references.
