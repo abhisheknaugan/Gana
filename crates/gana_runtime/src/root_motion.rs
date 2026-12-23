@@ -7,6 +7,16 @@ pub struct RootMotion {
 }
 
 impl RootMotion {
+    /// Rotate the local displacement into a caller-provided world orientation.
+    pub fn world_translation(self, facing: Rotation) -> [f32; 3] {
+        JointPose {
+            rotation: facing,
+            ..Default::default()
+        }
+        .affine()
+        .vector(self.translation)
+    }
+
     fn from_pose(p: JointPose) -> Self {
         Self {
             translation: p.translation,
@@ -115,6 +125,16 @@ pub fn root_motion(
 mod tests {
     use super::*;
     use gana_core::{AnimationTrack, Interpolation, Joint, Keyframe, TrackProperty};
+    #[test]
+    fn root_translation_rotates_into_actor_facing() {
+        let facing = Rotation::between([1., 0., 0.], [0., 0., -1.]).unwrap();
+        let motion = RootMotion {
+            translation: [2., 0., 0.],
+            ..Default::default()
+        };
+        let world = motion.world_translation(facing);
+        assert!(world[0].abs() < 1e-5 && world[1].abs() < 1e-5 && (world[2] + 2.).abs() < 1e-5);
+    }
     #[test]
     fn stationary_rotated_root_has_exact_identity_motion() {
         let skeleton = Skeleton::new(vec![Joint {

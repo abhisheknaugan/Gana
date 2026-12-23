@@ -3156,6 +3156,11 @@
         "name": "Root motion",
         "checks": [
           {
+            "name": "Facing-relative root motion character steps",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/character.rs#root_motion_step_respects_facing_and_gravity"
+          },
+          {
             "name": "In-place animation crossfades",
             "status": "done",
             "evidence": "crates/gana_runtime/src/animation_machine.rs#in_place_crossfade_removes_each_clips_root_travel"

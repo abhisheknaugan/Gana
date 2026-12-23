@@ -1,5 +1,5 @@
-use crate::{CollisionWorld, InputFrame, TerrainCollision};
-use gana_core::{Scene, TerrainHit};
+use crate::{CollisionWorld, InputFrame, RootMotion, TerrainCollision};
+use gana_core::{Rotation, Scene, TerrainHit};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CharacterConfig {
@@ -127,6 +127,21 @@ impl Character {
             dt,
             Some(displacement),
         )
+    }
+
+    /// Apply the horizontal part of local root motion in the actor's world facing.
+    /// Vertical motion and rotation are intentionally left to the caller's movement policy.
+    pub fn step_with_root_motion(
+        &mut self,
+        scene: &Scene,
+        colliders: Option<&CollisionWorld>,
+        motion: RootMotion,
+        facing: Rotation,
+        jump_pressed: bool,
+        dt: f32,
+    ) -> Result<(), String> {
+        let world = motion.world_translation(facing);
+        self.step_with_displacement(scene, colliders, [world[0], world[2]], jump_pressed, dt)
     }
 
     pub(crate) fn step_cached(
@@ -427,6 +442,24 @@ mod tests {
             .step_with_displacement(&scene, Some(&world), [f32::NAN, 0.], false, 1. / 60.)
             .is_err());
         assert_eq!(character, before);
+    }
+
+    #[test]
+    fn root_motion_step_respects_facing_and_gravity() {
+        let scene = terrain();
+        let mut character = Character::new([0., 0., 0.]).unwrap();
+        let facing = Rotation::between([1., 0., 0.], [0., 0., -1.]).unwrap();
+        let motion = RootMotion {
+            translation: [1., 2., 0.],
+            ..Default::default()
+        };
+        character
+            .step_with_root_motion(&scene, None, motion, facing, false, 1. / 60.)
+            .unwrap();
+        assert!(character.position[0].abs() < 1e-5);
+        assert!((character.position[2] + 1.).abs() < 1e-5);
+        assert_eq!(character.position[1], 0.);
+        assert!(character.grounded);
     }
 
     #[test]

@@ -1081,3 +1081,5 @@ Stationary root motion requests return exact identity after validating the sampl
 AnimationMachine::sample_in_place removes each clip's root travel before blending poses, preserving authored root origins across transitions.
 
 Character::step_with_displacement accepts world-space horizontal motion for animation-driven locomotion. It uses the existing collision, slope and gravity handling. The caller converts root motion to world space and owns rotation.
+
+Character::step_with_root_motion rotates local displacement by the actor facing and uses collision-aware horizontal movement. Gravity controls height and the caller owns rotation.
