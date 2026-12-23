@@ -100,6 +100,10 @@ def tone_map_srgb(rgb, exposure=0.0):
 
 def compare_captures(hdr, display, exposure=0.0, region=None):
     """Compare tone-mapped HDR against normalized sRGB display pixels."""
+    return _compare_channels(hdr, display, lambda rgb: tone_map_srgb(rgb, exposure), region)
+
+
+def _compare_channels(hdr, display, transform, region):
     if (hdr.width, hdr.height) != (display.width, display.height):
         raise ValueError("Capture dimensions differ")
     if len(hdr.rgb) != hdr.width * hdr.height * 3 or len(display.rgb) != len(hdr.rgb):
@@ -116,7 +120,10 @@ def compare_captures(hdr, display, exposure=0.0, region=None):
     indices = ((row * hdr.width + col) * 3
                for row in range(y, y + height) for col in range(x, x + width))
     for i in indices:
-        mapped = tone_map_srgb(hdr.rgb[i:i + 3], exposure)
+        source = hdr.rgb[i:i + 3]
+        if not all(math.isfinite(v) and v >= 0 for v in source):
+            raise ValueError("Invalid reference channel")
+        mapped = transform(source)
         for actual, expected in zip(mapped, display.rgb[i:i + 3]):
             if not math.isfinite(expected) or not 0 <= expected <= 1:
                 raise ValueError("Invalid display channel")
@@ -128,6 +135,15 @@ def compare_captures(hdr, display, exposure=0.0, region=None):
     if not count:
         raise ValueError("Empty capture")
     return {"mae": total / count, "rmse": math.sqrt(squared / count), "max_error": maximum}
+
+
+def compare_displays(reference, candidate, region=None):
+    """Compare two normalized sRGB captures using the same error metrics."""
+    def identity(rgb):
+        if any(v > 1 for v in rgb):
+            raise ValueError("Invalid reference display channel")
+        return rgb
+    return _compare_channels(reference, candidate, identity, region)
 
 
 def write_error_map(path, hdr, display, exposure=0.0):

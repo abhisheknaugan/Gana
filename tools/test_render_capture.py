@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from render_capture import Capture, compare_captures, read_pfm, read_ppm, tone_map_srgb, write_error_map, write_reference
+from render_capture import Capture, compare_captures, compare_displays, read_pfm, read_ppm, tone_map_srgb, write_error_map, write_reference
 
 
 class CaptureTests(unittest.TestCase):
@@ -16,6 +16,16 @@ class CaptureTests(unittest.TestCase):
             path = Path(directory) / "capture"
             path.write_bytes(data)
             return reader(path)
+
+    def test_display_comparison_does_not_tone_map(self):
+        reference = Capture(2, 1, array("f", [0, 0, 0, 1, 1, 1]))
+        candidate = Capture(2, 1, array("f", [0, 0, 0, 1, 1, 1]))
+        self.assertEqual(compare_displays(reference, candidate)["rmse"], 0)
+        candidate.rgb[3] = 0
+        self.assertEqual(compare_displays(reference, candidate, (1, 0, 1, 1))["mae"], 1 / 3)
+        reference.rgb[0] = float("nan")
+        with self.assertRaises(ValueError):
+            compare_displays(reference, candidate)
 
     def test_reference_round_trip(self):
         hdr = Capture(2, 1, array("f", [0, 0.1, 1, 2, 4, 0]))
