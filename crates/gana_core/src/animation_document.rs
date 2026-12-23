@@ -30,7 +30,7 @@ fn skeleton_binding(skeleton: &Skeleton) -> Result<String, String> {
     Ok(out)
 }
 
-fn encode_name(name: &str) -> Result<String, String> {
+pub(crate) fn encode_name(name: &str) -> Result<String, String> {
     if name.len() > 1024 {
         return Err("Animation name too long".into());
     }
@@ -44,7 +44,7 @@ fn encode_name(name: &str) -> Result<String, String> {
     Ok(out)
 }
 
-fn decode_name(value: &str) -> Result<String, String> {
+pub(crate) fn decode_name(value: &str) -> Result<String, String> {
     if value == "-" {
         return Ok(String::new());
     }

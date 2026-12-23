@@ -1167,3 +1167,5 @@ Frame stepping in character preview selects the next or previous 30 Hz grid boun
 Home and End seek to the full take endpoints and pause playback without changing loop markers.
 
 Preview bracket keys jump to the loop markers, falling back to full-take endpoints when no range is set.
+
+Animation event documents store named, timed events in a versioned bounded format. Applying a document validates every event against the clip duration and leaves the source clip unchanged on failure.

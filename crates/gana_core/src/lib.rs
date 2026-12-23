@@ -3,6 +3,7 @@
 mod affine;
 mod animation;
 mod animation_document;
+mod animation_events;
 mod audio;
 mod collider;
 mod decal;
@@ -39,6 +40,7 @@ pub use affine::Affine;
 pub use animation::{
     AnimationClip, AnimationEvent, AnimationTrack, Interpolation, Keyframe, TrackProperty,
 };
+pub use animation_events::AnimationEventDocument;
 pub use audio::{
     AudioClip, AudioEmitter, AudioStart, SceneAudioBus, SceneAudioClip, SceneAudioZone,
     MAX_AUDIO_EMITTERS, MAX_SCENE_AUDIO_SAMPLES,

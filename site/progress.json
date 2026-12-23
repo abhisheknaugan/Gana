@@ -3257,6 +3257,11 @@
       {
         "name": "Animation events",
         "checks": [
+          {
+            "name": "Serialize and validate named animation event lists",
+            "status": "done",
+            "evidence": "crates/gana_core/src/animation_events.rs#event_document_round_trip_and_clip_validation"
+          },
             {
               "name": "Deliver destination events during state machine crossfades",
               "status": "done",
