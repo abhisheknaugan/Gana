@@ -3949,6 +3949,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Portable visual-script condition bindings",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior_graph.rs#graph_bindings_roundtrip_unicode_and_reject_invalid_data"
+          },
+          {
             "name": "Play-session scene behavior scheduling",
             "status": "done",
             "evidence": "crates/gana_runtime/tests/scene_behavior.rs#play_session_ticks_behaviors_and_cancels_on_detach"

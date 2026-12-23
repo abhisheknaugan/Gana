@@ -1,5 +1,6 @@
 use crate::{BehaviorContext, BehaviorStatus, GraphState, GRAPH_VARIABLES};
 use std::collections::BTreeMap;
+use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphComparison {
@@ -34,6 +35,7 @@ impl GraphBehaviorBindings {
             || name.chars().any(char::is_control)
             || usize::from(slot) >= GRAPH_VARIABLES
             || !value.is_finite()
+            || (self.conditions.len() >= 4096 && !self.conditions.contains_key(name))
         {
             return Err("Invalid graph behavior condition".into());
         }
@@ -46,6 +48,70 @@ impl GraphBehaviorBindings {
             },
         );
         Ok(())
+    }
+
+    /// Encode conditions in sorted order with exact floating-point values.
+    pub fn encode(&self) -> String {
+        let mut out = String::from("gana-graph-behavior 1\n");
+        for (name, condition) in &self.conditions {
+            let comparison = match condition.comparison {
+                GraphComparison::Less => "lt",
+                GraphComparison::Greater => "gt",
+                GraphComparison::Equal => "eq",
+            };
+            write!(
+                &mut out,
+                "condition {} {} {:08x} ",
+                condition.slot,
+                comparison,
+                condition.value.to_bits()
+            )
+            .unwrap();
+            for byte in name.as_bytes() {
+                write!(&mut out, "{byte:02x}").unwrap();
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        if text.len() > 3 * 1024 * 1024 {
+            return Err("Graph behavior bindings are too large".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-graph-behavior 1") {
+            return Err("Unsupported graph behavior bindings".into());
+        }
+        let mut bindings = Self::default();
+        for line in lines {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let ["condition", slot, comparison, bits, name] = fields.as_slice() else {
+                return Err("Invalid graph behavior condition".into());
+            };
+            let comparison = match *comparison {
+                "lt" => GraphComparison::Less,
+                "gt" => GraphComparison::Greater,
+                "eq" => GraphComparison::Equal,
+                _ => return Err("Invalid graph behavior comparison".into()),
+            };
+            if bits.len() != 8 || name.len() > 512 || name.len() % 2 != 0 || !name.is_ascii() {
+                return Err("Invalid graph behavior encoding".into());
+            }
+            let bytes = (0..name.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&name[i..i + 2], 16))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| "Invalid graph behavior name")?;
+            let name = String::from_utf8(bytes).map_err(|_| "Invalid graph behavior name")?;
+            if bindings.conditions.contains_key(&name) {
+                return Err("Duplicate graph behavior condition".into());
+            }
+            let slot = slot.parse().map_err(|_| "Invalid graph behavior slot")?;
+            let bits = u32::from_str_radix(bits, 16).map_err(|_| "Invalid graph behavior value")?;
+            bindings.bind_condition(&name, slot, comparison, f32::from_bits(bits))?;
+        }
+        Ok(bindings)
     }
 
     pub fn evaluate(&self, name: &str, graph: &GraphState) -> Option<bool> {
@@ -181,5 +247,36 @@ mod tests {
             BehaviorStatus::Success
         );
         assert_eq!(actions.0, 1);
+    }
+}
+
+#[cfg(test)]
+mod codec_tests {
+    use super::*;
+
+    #[test]
+    fn graph_bindings_roundtrip_unicode_and_reject_invalid_data() {
+        let mut bindings = GraphBehaviorBindings::default();
+        bindings
+            .bind_condition("警戒 level", 3, GraphComparison::Greater, -0.0)
+            .unwrap();
+        bindings
+            .bind_condition("ready", 0, GraphComparison::Equal, 0.75)
+            .unwrap();
+        let text = bindings.encode();
+        assert_eq!(GraphBehaviorBindings::decode(&text).unwrap().encode(), text);
+        let duplicate = format!("{text}condition 0 eq 3f800000 7265616479\n");
+        assert!(GraphBehaviorBindings::decode(&duplicate).is_err());
+        for line in [
+            "condition 65535 eq 00000000 61",
+            "condition 0 eq 7fc00000 61",
+            "condition 0 eq 00000000 ff",
+            "condition 0 xx 00000000 61",
+            "condition 0 eq 00000000 6",
+        ] {
+            assert!(
+                GraphBehaviorBindings::decode(&format!("gana-graph-behavior 1\n{line}\n")).is_err()
+            );
+        }
     }
 }
