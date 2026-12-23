@@ -34,6 +34,7 @@ mod hierarchical_lod;
 mod hlod_bake;
 mod ik;
 mod input;
+mod instance_device;
 mod instance_upload;
 mod interpolation;
 mod jobs;
@@ -168,6 +169,7 @@ pub use ik::{
     FootPlacement, IkResult, TerrainFootProbe,
 };
 pub use input::{Action, InputFrame, InputMap};
+pub use instance_device::{CpuInstanceDevice, InstanceBufferDevice};
 pub use instance_upload::{
     pack_instance_updates, InstanceDataRange, InstanceUploadQueue, PackedInstanceUpdate,
     INSTANCE_FLOATS,
