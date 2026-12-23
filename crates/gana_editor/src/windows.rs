@@ -3615,22 +3615,28 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                     }
                     if win.instance_bench && !win.shadow_buffer_bench && !win.cascade_bench && !win.local_light_bench && !win.uniform_bench && !win.painted {
-                        for individual in [false, true] {
-                            instancing::force_off(individual);
-                            render::draw(&win.editor, w, h, win.font);
-                            glFinish();
-                            let mut samples = Vec::new();
-                            for _ in 0..15 {
-                                glFinish();
-                                let start = Instant::now();
-                                render::draw(&win.editor, w, h, win.font);
-                                glFinish();
-                                samples.push(start.elapsed());
+                        let mut samples = [Vec::new(), Vec::new()];
+                        for round in 0..2 {
+                            for step in 0..2 {
+                                let index = if round == 0 { step } else { 1 - step };
+                                instancing::force_off(index == 1);
+                                for _ in 0..3 {
+                                    render::draw(&win.editor, w, h, win.font);
+                                    glFinish();
+                                }
+                                for _ in 0..8 {
+                                    let start = Instant::now();
+                                    render::draw(&win.editor, w, h, win.font);
+                                    glFinish();
+                                    samples[index].push(start.elapsed());
+                                }
                             }
-                            samples.sort_unstable();
-                            println!("Instancing benchmark -- {} median {:.3} ms, max {:.3} ms",
-                                if individual { "individual" } else { "instanced" },
-                                samples[7].as_secs_f64() * 1000., samples[14].as_secs_f64() * 1000.);
+                        }
+                        for (index, samples) in samples.iter().enumerate() {
+                            let stats = crate::viewport_profile::Distribution::from_durations(samples).unwrap();
+                            println!("Instancing benchmark -- {} p50 {:.3} ms, p95 {:.3} ms, {} samples",
+                                if index == 1 { "individual" } else { "instanced" },
+                                stats.median_ms, stats.p95_ms, stats.samples);
                         }
                         instancing::force_off(false);
                         if instancing::draw_count() == 0 {
@@ -6270,7 +6276,9 @@ pub fn run() -> Result<(), String> {
     let cascade_bench = std::env::args().any(|a| a == "--cascade-bench");
     let shadow_buffer_bench = std::env::args().any(|a| a == "--shadow-buffer-bench");
     let local_light_bench = std::env::args().any(|a| a == "--local-light-bench");
+    let cube_instance_bench = std::env::args().any(|a| a == "--instancing-cube-bench");
     let instance_bench = local_light_bench
+        || cube_instance_bench
         || uniform_bench
         || cascade_bench
         || shadow_buffer_bench
@@ -7117,6 +7125,16 @@ pub fn run() -> Result<(), String> {
                     ..Transform::default()
                 },
             });
+        }
+        if cube_instance_bench {
+            for (index, object) in editor.scene.objects.iter_mut().enumerate() {
+                object.mesh = None;
+                let shade = 0.25 + (index % 4) as f32 * 0.15;
+                object.material = Some(gana_core::Material {
+                    base_color: [shade, 0.5, 0.8, 1.],
+                    ..Default::default()
+                });
+            }
         }
         let position = if instance_bench {
             V3(40., 65., 75.)
