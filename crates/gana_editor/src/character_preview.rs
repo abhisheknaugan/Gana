@@ -557,7 +557,20 @@ impl CharacterPreview {
     }
 
     pub fn step_frame(&mut self, forward: bool) -> Result<(), String> {
-        self.seek(self.time + if forward { 1. / 30. } else { -1. / 30. })
+        const FPS: f64 = 30.;
+        let frame = self.time * FPS;
+        let nearest = frame.round();
+        let frame = if (frame - nearest).abs() < 1e-7 {
+            nearest
+        } else {
+            frame
+        };
+        let next = if forward {
+            frame.floor() + 1.
+        } else {
+            frame.ceil() - 1.
+        };
+        self.seek(next / FPS)
     }
     pub fn new(source: ImportedCharacter, camera: Camera) -> Result<Self, String> {
         let indices: BTreeSet<_> = source
@@ -776,6 +789,24 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frame_steps_snap_to_the_next_grid_boundary() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        preview.seek(0.05).unwrap();
+        preview.step_frame(true).unwrap();
+        assert!((preview.timeline().0 - 2. / 30.).abs() < 1e-9);
+        preview.step_frame(false).unwrap();
+        assert!((preview.timeline().0 - 1. / 30.).abs() < 1e-9);
+        preview.seek(0.05).unwrap();
+        preview.step_frame(false).unwrap();
+        assert!((preview.timeline().0 - 1. / 30.).abs() < 1e-9);
+        preview.seek(0.).unwrap();
+        preview.step_frame(false).unwrap();
+        assert_eq!(preview.timeline().0, 0.);
+    }
     #[test]
     fn preview_loop_range_wraps_and_resets_on_take_change() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1074,7 +1105,7 @@ mod tests {
         assert!(!preview.playing);
         assert_eq!(preview.timeline().0, 0.25);
         preview.step_frame(true).unwrap();
-        assert!((preview.timeline().0 - (0.25 + 1. / 30.)).abs() < 1e-8);
+        assert!((preview.timeline().0 - 8. / 30.).abs() < 1e-8);
         assert!(preview.seek(f64::NAN).is_err());
         preview.seek(-1.).unwrap();
         assert_eq!(preview.timeline().0, 0.);

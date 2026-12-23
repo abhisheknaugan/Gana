@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Snap preview frame steps to the 30 Hz grid",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#frame_steps_snap_to_the_next_grid_boundary"
+          },
+          {
             "name": "Set and preview a bounded animation loop range",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#preview_loop_range_wraps_and_resets_on_take_change"

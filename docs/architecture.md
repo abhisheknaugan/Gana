@@ -1161,3 +1161,5 @@ Load clip adds a bound skeletal animation as a session-only preview take. It cle
 Remove clip deletes only a loaded session take. Original imported takes and files remain intact. Remaining clip indices are adjusted before previewing.
 
 Character preview supports a session-only in and out range for looping. The timeline displays its markers, and switching takes clears the range.
+
+Frame stepping in character preview selects the next or previous 30 Hz grid boundary from arbitrary seek times. Endpoint steps clamp to the take duration.
