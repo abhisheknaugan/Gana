@@ -26,7 +26,7 @@ pub struct WorldChangeIssue {
 
 /// Persistent local transform overrides keyed by owning cell and object ID.
 /// Overrides must remain inside the original cell coverage.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct WorldChanges {
     transforms: BTreeMap<CellCoord, BTreeMap<u64, TransformOverride>>,
 }
@@ -471,6 +471,75 @@ mod tests {
         assert!(history.undo(&mut changes, &bundle).is_err());
         assert_eq!(changes.encode().unwrap(), conflicting);
         assert_eq!(history.depths(), (1, 0));
+        let mut live = StreamedWorld::new(
+            WorldBundle::open(&root).unwrap(),
+            StreamConfig {
+                load_distance: 0.,
+                unload_distance: 0.,
+                max_resident: 1,
+                max_in_flight: 1,
+            },
+        )
+        .unwrap();
+        let mut live_history = WorldChangeHistory::new(4).unwrap();
+        live.edit_world_transforms(&mut live_history, &[(first, 1, moved.clone())])
+            .unwrap();
+        live.update([1., 1.]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !live.cells().contains_key(&first) {
+            assert!(live.update([1., 1.]).unwrap().failed.is_empty());
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            live.cells()[&first]
+                .objects
+                .iter()
+                .find(|o| o.id == 1)
+                .unwrap()
+                .transform,
+            moved
+        );
+        assert!(live.undo_world_edit(&mut live_history).unwrap());
+        assert_eq!(live_history.depths(), (0, 1));
+        assert!(live.redo_world_edit(&mut live_history).unwrap());
+        assert_eq!(live_history.depths(), (1, 0));
+        assert_eq!(
+            live.cells()[&first]
+                .objects
+                .iter()
+                .find(|o| o.id == 1)
+                .unwrap()
+                .transform,
+            moved
+        );
+        let original_base = bundle.store.load(first).unwrap();
+        let mut changed_base = original_base.clone();
+        changed_base
+            .objects
+            .iter_mut()
+            .find(|o| o.id == 1)
+            .unwrap()
+            .transform
+            .position[1] = 8.;
+        bundle.store.save(first, &changed_base).unwrap();
+        assert!(live.undo_world_edit(&mut live_history).is_err());
+        assert_eq!(live_history.depths(), (1, 0));
+        assert_eq!(
+            live.cells()[&first]
+                .objects
+                .iter()
+                .find(|o| o.id == 1)
+                .unwrap()
+                .transform,
+            moved
+        );
+        bundle.store.save(first, &original_base).unwrap();
+        assert!(live
+            .edit_world_transforms(&mut live_history, &[(second, 999, moved)])
+            .is_err());
+        assert_eq!(live_history.depths(), (1, 0));
+        live.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -1,6 +1,6 @@
 use super::{TransformOverride, WorldChanges};
-use crate::WorldBundle;
-use gana_core::{CellCoord, Transform};
+use crate::{WorldBundle, WorldCellStore};
+use gana_core::{CellCoord, Transform, WorldCellCatalog};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const MAX_HISTORY_ITEMS: usize = 100_000;
@@ -19,6 +19,7 @@ struct Edit {
 }
 
 /// Bounded undo and redo for persistent world transform edits.
+#[derive(Clone)]
 pub struct WorldChangeHistory {
     capacity: usize,
     undo: VecDeque<Edit>,
@@ -119,6 +120,16 @@ impl WorldChangeHistory {
         bundle: &WorldBundle,
         updates: &[(CellCoord, u64, Transform)],
     ) -> Result<(), String> {
+        self.set_world_transforms_in(changes, &bundle.store, &bundle.catalog, updates)
+    }
+
+    pub(crate) fn set_world_transforms_in(
+        &mut self,
+        changes: &mut WorldChanges,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+        updates: &[(CellCoord, u64, Transform)],
+    ) -> Result<(), String> {
         if updates.len() > MAX_HISTORY_ITEMS {
             return Err("World edit exceeds the history item limit".into());
         }
@@ -132,8 +143,8 @@ impl WorldChangeHistory {
         let mut staged = changes.clone();
         let mut items = Vec::new();
         for (cell, group) in groups {
-            let base = bundle.store.load(cell)?;
-            staged.set_transforms(&bundle.catalog, cell, &base, &group)?;
+            let base = store.load(cell)?;
+            staged.set_transforms(catalog, cell, &base, &group)?;
             for (object, _) in group {
                 let before = Self::get(changes, cell, object);
                 let after = Self::get(&staged, cell, object);
@@ -170,7 +181,8 @@ impl WorldChangeHistory {
 
     fn apply(
         changes: &mut WorldChanges,
-        bundle: &WorldBundle,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
         edit: &Edit,
         reverse: bool,
     ) -> Result<(), String> {
@@ -187,10 +199,9 @@ impl WorldChangeHistory {
             Self::put(changes, item.cell, item.object, replacement.clone());
         }
         for cell in cells {
-            let validation = bundle
-                .store
+            let validation = store
                 .load(cell)
-                .and_then(|mut base| changes.apply_to_cell(&bundle.catalog, cell, &mut base));
+                .and_then(|mut base| changes.apply_to_cell(catalog, cell, &mut base));
             if let Err(error) = validation {
                 for item in &edit.items {
                     let original = if reverse { &item.after } else { &item.before };
@@ -202,17 +213,40 @@ impl WorldChangeHistory {
         Ok(())
     }
 
+    pub(crate) fn undo_in(
+        &mut self,
+        changes: &mut WorldChanges,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+    ) -> Result<bool, String> {
+        let Some(edit) = self.undo.back() else {
+            return Ok(false);
+        };
+        Self::apply(changes, store, catalog, edit, true)?;
+        self.redo.push(self.undo.pop_back().unwrap());
+        Ok(true)
+    }
+
+    pub(crate) fn redo_in(
+        &mut self,
+        changes: &mut WorldChanges,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+    ) -> Result<bool, String> {
+        let Some(edit) = self.redo.last() else {
+            return Ok(false);
+        };
+        Self::apply(changes, store, catalog, edit, false)?;
+        self.undo.push_back(self.redo.pop().unwrap());
+        Ok(true)
+    }
+
     pub fn undo(
         &mut self,
         changes: &mut WorldChanges,
         bundle: &WorldBundle,
     ) -> Result<bool, String> {
-        let Some(edit) = self.undo.back() else {
-            return Ok(false);
-        };
-        Self::apply(changes, bundle, edit, true)?;
-        self.redo.push(self.undo.pop_back().unwrap());
-        Ok(true)
+        self.undo_in(changes, &bundle.store, &bundle.catalog)
     }
 
     pub fn redo(
@@ -220,11 +254,6 @@ impl WorldChangeHistory {
         changes: &mut WorldChanges,
         bundle: &WorldBundle,
     ) -> Result<bool, String> {
-        let Some(edit) = self.redo.last() else {
-            return Ok(false);
-        };
-        Self::apply(changes, bundle, edit, false)?;
-        self.undo.push_back(self.redo.pop().unwrap());
-        Ok(true)
+        self.redo_in(changes, &bundle.store, &bundle.catalog)
     }
 }

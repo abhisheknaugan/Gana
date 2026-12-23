@@ -1,8 +1,58 @@
 use super::StreamedWorld;
-use crate::{StreamAction, WorldChanges};
+use crate::{StreamAction, WorldChangeHistory, WorldChanges};
+use gana_core::{CellCoord, Transform};
 use std::{collections::BTreeSet, sync::Arc};
 
 impl StreamedWorld {
+    fn update_history(
+        &mut self,
+        history: &mut WorldChangeHistory,
+        update: impl FnOnce(&mut WorldChangeHistory, &mut WorldChanges, &Self) -> Result<bool, String>,
+    ) -> Result<bool, String> {
+        let mut next_history = history.clone();
+        let mut next_changes = self.changes.as_deref().cloned().unwrap_or_default();
+        if !update(&mut next_history, &mut next_changes, self)? {
+            return Ok(false);
+        }
+        if self.changes.as_deref().map_or_else(
+            || next_changes == WorldChanges::default(),
+            |current| current == &next_changes,
+        ) {
+            *history = next_history;
+            return Ok(true);
+        }
+        self.replace_changes(next_changes)?;
+        *history = next_history;
+        Ok(true)
+    }
+
+    /// Apply a cross-cell edit to the live world and history together.
+    pub fn edit_world_transforms(
+        &mut self,
+        history: &mut WorldChangeHistory,
+        updates: &[(CellCoord, u64, Transform)],
+    ) -> Result<(), String> {
+        self.update_history(history, |history, changes, world| {
+            history.set_world_transforms_in(changes, &world.store, &world.catalog, updates)?;
+            Ok(!updates.is_empty())
+        })?;
+        Ok(())
+    }
+
+    /// Undo a live edit. A failed refresh leaves the world and history unchanged.
+    pub fn undo_world_edit(&mut self, history: &mut WorldChangeHistory) -> Result<bool, String> {
+        self.update_history(history, |history, changes, world| {
+            history.undo_in(changes, &world.store, &world.catalog)
+        })
+    }
+
+    /// Redo a live edit. A failed refresh leaves the world and history unchanged.
+    pub fn redo_world_edit(&mut self, history: &mut WorldChangeHistory) -> Result<bool, String> {
+        self.update_history(history, |history, changes, world| {
+            history.redo_in(changes, &world.store, &world.catalog)
+        })
+    }
+
     /// Replace persistent changes and refresh affected resident cells.
     /// This explicitly reads changed files on the calling thread. Pending loads
     /// are discarded so results from the previous change set cannot be installed.
