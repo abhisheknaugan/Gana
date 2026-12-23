@@ -1203,3 +1203,5 @@ Move, Copy and Delete buttons expose rotation key edits in the character preview
 Rotation channels support immutable interpolation changes between step, linear and cubic. Key values, tangents and events are preserved. Cubic uses the stored tangents.
 
 The preview Interp button cycles the selected session joint through step, linear and cubic interpolation. Changes participate in undo and redo.
+
+Rotation channels can fit cubic tangents from neighboring keys. The fit aligns quaternion signs and projects derivatives onto the unit quaternion tangent plane.

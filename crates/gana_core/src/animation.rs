@@ -224,6 +224,47 @@ impl AnimationClip {
         )?;
         Self::new(self.name.clone(), self.joint_count, tracks)?.with_events(self.events.clone())
     }
+
+    /// Fit cubic rotation tangents using neighboring keys and consistent quaternion signs.
+    pub fn with_smoothed_joint_rotation(&self, joint: usize) -> Result<Self, String> {
+        let mut tracks = self.tracks.clone();
+        let track = tracks
+            .iter_mut()
+            .find(|t| t.joint == joint && t.property == TrackProperty::Rotation)
+            .ok_or("Joint has no rotation channel")?;
+        let mut keys = track.keys.clone();
+        for i in 1..keys.len() {
+            let dot: f32 = (0..4)
+                .map(|c| keys[i - 1].value[c] * keys[i].value[c])
+                .sum();
+            if dot < 0. {
+                for c in 0..4 {
+                    keys[i].value[c] *= -1.;
+                    keys[i].incoming[c] *= -1.;
+                    keys[i].outgoing[c] *= -1.;
+                }
+            }
+        }
+        for i in 0..keys.len() {
+            let left = i.saturating_sub(1);
+            let right = (i + 1).min(keys.len() - 1);
+            let mut tangent = [0.; 4];
+            if left != right {
+                let dt = keys[right].time - keys[left].time;
+                for (c, value) in tangent.iter_mut().enumerate() {
+                    *value = (keys[right].value[c] - keys[left].value[c]) / dt;
+                }
+                let radial: f32 = (0..4).map(|c| tangent[c] * keys[i].value[c]).sum();
+                for (c, value) in tangent.iter_mut().enumerate() {
+                    *value -= radial * keys[i].value[c];
+                }
+            }
+            keys[i].incoming = tangent;
+            keys[i].outgoing = tangent;
+        }
+        *track = AnimationTrack::new(joint, TrackProperty::Rotation, Interpolation::Cubic, keys)?;
+        Self::new(self.name.clone(), self.joint_count, tracks)?.with_events(self.events.clone())
+    }
     pub fn joint_count(&self) -> usize {
         self.joint_count
     }
@@ -474,6 +515,33 @@ impl AnimationClip {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn smoothing_rotation_uses_continuous_signs_and_tangent_plane() {
+        let track = AnimationTrack::new(
+            0,
+            TrackProperty::Rotation,
+            Interpolation::Linear,
+            vec![
+                Keyframe::new(0., [0., 0., 0., 1.]),
+                Keyframe::new(0.5, [0., 0., -0.6, -0.8]),
+                Keyframe::new(1., [0., 0., 1., 0.]),
+            ],
+        )
+        .unwrap();
+        let clip = AnimationClip::new("turn".into(), 1, vec![track]).unwrap();
+        let smooth = clip.with_smoothed_joint_rotation(0).unwrap();
+        assert_eq!(smooth.tracks()[0].interpolation(), Interpolation::Cubic);
+        let keys = smooth.tracks()[0].keys();
+        assert!(keys[1].value[2] > 0.);
+        for key in keys {
+            let dot: f32 = (0..4).map(|c| key.value[c] * key.outgoing[c]).sum();
+            assert!(dot.abs() < 1e-5);
+            assert_eq!(key.incoming, key.outgoing);
+        }
+        assert_eq!(clip.tracks()[0].interpolation(), Interpolation::Linear);
+        assert!(smooth.sample_joint(&skeleton(), 0, 0.25).is_ok());
+        assert!(clip.with_smoothed_joint_rotation(1).is_err());
+    }
     #[test]
     fn rotation_interpolation_changes_sampling_without_changing_keys() {
         let track = AnimationTrack::new(
