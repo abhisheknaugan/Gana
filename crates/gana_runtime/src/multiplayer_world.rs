@@ -66,6 +66,14 @@ impl MultiplayerWorld {
     pub fn leave(&mut self, id: PlayerId) -> bool {
         self.players.remove(&id).is_some()
     }
+    /// Clear held inputs and sequence history when a connection is lost.
+    /// The character remains in the world during the reconnect grace period.
+    pub fn reset_player_input(&mut self, id: PlayerId) -> Result<(), String> {
+        let player = self.players.get_mut(&id).ok_or("Unknown world player")?;
+        player.input = InputInbox::new(self.input_timeout)?;
+        player.view = None;
+        Ok(())
+    }
     /// Enable character boxes as start-of-tick collision blockers.
     pub fn set_player_collisions(&mut self, enabled: bool) {
         self.player_collisions = enabled;

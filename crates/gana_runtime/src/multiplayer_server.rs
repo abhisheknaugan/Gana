@@ -106,6 +106,8 @@ impl MultiplayerServer {
                 SessionEvent::Disconnected(id) => {
                     self.connections.remove(&id);
                     self.rosters.remove(&id);
+                    self.latest.remove(&id);
+                    self.world.reset_player_input(id)?;
                 }
                 SessionEvent::Left(id) => {
                     self.connections.remove(&id);
@@ -240,6 +242,86 @@ mod tests {
     use super::*;
     use crate::{DatagramPeer, DatagramSocket, InputFrame, NetworkInput, PlayerSnapshot};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn reconnect_clears_held_input_and_accepts_fresh_sequences() {
+        let mut server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &Scene::default(),
+            &[],
+            SessionSettings {
+                capacity: 2,
+                timeout: 1.,
+                reconnect_grace: 5.,
+            },
+            600,
+        )
+        .unwrap();
+        let address = server.local_addr().unwrap();
+        let socket = DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let SessionEvent::Joined(key) = server
+            .admit_authenticated(7, socket.local_addr().unwrap(), 11, [0.; 3], 0.)
+            .unwrap()
+        else {
+            panic!()
+        };
+        let mut transport = DatagramPeer::new(11).unwrap();
+        let command = |sequence| PlayerCommand {
+            input: NetworkInput {
+                sequence,
+                frame: InputFrame {
+                    movement: [1., 0.],
+                    jump_pressed: false,
+                    interact_pressed: false,
+                },
+            },
+            yaw: 0.,
+            pitch: 0.,
+        };
+        transport
+            .queue_unreliable(&command(40).encode().unwrap())
+            .unwrap();
+        socket
+            .send(&transport.poll_send(0.).unwrap().unwrap(), address)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut processed = 0;
+        while processed == 0 && Instant::now() < deadline {
+            server.poll(0.).unwrap();
+            processed = server.tick().unwrap().world.players[0].1.processed_input;
+            std::thread::yield_now();
+        }
+        assert_eq!(processed, 40);
+        assert_eq!(
+            server.poll(1.1).unwrap().events,
+            [SessionEvent::Disconnected(key.player)]
+        );
+        let before = server.tick().unwrap().world.players[0].1.position[0];
+        let after = server.tick().unwrap().world.players[0].1;
+        assert_eq!(after.processed_input, 0);
+        assert_eq!(after.position[0], before);
+        let SessionEvent::Reconnected(new_key) = server
+            .admit_authenticated(7, socket.local_addr().unwrap(), 12, [99.; 3], 1.2)
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(new_key.player, key.player);
+        let mut fresh = DatagramPeer::new(12).unwrap();
+        fresh
+            .queue_unreliable(&command(1).encode().unwrap())
+            .unwrap();
+        socket
+            .send(&fresh.poll_send(1.2).unwrap().unwrap(), address)
+            .unwrap();
+        let mut processed = 0;
+        while processed == 0 && Instant::now() < deadline {
+            server.poll(1.2).unwrap();
+            processed = server.tick().unwrap().world.players[0].1.processed_input;
+            std::thread::yield_now();
+        }
+        assert_eq!(processed, 1);
+    }
 
     #[test]
     fn shared_server_routes_two_clients_and_returns_snapshots() {

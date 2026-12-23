@@ -4133,6 +4133,11 @@
             "evidence": "crates/gana_runtime/src/network_session.rs#expired_connections_cannot_heartbeat_or_leave_reserved_slots"
           },
           {
+            "name": "Clear input history on connection loss",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_server.rs#reconnect_clears_held_input_and_accepts_fresh_sequences"
+          },
+          {
             "name": "Implement, test and document Session management",
             "status": "todo"
           }

@@ -1003,3 +1003,5 @@ Shared-world ticks reuse one dynamic collision query cache for all players befor
 Server peer diagnostics expose transport counters for the current connection generation. RTT is available after acknowledgment samples arrive.
 
 MultiplayerClient routes local snapshots and reliable roster events, and applies remote batches to roster-gated interpolation. The caller establishes the session and schedules polling.
+
+A disconnected player's input and view are cleared immediately. A new authenticated connection retains the character and starts a fresh input sequence.
