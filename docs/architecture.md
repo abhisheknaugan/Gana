@@ -1555,3 +1555,5 @@ GlInstanceDevice accepts OpenGL 3.1 entry points from a current context. It pres
 PlaySession can submit vegetation through an instance device and release tracked buffers with retryable error handling. Device calls remain explicit presentation operations.
 
 Device-state invalidation forces complete writes on the next frame. Callers should release buffers on the old device if it remains usable.
+
+The hidden-window Windows WGL smoke example allocates, writes, resizes and reads back an instance buffer. It passed on the local context. Run cargo run -p gana_runtime --example gl_instance_smoke on Windows.

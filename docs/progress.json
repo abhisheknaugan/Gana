@@ -1441,6 +1441,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Smoke test OpenGL instance buffers on Windows",
+            "status": "done",
+            "evidence": "crates/gana_runtime/examples/gl_instance_smoke.rs#OpenGL resize lost buffer contents"
+          },
+          {
             "name": "Reupload vegetation after graphics device recreation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_vegetation.rs#device_recreation_reuploads_unchanged_vegetation"
