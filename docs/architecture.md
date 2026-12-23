@@ -1295,3 +1295,5 @@ RouteNavigator pauses movement and waypoint waits. Resuming replans toward the c
 WaypointRoute can report arrival and departure indices alongside the current goal. A zero-wait waypoint may report both in one update.
 
 RouteNavigator can return waypoint transitions with the agent state. Paused updates emit no transitions.
+
+HearingSensor retains identifiable sound sources with age and relative strength. Caller-supplied attenuation reduces audible range, and invalid updates leave memory unchanged.

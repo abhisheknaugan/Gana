@@ -3849,6 +3849,11 @@
       {
         "name": "Perception",
         "checks": [
+          {
+            "name": "Remember and rank identifiable sounds",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/perception.rs#hearing_ranks_remembers_and_validates_atomically"
+          },
             {
               "name": "Select visible targets deterministically and forget removed entities",
               "status": "done",

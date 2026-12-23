@@ -168,9 +168,162 @@ pub fn hear(origin: V, sensitivity: f32, noises: &[Noise]) -> Result<Vec<Noise>,
     Ok(audible)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct SoundEvent {
+    pub source: u64,
+    pub position: V,
+    pub radius: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct HeardTarget {
+    pub id: u64,
+    pub position: V,
+    pub strength: f32,
+    pub age: f64,
+}
+
+/// Remembers identifiable sounds. The caller supplies attenuation in [0, 1].
+pub struct HearingSensor {
+    sensitivity: f32,
+    memory_seconds: f64,
+    memory: HashMap<u64, HeardTarget>,
+}
+
+impl HearingSensor {
+    pub fn new(sensitivity: f32, memory_seconds: f64) -> Result<Self, String> {
+        if !sensitivity.is_finite()
+            || !(0. ..=10.).contains(&sensitivity)
+            || !memory_seconds.is_finite()
+            || memory_seconds < 0.
+        {
+            return Err("Invalid hearing settings".into());
+        }
+        Ok(Self {
+            sensitivity,
+            memory_seconds,
+            memory: HashMap::new(),
+        })
+    }
+
+    pub fn update(
+        &mut self,
+        origin: V,
+        elapsed: f64,
+        sounds: &[SoundEvent],
+        mut attenuation: impl FnMut(V, V) -> f32,
+    ) -> Result<(), String> {
+        if !valid(origin)
+            || !elapsed.is_finite()
+            || elapsed < 0.
+            || sounds.len() > 100_000
+            || sounds.iter().any(|s| {
+                s.source == 0 || !valid(s.position) || !s.radius.is_finite() || s.radius < 0.
+            })
+        {
+            return Err("Invalid hearing update".into());
+        }
+        let mut ids = HashSet::new();
+        if sounds.iter().any(|s| !ids.insert(s.source)) {
+            return Err("Duplicate sound source".into());
+        }
+        let mut heard = Vec::new();
+        for sound in sounds {
+            let max_radius = f64::from(sound.radius) * f64::from(self.sensitivity);
+            let distance = f64::from(length(sub(sound.position, origin)));
+            if self.sensitivity == 0. || distance > max_radius {
+                continue;
+            }
+            let factor = attenuation(origin, sound.position);
+            if !factor.is_finite() || !(0. ..=1.).contains(&factor) {
+                return Err("Invalid sound attenuation".into());
+            }
+            let radius = max_radius * f64::from(factor);
+            if factor > 0. && distance <= radius {
+                let strength = if radius == 0. {
+                    1.
+                } else {
+                    (1. - distance / radius) as f32
+                };
+                heard.push(HeardTarget {
+                    id: sound.source,
+                    position: sound.position,
+                    strength,
+                    age: 0.,
+                });
+            }
+        }
+        for target in self.memory.values_mut() {
+            target.age += elapsed;
+        }
+        self.memory.retain(|_, t| t.age <= self.memory_seconds);
+        heard.sort_by(|a, b| b.strength.total_cmp(&a.strength).then(a.id.cmp(&b.id)));
+        for target in heard {
+            if self.memory.len() < 100_000 || self.memory.contains_key(&target.id) {
+                self.memory.insert(target.id, target);
+            }
+        }
+        Ok(())
+    }
+
+    /// Strongest first, then newest, then lowest source ID.
+    pub fn targets(&self) -> Vec<HeardTarget> {
+        let mut targets: Vec<_> = self.memory.values().copied().collect();
+        targets.sort_by(|a, b| {
+            b.strength
+                .total_cmp(&a.strength)
+                .then(a.age.total_cmp(&b.age))
+                .then(a.id.cmp(&b.id))
+        });
+        targets
+    }
+
+    pub fn forget(&mut self, id: u64) -> bool {
+        self.memory.remove(&id).is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hearing_ranks_remembers_and_validates_atomically() {
+        let mut sensor = HearingSensor::new(1., 1.).unwrap();
+        let sounds = [
+            SoundEvent {
+                source: 2,
+                position: [0., 0., 2.],
+                radius: 10.,
+            },
+            SoundEvent {
+                source: 1,
+                position: [0., 0., 2.],
+                radius: 10.,
+            },
+            SoundEvent {
+                source: 3,
+                position: [0., 0., 8.],
+                radius: 10.,
+            },
+        ];
+        sensor.update([0.; 3], 0., &sounds, |_, _| 1.).unwrap();
+        assert_eq!(
+            sensor.targets().iter().map(|t| t.id).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert!(sensor
+            .update([0.; 3], 0.5, &sounds, |_, _| f32::NAN)
+            .is_err());
+        assert_eq!(sensor.targets()[0].age, 0.);
+        sensor.update([0.; 3], 0.5, &[], |_, _| 1.).unwrap();
+        assert_eq!(sensor.targets()[0].age, 0.5);
+        assert!(sensor.forget(2));
+        sensor.update([0.; 3], 0.6, &[], |_, _| 1.).unwrap();
+        assert!(sensor.targets().is_empty());
+        sensor.update([0.; 3], 0., &sounds, |_, _| 0.1).unwrap();
+        assert!(sensor.targets().is_empty());
+    }
     #[test]
     fn selects_visible_targets_and_forgets_removed_entities() {
         let mut sensor = SightSensor::new(SightSettings {
