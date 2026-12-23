@@ -1559,3 +1559,5 @@ Device-state invalidation forces complete writes on the next frame. Callers shou
 The hidden-window Windows WGL smoke example allocates, writes, resizes and reads back an instance buffer. It passed on the local context. Run cargo run -p gana_runtime --example gl_instance_smoke on Windows.
 
 MeshDrawData packs position, normal and UV vertices and groups triangle indices by material. Ranges use index units and retain triangle order within each slot.
+
+GlMeshDevice owns budgeted vertex and index buffers. Replacement preserves the previous mesh on allocation failure. Context lifetime remains the caller's responsibility.
