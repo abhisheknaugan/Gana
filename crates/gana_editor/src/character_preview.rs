@@ -42,6 +42,11 @@ pub fn transport_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<u
         .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
 }
 
+pub fn skeleton_control_at(width: i32, height: i32, x: i32, y: i32) -> bool {
+    let left = (width - 332) / 2 + 252;
+    x >= left && x < left + 78 && y >= height - 188 && y < height - 164
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -71,6 +76,8 @@ pub struct CharacterPreview {
     time: f64,
     speed: f64,
     looping: bool,
+    skeleton_visible: bool,
+    bone_lines: Vec<[[f32; 3]; 2]>,
     pub scrubbing: bool,
     last_tick: Instant,
     pub playing: bool,
@@ -80,6 +87,22 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    pub fn skeleton_visible(&self) -> bool {
+        self.skeleton_visible
+    }
+
+    pub fn bone_lines(&self) -> &[[[f32; 3]; 2]] {
+        &self.bone_lines
+    }
+
+    pub fn toggle_skeleton(&mut self) -> Result<(), String> {
+        self.skeleton_visible = !self.skeleton_visible;
+        if let Err(error) = self.pose() {
+            self.skeleton_visible = !self.skeleton_visible;
+            return Err(error);
+        }
+        Ok(())
+    }
     pub fn take_info(&self) -> (&str, usize, usize) {
         match self.takes.get(self.take) {
             Some(take) => (&take.name, self.take + 1, self.takes.len()),
@@ -182,6 +205,8 @@ impl CharacterPreview {
             time: 0.,
             speed: 1.,
             looping: true,
+            skeleton_visible: false,
+            bone_lines: Vec::new(),
             scrubbing: false,
             playing: false,
             upload_pending: true,
@@ -207,6 +232,21 @@ impl CharacterPreview {
             Some(i) => self.source.rig.clips[i].sample(skeleton, self.time as f32)?,
             None => skeleton.rest_pose(),
         };
+        let bones = if self.skeleton_visible {
+            let global = skeleton.global_pose(&pose)?;
+            skeleton
+                .joints()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, joint)| {
+                    joint
+                        .parent
+                        .map(|parent| [global[parent].translation, global[i].translation])
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let weights = match take.and_then(|t| t.morph) {
             Some(i) => self.source.morph_animations[i].sample(self.time as f32)?,
             None => self.source.morph_weights.clone(),
@@ -225,6 +265,7 @@ impl CharacterPreview {
             &skeleton.skin_matrices(&pose)?,
         )?;
         let deformed = mesh.deformed(skinned.positions, skinned.normals)?;
+        self.bone_lines = bones;
         let asset = MeshAsset {
             id: PREVIEW_MESH,
             name: self.source.mesh.name.clone(),
@@ -299,6 +340,32 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn skeleton_overlay_tracks_the_sampled_pose() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        assert!(preview.bone_lines().is_empty());
+        preview.toggle_skeleton().unwrap();
+        assert!(preview.skeleton_visible());
+        let count = preview
+            .source
+            .rig
+            .skeleton
+            .joints()
+            .iter()
+            .filter(|j| j.parent.is_some())
+            .count();
+        assert!(count > 0);
+        assert_eq!(preview.bone_lines().len(), count);
+        preview.seek(0.5).unwrap();
+        assert_eq!(preview.bone_lines().len(), count);
+        preview.toggle_skeleton().unwrap();
+        assert!(preview.bone_lines().is_empty());
+        let (x, y, _, _) = timeline_rect(1000, 700);
+        assert!(skeleton_control_at(1000, 700, x + 252, y - 80));
+    }
     #[test]
     fn one_shot_preview_holds_last_pose_and_restarts() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

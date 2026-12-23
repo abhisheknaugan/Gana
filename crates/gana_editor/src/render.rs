@@ -3847,6 +3847,27 @@ pub fn draw_tooltip(hover: &tooltip::Hover, w: i32, h: i32, base: u32) {
     label(base, x + 8., y + 6., tool.text, 0.95);
 }
 
+pub fn draw_character_bones(w: i32, h: i32, camera: crate::math::Camera, bones: &[[[f32; 3]; 2]]) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    unsafe {
+        glDisable(DEPTH_TEST);
+        glMatrixMode(PROJECTION);
+        glLoadIdentity();
+        glOrtho(0., w as f64, h as f64, 0., -1., 1.);
+        glMatrixMode(MODELVIEW);
+        glLoadIdentity();
+    }
+    for [a, b] in bones {
+        let project = |p| camera.project(crate::math::V3::from(p), w as f32, h as f32);
+        if let (Some((ax, ay)), Some((bx, by))) = (project(*a), project(*b)) {
+            line(ax, ay, bx, by, 0.95);
+            rect(bx - 2., by - 2., 4., 4., 1.);
+        }
+    }
+}
+
 pub fn draw_character_controls(
     w: i32,
     h: i32,
@@ -3854,6 +3875,7 @@ pub fn draw_character_controls(
     playing: bool,
     transport: (f64, f64, f64, bool),
     take: (&str, usize, usize),
+    skeleton: bool,
 ) {
     let (time, duration, speed, looping) = transport;
     unsafe {
@@ -3865,12 +3887,27 @@ pub fn draw_character_controls(
         glLoadIdentity();
     }
     let (name, index, count) = take;
-    let short_name: String = name.chars().take(35).collect();
+    let short_name: String = name.chars().take(24).collect();
     label(
         base,
         ((w - 332) / 2) as f32,
         (h - 185) as f32,
         &format!("{index}/{count}  {short_name}"),
+        0.95,
+    );
+    let bx = ((w - 332) / 2 + 252) as f32;
+    let by = (h - 188) as f32;
+    rect(bx, by, 78., 24., 0.035);
+    border(bx, by, 78., 24., 0.4);
+    label(
+        base,
+        bx + 3.,
+        by + 3.,
+        if skeleton {
+            "Bones on [B]"
+        } else {
+            "Bones off [B]"
+        },
         0.95,
     );
     for ((x, y, bw, bh), name) in crate::character_preview::transport_controls(w, h)

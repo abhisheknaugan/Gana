@@ -1127,3 +1127,5 @@ Press L in character preview to toggle looping. One-shot playback holds the fina
 Character preview provides clickable slower, faster and loop controls alongside the timeline. Keyboard shortcuts remain available.
 
 Character preview displays the selected take name and its position in the clip list. Click the frame-step buttons to move backward or forward by 1/30 second.
+
+Character preview can display projected skeleton links and joint markers over the mesh. Press B or click Bones to toggle the overlay. The overlay follows the sampled pose and remains visible through the mesh.

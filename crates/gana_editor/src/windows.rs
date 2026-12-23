@@ -3410,8 +3410,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             preview.upload_pending = false;
                         }
                         render::draw(&preview.view, w, h, win.font);
+                        if preview.skeleton_visible() {
+                            render::draw_character_bones(w, h, preview.view.camera, preview.bone_lines());
+                        }
                         let (time, duration) = preview.timeline();
-                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), preview.take_info());
+                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), preview.take_info(), preview.skeleton_visible());
                         if win.smoke && !win.painted {
                             if let Err(error) = preview.tick(0.1) {
                                 win.smoke_error = Some(error);
@@ -3419,8 +3422,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             let asset = &preview.view.scene.assets[0];
                             mesh_buffer::update_dynamic(asset.id, &asset.mesh);
                             render::draw(&preview.view, w, h, win.font);
+                            if preview.skeleton_visible() {
+                                render::draw_character_bones(w, h, preview.view.camera, preview.bone_lines());
+                            }
                             let (time, duration) = preview.timeline();
-                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), preview.take_info());
+                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), preview.take_info(), preview.skeleton_visible());
                         }
                         SwapBuffers(win.dc);
                         if render::pending_texture_uploads() { SetTimer(hwnd, 5, 16, 0); }
@@ -5343,6 +5349,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         crate::character_preview::transport_control_at(w, h, x, y)
                             .map(|i| [189, 187, 76, 188, 190][i])
                     })
+                    .or_else(|| {
+                        crate::character_preview::skeleton_control_at(w, h, x, y).then_some(66)
+                    })
             } else {
                 None
             };
@@ -5361,6 +5370,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     }
                 } else if let Some(preview) = &mut e.character_preview {
                     match action {
+                        66 => {
+                            if let Err(error) = preview.toggle_skeleton() {
+                                preview.view.status = error;
+                            }
+                        }
                         76 => preview.toggle_loop(),
                         187 | 107 | 189 | 109 => {
                             preview.change_speed(action == 187 || action == 107)
@@ -6664,6 +6678,10 @@ pub fn run() -> Result<(), String> {
             return Err("Character preview smoke requires an animated take".into());
         }
         preview.seek(duration * 0.25)?;
+        preview.toggle_skeleton()?;
+        if preview.bone_lines().is_empty() {
+            return Err("Character preview smoke requires skeleton lines".into());
+        }
         preview.step_frame(true)?;
         preview.change_speed(true);
         let before = preview.timeline().0;
