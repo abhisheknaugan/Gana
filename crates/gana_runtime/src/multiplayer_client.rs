@@ -168,6 +168,67 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn predicted_input_reconciles_against_loopback_authority() {
+        let scene = Scene::default();
+        let mut server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &scene,
+            &[],
+            SessionSettings::default(),
+            3,
+        )
+        .unwrap();
+        let mut client = MultiplayerClient::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            server.local_addr().unwrap(),
+            42,
+            8,
+            0.1,
+        )
+        .unwrap();
+        server
+            .admit_authenticated(1, client.local_addr().unwrap(), 42, [0.; 3], 0.)
+            .unwrap();
+        let mut prediction = PlayerPrediction::new(Character::new([0.; 3]).unwrap(), 16).unwrap();
+        let step = |character: &Character, input: &InputFrame| {
+            let mut next = character.clone();
+            next.step(&scene, *input, 1. / 60.)?;
+            Ok(next)
+        };
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(5);
+        let mut acknowledged = 0;
+        for sequence in 1..=3 {
+            client
+                .send_predicted(
+                    &mut prediction,
+                    InputFrame {
+                        movement: [1., 0.],
+                        ..Default::default()
+                    },
+                    0.,
+                    0.,
+                    step,
+                )
+                .unwrap();
+            while acknowledged < sequence && Instant::now() < deadline {
+                let now = start.elapsed().as_secs_f64();
+                client.poll(now).unwrap();
+                server.poll(now).unwrap();
+                server.tick().unwrap();
+                server.poll(now).unwrap();
+                if let Some(snapshot) = client.poll(now).unwrap().snapshot {
+                    prediction.reconcile(snapshot, step).unwrap();
+                    acknowledged = snapshot.processed_input;
+                }
+                std::thread::yield_now();
+            }
+            assert_eq!(acknowledged, sequence);
+            assert_eq!(prediction.pending(), 0);
+        }
+    }
+
+    #[test]
     fn idle_keepalives_preserve_a_connected_session() {
         let mut server = MultiplayerServer::bind(
             "127.0.0.1:0".parse().unwrap(),

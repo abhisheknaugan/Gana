@@ -4281,6 +4281,11 @@
             "evidence": "crates/gana_runtime/src/multiplayer_world.rs#shared_dynamic_boxes_block_each_player_before_scene_advances"
           },
           {
+            "name": "Verify prediction reconciliation through the shared server",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_client.rs#predicted_input_reconciles_against_loopback_authority"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }
