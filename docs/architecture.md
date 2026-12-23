@@ -1487,3 +1487,5 @@ WorldChangeLayers::apply_edits stages ordered operations and validates the final
 WorldLayerValidation resolves layer edit batches in a worker with progress and cancellation between layers. Prepared results can be committed only to the original stack snapshot. Base validation and individual layer reads are not interruptible.
 
 StreamedWorld installs prepared layer results and stack metadata together after checking both snapshots. A failed live refresh leaves the stack and history unchanged.
+
+WorldLayerHistory groups layer edits for undo and redo. It bounds entries and serialized document size, rejects divergent stacks and revalidates files before restoring snapshots.

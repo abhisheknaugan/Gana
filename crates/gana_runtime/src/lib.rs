@@ -94,6 +94,7 @@ mod waypoints;
 mod world_change_audit;
 mod world_change_layers;
 mod world_changes;
+mod world_layer_history;
 mod world_layer_validation;
 mod world_loader;
 mod world_patch_validation;
@@ -242,6 +243,7 @@ pub use waypoints::{
 pub use world_change_audit::WorldChangeAudit;
 pub use world_change_layers::{WorldChangeLayer, WorldChangeLayers, WorldLayerEdit};
 pub use world_changes::{WorldChangeHistory, WorldChangeIssue, WorldChangePatch, WorldChanges};
+pub use world_layer_history::WorldLayerHistory;
 pub use world_layer_validation::{PreparedWorldLayers, WorldLayerValidation};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
 pub use world_patch_validation::{PreparedWorldPatch, WorldPatchValidation};

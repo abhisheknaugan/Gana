@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Bounded world layer history",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_layer_history.rs#WorldLayerHistory"
+          },
+          {
             "name": "Atomic prepared layer installation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_apply.rs#install_prepared_layers"

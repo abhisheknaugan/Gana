@@ -242,6 +242,12 @@ impl WorldChangeLayers {
         Ok(())
     }
 
+    pub(crate) fn revalidated(&self, bundle: &WorldBundle) -> Result<Self, String> {
+        let mut result = self.clone();
+        result.install(self.base.clone(), self.layers.clone(), bundle)?;
+        Ok(result)
+    }
+
     /// Commit a background result only if this stack still matches its source.
     pub fn commit_prepared(&mut self, prepared: crate::PreparedWorldLayers) -> Result<(), String> {
         if self != &prepared.original {

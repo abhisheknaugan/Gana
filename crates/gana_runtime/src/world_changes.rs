@@ -612,6 +612,32 @@ mod tests {
         assert_eq!(committed.resolved().encode().unwrap(), empty);
         job.join().unwrap();
         stale_job.join().unwrap();
+        let mut history_layers = layers.clone();
+        let mut layer_history = crate::WorldLayerHistory::new(2, 1024 * 1024).unwrap();
+        let edits = [
+            crate::WorldLayerEdit::SetEnabled {
+                id: 1,
+                enabled: false,
+            },
+            crate::WorldLayerEdit::SetEnabled {
+                id: 2,
+                enabled: false,
+            },
+        ];
+        layer_history
+            .apply(&mut history_layers, &edits, &bundle)
+            .unwrap();
+        assert_eq!(layer_history.depths(), (1, 0));
+        assert!(layer_history.undo(&mut history_layers, &bundle).unwrap());
+        assert_eq!(history_layers.resolved().encode().unwrap(), resolved);
+        assert!(layer_history.redo(&mut history_layers, &bundle).unwrap());
+        history_layers.rename(1, "External".into()).unwrap();
+        assert!(layer_history.undo(&mut history_layers, &bundle).is_err());
+        assert_eq!(layer_history.depths(), (1, 0));
+        let mut tiny_history = crate::WorldLayerHistory::new(1, 1).unwrap();
+        let mut untouched = layers.clone();
+        assert!(tiny_history.apply(&mut untouched, &edits, &bundle).is_err());
+        assert_eq!(untouched.resolved().encode().unwrap(), resolved);
         assert!(layers.set_enabled(1, false, &bundle).is_err());
         assert!(layers.move_to(2, 0, &bundle).is_err());
         assert!(layers.remove(1, &bundle).is_err());
