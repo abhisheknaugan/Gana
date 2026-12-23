@@ -192,6 +192,40 @@ fn choose_file(hwnd: Handle, save: bool, mesh: bool) -> Option<PathBuf> {
     choose_dialog(hwnd, save, filter, title, "gana")
 }
 
+fn character_animation_import(
+    hwnd: Handle,
+    preview: &mut crate::character_preview::CharacterPreview,
+) {
+    let Some(path) = choose_dialog(
+        hwnd,
+        false,
+        wide("Gana animation (*.gana-animation)\0*.gana-animation\0All files (*.*)\0*.*\0"),
+        wide("Open skeletal animation"),
+        "gana-animation",
+    ) else {
+        return;
+    };
+    let result = (|| -> Result<(), String> {
+        use std::io::Read;
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut text = String::new();
+        file.take(gana_core::AnimationClip::MAX_BOUND_DOCUMENT_BYTES as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        preview.load_animation_document(&text)
+    })();
+    match result {
+        Ok(()) => {
+            preview.set_file_notice("Clip loaded");
+            preview.view.status = "Skeletal animation added to preview".into();
+        }
+        Err(error) => {
+            preview.view.status = error.clone();
+            alert(hwnd, &error);
+        }
+    }
+}
+
 fn character_animation_export(
     hwnd: Handle,
     preview: &mut crate::character_preview::CharacterPreview,
@@ -5408,6 +5442,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
+                if crate::character_preview::animation_import_at(w, h, x, y) {
+                    character_animation_import(hwnd, e.character_preview.as_mut().unwrap());
+                    invalidate(hwnd);
+                    return true;
+                }
                 if crate::character_preview::animation_export_at(w, h, x, y) {
                     character_animation_export(hwnd, e.character_preview.as_mut().unwrap());
                     invalidate(hwnd);

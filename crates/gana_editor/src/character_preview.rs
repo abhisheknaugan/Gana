@@ -74,6 +74,15 @@ pub fn animation_export_at(width: i32, height: i32, x: i32, y: i32) -> bool {
     x >= left && x < left + w && y >= top && y < top + h
 }
 
+pub fn animation_import_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
+    ((width - 332) / 2 + 212, height - 250, 116, 24)
+}
+
+pub fn animation_import_at(width: i32, height: i32, x: i32, y: i32) -> bool {
+    let (left, top, w, h) = animation_import_control(width, height);
+    x >= left && x < left + w && y >= top && y < top + h
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -141,6 +150,48 @@ impl CharacterPreview {
     pub fn animation_document(&self) -> Result<String, String> {
         self.baked_animation()?
             .encode_for_skeleton(&self.source.rig.skeleton)
+    }
+
+    /// Add a rig-compatible document as a session-only take.
+    pub fn load_animation_document(&mut self, text: &str) -> Result<(), String> {
+        if self.takes.len() >= 1024 {
+            return Err("Too many preview takes".into());
+        }
+        let clip = gana_core::AnimationClip::decode_for_skeleton(text, &self.source.rig.skeleton)?;
+        let index = self.source.rig.clips.len();
+        let take = Take {
+            name: clip.name.clone(),
+            skeletal: Some(index),
+            morph: None,
+            duration: f64::from(clip.duration()),
+        };
+        let old_take = self.take;
+        let old_time = self.time;
+        let offsets = std::mem::take(&mut self.joint_overrides);
+        self.source.rig.clips.push(clip);
+        self.takes.push(take);
+        self.take = self.takes.len() - 1;
+        self.time = 0.;
+        if let Err(error) = self.pose() {
+            self.source.rig.clips.pop();
+            self.takes.pop();
+            self.take = old_take;
+            self.time = old_time;
+            self.joint_overrides = offsets;
+            return Err(error);
+        }
+        self.playing = false;
+        self.record_joint_edits(
+            offsets
+                .into_iter()
+                .map(|(index, rotation)| JointEdit {
+                    index,
+                    before: Some(rotation),
+                    after: None,
+                })
+                .collect(),
+        );
+        Ok(())
     }
 
     pub fn file_notice(&self) -> Option<&'static str> {
@@ -616,6 +667,38 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn loading_bound_clip_adds_take_without_double_offsets() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        preview.rotate_selected([1., 0., 0.]).unwrap();
+        let text = preview.animation_document().unwrap();
+        let expected = preview
+            .baked_animation()
+            .unwrap()
+            .sample(&preview.source.rig.skeleton, 0.)
+            .unwrap();
+        let count = preview.takes.len();
+        assert!(preview.load_animation_document("invalid").is_err());
+        assert_eq!(preview.takes.len(), count);
+        assert_eq!(preview.joint_overrides.len(), 1);
+        preview.load_animation_document(&text).unwrap();
+        assert_eq!(preview.takes.len(), count + 1);
+        assert!(preview.joint_overrides.is_empty());
+        let index = preview.takes[preview.take].skeletal.unwrap();
+        let actual = preview.source.rig.clips[index]
+            .sample(&preview.source.rig.skeleton, 0.)
+            .unwrap();
+        assert_eq!(expected, actual);
+        preview.undo_joint_edit().unwrap();
+        assert_eq!(preview.joint_overrides.len(), 1);
+        let (x, y, _, _) = animation_import_control(1000, 700);
+        assert!(animation_import_at(1000, 700, x, y));
+    }
     #[test]
     fn exported_clip_matches_preview_joint_offsets() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

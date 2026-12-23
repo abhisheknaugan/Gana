@@ -3033,6 +3033,11 @@
         "name": "Skeletal meshes",
         "checks": [
           {
+            "name": "Load rig-compatible animation takes in preview",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#loading_bound_clip_adds_take_without_double_offsets"
+          },
+          {
             "name": "Validate animation documents against the source rig",
             "status": "done",
             "evidence": "crates/gana_core/src/animation_document.rs#bound_animation_rejects_different_rest_pose_and_joint_names"
