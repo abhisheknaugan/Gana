@@ -3249,6 +3249,11 @@
         "name": "Facial animation",
         "checks": [
           {
+            "name": "Fade to authored facial defaults",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/facial.rs#stopping_fades_to_imported_rest_weights"
+          },
+          {
             "name": "Morph before skinning integration",
             "status": "done",
             "evidence": "crates/gana_runtime/src/morph.rs#morphs_are_transformed_by_skinning"

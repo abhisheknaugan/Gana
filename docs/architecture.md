@@ -1105,3 +1105,5 @@ Retargeter::apply_with_root_translation optionally transfers one mapped root's d
 FacialAnimator plays morph weight clips with looping or clamped playback, snapshot crossfades and named expression overrides. Its weights feed morph_vertices before skeletal deformation.
 
 morph_and_skin_vertices applies facial morphs in bind space before the skeletal palette transforms them. A test verifies the order with a scaled and translated joint.
+
+FacialAnimator accepts imported default weights and can fade back to them when playback stops.

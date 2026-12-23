@@ -17,6 +17,7 @@ pub struct FacialAnimator {
     looping: bool,
     fade: Option<FaceFade>,
     overrides: HashMap<usize, f32>,
+    rest: Vec<f32>,
 }
 
 impl FacialAnimator {
@@ -55,7 +56,37 @@ impl FacialAnimator {
             looping: true,
             fade: None,
             overrides: HashMap::new(),
+            rest: vec![0.; targets.len()],
         })
+    }
+
+    /// Set the mesh's authored default weights, used when no clip is playing.
+    pub fn set_rest_weights(&mut self, weights: &[f32]) -> Result<(), String> {
+        if weights.len() != self.targets.len() || weights.iter().any(|v| !v.is_finite()) {
+            return Err("Invalid facial rest weights".into());
+        }
+        self.rest.copy_from_slice(weights);
+        Ok(())
+    }
+
+    /// Return to the authored default weights, optionally fading from the current pose.
+    pub fn stop(&mut self, fade_seconds: f64) -> Result<(), String> {
+        if !fade_seconds.is_finite() || fade_seconds < 0. {
+            return Err("Invalid facial fade duration".into());
+        }
+        let fade = if fade_seconds > 0. {
+            Some(FaceFade {
+                source: self.base_weights()?,
+                elapsed: 0.,
+                duration: fade_seconds,
+            })
+        } else {
+            None
+        };
+        self.active = None;
+        self.time = 0.;
+        self.fade = fade;
+        Ok(())
     }
 
     /// Start a clip. A fade blends from the currently evaluated animation pose.
@@ -121,7 +152,7 @@ impl FacialAnimator {
     fn base_weights(&self) -> Result<Vec<f32>, String> {
         let mut weights = match self.active {
             Some(index) => self.clips[index].sample(self.time as f32)?,
-            None => vec![0.; self.targets.len()],
+            None => self.rest.clone(),
         };
         if let Some(fade) = &self.fade {
             let t = (fade.elapsed / fade.duration) as f32;
@@ -191,5 +222,23 @@ mod tests {
         assert_eq!(face.weights().unwrap(), [0., 0.]);
         assert!(face.set_override("missing", 1.).is_err());
         assert!(face.advance(f64::NAN).is_err());
+    }
+
+    #[test]
+    fn stopping_fades_to_imported_rest_weights() {
+        let mut face = FacialAnimator::new(&targets(), vec![clip("smile", [1., 0.])]).unwrap();
+        face.set_rest_weights(&[0.2, 0.4]).unwrap();
+        assert_eq!(face.weights().unwrap(), [0.2, 0.4]);
+        face.play("smile", false, 0.).unwrap();
+        face.advance(1.).unwrap();
+        face.stop(1.).unwrap();
+        face.advance(0.5).unwrap();
+        let weights = face.weights().unwrap();
+        assert!((weights[0] - 0.6).abs() < 1e-6 && (weights[1] - 0.2).abs() < 1e-6);
+        face.advance(0.5).unwrap();
+        assert_eq!(face.weights().unwrap(), [0.2, 0.4]);
+        assert!(face.set_rest_weights(&[f32::NAN, 0.]).is_err());
+        assert!(face.set_rest_weights(&[]).is_err());
+        assert_eq!(face.weights().unwrap(), [0.2, 0.4]);
     }
 }
