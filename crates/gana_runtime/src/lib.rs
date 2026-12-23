@@ -91,6 +91,7 @@ mod ui;
 mod ui_io;
 mod virtual_texture;
 mod waypoints;
+mod world_change_audit;
 mod world_changes;
 mod world_loader;
 mod world_runtime;
@@ -235,6 +236,7 @@ pub use virtual_texture::{PageInstall, TexturePage, VirtualTextureCache, Virtual
 pub use waypoints::{
     RouteCheckpoint, RouteGoal, RouteMode, RouteTransition, Waypoint, WaypointRoute,
 };
+pub use world_change_audit::WorldChangeAudit;
 pub use world_changes::{WorldChangeIssue, WorldChanges};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
 pub use world_runtime::{StreamedWorld, WorldDiagnostics, WorldUpdate};

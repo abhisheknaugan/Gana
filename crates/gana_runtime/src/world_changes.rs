@@ -307,17 +307,24 @@ impl WorldChanges {
         Ok(result)
     }
 
+    pub(crate) fn audit_cell(
+        &self,
+        store: &crate::WorldCellStore,
+        catalog: &WorldCellCatalog,
+        cell: CellCoord,
+    ) -> Result<(), String> {
+        if catalog.coverage(cell).is_none() {
+            return Err("World changes reference an unknown cell".into());
+        }
+        let mut scene = store.load(cell)?;
+        self.apply_to_cell(catalog, cell, &mut scene)
+    }
+
     /// Inspect every changed cell and collect errors without modifying world files.
     pub fn audit_bundle(&self, bundle: &crate::WorldBundle) -> Vec<WorldChangeIssue> {
         let mut issues = Vec::new();
         for &cell in self.transforms.keys() {
-            let result = (|| -> Result<(), String> {
-                if bundle.catalog.coverage(cell).is_none() {
-                    return Err("World changes reference an unknown cell".into());
-                }
-                let mut scene = bundle.store.load(cell)?;
-                self.apply_to_cell(&bundle.catalog, cell, &mut scene)
-            })();
+            let result = self.audit_cell(&bundle.store, &bundle.catalog, cell);
             if let Err(error) = result {
                 issues.push(WorldChangeIssue { cell, error });
             }
@@ -443,6 +450,19 @@ mod tests {
         changes.validate_bundle(&bundle).unwrap();
         let invalid_cells = WorldChanges::decode("gana-world-changes 2\ntransform 99 0 8 1 0 1 0 0 0 1 1 1\ntransform 98 0 9 1 0 1 0 0 0 1 1 1\n").unwrap();
         let issues = invalid_cells.audit_bundle(&bundle);
+        let mut audit = crate::WorldChangeAudit::start(&bundle, &invalid_cells).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let background_issues = loop {
+            if let Some(result) = audit.poll() {
+                break result.unwrap();
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        assert_eq!(background_issues, issues);
+        assert_eq!(audit.progress(), (2, 2));
+        assert!(audit.poll().is_none());
+        audit.join().unwrap();
         assert_eq!(issues.len(), 2);
         assert_eq!(issues[0].cell.x, 98);
         assert_eq!(issues[1].cell.x, 99);
