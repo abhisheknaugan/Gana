@@ -13,6 +13,7 @@ pub struct JointRotationOffsets {
 }
 
 impl JointRotationOffsets {
+    pub const MAX_BYTES: usize = MAX_BYTES;
     pub fn new(entries: impl IntoIterator<Item = (String, Rotation)>) -> Result<Self, String> {
         let mut joints = BTreeMap::new();
         for (name, rotation) in entries {

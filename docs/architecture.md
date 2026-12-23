@@ -1137,3 +1137,7 @@ With a skeleton joint selected, X, Y and Z apply a temporary 5-degree local rota
 Character preview keeps up to 128 temporary joint edits. Ctrl+Z and Ctrl+Y undo and redo rotations and resets. Editing after undo clears the redo history.
 
 JointRotationOffsets stores named local rotation offsets in a bounded versioned document. Decoding validates names, duplicate records and quaternions.
+
+Character preview can export rotation offsets by joint name and load them into a matching rig. Unknown joint names reject the entire load without changing the preview.
+
+In character preview, Ctrl+S saves named rotation offsets to a .gana-offsets document and Ctrl+O loads them. Unknown joint names reject the load. The source glTF remains unchanged.

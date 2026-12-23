@@ -3033,6 +3033,16 @@
         "name": "Skeletal meshes",
         "checks": [
           {
+            "name": "Save and load named joint offsets",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#named_offsets_round_trip_and_reject_unknown_joints_atomically"
+          },
+          {
+            "name": "Bind saved offsets to preview joints",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#named_offsets_round_trip_and_reject_unknown_joints_atomically"
+          },
+          {
             "name": "Portable named joint offset documents",
             "status": "done",
             "evidence": "crates/gana_core/src/joint_offsets.rs#round_trip_named_offsets_and_reject_invalid_records"

@@ -3,7 +3,7 @@ use crate::{
     math::{Camera, V3},
 };
 use gana_assets::ImportedCharacter;
-use gana_core::{MeshAsset, Rotation, SceneObject, Transform};
+use gana_core::{JointRotationOffsets, MeshAsset, Rotation, SceneObject, Transform};
 use gana_runtime::{morph_vertices, skin_vertices};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -103,6 +103,56 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    pub fn offset_document(&self) -> Result<JointRotationOffsets, String> {
+        let joints = self.source.rig.skeleton.joints();
+        JointRotationOffsets::new(
+            self.joint_overrides
+                .iter()
+                .map(|(&index, &rotation)| (joints[index].name.clone(), rotation)),
+        )
+    }
+
+    /// Replace preview offsets by name. Unknown joints leave the preview unchanged.
+    pub fn load_offsets(&mut self, document: &JointRotationOffsets) -> Result<(), String> {
+        let names: HashMap<_, _> = self
+            .source
+            .rig
+            .skeleton
+            .joints()
+            .iter()
+            .enumerate()
+            .map(|(index, joint)| (joint.name.as_str(), index))
+            .collect();
+        let mut next = HashMap::new();
+        for (name, &rotation) in document.joints() {
+            let index = *names
+                .get(name.as_str())
+                .ok_or_else(|| format!("Unknown joint {name}"))?;
+            next.insert(index, rotation);
+        }
+        let previous = std::mem::replace(&mut self.joint_overrides, next);
+        if let Err(error) = self.pose() {
+            self.joint_overrides = previous;
+            return Err(error);
+        }
+        let indices: BTreeSet<_> = previous
+            .keys()
+            .chain(self.joint_overrides.keys())
+            .copied()
+            .collect();
+        for index in indices {
+            let before = previous.get(&index).copied();
+            let after = self.joint_overrides.get(&index).copied();
+            if before != after {
+                self.record_joint_edit(JointEdit {
+                    index,
+                    before,
+                    after,
+                });
+            }
+        }
+        Ok(())
+    }
     fn apply_joint_edit(&mut self, index: usize, value: Option<Rotation>) -> Result<(), String> {
         let previous = self.joint_overrides.get(&index).copied();
         match value {
@@ -487,6 +537,28 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn named_offsets_round_trip_and_reject_unknown_joints_atomically() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        preview.rotate_selected([1., 0., 0.]).unwrap();
+        let text = preview.offset_document().unwrap().encode().unwrap();
+        let document = JointRotationOffsets::decode(&text).unwrap();
+        preview.reset_selected_joint().unwrap();
+        preview.load_offsets(&document).unwrap();
+        assert_eq!(preview.joint_overrides.len(), 1);
+        let before = preview.joint_overrides.clone();
+        let invalid =
+            JointRotationOffsets::new([("unknown joint".into(), Rotation::default())]).unwrap();
+        assert!(preview.load_offsets(&invalid).is_err());
+        assert_eq!(preview.joint_overrides, before);
+        preview.undo_joint_edit().unwrap();
+        assert!(preview.joint_overrides.is_empty());
+    }
     #[test]
     fn temporary_joint_rotation_survives_scrubbing_and_resets() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
