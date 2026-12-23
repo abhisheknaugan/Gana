@@ -52,16 +52,16 @@ pub struct TerrainFootProbe {
     pub exclude: Option<u64>,
 }
 
-/// Probe vertically from the current foot in world space and place it on cached terrain.
-/// The skeleton-to-world transform must have unit scale. A miss leaves the pose unchanged.
-pub fn place_foot_on_terrain(
+/// Probe vertically from the current foot and return a world-space terrain contact.
+/// The skeleton-to-world transform must have unit scale.
+pub fn probe_foot_contact(
     skeleton: &Skeleton,
-    pose: &mut [JointPose],
+    pose: &[JointPose],
     chain: [usize; 3],
     terrain: &crate::TerrainCollision,
     skeleton_world: JointPose,
     probe: TerrainFootProbe,
-) -> Result<Option<IkResult>, String> {
+) -> Result<Option<crate::FootContact>, String> {
     skeleton_world.validate()?;
     if skeleton_world.scale.iter().any(|v| (*v - 1.).abs() > 1e-5)
         || !probe.up.is_finite()
@@ -104,6 +104,25 @@ pub fn place_foot_on_terrain(
     if hit.normal[1] + 1e-6 < probe.max_slope_degrees.to_radians().cos() {
         return Ok(None);
     }
+    Ok(Some(crate::FootContact {
+        position: hit.position,
+        normal: hit.normal,
+    }))
+}
+
+/// Probe and immediately place the foot. A miss leaves the pose unchanged.
+pub fn place_foot_on_terrain(
+    skeleton: &Skeleton,
+    pose: &mut [JointPose],
+    chain: [usize; 3],
+    terrain: &crate::TerrainCollision,
+    skeleton_world: JointPose,
+    probe: TerrainFootProbe,
+) -> Result<Option<IkResult>, String> {
+    let Some(hit) = probe_foot_contact(skeleton, pose, chain, terrain, skeleton_world, probe)?
+    else {
+        return Ok(None);
+    };
     let inverse = skeleton_world.rotation.inverse();
     let placement = FootPlacement {
         contact: inverse.rotate_vector(sub(hit.position, skeleton_world.translation)),
@@ -444,6 +463,42 @@ mod tests {
             exclude: None,
         };
         let rest = pose.clone();
+        let contact = probe_foot_contact(&skeleton, &pose, [0, 1, 2], &terrain, world, probe)
+            .unwrap()
+            .unwrap();
+        assert!(contact.position[1].abs() < 1e-5);
+        assert!(contact.normal[1] > 0.999);
+        assert_eq!(pose, rest);
+        let mut lock = crate::FootLock::new(crate::FootLockSettings {
+            blend_in_seconds: 0.,
+            blend_out_seconds: 0.2,
+        })
+        .unwrap();
+        lock.update(0.1, true, Some(contact)).unwrap();
+        let moved_world = JointPose {
+            translation: add(world.translation, [0.1, 0., 0.]),
+            ..world
+        };
+        let result = lock
+            .apply(
+                &skeleton,
+                &mut pose,
+                moved_world,
+                crate::FootLockRig {
+                    chain: [0, 1, 2],
+                    sole_up: probe.sole_up,
+                    sole_height: probe.sole_height,
+                    pole: probe.pole,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let locked_world = add(
+            moved_world.translation,
+            moved_world.rotation.rotate_vector(result.end),
+        );
+        assert!(length(sub(locked_world, contact.position)) < 1e-4);
+        pose = rest.clone();
         assert!(place_foot_on_terrain(
             &skeleton,
             &mut pose,
