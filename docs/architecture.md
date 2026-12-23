@@ -1243,3 +1243,7 @@ Sole samples can be derived from the uncorrected foot joint pose and its local s
 AnimatedCharacter can advance root motion and movement, then apply paired terrain foot plants to the returned pose. Failed correction restores animation playback, character movement and facing.
 
 Foot plant controllers expose detected plant state and the retained lock contact and weight. A releasing lock can remain visible after detection ends.
+
+PlantedCharacterFrame includes each foot's detection and lock status after a successful character step.
+
+Retargeter can transfer rotation channels into a target clip while preserving key times, interpolation, cubic tangents and events. Target translations and scales remain at rest. A constant translation channel preserves duration when needed.

@@ -1,6 +1,6 @@
 use crate::{
-    AnimationMachine, BipedFootPlants, Character, CollisionWorld, FootLockRig, IkResult,
-    TerrainCollision, TerrainFootProbe, TerrainPosePlantFrame,
+    AnimationMachine, BipedFootPlants, Character, CollisionWorld, FootLockRig, FootPlantStatus,
+    IkResult, TerrainCollision, TerrainFootProbe, TerrainPosePlantFrame,
 };
 use gana_core::{AnimationEvent, JointPose, Rotation, Scene, Skeleton};
 
@@ -30,6 +30,7 @@ pub struct CharacterFootPlantConfig {
 pub struct PlantedCharacterFrame {
     pub animation: AnimatedCharacterFrame,
     pub feet: [Option<IkResult>; 2],
+    pub plants: [FootPlantStatus; 2],
 }
 
 impl AnimatedCharacter {
@@ -101,7 +102,11 @@ impl AnimatedCharacter {
                 terrain,
                 frames,
             )?;
-            Ok(PlantedCharacterFrame { animation, feet })
+            Ok(PlantedCharacterFrame {
+                animation,
+                feet,
+                plants: plants.status(),
+            })
         })();
         if result.is_err() {
             self.animation.restore(checkpoint);
@@ -275,10 +280,18 @@ mod tests {
             .step_with_foot_plants(&scene, None, false, 0.05, &terrain, &mut plants, config)
             .unwrap();
         assert!(first.feet.iter().all(Option::is_none));
+        assert!(first
+            .plants
+            .iter()
+            .all(|plant| !plant.planted && plant.lock.is_none()));
         let second = actor
             .step_with_foot_plants(&scene, None, false, 0.05, &terrain, &mut plants, config)
             .unwrap();
         assert!(second.feet.iter().all(Option::is_some));
+        assert!(second
+            .plants
+            .iter()
+            .all(|plant| plant.planted && plant.lock.is_some()));
         assert!(second
             .feet
             .iter()

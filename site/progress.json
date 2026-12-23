@@ -3392,6 +3392,11 @@
         "name": "Inverse kinematics",
         "checks": [
           {
+            "name": "Character frame foot plant status",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/animated_character.rs#animated_character_runs_paired_terrain_plants"
+          },
+          {
             "name": "Foot plant state inspection",
             "status": "done",
             "evidence": "crates/gana_runtime/src/foot_plant.rs#terrain_controller_keeps_contact_when_actor_moves"
@@ -3534,6 +3539,11 @@
       {
         "name": "Retargeting",
         "checks": [
+          {
+            "name": "Retarget skeletal clips with cubic tangents",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/retarget.rs#retarget_clip_preserves_cubic_motion_events_and_duration"
+          },
           {
             "name": "Scaled root translation retargeting",
             "status": "done",

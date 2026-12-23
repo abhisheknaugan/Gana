@@ -1,4 +1,6 @@
-use gana_core::{JointPose, Rotation, Skeleton};
+use gana_core::{
+    AnimationClip, AnimationTrack, JointPose, Keyframe, Rotation, Skeleton, TrackProperty,
+};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug)]
@@ -18,6 +20,78 @@ pub struct Retargeter {
 }
 
 impl Retargeter {
+    /// Retarget rotation channels while preserving key times, interpolation and cubic tangents.
+    /// Target translations and scales remain at rest. Root motion can be transferred separately.
+    pub fn retarget_clip(&self, clip: &AnimationClip) -> Result<AnimationClip, String> {
+        if clip.joint_count() != self.source_rest.len() {
+            return Err("Retarget clip skeleton size mismatch".into());
+        }
+        // Left and right multiplication are linear on quaternion components, including tangents.
+        let multiply = |[x, y, z, w]: [f32; 4], [a, b, c, d]: [f32; 4]| {
+            [
+                w * a + x * d + y * c - z * b,
+                w * b - x * c + y * d + z * a,
+                w * c + x * b - y * a + z * d,
+                w * d - x * a - y * b - z * c,
+            ]
+        };
+        let mut tracks = Vec::new();
+        for mapping in &self.mappings {
+            let Some(source) = clip
+                .tracks()
+                .iter()
+                .find(|t| t.joint() == mapping.source && t.property() == TrackProperty::Rotation)
+            else {
+                continue;
+            };
+            let left = self.target_rest[mapping.target]
+                .rotation
+                .compose(mapping.basis)
+                .compose(self.source_rest[mapping.source].rotation.inverse())
+                .xyzw();
+            let right = mapping.basis.inverse().xyzw();
+            let transform = |q| multiply(multiply(left, q), right);
+            let keys = source
+                .keys()
+                .iter()
+                .map(|key| Keyframe {
+                    time: key.time,
+                    value: transform(key.value),
+                    incoming: transform(key.incoming),
+                    outgoing: transform(key.outgoing),
+                })
+                .collect();
+            tracks.push(AnimationTrack::new(
+                mapping.target,
+                TrackProperty::Rotation,
+                source.interpolation(),
+                keys,
+            )?);
+        }
+        let duration = clip.duration();
+        let rotation_end = tracks
+            .iter()
+            .filter_map(|t| t.keys().last().map(|k| k.time))
+            .fold(0., f32::max);
+        if tracks.is_empty() || rotation_end < duration {
+            // A constant translation channel preserves the source duration without changing the target proportions.
+            let joint = self.mappings[0].target;
+            let [x, y, z] = self.target_rest[joint].translation;
+            let value = [x, y, z, 0.];
+            let mut keys = vec![Keyframe::new(0., value)];
+            if duration > 0. {
+                keys.push(Keyframe::new(duration, value));
+            }
+            tracks.push(AnimationTrack::new(
+                joint,
+                TrackProperty::Translation,
+                gana_core::Interpolation::Step,
+                keys,
+            )?);
+        }
+        AnimationClip::new(clip.name.clone(), self.target_rest.len(), tracks)?
+            .with_events(clip.events().to_vec())
+    }
     /// Map joints with identical, case-sensitive names. Unmatched target joints retain their rest pose.
     pub fn by_joint_name(source: &Skeleton, target: &Skeleton) -> Result<Self, String> {
         let indices: HashMap<&str, usize> = source
@@ -181,6 +255,78 @@ impl Retargeter {
 mod tests {
     use super::*;
     use gana_core::Joint;
+    #[test]
+    fn retarget_clip_preserves_cubic_motion_events_and_duration() {
+        use gana_core::{AnimationEvent, Interpolation};
+        let source_rest = Rotation::from_xyzw([0.3, 0., 0., 1.]).unwrap();
+        let target_rest = Rotation::from_xyzw([0., 0.4, 0., 1.]).unwrap();
+        let make = |name: &str, rotation, translation| {
+            Skeleton::new(vec![Joint {
+                name: name.into(),
+                parent: None,
+                rest: JointPose {
+                    rotation,
+                    translation,
+                    ..Default::default()
+                },
+            }])
+            .unwrap()
+        };
+        let source = make("source", source_rest, [0.; 3]);
+        let target = make("target", target_rest, [3., 0., 0.]);
+        let mut first = Keyframe::new(0., source_rest.xyzw());
+        first.outgoing = [0., 0.1, 0., 0.];
+        let rotation = AnimationTrack::new(
+            0,
+            TrackProperty::Rotation,
+            Interpolation::Cubic,
+            vec![
+                first,
+                Keyframe::new(
+                    1.,
+                    source_rest
+                        .compose(Rotation::from_xyzw([0., 0., 0.5, 1.]).unwrap())
+                        .xyzw(),
+                ),
+            ],
+        )
+        .unwrap();
+        let translation = AnimationTrack::new(
+            0,
+            TrackProperty::Translation,
+            Interpolation::Linear,
+            vec![
+                Keyframe::new(0., [0.; 4]),
+                Keyframe::new(2., [2., 0., 0., 0.]),
+            ],
+        )
+        .unwrap();
+        let clip = AnimationClip::new("turn".into(), 1, vec![rotation, translation])
+            .unwrap()
+            .with_events(vec![AnimationEvent {
+                time: 1.5,
+                name: "step".into(),
+            }])
+            .unwrap();
+        let map = Retargeter::new(&source, &target, &[(0, 0)]).unwrap();
+        let result = map.retarget_clip(&clip).unwrap();
+        assert_eq!(result.duration(), 2.);
+        assert_eq!(result.events(), clip.events());
+        assert_eq!(result.tracks()[0].interpolation(), Interpolation::Cubic);
+        for time in [0., 0.25, 0.7, 1., 1.5, 2.] {
+            let expected = map.apply(&clip.sample(&source, time).unwrap()).unwrap()[0];
+            let actual = result.sample(&target, time).unwrap()[0];
+            let dot: f32 = expected
+                .rotation
+                .xyzw()
+                .iter()
+                .zip(actual.rotation.xyzw())
+                .map(|(a, b)| a * b)
+                .sum();
+            assert!(dot.abs() > 0.99999);
+            assert_eq!(actual.translation, target.rest_pose()[0].translation);
+        }
+    }
     #[test]
     fn name_mapping_matches_exact_names_and_keeps_unmatched_rest() {
         let source = Skeleton::new(vec![
