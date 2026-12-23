@@ -282,3 +282,5 @@ The Windows viewport reuses world transforms across frames when scene poses and 
 Viewport diagnostics include the latest transform cache result and the number of recomposed or rebuilt objects. A later frame may already show a cache hit after an edit.
 
 Search Toggle adaptive viewport resolution in Ctrl+P to enable or disable the session-only preview. Toggle viewport diagnostics to see the internal target dimensions and GPU timings. The scene render scale remains the upper limit. GPU timestamp support is required for automatic adjustment.
+
+Search Cycle adaptive resolution target FPS to switch the GPU budget between 60, 120 and 30 FPS. The target is session-only and resets the adaptive timing history when changed.

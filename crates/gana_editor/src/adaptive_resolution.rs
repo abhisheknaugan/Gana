@@ -1,12 +1,39 @@
 //! Session-only viewport resolution control using completed GPU measurements.
 use gana_runtime::{DynamicResolution, ResolutionSettings};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AdaptiveTarget {
+    Fps30,
+    #[default]
+    Fps60,
+    Fps120,
+}
+
+impl AdaptiveTarget {
+    pub fn fps(self) -> u32 {
+        match self {
+            Self::Fps30 => 30,
+            Self::Fps60 => 60,
+            Self::Fps120 => 120,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Fps30 => Self::Fps60,
+            Self::Fps60 => Self::Fps120,
+            Self::Fps120 => Self::Fps30,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct AdaptivePreview {
     controller: Option<DynamicResolution>,
     ceiling: Option<f32>,
     last_sample: Option<u64>,
     extent: Option<[i32; 2]>,
+    target: Option<AdaptiveTarget>,
 }
 
 impl AdaptivePreview {
@@ -18,19 +45,30 @@ impl AdaptivePreview {
         self.controller.as_ref().map(DynamicResolution::scale)
     }
 
-    pub fn resolve(&mut self, ceiling: f32, extent: [i32; 2], sample: Option<(u64, f64)>) -> f32 {
+    pub fn resolve(
+        &mut self,
+        ceiling: f32,
+        extent: [i32; 2],
+        target: AdaptiveTarget,
+        sample: Option<(u64, f64)>,
+    ) -> f32 {
         let ceiling = if (0.5..=1.).contains(&ceiling) {
             ceiling
         } else {
             1.
         };
-        if self.ceiling != Some(ceiling) || self.extent != Some(extent) {
+        if self.ceiling != Some(ceiling)
+            || self.extent != Some(extent)
+            || self.target != Some(target)
+        {
             self.controller = DynamicResolution::new(ResolutionSettings {
                 max_scale: ceiling,
+                target_ms: 1000. / target.fps() as f32,
                 ..ResolutionSettings::default()
             });
             self.ceiling = Some(ceiling);
             self.extent = Some(extent);
+            self.target = Some(target);
             self.last_sample = None;
         }
         let controller = self
@@ -54,15 +92,54 @@ mod tests {
     fn repeated_gpu_samples_do_not_drive_resolution() {
         let mut preview = AdaptivePreview::default();
         for _ in 0..100 {
-            assert_eq!(preview.resolve(1., [1920, 1080], Some((1, 40.))), 1.);
+            assert_eq!(
+                preview.resolve(1., [1920, 1080], AdaptiveTarget::Fps60, Some((1, 40.))),
+                1.
+            );
         }
         for sequence in 2..=8 {
-            preview.resolve(1., [1920, 1080], Some((sequence, 40.)));
+            preview.resolve(
+                1.,
+                [1920, 1080],
+                AdaptiveTarget::Fps60,
+                Some((sequence, 40.)),
+            );
         }
-        assert_eq!(preview.resolve(1., [1920, 1080], Some((9, 40.))), 0.9375);
-        assert_eq!(preview.resolve(1., [1280, 720], None), 1.);
-        assert_eq!(preview.resolve(0.75, [1280, 720], None), 0.75);
+        assert_eq!(
+            preview.resolve(1., [1920, 1080], AdaptiveTarget::Fps60, Some((9, 40.))),
+            0.9375
+        );
+        assert_eq!(
+            preview.resolve(1., [1280, 720], AdaptiveTarget::Fps60, None),
+            1.
+        );
+        assert_eq!(
+            preview.resolve(0.75, [1280, 720], AdaptiveTarget::Fps60, None),
+            0.75
+        );
         preview.reset();
-        assert_eq!(preview.resolve(1., [1920, 1080], None), 1.);
+        assert_eq!(
+            preview.resolve(1., [1920, 1080], AdaptiveTarget::Fps60, None),
+            1.
+        );
+    }
+
+    #[test]
+    fn target_changes_reset_history_and_use_the_selected_budget() {
+        let mut preview = AdaptivePreview::default();
+        for seq in 1..=20 {
+            assert_eq!(
+                preview.resolve(1., [800, 600], AdaptiveTarget::Fps30, Some((seq, 20.))),
+                1.
+            );
+        }
+        for seq in 21..=28 {
+            preview.resolve(1., [800, 600], AdaptiveTarget::Fps120, Some((seq, 20.)));
+        }
+        assert_eq!(preview.scale(), Some(0.9375));
+        assert_eq!(
+            preview.resolve(1., [800, 600], AdaptiveTarget::Fps60, None),
+            1.
+        );
     }
 }

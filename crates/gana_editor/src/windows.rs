@@ -2446,6 +2446,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ToggleBloom => e.toggle_bloom(),
         Command::ToggleViewportDiagnostics => e.toggle_viewport_diagnostics(),
         Command::ToggleAdaptiveResolution => e.toggle_adaptive_resolution(),
+        Command::CycleAdaptiveTarget => e.cycle_adaptive_target(),
         Command::ToggleContactShading => e.toggle_contact_shading(),
         Command::New => new_scene(hwnd, e),
         Command::Open => open(hwnd, e),

@@ -2066,7 +2066,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         post.render_scale = ADAPTIVE.with(|preview| {
             preview
                 .borrow_mut()
-                .resolve(post.render_scale, [vw, vh], sample)
+                .resolve(post.render_scale, [vw, vh], e.adaptive_target, sample)
         });
     } else {
         ADAPTIVE.with(|preview| preview.borrow_mut().reset());
@@ -2421,7 +2421,11 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 width,
                 height,
                 bytes as f64 / 1048576.,
-                if adaptive { "  adaptive" } else { "" }
+                if adaptive {
+                    format!("  auto {} FPS", e.adaptive_target.fps())
+                } else {
+                    String::new()
+                }
             ),
             0.8,
         );

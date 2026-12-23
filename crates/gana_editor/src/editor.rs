@@ -171,6 +171,7 @@ pub enum Command {
     ToggleBloom,
     ToggleViewportDiagnostics,
     ToggleAdaptiveResolution,
+    CycleAdaptiveTarget,
     ToggleContactShading,
     GraphEditor,
     GraphOpen,
@@ -379,7 +380,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 411] = [
+pub static COMMANDS: [(Command, &str, &str); 412] = [
     (
         Command::GraphAddNamedCinematicMarker,
         "Add graph selected cinematic marker event",
@@ -1006,6 +1007,11 @@ pub static COMMANDS: [(Command, &str, &str); 411] = [
         "",
     ),
     (
+        Command::CycleAdaptiveTarget,
+        "Cycle adaptive resolution target FPS",
+        "",
+    ),
+    (
         Command::ToggleContactShading,
         "Toggle viewport contact shading",
         "",
@@ -1521,6 +1527,7 @@ pub struct Editor {
     pub physics_debug: bool,
     pub viewport_diagnostics: bool,
     pub adaptive_resolution: bool,
+    pub adaptive_target: crate::adaptive_resolution::AdaptiveTarget,
     pub contact_shading: bool,
     pub contact_settings: [f32; 2],
     pub view_decal_size: [f32; 3],
@@ -1639,6 +1646,7 @@ impl Default for Editor {
             physics_debug: false,
             viewport_diagnostics: false,
             adaptive_resolution: false,
+            adaptive_target: Default::default(),
             contact_shading: false,
             contact_settings: [0.65, 1.0],
             view_decal_size: [1., 1., 0.5],
@@ -1835,6 +1843,14 @@ impl Editor {
             "Adaptive viewport resolution off"
         }
         .into();
+    }
+
+    pub fn cycle_adaptive_target(&mut self) {
+        self.adaptive_target = self.adaptive_target.next();
+        self.status = format!(
+            "Adaptive resolution target {} FPS",
+            self.adaptive_target.fps()
+        );
     }
     pub fn toggle_physics_debug(&mut self) {
         self.physics_debug = !self.physics_debug;
@@ -8527,6 +8543,11 @@ mod tests {
         assert_eq!(editor.scene, scene);
         editor.toggle_adaptive_resolution();
         assert!(!editor.adaptive_resolution);
+        for fps in [120, 30, 60] {
+            editor.cycle_adaptive_target();
+            assert_eq!(editor.adaptive_target.fps(), fps);
+        }
+        assert_eq!(editor.scene, scene);
     }
 
     #[test]
