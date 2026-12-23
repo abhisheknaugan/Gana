@@ -697,6 +697,9 @@ impl PlaySession {
             mailbox_capacity,
         )?;
         runtime.apply_graph_document(&bundle.graph)?;
+        if !bundle.timed_actions.durations().is_empty() {
+            runtime.set_timed_actions(Some(bundle.timed_actions.clone()));
+        }
         self.behaviors = Some(runtime);
         Ok(())
     }

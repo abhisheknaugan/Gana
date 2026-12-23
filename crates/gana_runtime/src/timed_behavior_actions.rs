@@ -1,5 +1,5 @@
 use crate::{BehaviorStatus, SceneBehaviorMailbox};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt::Write};
 
 /// Explicitly configured actions that succeed after a fixed amount of simulation time.
 #[derive(Clone, Default)]
@@ -64,6 +64,52 @@ impl TimedBehaviorActions {
         Ok(())
     }
 
+    /// Persist authored durations only, excluding running timers.
+    pub fn encode(&self) -> String {
+        let mut text = String::from("gana-timed-actions 1\n");
+        for (name, seconds) in &self.durations {
+            write!(&mut text, "action {:016x} ", seconds.to_bits()).unwrap();
+            for byte in name.as_bytes() {
+                write!(&mut text, "{byte:02x}").unwrap();
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        if text.len() > 3 * 1024 * 1024 {
+            return Err("Timed action document is too large".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-timed-actions 1") {
+            return Err("Unsupported timed action document".into());
+        }
+        let mut actions = Self::default();
+        for line in lines {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let ["action", bits, name] = fields.as_slice() else {
+                return Err("Invalid timed action entry".into());
+            };
+            if bits.len() != 16 || name.len() > 512 || name.len() % 2 != 0 || !name.is_ascii() {
+                return Err("Invalid timed action encoding".into());
+            }
+            let bits =
+                u64::from_str_radix(bits, 16).map_err(|_| "Invalid timed action duration")?;
+            let bytes = (0..name.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&name[i..i + 2], 16))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| "Invalid timed action name")?;
+            let name = String::from_utf8(bytes).map_err(|_| "Invalid timed action name")?;
+            if actions.durations.contains_key(&name) {
+                return Err("Duplicate timed action".into());
+            }
+            actions.set_duration(&name, f64::from_bits(bits))?;
+        }
+        Ok(actions)
+    }
+
     pub fn clear_running(&mut self) {
         self.elapsed.clear();
     }
@@ -91,5 +137,27 @@ mod tests {
         actions.advance(&mut mailbox, 0.5).unwrap();
         assert_eq!(mailbox.action(1, "wait", 0.), BehaviorStatus::Success);
         assert_eq!(mailbox.action(2, "walk", 0.), BehaviorStatus::Running);
+    }
+}
+
+#[cfg(test)]
+mod codec_tests {
+    use super::*;
+
+    #[test]
+    fn timed_action_codec_preserves_durations_without_running_state() {
+        let mut actions = TimedBehaviorActions::default();
+        actions.set_duration("待機", 0.125).unwrap();
+        let encoded = actions.encode();
+        assert_eq!(
+            TimedBehaviorActions::decode(&encoded).unwrap().encode(),
+            encoded
+        );
+        let duplicate = format!("{encoded}{}\n", encoded.lines().nth(1).unwrap());
+        assert!(TimedBehaviorActions::decode(&duplicate).is_err());
+        assert!(
+            TimedBehaviorActions::decode("gana-timed-actions 1\naction 7ff8000000000000 61\n")
+                .is_err()
+        );
     }
 }

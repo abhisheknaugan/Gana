@@ -1,8 +1,9 @@
-use crate::{SceneBehaviorDocument, SceneBehaviorGraphDocument};
+use crate::{SceneBehaviorDocument, SceneBehaviorGraphDocument, TimedBehaviorActions};
 use gana_core::Scene;
 use std::{fmt::Write, io::Read, path::Path};
 
-const HEADER: &str = "gana-scene-behavior-bundle 1";
+const HEADER_V1: &str = "gana-scene-behavior-bundle 1";
+const HEADER_V2: &str = "gana-scene-behavior-bundle 2";
 const MAX_BYTES: usize = 50 * 1024 * 1024;
 
 /// Authored behaviors and their visual-script bindings, stored together.
@@ -10,6 +11,7 @@ const MAX_BYTES: usize = 50 * 1024 * 1024;
 pub struct SceneBehaviorBundle {
     pub behaviors: SceneBehaviorDocument,
     pub graph: SceneBehaviorGraphDocument,
+    pub timed_actions: TimedBehaviorActions,
 }
 
 impl SceneBehaviorBundle {
@@ -30,11 +32,22 @@ impl SceneBehaviorBundle {
         self.graph.validate(&self.behaviors)?;
         let behaviors = self.behaviors.encode()?;
         let graph = self.graph.encode()?;
-        let mut out = format!("{HEADER}\n");
+        let has_timed_actions = !self.timed_actions.durations().is_empty();
+        let header = if has_timed_actions {
+            HEADER_V2
+        } else {
+            HEADER_V1
+        };
+        let mut out = format!("{header}\n");
         writeln!(&mut out, "behaviors {}", behaviors.len()).map_err(|e| e.to_string())?;
         out.push_str(&behaviors);
         writeln!(&mut out, "graph {}", graph.len()).map_err(|e| e.to_string())?;
         out.push_str(&graph);
+        if has_timed_actions {
+            let actions = self.timed_actions.encode();
+            writeln!(&mut out, "timed-actions {}", actions.len()).map_err(|e| e.to_string())?;
+            out.push_str(&actions);
+        }
         if out.len() > MAX_BYTES {
             return Err("Scene behavior bundle is too large".into());
         }
@@ -49,7 +62,7 @@ impl SceneBehaviorBundle {
         let (header, mut rest) = normalized
             .split_once('\n')
             .ok_or("Invalid behavior bundle")?;
-        if header != HEADER {
+        if header != HEADER_V1 && header != HEADER_V2 {
             return Err("Unsupported behavior bundle".into());
         }
         fn section<'a>(rest: &mut &'a str, label: &str) -> Result<&'a str, String> {
@@ -69,11 +82,20 @@ impl SceneBehaviorBundle {
         }
         let behaviors = SceneBehaviorDocument::decode(section(&mut rest, "behaviors")?)?;
         let graph = SceneBehaviorGraphDocument::decode(section(&mut rest, "graph")?)?;
+        let timed_actions = if header == HEADER_V2 {
+            TimedBehaviorActions::decode(section(&mut rest, "timed-actions")?)?
+        } else {
+            TimedBehaviorActions::default()
+        };
         if !rest.is_empty() {
             return Err("Unexpected behavior bundle data".into());
         }
         graph.validate(&behaviors)?;
-        Ok(Self { behaviors, graph })
+        Ok(Self {
+            behaviors,
+            graph,
+            timed_actions,
+        })
     }
 
     pub fn save(&self, path: &Path, scene: &Scene) -> Result<(), String> {
@@ -145,5 +167,65 @@ mod tests {
             .set(2, GraphBehaviorBindings::default())
             .unwrap();
         assert!(invalid.encode().is_err());
+    }
+}
+
+#[cfg(test)]
+mod timed_bundle_tests {
+    use super::*;
+    use crate::{
+        BehaviorDocument, BehaviorMachineDocument, BehaviorNode, MachineDocumentState, PlaySession,
+        SimulationLodConfig,
+    };
+    use gana_core::{SceneObject, Transform};
+
+    #[test]
+    fn timed_actions_survive_bundle_and_complete_in_play() {
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 4,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Actor".into(),
+            transform: Transform::default(),
+        });
+        let machine = BehaviorMachineDocument::new(
+            vec![MachineDocumentState {
+                name: "idle".into(),
+                behavior: BehaviorDocument::new(vec![BehaviorNode::Action("wait".into())]).unwrap(),
+            }],
+            vec![],
+            0,
+        )
+        .unwrap();
+        let mut bundle = SceneBehaviorBundle::default();
+        bundle.behaviors.set(4, machine).unwrap();
+        bundle.timed_actions.set_duration("wait", 0.).unwrap();
+        let encoded = bundle.encode().unwrap();
+        assert!(encoded.starts_with(HEADER_V2));
+        let loaded = SceneBehaviorBundle::decode(&encoded).unwrap();
+        assert_eq!(loaded.encode().unwrap(), encoded);
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        play.attach_scene_behavior_bundle(&loaded, SimulationLodConfig::default(), 16)
+            .unwrap();
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(
+            play.scene_behaviors()
+                .unwrap()
+                .mailbox()
+                .pending_actions()
+                .count(),
+            0
+        );
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(
+            play.scene_behaviors()
+                .unwrap()
+                .mailbox()
+                .active_actions()
+                .count(),
+            0
+        );
     }
 }

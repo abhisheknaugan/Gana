@@ -1383,3 +1383,5 @@ A versioned scene behavior bundle stores machines and graph bindings together. P
 Player export can include a validated scene behavior bundle beside the scene. The Windows player loads the optional sidecar and attaches it to the play session. The normal editor export currently has no behavior authoring UI.
 
 An optional timed-action host completes explicitly configured actions using fixed simulation time. Action generations prevent a restarted action from inheriting its previous timer.
+
+Behavior bundles can include authored timed actions in version 2. Version 1 bundles still load, and running timers are excluded from authored configuration.
