@@ -5373,6 +5373,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
+                if let Some(action) = crate::character_preview::offset_control_at(w, h, x, y) {
+                    let preview = e.character_preview.as_mut().unwrap();
+                    character_offsets_dialog(hwnd, preview, action == 0);
+                    invalidate(hwnd);
+                    return true;
+                }
                 if let Some(fraction) = crate::character_preview::timeline_fraction(w, h, x, y) {
                     let preview = e.character_preview.as_mut().unwrap();
                     preview.scrubbing = true;

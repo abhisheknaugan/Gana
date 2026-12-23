@@ -1143,3 +1143,5 @@ Character preview can export rotation offsets by joint name and load them into a
 In character preview, Ctrl+S saves named rotation offsets to a .gana-offsets document and Ctrl+O loads them. Unknown joint names reject the load. The source glTF remains unchanged.
 
 Loading an offset document creates one undoable action across all affected joints. Undo and redo apply the group together and re-evaluate the preview once.
+
+Character preview also exposes Save offsets and Load offsets buttons for the named joint-offset document dialogs.

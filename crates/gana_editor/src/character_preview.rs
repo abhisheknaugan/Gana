@@ -51,6 +51,20 @@ pub fn skeleton_control_at(width: i32, height: i32, x: i32, y: i32) -> bool {
     x >= left && x < left + 78 && y >= height - 188 && y < height - 164
 }
 
+pub fn offset_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 2] {
+    let left = (width - 332) / 2;
+    [
+        (left, height - 220, 100, 24),
+        (left + 106, height - 220, 100, 24),
+    ]
+}
+
+pub fn offset_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize> {
+    offset_controls(width, height)
+        .iter()
+        .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -583,6 +597,17 @@ mod tests {
         assert!(preview.joint_overrides.is_empty());
         preview.redo_joint_edit().unwrap();
         assert_eq!(preview.joint_overrides.len(), 2);
+    }
+    #[test]
+    fn offset_buttons_match_their_hit_regions() {
+        for (i, (x, y, width, height)) in offset_controls(1000, 700).into_iter().enumerate() {
+            assert_eq!(offset_control_at(1000, 700, x, y), Some(i));
+            assert_eq!(
+                offset_control_at(1000, 700, x + width - 1, y + height - 1),
+                Some(i)
+            );
+            assert_eq!(offset_control_at(1000, 700, x + width, y), None);
+        }
     }
     #[test]
     fn named_offsets_round_trip_and_reject_unknown_joints_atomically() {

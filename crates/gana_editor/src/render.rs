@@ -3906,6 +3906,14 @@ pub fn draw_character_controls(
         glLoadIdentity();
     }
     let (name, index, count) = take;
+    for ((x, y, bw, bh), name) in crate::character_preview::offset_controls(w, h)
+        .into_iter()
+        .zip(["Save offsets", "Load offsets"])
+    {
+        rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
+        border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
+        label(base, x as f32 + 3., y as f32 + 3., name, 0.95);
+    }
     let short_name: String = name.chars().take(24).collect();
     label(
         base,
