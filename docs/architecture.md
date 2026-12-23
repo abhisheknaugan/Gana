@@ -1365,3 +1365,5 @@ SceneBehaviorMachines reuses validated world transforms and cached object indice
 SceneBehaviorMailbox synchronizes named graph conditions atomically for one entity. A scene integration test drives a state transition from a visual graph.
 
 Synthetic CPU benchmark: cargo run --release -p gana_runtime --example scene_behavior_bench. One local Windows run used 10,000 static objects, 100 actors and 120 ticks. Full transform resolution and a rebuilt position map averaged 1.038 ms/tick; the warmed scene cache averaged 0.041 ms/tick. Both scheduled 6,690 actions. This excludes rendering, physics and real gameplay callbacks. Moving scenes may cost more.
+
+SceneBehaviorDocument loads bounded files and validates scene references before saving. Invalid bindings leave the destination unchanged.

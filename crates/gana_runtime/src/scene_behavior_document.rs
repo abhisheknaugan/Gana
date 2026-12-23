@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
 };
+use std::{io::Read, path::Path};
 
 const HEADER: &str = "gana-scene-behavior 1";
 const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -40,6 +41,22 @@ impl SceneBehaviorDocument {
             return Err("Behavior binding references a missing scene object".into());
         }
         Ok(())
+    }
+
+    pub fn save(&self, path: &Path, scene: &Scene) -> Result<(), String> {
+        self.validate_scene(scene)?;
+        gana_core::scene_io::save_text(path, &self.encode()?)
+    }
+
+    pub fn load(path: &Path, scene: &Scene) -> Result<Self, String> {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut text = String::new();
+        file.take(MAX_BYTES as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        let document = Self::decode(&text)?;
+        document.validate_scene(scene)?;
+        Ok(document)
     }
 
     pub fn instantiate(
@@ -148,5 +165,44 @@ mod tests {
         assert!(machines.tier(42).is_some());
         doc.set(99, machine).unwrap();
         assert!(doc.validate_scene(&scene).is_err());
+    }
+
+    #[test]
+    fn scene_behavior_files_validate_before_replacing() {
+        let scene = Scene::default();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("scene-behavior-file-test-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("scene.gana-behavior");
+        let doc = SceneBehaviorDocument::default();
+        doc.save(&path, &scene).unwrap();
+        assert_eq!(
+            SceneBehaviorDocument::load(&path, &scene)
+                .unwrap()
+                .encode()
+                .unwrap(),
+            doc.encode().unwrap()
+        );
+        let original = std::fs::read(&path).unwrap();
+        let mut invalid = doc;
+        invalid
+            .set(
+                9,
+                BehaviorMachineDocument::new(
+                    vec![MachineDocumentState {
+                        name: "idle".into(),
+                        behavior: BehaviorDocument::new(vec![BehaviorNode::Wait(1.)]).unwrap(),
+                    }],
+                    vec![],
+                    0,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert!(invalid.save(&path, &scene).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(root).unwrap();
     }
 }
