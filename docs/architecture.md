@@ -1399,3 +1399,5 @@ Simulation schedulers can save and restore their tick, positions, tiers and due 
 Behavior checkpoints now include scheduler timing and all machine states. Restore validates the complete snapshot before cancelling active host actions. Host effects and timed action progress must be recreated separately.
 
 Scene checkpoint files validate fixed-step settings, graph bindings and timed-action configuration before restoring machine and scheduler state. External action effects and elapsed timers are excluded.
+
+An optional navigation host services named scene actions using registered navigation agents. It retargets, stops on cancellation and reports arrival or blockage through action generations. The caller applies agent positions to scene transforms.

@@ -47,6 +47,7 @@ mod multiplayer_client;
 mod multiplayer_server;
 mod multiplayer_world;
 mod navigation;
+mod navigation_behavior_host;
 mod network_debug;
 mod network_input;
 #[cfg(test)]
@@ -175,6 +176,7 @@ pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
     NavObstacles, NavPath, NavPoint,
 };
+pub use navigation_behavior_host::NavigationBehaviorHost;
 pub use network_debug::NetworkStats;
 pub use network_input::{InputInbox, NetworkInput, PlayerCommand};
 pub use network_session::{ConnectionKey, PlayerId, SessionEvent, SessionHost, SessionSettings};

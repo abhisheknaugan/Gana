@@ -3949,6 +3949,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Navigation behavior action host",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation_behavior_host.rs#navigation_host_moves_cancels_retargets_and_completes"
+          },
+          {
             "name": "Validated scene behavior checkpoint files",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_behavior_checkpoint.rs#scene_checkpoint_checks_configuration_before_restoring"
