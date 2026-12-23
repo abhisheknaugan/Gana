@@ -1289,3 +1289,5 @@ Navigation agents can track a moving target with a world-space replan threshold.
 NavCrowd exposes threshold-based target tracking per member. Other members retain their paths.
 
 Synthetic target tracking benchmark: cargo run --release -p gana_runtime --example target_tracking_bench. One Windows run used a flat 33 by 33 heightfield and 200 alternating targets 0.1 units apart. Threshold 0 produced 200 replans at 5.588 us/frame, while threshold 0.25 produced one replan at 0.026 us/frame. The latter average includes frames that skipped planning. This measures CPU target updates only.
+
+RouteNavigator pauses movement and waypoint waits. Resuming replans toward the current waypoint on the next update.

@@ -89,7 +89,7 @@ impl<'a> NavAgent<'a> {
         Some(distance)
     }
 
-    pub(super) fn check_mesh(&self, obstacles: &NavObstacles<'_>) -> Result<(), String> {
+    pub(crate) fn check_mesh(&self, obstacles: &NavObstacles<'_>) -> Result<(), String> {
         if !std::ptr::eq(self.mesh, obstacles.mesh)
             || !Arc::ptr_eq(&self.obstacles_id, &obstacles.identity)
         {

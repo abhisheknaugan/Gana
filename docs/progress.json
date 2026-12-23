@@ -3810,6 +3810,11 @@
       {
         "name": "Waypoints",
         "checks": [
+          {
+            "name": "Pause and resume route navigation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/route_navigation.rs#pause_freezes_waits_and_resume_replans"
+          },
             {
               "name": "Save and restore route progress and waits",
               "status": "done",
