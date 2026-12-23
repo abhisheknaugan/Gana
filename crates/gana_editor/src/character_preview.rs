@@ -138,6 +138,11 @@ impl CharacterPreview {
             .with_joint_rotation_offsets(&self.source.rig.skeleton, &self.offset_document()?)
     }
 
+    pub fn animation_document(&self) -> Result<String, String> {
+        self.baked_animation()?
+            .encode_for_skeleton(&self.source.rig.skeleton)
+    }
+
     pub fn file_notice(&self) -> Option<&'static str> {
         self.file_notice
     }
@@ -621,8 +626,12 @@ mod tests {
         preview.selected_joint = Some(0);
         preview.rotate_selected([1., 0., 0.]).unwrap();
         let baked = preview.baked_animation().unwrap();
-        let restored =
-            gana_core::AnimationClip::decode_document(&baked.encode_document().unwrap()).unwrap();
+        let restored = gana_core::AnimationClip::decode_for_skeleton(
+            &preview.animation_document().unwrap(),
+            &preview.source.rig.skeleton,
+        )
+        .unwrap();
+        assert_eq!(baked.name, restored.name);
         let skeleton = &preview.source.rig.skeleton;
         let index = preview.takes[preview.take].skeletal.unwrap();
         for time in [0., 0.25, 0.5] {

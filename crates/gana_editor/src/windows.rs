@@ -196,9 +196,7 @@ fn character_animation_export(
     hwnd: Handle,
     preview: &mut crate::character_preview::CharacterPreview,
 ) {
-    let result = preview
-        .baked_animation()
-        .and_then(|clip| clip.encode_document());
+    let result = preview.animation_document();
     let text = match result {
         Ok(text) => text,
         Err(error) => {

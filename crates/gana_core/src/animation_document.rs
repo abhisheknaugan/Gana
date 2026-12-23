@@ -1,5 +1,5 @@
 use crate::{
-    AnimationClip, AnimationEvent, AnimationTrack, Interpolation, Keyframe, TrackProperty,
+    AnimationClip, AnimationEvent, AnimationTrack, Interpolation, Keyframe, Skeleton, TrackProperty,
 };
 use std::fmt::Write;
 
@@ -7,6 +7,28 @@ const HEADER: &str = "gana-animation 1";
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_KEYS: usize = 250_000;
 const MAX_EVENTS: usize = 65_536;
+const MAX_BOUND_BYTES: usize = MAX_BYTES + 4 * 1024 * 1024;
+
+fn skeleton_binding(skeleton: &Skeleton) -> Result<String, String> {
+    let mut out = String::from("gana-bound-animation 1\n");
+    for joint in skeleton.joints() {
+        let parent = joint.parent.map_or_else(|| "-".into(), |p| p.to_string());
+        write!(&mut out, "joint {} {parent}", encode_name(&joint.name)?)
+            .map_err(|e| e.to_string())?;
+        for value in joint
+            .rest
+            .translation
+            .into_iter()
+            .chain(joint.rest.rotation.xyzw())
+            .chain(joint.rest.scale)
+        {
+            write!(&mut out, " {:08x}", value.to_bits()).map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
+    }
+    out.push_str("clip\n");
+    Ok(out)
+}
 
 fn encode_name(name: &str) -> Result<String, String> {
     if name.len() > 1024 {
@@ -42,6 +64,36 @@ fn decode_name(value: &str) -> Result<String, String> {
 
 impl AnimationClip {
     pub const MAX_DOCUMENT_BYTES: usize = MAX_BYTES;
+    pub const MAX_BOUND_DOCUMENT_BYTES: usize = MAX_BOUND_BYTES;
+
+    /// Bind the clip to the ordered joint names, hierarchy and local rest transforms.
+    pub fn encode_for_skeleton(&self, skeleton: &Skeleton) -> Result<String, String> {
+        if skeleton.joints().len() != self.joint_count() {
+            return Err("Animation skeleton size mismatch".into());
+        }
+        let mut out = skeleton_binding(skeleton)?;
+        out.push_str(&self.encode_document()?);
+        if out.len() > MAX_BOUND_BYTES {
+            return Err("Animation document too large".into());
+        }
+        Ok(out)
+    }
+
+    /// Reject clips authored for a different joint order, hierarchy or rest pose.
+    pub fn decode_for_skeleton(text: &str, skeleton: &Skeleton) -> Result<Self, String> {
+        if text.len() > MAX_BOUND_BYTES {
+            return Err("Animation document too large".into());
+        }
+        let binding = skeleton_binding(skeleton)?;
+        let clip = text
+            .strip_prefix(&binding)
+            .ok_or("Animation skeleton binding mismatch")?;
+        let clip = Self::decode_document(clip)?;
+        if clip.joint_count() != skeleton.joints().len() {
+            return Err("Animation skeleton size mismatch".into());
+        }
+        Ok(clip)
+    }
 
     /// Encode a skeletal clip. Joint indices refer to the source skeleton order.
     pub fn encode_document(&self) -> Result<String, String> {
@@ -193,6 +245,39 @@ impl AnimationClip {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Joint, JointPose};
+
+    #[test]
+    fn bound_animation_rejects_different_rest_pose_and_joint_names() {
+        let joint = Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose::default(),
+        };
+        let skeleton = Skeleton::new(vec![joint.clone()]).unwrap();
+        let track = AnimationTrack::new(
+            0,
+            TrackProperty::Translation,
+            Interpolation::Step,
+            vec![Keyframe::new(0., [0.; 4])],
+        )
+        .unwrap();
+        let clip = AnimationClip::new("idle".into(), 1, vec![track]).unwrap();
+        let text = clip.encode_for_skeleton(&skeleton).unwrap();
+        assert!(AnimationClip::decode_for_skeleton(&text, &skeleton).is_ok());
+        let mut changed = joint.clone();
+        changed.rest.translation[0] = 1.;
+        assert!(
+            AnimationClip::decode_for_skeleton(&text, &Skeleton::new(vec![changed]).unwrap())
+                .is_err()
+        );
+        let mut changed = joint;
+        changed.name = "other".into();
+        assert!(
+            AnimationClip::decode_for_skeleton(&text, &Skeleton::new(vec![changed]).unwrap())
+                .is_err()
+        );
+    }
 
     #[test]
     fn animation_document_round_trip_and_validation() {
