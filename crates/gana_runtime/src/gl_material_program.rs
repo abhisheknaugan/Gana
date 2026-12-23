@@ -40,6 +40,7 @@ pub struct MaterialFrame {
     pub sky_color: [f32; 3],
     pub ground_color: [f32; 3],
     pub environment_reflection: f32,
+    pub local_lights: crate::MaterialLocalLights,
 }
 
 impl MaterialFrame {
@@ -60,6 +61,7 @@ impl MaterialFrame {
             sky_color: lighting.environment.sky,
             ground_color: lighting.environment.ground,
             environment_reflection: lighting.environment.reflection,
+            local_lights: Default::default(),
         };
         frame.validate()?;
         Ok(frame)
@@ -103,7 +105,15 @@ pub struct GlMaterialProgram {
     _thread: PhantomData<Rc<()>>,
 }
 
-const UNIFORMS: [&str; 24] = [
+const UNIFORMS: [&str; 32] = [
+    "point_count",
+    "spot_count",
+    "point_position[0]",
+    "point_color[0]",
+    "spot_position[0]",
+    "spot_color[0]",
+    "spot_direction[0]",
+    "spot_cone[0]",
     "view_projection",
     "eye_position",
     "light_direction",
@@ -272,6 +282,25 @@ impl GlMaterialProgram {
                 self.location("environment_reflection"),
                 frame.environment_reflection,
             );
+            let lights = &frame.local_lights;
+            (self.api.uniform_1i)(self.location("point_count"), lights.points as i32);
+            (self.api.uniform_1i)(self.location("spot_count"), lights.spots as i32);
+            for (name, values, count) in [
+                ("point_position[0]", &lights.point_position, lights.points),
+                ("point_color[0]", &lights.point_color, lights.points),
+                ("spot_position[0]", &lights.spot_position, lights.spots),
+                ("spot_color[0]", &lights.spot_color, lights.spots),
+                ("spot_direction[0]", &lights.spot_direction, lights.spots),
+                ("spot_cone[0]", &lights.spot_cone, lights.spots),
+            ] {
+                if count > 0 {
+                    (self.api.uniform_4fv)(
+                        self.location(name),
+                        count as i32,
+                        values.as_ptr().cast(),
+                    );
+                }
+            }
         }
         self.check()?;
         self.frame_ready.set(true);

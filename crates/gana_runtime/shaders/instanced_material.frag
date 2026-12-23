@@ -3,6 +3,14 @@ in vec3 world_position;
 in vec3 world_normal;
 in vec2 uv;
 out vec4 color;
+uniform int point_count;
+uniform int spot_count;
+uniform vec4 point_position[4];
+uniform vec4 point_color[4];
+uniform vec4 spot_position[4];
+uniform vec4 spot_color[4];
+uniform vec4 spot_direction[4];
+uniform vec4 spot_cone[4];
 uniform vec3 eye_position;
 uniform vec3 light_direction;
 uniform vec3 light_color;
@@ -46,6 +54,38 @@ vec3 surface_normal() {
     sample_normal.xy *= normal_scale;
     return safe_normal(mat3(tangent, bitangent, n) * sample_normal, n);
 }
+vec3 direct_light(vec3 n, vec3 v, vec3 l, vec3 base, float r, float m, vec3 radiance) {
+    float nl = max(dot(n, l), 0.0);
+    if (nl <= 0.0) return vec3(0);
+    vec3 h = safe_normal(v + l, n);
+    float nv = max(dot(n, v), 0.0001);
+    float nh = max(dot(n, h), 0.0), vh = max(dot(v, h), 0.0);
+    float a = r * r, a2 = a * a;
+    float d = nh * nh * (a2 - 1.0) + 1.0;
+    float distribution = a2 / max(PI * d * d, 0.000001);
+    float k = (r + 1.0) * (r + 1.0) / 8.0;
+    float geometry = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    vec3 f0 = mix(vec3(0.04), base, m);
+    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    vec3 specular = distribution * geometry * fresnel / max(4.0 * nv * nl, 0.0001);
+    vec3 diffuse = (1.0 - fresnel) * (1.0 - m) * base / PI;
+    return (diffuse + specular) * radiance * nl;
+}
+vec3 local_light(vec4 position_radius, vec4 color_intensity, vec3 n, vec3 v, vec3 base, float r, float m, vec4 direction, vec4 cone, bool spot) {
+    vec3 delta = position_radius.xyz - world_position;
+    float distance_squared = dot(delta, delta);
+    float distance = sqrt(distance_squared);
+    if (distance >= position_radius.w) return vec3(0);
+    vec3 l = safe_normal(delta, n);
+    float ratio = distance / position_radius.w;
+    float window = max(1.0 - pow(ratio, 4.0), 0.0);
+    float attenuation = window * window / max(distance_squared, 0.01);
+    if (spot) {
+        float cosine = dot(safe_normal(direction.xyz, -n), -l);
+        attenuation *= smoothstep(cone.y, cone.x, cosine);
+    }
+    return direct_light(n, v, l, base, r, m, color_intensity.rgb * color_intensity.w * attenuation);
+}
 void main() {
     vec4 base = base_color * (has_base != 0 ? texture(base_map, uv) : vec4(1));
     vec2 mr = has_metallic_roughness != 0 ? texture(metallic_roughness_map, uv).gb : vec2(1);
@@ -54,18 +94,16 @@ void main() {
     vec3 n = surface_normal();
     vec3 v = safe_normal(eye_position - world_position, n);
     vec3 l = safe_normal(light_direction, n);
-    vec3 h = safe_normal(v + l, n);
-    float nv = max(dot(n, v), 0.0001), nl = max(dot(n, l), 0.0);
-    float nh = max(dot(n, h), 0.0), vh = max(dot(v, h), 0.0);
-    float a = r * r, a2 = a * a;
-    float d = nh * nh * (a2 - 1.0) + 1.0;
-    float distribution = a2 / max(PI * d * d, 0.000001);
-    float k = (r + 1.0) * (r + 1.0) / 8.0;
-    float geometry = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    vec3 direct = direct_light(n, v, l, base.rgb, r, m, light_color);
+    for (int i = 0; i < point_count; ++i) {
+        direct += local_light(point_position[i], point_color[i], n, v, base.rgb, r, m, vec4(0), vec4(0), false);
+    }
+    for (int i = 0; i < spot_count; ++i) {
+        direct += local_light(spot_position[i], spot_color[i], n, v, base.rgb, r, m, spot_direction[i], spot_cone[i], true);
+    }
+    float nv = max(dot(n, v), 0.0001);
     vec3 f0 = mix(vec3(0.04), base.rgb, m);
-    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-    vec3 specular = distribution * geometry * fresnel / max(4.0 * nv * nl, 0.0001);
-    vec3 diffuse = (1.0 - fresnel) * (1.0 - m) * base.rgb / PI;
+    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
     float ao = has_occlusion != 0 ? mix(1.0, texture(occlusion_map, uv).r, occlusion_strength) : 1.0;
     vec3 emission = emissive * (has_emissive != 0 ? texture(emissive_map, uv).rgb : vec3(1));
     vec3 hemisphere = mix(ground_color, sky_color, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
@@ -74,5 +112,5 @@ void main() {
     environment = mix(environment, (sky_color + ground_color) * 0.5, r * r);
     vec3 indirect = ambient_color * (hemisphere * base.rgb * (1.0 - m)
         + environment * fresnel * environment_reflection) * ao;
-    color = vec4((diffuse + specular) * light_color * nl + indirect + emission, base.a);
+    color = vec4(direct + indirect + emission, base.a);
 }
