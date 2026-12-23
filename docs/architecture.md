@@ -1147,3 +1147,5 @@ Loading an offset document creates one undoable action across all affected joint
 Character preview also exposes Save offsets and Load offsets buttons for the named joint-offset document dialogs.
 
 The preview shows Saved or Loaded beside the offset controls. Editing, undoing or redoing offsets clears the confirmation.
+
+Animation clips can bake named local rotation offsets into rotation keys and cubic tangents. Joints without rotation tracks receive a constant rest-relative rotation track, and clip events are retained.

@@ -1,4 +1,4 @@
-use crate::{JointPose, Rotation, Skeleton};
+use crate::{JointPose, JointRotationOffsets, Rotation, Skeleton};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -205,6 +205,66 @@ impl AnimationClip {
         &self.tracks
     }
 
+    /// Post-compose named local rotation offsets onto every key in the clip.
+    /// Cubic quaternion tangents receive the same linear multiplication.
+    pub fn with_joint_rotation_offsets(
+        &self,
+        skeleton: &Skeleton,
+        offsets: &JointRotationOffsets,
+    ) -> Result<Self, String> {
+        if skeleton.joints().len() != self.joint_count {
+            return Err("Animation skeleton size mismatch".into());
+        }
+        let names: std::collections::HashMap<_, _> = skeleton
+            .joints()
+            .iter()
+            .enumerate()
+            .map(|(i, joint)| (joint.name.as_str(), i))
+            .collect();
+        let mut tracks = self.tracks.clone();
+        let multiply = |a: [f32; 4], b: [f32; 4]| {
+            let [x, y, z, w] = a;
+            let [i, j, k, r] = b;
+            [
+                w * i + x * r + y * k - z * j,
+                w * j - x * k + y * r + z * i,
+                w * k + x * j - y * i + z * r,
+                w * r - x * i - y * j - z * k,
+            ]
+        };
+        for (name, &offset) in offsets.joints() {
+            let joint = *names
+                .get(name.as_str())
+                .ok_or_else(|| format!("Unknown joint {name}"))?;
+            if let Some(track) = tracks
+                .iter_mut()
+                .find(|t| t.joint == joint && t.property == TrackProperty::Rotation)
+            {
+                let keys = track
+                    .keys
+                    .iter()
+                    .map(|key| Keyframe {
+                        time: key.time,
+                        value: multiply(key.value, offset.xyzw()),
+                        incoming: multiply(key.incoming, offset.xyzw()),
+                        outgoing: multiply(key.outgoing, offset.xyzw()),
+                    })
+                    .collect();
+                *track =
+                    AnimationTrack::new(joint, TrackProperty::Rotation, track.interpolation, keys)?;
+            } else {
+                let rotation = skeleton.joints()[joint].rest.rotation.compose(offset);
+                tracks.push(AnimationTrack::new(
+                    joint,
+                    TrackProperty::Rotation,
+                    Interpolation::Step,
+                    vec![Keyframe::new(0., rotation.xyzw())],
+                )?);
+            }
+        }
+        Self::new(self.name.clone(), self.joint_count, tracks)?.with_events(self.events.clone())
+    }
+
     fn apply_track(track: &AnimationTrack, joint: &mut JointPose, time: f32) -> Result<(), String> {
         let v = track.sample(time)?;
         match track.property {
@@ -385,6 +445,59 @@ mod tests {
         )
         .unwrap();
         assert!((t.sample(1.).unwrap()[0] - 0.5).abs() < 1e-6);
+    }
+    #[test]
+    fn baking_offsets_preserves_samples_and_events() {
+        let rig = Skeleton::new(vec![
+            Joint {
+                name: "root".into(),
+                parent: None,
+                rest: JointPose::default(),
+            },
+            Joint {
+                name: "child".into(),
+                parent: Some(0),
+                rest: JointPose::default(),
+            },
+        ])
+        .unwrap();
+        let mut first = Keyframe::new(0., [0., 0., 0., 1.]);
+        first.outgoing = [0.1, 0.2, 0., 0.];
+        let rotation = AnimationTrack::new(
+            0,
+            TrackProperty::Rotation,
+            Interpolation::Cubic,
+            vec![first, Keyframe::new(2., [0., 0., 0.6, 0.8])],
+        )
+        .unwrap();
+        let clip = AnimationClip::new("test".into(), 2, vec![rotation])
+            .unwrap()
+            .with_events(vec![AnimationEvent {
+                time: 1.,
+                name: "step".into(),
+            }])
+            .unwrap();
+        let offset = Rotation::from_xyzw([0.3, 0., 0., 0.9]).unwrap();
+        let offsets =
+            JointRotationOffsets::new([("root".into(), offset), ("child".into(), offset)]).unwrap();
+        let baked = clip.with_joint_rotation_offsets(&rig, &offsets).unwrap();
+        assert_eq!(baked.events(), clip.events());
+        for time in [0., 0.25, 1., 1.75, 2.] {
+            let original = clip.sample(&rig, time).unwrap();
+            let actual = baked.sample(&rig, time).unwrap();
+            for (before, after) in original.iter().zip(actual) {
+                let expected = before.rotation.compose(offset).xyzw();
+                assert!(expected
+                    .iter()
+                    .zip(after.rotation.xyzw())
+                    .all(|(a, b)| (a - b).abs() < 1e-5));
+            }
+        }
+        let unknown = JointRotationOffsets::new([("missing".into(), offset)]).unwrap();
+        assert!(clip.with_joint_rotation_offsets(&rig, &unknown).is_err());
+        assert!(clip
+            .with_joint_rotation_offsets(&skeleton(), &offsets)
+            .is_err());
     }
     #[test]
     fn rejects_duplicate_keys_and_channels() {
