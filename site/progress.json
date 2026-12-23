@@ -3156,6 +3156,11 @@
         "name": "Root motion",
         "checks": [
           {
+            "name": "State machine root-motion output",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/animation_machine.rs#root_motion_uses_destination_during_fades_and_rolls_back_errors"
+          },
+          {
             "name": "Turning root motion across loops",
             "status": "done",
             "evidence": "crates/gana_runtime/src/root_motion.rs#turning_loops_compose_translation_in_rotated_frames"

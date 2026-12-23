@@ -1,4 +1,4 @@
-use crate::{blend_poses, AnimationPlayer, PlaybackMode};
+use crate::{blend_poses, AnimationPlayer, PlaybackMode, RootMotion};
 use gana_core::{AnimationClip, AnimationEvent, JointPose, Skeleton};
 use std::collections::{HashMap, HashSet};
 
@@ -150,15 +150,32 @@ impl AnimationMachine {
         }
     }
     pub fn advance(&mut self, dt: f64) -> Result<(), String> {
-        self.advance_inner(dt, false).map(|_| ())
+        self.advance_inner(dt, false, None).map(|_| ())
     }
 
     /// Emit events from the destination state during a crossfade. Source events are suppressed.
     pub fn advance_with_events(&mut self, dt: f64) -> Result<Vec<AnimationEvent>, String> {
-        self.advance_inner(dt, true)
+        self.advance_inner(dt, true, None).map(|(events, _)| events)
     }
 
-    fn advance_inner(&mut self, dt: f64, emit: bool) -> Result<Vec<AnimationEvent>, String> {
+    /// Advance and extract motion from the destination state, including during fades.
+    /// Source motion and events are suppressed during crossfades.
+    pub fn advance_with_root_motion(
+        &mut self,
+        dt: f64,
+        skeleton: &Skeleton,
+        root: usize,
+    ) -> Result<(RootMotion, Vec<AnimationEvent>), String> {
+        self.advance_inner(dt, true, Some((skeleton, root)))
+            .map(|(events, motion)| (motion.expect("root motion requested"), events))
+    }
+
+    fn advance_inner(
+        &mut self,
+        dt: f64,
+        emit: bool,
+        root: Option<(&Skeleton, usize)>,
+    ) -> Result<(Vec<AnimationEvent>, Option<RootMotion>), String> {
         if !dt.is_finite() || dt < 0. {
             return Err("Invalid animation delta".into());
         }
@@ -193,11 +210,14 @@ impl AnimationMachine {
             }
         }
         let clip = &self.clips[self.states[current].clip];
-        let events = if emit {
-            player.advance_with_events(dt, clip)?
+        let (events, motion) = if let Some((skeleton, root)) = root {
+            let (motion, events) = player.advance_with_root_motion(dt, clip, skeleton, root)?;
+            (events, Some(motion))
+        } else if emit {
+            (player.advance_with_events(dt, clip)?, None)
         } else {
             player.advance(dt, clip)?;
-            Vec::new()
+            (Vec::new(), None)
         };
         if let Some(active) = &mut fade {
             active
@@ -212,7 +232,7 @@ impl AnimationMachine {
         self.player = player;
         self.fade = fade;
         self.triggers.clear();
-        Ok(events)
+        Ok((events, motion))
     }
     pub fn sample(&self, skeleton: &Skeleton) -> Result<Vec<JointPose>, String> {
         self.sample_inner(skeleton, None)
@@ -266,6 +286,61 @@ mod tests {
             .unwrap()],
         )
         .unwrap()
+    }
+    #[test]
+    fn root_motion_uses_destination_during_fades_and_rolls_back_errors() {
+        let moving = |distance| {
+            AnimationClip::new(
+                "walk".into(),
+                1,
+                vec![AnimationTrack::new(
+                    0,
+                    TrackProperty::Translation,
+                    Interpolation::Linear,
+                    vec![
+                        Keyframe::new(0., [0.; 4]),
+                        Keyframe::new(2., [distance, 0., 0., 0.]),
+                    ],
+                )
+                .unwrap()],
+            )
+            .unwrap()
+            .with_events(vec![AnimationEvent {
+                time: 0.5,
+                name: "step".into(),
+            }])
+            .unwrap()
+        };
+        let states = (0..2)
+            .map(|i| AnimationState {
+                name: i.to_string(),
+                clip: i,
+                speed: 1.,
+                mode: PlaybackMode::Loop,
+            })
+            .collect();
+        let transition = Transition {
+            from: 0,
+            to: 1,
+            conditions: vec![Condition::Trigger("go".into())],
+            fade_seconds: 1.,
+        };
+        let mut machine =
+            AnimationMachine::new(vec![moving(20.), moving(4.)], states, vec![transition], 0)
+                .unwrap();
+        let skeleton = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        machine.trigger("go".into());
+        assert!(machine.advance_with_root_motion(0.5, &skeleton, 1).is_err());
+        assert_eq!(machine.current_state(), "0");
+        let (motion, events) = machine.advance_with_root_motion(0.5, &skeleton, 0).unwrap();
+        assert_eq!(machine.current_state(), "1");
+        assert_eq!(motion.translation, [1., 0., 0.]);
+        assert_eq!(events[0].name, "step");
     }
     #[test]
     fn in_place_crossfade_removes_each_clips_root_travel() {

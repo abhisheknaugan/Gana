@@ -1089,3 +1089,5 @@ An integration test advances a looping animation, dispatches its events, samples
 Run cargo run -p gana_runtime --example root_motion_walk for a headless example of looping animation, event delivery, in-place poses and collision-aware root motion. The character stops at the wall while the animation continues.
 
 Root motion loop tests cover turning clips, verifying that successive translations are rotated by the accumulated orientation and reverse motion cancels the forward transform.
+
+AnimationMachine::advance_with_root_motion emits destination-state motion and events during fades. Source motion is suppressed. Failed extraction leaves the state and triggers unchanged.
