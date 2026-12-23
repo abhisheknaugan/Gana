@@ -1023,3 +1023,5 @@ Duplicate or out-of-window datagrams do not refresh the server's session timeout
 Viewport instance groups and transform buffers include all material override factors in their keys.
 
 The viewport visibility hierarchy checks asset bounds and rebuilds when a mesh changes under an existing ID.
+
+The viewport occlusion grid accepts small opaque untextured static meshes. It covers only cells fully inside projected triangles and keeps near-plane intersections visible.

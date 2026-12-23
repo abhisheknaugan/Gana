@@ -1,4 +1,4 @@
-//! Conservative screen-space occlusion for opaque built-in cubes.
+//! Conservative screen-space occlusion for opaque static geometry.
 use crate::math::{Camera, V3};
 use gana_core::{Affine, Scene};
 
@@ -7,6 +7,7 @@ const CUBE: Bounds = [[-0.5; 3], [0.5; 3]];
 const COLS: usize = 64;
 const ROWS: usize = 36;
 const MAX_OCCLUDERS: usize = 8;
+const MAX_MESH_TRIANGLES: usize = 2048;
 
 #[derive(Clone, Copy)]
 struct Point {
@@ -40,6 +41,17 @@ impl Projection {
         })
     }
 
+    fn point(&self, p: [f32; 3]) -> Option<Point> {
+        let d = V3::from(p) - self.camera.position;
+        let z = d.dot(self.forward);
+        if !z.is_finite() || z <= crate::math::Frustum::NEAR * 1.01 {
+            return None;
+        }
+        let x = 0.5 + d.dot(self.right) / (2. * z * self.tangent * self.aspect);
+        let y = 0.5 - d.dot(self.up) / (2. * z * self.tangent);
+        (x.is_finite() && y.is_finite()).then_some(Point { x, y, z })
+    }
+
     fn bounds(&self, local: Bounds, world: Affine) -> Option<[Point; 8]> {
         let mut points = [Point {
             x: 0.,
@@ -48,18 +60,7 @@ impl Projection {
         }; 8];
         for (corner, point) in points.iter_mut().enumerate() {
             let p = world.point(std::array::from_fn(|i| local[(corner >> i) & 1][i]));
-            let d = V3::from(p) - self.camera.position;
-            let z = d.dot(self.forward);
-            // Near-plane intersections and invalid transforms remain visible.
-            if !z.is_finite() || z <= crate::math::Frustum::NEAR * 1.01 {
-                return None;
-            }
-            let x = 0.5 + d.dot(self.right) / (2. * z * self.tangent * self.aspect);
-            let y = 0.5 - d.dot(self.up) / (2. * z * self.tangent);
-            if !x.is_finite() || !y.is_finite() {
-                return None;
-            }
-            *point = Point { x, y, z };
+            *point = self.point(p)?;
         }
         Some(points)
     }
@@ -69,12 +70,12 @@ fn cross(a: Point, b: Point, x: f32, y: f32) -> f32 {
     (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
 }
 
-fn inside(face: [Point; 4], x: f32, y: f32, margin: f32) -> bool {
+fn inside<const N: usize>(face: [Point; N], x: f32, y: f32, margin: f32) -> bool {
     let mut positive = true;
     let mut negative = true;
-    for i in 0..4 {
+    for i in 0..N {
         let a = face[i];
-        let b = face[(i + 1) % 4];
+        let b = face[(i + 1) % N];
         let c = cross(a, b, x, y);
         // Scale the margin by edge length, in normalized screen units.
         let epsilon = margin * ((b.x - a.x).abs() + (b.y - a.y).abs());
@@ -107,30 +108,43 @@ impl DepthGrid {
             [1, 5, 7, 3],
         ];
         for indices in FACES {
-            let face = indices.map(|i| points[i]);
-            let far = face.iter().map(|p| p.z).fold(0., f32::max);
-            let min_x = face.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
-            let max_x = face.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
-            let min_y = face.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
-            let max_y = face.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
-            if max_x <= 0. || min_x >= 1. || max_y <= 0. || min_y >= 1. {
-                continue;
+            self.add_face(indices.map(|i| points[i]));
+        }
+    }
+
+    fn add_mesh(&mut self, projection: &Projection, world: Affine, mesh: &gana_core::Mesh) {
+        for triangle in mesh.triangles() {
+            let points = triangle
+                .map(|index| projection.point(world.point(mesh.vertices()[index as usize])));
+            if let [Some(a), Some(b), Some(c)] = points {
+                self.add_face([a, b, c]);
             }
-            let cell = |v: f32, n: usize| ((v.clamp(0., 1.) * n as f32) as usize).min(n - 1);
-            for y in cell(min_y, ROWS)..=cell(max_y, ROWS) {
-                for x in cell(min_x, COLS)..=cell(max_x, COLS) {
-                    let corners = [
-                        (x as f32 / COLS as f32, y as f32 / ROWS as f32),
-                        ((x + 1) as f32 / COLS as f32, y as f32 / ROWS as f32),
-                        ((x + 1) as f32 / COLS as f32, (y + 1) as f32 / ROWS as f32),
-                        (x as f32 / COLS as f32, (y + 1) as f32 / ROWS as f32),
-                    ];
-                    if corners
-                        .into_iter()
-                        .all(|(cx, cy)| inside(face, cx, cy, self.margin))
-                    {
-                        self.depth[y][x] = self.depth[y][x].min(far);
-                    }
+        }
+    }
+
+    fn add_face<const N: usize>(&mut self, face: [Point; N]) {
+        let far = face.iter().map(|p| p.z).fold(0., f32::max);
+        let min_x = face.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
+        let max_x = face.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
+        let min_y = face.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+        let max_y = face.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
+        if max_x <= 0. || min_x >= 1. || max_y <= 0. || min_y >= 1. {
+            return;
+        }
+        let cell = |v: f32, n: usize| ((v.clamp(0., 1.) * n as f32) as usize).min(n - 1);
+        for y in cell(min_y, ROWS)..=cell(max_y, ROWS) {
+            for x in cell(min_x, COLS)..=cell(max_x, COLS) {
+                let corners = [
+                    (x as f32 / COLS as f32, y as f32 / ROWS as f32),
+                    ((x + 1) as f32 / COLS as f32, y as f32 / ROWS as f32),
+                    ((x + 1) as f32 / COLS as f32, (y + 1) as f32 / ROWS as f32),
+                    (x as f32 / COLS as f32, (y + 1) as f32 / ROWS as f32),
+                ];
+                if corners
+                    .into_iter()
+                    .all(|(cx, cy)| inside(face, cx, cy, self.margin))
+                {
+                    self.depth[y][x] = self.depth[y][x].min(far);
                 }
             }
         }
@@ -188,16 +202,31 @@ pub fn culled(
         return Vec::new();
     };
     let mut occluders = Vec::new();
-    for &(i, _) in candidates {
+    for &(i, asset) in candidates {
         let object = &scene.objects[i];
-        if object.mesh.is_some()
-            || object
-                .material
-                .is_some_and(|m| !m.base_color[3].is_finite() || m.base_color[3] < 1.)
+        if object
+            .material
+            .is_some_and(|m| !m.base_color[3].is_finite() || m.base_color[3] < 1.)
         {
             continue;
         }
-        let Some(points) = projection.bounds(CUBE, transforms[i]) else {
+        let bounds = if let Some(mesh_id) = object.mesh {
+            let Some(asset) = asset else { continue };
+            let mesh = &asset.mesh;
+            if scene.terrain(mesh_id).is_some()
+                || object.mesh == Some(gana_core::water_mesh_id())
+                || mesh.triangles().len() > MAX_MESH_TRIANGLES
+                || !mesh.textures().is_empty()
+                || (object.material.is_none()
+                    && mesh.materials().iter().any(|m| m.base_color[3] < 1.))
+            {
+                continue;
+            }
+            mesh.bounds()
+        } else {
+            CUBE
+        };
+        let Some(points) = projection.bounds(bounds, transforms[i]) else {
             continue;
         };
         let extent = |x: bool| {
@@ -214,7 +243,7 @@ pub fn culled(
         let area = extent(true) * extent(false);
         if area >= 0.04 {
             let near = points.iter().map(|p| p.z).fold(f32::INFINITY, f32::min);
-            occluders.push((near, i, points));
+            occluders.push((near, i, points, asset));
         }
     }
     if occluders.is_empty() {
@@ -222,8 +251,14 @@ pub fn culled(
     }
     occluders.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut grid = DepthGrid::new(width, height);
-    for (_, _, points) in occluders.into_iter().take(MAX_OCCLUDERS) {
-        grid.add_cube(points);
+    for (_, i, points, asset) in occluders.into_iter().take(MAX_OCCLUDERS) {
+        if scene.objects[i].mesh.is_some() {
+            if let Some(asset) = asset {
+                grid.add_mesh(&projection, transforms[i], &asset.mesh);
+            }
+        } else {
+            grid.add_cube(points);
+        }
     }
     let mut result = Vec::new();
     for &(i, asset) in candidates {
@@ -257,7 +292,7 @@ pub fn verify(
     use crate::{
         math::V3, native::glFinish, native::glReadPixels, render, viewport_profile::Distribution,
     };
-    use gana_core::{Material, Scene, SceneObject, Transform};
+    use gana_core::{Material, Mesh, MeshAsset, Scene, SceneObject, Transform};
     use std::time::Instant;
 
     editor.scene = Scene::default();
@@ -299,7 +334,21 @@ pub fn verify(
     let vw = geometry.viewport_width;
     let vh = (height - crate::editor::TOP - crate::editor::BOTTOM).max(1);
     let wall = editor.scene.objects[0].transform.clone();
-    for rotated in [false, true] {
+    let wall_mesh = editor.scene.add_asset(MeshAsset::new(
+        "Static wall".into(),
+        Mesh::new(
+            vec![
+                [-0.5, -0.5, 0.],
+                [0.5, -0.5, 0.],
+                [0.5, 0.5, 0.],
+                [-0.5, 0.5, 0.],
+            ],
+            vec![[0, 1, 2], [0, 2, 3]],
+        )?,
+    )?)?;
+    for case in 0..3 {
+        let rotated = case == 1;
+        editor.scene.objects[0].mesh = (case == 2).then_some(wall_mesh);
         editor.scene.objects[0].transform = if rotated {
             Transform {
                 scale: [3.5, 5., 1.],
@@ -341,13 +390,16 @@ pub fn verify(
             .take(world_pixels)
             .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(x, y)| x.abs_diff(*y) > 2))
             .count();
-        println!("Occlusion smoke test -- rotated {rotated}, {count} objects culled, {changed} changed pixels");
+        println!(
+            "Occlusion smoke test -- case {case}, {count} objects culled, {changed} changed pixels"
+        );
         if count == 0 || changed != 0 {
             return Err(format!(
                 "Occlusion verification failed: {count} culled, {changed} changed pixels"
             ));
         }
     }
+    editor.scene.objects[0].mesh = None;
     editor.scene.objects[0].transform = wall;
     if benchmark {
         let mut samples = [Vec::new(), Vec::new()];
@@ -395,6 +447,52 @@ mod tests {
             roll: 0.,
             vertical_fov: 45.,
         }
+    }
+
+    #[test]
+    fn static_mesh_occludes_only_inside_its_triangles() {
+        use gana_core::{Mesh, MeshAsset, SceneObject};
+        let mesh = Mesh::new(
+            vec![[-8., -6., 0.], [8., -6., 0.], [0., 8., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let mut scene = Scene::default();
+        let id = scene
+            .add_asset(MeshAsset::new("Wall".into(), mesh).unwrap())
+            .unwrap();
+        for (index, (position, mesh)) in [
+            ([0., 0., 8.], Some(id)),
+            ([0., 0., 16.], None),
+            ([12., 8., 16.], None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            scene.objects.push(SceneObject {
+                id: index as u64 + 1,
+                parent: None,
+                mesh,
+                material: None,
+                name: "Object".into(),
+                transform: Transform {
+                    position,
+                    ..Default::default()
+                },
+            });
+        }
+        let worlds = scene.world_transforms().unwrap();
+        let candidates = [(0, scene.asset(id)), (1, None), (2, None)];
+        assert_eq!(
+            culled(&scene, &worlds, &candidates, camera(), 1000, 600, None),
+            [1]
+        );
+        scene.objects[0].material = Some(gana_core::Material {
+            base_color: [1., 1., 1., 0.5],
+            ..Default::default()
+        });
+        let candidates = [(0, scene.asset(id)), (1, None), (2, None)];
+        assert!(culled(&scene, &worlds, &candidates, camera(), 1000, 600, None).is_empty());
     }
 
     #[test]

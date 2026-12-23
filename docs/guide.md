@@ -356,3 +356,5 @@ Opaque repeated meshes can be instanced when their material overrides match. Sel
 Run cargo run -p gana_editor -- --instancing-material-smoke-test to compare material override batches against individual rendering on Windows.
 
 Replaced mesh bounds are reflected in viewport culling without moving the object.
+
+The Windows occlusion smoke test compares built-in and static mesh occluders against unculled rendering. Textured meshes, terrain and water are excluded as occluders.
