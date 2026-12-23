@@ -1,4 +1,7 @@
 from array import array
+import json
+import subprocess
+import sys
 import struct
 import tempfile
 import unittest
@@ -42,6 +45,20 @@ class CaptureTests(unittest.TestCase):
             path = Path(directory) / "error.ppm"
             write_error_map(path, hdr, display)
             self.assertEqual(path.read_bytes(), b"P6\n2 1\n255\n" + bytes([0, 0, 0, 255, 255, 255]))
+
+    def test_cli_threshold_and_input_protection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hdr = Path(directory) / "a.pfm"
+            display = Path(directory) / "b.ppm"
+            hdr.write_bytes(b"PF\n1 1\n-1\n" + struct.pack("<3f", 0, 0, 0))
+            display.write_bytes(b"P6\n1 1\n255\n" + bytes([255, 255, 255]))
+            command = [sys.executable, str(Path(__file__).with_name("render_capture.py")), str(hdr), str(display)]
+            result = subprocess.run(command + ["--max-rmse", "0.5"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(json.loads(result.stdout)["rmse"], 1)
+            result = subprocess.run(command + ["--heatmap", str(hdr)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertTrue(hdr.read_bytes().startswith(b"PF"))
 
     def test_tone_mapping_exposure_and_highlights(self):
         rgb = tone_map_srgb((0, 0.001, 0.4), 1)

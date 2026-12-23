@@ -142,3 +142,34 @@ def write_error_map(path, hdr, display, exposure=0.0):
     with Path(path).open("wb") as stream:
         stream.write(f"P6\n{hdr.width} {hdr.height}\n255\n".encode("ascii"))
         stream.write(pixels)
+
+
+def main(argv=None):
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(description="Compare HDR PFM with sRGB PPM captures")
+    parser.add_argument("hdr")
+    parser.add_argument("display")
+    parser.add_argument("--exposure", type=float, default=0.0, help="Exposure in EV")
+    parser.add_argument("--region", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
+    parser.add_argument("--max-rmse", type=float, help="Fail if normalized sRGB RMSE exceeds this value")
+    parser.add_argument("--heatmap", help="Write a grayscale P6 error image")
+    args = parser.parse_args(argv)
+    try:
+        if args.max_rmse is not None and (not math.isfinite(args.max_rmse) or not 0 <= args.max_rmse <= 1):
+            raise ValueError("RMSE threshold must be between 0 and 1")
+        if args.heatmap and Path(args.heatmap).resolve() in (Path(args.hdr).resolve(), Path(args.display).resolve()):
+            raise ValueError("Heatmap must not overwrite an input")
+        hdr, display = read_pfm(args.hdr), read_ppm(args.display)
+        metrics = compare_captures(hdr, display, args.exposure, args.region)
+        if args.heatmap:
+            write_error_map(args.heatmap, hdr, display, args.exposure)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print(json.dumps(metrics, sort_keys=True))
+    return int(args.max_rmse is not None and metrics["rmse"] > args.max_rmse)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
