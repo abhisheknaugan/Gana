@@ -1259,3 +1259,5 @@ RetargetMap stores validated one-to-one source and target joint names in a versi
 Character preview can resolve a retarget map against both rigs before adding session takes. Explicit mappings can also transfer root motion through the runtime API.
 
 The editor can export a target-rig mapping template with identical names in both columns for manual source-name editing.
+
+FacialExpression stores bounded named morph weights in a versioned document. FacialAnimator resolves all names before replacing overrides, leaving playback unchanged on failure.

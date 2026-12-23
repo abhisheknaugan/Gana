@@ -1,4 +1,4 @@
-use gana_core::{MorphAnimation, MorphTarget};
+use gana_core::{FacialExpression, MorphAnimation, MorphTarget};
 use std::collections::{HashMap, HashSet};
 
 struct FaceFade {
@@ -174,6 +174,31 @@ impl FacialAnimator {
         self.overrides.clear();
     }
 
+    /// Replace overrides only after every named target has been resolved.
+    pub fn set_expression(&mut self, expression: &FacialExpression) -> Result<(), String> {
+        let overrides = expression
+            .weights()
+            .iter()
+            .map(|(name, &weight)| {
+                self.targets
+                    .get(name)
+                    .copied()
+                    .map(|index| (index, weight))
+                    .ok_or_else(|| format!("Unknown facial target {name}"))
+            })
+            .collect::<Result<HashMap<_, _>, _>>()?;
+        self.overrides = overrides;
+        Ok(())
+    }
+
+    pub fn expression(&self) -> Result<FacialExpression, String> {
+        FacialExpression::new(self.targets.iter().filter_map(|(name, index)| {
+            self.overrides
+                .get(index)
+                .map(|&weight| (name.clone(), weight))
+        }))
+    }
+
     fn base_weights(&self) -> Result<Vec<f32>, String> {
         let mut weights = match self.active {
             Some(index) => self.clips[index].sample(self.time as f32)?,
@@ -210,6 +235,22 @@ mod tests {
             .iter()
             .map(|name| MorphTarget::new((*name).into(), 1, vec![]).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn expression_replacement_is_atomic_and_preserves_base_animation() {
+        let mut face = FacialAnimator::new(&targets(), vec![clip("smile", [1., 0.])]).unwrap();
+        face.play("smile", false, 0.).unwrap();
+        face.seek(0.5).unwrap();
+        face.set_override("blink", 0.8).unwrap();
+        let invalid = FacialExpression::new([("unknown".into(), 1.)]).unwrap();
+        assert!(face.set_expression(&invalid).is_err());
+        assert_eq!(face.expression().unwrap().weights()["blink"], 0.8);
+        let expression = FacialExpression::new([("smile".into(), 0.2)]).unwrap();
+        face.set_expression(&expression).unwrap();
+        assert_eq!(face.weights().unwrap(), vec![0.2, 0.]);
+        face.clear_overrides();
+        assert_eq!(face.weights().unwrap(), vec![0.5, 0.]);
     }
     fn clip(name: &str, end: [f32; 2]) -> MorphAnimation {
         let key = |time, values: [f32; 2]| MorphKey {

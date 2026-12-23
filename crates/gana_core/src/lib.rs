@@ -9,6 +9,7 @@ mod collider;
 mod decal;
 mod decomposition;
 mod depth_pyramid;
+mod facial_expression;
 mod hierarchy;
 mod joint_offsets;
 mod light_probes;
@@ -50,6 +51,7 @@ pub use decal::{
     bake_decal, bake_decal_transformed, project_decal, DecalBakeSettings, DecalGeometry,
 };
 pub use depth_pyramid::{DepthPyramid, ScreenBounds};
+pub use facial_expression::FacialExpression;
 pub use hierarchy::{WorldTransformCache, WorldTransformUpdate};
 pub use joint_offsets::JointRotationOffsets;
 pub use light_probes::{LightProbe, ProbeGrid};
