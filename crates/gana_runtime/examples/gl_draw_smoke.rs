@@ -255,8 +255,8 @@ mod windows {
         );
         let uniform_int = proc!("glUniform1i", unsafe extern "system" fn(i32, i32));
         let sources: [(u32, &[u8]); 2] = [
-            (0x8b31, b"#version 330\nlayout(location=0) in vec3 p; layout(location=2) in vec2 texcoord; out vec2 uv; layout(location=3) in mat4 model; uniform int mode; void main(){uv=texcoord; vec4 w=model*vec4(p,1); gl_Position=mode==1?vec4(w.x*0.08,w.z*0.08,0,1):w;}"),
-            (0x8b30, b"#version 330\nin vec2 uv; uniform int mode; uniform sampler2D base_map; out vec4 color; void main(){color=mode==2?texture(base_map,uv):vec4(1,0,0,1);}"),
+            (0x8b31, b"#version 330\nlayout(location=0) in vec3 p; layout(location=2) in vec2 texcoord; out vec2 uv; layout(location=3) in mat4 model; uniform int mode; void main(){uv=texcoord; vec4 w=model*vec4(p,1); gl_Position=(mode==1||mode==3)?vec4(w.x*0.08,w.z*0.08,0,1):w;}"),
+            (0x8b30, b"#version 330\nin vec2 uv; uniform int mode; uniform sampler2D base_map; out vec4 color; void main(){color=(mode==2||mode==3)?texture(base_map,uv):vec4(1,0,0,1);}"),
         ];
         let program = unsafe { create_program() };
         for (kind, source) in sources {
@@ -413,6 +413,13 @@ mod windows {
             vec![[-0.7, 0., -0.7], [0.7, 0., -0.7], [0., 0., 0.7]],
             vec![[0, 1, 2]],
         )?;
+        let tree = tree
+            .with_materials(vec![Material::default()], vec![0])?
+            .with_textures(
+                vec![[0.; 2]; 3],
+                vec![Texture::new(1, 1, vec![0, 255, 0, 255])?],
+                vec![Some(0)],
+            )?;
         let tree = scene.add_asset(MeshAsset::new("tree".into(), tree)?)?;
         scene.vegetation_profile = Some(VegetationProfile::new(
             VegetationSettings {
@@ -468,9 +475,50 @@ mod windows {
         {
             return Err("No vegetation pixels".into());
         }
+        let texture_api = GlTextureApi {
+            gen_textures: glGenTextures,
+            delete_textures: glDeleteTextures,
+            bind_texture: glBindTexture,
+            tex_image_2d: glTexImage2D,
+            tex_parameter_i: glTexParameteri,
+            active_texture: proc!("glActiveTexture", unsafe extern "system" fn(u32)),
+            get_error: glGetError,
+        };
+        let mut textures = unsafe { GlTextureDevice::new(texture_api, 1024) };
+        unsafe {
+            uniform_int(uniform_location(program, c"mode".as_ptr().cast()), 3);
+            glClear(0x4000);
+        }
+        let mut bound = 0;
         let next = vegetation
-            .render(&mut session, &[[0., 0.]], |_, _| 1., |_, _, _| Ok(()))?
+            .render_textured(
+                &mut session,
+                &[[0., 0.]],
+                |_, _| 1.,
+                &mut textures,
+                |_, _, keys| {
+                    if keys.base.is_none() {
+                        return Err("Missing vegetation texture".into());
+                    }
+                    bound += 1;
+                    Ok(())
+                },
+            )?
             .ok_or("Missing vegetation")?;
+        if bound == 0 {
+            return Err("Invalid vegetation binding".into());
+        }
+        unsafe {
+            glReadPixels(0, 0, 128, 128, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+        }
+        if !pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[1] > 200 && p[0] < 20)
+        {
+            return Err("No textured vegetation pixels".into());
+        }
         if next.meshes.uploaded != 0 || next.meshes.reused == 0 {
             return Err("Vegetation mesh was not reused".into());
         }
@@ -504,16 +552,6 @@ mod windows {
             &mut instances,
             &pack_instance_updates(&textured_batches, &updates)?,
         )?;
-        let texture_api = GlTextureApi {
-            gen_textures: glGenTextures,
-            delete_textures: glDeleteTextures,
-            bind_texture: glBindTexture,
-            tex_image_2d: glTexImage2D,
-            tex_parameter_i: glTexParameteri,
-            active_texture: proc!("glActiveTexture", unsafe extern "system" fn(u32)),
-            get_error: glGetError,
-        };
-        let mut textures = unsafe { GlTextureDevice::new(texture_api, 1024) };
         unsafe {
             uniform_int(uniform_location(program, c"mode".as_ptr().cast()), 2);
             glClear(0x4000);

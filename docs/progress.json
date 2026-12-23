@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Verify textured vegetation presentation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"
+          },
+          {
             "name": "Release unused runtime material textures",
             "status": "done",
             "evidence": "crates/gana_runtime/src/gl_texture_device.rs#retain_releases_only_unused_usage_variants"

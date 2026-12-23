@@ -1601,3 +1601,5 @@ The WGL draw smoke uploads and binds a green material texture and verifies the s
 GlVegetationRenderer can bind material textures through a caller-owned texture device. The shader callback receives map presence and factors. Material units are cleared after rendering, including on failure.
 
 Texture retention releases unused usage variants and updates GPU payload accounting. Shared devices require the union of live keys.
+
+The WGL smoke renders saved vegetation with a material texture, verifies green pixels and checks reuse of the mesh cache.
