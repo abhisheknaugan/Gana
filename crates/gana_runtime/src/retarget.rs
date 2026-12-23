@@ -6,6 +6,7 @@ struct Mapping {
     source: usize,
     target: usize,
     basis: Rotation,
+    roots: bool,
 }
 
 /// Maps local rotation changes between two rest skeletons.
@@ -106,6 +107,7 @@ impl Retargeter {
                 source: s,
                 target: t,
                 basis: tr.inverse().compose(sr),
+                roots: source.joints()[s].parent.is_none() && target.joints()[t].parent.is_none(),
             });
         }
         Ok(Self {
@@ -135,6 +137,42 @@ impl Retargeter {
                 .compose(delta)
                 .compose(m.basis.inverse());
         }
+        Ok(output)
+    }
+
+    /// Transfer one mapped root's translation in addition to rotations.
+    /// `alignment` rotates source parent-space displacement into target parent space.
+    pub fn apply_with_root_translation(
+        &self,
+        pose: &[JointPose],
+        source_root: usize,
+        target_root: usize,
+        scale: f32,
+        alignment: Rotation,
+    ) -> Result<Vec<JointPose>, String> {
+        if !scale.is_finite()
+            || scale <= 0.
+            || !self
+                .mappings
+                .iter()
+                .any(|m| m.roots && m.source == source_root && m.target == target_root)
+        {
+            return Err("Invalid retarget root translation mapping or scale".into());
+        }
+        let mut output = self.apply(pose)?;
+        let delta = std::array::from_fn(|i| {
+            pose[source_root].translation[i] - self.source_rest[source_root].translation[i]
+        });
+        let rotated = JointPose {
+            rotation: alignment,
+            ..Default::default()
+        }
+        .affine()
+        .vector(delta);
+        output[target_root].translation = std::array::from_fn(|i| {
+            self.target_rest[target_root].translation[i] + rotated[i] * scale
+        });
+        output[target_root].validate()?;
         Ok(output)
     }
 }
@@ -213,6 +251,43 @@ mod tests {
             &[("hips", "pelvis"), ("hips", "pelvis")]
         )
         .is_err());
+    }
+    #[test]
+    fn root_translation_scales_and_aligns_without_changing_default_retargeting() {
+        let source = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose {
+                translation: [1., 0., 0.],
+                ..Default::default()
+            },
+        }])
+        .unwrap();
+        let target = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose {
+                translation: [5., 0., 0.],
+                ..Default::default()
+            },
+        }])
+        .unwrap();
+        let map = Retargeter::by_joint_name(&source, &target).unwrap();
+        let mut pose = source.rest_pose();
+        pose[0].translation[0] = 3.;
+        assert_eq!(map.apply(&pose).unwrap()[0].translation, [5., 0., 0.]);
+        let alignment = Rotation::between([1., 0., 0.], [0., 0., -1.]).unwrap();
+        let result = map
+            .apply_with_root_translation(&pose, 0, 0, 2., alignment)
+            .unwrap();
+        assert!((result[0].translation[0] - 5.).abs() < 1e-5);
+        assert!((result[0].translation[2] + 4.).abs() < 1e-5);
+        assert!(map
+            .apply_with_root_translation(&pose, 0, 0, f32::NAN, alignment)
+            .is_err());
+        assert!(map
+            .apply_with_root_translation(&pose, 1, 0, 1., alignment)
+            .is_err());
     }
     #[test]
     fn transfers_rotation_and_preserves_target_proportions() {

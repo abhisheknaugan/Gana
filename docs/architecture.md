@@ -1099,3 +1099,5 @@ The root_motion_walk example uses AnimatedCharacter to advance a state machine a
 Retargeter::by_joint_name maps identical case-sensitive joint names and leaves unmatched target joints at rest. Explicit index mappings remain available for differently named rigs.
 
 Retargeter::from_joint_names resolves explicit source and target names and rejects missing names or duplicate targets.
+
+Retargeter::apply_with_root_translation optionally transfers one mapped root's displacement with explicit scale and parent-space alignment. Default retargeting preserves target translations.

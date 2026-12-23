@@ -3220,6 +3220,11 @@
         "name": "Retargeting",
         "checks": [
           {
+            "name": "Scaled root translation retargeting",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/retarget.rs#root_translation_scales_and_aligns_without_changing_default_retargeting"
+          },
+          {
             "name": "Explicit named retarget mappings",
             "status": "done",
             "evidence": "crates/gana_runtime/src/retarget.rs#explicit_names_map_differently_named_joints_and_reject_errors"
