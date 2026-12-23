@@ -145,6 +145,15 @@ pub fn animation_retarget_at(width: i32, height: i32, x: i32, y: i32) -> bool {
     x >= left && x < left + w && y >= top && y < top + h
 }
 
+pub fn animation_retarget_root_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
+    ((width - 332) / 2 + 106, height - 280, 100, 24)
+}
+
+pub fn animation_retarget_root_at(width: i32, height: i32, x: i32, y: i32) -> bool {
+    let (left, top, w, h) = animation_retarget_root_control(width, height);
+    x >= left && x < left + w && y >= top && y < top + h
+}
+
 pub fn animation_remove_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
     ((width - 332) / 2, height - 250, 100, 24)
 }
@@ -951,6 +960,7 @@ impl CharacterPreview {
     pub fn retarget_character(
         &mut self,
         source: &ImportedCharacter,
+        root_motion: bool,
     ) -> Result<(usize, usize), String> {
         let count = source.rig.clips.len();
         if count == 0 || count > 1024usize.saturating_sub(self.takes.len()) {
@@ -960,11 +970,46 @@ impl CharacterPreview {
             &source.rig.skeleton,
             &self.source.rig.skeleton,
         )?;
+        let roots = if root_motion {
+            let mut matches = source
+                .rig
+                .skeleton
+                .joints()
+                .iter()
+                .enumerate()
+                .filter(|(_, joint)| joint.parent.is_none())
+                .flat_map(|(s, joint)| {
+                    self.source
+                        .rig
+                        .skeleton
+                        .joints()
+                        .iter()
+                        .enumerate()
+                        .filter(move |(_, target)| {
+                            target.parent.is_none() && target.name == joint.name
+                        })
+                        .map(move |(t, _)| (s, t))
+                });
+            let root = matches
+                .next()
+                .ok_or("No matching root joint for root motion")?;
+            if matches.next().is_some() {
+                return Err("Root motion requires one matching root joint".into());
+            }
+            Some(root)
+        } else {
+            None
+        };
         let clips = source
             .rig
             .clips
             .iter()
-            .map(|clip| map.retarget_clip(clip))
+            .map(|clip| match roots {
+                Some((s, t)) => {
+                    map.retarget_clip_with_root_translation(clip, s, t, 1., Rotation::default())
+                }
+                None => map.retarget_clip(clip),
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let mut clips = clips.into_iter();
         // Select and validate the first take before adding the remaining takes.
@@ -2527,9 +2572,19 @@ mod tests {
             joint.name = format!("unrelated {}", joint.name);
         }
         unrelated.rig.skeleton = gana_core::Skeleton::new(joints).unwrap();
-        assert!(preview.retarget_character(&unrelated).is_err());
+        assert!(preview.retarget_character(&unrelated, false).is_err());
         assert_eq!(preview.takes.len(), count);
-        let (clips, joints) = preview.retarget_character(&source).unwrap();
+        let mut no_root = source.clone();
+        let mut joints = no_root.rig.skeleton.joints().to_vec();
+        for joint in &mut joints {
+            if joint.parent.is_none() {
+                joint.name = format!("unmatched {}", joint.name);
+            }
+        }
+        no_root.rig.skeleton = gana_core::Skeleton::new(joints).unwrap();
+        assert!(preview.retarget_character(&no_root, true).is_err());
+        assert_eq!(preview.takes.len(), count);
+        let (clips, joints) = preview.retarget_character(&source, false).unwrap();
         assert_eq!(clips, source.rig.clips.len());
         assert_eq!(joints, source.rig.skeleton.joints().len());
         assert_eq!(preview.takes.len(), count + clips);
@@ -2537,6 +2592,11 @@ mod tests {
             .iter()
             .all(|take| take.session && take.morph.is_none()));
         assert!(preview.animation_document().is_ok());
+        let (root_clips, _) = preview.retarget_character(&source, true).unwrap();
+        assert_eq!(root_clips, clips);
+        assert_eq!(preview.takes.len(), count + clips * 2);
+        let (x, y, _, _) = animation_retarget_root_control(1000, 700);
+        assert!(animation_retarget_root_at(1000, 700, x, y));
         let (x, y, _, _) = animation_retarget_control(1000, 700);
         assert!(animation_retarget_at(1000, 700, x, y));
         assert!(!animation_import_at(1000, 700, x, y));

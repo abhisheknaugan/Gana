@@ -3540,6 +3540,11 @@
         "name": "Retargeting",
         "checks": [
           {
+            "name": "Preview retargeted root motion",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#retargeting_adds_session_takes_and_rejects_unmatched_rigs"
+          },
+          {
             "name": "Retarget glTF takes in character preview",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#retargeting_adds_session_takes_and_rejects_unmatched_rigs"

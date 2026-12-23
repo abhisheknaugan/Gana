@@ -281,6 +281,7 @@ fn character_animation_import(
 fn character_animation_retarget(
     hwnd: Handle,
     preview: &mut crate::character_preview::CharacterPreview,
+    root_motion: bool,
 ) {
     let Some(path) = choose_dialog(
         hwnd,
@@ -292,7 +293,7 @@ fn character_animation_retarget(
         return;
     };
     let result = gana_assets::import_first_gltf_character(&path)
-        .and_then(|source| preview.retarget_character(&source));
+        .and_then(|source| preview.retarget_character(&source, root_motion));
     match result {
         Ok((clips, joints)) => {
             preview.set_file_notice("Animations retargeted");
@@ -5732,7 +5733,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     return true;
                 }
                 if crate::character_preview::animation_retarget_at(w, h, x, y) {
-                    character_animation_retarget(hwnd, e.character_preview.as_mut().unwrap());
+                    character_animation_retarget(
+                        hwnd,
+                        e.character_preview.as_mut().unwrap(),
+                        false,
+                    );
+                    invalidate(hwnd);
+                    return true;
+                }
+                if crate::character_preview::animation_retarget_root_at(w, h, x, y) {
+                    character_animation_retarget(hwnd, e.character_preview.as_mut().unwrap(), true);
                     invalidate(hwnd);
                     return true;
                 }
