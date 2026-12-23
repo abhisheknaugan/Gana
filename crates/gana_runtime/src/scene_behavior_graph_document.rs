@@ -30,6 +30,19 @@ impl SceneBehaviorGraphDocument {
         self.bindings.remove(&entity).is_some()
     }
 
+    /// Remap entity IDs together, rejecting collisions without changing the document.
+    pub fn remap_objects(&mut self, mapping: &BTreeMap<u64, u64>) -> Result<(), String> {
+        let mut next = BTreeMap::new();
+        for (&id, bindings) in &self.bindings {
+            let destination = mapping.get(&id).copied().unwrap_or(id);
+            if destination == 0 || next.insert(destination, bindings.clone()).is_some() {
+                return Err("Invalid or duplicate graph binding entity".into());
+            }
+        }
+        self.bindings = next;
+        Ok(())
+    }
+
     pub fn validate(&self, behaviors: &SceneBehaviorDocument) -> Result<(), String> {
         if self
             .bindings

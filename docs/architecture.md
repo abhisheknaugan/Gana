@@ -1391,3 +1391,5 @@ Asynchronous hosts can complete a specific action generation. A completion from 
 The streamed gameplay test now also runs a scene-bound behavior machine driven by visual-script variables and a timed action, alongside navigation, animation and physics.
 
 The standalone player drains behavior lifecycle events and explicitly fails actions without a configured timed handler. Custom hosts can continue servicing the mailbox directly.
+
+Bundle edits copy, remove and remap behavior and graph bindings together. Colliding ID remaps are rejected without changing the bundle.

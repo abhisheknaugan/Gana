@@ -15,6 +15,39 @@ pub struct SceneBehaviorBundle {
 }
 
 impl SceneBehaviorBundle {
+    /// Copy a behavior and any associated graph bindings as one edit.
+    pub fn copy_binding(&mut self, source: u64, destination: u64) -> Result<(), String> {
+        self.graph.validate(&self.behaviors)?;
+        let mut next = self.clone();
+        next.behaviors.copy_binding(source, destination)?;
+        if let Some(bindings) = self.graph.bindings().get(&source) {
+            next.graph.set(destination, bindings.clone())?;
+        }
+        next.graph.validate(&next.behaviors)?;
+        *self = next;
+        Ok(())
+    }
+
+    /// Remap behavior and graph IDs atomically.
+    pub fn remap_objects(
+        &mut self,
+        mapping: &std::collections::BTreeMap<u64, u64>,
+    ) -> Result<(), String> {
+        self.graph.validate(&self.behaviors)?;
+        let mut next = self.clone();
+        next.behaviors.remap_objects(mapping)?;
+        next.graph.remap_objects(mapping)?;
+        next.graph.validate(&next.behaviors)?;
+        *self = next;
+        Ok(())
+    }
+
+    pub fn remove_binding(&mut self, entity: u64) -> bool {
+        let removed = self.behaviors.remove(entity);
+        self.graph.remove(entity);
+        removed
+    }
+
     pub fn validate(&self, scene: &Scene) -> Result<(), String> {
         self.behaviors.validate_scene(scene)?;
         self.graph.validate(&self.behaviors)?;
@@ -227,5 +260,47 @@ mod timed_bundle_tests {
                 .count(),
             0
         );
+    }
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+    use crate::{
+        BehaviorDocument, BehaviorMachineDocument, BehaviorNode, GraphBehaviorBindings,
+        GraphComparison, MachineDocumentState,
+    };
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn bundle_edits_keep_graph_and_behavior_ids_in_sync() {
+        let machine = BehaviorMachineDocument::new(
+            vec![MachineDocumentState {
+                name: "idle".into(),
+                behavior: BehaviorDocument::new(vec![BehaviorNode::Action("wait".into())]).unwrap(),
+            }],
+            vec![],
+            0,
+        )
+        .unwrap();
+        let mut bundle = SceneBehaviorBundle::default();
+        bundle.behaviors.set(1, machine).unwrap();
+        let mut bindings = GraphBehaviorBindings::default();
+        bindings
+            .bind_condition("ready", 0, GraphComparison::Equal, 1.)
+            .unwrap();
+        bundle.graph.set(1, bindings).unwrap();
+        bundle.copy_binding(1, 2).unwrap();
+        assert!(bundle.graph.bindings().contains_key(&2));
+        let before = bundle.encode().unwrap();
+        assert!(bundle.remap_objects(&BTreeMap::from([(1, 2)])).is_err());
+        assert_eq!(bundle.encode().unwrap(), before);
+        bundle
+            .remap_objects(&BTreeMap::from([(1, 3), (2, 4)]))
+            .unwrap();
+        assert!(bundle.behaviors.bindings().contains_key(&3));
+        assert!(bundle.graph.bindings().contains_key(&4));
+        assert!(bundle.remove_binding(3));
+        assert!(!bundle.graph.bindings().contains_key(&3));
     }
 }
