@@ -3429,6 +3429,24 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         return;
                     }
                     render::draw(&win.editor, w, h, win.font);
+                    if !win.painted && std::env::args().any(|arg| arg == "--invalid-hierarchy-smoke-test") {
+                        if let Some(object) = win.editor.scene.objects.first_mut() {
+                            let parent = object.parent;
+                            object.parent = Some(object.id);
+                            render::draw(&win.editor, w, h, win.font);
+                            let rejected = render::world_transform_update() == gana_core::WorldTransformUpdate::Invalid;
+                            win.editor.scene.objects[0].parent = parent;
+                            render::draw(&win.editor, w, h, win.font);
+                            let recovered = render::world_transform_update() != gana_core::WorldTransformUpdate::Invalid;
+                            let error = glGetError();
+                            println!("Invalid hierarchy smoke test -- rejected {rejected}, recovered {recovered}, OpenGL error {error}");
+                            if !rejected || !recovered || error != 0 {
+                                win.smoke_error = Some("Invalid hierarchy recovery failed".into());
+                            }
+                        } else {
+                            win.smoke_error = Some("Hierarchy smoke test needs an object".into());
+                        }
+                    }
                     if !win.painted && std::env::args().any(|arg| arg == "--hlod-smoke-test") {
                         let proxies = render::hlod_draw_count();
                         let error = glGetError();
@@ -7291,6 +7309,7 @@ pub fn run() -> Result<(), String> {
             || ui_preview_smoke
             || std::env::args().any(|a| {
                 a == "--smoke-test"
+                    || a == "--invalid-hierarchy-smoke-test"
                     || a == "--scene-camera-smoke-test"
                     || a == "--cinematic-smoke-test"
             });

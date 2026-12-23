@@ -2016,6 +2016,11 @@ thread_local! {
     static DIAGNOSTICS_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[cfg(windows)]
+pub fn world_transform_update() -> gana_core::WorldTransformUpdate {
+    WORLD_TRANSFORMS.with(|cache| cache.borrow().last_update())
+}
+
 pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     if w < 1 || h < 1 {
         return;
@@ -2072,146 +2077,146 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glLoadIdentity();
         glMultMatrixf(e.camera.view_matrix().as_ptr());
     }
-    let (transforms, transform_update) = WORLD_TRANSFORMS.with(|cache| {
+    let (resolved, transform_update) = WORLD_TRANSFORMS.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let transforms = cache.resolve(e.render_scene()).unwrap_or_default();
-        (transforms, cache.last_update())
+        let resolved = cache.resolve(e.render_scene());
+        (resolved, cache.last_update())
     });
-    let frustum = Frustum::new(e.camera, vw as f32 / vh as f32);
-    let hlod = HLOD.with(|preview| {
-        let mut preview = preview.borrow_mut();
-        if e.hlod_preview && !e.hlod_groups.is_empty() {
-            preview
-                .select(
-                    e.render_scene(),
-                    &e.hlod_groups,
-                    e.camera.position.array(),
-                    |id| object_visible(e, id),
-                )
-                .ok()
-        } else {
-            preview.clear();
-            None
-        }
-    });
-    let visible: Vec<_> = LOD_HISTORY.with(|history| {
-        let mut history = history.borrow_mut();
-        history.begin_frame();
-        visibility::candidates(e.render_scene(), &transforms, &frustum)
-            .iter()
-            .copied()
-            .filter_map(|i| {
-                let world = transforms[i];
-                let object = &e.render_scene().objects[i];
-                if !object_visible(e, object.id)
-                    || hlod.as_ref().is_some_and(|h| h.hidden.contains(&object.id))
-                {
-                    return None;
-                }
-                let asset = history
-                    .select(e.render_scene(), object, world, e.camera.position.array())
-                    .and_then(|id| e.render_scene().asset(id));
-                let bounds = asset.map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
-                frustum.intersects(bounds, world).then_some((i, asset))
-            })
-            .collect()
-    });
-    let mut visible = visible;
-    let selected = if e.play.is_none() && !e.player_mode {
-        e.selected
-    } else {
-        None
-    };
-    let hidden = crate::occlusion::culled(
-        e.render_scene(),
-        &transforms,
-        &visible,
-        e.camera,
-        vw,
-        vh,
-        selected,
-    );
-    if !hidden.is_empty() {
-        let hidden: std::collections::HashSet<_> = hidden.into_iter().collect();
-        visible.retain(|(i, _)| !hidden.contains(i));
-    }
-    let terrain = TERRAIN.with(|cache| {
-        cache.borrow_mut().update(
-            e.render_scene(),
-            &transforms,
-            visible.iter().map(|(index, _)| *index),
-            e.camera.position.array(),
-            if e.play.is_none() && !e.player_mode {
-                e.selected
+    let transform_error = resolved.as_ref().err().cloned();
+    let transforms = resolved.unwrap_or_default();
+    let target = if transform_error.is_none() {
+        let frustum = Frustum::new(e.camera, vw as f32 / vh as f32);
+        let hlod = HLOD.with(|preview| {
+            let mut preview = preview.borrow_mut();
+            if e.hlod_preview && !e.hlod_groups.is_empty() {
+                preview
+                    .select(
+                        e.render_scene(),
+                        &e.hlod_groups,
+                        e.camera.position.array(),
+                        |id| object_visible(e, id),
+                    )
+                    .ok()
             } else {
+                preview.clear();
                 None
-            },
-        )
-    });
-    TERRAIN_SHADOW_DRAWS.with(|count| count.set(0));
-    retain_resources(e, &terrain);
-    if e.render_scene().lighting.shadows {
-        use std::hash::{Hash, Hasher};
-        let mut key = std::collections::hash_map::DefaultHasher::new();
-        visibility_key(e).hash(&mut key);
-        if let Some(hlod) = &hlod {
-            hlod.hidden.hash(&mut key);
-            for proxy in &hlod.proxies {
-                proxy.group.hash(&mut key);
-                proxy.mesh.hash(&mut key);
-                for value in proxy.transform.matrix() {
-                    value.to_bits().hash(&mut key);
-                }
             }
-        }
-        for (index, tiles) in &terrain {
-            index.hash(&mut key);
-            for tile in tiles {
-                tile.id.hash(&mut key);
-            }
-        }
-        shadows::update(
+        });
+        let visible: Vec<_> = LOD_HISTORY.with(|history| {
+            let mut history = history.borrow_mut();
+            history.begin_frame();
+            visibility::candidates(e.render_scene(), &transforms, &frustum)
+                .iter()
+                .copied()
+                .filter_map(|i| {
+                    let world = transforms[i];
+                    let object = &e.render_scene().objects[i];
+                    if !object_visible(e, object.id)
+                        || hlod.as_ref().is_some_and(|h| h.hidden.contains(&object.id))
+                    {
+                        return None;
+                    }
+                    let asset = history
+                        .select(e.render_scene(), object, world, e.camera.position.array())
+                        .and_then(|id| e.render_scene().asset(id));
+                    let bounds = asset.map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
+                    frustum.intersects(bounds, world).then_some((i, asset))
+                })
+                .collect()
+        });
+        let mut visible = visible;
+        let selected = if e.play.is_none() && !e.player_mode {
+            e.selected
+        } else {
+            None
+        };
+        let hidden = crate::occlusion::culled(
             e.render_scene(),
             &transforms,
+            &visible,
             e.camera,
-            vw as f32 / vh as f32,
-            key.finish(),
-            |clip| shadow_geometry_tiles(e, &transforms, clip, &terrain, hlod.as_ref()),
-        );
-    }
-    let post = e.render_scene().post_processing;
-    let (sw, sh) = post.target_size(vw, vh);
-    let contact = e.contact_shading && e.play.is_none() && !e.player_mode;
-    let hdr =
-        (post.needs_hdr_target() || contact) && crate::bloom::begin(sw, sh, post.bloom, contact);
-    if !hdr {
-        unsafe {
-            glViewport(vx, viewport_bottom, vw, vh);
-        }
-    }
-    if e.render_scene().lighting.environment.background {
-        sky_background(e.camera, vw, vh, e.render_scene().lighting);
-    }
-    world(e, &transforms, &visible, &terrain, hlod.as_ref(), &frustum);
-    if timing.is_some() {
-        crate::gpu_timing::world_end();
-    }
-    if hdr {
-        crate::bloom::finish(
-            vx,
-            viewport_bottom,
             vw,
             vh,
-            e.render_scene().post_processing,
-            e.contact_settings,
+            selected,
         );
-    }
-    if timing.is_some() {
-        crate::gpu_timing::end();
-    }
-    let diagnostics = timing.map(|start| {
-        let snapshot =
-            VIEWPORT_HISTORY.with(|history| history.borrow_mut().record(start.elapsed()));
+        if !hidden.is_empty() {
+            let hidden: std::collections::HashSet<_> = hidden.into_iter().collect();
+            visible.retain(|(i, _)| !hidden.contains(i));
+        }
+        let terrain = TERRAIN.with(|cache| {
+            cache.borrow_mut().update(
+                e.render_scene(),
+                &transforms,
+                visible.iter().map(|(index, _)| *index),
+                e.camera.position.array(),
+                if e.play.is_none() && !e.player_mode {
+                    e.selected
+                } else {
+                    None
+                },
+            )
+        });
+        TERRAIN_SHADOW_DRAWS.with(|count| count.set(0));
+        retain_resources(e, &terrain);
+        if e.render_scene().lighting.shadows {
+            use std::hash::{Hash, Hasher};
+            let mut key = std::collections::hash_map::DefaultHasher::new();
+            visibility_key(e).hash(&mut key);
+            if let Some(hlod) = &hlod {
+                hlod.hidden.hash(&mut key);
+                for proxy in &hlod.proxies {
+                    proxy.group.hash(&mut key);
+                    proxy.mesh.hash(&mut key);
+                    for value in proxy.transform.matrix() {
+                        value.to_bits().hash(&mut key);
+                    }
+                }
+            }
+            for (index, tiles) in &terrain {
+                index.hash(&mut key);
+                for tile in tiles {
+                    tile.id.hash(&mut key);
+                }
+            }
+            shadows::update(
+                e.render_scene(),
+                &transforms,
+                e.camera,
+                vw as f32 / vh as f32,
+                key.finish(),
+                |clip| shadow_geometry_tiles(e, &transforms, clip, &terrain, hlod.as_ref()),
+            );
+        }
+        let post = e.render_scene().post_processing;
+        let (sw, sh) = post.target_size(vw, vh);
+        let contact = e.contact_shading && e.play.is_none() && !e.player_mode;
+        let hdr = (post.needs_hdr_target() || contact)
+            && crate::bloom::begin(sw, sh, post.bloom, contact);
+        if !hdr {
+            unsafe {
+                glViewport(vx, viewport_bottom, vw, vh);
+            }
+        }
+        if e.render_scene().lighting.environment.background {
+            sky_background(e.camera, vw, vh, e.render_scene().lighting);
+        }
+        world(e, &transforms, &visible, &terrain, hlod.as_ref(), &frustum);
+        if timing.is_some() {
+            crate::gpu_timing::world_end();
+        }
+        if hdr {
+            crate::bloom::finish(
+                vx,
+                viewport_bottom,
+                vw,
+                vh,
+                e.render_scene().post_processing,
+                e.contact_settings,
+            );
+        }
+        if timing.is_some() {
+            crate::gpu_timing::end();
+        }
         let (width, height) = if hdr { (sw, sh) } else { (vw, vh) };
         let bytes = if hdr {
             crate::viewport_stats::target_bytes(sw, sh, post.bloom)
@@ -2219,14 +2224,27 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             0
         };
         (
-            snapshot,
             width,
             height,
             bytes,
             (post.needs_hdr_target() || contact) && !hdr,
+            visible.len(),
         )
+    } else {
+        if timing.is_some() {
+            crate::gpu_timing::world_end();
+            crate::gpu_timing::end();
+        }
+        (vw, vh, 0, false, 0)
+    };
+    let diagnostics = timing.map(|start| {
+        let snapshot =
+            VIEWPORT_HISTORY.with(|history| history.borrow_mut().record(start.elapsed()));
+        (snapshot, target.0, target.1, target.2, target.3)
     });
-    scene_ui(e, vx, viewport_bottom, vw, vh, base);
+    if transform_error.is_none() {
+        scene_ui(e, vx, viewport_bottom, vw, vh, base);
+    }
     if e.player_mode {
         unsafe {
             glDisable(DEPTH_TEST);
@@ -2236,6 +2254,15 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             glOrtho(0., w as f64, h as f64, 0., -1., 1.);
             glMatrixMode(MODELVIEW);
             glLoadIdentity();
+        }
+        if let Some(error) = &transform_error {
+            label(
+                base,
+                14.,
+                14.,
+                &format!("Scene transforms invalid: {error}"),
+                1.,
+            );
         }
         let cx = w as f32 * 0.5;
         let cy = h as f32 * 0.5;
@@ -2268,6 +2295,15 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glOrtho(0., w as f64, h as f64, 0., -1., 1.);
         glMatrixMode(MODELVIEW);
         glLoadIdentity();
+    }
+    if let Some(error) = &transform_error {
+        label(
+            base,
+            vx as f32 + 14.,
+            TOP as f32 + 34.,
+            &format!("Scene transforms invalid: {error}"),
+            1.,
+        );
     }
     let x = geometry.panel_x.or(geometry.inspector_x).unwrap_or(0) as f32;
     let bottom = (h - BOTTOM) as f32;
@@ -2335,7 +2371,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 "Play  /  WASD move  /  Space jump  /  V camera  /  P pause  /  Esc stop".into()
             }
         } else {
-            format!("Viewport  {}/{} visible", visible.len(), transforms.len())
+            format!("Viewport  {}/{} visible", target.4, transforms.len())
         },
         0.65,
     );

@@ -23,6 +23,11 @@
         "name": "Scene data",
         "checks": [
           {
+            "name": "Invalid scene hierarchies remain recoverable in the viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--invalid-hierarchy-smoke-test"
+          },
+          {
             "name": "Transform cache reports rebuilds and affected object counts",
             "status": "done",
             "evidence": "crates/gana_core/src/hierarchy.rs#world_cache_reports_rebuilt_cached_incremental_and_invalid_updates"
