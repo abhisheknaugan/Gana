@@ -1393,3 +1393,5 @@ The streamed gameplay test now also runs a scene-bound behavior machine driven b
 The standalone player drains behavior lifecycle events and explicitly fails actions without a configured timed handler. Custom hosts can continue servicing the mailbox directly.
 
 Bundle edits copy, remove and remap behavior and graph bindings together. Colliding ID remaps are rejected without changing the bundle.
+
+Simulation schedulers can save and restore their tick, positions, tiers and due times with matching configuration and entity IDs. Invalid restores leave the scheduler unchanged.

@@ -130,6 +130,130 @@ impl SimulationLod {
         self.entries.get(&id).map(|entry| entry.tier)
     }
 
+    /// Serialize scheduling state for deterministic resumption with the same configuration.
+    pub fn encode_checkpoint(&self) -> Result<String, String> {
+        use std::fmt::Write;
+        if self.entries.len() > 65_536 {
+            return Err("Simulation checkpoint is too large".into());
+        }
+        let mut text = String::from("gana-simulation-checkpoint 1\n");
+        writeln!(
+            &mut text,
+            "config {} {} {} {} {} {} {} {} {} {}",
+            self.config.enter[0],
+            self.config.enter[1],
+            self.config.enter[2],
+            self.config.exit[0],
+            self.config.exit[1],
+            self.config.exit[2],
+            self.config.intervals[0],
+            self.config.intervals[1],
+            self.config.intervals[2],
+            self.config.max_updates
+        )
+        .unwrap();
+        writeln!(&mut text, "tick {}", self.tick).unwrap();
+        for (&id, entry) in &self.entries {
+            let tier = entry.tier.index();
+            let last = entry.last_run.map_or_else(|| "-".into(), |v| v.to_string());
+            writeln!(
+                &mut text,
+                "entity {id} {} {} {tier} {} {} {last}",
+                entry.position[0], entry.position[1], entry.due, entry.activated
+            )
+            .unwrap();
+        }
+        Ok(text)
+    }
+
+    /// Restore only into a scheduler with matching settings and registered IDs.
+    pub fn restore_checkpoint(&mut self, text: &str) -> Result<(), String> {
+        let invalid = || "Invalid simulation checkpoint".to_string();
+        if text.len() > 16 * 1024 * 1024 {
+            return Err(invalid());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-simulation-checkpoint 1") {
+            return Err("Unsupported simulation checkpoint".into());
+        }
+        let config: Vec<_> = lines
+            .next()
+            .ok_or_else(invalid)?
+            .split_whitespace()
+            .collect();
+        let ["config", a, b, c, d, e, f, x, y, z, budget] = config.as_slice() else {
+            return Err(invalid());
+        };
+        let float = |v: &str| v.parse::<f64>().map_err(|_| invalid());
+        let number = |v: &str| v.parse::<u64>().map_err(|_| invalid());
+        let parsed = SimulationLodConfig {
+            enter: [float(a)?, float(b)?, float(c)?],
+            exit: [float(d)?, float(e)?, float(f)?],
+            intervals: [
+                x.parse().map_err(|_| invalid())?,
+                y.parse().map_err(|_| invalid())?,
+                z.parse().map_err(|_| invalid())?,
+            ],
+            max_updates: budget.parse().map_err(|_| invalid())?,
+        };
+        if parsed != self.config {
+            return Err("Simulation checkpoint configuration differs".into());
+        }
+        let tick = number(
+            lines
+                .next()
+                .and_then(|l| l.strip_prefix("tick "))
+                .ok_or_else(invalid)?,
+        )?;
+        let mut entries = BTreeMap::new();
+        for line in lines {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let ["entity", id, x, z, tier, due, activated, last] = fields.as_slice() else {
+                return Err(invalid());
+            };
+            let id = number(id)?;
+            let position = [float(x)?, float(z)?];
+            let tier: usize = tier.parse().map_err(|_| invalid())?;
+            let due = number(due)?;
+            let activated = number(activated)?;
+            let last_run = if *last == "-" {
+                None
+            } else {
+                Some(number(last)?)
+            };
+            if entries.len() >= 65_536
+                || !self.entries.contains_key(&id)
+                || tier > 3
+                || !position.iter().all(|v| v.is_finite())
+                || activated > tick
+                || (tier < 3 && last_run.is_none() && activated == 0)
+                || last_run.is_some_and(|v| v > tick || v < activated)
+                || due
+                    > tick.saturating_add(u64::from(*self.config.intervals.iter().max().unwrap()))
+                || entries
+                    .insert(
+                        id,
+                        Entry {
+                            position,
+                            tier: SimulationTier::from_index(tier),
+                            due,
+                            activated,
+                            last_run,
+                        },
+                    )
+                    .is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        if entries.len() != self.entries.len() {
+            return Err("Simulation checkpoint entity set differs".into());
+        }
+        self.tick = tick;
+        self.entries = entries;
+        Ok(())
+    }
+
     /// Advance exactly one fixed tick. Oldest due work wins ties by entity ID.
     pub fn advance(&mut self, observer: [f64; 2]) -> Result<Vec<SimulationStep>, String> {
         if !observer.iter().all(|v| v.is_finite()) {
@@ -229,5 +353,44 @@ mod tests {
         assert!(lod.remove(2));
         assert!(!lod.remove(2));
         assert!(SimulationLod::new(config(0)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_tests {
+    use super::*;
+
+    #[test]
+    fn scheduler_checkpoint_preserves_fairness_and_rejects_bad_restore() {
+        let config = SimulationLodConfig {
+            max_updates: 1,
+            ..Default::default()
+        };
+        let mut original = SimulationLod::new(config).unwrap();
+        for id in 1..=4 {
+            original.insert(id, [id as f64, 0.]).unwrap();
+        }
+        for _ in 0..3 {
+            original.advance([0., 0.]).unwrap();
+        }
+        let checkpoint = original.encode_checkpoint().unwrap();
+        let mut restored = SimulationLod::new(config).unwrap();
+        for id in 1..=4 {
+            restored.insert(id, [0., 0.]).unwrap();
+        }
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        for _ in 0..20 {
+            assert_eq!(
+                original.advance([0., 0.]).unwrap(),
+                restored.advance([0., 0.]).unwrap()
+            );
+        }
+        let before = restored.encode_checkpoint().unwrap();
+        assert!(restored
+            .restore_checkpoint(&checkpoint.replace("entity 4 ", "entity 3 "))
+            .is_err());
+        assert_eq!(restored.encode_checkpoint().unwrap(), before);
+        let mut different = SimulationLod::new(SimulationLodConfig::default()).unwrap();
+        assert!(different.restore_checkpoint(&checkpoint).is_err());
     }
 }

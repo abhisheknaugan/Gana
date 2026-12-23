@@ -3949,6 +3949,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Simulation scheduler checkpoints",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/simulation_lod.rs#scheduler_checkpoint_preserves_fairness_and_rejects_bad_restore"
+          },
+          {
             "name": "Atomic bundle identity edits",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_behavior_bundle.rs#bundle_edits_keep_graph_and_behavior_ids_in_sync"
