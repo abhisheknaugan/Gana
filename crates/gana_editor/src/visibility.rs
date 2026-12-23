@@ -52,6 +52,9 @@ struct Tree {
     local_bounds: Vec<Bounds>,
     entry_positions: Vec<usize>,
     entry_leaves: Vec<usize>,
+    dirty_marks: Vec<u32>,
+    generation: u32,
+    dirty_nodes: Vec<usize>,
 }
 
 impl Tree {
@@ -87,9 +90,13 @@ impl Tree {
             local_bounds,
             entry_positions: vec![0; transforms.len()],
             entry_leaves: vec![0; transforms.len()],
+            dirty_marks: Vec::new(),
+            generation: 0,
+            dirty_nodes: Vec::new(),
         };
         if !tree.entries.is_empty() {
             tree.split(0, tree.entries.len());
+            tree.dirty_marks.resize(tree.nodes.len(), 0);
             for (position, &(object, _)) in tree.entries.iter().enumerate() {
                 tree.entry_positions[object] = position;
             }
@@ -144,19 +151,28 @@ impl Tree {
             .iter()
             .map(|&i| Some((i, world_bounds(self.local_bounds[i], transforms[i])?)))
             .collect();
-        let mut dirty = vec![false; self.nodes.len()];
-        for (i, bounds) in bounds? {
+        let bounds = bounds?;
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.dirty_marks.fill(0);
+            self.generation = 1;
+        }
+        self.dirty_nodes.clear();
+        for (i, bounds) in bounds {
             self.entries[self.entry_positions[i]].1 = bounds;
             let mut node = Some(self.entry_leaves[i]);
             while let Some(n) = node {
-                if dirty[n] {
+                if self.dirty_marks[n] == self.generation {
                     break;
                 }
-                dirty[n] = true;
+                self.dirty_marks[n] = self.generation;
+                self.dirty_nodes.push(n);
                 node = self.nodes[n].parent;
             }
         }
-        for i in (0..self.nodes.len()).rev().filter(|&i| dirty[i]) {
+        // Children are allocated after parents, so descending indices refit bottom-up.
+        self.dirty_nodes.sort_unstable_by(|a, b| b.cmp(a));
+        for &i in &self.dirty_nodes {
             self.nodes[i].bounds = if let Some((left, right)) = self.nodes[i].children {
                 union(self.nodes[left].bounds, self.nodes[right].bounds)
             } else {
@@ -349,6 +365,48 @@ mod tests {
             check(&mut cache, &worlds);
         }
         assert_eq!(cache.refits, 0);
+    }
+
+    #[test]
+    fn sparse_refit_visits_only_ancestors_and_handles_generation_wrap() {
+        let (scene, mut worlds) = scene(2000);
+        let mut tree = Tree::build(&scene, &worlds).unwrap();
+        tree.generation = u32::MAX;
+        worlds[7].translation = [1000., 0., 5.];
+        tree.refit(&worlds, &[7]).unwrap();
+        assert_eq!(tree.generation, 1);
+        assert!(tree.dirty_nodes.len() < 32);
+        let rebuilt = Tree::build(&scene, &worlds).unwrap();
+        assert_eq!(tree.nodes[0].bounds, rebuilt.nodes[0].bounds);
+        let previous = tree.nodes[0].bounds;
+        worlds[8].translation[0] = f32::INFINITY;
+        assert!(tree.refit(&worlds, &[7, 8]).is_none());
+        assert_eq!(tree.nodes[0].bounds, previous);
+    }
+
+    #[test]
+    #[ignore = "manual release-mode benchmark"]
+    fn sparse_refit_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        let (scene, mut worlds) = scene(10_000);
+        let mut tree = Tree::build(&scene, &worlds).unwrap();
+        let mut times = [Vec::new(), Vec::new()];
+        for run in 0..50 {
+            worlds[7].translation[0] = run as f32;
+            let start = Instant::now();
+            black_box(tree.refit(black_box(&worlds), &[7])).unwrap();
+            times[0].push(start.elapsed());
+            let start = Instant::now();
+            black_box(Tree::build(black_box(&scene), black_box(&worlds)).unwrap());
+            times[1].push(start.elapsed());
+        }
+        for (label, samples) in ["sparse refit", "full rebuild"].into_iter().zip(&mut times) {
+            samples.sort_unstable();
+            println!(
+                "{label}: 10000 objects, 50 runs, median {:.3} ms",
+                samples[25].as_secs_f64() * 1000.
+            );
+        }
     }
 
     #[test]
