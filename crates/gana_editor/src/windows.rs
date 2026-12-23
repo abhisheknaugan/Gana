@@ -5442,6 +5442,18 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
+                if crate::character_preview::animation_remove_at(w, h, x, y) {
+                    let preview = e.character_preview.as_mut().unwrap();
+                    match preview.remove_session_take() {
+                        Ok(()) => {
+                            preview.set_file_notice("Clip removed");
+                            preview.view.status = "Session clip removed".into();
+                        }
+                        Err(error) => preview.view.status = error,
+                    }
+                    invalidate(hwnd);
+                    return true;
+                }
                 if crate::character_preview::animation_import_at(w, h, x, y) {
                     character_animation_import(hwnd, e.character_preview.as_mut().unwrap());
                     invalidate(hwnd);

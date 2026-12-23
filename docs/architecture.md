@@ -1157,3 +1157,5 @@ Character preview exports the selected skeletal take with the current local join
 Preview exports bind animation documents to ordered joint names, parents and local rest transforms. Loading a bound document requires an exact match. Retargeting different rigs is a separate operation.
 
 Load clip adds a bound skeletal animation as a session-only preview take. It clears active offsets as one undoable edit to avoid applying them twice. Invalid or mismatched documents leave the preview unchanged.
+
+Remove clip deletes only a loaded session take. Original imported takes and files remain intact. Remaining clip indices are adjusted before previewing.

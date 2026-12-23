@@ -83,6 +83,15 @@ pub fn animation_import_at(width: i32, height: i32, x: i32, y: i32) -> bool {
     x >= left && x < left + w && y >= top && y < top + h
 }
 
+pub fn animation_remove_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
+    ((width - 332) / 2, height - 250, 100, 24)
+}
+
+pub fn animation_remove_at(width: i32, height: i32, x: i32, y: i32) -> bool {
+    let (left, top, w, h) = animation_remove_control(width, height);
+    x >= left && x < left + w && y >= top && y < top + h
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -101,6 +110,7 @@ struct Take {
     skeletal: Option<usize>,
     morph: Option<usize>,
     duration: f64,
+    session: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -164,6 +174,7 @@ impl CharacterPreview {
             skeletal: Some(index),
             morph: None,
             duration: f64::from(clip.duration()),
+            session: true,
         };
         let old_take = self.take;
         let old_time = self.time;
@@ -191,6 +202,43 @@ impl CharacterPreview {
                 })
                 .collect(),
         );
+        Ok(())
+    }
+
+    pub fn remove_session_take(&mut self) -> Result<(), String> {
+        let take = self.takes.get(self.take).ok_or("No take selected")?;
+        if !take.session {
+            return Err("Only loaded session clips can be removed".into());
+        }
+        let index = take.skeletal.ok_or("Missing session clip")?;
+        let removed_take = self.takes.remove(self.take);
+        let removed_clip = self.source.rig.clips.remove(index);
+        for take in &mut self.takes {
+            if let Some(i) = &mut take.skeletal {
+                if *i > index {
+                    *i -= 1;
+                }
+            }
+        }
+        let old_take = self.take;
+        let old_time = self.time;
+        self.take = self.take.min(self.takes.len().saturating_sub(1));
+        self.time = 0.;
+        if let Err(error) = self.pose() {
+            for take in &mut self.takes {
+                if let Some(i) = &mut take.skeletal {
+                    if *i >= index {
+                        *i += 1;
+                    }
+                }
+            }
+            self.source.rig.clips.insert(index, removed_clip);
+            self.takes.insert(old_take, removed_take);
+            self.take = old_take;
+            self.time = old_time;
+            return Err(error);
+        }
+        self.playing = false;
         Ok(())
     }
 
@@ -491,6 +539,7 @@ impl CharacterPreview {
                 skeletal,
                 morph,
                 duration: f64::from(duration),
+                session: false,
             });
         }
         let normals = source.mesh.mesh.smooth_normals();
@@ -667,6 +716,26 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn removing_session_takes_keeps_other_clip_indices_valid() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        assert!(preview.remove_session_take().is_err());
+        let text = preview.animation_document().unwrap();
+        let original_count = preview.takes.len();
+        preview.load_animation_document(&text).unwrap();
+        preview.load_animation_document(&text).unwrap();
+        preview.take = original_count;
+        preview.remove_session_take().unwrap();
+        assert_eq!(preview.takes.len(), original_count + 1);
+        assert!(preview.takes[preview.take].session);
+        preview.seek(0.25).unwrap();
+        preview.remove_session_take().unwrap();
+        assert_eq!(preview.takes.len(), original_count);
+        assert!(preview.remove_session_take().is_err());
+    }
     #[test]
     fn loading_bound_clip_adds_take_without_double_offsets() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

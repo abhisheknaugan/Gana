@@ -3033,6 +3033,11 @@
         "name": "Skeletal meshes",
         "checks": [
           {
+            "name": "Remove loaded session animation takes",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#removing_session_takes_keeps_other_clip_indices_valid"
+          },
+          {
             "name": "Load rig-compatible animation takes in preview",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#loading_bound_clip_adds_take_without_double_offsets"
