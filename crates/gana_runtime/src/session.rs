@@ -678,6 +678,29 @@ impl PlaySession {
         Ok(())
     }
 
+    /// Attach a validated bundle and its visual-script bindings together.
+    pub fn attach_scene_behavior_bundle(
+        &mut self,
+        bundle: &crate::SceneBehaviorBundle,
+        config: crate::SimulationLodConfig,
+        mailbox_capacity: usize,
+    ) -> Result<(), String> {
+        if self.behaviors.is_some() {
+            return Err("Scene behaviors already attached".into());
+        }
+        bundle.validate(&self.scene)?;
+        let mut runtime = crate::SceneBehaviorRuntime::new(
+            &bundle.behaviors,
+            &self.scene,
+            config,
+            1. / 60.,
+            mailbox_capacity,
+        )?;
+        runtime.apply_graph_document(&bundle.graph)?;
+        self.behaviors = Some(runtime);
+        Ok(())
+    }
+
     pub fn scene_behaviors(&self) -> Option<&crate::SceneBehaviorRuntime> {
         self.behaviors.as_ref()
     }

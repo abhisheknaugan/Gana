@@ -1377,3 +1377,5 @@ PlaySession can opt into scene behavior scheduling on fixed ticks. It stages beh
 Graph behavior conditions have a bounded, versioned text codec. Names and exact float bits round-trip, with invalid slots, duplicate names and nonfinite thresholds rejected on load.
 
 Scene graph binding documents persist condition mappings by entity ID. Loading validates references against the behavior document, and runtime replacement rejects unknown entities before changing active bindings.
+
+A versioned scene behavior bundle stores machines and graph bindings together. Play sessions validate scene references and required graphs before attaching the bundle.
