@@ -3944,6 +3944,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Route scene behavior actions through a host mailbox",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_behavior_mailbox.rs#mailbox_routes_conditions_completion_and_cancellation"
+          },
+          {
             "name": "Exchange scene object behavior bindings",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_behavior_document.rs#scene_behavior_documents_validate_bindings_and_instantiate"

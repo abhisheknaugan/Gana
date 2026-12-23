@@ -1355,3 +1355,5 @@ Synthetic CPU benchmark: cargo run --release -p gana_runtime --example behavior_
 SceneBehaviorMachines registers machines against stable object IDs and updates their world positions before scheduling. Removed objects must be explicitly unregistered.
 
 SceneBehaviorDocument stores machine definitions keyed by stable object IDs in a bounded versioned sidecar. It validates references before instantiating scene machines.
+
+SceneBehaviorMailbox supplies per-entity conditions and action completion to scheduled machines. It reports action starts and cancellations with a bounded queue and exposes dropped-event counts.

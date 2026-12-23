@@ -1,0 +1,213 @@
+use crate::{BehaviorStatus, EntityBehaviorContext};
+use std::collections::{BTreeMap, VecDeque};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BehaviorActionEvent {
+    Started { entity: u64, name: String },
+    Cancelled { entity: u64, name: String },
+}
+
+/// Host-facing bridge for scheduled behavior actions and conditions.
+/// Drain events each simulation tick and report completion with finish_action.
+pub struct SceneBehaviorMailbox {
+    conditions: BTreeMap<u64, BTreeMap<String, bool>>,
+    actions: BTreeMap<u64, BTreeMap<String, Option<BehaviorStatus>>>,
+    events: VecDeque<BehaviorActionEvent>,
+    capacity: usize,
+    dropped: u64,
+}
+
+impl SceneBehaviorMailbox {
+    pub fn new(capacity: usize) -> Result<Self, String> {
+        if !(1..=65536).contains(&capacity) {
+            return Err("Invalid behavior mailbox capacity".into());
+        }
+        Ok(Self {
+            conditions: BTreeMap::new(),
+            actions: BTreeMap::new(),
+            events: VecDeque::new(),
+            capacity,
+            dropped: 0,
+        })
+    }
+
+    fn valid(entity: u64, name: &str) -> bool {
+        entity != 0
+            && !name.trim().is_empty()
+            && name.len() <= 256
+            && !name.chars().any(char::is_control)
+    }
+
+    pub fn set_condition(&mut self, entity: u64, name: &str, value: bool) -> Result<(), String> {
+        if !Self::valid(entity, name) {
+            return Err("Invalid behavior condition".into());
+        }
+        let count: usize = self.conditions.values().map(BTreeMap::len).sum();
+        if count >= self.capacity
+            && !self
+                .conditions
+                .get(&entity)
+                .is_some_and(|c| c.contains_key(name))
+        {
+            return Err("Behavior condition capacity exceeded".into());
+        }
+        self.conditions
+            .entry(entity)
+            .or_default()
+            .insert(name.into(), value);
+        Ok(())
+    }
+
+    /// Complete an action that was previously started. Running is not a completion.
+    pub fn finish_action(
+        &mut self,
+        entity: u64,
+        name: &str,
+        status: BehaviorStatus,
+    ) -> Result<(), String> {
+        if status == BehaviorStatus::Running {
+            return Err("Expected terminal action status".into());
+        }
+        let result = self
+            .actions
+            .get_mut(&entity)
+            .and_then(|a| a.get_mut(name))
+            .ok_or("Unknown behavior action")?;
+        if result.is_some() {
+            return Err("Behavior action already completed".into());
+        }
+        *result = Some(status);
+        Ok(())
+    }
+
+    pub fn drain_events(&mut self) -> impl Iterator<Item = BehaviorActionEvent> + '_ {
+        self.events.drain(..)
+    }
+
+    /// Returns and resets the number of lifecycle events lost to a full queue.
+    pub fn take_dropped_events(&mut self) -> u64 {
+        std::mem::take(&mut self.dropped)
+    }
+
+    /// Reconcile host work after a dropped lifecycle event.
+    pub fn active_actions(&self) -> impl Iterator<Item = (u64, &str)> {
+        self.actions
+            .iter()
+            .flat_map(|(&entity, actions)| actions.keys().map(move |name| (entity, name.as_str())))
+    }
+
+    pub fn remove_entity(&mut self, entity: u64) {
+        self.conditions.remove(&entity);
+        if let Some(actions) = self.actions.remove(&entity) {
+            for name in actions.into_keys() {
+                self.emit(BehaviorActionEvent::Cancelled { entity, name });
+            }
+        }
+    }
+
+    fn emit(&mut self, event: BehaviorActionEvent) {
+        if self.events.len() < self.capacity {
+            self.events.push_back(event);
+        } else {
+            self.dropped = self.dropped.saturating_add(1);
+        }
+    }
+}
+
+impl EntityBehaviorContext for SceneBehaviorMailbox {
+    fn condition(&mut self, entity: u64, name: &str) -> bool {
+        self.conditions
+            .get(&entity)
+            .and_then(|c| c.get(name))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    fn action(&mut self, entity: u64, name: &str, _: f64) -> BehaviorStatus {
+        if !Self::valid(entity, name) {
+            return BehaviorStatus::Failure;
+        }
+        if let Some(result) = self.actions.get(&entity).and_then(|a| a.get(name)).copied() {
+            if let Some(status) = result {
+                self.actions.get_mut(&entity).unwrap().remove(name);
+                if self.actions[&entity].is_empty() {
+                    self.actions.remove(&entity);
+                }
+                return status;
+            }
+            return BehaviorStatus::Running;
+        }
+        let count: usize = self.actions.values().map(BTreeMap::len).sum();
+        if count >= self.capacity || self.events.len() >= self.capacity {
+            return BehaviorStatus::Failure;
+        }
+        self.actions
+            .entry(entity)
+            .or_default()
+            .insert(name.into(), None);
+        self.emit(BehaviorActionEvent::Started {
+            entity,
+            name: name.into(),
+        });
+        BehaviorStatus::Running
+    }
+
+    fn abort(&mut self, entity: u64, name: &str) {
+        if let Some(actions) = self.actions.get_mut(&entity) {
+            if actions.remove(name).is_some() {
+                if actions.is_empty() {
+                    self.actions.remove(&entity);
+                }
+                self.emit(BehaviorActionEvent::Cancelled {
+                    entity,
+                    name: name.into(),
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mailbox_routes_conditions_completion_and_cancellation() {
+        let mut mailbox = SceneBehaviorMailbox::new(2).unwrap();
+        mailbox.set_condition(7, "visible", true).unwrap();
+        assert!(mailbox.condition(7, "visible"));
+        assert_eq!(mailbox.action(7, "walk", 0.1), BehaviorStatus::Running);
+        assert_eq!(mailbox.action(7, "walk", 0.1), BehaviorStatus::Running);
+        assert_eq!(
+            mailbox.drain_events().collect::<Vec<_>>(),
+            [BehaviorActionEvent::Started {
+                entity: 7,
+                name: "walk".into()
+            }]
+        );
+        mailbox
+            .finish_action(7, "walk", BehaviorStatus::Success)
+            .unwrap();
+        assert!(mailbox
+            .finish_action(7, "walk", BehaviorStatus::Failure)
+            .is_err());
+        assert_eq!(mailbox.action(7, "walk", 0.1), BehaviorStatus::Success);
+        mailbox.action(7, "walk", 0.1);
+        mailbox.abort(7, "walk");
+        assert_eq!(mailbox.drain_events().count(), 2);
+        mailbox.remove_entity(7);
+        assert!(!mailbox.condition(7, "visible"));
+        assert!(mailbox
+            .finish_action(7, "walk", BehaviorStatus::Success)
+            .is_err());
+    }
+
+    #[test]
+    fn mailbox_reports_lost_cancellations() {
+        let mut mailbox = SceneBehaviorMailbox::new(1).unwrap();
+        mailbox.action(1, "walk", 0.);
+        mailbox.abort(1, "walk");
+        assert_eq!(mailbox.take_dropped_events(), 1);
+        assert_eq!(mailbox.take_dropped_events(), 0);
+    }
+}
