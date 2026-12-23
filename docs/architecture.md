@@ -1589,3 +1589,5 @@ SceneMeshCache can retain a configured set of mesh IDs. The vegetation renderer 
 Vegetation frames report mesh and instance payload bytes and resident mesh count, excluding driver overhead. The WGL smoke verifies allocation and release counters.
 
 Scene mesh synchronization resolves requested IDs in one scene pass and rejects duplicates before uploads. Draw callbacks resolve material sources from the resident cache.
+
+SurfaceTextureSet resolves material images into color, normal and data usage keys. Invalid references fail before GPU upload.
