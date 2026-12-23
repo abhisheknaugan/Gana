@@ -1385,3 +1385,5 @@ Player export can include a validated scene behavior bundle beside the scene. Th
 An optional timed-action host completes explicitly configured actions using fixed simulation time. Action generations prevent a restarted action from inheriting its previous timer.
 
 Behavior bundles can include authored timed actions in version 2. Version 1 bundles still load, and running timers are excluded from authored configuration.
+
+Asynchronous hosts can complete a specific action generation. A completion from a cancelled instance cannot finish a later action with the same name.

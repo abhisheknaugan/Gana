@@ -3949,6 +3949,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Stale action completion protection",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_behavior_mailbox.rs#stale_host_completion_cannot_finish_a_restarted_action"
+          },
+          {
             "name": "Portable timed-action configuration",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_behavior_bundle.rs#timed_actions_survive_bundle_and_complete_in_play"

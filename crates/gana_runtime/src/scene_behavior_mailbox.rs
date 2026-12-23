@@ -104,6 +104,25 @@ impl SceneBehaviorMailbox {
         Ok(())
     }
 
+    /// Complete only the action instance originally observed by an asynchronous host.
+    pub fn finish_action_instance(
+        &mut self,
+        entity: u64,
+        name: &str,
+        generation: u64,
+        status: BehaviorStatus,
+    ) -> Result<(), String> {
+        let current = self
+            .actions
+            .get(&entity)
+            .and_then(|a| a.get(name))
+            .ok_or("Unknown behavior action")?;
+        if current.generation != generation {
+            return Err("Stale behavior action instance".into());
+        }
+        self.finish_action(entity, name, status)
+    }
+
     /// Complete an action that was previously started. Running is not a completion.
     pub fn finish_action(
         &mut self,
@@ -290,5 +309,29 @@ mod tests {
             .is_err());
         assert!(!mailbox.condition(2, "alert"));
         assert!(mailbox.condition(1, "existing"));
+    }
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+    use crate::EntityBehaviorContext;
+
+    #[test]
+    fn stale_host_completion_cannot_finish_a_restarted_action() {
+        let mut mailbox = SceneBehaviorMailbox::new(8).unwrap();
+        mailbox.action(1, "walk", 0.);
+        let old = mailbox.pending_actions().next().unwrap().2;
+        mailbox.abort(1, "walk");
+        mailbox.action(1, "walk", 0.);
+        let new = mailbox.pending_actions().next().unwrap().2;
+        assert_ne!(old, new);
+        assert!(mailbox
+            .finish_action_instance(1, "walk", old, BehaviorStatus::Success)
+            .is_err());
+        mailbox
+            .finish_action_instance(1, "walk", new, BehaviorStatus::Success)
+            .unwrap();
+        assert_eq!(mailbox.action(1, "walk", 0.), BehaviorStatus::Success);
     }
 }
