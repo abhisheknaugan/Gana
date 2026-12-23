@@ -66,6 +66,35 @@ impl GlVegetationRenderer {
             .map(Some)
     }
 
+    /// Render with managed texture units. The callback binds the shader and
+    /// material factors and receives the resolved map presence for its uniforms.
+    /// Both devices must use the same current context.
+    pub fn render_textured(
+        &mut self,
+        session: &mut PlaySession,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+        textures: &mut crate::GlTextureDevice,
+        mut bind_material: impl FnMut(
+            u64,
+            crate::RenderSurface,
+            crate::SurfaceTextureSet,
+        ) -> Result<(), String>,
+    ) -> Result<Option<GlVegetationFrame>, String> {
+        let result = self.render(session, observers, density, |id, mesh, surface| {
+            let keys = textures.bind_surface(mesh, surface)?;
+            bind_material(id, surface, keys)
+        });
+        let cleanup = textures.unbind_surface();
+        match result {
+            Err(error) => Err(error),
+            Ok(frame) => {
+                cleanup?;
+                Ok(frame)
+            }
+        }
+    }
+
     fn draw_frame(
         &mut self,
         scene: &Scene,

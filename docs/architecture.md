@@ -1597,3 +1597,5 @@ GlTextureDevice owns budgeted complete mip chains. Color uses sRGB storage while
 GlTextureDevice binds the five material maps in a fixed order, clears absent maps and restores active unit zero. Failed uploads may remain cached for retry.
 
 The WGL draw smoke uploads and binds a green material texture and verifies the sampled pixel through readback.
+
+GlVegetationRenderer can bind material textures through a caller-owned texture device. The shader callback receives map presence and factors. Material units are cleared after rendering, including on failure.

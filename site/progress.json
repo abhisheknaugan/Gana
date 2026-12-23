@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Connect texture bindings to vegetation presentation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_vegetation_renderer.rs#render_textured"
+          },
+          {
             "name": "Verify runtime material texture sampling on Windows",
             "status": "done",
             "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"
