@@ -1051,3 +1051,5 @@ The viewport reuses immutable world-transform snapshots while object IDs, order,
 The transform cache reports whether its latest resolution reused a snapshot, updated affected objects, rebuilt the hierarchy or rejected an invalid scene.
 
 Visibility tree refits track affected ancestors with reusable generation marks and update them bottom-up. A generation wrap clears the marks. Full rebuilds still occur when the existing refit limit or changed-object threshold is reached. The manual synthetic benchmark is `cargo test --release -p gana_editor sparse_refit_benchmark -- --ignored --nocapture`.
+
+The visibility cache reuses candidate indices for an identical frustum until a tree refit or rebuild. Camera changes invalidate the query. A manual synthetic benchmark is available with `cargo test --release -p gana_editor stationary_query_benchmark -- --ignored --nocapture`.

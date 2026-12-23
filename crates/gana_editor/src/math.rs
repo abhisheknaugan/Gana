@@ -192,6 +192,7 @@ impl Camera {
 }
 
 /// Camera-space planes matching the viewport projection.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frustum {
     planes: [(V3, f32); 6],
     origin: V3,

@@ -1362,6 +1362,11 @@
         "name": "Visibility culling",
         "checks": [
           {
+            "name": "Stationary frustum queries reuse candidates",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/visibility.rs#query_cache_invalidates_on_camera_motion_refit_and_layout_changes"
+          },
+          {
             "name": "Sparse visibility refits visit affected ancestors and handle generation wrap",
             "status": "done",
             "evidence": "crates/gana_editor/src/visibility.rs#sparse_refit_visits_only_ancestors_and_handles_generation_wrap"

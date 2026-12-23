@@ -215,6 +215,7 @@ struct Cache {
     asset_bounds: Vec<(u64, Bounds)>,
     tree: Option<Tree>,
     refits: u32,
+    query: Option<(Frustum, Vec<usize>)>,
 }
 
 impl Cache {
@@ -240,6 +241,7 @@ impl Cache {
                 .zip(&scene.objects)
                 .all(|(old, object)| old.0 == object.mesh);
         let mut refitted = false;
+        let mut tree_changed = false;
         if same_layout {
             let changed: Vec<_> = self
                 .objects
@@ -263,6 +265,7 @@ impl Cache {
                 }
                 self.refits += 1;
                 refitted = true;
+                tree_changed = true;
             }
         }
         if !refitted {
@@ -281,10 +284,20 @@ impl Cache {
                 .map(|a| (a.id, a.mesh.bounds()))
                 .collect();
         }
-        self.tree.as_ref().map_or_else(
+        if !refitted || tree_changed {
+            self.query = None;
+        }
+        if let Some((previous, candidates)) = &self.query {
+            if previous == frustum {
+                return candidates.clone();
+            }
+        }
+        let candidates = self.tree.as_ref().map_or_else(
             || (0..transforms.len()).collect(),
             |tree| tree.query(frustum),
-        )
+        );
+        self.query = Some((*frustum, candidates.clone()));
+        candidates
     }
 }
 
@@ -382,6 +395,65 @@ mod tests {
         worlds[8].translation[0] = f32::INFINITY;
         assert!(tree.refit(&worlds, &[7, 8]).is_none());
         assert_eq!(tree.nodes[0].bounds, previous);
+    }
+
+    #[test]
+    fn query_cache_invalidates_on_camera_motion_refit_and_layout_changes() {
+        let (mut scene, mut worlds) = scene(2000);
+        let camera = Camera::default();
+        let first = Frustum::new(camera, 1.);
+        let second = Frustum::new(
+            Camera {
+                position: V3(1000., 0., 0.),
+                yaw: 0.,
+                pitch: 0.,
+                roll: 0.,
+                ..camera
+            },
+            1.,
+        );
+        let mut cache = Cache::default();
+        let initial = cache.candidates(&scene, &worlds, &first);
+        assert_eq!(initial, cache.candidates(&scene, &worlds, &first));
+        let moved_camera = cache.candidates(&scene, &worlds, &second);
+        assert_ne!(initial, moved_camera);
+        worlds[0].translation = [1000., 0., 5.];
+        let refitted = cache.candidates(&scene, &worlds, &second);
+        assert!(refitted.contains(&0));
+        assert_eq!(refitted, cache.tree.as_ref().unwrap().query(&second));
+        scene.objects[0].mesh = Some(999);
+        assert_eq!(
+            cache.candidates(&scene, &worlds, &second).len(),
+            worlds.len()
+        );
+    }
+
+    #[test]
+    #[ignore = "manual release-mode benchmark"]
+    fn stationary_query_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        let (scene, worlds) = scene(100_000);
+        let frustum = Frustum::new(Camera::default(), 16. / 9.);
+        let mut cache = Cache::default();
+        cache.candidates(&scene, &worlds, &frustum);
+        let mut times = [Vec::new(), Vec::new()];
+        for _ in 0..50 {
+            for (mode, samples) in times.iter_mut().enumerate() {
+                if mode == 0 {
+                    cache.query = None;
+                }
+                let start = Instant::now();
+                black_box(cache.candidates(black_box(&scene), black_box(&worlds), &frustum));
+                samples.push(start.elapsed());
+            }
+        }
+        for (label, samples) in ["tree query", "cached query"].into_iter().zip(&mut times) {
+            samples.sort_unstable();
+            println!(
+                "{label}: 100000 objects, 50 runs, median {:.3} ms",
+                samples[25].as_secs_f64() * 1000.
+            );
+        }
     }
 
     #[test]
