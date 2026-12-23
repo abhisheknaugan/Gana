@@ -49,7 +49,7 @@ pub struct StreamedWorld {
 
 impl StreamedWorld {
     pub fn new(bundle: WorldBundle, config: StreamConfig) -> Result<Self, String> {
-        Self::with_budget(bundle, config, None, None)
+        Self::with_budget(bundle, config, None, None, None)
     }
 
     /// Limit resident serialized cell bytes. Decoded scene and GPU memory are separate.
@@ -61,7 +61,7 @@ impl StreamedWorld {
         if max_bytes == 0 {
             return Err("World byte budget must be positive".into());
         }
-        Self::with_budget(bundle, config, Some(max_bytes), None)
+        Self::with_budget(bundle, config, Some(max_bytes), None, None)
     }
 
     /// Limit estimated decoded cell heap bytes. Global, GPU and transient IO memory are excluded.
@@ -73,7 +73,16 @@ impl StreamedWorld {
         if max_bytes == 0 {
             return Err("World memory budget must be positive".into());
         }
-        Self::with_budget(bundle, config, None, Some(max_bytes))
+        Self::with_budget(bundle, config, None, Some(max_bytes), None)
+    }
+
+    /// Stream cells with a fixed set of validated persistent transform overrides.
+    pub fn with_changes(
+        bundle: WorldBundle,
+        config: StreamConfig,
+        changes: crate::WorldChanges,
+    ) -> Result<Self, String> {
+        Self::with_budget(bundle, config, None, None, Some(changes))
     }
 
     fn with_budget(
@@ -81,12 +90,21 @@ impl StreamedWorld {
         config: StreamConfig,
         byte_budget: Option<u64>,
         memory_budget: Option<u64>,
+        changes: Option<crate::WorldChanges>,
     ) -> Result<Self, String> {
+        if let Some(changes) = &changes {
+            changes.validate_catalog(&bundle.catalog)?;
+        }
         let streamer = WorldStreamer::for_catalog(&bundle.catalog, config)?;
         let store = bundle.store;
         let worker_store = store.clone();
+        let worker_catalog = bundle.catalog.clone();
         let loader = WorldLoader::new(config.max_in_flight, move |request| {
-            worker_store.load_with_size(request.cell)
+            let (mut scene, size) = worker_store.load_with_size(request.cell)?;
+            if let Some(changes) = &changes {
+                changes.apply_to_cell(&worker_catalog, request.cell, &mut scene)?;
+            }
+            Ok((scene, size))
         })?;
         Ok(Self {
             global: bundle.global,

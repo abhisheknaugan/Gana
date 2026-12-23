@@ -1409,3 +1409,5 @@ An end-to-end test runs a scene behavior through navigation, applies the agent p
 Streamed worlds expose cumulative request, cancellation, load, unload and failure counts plus p50, p95 and maximum end-to-end latency over the most recent 256 loads.
 
 The traversal benchmark reports recent streaming latency and request counts and verifies its load, unload and update totals against runtime metrics.
+
+Versioned world changes store local transform overrides and apply them when cells load. Overrides must preserve cell ownership and remain within original catalog coverage; larger moves require rebuilding the catalog.

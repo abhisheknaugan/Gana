@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Persistent cell transform overrides",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_changes.rs#persistent_transforms_survive_streaming_and_reject_unsafe_moves"
+          },
+          {
             "name": "Expose world bundle export in the editor",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_store.rs#world_bundle_exports_and_streams_overhanging_hierarchies"
