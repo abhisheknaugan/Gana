@@ -136,6 +136,50 @@ mod tests {
         assert!(world[0].abs() < 1e-5 && world[1].abs() < 1e-5 && (world[2] + 2.).abs() < 1e-5);
     }
     #[test]
+    fn turning_loops_compose_translation_in_rotated_frames() {
+        let skeleton = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let track = |property, end| {
+            AnimationTrack::new(
+                0,
+                property,
+                Interpolation::Linear,
+                vec![
+                    Keyframe::new(
+                        0.,
+                        match property {
+                            TrackProperty::Rotation => [0., 0., 0., 1.],
+                            _ => [0.; 4],
+                        },
+                    ),
+                    Keyframe::new(1., end),
+                ],
+            )
+            .unwrap()
+        };
+        let clip = AnimationClip::new(
+            "turning walk".into(),
+            1,
+            vec![
+                track(TrackProperty::Translation, [1., 0., 0., 0.]),
+                track(TrackProperty::Rotation, [0., half, 0., half]),
+            ],
+        )
+        .unwrap();
+        let forward = root_motion(&clip, &skeleton, 0, 0., 2., true).unwrap();
+        assert!((forward.translation[0] - 1.).abs() < 1e-5);
+        assert!((forward.translation[2] + 1.).abs() < 1e-5);
+        let reverse = root_motion(&clip, &skeleton, 0, 2., 0., true).unwrap();
+        let identity = forward.compose(reverse);
+        assert!(identity.translation.iter().all(|v| v.abs() < 1e-5));
+        assert!((identity.rotation.xyzw()[3].abs() - 1.).abs() < 1e-5);
+    }
+    #[test]
     fn stationary_rotated_root_has_exact_identity_motion() {
         let skeleton = Skeleton::new(vec![Joint {
             name: "root".into(),
