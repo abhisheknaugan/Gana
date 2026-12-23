@@ -46,6 +46,7 @@ impl WorldChangeLayer {
 
 /// An ordered stack of patches over a base world change set.
 /// Changes to the stack are atomic and reject invalid downstream dependencies.
+#[derive(Clone)]
 pub struct WorldChangeLayers {
     base: WorldChanges,
     layers: Vec<WorldChangeLayer>,

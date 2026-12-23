@@ -580,6 +580,18 @@ mod tests {
         )
         .unwrap();
         let mut live_history = WorldChangeHistory::new(4).unwrap();
+        let empty_layers = crate::WorldChangeLayers::new(WorldChanges::default(), &bundle).unwrap();
+        live.replace_world_layers(&empty_layers, &layers, &mut live_history)
+            .unwrap();
+        assert_eq!(
+            live.persistent_changes().unwrap().encode().unwrap(),
+            layers.resolved().encode().unwrap()
+        );
+        assert!(live
+            .replace_world_layers(&empty_layers, &layers, &mut live_history)
+            .is_err());
+        live.replace_world_layers(&layers, &empty_layers, &mut live_history)
+            .unwrap();
         live.edit_world_transforms(&mut live_history, &[(first, 1, moved.clone())])
             .unwrap();
         live.update([1., 1.]).unwrap();

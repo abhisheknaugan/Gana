@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Live world layer replacement",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_change_apply.rs#replace_world_layers"
+          },
+          {
             "name": "Versioned world layer documents",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_layers.rs#decode"

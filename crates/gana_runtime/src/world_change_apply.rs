@@ -1,5 +1,8 @@
 use super::StreamedWorld;
-use crate::{PreparedWorldPatch, StreamAction, WorldChangeHistory, WorldChangePatch, WorldChanges};
+use crate::{
+    PreparedWorldPatch, StreamAction, WorldChangeHistory, WorldChangeLayers, WorldChangePatch,
+    WorldChanges,
+};
 use gana_core::{CellCoord, Transform};
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -25,6 +28,31 @@ impl StreamedWorld {
     ) -> Result<(), String> {
         let changes = WorldChanges::load(path)?;
         self.replace_changes(changes)?;
+        history.clear();
+        Ok(())
+    }
+
+    /// Replace a layer stack only when its previous result matches the live world.
+    /// Failed validation leaves the live world and history unchanged.
+    pub fn replace_world_layers(
+        &mut self,
+        previous: &WorldChangeLayers,
+        next: &WorldChangeLayers,
+        history: &mut WorldChangeHistory,
+    ) -> Result<(), String> {
+        let current = self.changes.as_deref();
+        let matches = current.map_or_else(
+            || previous.resolved() == &WorldChanges::default(),
+            |changes| changes == previous.resolved(),
+        );
+        if !matches {
+            return Err("World changed after layer resolution".into());
+        }
+        let affected = previous.resolved().differing_cells(next.resolved());
+        if affected.is_empty() {
+            return Ok(());
+        }
+        self.replace_changes_selected(next.resolved().clone(), Some(affected))?;
         history.clear();
         Ok(())
     }
