@@ -1273,3 +1273,5 @@ Keying a facial expression creates a session take with a copied skeletal clip an
 Morph animation documents store named channels, interpolation and tangents. Loading reorders channels to the destination target names and rejects incompatible rigs.
 
 CharacterTake packages a skeleton-bound clip and optional named morph animation in a bounded versioned document. Both parts are validated before preview import.
+
+CharacterTake samples skeletal and morph tracks together, holding the shorter track at its final key. The take duration is the maximum track duration.

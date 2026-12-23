@@ -3604,6 +3604,11 @@
         "name": "Facial animation",
         "checks": [
           {
+            "name": "Sample combined character takes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/character_take.rs#take_samples_longer_morph_and_holds_skeletal_end"
+          },
+          {
             "name": "Exchange combined character takes",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#character_take_document_preserves_skeletal_and_facial_tracks"
