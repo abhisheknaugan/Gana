@@ -1109,3 +1109,5 @@ morph_and_skin_vertices applies facial morphs in bind space before the skeletal 
 FacialAnimator accepts imported default weights and can fade back to them when playback stops.
 
 FacialAnimator::seek supports clip scrubbing, wrapping looping clips and clamping one-shot clips. Seeking cancels a fade and preserves expression overrides.
+
+Run cargo run -p gana_runtime --example facial_animation to scrub a named facial clip and apply its weights through the morph and skinning pipeline.
