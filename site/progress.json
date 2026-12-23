@@ -1441,6 +1441,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Provide OpenGL instance buffer device",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_instance_device.rs#gl_device_preserves_buffers_on_resize_and_allocation_failure"
+          },
+          {
             "name": "Recover scene vegetation device submission failures",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_vegetation.rs#device_failure_retries_scene_uploads"

@@ -1549,3 +1549,5 @@ InstanceBufferDevice defines prefix-preserving resize, writes and idempotent rem
 submit_instance_updates validates packed packets before device calls and removes obsolete buffers before allocating replacements. Device errors can leave partial submissions.
 
 SceneVegetation::update_and_submit packs and submits saved scene bindings through the device contract. Failed submissions trigger full resynchronization on retry.
+
+GlInstanceDevice accepts OpenGL 3.1 entry points from a current context. It preserves buffer prefixes on resize and retains old buffers on allocation failure. Tests use a mock GL API; a real context is still needed to validate driver behavior.

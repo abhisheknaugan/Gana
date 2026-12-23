@@ -27,6 +27,7 @@ mod facial;
 mod foot_lock;
 mod foot_plant;
 mod fragments;
+mod gl_instance_device;
 mod graph;
 mod graph_io;
 mod headless;
@@ -157,6 +158,7 @@ pub use foot_plant::{
     FootPlantSettings, FootPlantStatus, TerrainPlantFrame, TerrainPosePlantFrame,
 };
 pub use fragments::{FragmentAssembler, Fragmenter};
+pub use gl_instance_device::{GlInstanceApi, GlInstanceDevice};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
     Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
