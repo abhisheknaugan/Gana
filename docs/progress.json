@@ -3277,6 +3277,11 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Import and export vegetation density as PGM",
+            "status": "done",
+            "evidence": "crates/gana_core/src/vegetation_density.rs#pgm_masks_round_trip_and_validate_binary_samples"
+          },
+          {
             "name": "Invalidate streamed vegetation on density undo and redo",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_vegetation.rs#density_undo_redo_regenerates_the_same_placements"

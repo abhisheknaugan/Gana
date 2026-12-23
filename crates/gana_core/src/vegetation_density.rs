@@ -310,6 +310,80 @@ impl VegetationDensityMap {
         Ok(text)
     }
 
+    /// Export an 8-bit binary PGM. World coordinates are supplied separately on import.
+    pub fn encode_pgm(&self) -> Vec<u8> {
+        let mut bytes = format!("P5\n{} {}\n255\n", self.width, self.depth).into_bytes();
+        bytes.extend_from_slice(&self.samples);
+        bytes
+    }
+
+    /// Import a binary PGM with 8-bit or 16-bit samples into the requested world grid.
+    pub fn decode_pgm(bytes: &[u8], origin: [f64; 2], spacing: f64) -> Result<Self, String> {
+        let invalid = || "Invalid binary PGM vegetation mask".to_string();
+        let mut pos = 0;
+        let mut tokens = Vec::new();
+        while tokens.len() < 4 {
+            while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
+            if pos >= bytes.len() || pos > 4096 {
+                return Err(invalid());
+            }
+            if bytes[pos] == b'#' {
+                while pos < bytes.len() && bytes[pos] != b'\n' && pos <= 4096 {
+                    pos += 1;
+                }
+                continue;
+            }
+            let start = pos;
+            while pos < bytes.len()
+                && !bytes[pos].is_ascii_whitespace()
+                && bytes[pos] != b'#'
+                && pos <= 4096
+            {
+                pos += 1;
+            }
+            if start == pos || pos > 4096 {
+                return Err(invalid());
+            }
+            tokens.push(std::str::from_utf8(&bytes[start..pos]).map_err(|_| invalid())?);
+        }
+        if tokens[0] != "P5" || pos >= bytes.len() || !bytes[pos].is_ascii_whitespace() {
+            return Err(invalid());
+        }
+        if bytes[pos] == b'\r' && bytes.get(pos + 1) == Some(&b'\n') {
+            pos += 1;
+        }
+        pos += 1;
+        let width: usize = tokens[1].parse().map_err(|_| invalid())?;
+        let depth: usize = tokens[2].parse().map_err(|_| invalid())?;
+        let max: u32 = tokens[3].parse().map_err(|_| invalid())?;
+        let count = width
+            .checked_mul(depth)
+            .filter(|n| *n <= MAX_SAMPLES)
+            .ok_or_else(invalid)?;
+        if width < 2 || depth < 2 || !(1..=65535).contains(&max) {
+            return Err(invalid());
+        }
+        let stride = if max < 256 { 1 } else { 2 };
+        if bytes.len() - pos != count * stride {
+            return Err(invalid());
+        }
+        let mut samples = Vec::with_capacity(count);
+        for sample in bytes[pos..].chunks_exact(stride) {
+            let value = if stride == 1 {
+                u32::from(sample[0])
+            } else {
+                u32::from(u16::from_be_bytes([sample[0], sample[1]]))
+            };
+            if value > max {
+                return Err(invalid());
+            }
+            samples.push(((value * 255 + max / 2) / max) as u8);
+        }
+        Self::new(origin, spacing, width, depth, samples)
+    }
+
     pub fn save(&self, path: &Path) -> Result<(), String> {
         crate::scene_io::save_text(path, &self.encode()?)
     }
@@ -392,6 +466,22 @@ mod tests {
             "gana-vegetation-density 1\ngrid 0 0 1 999999999 999999999\n"
         )
         .is_err());
+    }
+
+    #[test]
+    fn pgm_masks_round_trip_and_validate_binary_samples() {
+        let map = VegetationDensityMap::new([-2., 3.], 2., 2, 2, vec![10, 32, 0, 255]).unwrap();
+        assert_eq!(
+            VegetationDensityMap::decode_pgm(&map.encode_pgm(), [-2., 3.], 2.).unwrap(),
+            map
+        );
+        let mut wide = b"P5\n# mask\n2 2\n65535\n".to_vec();
+        wide.extend_from_slice(&[0, 0, 128, 0, 255, 255, 0, 10]);
+        let decoded = VegetationDensityMap::decode_pgm(&wide, [0., 0.], 1.).unwrap();
+        assert_eq!(decoded.samples, vec![0, 128, 255, 0]);
+        wide.pop();
+        assert!(VegetationDensityMap::decode_pgm(&wide, [0., 0.], 1.).is_err());
+        assert!(VegetationDensityMap::decode_pgm(b"P5\n999999999 2\n255\n", [0., 0.], 1.).is_err());
     }
 
     #[test]

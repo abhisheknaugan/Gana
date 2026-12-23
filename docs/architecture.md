@@ -1535,3 +1535,5 @@ VegetationDensityEdit records changed samples and interpolation bounds. Undo and
 VegetationDensityHistory limits retained strokes and changed samples. It discards redo on a new stroke and rejects oversized strokes without changing the map.
 
 SceneVegetation connects bounded density history to targeted chunk invalidation for painting, undo and redo.
+
+VegetationDensityMap exchanges binary PGM masks with 8-bit and 16-bit inputs. Import takes explicit world origin and spacing and validates sample counts and ranges.
