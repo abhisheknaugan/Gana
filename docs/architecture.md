@@ -1013,3 +1013,5 @@ Idle client keepalives carry transport acknowledgments and refresh the server se
 Explicit player removal releases the session slot and removes the character without waiting for reconnect expiry.
 
 MultiplayerRunner uses the fixed clock to bound catch-up work and returns each simulated tick's results.
+
+The server replaces an unsent local player snapshot with the newest one, keeping the best-effort queue bounded under load.

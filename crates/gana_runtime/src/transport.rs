@@ -146,6 +146,7 @@ pub struct DatagramPeer {
     next_receive: u64,
     pending: VecDeque<Pending>,
     unreliable: VecDeque<Vec<u8>>,
+    latest_unreliable: BTreeMap<u64, Vec<u8>>,
     sent: VecDeque<Sent>,
     reorder: BTreeMap<u64, Vec<u8>>,
     ack_dirty: bool,
@@ -166,6 +167,7 @@ impl DatagramPeer {
             next_receive: 0,
             pending: VecDeque::new(),
             unreliable: VecDeque::new(),
+            latest_unreliable: BTreeMap::new(),
             sent: VecDeque::new(),
             reorder: BTreeMap::new(),
             ack_dirty: false,
@@ -208,7 +210,18 @@ impl DatagramPeer {
     }
     /// Whether another best-effort message can be queued.
     pub fn unreliable_available(&self) -> bool {
-        !self.failed && self.unreliable.len() < WINDOW
+        !self.failed && self.unreliable.len() + self.latest_unreliable.len() < WINDOW
+    }
+    /// Replace an unsent best-effort message for this stream.
+    pub fn queue_latest_unreliable(&mut self, stream: u64, data: &[u8]) -> Result<(), String> {
+        if self.failed
+            || data.len() > MAX_PAYLOAD
+            || (!self.latest_unreliable.contains_key(&stream) && !self.unreliable_available())
+        {
+            return Err("Unreliable send queue unavailable".into());
+        }
+        self.latest_unreliable.insert(stream, data.to_vec());
+        Ok(())
     }
     fn time(&mut self, now: f64) -> Result<(), String> {
         if !now.is_finite() || now < 0. || self.last_time.is_some_and(|t| now < t) {
@@ -275,6 +288,9 @@ impl DatagramPeer {
                 time: now,
             });
             return Ok(Some(packet));
+        }
+        if let Some((_, data)) = self.latest_unreliable.pop_first() {
+            return Ok(Some(self.encode(Kind::Unreliable, 0, &data).1));
         }
         if let Some(data) = self.unreliable.pop_front() {
             return Ok(Some(self.encode(Kind::Unreliable, 0, &data).1));
@@ -414,6 +430,27 @@ impl DatagramSocket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn latest_unreliable_replaces_stale_data_even_when_full() {
+        let mut sender = DatagramPeer::new(7).unwrap();
+        let mut receiver = DatagramPeer::new(7).unwrap();
+        sender.queue_latest_unreliable(0, b"old").unwrap();
+        for _ in 1..WINDOW {
+            sender.queue_unreliable(b"other").unwrap();
+        }
+        assert!(sender.queue_latest_unreliable(1, b"full").is_err());
+        sender.queue_latest_unreliable(0, b"new").unwrap();
+        let packet = sender.poll_send(0.).unwrap().unwrap();
+        assert_eq!(
+            receiver.receive(&packet, 0.).unwrap(),
+            [Delivery::Unreliable(b"new".to_vec())]
+        );
+        let packet = sender.poll_send(0.).unwrap().unwrap();
+        assert_eq!(
+            receiver.receive(&packet, 0.).unwrap(),
+            [Delivery::Unreliable(b"other".to_vec())]
+        );
+    }
     #[test]
     fn reliable_window_stops_growth_behind_a_missing_message() {
         let mut a = DatagramPeer::new(1).unwrap();

@@ -84,6 +84,16 @@ impl ServerPeers {
     pub fn queue_unreliable(&mut self, key: ConnectionKey, data: &[u8]) -> Result<(), String> {
         self.peer_mut(key)?.transport.queue_unreliable(data)
     }
+    pub fn queue_latest_unreliable(
+        &mut self,
+        key: ConnectionKey,
+        stream: u64,
+        data: &[u8],
+    ) -> Result<(), String> {
+        self.peer_mut(key)?
+            .transport
+            .queue_latest_unreliable(stream, data)
+    }
 
     /// Inspect transport counters for the current connection generation.
     pub fn peer_stats(&self, key: ConnectionKey) -> Result<crate::NetworkStats, String> {

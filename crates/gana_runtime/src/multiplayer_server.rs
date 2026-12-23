@@ -197,7 +197,7 @@ impl MultiplayerServer {
             if let Some(&key) = self.connections.get(id) {
                 if self
                     .peers
-                    .queue_unreliable(key, &snapshot.encode()?)
+                    .queue_latest_unreliable(key, 0, &snapshot.encode()?)
                     .is_err()
                 {
                     dropped_snapshots += 1;

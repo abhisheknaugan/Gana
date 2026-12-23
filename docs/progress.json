@@ -4114,6 +4114,11 @@
             "evidence": "crates/gana_runtime/src/transport.rs#reliable_survives_loss_reordering_and_ack_loss"
           },
           {
+            "name": "Coalesce unsent authoritative snapshots",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/transport.rs#latest_unreliable_replaces_stale_data_even_when_full"
+          },
+          {
             "name": "Implement, test and document Network transport",
             "status": "todo"
           }

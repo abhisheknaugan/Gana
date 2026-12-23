@@ -344,3 +344,5 @@ Call MultiplayerServer::remove_player after a verified logout to release the slo
 Wrap the server in MultiplayerRunner to advance at 60 Hz with bounded catch-up. Poll networking separately and inspect the returned tick events and dropped time.
 
 The loopback prediction test demonstrates sending predicted inputs and reconciling returned authoritative snapshots.
+
+A delayed server poll sends the latest queued player snapshot instead of every intermediate snapshot.
