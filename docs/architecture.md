@@ -1177,3 +1177,5 @@ Character preview saves and loads .gana-events lists. Loading validates the comp
 Event renaming preserves the event time and participates in shared preview undo. Removing a session take prunes its event history and updates remaining clip references.
 
 Preview navigation distinguishes equal-time events. Move retimes the selected event to the playhead and records the change in undo history.
+
+Clicking a preview timeline event marker selects and seeks to its event. Repeated clicks cycle events sharing the same marker pixel.

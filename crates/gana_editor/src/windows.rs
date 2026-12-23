@@ -5513,6 +5513,25 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
+                let picked = e
+                    .character_preview
+                    .as_mut()
+                    .unwrap()
+                    .pick_event_marker(w, h, x, y);
+                match picked {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        KillTimer(hwnd, 6);
+                        invalidate(hwnd);
+                        return true;
+                    }
+                    Err(error) => {
+                        KillTimer(hwnd, 6);
+                        e.character_preview.as_mut().unwrap().view.status = error;
+                        invalidate(hwnd);
+                        return true;
+                    }
+                }
                 if let Some(action) = crate::character_preview::event_file_control_at(w, h, x, y) {
                     let preview = e.character_preview.as_mut().unwrap();
                     if action >= 2 {

@@ -296,3 +296,5 @@ Save events and Load events in character preview write and read .gana-events fil
 Rename or F2 edits the first event at the playhead. Enter commits the name and Esc cancels. Event time is preserved.
 
 Prev/Next event select individual events, including events at the same time. The selected marker is highlighted. Seek to a new time and choose Move or press M to retime the selected event. Rename and Remove operate on the selected event at the playhead when times overlap.
+
+Click the small event markers above the character timeline to select and seek to an event. Repeated clicks on a shared marker cycle through its events.

@@ -200,6 +200,50 @@ impl CharacterPreview {
         self.selected_event
     }
 
+    /// Select a timeline marker. Repeated clicks cycle events sharing a pixel.
+    pub fn pick_event_marker(
+        &mut self,
+        width: i32,
+        height: i32,
+        x: i32,
+        y: i32,
+    ) -> Result<bool, String> {
+        let (left, top, span, _) = timeline_rect(width, height);
+        let duration = self.timeline().1;
+        if duration <= 0. || y < top - 11 || y >= top || x < left - 4 || x > left + span + 4 {
+            return Ok(false);
+        }
+        let pixel = |event: &AnimationEvent| {
+            left + (f64::from(span) * (f64::from(event.time) / duration).clamp(0., 1.)).round()
+                as i32
+        };
+        let events = self.events();
+        let Some((nearest, _)) = events
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (i, (pixel(e) - x).abs()))
+            .filter(|(_, distance)| *distance <= 4)
+            .min_by_key(|(_, distance)| *distance)
+        else {
+            return Ok(false);
+        };
+        let marker = pixel(&events[nearest]);
+        let target = events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| pixel(e) == marker)
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        let index = self
+            .selected_event
+            .and_then(|i| target.iter().position(|&n| n == i))
+            .map_or(target[0], |i| target[(i + 1) % target.len()]);
+        let time = events[index].time;
+        self.seek(f64::from(time))?;
+        self.selected_event = Some(index);
+        Ok(true)
+    }
+
     fn event_at_playhead(&self) -> Option<usize> {
         let matches = |event: &AnimationEvent| (f64::from(event.time) - self.time).abs() < 0.00001;
         self.selected_event
@@ -1067,6 +1111,38 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clicking_overlapping_event_markers_cycles_selection() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let time = (preview.timeline().1 * 0.5) as f32;
+        preview
+            .set_event_document(
+                &AnimationEventDocument::new(vec![
+                    AnimationEvent {
+                        time,
+                        name: "a".into(),
+                    },
+                    AnimationEvent {
+                        time,
+                        name: "b".into(),
+                    },
+                ])
+                .unwrap(),
+            )
+            .unwrap();
+        let (x, y, width, _) = timeline_rect(1000, 700);
+        let marker = x + (f64::from(width) * 0.5).round() as i32;
+        assert!(!preview.pick_event_marker(1000, 700, marker, y + 1).unwrap());
+        assert!(preview.pick_event_marker(1000, 700, marker, y - 5).unwrap());
+        assert_eq!(preview.selected_event(), Some(0));
+        assert!(preview.pick_event_marker(1000, 700, marker, y - 5).unwrap());
+        assert_eq!(preview.selected_event(), Some(1));
+        assert!(preview.pick_event_marker(1000, 700, marker, y - 5).unwrap());
+        assert_eq!(preview.selected_event(), Some(0));
+    }
     #[test]
     fn duplicate_events_can_be_selected_and_retimed_individually() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

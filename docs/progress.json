@@ -3258,6 +3258,11 @@
         "name": "Animation events",
         "checks": [
           {
+            "name": "Pick animation events on the preview timeline",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#clicking_overlapping_event_markers_cycles_selection"
+          },
+          {
             "name": "Select and retime individual preview events",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#duplicate_events_can_be_selected_and_retimed_individually"
