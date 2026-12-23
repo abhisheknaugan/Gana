@@ -17,6 +17,16 @@ class CaptureTests(unittest.TestCase):
             path.write_bytes(data)
             return reader(path)
 
+    def test_reference_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hdr, display = (Path(directory) / name for name in ("input.pfm", "output.ppm"))
+            write_pfm(hdr, Capture(1, 1, array("f", [0.1, 0.2, 1])))
+            command = [sys.executable, str(Path(__file__).with_name("make_render_reference.py")), str(hdr)]
+            self.assertEqual(subprocess.run(command + [str(display)], capture_output=True).returncode, 0)
+            self.assertLessEqual(compare_captures(read_pfm(hdr), read_ppm(display))["max_error"], 0.5 / 255 + 1e-7)
+            self.assertEqual(subprocess.run(command + [str(hdr)], capture_output=True).returncode, 2)
+            self.assertEqual(subprocess.run(command + [str(display), "--exposure", "nan"], capture_output=True).returncode, 2)
+
     def test_generated_fixture_pairs(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "fixtures"
