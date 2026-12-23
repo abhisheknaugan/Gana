@@ -35,6 +35,7 @@ mod terrain;
 mod terrain_sampling;
 mod texture;
 mod vegetation;
+mod vegetation_profile;
 mod water;
 mod world_catalog;
 mod world_cells;
@@ -84,9 +85,10 @@ pub use terrain::{
 pub use terrain_sampling::TerrainSurfaceIndex;
 pub use texture::{Texture, TextureUsage, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 pub use vegetation::{
-    scatter_vegetation, VegetationInstance, VegetationRegion, VegetationSettings,
+    scatter_vegetation, VegetationInstance, VegetationLod, VegetationRegion, VegetationSettings,
     VegetationSpecies, VegetationSurface,
 };
+pub use vegetation_profile::VegetationProfile;
 pub use water::{water_mesh, water_mesh_id, water_wave_mesh, WaterHit, WaterSurfaceIndex};
 pub use world_catalog::WorldCellCatalog;
 pub use world_cells::WorldSceneCells;

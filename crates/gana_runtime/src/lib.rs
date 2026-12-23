@@ -89,6 +89,7 @@ mod timeline;
 mod transport;
 mod ui;
 mod ui_io;
+mod vegetation_stream;
 mod virtual_texture;
 mod waypoints;
 mod world_change_audit;
@@ -236,6 +237,7 @@ pub use timeline::{cinematic_marker_id, CinematicTimeline, TimelineEvent, Timeli
 pub use transport::{DatagramPeer, DatagramSocket, Delivery};
 pub use ui::{UiContent, UiDraw, UiEvent, UiInput, UiLayout, UiLength, UiNode, UiRect, UiTree};
 pub use ui_io::UiDocument;
+pub use vegetation_stream::{VegetationStream, VegetationUpdate};
 pub use virtual_texture::{PageInstall, TexturePage, VirtualTextureCache, VirtualTextureInfo};
 pub use waypoints::{
     RouteCheckpoint, RouteGoal, RouteMode, RouteTransition, Waypoint, WaypointRoute,

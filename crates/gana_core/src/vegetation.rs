@@ -34,6 +34,8 @@ pub struct VegetationSurface {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VegetationInstance {
+    /// Stable global candidate coordinates.
+    pub site: [i32; 2],
     pub species: u32,
     pub position: [f64; 3],
     pub yaw_degrees: f64,
@@ -170,6 +172,7 @@ pub fn scatter_vegetation(
             let scale = selected.scale[0]
                 + (selected.scale[1] - selected.scale[0]) * unit(hash(settings.seed, x, z, 6));
             result.push(VegetationInstance {
+                site: [x as i32, z as i32],
                 species: selected.id,
                 position: [px, hit.height, pz],
                 yaw_degrees: 360. * unit(hash(settings.seed, x, z, 7)),
@@ -178,6 +181,130 @@ pub fn scatter_vegetation(
         }
     }
     Ok(result)
+}
+
+/// Distance-based density reduction with stable per-site selection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegetationLod {
+    near: f64,
+    sparse: f64,
+    end: f64,
+    sparse_density: f64,
+    seed: u64,
+}
+
+impl VegetationLod {
+    pub fn new(
+        near: f64,
+        sparse: f64,
+        end: f64,
+        sparse_density: f64,
+        seed: u64,
+    ) -> Result<Self, String> {
+        if ![near, sparse, end, sparse_density]
+            .iter()
+            .all(|v| v.is_finite())
+            || near < 0.
+            || sparse <= near
+            || end <= sparse
+            || !(0. ..=1.).contains(&sparse_density)
+        {
+            return Err("Invalid vegetation detail distances".into());
+        }
+        Ok(Self {
+            near,
+            sparse,
+            end,
+            sparse_density,
+            seed,
+        })
+    }
+
+    pub fn parameters(&self) -> ([f64; 3], f64, u64) {
+        (
+            [self.near, self.sparse, self.end],
+            self.sparse_density,
+            self.seed,
+        )
+    }
+
+    pub fn max_distance(&self) -> f64 {
+        self.end
+    }
+
+    /// Return the stable retention probability for the closest observer.
+    pub fn density_at(&self, position: [f64; 2], observers: &[[f64; 2]]) -> Result<f64, String> {
+        if observers.is_empty()
+            || observers.len() > 64
+            || !position
+                .iter()
+                .chain(observers.iter().flatten())
+                .all(|v| v.is_finite())
+        {
+            return Err("Invalid vegetation observers".into());
+        }
+        Ok(self.density_unchecked(position, observers))
+    }
+
+    fn density_unchecked(&self, position: [f64; 2], observers: &[[f64; 2]]) -> f64 {
+        let distance = observers
+            .iter()
+            .map(|p| (p[0] - position[0]).hypot(p[1] - position[1]))
+            .fold(f64::INFINITY, f64::min);
+        let smooth = |t: f64| {
+            let t = t.clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        if distance <= self.near {
+            1.
+        } else if distance < self.sparse {
+            1. + (self.sparse_density - 1.)
+                * smooth((distance - self.near) / (self.sparse - self.near))
+        } else {
+            self.sparse_density * (1. - smooth((distance - self.sparse) / (self.end - self.sparse)))
+        }
+    }
+
+    /// A site never changes its random threshold as the observer moves.
+    pub fn visible(
+        &self,
+        instance: &VegetationInstance,
+        observers: &[[f64; 2]],
+    ) -> Result<bool, String> {
+        let density = self.density_at([instance.position[0], instance.position[2]], observers)?;
+        let threshold = unit(hash(
+            self.seed,
+            i64::from(instance.site[0]),
+            i64::from(instance.site[1]),
+            8,
+        ));
+        Ok(threshold < density)
+    }
+    /// Filter a collection while validating the observer list only once.
+    pub fn filter<'a>(
+        &self,
+        instances: impl IntoIterator<Item = &'a VegetationInstance>,
+        observers: &[[f64; 2]],
+    ) -> Result<Vec<VegetationInstance>, String> {
+        self.density_at([0., 0.], observers)?;
+        let mut result = Vec::new();
+        for instance in instances {
+            let position = [instance.position[0], instance.position[2]];
+            if !position.iter().all(|v| v.is_finite()) {
+                return Err("Invalid vegetation position".into());
+            }
+            let threshold = unit(hash(
+                self.seed,
+                i64::from(instance.site[0]),
+                i64::from(instance.site[1]),
+                8,
+            ));
+            if threshold < self.density_unchecked(position, observers) {
+                result.push(*instance);
+            }
+        }
+        Ok(result)
+    }
 }
 
 #[cfg(test)]
@@ -212,6 +339,50 @@ mod tests {
             normal: [0., 1., 0.],
             density: 1.,
         }))
+    }
+
+    #[test]
+    fn detail_density_is_monotonic_and_stable_across_observers() {
+        let lod = VegetationLod::new(10., 30., 50., 0.25, 9).unwrap();
+        assert_eq!(lod.density_at([0., 0.], &[[0., 0.]]).unwrap(), 1.);
+        assert_eq!(lod.density_at([0., 0.], &[[30., 0.]]).unwrap(), 0.25);
+        assert_eq!(lod.density_at([0., 0.], &[[50., 0.]]).unwrap(), 0.);
+        assert_eq!(
+            lod.density_at([0., 0.], &[[50., 0.], [0., 0.]]).unwrap(),
+            1.
+        );
+        for i in 0..100 {
+            let item = VegetationInstance {
+                site: [i, 0],
+                species: 1,
+                position: [0.; 3],
+                yaw_degrees: 0.,
+                scale: 1.,
+            };
+            let near = lod.visible(&item, &[[10., 0.]]).unwrap();
+            let mid = lod.visible(&item, &[[30., 0.]]).unwrap();
+            let far = lod.visible(&item, &[[40., 0.]]).unwrap();
+            assert!(near && (!far || mid));
+            assert!(!lod.visible(&item, &[[50., 0.]]).unwrap());
+        }
+        let items: Vec<_> = (0..100)
+            .map(|i| VegetationInstance {
+                site: [i, 0],
+                species: 1,
+                position: [0.; 3],
+                yaw_degrees: 0.,
+                scale: 1.,
+            })
+            .collect();
+        let filtered = lod.filter(&items, &[[30., 0.]]).unwrap();
+        let expected: Vec<_> = items
+            .iter()
+            .copied()
+            .filter(|item| lod.visible(item, &[[30., 0.]]).unwrap())
+            .collect();
+        assert_eq!(filtered, expected);
+        assert!(VegetationLod::new(10., 10., 50., 0.5, 0).is_err());
+        assert!(lod.density_at([0., 0.], &[]).is_err());
     }
 
     #[test]

@@ -479,3 +479,5 @@ A typed client endpoint now connects command submission, snapshot reception and 
 The Windows viewport caches validated world transforms for unchanged poses and hierarchy. Pose changes update affected descendants; structural changes rebuild the hierarchy.
 
 The core can scatter weighted vegetation species in deterministic global grid regions using slope and density masks. TerrainSurfaceIndex reuses terrain transforms for repeated sampling. Scene authoring and runtime vegetation streaming remain open.
+
+Vegetation profiles preserve scatter and distance settings. The runtime streams bounded CPU chunks around observers and selects stable distance-based subsets. Terrain changes require explicit invalidation. GPU rendering and automatic terrain invalidation remain open.

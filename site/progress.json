@@ -1932,6 +1932,11 @@
         "name": "Vegetation placement",
         "checks": [
           {
+            "name": "Persist reusable vegetation profiles",
+            "status": "done",
+            "evidence": "crates/gana_core/src/vegetation_profile.rs#VegetationProfile"
+          },
+          {
             "name": "Generate deterministic chunk vegetation with density and slope masks",
             "status": "done",
             "evidence": "crates/gana_core/src/vegetation.rs#scatter_vegetation"
@@ -3271,6 +3276,21 @@
       {
         "name": "Vegetation scaling",
         "checks": [
+          {
+            "name": "Select stable distance-based vegetation density",
+            "status": "done",
+            "evidence": "crates/gana_core/src/vegetation.rs#VegetationLod"
+          },
+          {
+            "name": "Stream bounded deterministic vegetation chunks",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/vegetation_stream.rs#VegetationStream"
+          },
+          {
+            "name": "Filter resident vegetation with shared observer validation",
+            "status": "done",
+            "evidence": "crates/gana_core/src/vegetation.rs#filter"
+          },
           {
             "name": "Implement, test and document Vegetation scaling",
             "status": "todo"

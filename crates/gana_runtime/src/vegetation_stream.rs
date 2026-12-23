@@ -1,0 +1,343 @@
+use gana_core::{
+    scatter_vegetation, VegetationInstance, VegetationLod, VegetationProfile, VegetationRegion,
+    VegetationSettings, VegetationSpecies, VegetationSurface,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Changes made to the resident vegetation cache by an update.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct VegetationUpdate {
+    pub loaded: Vec<[i32; 2]>,
+    pub unloaded: Vec<[i32; 2]>,
+}
+
+/// Bounded, deterministic CPU-side vegetation residency around world observers.
+pub struct VegetationStream {
+    settings: VegetationSettings,
+    species: Vec<VegetationSpecies>,
+    lod: VegetationLod,
+    sites_per_chunk: i32,
+    max_chunks: usize,
+    chunks: BTreeMap<[i32; 2], Vec<VegetationInstance>>,
+}
+
+impl VegetationStream {
+    pub fn new(
+        settings: VegetationSettings,
+        species: Vec<VegetationSpecies>,
+        lod: VegetationLod,
+        sites_per_chunk: i32,
+        max_chunks: usize,
+    ) -> Result<Self, String> {
+        if !(1..=256).contains(&sites_per_chunk)
+            || !(1..=4096).contains(&max_chunks)
+            || (sites_per_chunk as usize).pow(2).saturating_mul(max_chunks) > 4_000_000
+        {
+            return Err("Invalid vegetation residency limits".into());
+        }
+        scatter_vegetation(
+            settings,
+            VegetationRegion {
+                min: [0, 0],
+                max: [0, 0],
+            },
+            &species,
+            |_, _| Ok(None),
+        )?;
+        Ok(Self {
+            settings,
+            species,
+            lod,
+            sites_per_chunk,
+            max_chunks,
+            chunks: BTreeMap::new(),
+        })
+    }
+
+    pub fn from_profile(
+        profile: &VegetationProfile,
+        sites_per_chunk: i32,
+        max_chunks: usize,
+    ) -> Result<Self, String> {
+        Self::new(
+            profile.settings(),
+            profile.species().to_vec(),
+            profile.lod(),
+            sites_per_chunk,
+            max_chunks,
+        )
+    }
+
+    pub fn profile(&self) -> Result<VegetationProfile, String> {
+        VegetationProfile::new(self.settings, self.species.clone(), self.lod)
+    }
+
+    fn region(&self, chunk: [i32; 2]) -> Result<VegetationRegion, String> {
+        let mut min = [0; 2];
+        let mut max = [0; 2];
+        for axis in 0..2 {
+            min[axis] = chunk[axis]
+                .checked_mul(self.sites_per_chunk)
+                .ok_or("Vegetation coordinate overflow")?;
+            max[axis] = min[axis]
+                .checked_add(self.sites_per_chunk)
+                .ok_or("Vegetation coordinate overflow")?;
+        }
+        Ok(VegetationRegion { min, max })
+    }
+
+    /// Generate missing chunks before changing residency. Sampling errors leave the cache intact.
+    pub fn update(
+        &mut self,
+        observers: &[[f64; 2]],
+        mut surface: impl FnMut(f64, f64) -> Result<Option<VegetationSurface>, String>,
+    ) -> Result<VegetationUpdate, String> {
+        if observers.is_empty()
+            || observers.len() > 64
+            || !observers.iter().flatten().all(|v| v.is_finite())
+        {
+            return Err("Invalid vegetation observers".into());
+        }
+        let size = f64::from(self.sites_per_chunk) * self.settings.spacing;
+        let radius = self.lod.max_distance();
+        let mut candidates = BTreeMap::<[i32; 2], f64>::new();
+        for observer in observers {
+            let mut lo = [0; 2];
+            let mut hi = [0; 2];
+            for axis in 0..2 {
+                let a = ((observer[axis] - radius) / size).floor();
+                let b = ((observer[axis] + radius) / size).floor();
+                if !a.is_finite()
+                    || !b.is_finite()
+                    || a < f64::from(i32::MIN)
+                    || b > f64::from(i32::MAX)
+                {
+                    return Err("Vegetation coordinate overflow".into());
+                }
+                lo[axis] = a as i32;
+                hi[axis] = b as i32;
+            }
+            let width = i64::from(hi[0]) - i64::from(lo[0]) + 1;
+            let depth = i64::from(hi[1]) - i64::from(lo[1]) + 1;
+            if width.checked_mul(depth).is_none_or(|n| n > 65_536) {
+                return Err("Vegetation search area is too large".into());
+            }
+            for z in lo[1]..=hi[1] {
+                for x in lo[0]..=hi[0] {
+                    let dx = (f64::from(x) * size - observer[0])
+                        .max(0.)
+                        .max(observer[0] - (f64::from(x) + 1.) * size);
+                    let dz = (f64::from(z) * size - observer[1])
+                        .max(0.)
+                        .max(observer[1] - (f64::from(z) + 1.) * size);
+                    let distance = dx.hypot(dz);
+                    if distance <= radius {
+                        candidates
+                            .entry([x, z])
+                            .and_modify(|d| *d = d.min(distance))
+                            .or_insert(distance);
+                    }
+                }
+            }
+            if candidates.len() > 65_536 {
+                return Err("Vegetation search area is too large".into());
+            }
+        }
+        let mut ranked: Vec<_> = candidates.into_iter().collect();
+        ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let desired: BTreeSet<_> = ranked
+            .into_iter()
+            .take(self.max_chunks)
+            .map(|(chunk, _)| chunk)
+            .collect();
+        let mut staged = BTreeMap::new();
+        for &chunk in &desired {
+            if !self.chunks.contains_key(&chunk) {
+                let region = self.region(chunk)?;
+                let instances =
+                    scatter_vegetation(self.settings, region, &self.species, &mut surface)?;
+                staged.insert(chunk, instances);
+            }
+        }
+        let unloaded = self
+            .chunks
+            .keys()
+            .filter(|key| !desired.contains(*key))
+            .copied()
+            .collect();
+        let loaded = staged.keys().copied().collect();
+        self.chunks.retain(|key, _| desired.contains(key));
+        self.chunks.extend(staged);
+        Ok(VegetationUpdate { loaded, unloaded })
+    }
+
+    pub fn chunks(&self) -> &BTreeMap<[i32; 2], Vec<VegetationInstance>> {
+        &self.chunks
+    }
+
+    /// Invalidate a chunk after terrain or density changes. The next update regenerates it.
+    pub fn invalidate(&mut self, chunk: [i32; 2]) -> bool {
+        self.chunks.remove(&chunk).is_some()
+    }
+
+    /// Sample a cached terrain index with a world-space density mask.
+    pub fn update_terrain(
+        &mut self,
+        observers: &[[f64; 2]],
+        terrain: &gana_core::TerrainSurfaceIndex<'_>,
+        top: f32,
+        bottom: f32,
+        mut density: impl FnMut(f64, f64) -> f64,
+    ) -> Result<VegetationUpdate, String> {
+        let distance = top - bottom;
+        if !top.is_finite() || !bottom.is_finite() || !distance.is_finite() || distance <= 0. {
+            return Err("Invalid vegetation ray bounds".into());
+        }
+        self.update(observers, |x, z| {
+            let hit = terrain.raycast([x as f32, top, z as f32], [0., -1., 0.], distance, None)?;
+            Ok(hit.map(|hit| VegetationSurface {
+                height: f64::from(hit.position[1]),
+                normal: hit.normal.map(f64::from),
+                density: density(x, z),
+            }))
+        })
+    }
+
+    pub fn visible(&self, observers: &[[f64; 2]]) -> Result<Vec<VegetationInstance>, String> {
+        self.lod.filter(self.chunks.values().flatten(), observers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stream() -> VegetationStream {
+        VegetationStream::new(
+            VegetationSettings {
+                spacing: 2.,
+                density: 1.,
+                max_slope_degrees: 45.,
+                seed: 7,
+            },
+            vec![VegetationSpecies {
+                id: 1,
+                weight: 1.,
+                scale: [0.8, 1.2],
+            }],
+            VegetationLod::new(3., 6., 9., 0.4, 3).unwrap(),
+            4,
+            8,
+        )
+        .unwrap()
+    }
+    fn flat(x: f64, z: f64) -> Result<Option<VegetationSurface>, String> {
+        Ok(Some(VegetationSurface {
+            height: x + z,
+            normal: [0., 1., 0.],
+            density: 1.,
+        }))
+    }
+
+    #[test]
+    fn saved_profile_reproduces_stream() {
+        let mut original = stream();
+        let profile = original.profile().unwrap();
+        let decoded = VegetationProfile::decode(&profile.encode().unwrap()).unwrap();
+        let mut restored = VegetationStream::from_profile(&decoded, 4, 8).unwrap();
+        original.update(&[[0., 0.]], flat).unwrap();
+        restored.update(&[[0., 0.]], flat).unwrap();
+        assert_eq!(original.chunks(), restored.chunks());
+        assert_eq!(
+            original.visible(&[[0., 0.]]).unwrap(),
+            restored.visible(&[[0., 0.]]).unwrap()
+        );
+    }
+
+    #[test]
+    fn streams_from_cached_terrain_and_respects_mask() {
+        use gana_core::{HeightField, MeshAsset, Scene, SceneObject, TerrainAsset, Transform};
+        let field = HeightField::flat(65, 65, 1., 4.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Terrain".into(),
+            transform: Transform::default(),
+        });
+        let terrain = scene.terrain_surface_index().unwrap();
+        let mut stream = stream();
+        stream
+            .update_terrain(&[[0., 0.]], &terrain, 20., -10., |x, _| {
+                if x < 0. {
+                    1.
+                } else {
+                    0.
+                }
+            })
+            .unwrap();
+        let instances = stream.visible(&[[0., 0.]]).unwrap();
+        assert!(!instances.is_empty());
+        assert!(instances
+            .iter()
+            .all(|v| v.position[0] < 0. && (v.position[1] - 4.).abs() < 0.001));
+        assert!(stream
+            .update_terrain(&[[0., 0.]], &terrain, -10., 20., |_, _| 1.)
+            .is_err());
+    }
+
+    #[test]
+    fn streams_deterministic_chunks_with_stable_density() {
+        let mut a = stream();
+        let update = a.update(&[[0., 0.]], flat).unwrap();
+        assert!(!update.loaded.is_empty());
+        assert!(a.chunks().len() <= 8);
+        let snapshot = a.chunks().clone();
+        assert!(a.update(&[[0., 0.]], flat).unwrap().loaded.is_empty());
+        assert_eq!(a.chunks(), &snapshot);
+        let mut b = stream();
+        b.update(&[[0., 0.]], flat).unwrap();
+        assert_eq!(a.chunks(), b.chunks());
+        let visible = a.visible(&[[0., 0.]]).unwrap();
+        assert!(!visible.is_empty());
+        assert!(visible.len() <= a.chunks().values().map(Vec::len).sum());
+        let moved = a.update(&[[100., 100.]], flat).unwrap();
+        assert!(!moved.loaded.is_empty() && !moved.unloaded.is_empty());
+        assert!(a.visible(&[[0., 0.]]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn failed_generation_preserves_residency_and_invalidation_regenerates() {
+        let mut stream = stream();
+        stream.update(&[[0., 0.]], flat).unwrap();
+        let snapshot = stream.chunks().clone();
+        assert!(stream
+            .update(&[[100., 100.]], |_, _| Err("terrain unavailable".into()))
+            .is_err());
+        assert_eq!(stream.chunks(), &snapshot);
+        let chunk = *stream.chunks().keys().next().unwrap();
+        assert!(stream.invalidate(chunk));
+        let update = stream.update(&[[0., 0.]], flat).unwrap();
+        assert!(update.loaded.contains(&chunk));
+        assert_eq!(stream.chunks(), &snapshot);
+        assert!(stream.update(&[], flat).is_err());
+        assert!(stream.visible(&[[f64::NAN, 0.]]).is_err());
+    }
+
+    #[test]
+    fn multiple_observers_share_a_bounded_cache() {
+        let mut stream = stream();
+        stream.update(&[[0., 0.], [100., 100.]], flat).unwrap();
+        assert!(stream.chunks().len() <= 8);
+        assert!(
+            stream.visible(&[[0., 0.], [100., 100.]]).unwrap().len()
+                >= stream.visible(&[[0., 0.]]).unwrap().len()
+        );
+    }
+}

@@ -1499,3 +1499,9 @@ The layer CLI supports enable-many and disable-many with comma-separated IDs. It
 TerrainSurfaceIndex snapshots transforms for repeated terrain raycasts against an immutable scene. Vegetation scattering uses deterministic global grid sites, weighted species, minimum spacing, slope checks and a caller-supplied density mask. Adjacent regions agree at their borders. Spacing competition occurs before terrain sampling, so rejected sites can leave gaps.
 
 A synthetic Windows release run of terrain_sampling_bench with 16 terrains and 1,000 rays measured 1.630 ms for scene queries and 0.163 ms using a reused index. The indexed timing includes construction and result comparison. Repeat on representative terrain before generalizing.
+
+VegetationLod uses stable site thresholds to reduce density with distance to the nearest observer. VegetationStream bounds resident CPU chunks and stages new generation before evicting old chunks. Terrain edits require explicit invalidation. Rendering and GPU instance streaming remain open.
+
+VegetationProfile stores validated scatter settings, species weights and distance settings in a bounded versioned document. Loading a profile recreates the same placement rules. The runtime can initialize a stream from it.
+
+The vegetation_stream_bench example measures synthetic filtering and cache updates. One Windows release run with 1,497 instances and 10 iterations measured 0.459 ms for individual filtering and 0.324 ms for batch filtering. Generation took 1.546 ms and a repeated update took 0.030 ms. Repeat on representative scenes before generalizing.
