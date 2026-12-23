@@ -57,6 +57,9 @@ impl MorphAnimation {
     pub fn duration(&self) -> f32 {
         self.keys.last().unwrap().time
     }
+    pub fn weight_count(&self) -> usize {
+        self.count
+    }
     pub fn sample(&self, time: f32) -> Result<Vec<f32>, String> {
         if !time.is_finite() {
             return Err("Invalid morph time".into());

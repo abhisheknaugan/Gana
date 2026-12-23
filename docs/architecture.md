@@ -1101,3 +1101,5 @@ Retargeter::by_joint_name maps identical case-sensitive joint names and leaves u
 Retargeter::from_joint_names resolves explicit source and target names and rejects missing names or duplicate targets.
 
 Retargeter::apply_with_root_translation optionally transfers one mapped root's displacement with explicit scale and parent-space alignment. Default retargeting preserves target translations.
+
+FacialAnimator plays morph weight clips with looping or clamped playback, snapshot crossfades and named expression overrides. Its weights feed morph_vertices before skeletal deformation.

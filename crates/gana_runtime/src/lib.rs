@@ -16,6 +16,7 @@ mod diagnostics;
 mod dynamic_resolution;
 mod dynamics;
 mod environment;
+mod facial;
 mod fragments;
 mod graph;
 mod graph_io;
@@ -99,6 +100,7 @@ pub use dynamics::{BoxDynamics, Buoyancy, DistanceJoint, DynamicBox};
 pub use environment::{
     sky_radiance, sun_direction, HeightFog, Weather, WeatherKey, WeatherTimeline,
 };
+pub use facial::FacialAnimator;
 pub use fragments::{FragmentAssembler, Fragmenter};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
