@@ -17,6 +17,20 @@ class CaptureTests(unittest.TestCase):
             path.write_bytes(data)
             return reader(path)
 
+    def test_generated_fixture_pairs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "fixtures"
+            command = [sys.executable, str(Path(__file__).with_name("generate_render_fixtures.py")),
+                       str(output), "--width", "16", "--height", "8"]
+            result = subprocess.run(command, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for name in ("ramp", "colors", "checker"):
+                hdr = read_pfm(output / (name + ".pfm"))
+                display = read_ppm(output / (name + ".ppm"))
+                self.assertEqual((hdr.width, hdr.height), (16, 8))
+                self.assertLessEqual(compare_captures(hdr, display)["max_error"], 0.5 / 255 + 1e-7)
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+
     def test_pfm_round_trip(self):
         image = Capture(1, 2, array("f", [1, 2, 3, 4, 5, 6]))
         with tempfile.TemporaryDirectory() as directory:
