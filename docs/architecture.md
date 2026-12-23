@@ -1461,3 +1461,5 @@ World patches can be saved and loaded in a versioned text format. Both override 
 WorldChangePatch::then composes sequential changes, rejects incompatible overlapping values and removes changes that cancel. Cancelled entries no longer carry a precondition. Composition enforces file and change limits.
 
 World patches expose affected cells and expected-value conflicts before application. Conflict inspection compares stored overrides; source-file validation still occurs when applying the patch.
+
+WorldPatchValidation checks a patch against a snapshot in a worker, reports cell progress and supports cancellation between reads. The returned candidate is not automatically installed. Check current state and revalidate before applying it to a live world.

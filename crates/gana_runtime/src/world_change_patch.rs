@@ -196,11 +196,20 @@ impl WorldChanges {
         store: &WorldCellStore,
         catalog: &WorldCellCatalog,
     ) -> Result<(), String> {
+        let next = self.stage_patch(patch)?;
+        let cells = patch.affected_cells();
+        for cell in cells {
+            let mut base = store.load(cell)?;
+            next.apply_to_cell(catalog, cell, &mut base)?;
+        }
+        *self = next;
+        Ok(())
+    }
+    pub(crate) fn stage_patch(&self, patch: &WorldChangePatch) -> Result<Self, String> {
         if let Some((_, id)) = patch.conflicts_with(self).first() {
             return Err(format!("Conflicting world patch for object {id}"));
         }
         let mut next = self.clone();
-        let cells = patch.affected_cells();
         for (&(cell, id), (_, after)) in &patch.entries {
             match after {
                 Some(value) => {
@@ -218,12 +227,7 @@ impl WorldChanges {
             return Err("World change limit reached".into());
         }
         next.encode()?;
-        for cell in cells {
-            let mut base = store.load(cell)?;
-            next.apply_to_cell(catalog, cell, &mut base)?;
-        }
-        *self = next;
-        Ok(())
+        Ok(next)
     }
 }
 

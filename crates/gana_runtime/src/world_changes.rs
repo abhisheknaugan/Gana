@@ -468,7 +468,29 @@ mod tests {
         patch.save(&patch_file).unwrap();
         let patch = WorldChangePatch::load(&patch_file).unwrap();
         let mut replica = WorldChanges::default();
+        let mut validation = crate::WorldPatchValidation::start(&bundle, &replica, &patch).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let prepared = loop {
+            if let Some(result) = validation.poll() {
+                break result.unwrap();
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        assert_eq!(validation.progress(), (2, 2));
+        assert_eq!(prepared.encode().unwrap(), edited);
+        validation.join().unwrap();
         replica.apply_patch(&patch, &bundle).unwrap();
+        let mut conflict = crate::WorldPatchValidation::start(&bundle, &replica, &patch).unwrap();
+        loop {
+            if let Some(result) = conflict.poll() {
+                assert!(result.is_err());
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        conflict.join().unwrap();
         assert_eq!(replica.encode().unwrap(), edited);
         assert!(replica.apply_patch(&patch, &bundle).is_err());
         assert_eq!(replica.encode().unwrap(), edited);

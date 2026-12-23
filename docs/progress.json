@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Background patch validation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_patch_validation.rs#WorldPatchValidation"
+          },
+          {
             "name": "Patch conflict inspection",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_patch.rs#conflicts_with"
