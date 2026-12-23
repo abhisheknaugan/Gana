@@ -1151,3 +1151,5 @@ The preview shows Saved or Loaded beside the offset controls. Editing, undoing o
 Animation clips can bake named local rotation offsets into rotation keys and cubic tangents. Joints without rotation tracks receive a constant rest-relative rotation track, and clip events are retained.
 
 Skeletal clips can be encoded and decoded as versioned Gana animation documents. The format preserves indexed joint tracks, interpolation, cubic tangents and events. Joint indices refer to the source skeleton order; a matching rig is required. Documents have size, key and event limits.
+
+Character preview exports the selected skeletal take with the current local joint offsets baked into a .gana-animation document. Export leaves the source unchanged. Morph animation is not included.

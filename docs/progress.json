@@ -3033,6 +3033,11 @@
         "name": "Skeletal meshes",
         "checks": [
           {
+            "name": "Export edited skeletal takes from character preview",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#exported_clip_matches_preview_joint_offsets"
+          },
+          {
             "name": "Serialize skeletal animation clips with bounded validation",
             "status": "done",
             "evidence": "crates/gana_core/src/animation_document.rs#animation_document_round_trip_and_validation"

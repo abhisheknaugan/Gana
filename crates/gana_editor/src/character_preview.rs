@@ -65,6 +65,15 @@ pub fn offset_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usiz
         .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
 }
 
+pub fn animation_export_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
+    ((width - 332) / 2 + 212, height - 220, 116, 24)
+}
+
+pub fn animation_export_at(width: i32, height: i32, x: i32, y: i32) -> bool {
+    let (left, top, w, h) = animation_export_control(width, height);
+    x >= left && x < left + w && y >= top && y < top + h
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -118,6 +127,17 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    /// Bake the current preview offsets into the selected skeletal take.
+    pub fn baked_animation(&self) -> Result<gana_core::AnimationClip, String> {
+        let index = self
+            .takes
+            .get(self.take)
+            .and_then(|take| take.skeletal)
+            .ok_or("This take has no skeletal animation to export")?;
+        self.source.rig.clips[index]
+            .with_joint_rotation_offsets(&self.source.rig.skeleton, &self.offset_document()?)
+    }
+
     pub fn file_notice(&self) -> Option<&'static str> {
         self.file_notice
     }
@@ -591,6 +611,37 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exported_clip_matches_preview_joint_offsets() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        preview.rotate_selected([1., 0., 0.]).unwrap();
+        let baked = preview.baked_animation().unwrap();
+        let restored =
+            gana_core::AnimationClip::decode_document(&baked.encode_document().unwrap()).unwrap();
+        let skeleton = &preview.source.rig.skeleton;
+        let index = preview.takes[preview.take].skeletal.unwrap();
+        for time in [0., 0.25, 0.5] {
+            let expected = preview.source.rig.clips[index]
+                .sample(skeleton, time)
+                .unwrap()[0]
+                .rotation
+                .compose(preview.joint_overrides[&0])
+                .xyzw();
+            let actual = restored.sample(skeleton, time).unwrap()[0].rotation.xyzw();
+            assert!(expected
+                .iter()
+                .zip(actual)
+                .all(|(a, b)| (a - b).abs() < 1e-5));
+        }
+        let (x, y, w, h) = animation_export_control(1000, 700);
+        assert!(animation_export_at(1000, 700, x, y));
+        assert!(!animation_export_at(1000, 700, x + w, y + h));
+    }
     #[test]
     fn loading_multiple_offsets_is_one_undoable_action() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -192,6 +192,42 @@ fn choose_file(hwnd: Handle, save: bool, mesh: bool) -> Option<PathBuf> {
     choose_dialog(hwnd, save, filter, title, "gana")
 }
 
+fn character_animation_export(
+    hwnd: Handle,
+    preview: &mut crate::character_preview::CharacterPreview,
+) {
+    let result = preview
+        .baked_animation()
+        .and_then(|clip| clip.encode_document());
+    let text = match result {
+        Ok(text) => text,
+        Err(error) => {
+            preview.view.status = error.clone();
+            alert(hwnd, &error);
+            return;
+        }
+    };
+    let Some(path) = choose_dialog(
+        hwnd,
+        true,
+        wide("Gana animation (*.gana-animation)\0*.gana-animation\0All files (*.*)\0*.*\0"),
+        wide("Export skeletal animation"),
+        "gana-animation",
+    ) else {
+        return;
+    };
+    match scene_io::save_text(&path, &text) {
+        Ok(()) => {
+            preview.set_file_notice("Clip exported");
+            preview.view.status = "Skeletal animation exported".into();
+        }
+        Err(error) => {
+            preview.view.status = error.clone();
+            alert(hwnd, &error);
+        }
+    }
+}
+
 fn character_offsets_dialog(
     hwnd: Handle,
     preview: &mut crate::character_preview::CharacterPreview,
@@ -5374,6 +5410,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
+                if crate::character_preview::animation_export_at(w, h, x, y) {
+                    character_animation_export(hwnd, e.character_preview.as_mut().unwrap());
+                    invalidate(hwnd);
+                    return true;
+                }
                 if let Some(action) = crate::character_preview::offset_control_at(w, h, x, y) {
                     let preview = e.character_preview.as_mut().unwrap();
                     character_offsets_dialog(hwnd, preview, action == 0);

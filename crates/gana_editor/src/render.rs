@@ -3906,6 +3906,10 @@ pub fn draw_character_controls(
         glLoadIdentity();
     }
     let ((name, index, count), notice) = take;
+    let (x, y, bw, bh) = crate::character_preview::animation_export_control(w, h);
+    rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
+    border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
+    label(base, x as f32 + 3., y as f32 + 3., "Export clip", 0.95);
     for ((x, y, bw, bh), name) in crate::character_preview::offset_controls(w, h)
         .into_iter()
         .zip(["Save offsets", "Load offsets"])
@@ -3915,13 +3919,7 @@ pub fn draw_character_controls(
         label(base, x as f32 + 3., y as f32 + 3., name, 0.95);
     }
     if let Some(notice) = notice {
-        label(
-            base,
-            ((w - 332) / 2 + 218) as f32,
-            (h - 216) as f32,
-            notice,
-            0.95,
-        );
+        label(base, ((w - 332) / 2) as f32, (h - 246) as f32, notice, 0.95);
     }
     let short_name: String = name.chars().take(24).collect();
     label(
