@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Verify shared PBR shader rendering on Windows",
+            "status": "done",
+            "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"
+          },
+          {
             "name": "Manage runtime material shader programs",
             "status": "done",
             "evidence": "crates/gana_runtime/src/gl_material_program.rs#GlMaterialProgram"

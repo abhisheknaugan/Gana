@@ -8,9 +8,9 @@ mod windows {
     };
     use gana_runtime::{
         pack_instance_updates, submit_instance_updates, GlDrawApi, GlInstanceApi, GlInstanceDevice,
-        GlInstancedDraw, GlMeshDevice, GlTextureApi, GlTextureDevice, GlVegetationRenderer,
-        InstanceBufferDevice, InstanceBufferKey, InstanceUploadTracker, MeshDrawData, RenderBatch,
-        RenderInstance,
+        GlInstancedDraw, GlMaterialApi, GlMaterialProgram, GlMeshDevice, GlTextureApi,
+        GlTextureDevice, GlVegetationRenderer, InstanceBufferDevice, InstanceBufferKey,
+        InstanceUploadTracker, MaterialFrame, MeshDrawData, RenderBatch, RenderInstance,
     };
     use std::ffi::c_void;
     type Handle = *mut c_void;
@@ -576,6 +576,85 @@ mod windows {
             return Err(format!("Material texture readback failed: {pixel:?}"));
         }
         textures.unbind_surface()?;
+        let material_api = GlMaterialApi {
+            create_shader,
+            shader_source,
+            compile_shader: compile,
+            shader_iv: shader_status,
+            shader_log: proc!(
+                "glGetShaderInfoLog",
+                unsafe extern "system" fn(u32, i32, *mut i32, *mut u8)
+            ),
+            delete_shader,
+            create_program,
+            attach_shader: attach,
+            link_program: link,
+            program_iv: program_status,
+            program_log: proc!(
+                "glGetProgramInfoLog",
+                unsafe extern "system" fn(u32, i32, *mut i32, *mut u8)
+            ),
+            delete_program,
+            use_program,
+            uniform_location,
+            uniform_1i: uniform_int,
+            uniform_1f: proc!("glUniform1f", unsafe extern "system" fn(i32, f32)),
+            uniform_3fv: proc!(
+                "glUniform3fv",
+                unsafe extern "system" fn(i32, i32, *const f32)
+            ),
+            uniform_4fv: proc!(
+                "glUniform4fv",
+                unsafe extern "system" fn(i32, i32, *const f32)
+            ),
+            uniform_matrix_4fv: proc!(
+                "glUniformMatrix4fv",
+                unsafe extern "system" fn(i32, i32, u8, *const f32)
+            ),
+            get_error: glGetError,
+        };
+        let material_program = unsafe { GlMaterialProgram::new(material_api)? };
+        let frame = MaterialFrame {
+            view_projection: [
+                1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+            ],
+            eye: [0., 0., 3.],
+            light_direction: [0., 0., 1.],
+            light_color: [2.; 3],
+            ambient_color: [0.1; 3],
+        };
+        material_program.bind_frame(&frame)?;
+        let invalid = MaterialFrame {
+            light_direction: [0.; 3],
+            ..frame
+        };
+        if material_program.bind_frame(&invalid).is_ok() {
+            return Err("Invalid light accepted".into());
+        }
+        unsafe {
+            glClear(0x4000);
+        }
+        draw.draw_batches(
+            &meshes,
+            &instances,
+            &textured_batches,
+            |_, range, material| {
+                let surface =
+                    gana_runtime::resolve_render_surface(&textured, range.material, material);
+                let keys = textures.bind_surface(&textured, surface)?;
+                material_program.bind_surface(surface, keys)
+            },
+        )?;
+        let mut lit = [0u8; 4];
+        unsafe {
+            glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, lit.as_mut_ptr().cast());
+        }
+        if u16::from(lit[1]) < u16::from(lit[0]) + 50 {
+            return Err(format!("PBR material readback failed: {lit:?}"));
+        }
+        material_program.unbind();
+        textures.unbind_surface()?;
+        drop(material_program);
         unsafe {
             use_program(0);
             delete_program(program);

@@ -1607,3 +1607,5 @@ The WGL smoke renders saved vegetation with a material texture, verifies green p
 The runtime provides GLSL 330 instanced shaders with linear RGB output, directional GGX lighting, ambient, emission and material maps. Camera and lighting uniforms remain caller supplied.
 
 GlMaterialProgram owns compiled shader programs and validates frame and surface uniforms. Material texture units match SurfaceTextureSet.
+
+The WGL smoke compiles the shared material shader, validates light input and reads back a lit textured triangle.
