@@ -20,6 +20,90 @@ pub struct Retargeter {
 }
 
 impl Retargeter {
+    /// Retarget rotations and one mapped root's translation, including cubic tangents.
+    pub fn retarget_clip_with_root_translation(
+        &self,
+        clip: &AnimationClip,
+        source_root: usize,
+        target_root: usize,
+        scale: f32,
+        alignment: Rotation,
+    ) -> Result<AnimationClip, String> {
+        if !scale.is_finite()
+            || scale <= 0.
+            || !self
+                .mappings
+                .iter()
+                .any(|m| m.roots && m.source == source_root && m.target == target_root)
+        {
+            return Err("Invalid retarget root translation mapping or scale".into());
+        }
+        let base = self.retarget_clip(clip)?;
+        let mut tracks: Vec<_> = base
+            .tracks()
+            .iter()
+            .filter(|t| !(t.joint() == target_root && t.property() == TrackProperty::Translation))
+            .cloned()
+            .collect();
+        let source = clip
+            .tracks()
+            .iter()
+            .find(|t| t.joint() == source_root && t.property() == TrackProperty::Translation);
+        if let Some(source) = source {
+            let rotate = |v: [f32; 4]| {
+                alignment
+                    .rotate_vector([v[0], v[1], v[2]])
+                    .map(|n| n * scale)
+            };
+            let keys = source
+                .keys()
+                .iter()
+                .map(|key| {
+                    let delta = std::array::from_fn(|i| {
+                        key.value[i] - self.source_rest[source_root].translation[i]
+                    });
+                    let delta = alignment.rotate_vector(delta).map(|n| n * scale);
+                    let value: [f32; 3] = std::array::from_fn(|i| {
+                        self.target_rest[target_root].translation[i] + delta[i]
+                    });
+                    let incoming = rotate(key.incoming);
+                    let outgoing = rotate(key.outgoing);
+                    Keyframe {
+                        time: key.time,
+                        value: [value[0], value[1], value[2], 0.],
+                        incoming: [incoming[0], incoming[1], incoming[2], 0.],
+                        outgoing: [outgoing[0], outgoing[1], outgoing[2], 0.],
+                    }
+                })
+                .collect();
+            tracks.push(AnimationTrack::new(
+                target_root,
+                TrackProperty::Translation,
+                source.interpolation(),
+                keys,
+            )?);
+        }
+        let end = tracks
+            .iter()
+            .filter_map(|t| t.keys().last().map(|k| k.time))
+            .fold(0., f32::max);
+        if tracks.is_empty() || end < clip.duration() {
+            let [x, y, z] = self.target_rest[target_root].scale;
+            let value = [x, y, z, 0.];
+            let mut keys = vec![Keyframe::new(0., value)];
+            if clip.duration() > 0. {
+                keys.push(Keyframe::new(clip.duration(), value));
+            }
+            tracks.push(AnimationTrack::new(
+                target_root,
+                TrackProperty::Scale,
+                gana_core::Interpolation::Step,
+                keys,
+            )?);
+        }
+        AnimationClip::new(clip.name.clone(), self.target_rest.len(), tracks)?
+            .with_events(clip.events().to_vec())
+    }
     /// Retarget rotation channels while preserving key times, interpolation and cubic tangents.
     /// Target translations and scales remain at rest. Root motion can be transferred separately.
     pub fn retarget_clip(&self, clip: &AnimationClip) -> Result<AnimationClip, String> {
@@ -291,14 +375,13 @@ mod tests {
             ],
         )
         .unwrap();
+        let mut translation_start = Keyframe::new(0., [0.; 4]);
+        translation_start.outgoing = [0.4, 0.1, 0., 0.];
         let translation = AnimationTrack::new(
             0,
             TrackProperty::Translation,
-            Interpolation::Linear,
-            vec![
-                Keyframe::new(0., [0.; 4]),
-                Keyframe::new(2., [2., 0., 0., 0.]),
-            ],
+            Interpolation::Cubic,
+            vec![translation_start, Keyframe::new(2., [2., 0., 0., 0.])],
         )
         .unwrap();
         let clip = AnimationClip::new("turn".into(), 1, vec![rotation, translation])
@@ -310,6 +393,13 @@ mod tests {
             .unwrap();
         let map = Retargeter::new(&source, &target, &[(0, 0)]).unwrap();
         let result = map.retarget_clip(&clip).unwrap();
+        let alignment = Rotation::from_xyzw([0., 0., 1., 1.]).unwrap();
+        let translated = map
+            .retarget_clip_with_root_translation(&clip, 0, 0, 2., alignment)
+            .unwrap();
+        assert!(map
+            .retarget_clip_with_root_translation(&clip, 0, 0, f32::NAN, alignment)
+            .is_err());
         assert_eq!(result.duration(), 2.);
         assert_eq!(result.events(), clip.events());
         assert_eq!(result.tracks()[0].interpolation(), Interpolation::Cubic);
@@ -325,6 +415,21 @@ mod tests {
                 .sum();
             assert!(dot.abs() > 0.99999);
             assert_eq!(actual.translation, target.rest_pose()[0].translation);
+            let expected = map
+                .apply_with_root_translation(
+                    &clip.sample(&source, time).unwrap(),
+                    0,
+                    0,
+                    2.,
+                    alignment,
+                )
+                .unwrap()[0];
+            let actual = translated.sample(&target, time).unwrap()[0];
+            assert!(actual
+                .translation
+                .iter()
+                .zip(expected.translation)
+                .all(|(a, b)| (a - b).abs() < 1e-5));
         }
     }
     #[test]

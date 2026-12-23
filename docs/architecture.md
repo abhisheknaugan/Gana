@@ -1247,3 +1247,5 @@ Foot plant controllers expose detected plant state and the retained lock contact
 PlantedCharacterFrame includes each foot's detection and lock status after a successful character step.
 
 Retargeter can transfer rotation channels into a target clip while preserving key times, interpolation, cubic tangents and events. Target translations and scales remain at rest. A constant translation channel preserves duration when needed.
+
+Optional root translation retargeting scales and aligns displacement and cubic tangents. It preserves the target rest position and source clip duration.

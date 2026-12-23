@@ -3540,6 +3540,11 @@
         "name": "Retargeting",
         "checks": [
           {
+            "name": "Retarget root translation curves",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/retarget.rs#retarget_clip_preserves_cubic_motion_events_and_duration"
+          },
+          {
             "name": "Retarget skeletal clips with cubic tangents",
             "status": "done",
             "evidence": "crates/gana_runtime/src/retarget.rs#retarget_clip_preserves_cubic_motion_events_and_duration"
