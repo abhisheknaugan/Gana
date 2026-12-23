@@ -32,6 +32,15 @@ def validate_path_set(names: list[str]) -> None:
     folded = {name.casefold() for name in names}
     if len(folded) != len(names):
         raise ValueError("Duplicate package path")
+    spellings = {}
+    for original in names:
+        parts = original.split("/")
+        for i in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:i])
+            key = prefix.casefold()
+            if key in spellings and spellings[key] != prefix:
+                raise ValueError("Inconsistent package path casing")
+            spellings[key] = prefix
     for name in folded:
         parts = name.split("/")
         if any("/".join(parts[:i]) in folded for i in range(1, len(parts))):
@@ -134,9 +143,14 @@ def verify(path: Path) -> dict:
                 or not isinstance(manifest.get("files"), dict)
                 or set(manifest["files"]) != set(names) - {"manifest.json"}):
             raise ValueError("Invalid package manifest")
+        files = manifest["files"]
+        binaries = [name for name in files if name.startswith("bin/")]
+        if (len(binaries) != 1 or len(binaries[0].split("/")) != 2
+                or any(not name.startswith(("bin/", "assets/")) for name in files)):
+            raise ValueError("Invalid package layout")
         if "entrypoint" in manifest or "scene" in manifest:
             if (not isinstance(manifest.get("entrypoint"), str)
-                    or not manifest["entrypoint"].startswith("bin/")
+                    or manifest["entrypoint"] != binaries[0]
                     or manifest["entrypoint"] not in manifest["files"]
                     or manifest.get("scene") != "assets/main.gana-scene"
                     or manifest["scene"] not in manifest["files"]):

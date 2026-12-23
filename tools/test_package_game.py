@@ -11,6 +11,16 @@ from package_game import compare_packages, inspect_package, package, safe_name, 
 
 
 class PackageTests(unittest.TestCase):
+    def test_rejects_ambiguous_layout_and_directory_casing(self):
+        with self.assertRaisesRegex(ValueError, "casing"):
+            validate_path_set(["assets/Tree/a", "assets/tree/b"])
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "empty.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("manifest.json", '{"format":1,"platform":"windows","files":{}}')
+            with self.assertRaisesRegex(ValueError, "layout"):
+                verify(path)
+
     def test_compare_verified_releases(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
@@ -145,7 +155,7 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 safe_name(name)
         with self.assertRaisesRegex(ValueError, 'conflicts'):
-            validate_path_set(['assets/Tree', 'assets/tree/leaf'])
+            validate_path_set(['assets/tree', 'assets/tree/leaf'])
         validate_path_set(['assets/tree/a', 'assets/tree/b'])
 
     def test_package_rejects_case_collisions(self):
