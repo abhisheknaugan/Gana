@@ -479,6 +479,43 @@ mod tests {
         };
         assert_eq!(validation.progress(), (2, 2));
         assert_eq!(prepared.changes().encode().unwrap(), edited);
+        let mut layers = crate::WorldChangeLayers::new(WorldChanges::default(), &bundle).unwrap();
+        layers
+            .push(
+                crate::WorldChangeLayer::new(1, "Placement".into(), patch.clone()).unwrap(),
+                &bundle,
+            )
+            .unwrap();
+        let mut upper = changes.clone();
+        let first_base = bundle.store.load(first).unwrap();
+        upper
+            .set_transform(
+                &bundle.catalog,
+                first,
+                &first_base,
+                1,
+                Transform {
+                    position: [1., 6., 1.],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let upper_patch = WorldChangePatch::between(&changes, &upper);
+        layers
+            .push(
+                crate::WorldChangeLayer::new(2, "Adjustment".into(), upper_patch).unwrap(),
+                &bundle,
+            )
+            .unwrap();
+        let resolved = layers.resolved().encode().unwrap();
+        assert!(layers.set_enabled(1, false, &bundle).is_err());
+        assert!(layers.move_to(2, 0, &bundle).is_err());
+        assert!(layers.remove(1, &bundle).is_err());
+        assert_eq!(layers.resolved().encode().unwrap(), resolved);
+        layers.set_enabled(2, false, &bundle).unwrap();
+        layers.set_enabled(1, false, &bundle).unwrap();
+        assert_eq!(layers.resolved().encode().unwrap(), empty);
+        layers.remove(2, &bundle).unwrap();
         validation.join().unwrap();
         replica.apply_patch(&patch, &bundle).unwrap();
         let mut conflict = crate::WorldPatchValidation::start(&bundle, &replica, &patch).unwrap();

@@ -1467,3 +1467,5 @@ WorldPatchValidation checks a patch against a snapshot in a worker, reports cell
 PreparedWorldPatch binds a background-validated candidate to its source override snapshot. Installation rejects a changed live snapshot and rechecks affected files before clearing history. File checks during installation remain synchronous.
 
 The gana_world_patch binary supports inspect PATCH, diff BEFORE AFTER OUTPUT, inverse PATCH OUTPUT, compose FIRST SECOND OUTPUT and apply BUNDLE CHANGES PATCH OUTPUT. Apply validates before writing the output. Run it with cargo run -p gana_runtime --bin gana_world_patch -- followed by the arguments.
+
+WorldChangeLayers resolves named, ordered patches over a validated base. Layer changes are atomic and reject downstream conflicts. Disabled layers do not contribute to the resolved overrides.

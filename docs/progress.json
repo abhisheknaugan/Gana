@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Ordered world change layers",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_change_layers.rs#WorldChangeLayers"
+          },
+          {
             "name": "World patch command line tools",
             "status": "done",
             "evidence": "crates/gana_runtime/src/bin/gana_world_patch.rs#run"
