@@ -3876,7 +3876,13 @@ pub fn draw_character_bones(
     if let Some((point, name)) = selected {
         if let Some((x, y)) = camera.project(crate::math::V3::from(point), w as f32, h as f32) {
             rect(x - 4., y - 4., 8., 8., 1.);
-            label(base, x + 8., y - 12., name, 1.);
+            label(
+                base,
+                x + 8.,
+                y - 12.,
+                &format!("{name} | XYZ 5deg | Shift reverse | R reset"),
+                1.,
+            );
         }
     }
 }

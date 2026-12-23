@@ -1131,3 +1131,5 @@ Character preview displays the selected take name and its position in the clip l
 Character preview can display projected skeleton links and joint markers over the mesh. Press B or click Bones to toggle the overlay. The overlay follows the sampled pose and remains visible through the mesh.
 
 Click a joint marker in the character skeleton overlay to inspect its name. Selection follows the joint during playback and clears when the overlay is hidden.
+
+With a skeleton joint selected, X, Y and Z apply a temporary 5-degree local rotation. Hold Shift to reverse and press R to reset the selected joint. Overrides remain in the preview while scrubbing and are discarded when it closes.

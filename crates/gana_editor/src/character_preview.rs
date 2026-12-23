@@ -3,9 +3,13 @@ use crate::{
     math::{Camera, V3},
 };
 use gana_assets::ImportedCharacter;
-use gana_core::{MeshAsset, SceneObject, Transform};
+use gana_core::{MeshAsset, Rotation, SceneObject, Transform};
 use gana_runtime::{morph_vertices, skin_vertices};
-use std::{collections::BTreeSet, sync::Arc, time::Instant};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+    time::Instant,
+};
 
 const PREVIEW_MESH: u64 = u64::MAX - 1;
 
@@ -80,6 +84,7 @@ pub struct CharacterPreview {
     bone_lines: Vec<[[f32; 3]; 2]>,
     joint_positions: Vec<[f32; 3]>,
     selected_joint: Option<usize>,
+    joint_overrides: HashMap<usize, Rotation>,
     pub scrubbing: bool,
     last_tick: Instant,
     pub playing: bool,
@@ -89,6 +94,48 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    /// Apply a temporary local rotation to the selected joint.
+    pub fn rotate_selected(&mut self, axis: [f32; 3]) -> Result<(), String> {
+        let index = self.selected_joint.ok_or("Select a skeleton joint first")?;
+        let length = axis.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if !length.is_finite() || length < 1e-6 {
+            return Err("Invalid joint rotation axis".into());
+        }
+        let (s, c) = 2.5_f32.to_radians().sin_cos();
+        let delta = Rotation::from_xyzw([
+            axis[0] / length * s,
+            axis[1] / length * s,
+            axis[2] / length * s,
+            c,
+        ])?;
+        let previous = self.joint_overrides.get(&index).copied();
+        self.joint_overrides
+            .insert(index, previous.unwrap_or_default().compose(delta));
+        if let Err(error) = self.pose() {
+            match previous {
+                Some(rotation) => {
+                    self.joint_overrides.insert(index, rotation);
+                }
+                None => {
+                    self.joint_overrides.remove(&index);
+                }
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn reset_selected_joint(&mut self) -> Result<(), String> {
+        let index = self.selected_joint.ok_or("Select a skeleton joint first")?;
+        let previous = self.joint_overrides.remove(&index);
+        if let Err(error) = self.pose() {
+            if let Some(rotation) = previous {
+                self.joint_overrides.insert(index, rotation);
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
     pub fn skeleton_visible(&self) -> bool {
         self.skeleton_visible
     }
@@ -239,6 +286,7 @@ impl CharacterPreview {
             bone_lines: Vec::new(),
             joint_positions: Vec::new(),
             selected_joint: None,
+            joint_overrides: HashMap::new(),
             scrubbing: false,
             playing: false,
             upload_pending: true,
@@ -260,10 +308,13 @@ impl CharacterPreview {
     fn pose(&mut self) -> Result<(), String> {
         let take = self.takes.get(self.take);
         let skeleton = &self.source.rig.skeleton;
-        let pose = match take.and_then(|t| t.skeletal) {
+        let mut pose = match take.and_then(|t| t.skeletal) {
             Some(i) => self.source.rig.clips[i].sample(skeleton, self.time as f32)?,
             None => skeleton.rest_pose(),
         };
+        for (&index, &rotation) in &self.joint_overrides {
+            pose[index].rotation = pose[index].rotation.compose(rotation);
+        }
         let (bones, positions) = if self.skeleton_visible {
             let global = skeleton.global_pose(&pose)?;
             let bones = skeleton
@@ -380,6 +431,24 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn temporary_joint_rotation_survives_scrubbing_and_resets() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        assert!(preview.rotate_selected([1., 0., 0.]).is_err());
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        assert!(preview.rotate_selected([0.; 3]).is_err());
+        preview.rotate_selected([1., 0., 0.]).unwrap();
+        let rotation = preview.joint_overrides[&0];
+        assert_ne!(rotation, Rotation::default());
+        preview.seek(0.5).unwrap();
+        assert_eq!(preview.joint_overrides[&0], rotation);
+        preview.reset_selected_joint().unwrap();
+        assert!(preview.joint_overrides.is_empty());
+    }
     #[test]
     fn skeleton_overlay_tracks_the_sampled_pose() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

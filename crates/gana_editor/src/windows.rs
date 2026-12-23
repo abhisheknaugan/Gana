@@ -5377,6 +5377,18 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     }
                 } else if let Some(preview) = &mut e.character_preview {
                     match action {
+                        88..=90 if preview.selected_joint().is_some() => {
+                            let mut axis = [0.; 3];
+                            axis[action - 88] = if GetAsyncKeyState(16) < 0 { -1. } else { 1. };
+                            if let Err(error) = preview.rotate_selected(axis) {
+                                preview.view.status = error;
+                            }
+                        }
+                        82 if preview.selected_joint().is_some() => {
+                            if let Err(error) = preview.reset_selected_joint() {
+                                preview.view.status = error;
+                            }
+                        }
                         66 => {
                             if let Err(error) = preview.toggle_skeleton() {
                                 preview.view.status = error;
