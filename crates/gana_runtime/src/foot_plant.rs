@@ -1,4 +1,5 @@
-use crate::FootContact;
+use crate::{FootContact, FootLock, FootLockFrame, FootLockRig, FootLockSettings, IkResult};
+use gana_core::{JointPose, Skeleton};
 
 /// World-space thresholds for detecting a planted foot from the uncorrected animation.
 #[derive(Clone, Copy, Debug)]
@@ -16,6 +17,66 @@ pub struct FootPlantDetector {
     previous: Option<[f32; 3]>,
     candidate_seconds: f32,
     planted: bool,
+}
+
+/// World-space inputs from the uncorrected animation and ground query.
+#[derive(Clone, Copy, Debug)]
+pub struct FootPlantFrame {
+    pub dt: f32,
+    pub sole_world: [f32; 3],
+    pub contact: Option<FootContact>,
+    pub skeleton_world: JointPose,
+    pub rig: FootLockRig,
+}
+
+/// Detect plants and retain their contacts before applying foot IK.
+#[derive(Clone, Debug)]
+pub struct FootPlantController {
+    detector: FootPlantDetector,
+    lock: FootLock,
+}
+
+impl FootPlantController {
+    pub fn new(plant: FootPlantSettings, lock: FootLockSettings) -> Result<Self, String> {
+        Ok(Self {
+            detector: FootPlantDetector::new(plant)?,
+            lock: FootLock::new(lock)?,
+        })
+    }
+
+    pub fn reset(&mut self) {
+        self.detector.reset();
+        self.lock.reset();
+    }
+
+    /// The sole sample must come from the pose before foot correction.
+    /// Failed IK restores both the detector and the lock.
+    pub fn update_and_apply(
+        &mut self,
+        skeleton: &Skeleton,
+        pose: &mut [JointPose],
+        frame: FootPlantFrame,
+    ) -> Result<Option<IkResult>, String> {
+        let previous = self.clone();
+        let planted = self
+            .detector
+            .update(frame.dt, frame.sole_world, frame.contact)?;
+        let result = self.lock.update_and_apply(
+            skeleton,
+            pose,
+            FootLockFrame {
+                dt: frame.dt,
+                planted,
+                contact: frame.contact,
+                skeleton_world: frame.skeleton_world,
+                rig: frame.rig,
+            },
+        );
+        if result.is_err() {
+            *self = previous;
+        }
+        result
+    }
 }
 
 impl FootPlantDetector {
@@ -105,6 +166,91 @@ impl FootPlantDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn controller_locks_detected_contact_and_rolls_back_failed_frames() {
+        use gana_core::Joint;
+        let skeleton = Skeleton::new(
+            (0_usize..3)
+                .map(|i| Joint {
+                    name: i.to_string(),
+                    parent: i.checked_sub(1),
+                    rest: JointPose {
+                        translation: if i == 0 { [0.; 3] } else { [1., 0., 0.] },
+                        ..Default::default()
+                    },
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut controller = FootPlantController::new(
+            FootPlantSettings {
+                enter_speed: 2.,
+                exit_speed: 3.,
+                enter_height: 0.05,
+                exit_height: 0.1,
+                enter_seconds: 0.,
+            },
+            FootLockSettings {
+                blend_in_seconds: 0.,
+                blend_out_seconds: 0.2,
+            },
+        )
+        .unwrap();
+        let frame = FootPlantFrame {
+            dt: 0.1,
+            sole_world: [2., 0., 0.],
+            contact: Some(FootContact {
+                position: [2., 0., 0.],
+                normal: [0., 1., 0.],
+            }),
+            skeleton_world: JointPose::default(),
+            rig: FootLockRig {
+                chain: [0, 1, 2],
+                sole_up: [0., 1., 0.],
+                sole_height: 0.,
+                pole: [0., 1., 0.],
+            },
+        };
+        let mut pose = skeleton.rest_pose();
+        assert!(controller
+            .update_and_apply(&skeleton, &mut pose, frame)
+            .unwrap()
+            .is_none());
+        let invalid = FootPlantFrame {
+            skeleton_world: JointPose {
+                scale: [2.; 3],
+                ..Default::default()
+            },
+            ..frame
+        };
+        assert!(controller
+            .update_and_apply(&skeleton, &mut pose, invalid)
+            .is_err());
+        assert_eq!(pose, skeleton.rest_pose());
+        assert!(controller
+            .update_and_apply(&skeleton, &mut pose, frame)
+            .unwrap()
+            .is_some());
+        pose = skeleton.rest_pose();
+        let moved = FootPlantFrame {
+            sole_world: [2.1, 0., 0.],
+            skeleton_world: JointPose {
+                translation: [0.1, 0., 0.],
+                ..Default::default()
+            },
+            ..frame
+        };
+        let result = controller
+            .update_and_apply(&skeleton, &mut pose, moved)
+            .unwrap()
+            .unwrap();
+        assert!((result.end[0] + 0.1 - 2.).abs() < 1e-4);
+        controller.reset();
+        assert!(controller
+            .update_and_apply(&skeleton, &mut pose, frame)
+            .unwrap()
+            .is_none());
+    }
     fn settings() -> FootPlantSettings {
         FootPlantSettings {
             enter_speed: 0.2,

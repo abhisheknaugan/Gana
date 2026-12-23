@@ -3392,6 +3392,11 @@
         "name": "Inverse kinematics",
         "checks": [
           {
+            "name": "Integrated foot plant controller",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/foot_plant.rs#controller_locks_detected_contact_and_rolls_back_failed_frames"
+          },
+          {
             "name": "Hysteresis-based foot plant detection",
             "status": "done",
             "evidence": "crates/gana_runtime/src/foot_plant.rs#plant_hysteresis_and_contact_loss"

@@ -106,7 +106,7 @@ pub use facial::FacialAnimator;
 pub use foot_lock::{
     FootContact, FootLock, FootLockFrame, FootLockRig, FootLockSettings, LockedFoot,
 };
-pub use foot_plant::{FootPlantDetector, FootPlantSettings};
+pub use foot_plant::{FootPlantController, FootPlantDetector, FootPlantFrame, FootPlantSettings};
 pub use fragments::{FragmentAssembler, Fragmenter};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,

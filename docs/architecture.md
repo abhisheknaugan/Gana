@@ -1231,3 +1231,5 @@ Terrain foot probing can return a world-space contact without changing the pose.
 FootLock can update its contact state and apply IK in one frame. Failed application restores the previous lock and leaves the pose unchanged.
 
 The optional foot plant detector uses uncorrected world-space sole velocity and contact height with separate enter and exit thresholds. A dwell time delays acquisition, and missing contacts release the plant.
+
+FootPlantController combines detection, contact locking and IK. It uses the uncorrected sole position and restores detector and lock state if applying the frame fails.
