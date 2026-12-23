@@ -476,3 +476,5 @@ mod tests {
         assert!(other.status(0).is_none());
     }
 }
+#[path = "behavior_state_io.rs"]
+mod state_io;

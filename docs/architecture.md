@@ -1317,3 +1317,5 @@ BehaviorTree exposes authored nodes and depth-first parent links for debugger vi
 BehaviorTree encodes authored nodes in a bounded versioned text document. Decoding validates the hierarchy and starts with fresh execution state.
 
 BehaviorCheckpoint retains tree execution state in memory and only restores against an identical authored definition. Gameplay must separately restore action side effects.
+
+Behavior checkpoints can be exchanged as bounded versioned documents. Loading validates node state and retains the authored definition for restore matching.
