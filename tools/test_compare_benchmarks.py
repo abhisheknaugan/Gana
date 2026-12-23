@@ -40,6 +40,20 @@ class BenchmarkComparisonTests(unittest.TestCase):
                 check_workload(first, second)
             check_workload(first, first)
 
+    def test_machine_labels_must_match_when_present(self):
+        with tempfile.TemporaryDirectory() as root:
+            a, b = Path(root) / "a.json", Path(root) / "b.json"
+            a.write_text(json.dumps({"workload": {"side": 1}, "machine": "a"}), encoding="utf-8")
+            for machine in (None, "b", ""):
+                data = {"workload": {"side": 1}}
+                if machine is not None:
+                    data["machine"] = machine
+                b.write_text(json.dumps(data), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    check_workload(a, b)
+            b.write_text(a.read_text(encoding="utf-8"), encoding="utf-8")
+            check_workload(a, b)
+
     def test_workloads_are_required_and_windows_bom_is_supported(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "sample.json"

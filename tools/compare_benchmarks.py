@@ -34,10 +34,17 @@ def check_workload(baseline_path, candidate_path):
         data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict) or not isinstance(data.get("workload"), dict) or not data["workload"]:
             raise ValueError("Invalid benchmark workload")
-        return data["workload"]
+        machine = data.get("machine")
+        if "machine" in data and (not isinstance(machine, str) or not machine.strip() or machine != machine.strip()):
+            raise ValueError("Invalid benchmark machine label")
+        return data["workload"], machine
 
-    if workload(baseline_path) != workload(candidate_path):
+    old_workload, old_machine = workload(baseline_path)
+    new_workload, new_machine = workload(candidate_path)
+    if old_workload != new_workload:
         raise ValueError("Benchmark workloads differ")
+    if old_machine != new_machine:
+        raise ValueError("Benchmark machine labels differ")
 
 
 def compare(baseline, candidate, relative=0.05, absolute=0.0):
