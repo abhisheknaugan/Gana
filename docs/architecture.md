@@ -1451,3 +1451,5 @@ Live history transactions compare override sets and refresh only affected cells.
 StreamedWorld exposes its active overrides and can save or load a change file. Loading validates and installs the file before clearing the supplied edit history. Failed loads preserve the current session.
 
 WorldChangePatch records per-object expected and replacement overrides between snapshots. Applying or reversing a patch validates affected cells and rejects conflicting values atomically. Patches are currently in-memory only.
+
+StreamedWorld installs external patches after checking expected overrides and refreshing affected cells. Successful external installation clears local history; conflicts preserve the active world and history.

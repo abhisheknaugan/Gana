@@ -611,6 +611,52 @@ mod tests {
             saved_bytes
         );
         assert!(!live.undo_world_edit(&mut live_history).unwrap());
+        let prior = live.persistent_changes().unwrap().clone();
+        let mut remote = prior.clone();
+        let first_base = bundle.store.load(first).unwrap();
+        remote
+            .set_transform(
+                &bundle.catalog,
+                first,
+                &first_base,
+                1,
+                Transform {
+                    position: [1., 7., 1.],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let incoming = WorldChangePatch::between(&prior, &remote);
+        live.edit_world_transforms(
+            &mut live_history,
+            &[(
+                first,
+                1,
+                Transform {
+                    position: [1., 8., 1.],
+                    ..Default::default()
+                },
+            )],
+        )
+        .unwrap();
+        assert!(live
+            .apply_world_patch(&incoming, &mut live_history)
+            .is_err());
+        assert_eq!(live_history.depths(), (1, 0));
+        assert!(live.undo_world_edit(&mut live_history).unwrap());
+        live.apply_world_patch(&incoming, &mut live_history)
+            .unwrap();
+        assert_eq!(live_history.depths(), (0, 0));
+        assert_eq!(
+            live.persistent_changes().unwrap().encode().unwrap(),
+            remote.encode().unwrap()
+        );
+        live.apply_world_patch(&incoming.inverse(), &mut live_history)
+            .unwrap();
+        assert_eq!(
+            live.persistent_changes().unwrap().encode().unwrap(),
+            prior.encode().unwrap()
+        );
         live.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -1,5 +1,5 @@
 use super::StreamedWorld;
-use crate::{StreamAction, WorldChangeHistory, WorldChanges};
+use crate::{StreamAction, WorldChangeHistory, WorldChangePatch, WorldChanges};
 use gana_core::{CellCoord, Transform};
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -25,6 +25,26 @@ impl StreamedWorld {
     ) -> Result<(), String> {
         let changes = WorldChanges::load(path)?;
         self.replace_changes(changes)?;
+        history.clear();
+        Ok(())
+    }
+
+    /// Install an external patch and clear local history after a successful refresh.
+    pub fn apply_world_patch(
+        &mut self,
+        patch: &WorldChangePatch,
+        history: &mut WorldChangeHistory,
+    ) -> Result<(), String> {
+        if patch.is_empty() {
+            return Ok(());
+        }
+        let mut changes = self.changes.as_deref().cloned().unwrap_or_default();
+        changes.apply_patch_in(patch, &self.store, &self.catalog)?;
+        let affected = match self.changes.as_deref() {
+            Some(previous) => previous.differing_cells(&changes),
+            None => changes.changed_cells().collect(),
+        };
+        self.replace_changes_selected(changes, Some(affected))?;
         history.clear();
         Ok(())
     }

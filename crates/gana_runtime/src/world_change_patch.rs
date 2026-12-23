@@ -1,6 +1,6 @@
 use super::{TransformOverride, WorldChanges, MAX_CHANGES};
-use crate::WorldBundle;
-use gana_core::CellCoord;
+use crate::{WorldBundle, WorldCellStore};
+use gana_core::{CellCoord, WorldCellCatalog};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Key = (CellCoord, u64);
@@ -61,6 +61,15 @@ impl WorldChanges {
         patch: &WorldChangePatch,
         bundle: &WorldBundle,
     ) -> Result<(), String> {
+        self.apply_patch_in(patch, &bundle.store, &bundle.catalog)
+    }
+
+    pub(crate) fn apply_patch_in(
+        &mut self,
+        patch: &WorldChangePatch,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+    ) -> Result<(), String> {
         let mut next = self.clone();
         let mut cells = BTreeSet::new();
         for (&(cell, id), (before, after)) in &patch.entries {
@@ -86,8 +95,8 @@ impl WorldChanges {
         }
         next.encode()?;
         for cell in cells {
-            let mut base = bundle.store.load(cell)?;
-            next.apply_to_cell(&bundle.catalog, cell, &mut base)?;
+            let mut base = store.load(cell)?;
+            next.apply_to_cell(catalog, cell, &mut base)?;
         }
         *self = next;
         Ok(())
