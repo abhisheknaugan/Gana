@@ -47,6 +47,7 @@ mod network_integration;
 mod network_session;
 mod particles;
 mod perception;
+mod perception_behavior;
 mod player_authority;
 mod prediction;
 mod quality;
@@ -157,6 +158,7 @@ pub use perception::{
     PerceptionContact, PerceptionSnapshot, SeenTarget, SenseTarget, SightSensor, SightSettings,
     SoundEvent,
 };
+pub use perception_behavior::{PerceptionActions, PerceptionBehaviorContext, PerceptionBindings};
 pub use player_authority::{PlayerAuthority, PlayerPrediction, PlayerSnapshot, PlayerState};
 pub use prediction::PredictionBuffer;
 pub use quality::{QualitySettings, QualityTier};

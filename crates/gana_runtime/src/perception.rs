@@ -307,6 +307,25 @@ pub struct ContactQuery {
     pub max_age: Option<f64>,
 }
 
+impl ContactQuery {
+    pub fn validate(self) -> Result<(), String> {
+        if !self.min_confidence.is_finite()
+            || !(0. ..=1.).contains(&self.min_confidence)
+            || self.max_age.is_some_and(|age| !age.is_finite() || age < 0.)
+        {
+            return Err("Invalid perception query".into());
+        }
+        Ok(())
+    }
+
+    fn matches(self, c: PerceptionContact) -> bool {
+        (!self.visible_only || c.visible)
+            && self.evidence.is_none_or(|e| e == c.evidence)
+            && c.confidence >= self.min_confidence
+            && self.max_age.is_none_or(|age| c.age <= age)
+    }
+}
+
 /// An immutable, ranked perception snapshot for a simulation tick.
 #[derive(Clone, Debug)]
 pub struct PerceptionSnapshot {
@@ -325,20 +344,8 @@ impl PerceptionSnapshot {
     }
 
     pub fn best(&self, query: ContactQuery) -> Result<Option<PerceptionContact>, String> {
-        if !query.min_confidence.is_finite()
-            || !(0. ..=1.).contains(&query.min_confidence)
-            || query
-                .max_age
-                .is_some_and(|age| !age.is_finite() || age < 0.)
-        {
-            return Err("Invalid perception query".into());
-        }
-        Ok(self.contacts.iter().copied().find(|c| {
-            (!query.visible_only || c.visible)
-                && query.evidence.is_none_or(|e| e == c.evidence)
-                && c.confidence >= query.min_confidence
-                && query.max_age.is_none_or(|age| c.age <= age)
-        }))
+        query.validate()?;
+        Ok(self.contacts.iter().copied().find(|&c| query.matches(c)))
     }
 }
 
