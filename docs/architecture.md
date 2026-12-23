@@ -1345,3 +1345,5 @@ Local light selection is shared runtime policy. The Windows renderer supplies it
 The Windows renderer resolves material factors and texture slots through the runtime's shared surface resolver. Object overrides retain source texture bindings.
 
 An integration test connects visual graph variables, guarded AI states, perception and navigation, then restores a machine checkpoint after sight loss.
+
+The Windows renderer and runtime share transparent object classification and transformed bounds depth for sorting. Object material overrides take precedence.

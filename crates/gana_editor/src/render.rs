@@ -557,18 +557,7 @@ fn cube_asset() -> &'static gana_core::MeshAsset {
     })
 }
 /// A material with alpha below one opts the object into sorted blending.
-pub(crate) fn transparent_object(
-    object: &gana_core::SceneObject,
-    asset: Option<&gana_core::MeshAsset>,
-) -> bool {
-    if let Some(material) = object.material {
-        return material.base_color[3] < 1.;
-    }
-    if object.mesh == Some(gana_core::water_mesh_id()) {
-        return true;
-    }
-    asset.is_some_and(|a| a.mesh.materials().iter().any(|m| m.base_color[3] < 1.))
-}
+pub(crate) use gana_runtime::is_transparent_object as transparent_object;
 
 fn object_visible(e: &Editor, id: u64) -> bool {
     !e.hidden_objects.contains(&id) && e.play.as_ref().is_none_or(|p| p.object_visible(id))
@@ -1207,11 +1196,12 @@ fn world(
         .copied()
         .partition(|&(i, asset)| !transparent_object(&e.render_scene().objects[i], asset));
     let depth = |(i, asset): &(usize, Option<&gana_core::MeshAsset>)| {
-        let center = asset.map_or([0.; 3], |a| {
-            let [lo, hi] = a.mesh.bounds();
-            std::array::from_fn(|axis| (lo[axis] + hi[axis]) * 0.5)
-        });
-        (V3::from(transforms[*i].point(center)) - e.camera.position).dot(forward)
+        gana_runtime::transparent_sort_depth(
+            transforms[*i],
+            asset.map(|a| a.mesh.bounds()),
+            e.camera.position.array(),
+            forward.array(),
+        )
     };
     transparent.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
     let opaque_count = opaque.len();
