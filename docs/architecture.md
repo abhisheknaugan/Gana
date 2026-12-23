@@ -1249,3 +1249,5 @@ PlantedCharacterFrame includes each foot's detection and lock status after a suc
 Retargeter can transfer rotation channels into a target clip while preserving key times, interpolation, cubic tangents and events. Target translations and scales remain at rest. A constant translation channel preserves duration when needed.
 
 Optional root translation retargeting scales and aligns displacement and cubic tangents. It preserves the target rest position and source clip duration.
+
+Character preview can retarget all skeletal clips from an imported glTF character to the current rig by exact joint name. Unmatched target joints retain their rest pose. The operation preserves target proportions and does not transfer morphs or root translation. It creates removable session takes.

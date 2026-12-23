@@ -136,6 +136,15 @@ pub fn animation_import_at(width: i32, height: i32, x: i32, y: i32) -> bool {
     x >= left && x < left + w && y >= top && y < top + h
 }
 
+pub fn animation_retarget_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
+    ((width - 332) / 2 + 212, height - 280, 116, 24)
+}
+
+pub fn animation_retarget_at(width: i32, height: i32, x: i32, y: i32) -> bool {
+    let (left, top, w, h) = animation_retarget_control(width, height);
+    x >= left && x < left + w && y >= top && y < top + h
+}
+
 pub fn animation_remove_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
     ((width - 332) / 2, height - 250, 100, 24)
 }
@@ -935,6 +944,43 @@ impl CharacterPreview {
     pub fn load_animation_document(&mut self, text: &str) -> Result<(), String> {
         let clip = gana_core::AnimationClip::decode_for_skeleton(text, &self.source.rig.skeleton)?;
         self.add_session_clip(clip, 0., None)
+    }
+
+    /// Import skeletal takes from another character using exact joint names.
+    /// The target keeps its proportions and does not import source morphs.
+    pub fn retarget_character(
+        &mut self,
+        source: &ImportedCharacter,
+    ) -> Result<(usize, usize), String> {
+        let count = source.rig.clips.len();
+        if count == 0 || count > 1024usize.saturating_sub(self.takes.len()) {
+            return Err("No source clips or too many preview takes".into());
+        }
+        let map = gana_runtime::Retargeter::by_joint_name(
+            &source.rig.skeleton,
+            &self.source.rig.skeleton,
+        )?;
+        let clips = source
+            .rig
+            .clips
+            .iter()
+            .map(|clip| map.retarget_clip(clip))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut clips = clips.into_iter();
+        // Select and validate the first take before adding the remaining takes.
+        self.add_session_clip(clips.next().unwrap(), 0., None)?;
+        for clip in clips {
+            let index = self.source.rig.clips.len();
+            self.takes.push(Take {
+                name: clip.name.clone(),
+                skeletal: Some(index),
+                morph: None,
+                duration: f64::from(clip.duration()),
+                session: true,
+            });
+            self.source.rig.clips.push(clip);
+        }
+        Ok((count, map.mapped_joint_count()))
     }
 
     /// Duplicate the selected skeletal take, baking pending joint offsets into the copy.
@@ -2468,6 +2514,34 @@ mod tests {
         assert_eq!(preview.takes.len(), original_count);
         assert!(preview.remove_session_take().is_err());
     }
+    #[test]
+    fn retargeting_adds_session_takes_and_rejects_unmatched_rigs() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source.clone(), Camera::default()).unwrap();
+        let count = preview.takes.len();
+        let mut unrelated = source.clone();
+        let mut joints = unrelated.rig.skeleton.joints().to_vec();
+        for joint in &mut joints {
+            joint.name = format!("unrelated {}", joint.name);
+        }
+        unrelated.rig.skeleton = gana_core::Skeleton::new(joints).unwrap();
+        assert!(preview.retarget_character(&unrelated).is_err());
+        assert_eq!(preview.takes.len(), count);
+        let (clips, joints) = preview.retarget_character(&source).unwrap();
+        assert_eq!(clips, source.rig.clips.len());
+        assert_eq!(joints, source.rig.skeleton.joints().len());
+        assert_eq!(preview.takes.len(), count + clips);
+        assert!(preview.takes[count..]
+            .iter()
+            .all(|take| take.session && take.morph.is_none()));
+        assert!(preview.animation_document().is_ok());
+        let (x, y, _, _) = animation_retarget_control(1000, 700);
+        assert!(animation_retarget_at(1000, 700, x, y));
+        assert!(!animation_import_at(1000, 700, x, y));
+    }
+
     #[test]
     fn loading_bound_clip_adds_take_without_double_offsets() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

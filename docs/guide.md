@@ -378,3 +378,5 @@ The cube instancing smoke test also checks that removing scene objects releases 
 Capture the instancing benchmark output and run python tools/extract_benchmark.py log.txt sample.json. Compare samples with python tools/compare_benchmarks.py baseline.json sample.json.
 
 Benchmark comparisons require matching nonempty workload metadata and accept UTF-8 files with a Windows byte-order mark.
+
+In character preview, choose Retarget glTF and open a character with skeletal animations. Gana adds its skeletal clips as session takes using exact, case-sensitive joint names. The status line reports the number of matching joints. Review the result in Takes and export individual clips as needed. Morphs and root translation are not transferred.
