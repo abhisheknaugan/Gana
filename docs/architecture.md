@@ -1255,3 +1255,5 @@ Character preview can retarget all skeletal clips from an imported glTF characte
 The character preview also offers root motion retargeting for a single matching root, using unit scale and identity alignment. Explicit scale and alignment remain available in the runtime API.
 
 RetargetMap stores validated one-to-one source and target joint names in a versioned UTF-8 document. Resolution rejects missing joints.
+
+Character preview can resolve a retarget map against both rigs before adding session takes. Explicit mappings can also transfer root motion through the runtime API.

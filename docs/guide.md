@@ -384,3 +384,5 @@ In character preview, choose Retarget glTF and open a character with skeletal an
 Retarget + root also transfers translation from the single matching root using unit scale and identity alignment. It rejects missing or ambiguous root matches.
 
 A .gana-retarget map starts with gana-retarget-map 1 on its own line. Each following line contains a source joint name, a tab and the target joint name. Names are case-sensitive.
+
+Use joint map opens a .gana-retarget file and then a glTF character. The mapped joints must exist in both rigs. This editor action preserves target translations.

@@ -154,6 +154,15 @@ pub fn animation_retarget_root_at(width: i32, height: i32, x: i32, y: i32) -> bo
     x >= left && x < left + w && y >= top && y < top + h
 }
 
+pub fn animation_retarget_map_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
+    ((width - 332) / 2, height - 280, 100, 24)
+}
+
+pub fn animation_retarget_map_at(width: i32, height: i32, x: i32, y: i32) -> bool {
+    let (left, top, w, h) = animation_retarget_map_control(width, height);
+    x >= left && x < left + w && y >= top && y < top + h
+}
+
 pub fn animation_remove_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
     ((width - 332) / 2, height - 250, 100, 24)
 }
@@ -961,15 +970,19 @@ impl CharacterPreview {
         &mut self,
         source: &ImportedCharacter,
         root_motion: bool,
+        joint_map: Option<&gana_runtime::RetargetMap>,
     ) -> Result<(usize, usize), String> {
         let count = source.rig.clips.len();
         if count == 0 || count > 1024usize.saturating_sub(self.takes.len()) {
             return Err("No source clips or too many preview takes".into());
         }
-        let map = gana_runtime::Retargeter::by_joint_name(
-            &source.rig.skeleton,
-            &self.source.rig.skeleton,
-        )?;
+        let map = match joint_map {
+            Some(mapping) => mapping.resolve(&source.rig.skeleton, &self.source.rig.skeleton)?,
+            None => gana_runtime::Retargeter::by_joint_name(
+                &source.rig.skeleton,
+                &self.source.rig.skeleton,
+            )?,
+        };
         let roots = if root_motion {
             let mut matches = source
                 .rig
@@ -986,7 +999,14 @@ impl CharacterPreview {
                         .iter()
                         .enumerate()
                         .filter(move |(_, target)| {
-                            target.parent.is_none() && target.name == joint.name
+                            target.parent.is_none()
+                                && match joint_map {
+                                    Some(map) => map
+                                        .pairs()
+                                        .iter()
+                                        .any(|(s, t)| s == &joint.name && t == &target.name),
+                                    None => target.name == joint.name,
+                                }
                         })
                         .map(move |(t, _)| (s, t))
                 });
@@ -2560,6 +2580,33 @@ mod tests {
         assert!(preview.remove_session_take().is_err());
     }
     #[test]
+    fn retarget_preview_accepts_explicit_joint_maps() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut renamed = source.clone();
+        let mut joints = renamed.rig.skeleton.joints().to_vec();
+        let mut pairs = Vec::new();
+        for joint in &mut joints {
+            let target = joint.name.clone();
+            joint.name = format!("source {target}");
+            pairs.push((joint.name.clone(), target));
+        }
+        renamed.rig.skeleton = gana_core::Skeleton::new(joints).unwrap();
+        let map = gana_runtime::RetargetMap::new(pairs).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let before = preview.takes.len();
+        assert!(preview.retarget_character(&renamed, false, None).is_err());
+        let (clips, joints) = preview
+            .retarget_character(&renamed, true, Some(&map))
+            .unwrap();
+        assert!(clips > 0 && joints > 0);
+        assert_eq!(preview.takes.len(), before + clips);
+        let (x, y, _, _) = animation_retarget_map_control(1000, 700);
+        assert!(animation_retarget_map_at(1000, 700, x, y));
+    }
+
+    #[test]
     fn retargeting_adds_session_takes_and_rejects_unmatched_rigs() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/assets/animated-character.gltf");
@@ -2572,7 +2619,7 @@ mod tests {
             joint.name = format!("unrelated {}", joint.name);
         }
         unrelated.rig.skeleton = gana_core::Skeleton::new(joints).unwrap();
-        assert!(preview.retarget_character(&unrelated, false).is_err());
+        assert!(preview.retarget_character(&unrelated, false, None).is_err());
         assert_eq!(preview.takes.len(), count);
         let mut no_root = source.clone();
         let mut joints = no_root.rig.skeleton.joints().to_vec();
@@ -2582,9 +2629,9 @@ mod tests {
             }
         }
         no_root.rig.skeleton = gana_core::Skeleton::new(joints).unwrap();
-        assert!(preview.retarget_character(&no_root, true).is_err());
+        assert!(preview.retarget_character(&no_root, true, None).is_err());
         assert_eq!(preview.takes.len(), count);
-        let (clips, joints) = preview.retarget_character(&source, false).unwrap();
+        let (clips, joints) = preview.retarget_character(&source, false, None).unwrap();
         assert_eq!(clips, source.rig.clips.len());
         assert_eq!(joints, source.rig.skeleton.joints().len());
         assert_eq!(preview.takes.len(), count + clips);
@@ -2592,7 +2639,7 @@ mod tests {
             .iter()
             .all(|take| take.session && take.morph.is_none()));
         assert!(preview.animation_document().is_ok());
-        let (root_clips, _) = preview.retarget_character(&source, true).unwrap();
+        let (root_clips, _) = preview.retarget_character(&source, true, None).unwrap();
         assert_eq!(root_clips, clips);
         assert_eq!(preview.takes.len(), count + clips * 2);
         let (x, y, _, _) = animation_retarget_root_control(1000, 700);

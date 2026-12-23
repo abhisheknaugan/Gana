@@ -282,6 +282,7 @@ fn character_animation_retarget(
     hwnd: Handle,
     preview: &mut crate::character_preview::CharacterPreview,
     root_motion: bool,
+    joint_map: Option<&gana_runtime::RetargetMap>,
 ) {
     let Some(path) = choose_dialog(
         hwnd,
@@ -293,13 +294,44 @@ fn character_animation_retarget(
         return;
     };
     let result = gana_assets::import_first_gltf_character(&path)
-        .and_then(|source| preview.retarget_character(&source, root_motion));
+        .and_then(|source| preview.retarget_character(&source, root_motion, joint_map));
     match result {
         Ok((clips, joints)) => {
             preview.set_file_notice("Animations retargeted");
             preview.view.status =
                 format!("Retargeted {clips} clips using {joints} matching joints");
         }
+        Err(error) => {
+            preview.view.status = error.clone();
+            alert(hwnd, &error);
+        }
+    }
+}
+
+fn character_animation_retarget_map(
+    hwnd: Handle,
+    preview: &mut crate::character_preview::CharacterPreview,
+) {
+    let Some(path) = choose_dialog(
+        hwnd,
+        false,
+        wide("Gana retarget map (*.gana-retarget)\0*.gana-retarget\0All files (*.*)\0*.*\0"),
+        wide("Open joint name mapping"),
+        "gana-retarget",
+    ) else {
+        return;
+    };
+    let result = (|| -> Result<gana_runtime::RetargetMap, String> {
+        use std::io::Read;
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut text = String::new();
+        file.take(gana_runtime::RetargetMap::MAX_BYTES as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        gana_runtime::RetargetMap::decode(&text)
+    })();
+    match result {
+        Ok(map) => character_animation_retarget(hwnd, preview, false, Some(&map)),
         Err(error) => {
             preview.view.status = error.clone();
             alert(hwnd, &error);
@@ -5737,12 +5769,23 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         hwnd,
                         e.character_preview.as_mut().unwrap(),
                         false,
+                        None,
                     );
                     invalidate(hwnd);
                     return true;
                 }
                 if crate::character_preview::animation_retarget_root_at(w, h, x, y) {
-                    character_animation_retarget(hwnd, e.character_preview.as_mut().unwrap(), true);
+                    character_animation_retarget(
+                        hwnd,
+                        e.character_preview.as_mut().unwrap(),
+                        true,
+                        None,
+                    );
+                    invalidate(hwnd);
+                    return true;
+                }
+                if crate::character_preview::animation_retarget_map_at(w, h, x, y) {
+                    character_animation_retarget_map(hwnd, e.character_preview.as_mut().unwrap());
                     invalidate(hwnd);
                     return true;
                 }
