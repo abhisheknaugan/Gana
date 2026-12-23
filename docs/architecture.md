@@ -1425,3 +1425,5 @@ A streamed world can explicitly replace persistent changes, validating affected 
 Streaming tests cover disk changes during replacement and cancellation of pending loads from an older change set.
 
 A synthetic benchmark measures transform override validation and application on a single cell. It reports object count, iterations and milliseconds per application.
+
+World override validation computes single-cell coverage without copying assets into split scenes. It retains scene validation and checks root ownership and hierarchy overhangs.

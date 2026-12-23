@@ -200,11 +200,8 @@ impl WorldChanges {
             }
             next.objects[index].transform = change.value.clone();
         }
-        let split = WorldSceneCells::split(&next, catalog.cell_size())?;
-        if split.coverage.len() != 1 || !split.coverage.contains_key(&cell) {
-            return Err("World change moves an object to another owning cell".into());
-        }
-        let bounds = split.coverage[&cell];
+        let bounds = WorldSceneCells::coverage_in_cell(&next, catalog.cell_size(), cell)?
+            .ok_or("World change references an empty cell")?;
         if (0..2).any(|i| bounds.min[i] < coverage.min[i] || bounds.max[i] > coverage.max[i]) {
             return Err("World change exceeds original cell coverage".into());
         }

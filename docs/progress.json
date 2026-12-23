@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Single-cell coverage validation",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_cells.rs#coverage_in_cell"
+          },
+          {
             "name": "World change replacement recovery tests",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_changes.rs#persistent_transforms_survive_streaming_and_reject_unsafe_moves"

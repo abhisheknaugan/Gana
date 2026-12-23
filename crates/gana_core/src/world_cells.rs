@@ -119,6 +119,43 @@ impl WorldSceneCells {
         crate::WorldCellCatalog::new(self.cell_size, self.coverage.clone())
     }
 
+    /// Validate a scene as one owning cell and calculate its horizontal coverage.
+    /// This avoids copying meshes, audio and other assets into a new split scene.
+    pub fn coverage_in_cell(
+        scene: &Scene,
+        cell_size: f64,
+        owner: CellCoord,
+    ) -> Result<Option<PartitionBounds>, String> {
+        scene.validate_assets()?;
+        scene.validate_box_colliders()?;
+        scene.validate_mesh_ray_colliders()?;
+        scene.validate_audio()?;
+        scene.validate_particles()?;
+        scene.validate_terrains()?;
+        scene.validate_prefab_links()?;
+        let index = WorldPartition::from_scene(scene, cell_size)?;
+        let transforms = scene.world_transforms()?;
+        let mut coverage: Option<PartitionBounds> = None;
+        for (object, transform) in scene.objects.iter().zip(transforms) {
+            if object.parent.is_none() {
+                let p = transform.translation;
+                if index.cell_at([f64::from(p[0]), f64::from(p[2])])? != owner {
+                    return Err("World object belongs to another cell".into());
+                }
+            }
+            let bounds = index.bounds(object.id).ok_or("Missing world bounds")?;
+            if let Some(coverage) = &mut coverage {
+                for axis in 0..2 {
+                    coverage.min[axis] = coverage.min[axis].min(bounds.min[axis]);
+                    coverage.max[axis] = coverage.max[axis].max(bounds.max[axis]);
+                }
+            } else {
+                coverage = Some(bounds);
+            }
+        }
+        Ok(coverage)
+    }
+
     pub fn split(scene: &Scene, cell_size: f64) -> Result<Self, String> {
         scene.validate_assets()?;
         scene.validate_box_colliders()?;
@@ -422,6 +459,11 @@ mod tests {
             21.
         );
         assert_eq!(split.coverage[&first].max[0], 21.5);
+        assert_eq!(
+            WorldSceneCells::coverage_in_cell(&split.cells[&first], 10., first).unwrap(),
+            Some(split.coverage[&first])
+        );
+        assert!(WorldSceneCells::coverage_in_cell(&scene, 10., first).is_err());
         assert_eq!(
             split.global.localization_catalog,
             scene.localization_catalog
