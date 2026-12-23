@@ -1,7 +1,12 @@
 //! OpenGL storage for usage-aware material textures.
 use crate::{RenderSurface, SurfaceTextureKey, SurfaceTextureSet};
 use gana_core::{Mesh, Texture, TextureUsage};
-use std::{collections::BTreeMap, ffi::c_void, marker::PhantomData, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::c_void,
+    marker::PhantomData,
+    rc::Rc,
+};
 
 const TEXTURE_2D: u32 = 0x0de1;
 const RGBA: u32 = 0x1908;
@@ -189,6 +194,30 @@ impl GlTextureDevice {
         }
     }
 
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Release textures outside the caller's complete set of live keys.
+    /// A shared device requires the union of all consumers' keys.
+    pub fn retain(&mut self, live: impl IntoIterator<Item = SurfaceTextureKey>) -> usize {
+        let live: BTreeSet<_> = live.into_iter().collect();
+        let removed: Vec<_> = self
+            .entries
+            .keys()
+            .copied()
+            .filter(|key| !live.contains(key))
+            .collect();
+        let count = removed.len();
+        for key in removed {
+            self.remove(key);
+        }
+        count
+    }
+
     pub fn remove(&mut self, key: SurfaceTextureKey) {
         if let Some(entry) = self.entries.remove(&key) {
             unsafe {
@@ -270,6 +299,39 @@ mod tests {
     }
     unsafe extern "system" fn error() -> u32 {
         GL.with(|s| std::mem::take(&mut s.borrow_mut().error))
+    }
+
+    #[test]
+    fn retain_releases_only_unused_usage_variants() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mut device = unsafe { GlTextureDevice::new(api, 1024) };
+        let source = Texture::new(1, 1, vec![255; 4]).unwrap();
+        let color = SurfaceTextureKey {
+            content: source.content_id(),
+            usage: TextureUsage::Color,
+        };
+        let data = SurfaceTextureKey {
+            usage: TextureUsage::Data,
+            ..color
+        };
+        device.ensure(color, &source).unwrap();
+        device.ensure(data, &source).unwrap();
+        assert_eq!(device.retain([color]), 1);
+        assert_eq!(device.len(), 1);
+        assert_eq!(device.bytes(), 4);
+        assert!(device.name(color).is_some());
+        assert!(device.name(data).is_none());
+        assert_eq!(device.retain([]), 1);
+        assert!(device.is_empty());
     }
 
     #[test]

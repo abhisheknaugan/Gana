@@ -1599,3 +1599,5 @@ GlTextureDevice binds the five material maps in a fixed order, clears absent map
 The WGL draw smoke uploads and binds a green material texture and verifies the sampled pixel through readback.
 
 GlVegetationRenderer can bind material textures through a caller-owned texture device. The shader callback receives map presence and factors. Material units are cleared after rendering, including on failure.
+
+Texture retention releases unused usage variants and updates GPU payload accounting. Shared devices require the union of live keys.

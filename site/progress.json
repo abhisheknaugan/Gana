@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Release unused runtime material textures",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_texture_device.rs#retain_releases_only_unused_usage_variants"
+          },
+          {
             "name": "Connect texture bindings to vegetation presentation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/gl_vegetation_renderer.rs#render_textured"
