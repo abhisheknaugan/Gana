@@ -382,3 +382,5 @@ Benchmark comparisons require matching nonempty workload metadata and accept UTF
 In character preview, choose Retarget glTF and open a character with skeletal animations. Gana adds its skeletal clips as session takes using exact, case-sensitive joint names. The status line reports the number of matching joints. Review the result in Takes and export individual clips as needed. Morphs and root translation are not transferred.
 
 Retarget + root also transfers translation from the single matching root using unit scale and identity alignment. It rejects missing or ambiguous root matches.
+
+A .gana-retarget map starts with gana-retarget-map 1 on its own line. Each following line contains a source joint name, a tab and the target joint name. Names are case-sensitive.

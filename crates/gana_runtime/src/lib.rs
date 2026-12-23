@@ -53,6 +53,7 @@ mod remote_players;
 mod render_batches;
 mod replication;
 mod retarget;
+mod retarget_map;
 mod root_motion;
 mod route_navigation;
 mod save_game;
@@ -164,6 +165,7 @@ pub use replication::{
     ReplicationWorld,
 };
 pub use retarget::Retargeter;
+pub use retarget_map::RetargetMap;
 pub use root_motion::{root_motion, RootMotion};
 pub use route_navigation::RouteNavigator;
 pub use save_game::{migrate_save, SaveStore};

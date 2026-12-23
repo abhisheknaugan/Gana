@@ -1253,3 +1253,5 @@ Optional root translation retargeting scales and aligns displacement and cubic t
 Character preview can retarget all skeletal clips from an imported glTF character to the current rig by exact joint name. Unmatched target joints retain their rest pose. The operation preserves target proportions and does not transfer morphs or root translation. It creates removable session takes.
 
 The character preview also offers root motion retargeting for a single matching root, using unit scale and identity alignment. Explicit scale and alignment remain available in the runtime API.
+
+RetargetMap stores validated one-to-one source and target joint names in a versioned UTF-8 document. Resolution rejects missing joints.
