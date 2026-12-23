@@ -4039,6 +4039,14 @@ pub fn draw_character_controls(
         "Save map template",
         0.95,
     );
+    for ((x, y, bw, bh), name) in crate::character_preview::take_file_controls(w, h)
+        .into_iter()
+        .zip(["Save take", "Load take"])
+    {
+        rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
+        border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
+        label(base, x as f32 + 3., y as f32 + 3., name, 0.95);
+    }
     let (x, y, bw, bh) = crate::character_preview::face_key_control(w, h);
     rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
     border(x as f32, y as f32, bw as f32, bh as f32, 0.4);

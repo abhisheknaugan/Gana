@@ -367,6 +367,50 @@ fn character_retarget_map_template(
     }
 }
 
+fn character_take_dialog(
+    hwnd: Handle,
+    preview: &mut crate::character_preview::CharacterPreview,
+    save: bool,
+) {
+    let Some(path) = choose_dialog(
+        hwnd,
+        save,
+        wide("Gana character take (*.gana-take)\0*.gana-take\0All files (*.*)\0*.*\0"),
+        wide(if save {
+            "Save character take"
+        } else {
+            "Open character take"
+        }),
+        "gana-take",
+    ) else {
+        return;
+    };
+    let result = (|| -> Result<(), String> {
+        if save {
+            scene_io::save_text(&path, &preview.character_take_document()?)
+        } else {
+            use std::io::Read;
+            let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+            let mut text = String::new();
+            file.take(gana_core::CharacterTake::MAX_DOCUMENT_BYTES as u64 + 1)
+                .read_to_string(&mut text)
+                .map_err(|e| e.to_string())?;
+            preview.load_character_take_document(&text)
+        }
+    })();
+    match result {
+        Ok(()) => preview.set_file_notice(if save {
+            "Morph clip saved"
+        } else {
+            "Morph clip loaded"
+        }),
+        Err(error) => {
+            preview.view.status = error.clone();
+            alert(hwnd, &error);
+        }
+    }
+}
+
 fn character_morph_dialog(
     hwnd: Handle,
     preview: &mut crate::character_preview::CharacterPreview,
@@ -5917,6 +5961,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
                 if crate::character_preview::animation_retarget_map_at(w, h, x, y) {
                     character_animation_retarget_map(hwnd, e.character_preview.as_mut().unwrap());
+                    invalidate(hwnd);
+                    return true;
+                }
+                if let Some(action) = crate::character_preview::take_file_control_at(w, h, x, y) {
+                    character_take_dialog(hwnd, e.character_preview.as_mut().unwrap(), action == 0);
                     invalidate(hwnd);
                     return true;
                 }

@@ -1271,3 +1271,5 @@ MorphAnimation supports immutable weight-key insertion and replacement. Replacem
 Keying a facial expression creates a session take with a copied skeletal clip and a keyed morph animation. Shared session morphs are released when their last take is removed.
 
 Morph animation documents store named channels, interpolation and tangents. Loading reorders channels to the destination target names and rejects incompatible rigs.
+
+CharacterTake packages a skeleton-bound clip and optional named morph animation in a bounded versioned document. Both parts are validated before preview import.

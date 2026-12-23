@@ -210,6 +210,20 @@ pub fn morph_file_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<
         .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
 }
 
+pub fn take_file_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 2] {
+    let left = (width - 332) / 2;
+    [
+        (left, height - 490, 150, 24),
+        (left + 156, height - 490, 176, 24),
+    ]
+}
+
+pub fn take_file_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize> {
+    take_file_controls(width, height)
+        .iter()
+        .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
+}
+
 pub struct FacePickerRow<'a> {
     pub name: &'a str,
     pub weight: f32,
@@ -1265,6 +1279,43 @@ impl CharacterPreview {
         self.source.morph_animations.push(morph);
         if let Err(error) = self.add_session_clip(clip, 0., Some(index)) {
             self.source.morph_animations.pop();
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn character_take_document(&self) -> Result<String, String> {
+        if !self.expression.weights().is_empty() {
+            return Err("Key or clear facial overrides before exporting".into());
+        }
+        let skeletal = self.baked_animation()?;
+        let morph = self
+            .takes
+            .get(self.take)
+            .and_then(|take| take.morph)
+            .map(|index| self.source.morph_animations[index].clone());
+        gana_core::CharacterTake { skeletal, morph }
+            .encode(&self.source.rig.skeleton, &self.source.morph_targets)
+    }
+
+    pub fn load_character_take_document(&mut self, text: &str) -> Result<(), String> {
+        if !self.expression.weights().is_empty() {
+            return Err("Clear facial overrides before loading a take".into());
+        }
+        let take = gana_core::CharacterTake::decode(
+            text,
+            &self.source.rig.skeleton,
+            &self.source.morph_targets,
+        )?;
+        let morph = take.morph.map(|m| {
+            let index = self.source.morph_animations.len();
+            self.source.morph_animations.push(m);
+            index
+        });
+        if let Err(error) = self.add_session_clip(take.skeletal, 0., morph) {
+            if morph.is_some() {
+                self.source.morph_animations.pop();
+            }
             return Err(error);
         }
         Ok(())
@@ -2905,6 +2956,29 @@ mod tests {
         assert_eq!(preview.takes.len(), original_count);
         assert!(preview.remove_session_take().is_err());
     }
+    #[test]
+    fn character_take_document_preserves_skeletal_and_facial_tracks() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let name = source.morph_targets[0].name.clone();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        preview.seek(0.25).unwrap();
+        preview
+            .set_facial_expression(&FacialExpression::new([(name, 0.65)]).unwrap())
+            .unwrap();
+        assert!(preview.character_take_document().is_err());
+        preview.key_facial_expression().unwrap();
+        let text = preview.character_take_document().unwrap();
+        let count = preview.takes.len();
+        assert!(preview.load_character_take_document("invalid").is_err());
+        assert_eq!(preview.takes.len(), count);
+        preview.load_character_take_document(&text).unwrap();
+        preview.seek(0.25).unwrap();
+        assert!((preview.facial_weights().unwrap()[0] - 0.65).abs() < 1e-5);
+        assert!(preview.baked_animation().is_ok());
+    }
+
     #[test]
     fn morph_documents_round_trip_through_preview_takes() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
