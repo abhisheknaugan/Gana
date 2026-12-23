@@ -1571,3 +1571,5 @@ Upload tracking and packing share batch key generation, including interleaved ch
 draw_batches validates resources and counts before issuing draws, binds each material range through a caller callback, and reports submitted work. The WGL smoke now exercises tracked uploads and batch drawing together.
 
 The WGL draw smoke removes instance storage, verifies preflight failure, replaces mesh storage and resynchronizes instances. Pixel readback verifies the retained draw object uses the new resources.
+
+The synthetic instance_upload_bench measures CPU tracking and packing only. A Windows release run with 10,000 instances over 20 iterations prepared 20,000,000 full bytes in 18.114 ms and 2,000 sparse bytes in 3.839 ms. Results vary by machine and exclude GPU submission.
