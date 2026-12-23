@@ -1423,3 +1423,5 @@ World change audits collect errors for every modified cell, including unknown ce
 A streamed world can explicitly replace persistent changes, validating affected cells before refreshing residents. Pending loads from the previous change set are discarded. The operation reads changed files on the calling thread.
 
 Streaming tests cover disk changes during replacement and cancellation of pending loads from an older change set.
+
+A synthetic benchmark measures transform override validation and application on a single cell. It reports object count, iterations and milliseconds per application.
