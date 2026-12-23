@@ -1491,3 +1491,5 @@ StreamedWorld installs prepared layer results and stack metadata together after 
 WorldLayerHistory groups layer edits for undo and redo. It bounds entries and serialized document size, rejects divergent stacks and revalidates files before restoring snapshots.
 
 Live layer edits, undo and redo stage layer history and refresh the world before committing. A changed resolved world clears transform history; metadata-only edits preserve it.
+
+The world_layers_bench example compares atomic batches with individual layer toggles on independent synthetic cells. One Windows release run with 8 layers and 3 iterations took 3.677 ms in batches and 27.818 ms individually. Run cargo run -p gana_runtime --release --example world_layers_bench -- 8 3. Timings include synchronous file validation and vary by machine.
