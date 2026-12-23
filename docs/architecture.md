@@ -1389,3 +1389,5 @@ Behavior bundles can include authored timed actions in version 2. Version 1 bund
 Asynchronous hosts can complete a specific action generation. A completion from a cancelled instance cannot finish a later action with the same name.
 
 The streamed gameplay test now also runs a scene-bound behavior machine driven by visual-script variables and a timed action, alongside navigation, animation and physics.
+
+The standalone player drains behavior lifecycle events and explicitly fails actions without a configured timed handler. Custom hosts can continue servicing the mailbox directly.

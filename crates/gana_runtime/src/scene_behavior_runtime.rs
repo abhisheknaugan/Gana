@@ -40,6 +40,34 @@ impl SceneBehaviorRuntime {
         &mut self.mailbox
     }
 
+    /// Service a standalone player with no external gameplay action host.
+    /// Unconfigured actions fail explicitly; lifecycle events are drained.
+    pub fn service_standalone_actions(&mut self) -> (Vec<(u64, String)>, u64) {
+        let unhandled: Vec<_> = self
+            .mailbox
+            .pending_actions()
+            .filter(|(_, name, _)| {
+                self.timed_actions
+                    .as_ref()
+                    .is_none_or(|actions| !actions.durations().contains_key(*name))
+            })
+            .map(|(entity, name, generation)| (entity, name.to_owned(), generation))
+            .collect();
+        let mut failed = Vec::new();
+        for (entity, name, generation) in unhandled {
+            if self
+                .mailbox
+                .finish_action_instance(entity, &name, generation, crate::BehaviorStatus::Failure)
+                .is_ok()
+            {
+                failed.push((entity, name));
+            }
+        }
+        self.mailbox.drain_events().for_each(drop);
+        let dropped = self.mailbox.take_dropped_events();
+        (failed, dropped)
+    }
+
     /// Install an optional host for explicitly configured timed actions.
     pub fn set_timed_actions(&mut self, mut actions: Option<crate::TimedBehaviorActions>) {
         if let Some(actions) = &mut actions {
@@ -190,5 +218,51 @@ mod tests {
         assert_eq!(runtime.mailbox().active_actions().count(), 1);
         assert!(runtime.remove(3));
         assert_eq!(runtime.mailbox().active_actions().count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod standalone_tests {
+    use super::*;
+    use crate::{BehaviorDocument, BehaviorMachineDocument, BehaviorNode, MachineDocumentState};
+    use gana_core::{SceneObject, Transform};
+
+    #[test]
+    fn standalone_player_fails_unhandled_actions_and_drains_events() {
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 2,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Actor".into(),
+            transform: Transform::default(),
+        });
+        let machine = BehaviorMachineDocument::new(
+            vec![MachineDocumentState {
+                name: "idle".into(),
+                behavior: BehaviorDocument::new(vec![BehaviorNode::Action("walk".into())]).unwrap(),
+            }],
+            vec![],
+            0,
+        )
+        .unwrap();
+        let mut document = SceneBehaviorDocument::default();
+        document.set(2, machine).unwrap();
+        let mut runtime = SceneBehaviorRuntime::new(
+            &document,
+            &scene,
+            SimulationLodConfig::default(),
+            1. / 60.,
+            8,
+        )
+        .unwrap();
+        runtime.tick(&scene, [0., 0.], None).unwrap();
+        let (failed, dropped) = runtime.service_standalone_actions();
+        assert_eq!(failed, [(2, "walk".into())]);
+        assert_eq!(dropped, 0);
+        assert_eq!(runtime.mailbox_mut().drain_events().count(), 0);
+        let steps = runtime.tick(&scene, [0., 0.], None).unwrap();
+        assert_eq!(steps[0].1.status, crate::BehaviorStatus::Failure);
     }
 }

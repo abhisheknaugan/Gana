@@ -6906,7 +6906,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     let events = play.drain_trigger_events();
                     let signals = play.drain_graph_signals();
                     let cinematic_events = play.drain_cinematic_events();
-                    if let Some(event) = events.last() {
+                    let (unhandled, dropped) = if e.player_mode {
+                        play.scene_behaviors_mut().map_or_else(
+                            || (Vec::new(), 0),
+                            |runtime| runtime.service_standalone_actions(),
+                        )
+                    } else {
+                        (Vec::new(), 0)
+                    };
+                    if let Some((entity, action)) = unhandled.first() {
+                        e.status = format!("No player action handler for {entity}: {action}");
+                    } else if dropped > 0 {
+                        e.status = format!("Behavior events dropped: {dropped}");
+                    } else if let Some(event) = events.last() {
                         e.status = format!(
                             "Trigger {}: {} object {}",
                             event.trigger,
