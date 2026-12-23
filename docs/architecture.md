@@ -1239,3 +1239,5 @@ The foot plant controller can query cached terrain, detect a plant and apply the
 BipedFootPlants probes both feet against the original pose and applies the two controllers in order. A failed solve leaves both controllers and the pose unchanged.
 
 Sole samples can be derived from the uncorrected foot joint pose and its local sole offset. Single and paired terrain controllers accept pose-derived frames; both feet are sampled before correction.
+
+AnimatedCharacter can advance root motion and movement, then apply paired terrain foot plants to the returned pose. Failed correction restores animation playback, character movement and facing.

@@ -76,7 +76,9 @@ mod world_runtime;
 mod world_store;
 mod world_stream;
 
-pub use animated_character::{AnimatedCharacter, AnimatedCharacterFrame};
+pub use animated_character::{
+    AnimatedCharacter, AnimatedCharacterFrame, CharacterFootPlantConfig, PlantedCharacterFrame,
+};
 pub use animation::{blend_poses, AnimationPlayer, PlaybackMode};
 pub use animation_lod::{AnimationPoseLod, PoseLodSettings};
 pub use animation_machine::{AnimationMachine, AnimationState, Condition, Transition};
