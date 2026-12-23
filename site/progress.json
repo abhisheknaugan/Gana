@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Reject material draws without valid frame uniforms",
+            "status": "done",
+            "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"
+          },
+          {
             "name": "Verify lit scene vegetation with shared shaders",
             "status": "done",
             "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"

@@ -623,6 +623,13 @@ mod windows {
             light_color: [2.; 3],
             ambient_color: [0.1; 3],
         };
+        let surface = gana_runtime::resolve_render_surface(&textured, Some(0), None);
+        if material_program
+            .bind_surface(surface, Default::default())
+            .is_ok()
+        {
+            return Err("Material accepted without frame uniforms".into());
+        }
         material_program.bind_frame(&frame)?;
         let invalid = MaterialFrame {
             light_direction: [0.; 3],
@@ -631,6 +638,13 @@ mod windows {
         if material_program.bind_frame(&invalid).is_ok() {
             return Err("Invalid light accepted".into());
         }
+        if material_program
+            .bind_surface(surface, Default::default())
+            .is_ok()
+        {
+            return Err("Invalid frame left stale material state".into());
+        }
+        material_program.bind_frame(&frame)?;
         unsafe {
             glClear(0x4000);
         }

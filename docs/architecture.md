@@ -1613,3 +1613,5 @@ The WGL smoke compiles the shared material shader, validates light input and rea
 GlVegetationRenderer::render_lit binds the shared material program, frame lighting and texture maps. It clears the program and texture units after rendering.
 
 The WGL smoke draws saved vegetation through render_lit and verifies the lit texture pixels.
+
+The material program requires a valid frame before surface binding. Invalid frame input invalidates previous frame state, preventing stale camera or lighting uniforms.

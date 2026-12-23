@@ -43,6 +43,7 @@ pub struct GlMaterialProgram {
     api: GlMaterialApi,
     program: u32,
     uniforms: BTreeMap<&'static str, i32>,
+    frame_ready: std::cell::Cell<bool>,
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -151,6 +152,7 @@ impl GlMaterialProgram {
             api,
             program,
             uniforms,
+            frame_ready: std::cell::Cell::new(false),
             _thread: PhantomData,
         };
         unsafe {
@@ -186,6 +188,7 @@ impl GlMaterialProgram {
 
     /// Bind the program and upload frame uniforms. Leaves the program active.
     pub fn bind_frame(&self, frame: &MaterialFrame) -> Result<(), String> {
+        self.frame_ready.set(false);
         if !frame
             .view_projection
             .iter()
@@ -221,7 +224,9 @@ impl GlMaterialProgram {
                 (self.api.uniform_3fv)(self.location(name), 1, value.as_ptr());
             }
         }
-        self.check()
+        self.check()?;
+        self.frame_ready.set(true);
+        Ok(())
     }
 
     /// Bind factors after the matching texture units have been bound.
@@ -230,6 +235,9 @@ impl GlMaterialProgram {
         surface: RenderSurface,
         textures: SurfaceTextureSet,
     ) -> Result<(), String> {
+        if !self.frame_ready.get() {
+            return Err("Bind a valid material frame before surfaces".into());
+        }
         surface.material.validate()?;
         let normal = surface.normal.map_or(1., |n| n.scale);
         let occlusion = surface.extra.occlusion.map_or(1., |o| o.strength);
