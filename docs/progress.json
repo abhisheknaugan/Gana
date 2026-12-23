@@ -3156,6 +3156,11 @@
         "name": "Root motion",
         "checks": [
           {
+            "name": "Animated collision and event integration",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/character.rs#animated_character_hits_wall_without_double_applying_root_travel"
+          },
+          {
             "name": "Facing-relative root motion character steps",
             "status": "done",
             "evidence": "crates/gana_runtime/src/character.rs#root_motion_step_respects_facing_and_gravity"

@@ -463,6 +463,91 @@ mod tests {
     }
 
     #[test]
+    fn animated_character_hits_wall_without_double_applying_root_travel() {
+        use crate::{AnimationPlayer, BoxCollider};
+        use gana_core::{
+            AnimationClip, AnimationEvent, AnimationTrack, Interpolation, Joint, JointPose,
+            Keyframe, Skeleton, TrackProperty,
+        };
+        let mut scene = terrain();
+        scene.objects.push(SceneObject {
+            id: 2,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Wall".into(),
+            transform: Transform {
+                position: [1.5, 1., 0.],
+                ..Default::default()
+            },
+        });
+        let mut world = CollisionWorld::default();
+        world
+            .sync(
+                &scene,
+                &[BoxCollider {
+                    object: 2,
+                    half_extents: [0.25, 1., 2.],
+                    trigger: false,
+                    body: None,
+                }],
+            )
+            .unwrap();
+        let skeleton = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        let clip = AnimationClip::new(
+            "walk".into(),
+            1,
+            vec![AnimationTrack::new(
+                0,
+                TrackProperty::Translation,
+                Interpolation::Linear,
+                vec![
+                    Keyframe::new(0., [0.; 4]),
+                    Keyframe::new(1., [2., 0., 0., 0.]),
+                ],
+            )
+            .unwrap()],
+        )
+        .unwrap()
+        .with_events(vec![AnimationEvent {
+            time: 0.5,
+            name: "step".into(),
+        }])
+        .unwrap();
+        let mut player = AnimationPlayer::default();
+        let mut character = Character::new([0., 0., 0.]).unwrap();
+        let mut events = 0;
+        for _ in 0..24 {
+            let (motion, crossed) = player
+                .advance_with_root_motion(0.0625, &clip, &skeleton, 0)
+                .unwrap();
+            events += crossed.len();
+            character
+                .step_with_root_motion(
+                    &scene,
+                    Some(&world),
+                    motion,
+                    Rotation::default(),
+                    false,
+                    0.0625,
+                )
+                .unwrap();
+            assert_eq!(
+                player.sample_in_place(&clip, &skeleton, 0).unwrap()[0].translation,
+                [0.; 3]
+            );
+        }
+        assert_eq!(events, 2);
+        assert!(character.position[0] > 0.99 && character.position[0] <= 1.001);
+        assert!(character.grounded);
+    }
+
+    #[test]
     fn character_stands_on_boxes_and_stops_at_walls() {
         use crate::BoxCollider;
         let mut scene = terrain();

@@ -1083,3 +1083,5 @@ AnimationMachine::sample_in_place removes each clip's root travel before blendin
 Character::step_with_displacement accepts world-space horizontal motion for animation-driven locomotion. It uses the existing collision, slope and gravity handling. The caller converts root motion to world space and owns rotation.
 
 Character::step_with_root_motion rotates local displacement by the actor facing and uses collision-aware horizontal movement. Gravity controls height and the caller owns rotation.
+
+An integration test advances a looping animation, dispatches its events, samples an in-place pose and applies motion through character wall collision.
