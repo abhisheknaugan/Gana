@@ -8,6 +8,7 @@ mod decal;
 mod decomposition;
 mod depth_pyramid;
 mod hierarchy;
+mod joint_offsets;
 mod light_probes;
 mod lighting;
 mod lod_chain;
@@ -47,6 +48,7 @@ pub use decal::{
 };
 pub use depth_pyramid::{DepthPyramid, ScreenBounds};
 pub use hierarchy::{WorldTransformCache, WorldTransformUpdate};
+pub use joint_offsets::JointRotationOffsets;
 pub use light_probes::{LightProbe, ProbeGrid};
 pub use lighting::{
     Antialiasing, EnvironmentLighting, PointLight, PostProcessing, RenderQuality, SceneLighting,

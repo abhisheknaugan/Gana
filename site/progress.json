@@ -3033,6 +3033,11 @@
         "name": "Skeletal meshes",
         "checks": [
           {
+            "name": "Portable named joint offset documents",
+            "status": "done",
+            "evidence": "crates/gana_core/src/joint_offsets.rs#round_trip_named_offsets_and_reject_invalid_records"
+          },
+          {
             "name": "Undo and redo preview joint edits",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#temporary_joint_rotation_survives_scrubbing_and_resets"

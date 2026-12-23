@@ -1135,3 +1135,5 @@ Click a joint marker in the character skeleton overlay to inspect its name. Sele
 With a skeleton joint selected, X, Y and Z apply a temporary 5-degree local rotation. Hold Shift to reverse and press R to reset the selected joint. Overrides remain in the preview while scrubbing and are discarded when it closes.
 
 Character preview keeps up to 128 temporary joint edits. Ctrl+Z and Ctrl+Y undo and redo rotations and resets. Editing after undo clears the redo history.
+
+JointRotationOffsets stores named local rotation offsets in a bounded versioned document. Decoding validates names, duplicate records and quaternions.
