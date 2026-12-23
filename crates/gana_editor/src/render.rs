@@ -618,7 +618,8 @@ fn shadow_geometry_tiles(
                 continue;
             };
             let worlds: Vec<_> = chunk.iter().map(|&i| transforms[i]).collect();
-            let Some(instances) = instancing::upload((asset.id, number, true), &worlds) else {
+            let Some(instances) = instancing::upload((asset.id, None, number, true), &worlds)
+            else {
                 continue;
             };
             if !normal_preview::enable_depth_instances() {
@@ -934,7 +935,10 @@ fn draw_instances(
         return false;
     };
     let worlds: Vec<_> = indices.iter().map(|&i| transforms[i]).collect();
-    let Some(instances) = instancing::upload((asset.id, chunk, false), &worlds) else {
+    let material = e.render_scene().objects[indices[0]]
+        .material
+        .map(|m| m.all_factors().map(f32::to_bits));
+    let Some(instances) = instancing::upload((asset.id, material, chunk, false), &worlds) else {
         return false;
     };
     for &run in runs.iter() {
@@ -1161,8 +1165,8 @@ fn world(
             .then(|| gana_core::water_wave_mesh(play.water_waves(), play.water_seconds(), 24).ok())
             .flatten()
     });
-    // Keep overrides and the selection outline on the individual drawing path.
-    let groups = instancing::groups(visible.iter().filter_map(|&(i, asset)| {
+    // Keep the selection outline and transparent objects on the individual path.
+    let groups = instancing::material_groups(visible.iter().filter_map(|&(i, asset)| {
         if terrain.contains_key(&i)
             || play_water_mesh.is_some()
                 && e.render_scene().objects[i].mesh == Some(gana_core::water_mesh_id())
@@ -1171,11 +1175,10 @@ fn world(
                 .is_some_and(|p| p.object == e.render_scene().objects[i].id)
             || transparent_object(&e.render_scene().objects[i], asset)
             || e.play.is_none() && !e.player_mode && e.selected == Some(i)
-            || e.render_scene().objects[i].material.is_some()
         {
             return None;
         }
-        asset.map(|a| (i, a))
+        asset.map(|a| (i, a, e.render_scene().objects[i].material))
     }));
     let mut drawn = vec![false; transforms.len()];
     for (asset, indices) in groups {

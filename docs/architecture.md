@@ -1019,3 +1019,5 @@ The server replaces an unsent local player snapshot with the newest one, keeping
 Each remote interest update replaces unsent remote batches for that recipient. The local authoritative snapshot remains in its own stream.
 
 Duplicate or out-of-window datagrams do not refresh the server's session timeout. This replay handling does not provide cryptographic authentication.
+
+Viewport instance groups and transform buffers include all material override factors in their keys.

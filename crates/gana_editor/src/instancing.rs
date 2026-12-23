@@ -1,6 +1,6 @@
 //! Optional instanced draws for the Windows compatibility preview.
 use crate::{mesh_buffer::Run, native::*};
-use gana_core::{Affine, MeshAsset};
+use gana_core::{Affine, Material, MeshAsset};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -11,6 +11,7 @@ const ARRAY: u32 = 0x8892;
 const ELEMENT: u32 = 0x8893;
 const STRIDE: i32 = 100;
 const CACHE_BUDGET: usize = 32 * 1024 * 1024;
+pub type BatchKey = (u64, Option<[u32; 9]>, usize, bool);
 pub const MAX_INSTANCES: usize = 65_535;
 type Gen = unsafe extern "system" fn(i32, *mut u32);
 type Delete = unsafe extern "system" fn(i32, *const u32);
@@ -71,7 +72,7 @@ unsafe fn load() -> Option<Api> {
 #[derive(Default)]
 struct State {
     api: Option<Option<Api>>,
-    batches: HashMap<(u64, usize, bool), Batch>,
+    batches: HashMap<BatchKey, Batch>,
     clock: u64,
 }
 struct Batch {
@@ -138,17 +139,28 @@ fn pack(worlds: &[Affine]) -> Option<Vec<f32>> {
 pub fn groups<'a>(
     objects: impl Iterator<Item = (usize, &'a MeshAsset)>,
 ) -> Vec<(&'a MeshAsset, Vec<usize>)> {
-    let mut lookup = HashMap::<u64, usize>::new();
+    material_groups(objects.map(|(index, asset)| (index, asset, None)))
+}
+
+/// Group only instances sharing both a mesh and the same material override.
+pub fn material_groups<'a>(
+    objects: impl Iterator<Item = (usize, &'a MeshAsset, Option<Material>)>,
+) -> Vec<(&'a MeshAsset, Vec<usize>)> {
+    let mut lookup = HashMap::<(u64, Option<[u32; 9]>), usize>::new();
     let mut groups: Vec<(&MeshAsset, usize, Vec<usize>)> = Vec::new();
-    for (index, asset) in objects {
-        if let Some(&group) = lookup.get(&asset.id) {
+    for (index, asset, material) in objects {
+        let key = (
+            asset.id,
+            material.map(|m| m.all_factors().map(f32::to_bits)),
+        );
+        if let Some(&group) = lookup.get(&key) {
             let (_, first, members): &mut (&MeshAsset, usize, Vec<usize>) = &mut groups[group];
             if members.is_empty() {
                 members.push(*first);
             }
             members.push(index);
         } else {
-            lookup.insert(asset.id, groups.len());
+            lookup.insert(key, groups.len());
             groups.push((asset, index, Vec::new()));
         }
     }
@@ -159,7 +171,7 @@ pub fn groups<'a>(
 }
 
 /// Reuse unchanged instance data, or upload model and normal matrices.
-pub fn upload(key: (u64, usize, bool), worlds: &[Affine]) -> Option<u32> {
+pub fn upload(key: BatchKey, worlds: &[Affine]) -> Option<u32> {
     if OFF.get() || worlds.len() < 2 || worlds.len() > MAX_INSTANCES {
         return None;
     }
@@ -321,6 +333,44 @@ pub fn shutdown() {
 mod tests {
     use super::*;
     use gana_core::Mesh;
+
+    #[test]
+    fn material_overrides_split_instance_groups_and_cache_keys() {
+        let asset = MeshAsset::new(
+            "Triangle".into(),
+            Mesh::new(
+                vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                vec![[0, 1, 2]],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let red = Material {
+            base_color: [1., 0., 0., 1.],
+            ..Default::default()
+        };
+        let blue = Material {
+            base_color: [0., 0., 1., 1.],
+            ..Default::default()
+        };
+        let groups = material_groups(
+            [
+                (0, &asset, Some(red)),
+                (1, &asset, Some(blue)),
+                (2, &asset, Some(red)),
+                (3, &asset, None),
+                (4, &asset, Some(blue)),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].1, [0, 2]);
+        assert_eq!(groups[1].1, [1, 4]);
+        assert_ne!(
+            Some(red.all_factors().map(f32::to_bits)),
+            Some(blue.all_factors().map(f32::to_bits))
+        );
+    }
 
     #[test]
     fn changed_ranges_coalesce_adjacent_transforms() {
