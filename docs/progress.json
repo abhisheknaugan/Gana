@@ -23,6 +23,11 @@
         "name": "Scene data",
         "checks": [
           {
+            "name": "Hierarchy errors identify affected object IDs",
+            "status": "done",
+            "evidence": "crates/gana_core/src/hierarchy.rs#hierarchy_errors_identify_the_affected_objects"
+          },
+          {
             "name": "Invalid scene hierarchies remain recoverable in the viewport",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#--invalid-hierarchy-smoke-test"

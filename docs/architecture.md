@@ -1057,3 +1057,5 @@ The visibility cache reuses candidate indices for an identical frustum until a t
 Visibility candidate snapshots are reference counted on the editor thread. Stationary frames share the same indices without copying them; a refit, rebuild or changed frustum replaces the snapshot.
 
 The viewport skips world drawing when transform validation fails and keeps editor controls available for repair. The Windows `--invalid-hierarchy-smoke-test` checks rejection and recovery. Player rendering also reports invalid transforms.
+
+Hierarchy validation identifies duplicate IDs, missing parents, cycle members and overflowing world transforms. The viewport displays the validation message for repair.

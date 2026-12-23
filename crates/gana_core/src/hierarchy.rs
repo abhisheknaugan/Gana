@@ -24,11 +24,11 @@ pub enum WorldTransformUpdate {
     },
 }
 
-fn compose_world(parent: Option<Affine>, transform: &Transform) -> Result<Affine, String> {
+fn compose_world(parent: Option<Affine>, transform: &Transform, id: u64) -> Result<Affine, String> {
     let local = Affine::from_transform(transform);
     let world = parent.map_or(local, |p| p.compose(local));
     if !world.matrix().iter().all(|v| v.is_finite()) {
-        return Err("World transform overflow".into());
+        return Err(format!("World transform overflow for object {id}"));
     }
     Ok(world)
 }
@@ -75,8 +75,11 @@ impl WorldTransformCache {
                 if self.inputs[i].2 != scene.objects[i].transform
                     || parent.is_some_and(|p| changed[p])
                 {
-                    world[i] =
-                        compose_world(parent.map(|p| world[p]), &scene.objects[i].transform)?;
+                    world[i] = compose_world(
+                        parent.map(|p| world[p]),
+                        &scene.objects[i].transform,
+                        scene.objects[i].id,
+                    )?;
                     changed[i] = true;
                     recomposed += 1;
                 }
@@ -102,7 +105,11 @@ impl WorldTransformCache {
             .collect();
         let mut world = vec![Affine::default(); scene.objects.len()];
         for &i in &order {
-            world[i] = compose_world(parents[i].map(|p| world[p]), &scene.objects[i].transform)?;
+            world[i] = compose_world(
+                parents[i].map(|p| world[p]),
+                &scene.objects[i].transform,
+                scene.objects[i].id,
+            )?;
         }
         // Commit the cache only after validation succeeds.
         let world: Arc<[Affine]> = world.into();
@@ -125,8 +132,14 @@ impl Scene {
     fn indices(&self) -> Result<HashMap<u64, usize>, String> {
         let mut ids = HashMap::with_capacity(self.objects.len());
         for (i, o) in self.objects.iter().enumerate() {
-            if o.id == 0 || ids.insert(o.id, i).is_some() {
-                return Err("Object IDs must be nonzero and unique".into());
+            if o.id == 0 {
+                return Err(format!("Object at index {i} has ID zero"));
+            }
+            if let Some(previous) = ids.insert(o.id, i) {
+                return Err(format!(
+                    "Duplicate object ID {} at indices {previous} and {i}",
+                    o.id
+                ));
             }
         }
         Ok(ids)
@@ -141,7 +154,9 @@ impl Scene {
         let mut roots = Vec::new();
         for (i, o) in self.objects.iter().enumerate() {
             if let Some(parent) = o.parent {
-                let &p = ids.get(&parent).ok_or("Parent object does not exist")?;
+                let &p = ids
+                    .get(&parent)
+                    .ok_or_else(|| format!("Object {} refers to missing parent {parent}", o.id))?;
                 children[p].push(i);
             } else {
                 roots.push(i);
@@ -154,7 +169,23 @@ impl Scene {
             stack.extend(children[i].iter().rev().map(|&child| (child, depth + 1)));
         }
         if order.len() != self.objects.len() {
-            return Err("Scene hierarchy contains a cycle".into());
+            // An unvisited object may descend from a cycle. Follow its parents
+            // until an actual cycle member is found.
+            let mut visited = vec![false; self.objects.len()];
+            for &(i, _) in &order {
+                visited[i] = true;
+            }
+            let mut cursor = visited.iter().position(|&v| !v).unwrap();
+            let mut seen = std::collections::HashSet::new();
+            while seen.insert(cursor) {
+                cursor = ids[&self.objects[cursor]
+                    .parent
+                    .expect("unvisited object has a parent")];
+            }
+            return Err(format!(
+                "Scene hierarchy contains a cycle at object {}",
+                self.objects[cursor].id
+            ));
         }
         Ok(order)
     }
@@ -167,6 +198,7 @@ impl Scene {
             world[i] = compose_world(
                 object.parent.map(|parent| world[ids[&parent]]),
                 &object.transform,
+                object.id,
             )?;
         }
         Ok(world)
@@ -480,5 +512,42 @@ mod tests {
             .world_transforms()
             .is_err());
         }
+    }
+
+    #[test]
+    fn hierarchy_errors_identify_the_affected_objects() {
+        let error = |objects| {
+            Scene {
+                objects,
+                ..Scene::default()
+            }
+            .world_transforms()
+            .unwrap_err()
+        };
+        assert_eq!(
+            error(vec![object(0, None, 0.)]),
+            "Object at index 0 has ID zero"
+        );
+        assert_eq!(
+            error(vec![object(4, None, 0.), object(4, None, 0.)]),
+            "Duplicate object ID 4 at indices 0 and 1"
+        );
+        assert_eq!(
+            error(vec![object(7, Some(99), 0.)]),
+            "Object 7 refers to missing parent 99"
+        );
+        // Object 3 descends from the cycle but is not itself a cycle member.
+        assert_eq!(
+            error(vec![
+                object(3, Some(1), 0.),
+                object(1, Some(2), 0.),
+                object(2, Some(1), 0.)
+            ]),
+            "Scene hierarchy contains a cycle at object 1"
+        );
+        assert_eq!(
+            error(vec![object(8, None, f32::INFINITY)]),
+            "World transform overflow for object 8"
+        );
     }
 }
