@@ -1515,3 +1515,5 @@ A synthetic Windows release run of vegetation_stream_bench built batches for 1,4
 VegetationStream::invalidate_bounds evicts resident chunks intersecting a closed world-space XZ rectangle. Callers supply affected terrain or density bounds and regenerate through the normal update budget. set_profile preserves cached placements for distance-only changes and clears them when placement settings or species change. Automatic terrain edit notifications remain open.
 
 VegetationStream::invalidate_terrain_grid converts inclusive sculpt bounds to world XZ bounds with a one-vertex margin for interpolation and normals. Tilted terrain uses the full permitted height range to conservatively include previous and current surfaces. Callers must forward terrain changes explicitly.
+
+VegetationStream::sculpt_terrain stages a heightfield sculpt and invalidates affected chunks before installing the field. Failed edits leave both unchanged. Derived mesh, collision and surface indexes must be refreshed by the caller.

@@ -13,6 +13,13 @@ pub struct VegetationUpdate {
     pub pending: usize,
 }
 
+/// Result of an atomic terrain sculpt and vegetation invalidation.
+#[derive(Debug, PartialEq, Eq)]
+pub struct VegetationTerrainEdit {
+    pub grid_bounds: [[usize; 2]; 2],
+    pub invalidated: Vec<[i32; 2]>,
+}
+
 /// Bounded, deterministic CPU-side vegetation residency around world observers.
 pub struct VegetationStream {
     settings: VegetationSettings,
@@ -305,6 +312,37 @@ impl VegetationStream {
         self.invalidate_bounds(min, max)
     }
 
+    /// Sculpt a heightfield and invalidate affected vegetation together.
+    /// Failed edits leave both the field and the cache unchanged. Callers
+    /// must refresh any mesh, collision or surface indexes derived from the field.
+    pub fn sculpt_terrain(
+        &mut self,
+        field: &mut gana_core::HeightField,
+        world: gana_core::Affine,
+        center: [f32; 2],
+        brush: gana_core::Brush,
+    ) -> Result<Option<VegetationTerrainEdit>, String> {
+        if !world
+            .basis
+            .iter()
+            .flatten()
+            .chain(&world.translation)
+            .all(|v| v.is_finite())
+        {
+            return Err("Invalid vegetation terrain transform".into());
+        }
+        let mut staged = field.clone();
+        let Some(grid_bounds) = staged.sculpt(center, brush)? else {
+            return Ok(None);
+        };
+        let invalidated = self.invalidate_terrain_grid(&staged, world, grid_bounds)?;
+        *field = staged;
+        Ok(Some(VegetationTerrainEdit {
+            grid_bounds,
+            invalidated,
+        }))
+    }
+
     /// Sample a cached terrain index with a world-space density mask.
     pub fn update_terrain(
         &mut self,
@@ -487,6 +525,60 @@ mod tests {
         assert_eq!(stream.chunks(), &snapshot);
         assert!(stream.update(&[], flat).is_err());
         assert!(stream.visible(&[[f64::NAN, 0.]]).is_err());
+    }
+
+    #[test]
+    fn sculpt_transaction_updates_surface_and_only_rebuilds_affected_chunks() {
+        use gana_core::{Affine, Brush, BrushMode, HeightField};
+        let mut field = HeightField::flat(33, 33, 1., 0.).unwrap();
+        let mut stream = stream();
+        let sample = |field: &HeightField, x: f64, z: f64| {
+            Ok(field
+                .sample(x as f32, z as f32)
+                .map(|height| VegetationSurface {
+                    height: f64::from(height),
+                    normal: [0., 1., 0.],
+                    density: 1.,
+                }))
+        };
+        stream
+            .update(&[[0., 0.]], |x, z| sample(&field, x, z))
+            .unwrap();
+        let before = stream.chunks().clone();
+        let brush = Brush {
+            mode: BrushMode::Raise,
+            radius: 2.,
+            strength: 3.,
+        };
+        let edit = stream
+            .sculpt_terrain(&mut field, Affine::default(), [0., 0.], brush)
+            .unwrap()
+            .unwrap();
+        assert!(!edit.invalidated.is_empty());
+        assert!(stream.chunks().len() < before.len());
+        assert!(field.sample(0., 0.).unwrap() > 0.);
+        let update = stream
+            .update(&[[0., 0.]], |x, z| sample(&field, x, z))
+            .unwrap();
+        assert_eq!(update.loaded, edit.invalidated);
+        assert!(stream
+            .chunks()
+            .values()
+            .flatten()
+            .any(|v| v.position[1] > 0.));
+        let cache = stream.chunks().clone();
+        let heights = field.heights().to_vec();
+        let mut invalid = Affine::default();
+        invalid.translation[0] = f32::NAN;
+        assert!(stream
+            .sculpt_terrain(&mut field, invalid, [0., 0.], brush)
+            .is_err());
+        assert_eq!(stream.chunks(), &cache);
+        assert_eq!(field.heights(), heights);
+        assert!(stream
+            .sculpt_terrain(&mut field, Affine::default(), [100., 100.], brush)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
