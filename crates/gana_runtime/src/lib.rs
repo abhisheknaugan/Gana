@@ -34,6 +34,7 @@ mod hierarchical_lod;
 mod hlod_bake;
 mod ik;
 mod input;
+mod instance_upload;
 mod interpolation;
 mod jobs;
 mod light_clusters;
@@ -167,6 +168,9 @@ pub use ik::{
     FootPlacement, IkResult, TerrainFootProbe,
 };
 pub use input::{Action, InputFrame, InputMap};
+pub use instance_upload::{
+    pack_instance_updates, InstanceDataRange, PackedInstanceUpdate, INSTANCE_FLOATS,
+};
 pub use interpolation::{PoseInterpolator, RemotePose};
 pub use jobs::{CancelToken, Job, JobError, JobPool};
 pub use light_clusters::{ClusterLight, LightClusters};

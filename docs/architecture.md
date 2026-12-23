@@ -1539,3 +1539,5 @@ SceneVegetation connects bounded density history to targeted chunk invalidation 
 VegetationDensityMap exchanges binary PGM masks with 8-bit and 16-bit inputs. Import takes explicit world origin and spacing and validates sample counts and ranges.
 
 Vegetation stream metrics report resident chunks, instances, allocated instance capacity and cumulative successful generation. The synthetic benchmark checks budgeted convergence.
+
+pack_instance_updates produces model and normal matrix payloads for changed ranges. It validates lengths, ordering and transforms before returning data.
