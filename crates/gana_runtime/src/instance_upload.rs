@@ -98,6 +98,41 @@ pub fn pack_instance_updates(
     Ok(result)
 }
 
+pub(crate) fn validate_packed_updates(updates: &[PackedInstanceUpdate]) -> Result<(), String> {
+    let mut keys = BTreeSet::new();
+    for update in updates {
+        let key = match update {
+            PackedInstanceUpdate::Write {
+                key,
+                length,
+                ranges,
+            } => {
+                let mut end = 0;
+                for range in ranges {
+                    if range.data.is_empty()
+                        || !range.data.len().is_multiple_of(INSTANCE_FLOATS)
+                        || range.start < end
+                        || !range.data.iter().all(|v| v.is_finite())
+                    {
+                        return Err("Invalid packed instance range".into());
+                    }
+                    end = range
+                        .start
+                        .checked_add(range.data.len() / INSTANCE_FLOATS)
+                        .filter(|end| end <= length)
+                        .ok_or("Packed instance range exceeds buffer")?;
+                }
+                *key
+            }
+            PackedInstanceUpdate::Remove(key) => *key,
+        };
+        if !keys.insert(key) {
+            return Err("Duplicate packed instance key".into());
+        }
+    }
+    Ok(())
+}
+
 /// A bounded-per-drain upload queue. Submit each drained packet before
 /// draining again. Buffer lengths may be announced on multiple drains.
 #[derive(Default)]
@@ -125,37 +160,7 @@ impl InstanceUploadQueue {
         if !self.is_empty() {
             return Err("Instance uploads are still pending".into());
         }
-        let mut keys = BTreeSet::new();
-        for update in &updates {
-            let key = match update {
-                PackedInstanceUpdate::Write {
-                    key,
-                    length,
-                    ranges,
-                } => {
-                    let mut end = 0;
-                    for range in ranges {
-                        if range.data.is_empty()
-                            || !range.data.len().is_multiple_of(INSTANCE_FLOATS)
-                            || range.start < end
-                            || !range.data.iter().all(|v| v.is_finite())
-                        {
-                            return Err("Invalid packed instance range".into());
-                        }
-                        end = range
-                            .start
-                            .checked_add(range.data.len() / INSTANCE_FLOATS)
-                            .filter(|end| end <= length)
-                            .ok_or("Packed instance range exceeds buffer")?;
-                    }
-                    *key
-                }
-                PackedInstanceUpdate::Remove(key) => *key,
-            };
-            if !keys.insert(key) {
-                return Err("Duplicate packed instance key".into());
-            }
-        }
+        validate_packed_updates(&updates)?;
         self.pending = updates
             .into_iter()
             .map(|update| match update {

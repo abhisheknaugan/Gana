@@ -1441,6 +1441,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Submit packed instance updates through a validated device contract",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/instance_device.rs#submission_validates_before_touching_device_and_preserves_prefix"
+          },
+          {
             "name": "Validate instance buffer device lifecycle and budget",
             "status": "done",
             "evidence": "crates/gana_runtime/src/instance_device.rs#cpu_device_preserves_prefix_and_enforces_budget"

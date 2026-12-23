@@ -169,7 +169,7 @@ pub use ik::{
     FootPlacement, IkResult, TerrainFootProbe,
 };
 pub use input::{Action, InputFrame, InputMap};
-pub use instance_device::{CpuInstanceDevice, InstanceBufferDevice};
+pub use instance_device::{submit_instance_updates, CpuInstanceDevice, InstanceBufferDevice};
 pub use instance_upload::{
     pack_instance_updates, InstanceDataRange, InstanceUploadQueue, PackedInstanceUpdate,
     INSTANCE_FLOATS,

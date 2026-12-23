@@ -1545,3 +1545,5 @@ pack_instance_updates produces model and normal matrix payloads for changed rang
 InstanceUploadQueue drains validated packed updates within a byte budget. Consumers must submit each drained packet before continuing and handle device failure through resynchronization.
 
 InstanceBufferDevice defines prefix-preserving resize, writes and idempotent removal. CpuInstanceDevice provides a bounded headless reference implementation. No graphics device is connected yet.
+
+submit_instance_updates validates packed packets before device calls and removes obsolete buffers before allocating replacements. Device errors can leave partial submissions.

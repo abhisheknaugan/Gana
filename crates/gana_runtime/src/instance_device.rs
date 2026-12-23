@@ -1,5 +1,5 @@
 //! Instance-buffer consumer contract and a bounded CPU reference device.
-use crate::{InstanceBufferKey, INSTANCE_FLOATS};
+use crate::{InstanceBufferKey, PackedInstanceUpdate, INSTANCE_FLOATS};
 use std::collections::BTreeMap;
 
 /// Buffer lengths and write offsets are in instances. Data contains
@@ -9,6 +9,35 @@ pub trait InstanceBufferDevice {
     fn write(&mut self, key: InstanceBufferKey, start: usize, data: &[f32]) -> Result<(), String>;
     /// Removing an absent buffer must succeed so recovery can be retried.
     fn remove(&mut self, key: InstanceBufferKey) -> Result<(), String>;
+}
+
+/// Submit validated packets. Device failures can occur after partial writes.
+/// The caller must resynchronize tracked buffers before continuing.
+pub fn submit_instance_updates(
+    device: &mut impl InstanceBufferDevice,
+    updates: &[PackedInstanceUpdate],
+) -> Result<(), String> {
+    crate::instance_upload::validate_packed_updates(updates)?;
+    // Free obsolete resources before allocating replacements.
+    for update in updates {
+        if let PackedInstanceUpdate::Remove(key) = update {
+            device.remove(*key)?;
+        }
+    }
+    for update in updates {
+        if let PackedInstanceUpdate::Write {
+            key,
+            length,
+            ranges,
+        } = update
+        {
+            device.resize(*key, *length)?;
+            for range in ranges {
+                device.write(*key, range.start, &range.data)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Reference device for headless tests and validation. Budget counts payload
@@ -90,6 +119,35 @@ impl InstanceBufferDevice for CpuInstanceDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn submission_validates_before_touching_device_and_preserves_prefix() {
+        use crate::{InstanceDataRange, PackedInstanceUpdate};
+        let key = InstanceBufferKey {
+            mesh: 1,
+            material: None,
+            mirrored: false,
+            chunk: 0,
+        };
+        let mut device = CpuInstanceDevice::new(300);
+        let write = |length, start, value| PackedInstanceUpdate::Write {
+            key,
+            length,
+            ranges: vec![InstanceDataRange {
+                start,
+                data: vec![value; INSTANCE_FLOATS],
+            }],
+        };
+        submit_instance_updates(&mut device, &[write(2, 0, 2.)]).unwrap();
+        submit_instance_updates(&mut device, &[write(3, 2, 4.)]).unwrap();
+        assert_eq!(
+            &device.buffer(key).unwrap()[..INSTANCE_FLOATS],
+            &[2.; INSTANCE_FLOATS]
+        );
+        let before = device.buffer(key).unwrap().to_vec();
+        assert!(submit_instance_updates(&mut device, &[write(4, 4, 5.)]).is_err());
+        assert_eq!(device.buffer(key).unwrap(), before);
+    }
+
     #[test]
     fn cpu_device_preserves_prefix_and_enforces_budget() {
         let key = InstanceBufferKey {
