@@ -241,7 +241,9 @@ pub use transport::{DatagramPeer, DatagramSocket, Delivery};
 pub use ui::{UiContent, UiDraw, UiEvent, UiInput, UiLayout, UiLength, UiNode, UiRect, UiTree};
 pub use ui_io::UiDocument;
 pub use vegetation_render::{VegetationRenderCache, VegetationRenderFrame};
-pub use vegetation_stream::{VegetationStream, VegetationTerrainEdit, VegetationUpdate};
+pub use vegetation_stream::{
+    VegetationStream, VegetationStreamMetrics, VegetationTerrainEdit, VegetationUpdate,
+};
 pub use virtual_texture::{PageInstall, TexturePage, VirtualTextureCache, VirtualTextureInfo};
 pub use waypoints::{
     RouteCheckpoint, RouteGoal, RouteMode, RouteTransition, Waypoint, WaypointRoute,

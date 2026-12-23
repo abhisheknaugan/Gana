@@ -3277,6 +3277,11 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Report vegetation residency and generation metrics",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/vegetation_stream.rs#metrics_track_residency_and_successful_generation"
+          },
+          {
             "name": "Import and export vegetation density as PGM",
             "status": "done",
             "evidence": "crates/gana_core/src/vegetation_density.rs#pgm_masks_round_trip_and_validate_binary_samples"

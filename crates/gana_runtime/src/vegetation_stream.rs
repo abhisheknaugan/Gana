@@ -13,6 +13,15 @@ pub struct VegetationUpdate {
     pub pending: usize,
 }
 
+/// CPU residency estimates, excluding allocator and tree-node overhead.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VegetationStreamMetrics {
+    pub resident_chunks: usize,
+    pub resident_instances: usize,
+    pub instance_capacity_bytes: usize,
+    pub generated_chunks: u64,
+}
+
 /// Result of an atomic terrain sculpt and vegetation invalidation.
 #[derive(Debug, PartialEq, Eq)]
 pub struct VegetationTerrainEdit {
@@ -28,6 +37,7 @@ pub struct VegetationStream {
     sites_per_chunk: i32,
     max_chunks: usize,
     chunks: BTreeMap<[i32; 2], Vec<VegetationInstance>>,
+    generated_chunks: u64,
 }
 
 impl VegetationStream {
@@ -60,6 +70,7 @@ impl VegetationStream {
             sites_per_chunk,
             max_chunks,
             chunks: BTreeMap::new(),
+            generated_chunks: 0,
         })
     }
 
@@ -218,6 +229,7 @@ impl VegetationStream {
             .collect();
         let loaded = staged.keys().copied().collect();
         self.chunks.retain(|key, _| desired.contains(key));
+        self.generated_chunks = self.generated_chunks.saturating_add(staged.len() as u64);
         self.chunks.extend(staged);
         let pending = desired
             .iter()
@@ -232,6 +244,22 @@ impl VegetationStream {
 
     pub fn chunks(&self) -> &BTreeMap<[i32; 2], Vec<VegetationInstance>> {
         &self.chunks
+    }
+
+    pub fn metrics(&self) -> VegetationStreamMetrics {
+        VegetationStreamMetrics {
+            resident_chunks: self.chunks.len(),
+            resident_instances: self.chunks.values().map(Vec::len).sum(),
+            instance_capacity_bytes: self
+                .chunks
+                .values()
+                .map(|v| {
+                    v.capacity()
+                        .saturating_mul(std::mem::size_of::<VegetationInstance>())
+                })
+                .sum(),
+            generated_chunks: self.generated_chunks,
+        }
     }
 
     /// Invalidate a chunk after terrain or density changes. The next update regenerates it.
@@ -503,6 +531,31 @@ mod tests {
             original.visible(&[[0., 0.]]).unwrap(),
             restored.visible(&[[0., 0.]]).unwrap()
         );
+    }
+
+    #[test]
+    fn metrics_track_residency_and_successful_generation() {
+        let mut stream = stream();
+        assert_eq!(stream.metrics(), VegetationStreamMetrics::default());
+        let update = stream.update_budgeted(&[[0., 0.]], 1, flat).unwrap();
+        let metrics = stream.metrics();
+        assert_eq!(metrics.resident_chunks, 1);
+        assert_eq!(metrics.generated_chunks, 1);
+        assert_eq!(
+            metrics.resident_instances,
+            stream.chunks().values().map(Vec::len).sum()
+        );
+        assert!(
+            metrics.instance_capacity_bytes
+                >= metrics.resident_instances * std::mem::size_of::<VegetationInstance>()
+        );
+        stream.invalidate(update.loaded[0]);
+        assert_eq!(stream.metrics().resident_chunks, 0);
+        assert_eq!(stream.metrics().generated_chunks, 1);
+        assert!(stream
+            .update(&[[0., 0.]], |_, _| Err("failed".into()))
+            .is_err());
+        assert_eq!(stream.metrics().generated_chunks, 1);
     }
 
     #[test]
