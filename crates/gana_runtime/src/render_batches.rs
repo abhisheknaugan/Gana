@@ -1,5 +1,5 @@
 use crate::MeshLodSelector;
-use gana_core::{Affine, Material, Scene};
+use gana_core::{Affine, Material, Scene, Transform, VegetationInstance};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -16,6 +16,14 @@ pub struct RenderBatch {
     pub material: Option<Material>,
     pub mirrored: bool,
     pub instances: Vec<RenderInstance>,
+}
+
+/// Maps a vegetation species to an existing renderable mesh.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegetationRenderBinding {
+    pub species: u32,
+    pub mesh: u64,
+    pub material: Option<Material>,
 }
 
 /// Identifies a batch buffer across frames. Chunk distinguishes batches split by the instance limit.
@@ -106,6 +114,92 @@ impl RenderBatcher {
         self.lod.clear();
     }
 
+    /// Build instanced batches for visible vegetation. Site IDs are render-only
+    /// identifiers and do not refer to scene objects.
+    pub fn build_vegetation(
+        &mut self,
+        scene: &Scene,
+        instances: &[VegetationInstance],
+        bindings: &[VegetationRenderBinding],
+        max_instances: usize,
+    ) -> Result<Vec<RenderBatch>, String> {
+        use std::collections::BTreeSet;
+        if max_instances == 0 || bindings.len() > 64 || instances.len() > 4_000_000 {
+            return Err("Invalid vegetation batch limits".into());
+        }
+        let mut species = BTreeMap::new();
+        for binding in bindings {
+            if binding.species == 0
+                || scene.asset(binding.mesh).is_none()
+                || species.insert(binding.species, binding).is_some()
+            {
+                return Err("Invalid vegetation render binding".into());
+            }
+            if let Some(material) = binding.material {
+                material.validate()?;
+            }
+        }
+        let mut sites = BTreeSet::new();
+        let mut groups = BTreeMap::<(u64, Option<[u32; 9]>), RenderBatch>::new();
+        for instance in instances {
+            if !sites.insert(instance.site)
+                || !instance.position.iter().all(|v| v.is_finite())
+                || !instance.yaw_degrees.is_finite()
+                || !instance.scale.is_finite()
+                || instance.scale <= 0.
+            {
+                return Err("Invalid or duplicate vegetation instance".into());
+            }
+            let binding = species
+                .get(&instance.species)
+                .ok_or("Missing vegetation render binding")?;
+            let transform = Transform {
+                position: instance.position.map(|v| v as f32),
+                rotation: [0., instance.yaw_degrees as f32, 0.],
+                scale: [instance.scale as f32; 3],
+            };
+            if !transform
+                .position
+                .iter()
+                .chain(&transform.rotation)
+                .chain(&transform.scale)
+                .all(|v| v.is_finite())
+                || transform.scale[0] <= 0.
+            {
+                return Err("Vegetation transform exceeds render range".into());
+            }
+            let key = (
+                binding.mesh,
+                binding.material.map(|m| m.all_factors().map(f32::to_bits)),
+            );
+            let batch = groups.entry(key).or_insert_with(|| RenderBatch {
+                mesh: binding.mesh,
+                material: binding.material,
+                mirrored: false,
+                instances: Vec::new(),
+            });
+            let object =
+                (u64::from(instance.site[0] as u32) << 32) | u64::from(instance.site[1] as u32);
+            batch.instances.push(RenderInstance {
+                object,
+                world: Affine::from_transform(&transform),
+            });
+        }
+        let mut result = Vec::new();
+        for mut batch in groups.into_values() {
+            batch.instances.sort_by_key(|instance| instance.object);
+            for chunk in batch.instances.chunks(max_instances) {
+                result.push(RenderBatch {
+                    mesh: batch.mesh,
+                    material: batch.material,
+                    mirrored: false,
+                    instances: chunk.to_vec(),
+                });
+            }
+        }
+        Ok(result)
+    }
+
     /// Build deterministic static mesh batches. Terrain and built-in cubes use separate paths.
     pub fn build(
         &mut self,
@@ -173,6 +267,53 @@ impl RenderBatcher {
 mod tests {
     use super::*;
     use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+    #[test]
+    fn vegetation_batches_are_stable_and_validate_bindings() {
+        let mut scene = Scene::default();
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("mesh".into(), mesh).unwrap())
+            .unwrap();
+        let binding = VegetationRenderBinding {
+            species: 1,
+            mesh,
+            material: None,
+        };
+        let items: Vec<_> = (-2..=2)
+            .map(|x| VegetationInstance {
+                site: [x, 0],
+                species: 1,
+                position: [x as f64, 2., 0.],
+                yaw_degrees: 45.,
+                scale: 1.,
+            })
+            .collect();
+        let mut batcher = RenderBatcher::default();
+        let batches = batcher
+            .build_vegetation(&scene, &items, &[binding], 2)
+            .unwrap();
+        assert_eq!(batches.len(), 3);
+        assert_eq!(batches.iter().map(|b| b.instances.len()).sum::<usize>(), 5);
+        let mut tracker = InstanceUploadTracker::default();
+        assert_eq!(tracker.update(&batches).len(), 3);
+        let reversed: Vec<_> = items.iter().rev().copied().collect();
+        let reordered = batcher
+            .build_vegetation(&scene, &reversed, &[binding], 2)
+            .unwrap();
+        assert!(tracker.update(&reordered).is_empty());
+        assert!(batcher.build_vegetation(&scene, &items, &[], 2).is_err());
+        assert!(batcher
+            .build_vegetation(&scene, &[items[0], items[0]], &[binding], 2)
+            .is_err());
+        assert!(batcher
+            .build_vegetation(&scene, &items, &[binding, binding], 2)
+            .is_err());
+    }
+
     #[test]
     fn emission_changes_instance_buffer_keys() {
         let mut batch = RenderBatch {

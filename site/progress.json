@@ -3277,6 +3277,11 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Build stable instanced render batches for vegetation species",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_batches.rs#build_vegetation"
+          },
+          {
             "name": "Budget vegetation chunk generation per update",
             "status": "done",
             "evidence": "crates/gana_runtime/src/vegetation_stream.rs#update_budgeted"

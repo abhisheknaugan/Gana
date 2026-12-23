@@ -82,7 +82,31 @@ fn run() -> Result<(), String> {
     if !update.loaded.is_empty() {
         return Err("Unexpected chunk regeneration".into());
     }
-    println!("{{\"instances\":{},\"iterations\":{iterations},\"individual_ms\":{individual:.3},\"batch_ms\":{batch:.3},\"generation_ms\":{generation:.3},\"reuse_ms\":{reuse:.3}}}", instances.len());
+    let mut scene = gana_core::Scene::default();
+    let mesh = gana_core::Mesh::new(
+        vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+        vec![[0, 1, 2]],
+    )?;
+    let mesh = scene.add_asset(gana_core::MeshAsset::new("Plant".into(), mesh)?)?;
+    let binding = gana_runtime::VegetationRenderBinding {
+        species: 1,
+        mesh,
+        material: None,
+    };
+    let mut batcher = gana_runtime::RenderBatcher::default();
+    let start = Instant::now();
+    let mut batches = Vec::new();
+    for _ in 0..iterations {
+        batches = batcher.build_vegetation(&scene, &instances, &[binding], 1024)?;
+        black_box(&batches);
+    }
+    let batching = start.elapsed().as_secs_f64() * 1000.;
+    let mut tracker = gana_runtime::InstanceUploadTracker::default();
+    tracker.update(&batches);
+    if !tracker.update(&batches).is_empty() {
+        return Err("Unchanged vegetation was uploaded".into());
+    }
+    println!("{{\"instances\":{},\"iterations\":{iterations},\"individual_ms\":{individual:.3},\"batch_ms\":{batch:.3},\"generation_ms\":{generation:.3},\"reuse_ms\":{reuse:.3},\"render_batch_ms\":{batching:.3}}}", instances.len());
     Ok(())
 }
 

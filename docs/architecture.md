@@ -1507,3 +1507,7 @@ VegetationProfile stores validated scatter settings, species weights and distanc
 The vegetation_stream_bench example measures synthetic filtering and cache updates. One Windows release run with 1,497 instances and 10 iterations measured 0.459 ms for individual filtering and 0.324 ms for batch filtering. Generation took 1.546 ms and a repeated update took 0.030 ms. Repeat on representative scenes before generalizing.
 
 VegetationStream::update_budgeted limits newly generated chunks per call and prioritizes nearby chunks. The update reports pending desired chunks. A successful update evicts unwanted chunks even if replacements are still pending. Terrain-backed updates support the same budget.
+
+RenderBatcher::build_vegetation maps species to scene mesh and material bindings, sorts stable site identifiers and splits instance batches. InstanceUploadTracker can compare these CPU batches across frames. GPU submission remains a separate integration.
+
+A synthetic Windows release run of vegetation_stream_bench built batches for 1,497 instances over 10 iterations in 1.913 ms. This includes validation and sorting. Measurements vary by machine.
