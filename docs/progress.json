@@ -3277,6 +3277,11 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Invalidate vegetation from transformed terrain grid edits",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/vegetation_stream.rs#invalidate_terrain_grid"
+          },
+          {
             "name": "Invalidate vegetation by world bounds",
             "status": "done",
             "evidence": "crates/gana_runtime/src/vegetation_stream.rs#invalidate_bounds"

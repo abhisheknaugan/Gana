@@ -1513,3 +1513,5 @@ RenderBatcher::build_vegetation maps species to scene mesh and material bindings
 A synthetic Windows release run of vegetation_stream_bench built batches for 1,497 instances over 10 iterations in 1.913 ms. This includes validation and sorting. Measurements vary by machine.
 
 VegetationStream::invalidate_bounds evicts resident chunks intersecting a closed world-space XZ rectangle. Callers supply affected terrain or density bounds and regenerate through the normal update budget. set_profile preserves cached placements for distance-only changes and clears them when placement settings or species change. Automatic terrain edit notifications remain open.
+
+VegetationStream::invalidate_terrain_grid converts inclusive sculpt bounds to world XZ bounds with a one-vertex margin for interpolation and normals. Tilted terrain uses the full permitted height range to conservatively include previous and current surfaces. Callers must forward terrain changes explicitly.

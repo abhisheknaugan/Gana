@@ -252,6 +252,59 @@ impl VegetationStream {
         Ok(affected)
     }
 
+    /// Invalidate a terrain sculpt's inclusive grid bounds. One neighboring
+    /// vertex is included for interpolated height and normal changes. For
+    /// tilted terrain, the full allowed height range conservatively covers
+    /// both the old and new surface in world space.
+    pub fn invalidate_terrain_grid(
+        &mut self,
+        field: &gana_core::HeightField,
+        world: gana_core::Affine,
+        bounds: [[usize; 2]; 2],
+    ) -> Result<Vec<[i32; 2]>, String> {
+        let (width, depth, _) = field.dimensions();
+        if bounds[0][0] > bounds[1][0]
+            || bounds[0][1] > bounds[1][1]
+            || bounds[1][0] >= width
+            || bounds[1][1] >= depth
+            || !world
+                .basis
+                .iter()
+                .flatten()
+                .chain(&world.translation)
+                .all(|v| v.is_finite())
+        {
+            return Err("Invalid vegetation terrain bounds".into());
+        }
+        let lo = [
+            bounds[0][0].saturating_sub(1),
+            bounds[0][1].saturating_sub(1),
+        ];
+        let hi = [
+            (bounds[1][0] + 1).min(width - 1),
+            (bounds[1][1] + 1).min(depth - 1),
+        ];
+        let a = field.grid_position(lo[0], lo[1]);
+        let b = field.grid_position(hi[0], hi[1]);
+        let mut min = [f64::INFINITY; 2];
+        let mut max = [f64::NEG_INFINITY; 2];
+        for x in [a[0], b[0]] {
+            for y in [-10000., 10000.] {
+                for z in [a[2], b[2]] {
+                    let point = world.point([x, y, z]);
+                    for (axis, value) in [point[0], point[2]].into_iter().enumerate() {
+                        if !value.is_finite() {
+                            return Err("Vegetation terrain bounds exceed world range".into());
+                        }
+                        min[axis] = min[axis].min(f64::from(value));
+                        max[axis] = max[axis].max(f64::from(value));
+                    }
+                }
+            }
+        }
+        self.invalidate_bounds(min, max)
+    }
+
     /// Sample a cached terrain index with a world-space density mask.
     pub fn update_terrain(
         &mut self,
@@ -434,6 +487,45 @@ mod tests {
         assert_eq!(stream.chunks(), &snapshot);
         assert!(stream.update(&[], flat).is_err());
         assert!(stream.visible(&[[f64::NAN, 0.]]).is_err());
+    }
+
+    #[test]
+    fn sculpt_grid_bounds_invalidate_transformed_terrain() {
+        use gana_core::{Affine, Brush, BrushMode, HeightField, Transform};
+        let mut field = HeightField::flat(17, 17, 1., 0.).unwrap();
+        let mut stream = stream();
+        stream.update(&[[0., 0.]], flat).unwrap();
+        let changed = field
+            .sculpt(
+                [0., 0.],
+                Brush {
+                    mode: BrushMode::Raise,
+                    radius: 1.1,
+                    strength: 2.,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let removed = stream
+            .invalidate_terrain_grid(&field, Affine::default(), changed)
+            .unwrap();
+        assert!(removed.contains(&[0, 0]));
+        assert!(removed.contains(&[-1, -1]));
+        assert!(!stream.chunks().is_empty());
+        let snapshot = stream.chunks().clone();
+        assert!(stream
+            .invalidate_terrain_grid(&field, Affine::default(), [[0, 0], [17, 0]])
+            .is_err());
+        assert_eq!(stream.chunks(), &snapshot);
+        let world = Affine::from_transform(&Transform {
+            position: [100., 0., 100.],
+            rotation: [20., 30., 0.],
+            ..Transform::default()
+        });
+        assert!(!stream
+            .invalidate_terrain_grid(&field, world, changed)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
