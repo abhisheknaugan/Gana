@@ -92,8 +92,8 @@ pub struct CharacterPreview {
     joint_positions: Vec<[f32; 3]>,
     selected_joint: Option<usize>,
     joint_overrides: HashMap<usize, Rotation>,
-    undo: Vec<JointEdit>,
-    redo: Vec<JointEdit>,
+    undo: Vec<Vec<JointEdit>>,
+    redo: Vec<Vec<JointEdit>>,
     pub scrubbing: bool,
     last_tick: Instant,
     pub playing: bool,
@@ -140,17 +140,19 @@ impl CharacterPreview {
             .chain(self.joint_overrides.keys())
             .copied()
             .collect();
+        let mut edits = Vec::new();
         for index in indices {
             let before = previous.get(&index).copied();
             let after = self.joint_overrides.get(&index).copied();
             if before != after {
-                self.record_joint_edit(JointEdit {
+                edits.push(JointEdit {
                     index,
                     before,
                     after,
                 });
             }
         }
+        self.record_joint_edits(edits);
         Ok(())
     }
     fn apply_joint_edit(&mut self, index: usize, value: Option<Rotation>) -> Result<(), String> {
@@ -178,27 +180,53 @@ impl CharacterPreview {
     }
 
     fn record_joint_edit(&mut self, edit: JointEdit) {
+        self.record_joint_edits(vec![edit]);
+    }
+
+    fn record_joint_edits(&mut self, edits: Vec<JointEdit>) {
+        if edits.is_empty() {
+            return;
+        }
         if self.undo.len() == 128 {
             self.undo.remove(0);
         }
-        self.undo.push(edit);
+        self.undo.push(edits);
         self.redo.clear();
     }
 
+    fn apply_joint_edits(&mut self, edits: &[JointEdit], after: bool) -> Result<(), String> {
+        let previous = self.joint_overrides.clone();
+        for edit in edits {
+            match if after { edit.after } else { edit.before } {
+                Some(rotation) => {
+                    self.joint_overrides.insert(edit.index, rotation);
+                }
+                None => {
+                    self.joint_overrides.remove(&edit.index);
+                }
+            }
+        }
+        if let Err(error) = self.pose() {
+            self.joint_overrides = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn undo_joint_edit(&mut self) -> Result<(), String> {
-        if let Some(edit) = self.undo.last().copied() {
-            self.apply_joint_edit(edit.index, edit.before)?;
+        if let Some(edits) = self.undo.last().cloned() {
+            self.apply_joint_edits(&edits, false)?;
             self.undo.pop();
-            self.redo.push(edit);
+            self.redo.push(edits);
         }
         Ok(())
     }
 
     pub fn redo_joint_edit(&mut self) -> Result<(), String> {
-        if let Some(edit) = self.redo.last().copied() {
-            self.apply_joint_edit(edit.index, edit.after)?;
+        if let Some(edits) = self.redo.last().cloned() {
+            self.apply_joint_edits(&edits, true)?;
             self.redo.pop();
-            self.undo.push(edit);
+            self.undo.push(edits);
         }
         Ok(())
     }
@@ -537,6 +565,25 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn loading_multiple_offsets_is_one_undoable_action() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let joints = preview.source.rig.skeleton.joints();
+        assert!(joints.len() >= 2);
+        let rotation = Rotation::from_xyzw([0., 0.2, 0., 1.]).unwrap();
+        let document =
+            JointRotationOffsets::new(joints.iter().take(2).map(|j| (j.name.clone(), rotation)))
+                .unwrap();
+        preview.load_offsets(&document).unwrap();
+        assert_eq!(preview.joint_overrides.len(), 2);
+        preview.undo_joint_edit().unwrap();
+        assert!(preview.joint_overrides.is_empty());
+        preview.redo_joint_edit().unwrap();
+        assert_eq!(preview.joint_overrides.len(), 2);
+    }
     #[test]
     fn named_offsets_round_trip_and_reject_unknown_joints_atomically() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
