@@ -48,6 +48,14 @@ impl BehaviorMachineDocument {
         BehaviorMachine::new(states, self.transitions.clone(), self.initial)
     }
 
+    pub fn encode(&self) -> Result<String, String> {
+        self.build()?.encode()
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        BehaviorMachine::decode(text)?.document()
+    }
+
     pub fn states(&self) -> &[MachineDocumentState] {
         &self.states
     }
@@ -185,5 +193,16 @@ mod tests {
         doc.remove_state(0).unwrap();
         assert_eq!(doc.initial(), 0);
         assert!(doc.build().is_ok());
+    }
+
+    #[test]
+    fn authored_machine_round_trip_excludes_runtime_state() {
+        let mut doc =
+            BehaviorMachineDocument::new(vec![state("idle"), state("walk")], vec![], 0).unwrap();
+        doc.set_initial(1).unwrap();
+        let encoded = doc.encode().unwrap();
+        let restored = BehaviorMachineDocument::decode(&encoded).unwrap();
+        assert_eq!(restored.initial(), 1);
+        assert_eq!(restored.encode().unwrap(), encoded);
     }
 }

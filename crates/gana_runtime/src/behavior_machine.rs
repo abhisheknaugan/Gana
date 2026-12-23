@@ -1,4 +1,7 @@
-use crate::{BehaviorCheckpoint, BehaviorContext, BehaviorStatus, BehaviorTree};
+use crate::{
+    BehaviorCheckpoint, BehaviorContext, BehaviorDocument, BehaviorMachineDocument, BehaviorStatus,
+    BehaviorTree, MachineDocumentState,
+};
 use std::collections::BTreeSet;
 
 pub struct BehaviorMachineState {
@@ -72,6 +75,21 @@ impl BehaviorMachine {
 
     pub fn current(&self) -> usize {
         self.current
+    }
+
+    /// Extract authored data without including current execution state.
+    pub fn document(&self) -> Result<BehaviorMachineDocument, String> {
+        let states = self
+            .states
+            .iter()
+            .map(|s| {
+                Ok(MachineDocumentState {
+                    name: s.name.clone(),
+                    behavior: BehaviorDocument::new(s.tree.nodes().to_vec())?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        BehaviorMachineDocument::new(states, self.transitions.clone(), self.initial)
     }
 
     pub fn checkpoint(&self) -> Result<BehaviorMachineCheckpoint, String> {

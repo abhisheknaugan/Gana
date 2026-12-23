@@ -30,6 +30,15 @@ impl BehaviorDocument {
         BehaviorTree::new(self.nodes.clone())
     }
 
+    pub fn encode(&self) -> Result<String, String> {
+        self.build()?.encode()
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        let tree = BehaviorTree::decode(text)?;
+        Self::new(tree.nodes().to_vec())
+    }
+
     fn commit(&mut self, nodes: Vec<BehaviorNode>) -> Result<(), String> {
         BehaviorTree::new(nodes.clone())?;
         self.nodes = nodes;
@@ -223,6 +232,14 @@ mod tests {
         assert_eq!(index, 2);
         assert_eq!(doc.nodes()[0].children(), [2, 1]);
         assert!(doc.build().is_ok());
+        let encoded = doc.encode().unwrap();
+        assert_eq!(
+            BehaviorDocument::decode(&encoded)
+                .unwrap()
+                .encode()
+                .unwrap(),
+            encoded
+        );
     }
 
     #[test]

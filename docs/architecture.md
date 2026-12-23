@@ -1337,3 +1337,5 @@ BehaviorDocument validates edits before committing. It supports leaf insertion, 
 BehaviorDocument inserts complete subtrees and moves children between branches. Invalid hierarchies leave the document unchanged.
 
 BehaviorMachineDocument validates state and transition edits before committing. Removing a state removes incident transitions and remaps remaining indices.
+
+BehaviorMachineDocument loads and saves authored machine files. Runtime machines can extract their authored definitions without execution state.
