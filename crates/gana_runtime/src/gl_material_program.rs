@@ -67,6 +67,20 @@ impl MaterialFrame {
         Ok(frame)
     }
 
+    /// Build a frame from saved lighting and the lights visible to this view.
+    /// The selector retains its history across frames until explicitly reset.
+    pub fn from_scene(
+        view_projection: [f32; 16],
+        eye: [f32; 3],
+        scene: &gana_core::Scene,
+        selector: &mut crate::MaterialLightSelector,
+        intersects: impl FnMut([f32; 3], f32) -> bool,
+    ) -> Result<Self, String> {
+        let mut frame = Self::from_scene_lighting(view_projection, eye, scene.lighting)?;
+        frame.local_lights = selector.select(scene, eye, intersects)?;
+        Ok(frame)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if !self
             .view_projection
@@ -380,6 +394,23 @@ impl Drop for GlMaterialProgram {
 #[cfg(test)]
 mod frame_tests {
     use super::*;
+
+    #[test]
+    fn scene_frame_selects_local_lights() {
+        let scene = gana_core::Scene {
+            point_lights: vec![gana_core::PointLight::default()],
+            ..Default::default()
+        };
+        let mut selector = crate::MaterialLightSelector::default();
+        let frame =
+            MaterialFrame::from_scene([1.; 16], [0.; 3], &scene, &mut selector, |_, _| true)
+                .unwrap();
+        assert_eq!(frame.local_lights.counts(), (1, 0));
+        let frame =
+            MaterialFrame::from_scene([1.; 16], [0.; 3], &scene, &mut selector, |_, _| false)
+                .unwrap();
+        assert_eq!(frame.local_lights.counts(), (0, 0));
+    }
 
     #[test]
     fn scene_lighting_maps_validated_intensities() {

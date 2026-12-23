@@ -1629,3 +1629,5 @@ MaterialLightSelector uses the existing visibility and retention scoring indepen
 The material shader evaluates bounded point and spot lights with smooth radius falloff and cone attenuation. Frame binding resets light counts each frame.
 
 The WGL smoke verifies point and spot contributions, radius and cone rejection, and clearing local lights on the next frame.
+
+MaterialFrame::from_scene combines saved directional and environment lighting with view-selected local lights. Callers supply a conservative visibility test.

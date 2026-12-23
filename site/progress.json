@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Build runtime lighting frames from saved scenes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_material_program.rs#scene_frame_selects_local_lights"
+          },
+          {
             "name": "Verify local light radius and cone pixels",
             "status": "done",
             "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"
