@@ -3894,6 +3894,7 @@ pub struct CharacterControls<'a> {
     pub events: &'a [gana_core::AnimationEvent],
     pub joint_keys: &'a [gana_core::Keyframe],
     pub selected_joint_key: Option<f32>,
+    pub key_editable: bool,
     pub selected_event: Option<usize>,
     pub playback_event: Option<&'a str>,
     pub event_log: Option<&'a [gana_core::AnimationEvent]>,
@@ -3924,6 +3925,7 @@ pub fn draw_character_controls(
         events,
         joint_keys,
         selected_joint_key,
+        key_editable,
         selected_event,
         playback_event,
         event_log,
@@ -3944,6 +3946,26 @@ pub fn draw_character_controls(
     rect(128., 12., 114., 24., 0.035);
     border(128., 12., 114., 24., 0.4);
     label(base, 131., 15., "Key joint [T]", 0.95);
+    for ((x, y, width, height), name) in crate::character_preview::joint_key_controls()
+        .into_iter()
+        .zip(["Move", "Copy", "Delete"])
+    {
+        rect(x as f32, y as f32, width as f32, height as f32, 0.035);
+        border(
+            x as f32,
+            y as f32,
+            width as f32,
+            height as f32,
+            if key_editable { 0.4 } else { 0.15 },
+        );
+        label(
+            base,
+            x as f32 + 3.,
+            y as f32 + 3.,
+            name,
+            if key_editable { 0.95 } else { 0.4 },
+        );
+    }
     if let Some(log) = event_log {
         rect(12., 40., 250., 150., 0.035);
         border(12., 40., 250., 150., 0.4);

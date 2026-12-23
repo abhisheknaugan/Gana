@@ -186,6 +186,16 @@ pub fn key_joint_control_at(x: i32, y: i32) -> bool {
     (128..242).contains(&x) && (12..36).contains(&y)
 }
 
+pub fn joint_key_controls() -> [(i32, i32, i32, i32); 3] {
+    [(248, 12, 66, 24), (320, 12, 66, 24), (392, 12, 70, 24)]
+}
+
+pub fn joint_key_control_at(x: i32, y: i32) -> Option<usize> {
+    joint_key_controls()
+        .iter()
+        .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -468,6 +478,20 @@ impl CharacterPreview {
                 .iter()
                 .any(|key| key.time == time))
         .then_some(time)
+    }
+
+    pub fn can_edit_selected_joint_key(&self) -> bool {
+        self.takes.get(self.take).is_some_and(|take| take.session)
+            && self.selected_joint_key_time().is_some()
+    }
+
+    pub fn joint_key_control(&mut self, action: usize) -> Result<(), String> {
+        match action {
+            0 => self.edit_selected_joint_key(true),
+            1 => self.duplicate_selected_joint_key(),
+            2 => self.edit_selected_joint_key(false),
+            _ => Err("Unknown rotation key action".into()),
+        }
     }
 
     pub fn pick_joint_key_marker(
@@ -1496,6 +1520,26 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn joint_key_buttons_match_their_bounds_and_session_state() {
+        assert_eq!(joint_key_control_at(248, 12), Some(0));
+        assert_eq!(joint_key_control_at(320, 12), Some(1));
+        assert_eq!(joint_key_control_at(392, 12), Some(2));
+        assert_eq!(joint_key_control_at(314, 12), None);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        assert!(!preview.can_edit_selected_joint_key());
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        assert!(!preview.can_edit_selected_joint_key());
+        preview.seek(preview.timeline().1 * 0.5).unwrap();
+        preview.key_selected_joint().unwrap();
+        preview.seek(0.).unwrap();
+        preview.seek_joint_key(true).unwrap();
+        assert!(preview.can_edit_selected_joint_key());
+    }
     #[test]
     fn selected_rotation_keys_move_and_delete_with_undo() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

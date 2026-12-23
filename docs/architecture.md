@@ -1197,3 +1197,5 @@ Rotation keys can be moved or removed immutably. Edits preserve tangents, events
 Click a selected joint's timeline key to select it. In session takes, Ctrl+M moves the key to the playhead and Ctrl+Delete removes it. Both operations support undo and redo.
 
 Ctrl+D copies the selected rotation key to the playhead in a session take. Cubic tangents are retained and duplicate key times are rejected. The copy participates in undo and redo.
+
+Move, Copy and Delete buttons expose rotation key edits in the character preview. Buttons indicate whether a selected key belongs to an editable session take. Move and Copy use the playhead as their destination.

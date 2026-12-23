@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Preview rotation key action buttons",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#joint_key_buttons_match_their_bounds_and_session_state"
+          },
+          {
             "name": "Duplicate rotation keys in preview",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#selected_rotation_keys_move_and_delete_with_undo"

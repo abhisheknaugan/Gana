@@ -3583,7 +3583,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                         }
                         let (time, duration) = preview.timeline();
-                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), events: preview.events(), joint_keys: preview.joint_rotation_keys(), selected_joint_key: preview.selected_joint_key_time(), selected_event: preview.selected_event(), playback_event: preview.playback_event(), event_log: preview.event_log() }, preview.skeleton_visible());
+                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), events: preview.events(), joint_keys: preview.joint_rotation_keys(), selected_joint_key: preview.selected_joint_key_time(), key_editable: preview.can_edit_selected_joint_key(), selected_event: preview.selected_event(), playback_event: preview.playback_event(), event_log: preview.event_log() }, preview.skeleton_visible());
                         if win.smoke && !win.painted {
                             if let Err(error) = preview.tick(0.1) {
                                 win.smoke_error = Some(error);
@@ -3595,7 +3595,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                             }
                             let (time, duration) = preview.timeline();
-                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), events: preview.events(), joint_keys: preview.joint_rotation_keys(), selected_joint_key: preview.selected_joint_key_time(), selected_event: preview.selected_event(), playback_event: preview.playback_event(), event_log: preview.event_log() }, preview.skeleton_visible());
+                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), events: preview.events(), joint_keys: preview.joint_rotation_keys(), selected_joint_key: preview.selected_joint_key_time(), key_editable: preview.can_edit_selected_joint_key(), selected_event: preview.selected_event(), playback_event: preview.playback_event(), event_log: preview.event_log() }, preview.skeleton_visible());
                         }
                         SwapBuffers(win.dc);
                         if render::pending_texture_uploads() { SetTimer(hwnd, 5, 16, 0); }
@@ -5513,6 +5513,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
+                if let Some(action) = crate::character_preview::joint_key_control_at(x, y) {
+                    KillTimer(hwnd, 6);
+                    let preview = e.character_preview.as_mut().unwrap();
+                    match preview.joint_key_control(action) {
+                        Ok(()) => preview.set_file_notice("Rotation key edited"),
+                        Err(error) => {
+                            preview.view.status = error;
+                            alert(hwnd, &preview.view.status);
+                        }
+                    }
+                    invalidate(hwnd);
+                    return true;
+                }
                 if crate::character_preview::key_joint_control_at(x, y) {
                     KillTimer(hwnd, 6);
                     let preview = e.character_preview.as_mut().unwrap();
