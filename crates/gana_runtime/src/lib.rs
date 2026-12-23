@@ -38,6 +38,7 @@ mod hlod_bake;
 mod ik;
 mod input;
 mod instance_device;
+mod instance_presentation;
 mod instance_upload;
 mod interpolation;
 mod jobs;
@@ -178,6 +179,7 @@ pub use ik::{
 };
 pub use input::{Action, InputFrame, InputMap};
 pub use instance_device::{submit_instance_updates, CpuInstanceDevice, InstanceBufferDevice};
+pub use instance_presentation::InstancePresentation;
 pub use instance_upload::{
     pack_instance_updates, InstanceDataRange, InstanceUploadQueue, PackedInstanceUpdate,
     INSTANCE_FLOATS,

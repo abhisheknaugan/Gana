@@ -1441,6 +1441,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Own instance upload history with its device",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/instance_presentation.rs#partial_failure_rewrites_and_release_removes_buffers"
+          },
+          {
             "name": "Prepare vegetation batches without device history",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_vegetation.rs#independent_batches_do_not_advance_device_history"

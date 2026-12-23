@@ -1577,3 +1577,5 @@ The synthetic instance_upload_bench measures CPU tracking and packing only. A Wi
 SceneMeshCache retains immutable mesh sources and reuses uploaded buffers. It validates requested IDs before uploading and retains successful work on partial failure. Eviction is explicit.
 
 PlaySession can build vegetation presentation batches without advancing a device upload history. This allows separate renderers to track their own buffers.
+
+InstancePresentation owns one device and its upload history. Failed writes force a resync and release can be retried.
