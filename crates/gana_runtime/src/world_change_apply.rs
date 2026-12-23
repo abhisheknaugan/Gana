@@ -1,7 +1,7 @@
 use super::StreamedWorld;
 use crate::{
-    PreparedWorldPatch, StreamAction, WorldChangeHistory, WorldChangeLayers, WorldChangePatch,
-    WorldChanges,
+    PreparedWorldLayers, PreparedWorldPatch, StreamAction, WorldChangeHistory, WorldChangeLayers,
+    WorldChangePatch, WorldChanges,
 };
 use gana_core::{CellCoord, Transform};
 use std::{collections::BTreeSet, sync::Arc};
@@ -30,6 +30,32 @@ impl StreamedWorld {
         self.replace_changes(changes)?;
         history.clear();
         Ok(())
+    }
+
+    /// Install a prepared stack and its live result as one transaction.
+    pub fn install_prepared_layers(
+        &mut self,
+        layers: &mut WorldChangeLayers,
+        prepared: PreparedWorldLayers,
+        history: &mut WorldChangeHistory,
+    ) -> Result<(), String> {
+        if layers != &prepared.original {
+            return Err("World layers changed after preparation".into());
+        }
+        let previous = prepared.original.resolved();
+        let matches = self.changes.as_deref().map_or_else(
+            || previous == &WorldChanges::default(),
+            |current| current == previous,
+        );
+        if !matches {
+            return Err("Live world changed after layer preparation".into());
+        }
+        let affected = previous.differing_cells(prepared.candidate.resolved());
+        if !affected.is_empty() {
+            self.replace_changes_selected(prepared.candidate.resolved().clone(), Some(affected))?;
+            history.clear();
+        }
+        layers.commit_prepared(prepared)
     }
 
     /// Replace a layer stack only when its previous result matches the live world.

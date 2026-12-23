@@ -1485,3 +1485,5 @@ World layer stacks support insertion at a chosen index. The new order is validat
 WorldChangeLayers::apply_edits stages ordered operations and validates the final stack once. Intermediate dependency conflicts are allowed, and any failure leaves the original stack unchanged.
 
 WorldLayerValidation resolves layer edit batches in a worker with progress and cancellation between layers. Prepared results can be committed only to the original stack snapshot. Base validation and individual layer reads are not interruptible.
+
+StreamedWorld installs prepared layer results and stack metadata together after checking both snapshots. A failed live refresh leaves the stack and history unchanged.

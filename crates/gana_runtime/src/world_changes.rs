@@ -705,6 +705,37 @@ mod tests {
             .is_err());
         live.replace_world_layers(&layers, &empty_layers, &mut live_history)
             .unwrap();
+        let mut live_layers = empty_layers.clone();
+        let mut layer_job = crate::WorldLayerValidation::start(
+            &bundle,
+            &live_layers,
+            vec![crate::WorldLayerEdit::Insert {
+                index: 0,
+                layer: layers.layers()[0].clone(),
+            }],
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let prepared_layers = loop {
+            if let Some(result) = layer_job.poll() {
+                break result.unwrap();
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        live.install_prepared_layers(&mut live_layers, prepared_layers, &mut live_history)
+            .unwrap();
+        assert_eq!(
+            live_layers.resolved().encode().unwrap(),
+            layers.resolved().encode().unwrap()
+        );
+        assert_eq!(
+            live.persistent_changes().unwrap().encode().unwrap(),
+            layers.resolved().encode().unwrap()
+        );
+        layer_job.join().unwrap();
+        live.replace_world_layers(&live_layers, &empty_layers, &mut live_history)
+            .unwrap();
         live.edit_world_transforms(&mut live_history, &[(first, 1, moved.clone())])
             .unwrap();
         live.update([1., 1.]).unwrap();
