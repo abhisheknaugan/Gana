@@ -9,6 +9,23 @@ pub fn export(
     scene: &Scene,
     hlod: &[gana_runtime::HlodGroup],
 ) -> Result<PathBuf, String> {
+    export_with_behaviors(parent, executable, scene, hlod, None)
+}
+
+/// Export an optional validated behavior bundle beside the scene.
+pub fn export_with_behaviors(
+    parent: &Path,
+    executable: &Path,
+    scene: &Scene,
+    hlod: &[gana_runtime::HlodGroup],
+    behaviors: Option<&gana_runtime::SceneBehaviorBundle>,
+) -> Result<PathBuf, String> {
+    let behavior_data = behaviors
+        .map(|bundle| {
+            bundle.validate(scene)?;
+            bundle.encode()
+        })
+        .transpose()?;
     if let Some(text) = &scene.localization_catalog {
         gana_runtime::LocalizationCatalog::decode(text)?;
     }
@@ -31,6 +48,7 @@ pub fn export(
     let player = bin.join("gana_player.exe");
     let level = assets.join("main.gana-scene");
     let hlod_path = assets.join("main.gana-hlod");
+    let behavior_path = assets.join("main.gana-ai");
     let result = (|| -> Result<(), String> {
         std::fs::create_dir(&bin).map_err(|e| e.to_string())?;
         std::fs::create_dir(&assets).map_err(|e| e.to_string())?;
@@ -39,11 +57,15 @@ pub fn export(
         if let Some(text) = &hlod_data {
             scene_io::save_text(&hlod_path, text)?;
         }
+        if let Some(text) = &behavior_data {
+            scene_io::save_text(&behavior_path, text)?;
+        }
         Ok(())
     })();
     if let Err(error) = result {
         let _ = std::fs::remove_file(&level);
         let _ = std::fs::remove_file(&hlod_path);
+        let _ = std::fs::remove_file(&behavior_path);
         let _ = std::fs::remove_file(&player);
         let _ = std::fs::remove_dir(&assets);
         let _ = std::fs::remove_dir(&bin);
@@ -251,5 +273,71 @@ mod tests {
         std::fs::remove_dir(game).unwrap();
         std::fs::remove_file(exe).unwrap();
         std::fs::remove_dir(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod behavior_export_tests {
+    use super::*;
+    use gana_core::{SceneObject, Transform};
+    use gana_runtime::{
+        BehaviorDocument, BehaviorMachineDocument, BehaviorNode, MachineDocumentState,
+        SceneBehaviorBundle,
+    };
+
+    #[test]
+    fn behavior_export_validates_and_restores_sidecar() {
+        let root =
+            std::env::temp_dir().join(format!("gana-behavior-export-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let exe = root.join("editor.exe");
+        std::fs::write(&exe, b"test").unwrap();
+        let mut scene = Scene::default();
+        let mut bundle = SceneBehaviorBundle::default();
+        let machine = BehaviorMachineDocument::new(
+            vec![MachineDocumentState {
+                name: "idle".into(),
+                behavior: BehaviorDocument::new(vec![BehaviorNode::Action("wait".into())]).unwrap(),
+            }],
+            vec![],
+            0,
+        )
+        .unwrap();
+        bundle.behaviors.set(7, machine).unwrap();
+        assert!(export_with_behaviors(&root, &exe, &scene, &[], Some(&bundle)).is_err());
+        assert!(!root.join("Gana Game").exists());
+        scene.objects.push(SceneObject {
+            id: 7,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Actor".into(),
+            transform: Transform::default(),
+        });
+        let game = export_with_behaviors(&root, &exe, &scene, &[], Some(&bundle)).unwrap();
+        let assets = game.join("assets");
+        let level = assets.join("main.gana-scene");
+        let ai = assets.join("main.gana-ai");
+        let player = game.join("bin/gana_player.exe");
+        let restored = scene_io::decode(&std::fs::read_to_string(&level).unwrap()).unwrap();
+        let loaded = SceneBehaviorBundle::load(&ai, &restored).unwrap();
+        let mut play = gana_runtime::PlaySession::new(&restored, [0.; 3]).unwrap();
+        play.attach_scene_behavior_bundle(&loaded, Default::default(), 16)
+            .unwrap();
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(
+            play.scene_behaviors()
+                .unwrap()
+                .mailbox()
+                .active_actions()
+                .count(),
+            1
+        );
+        for path in [&level, &ai, &player, &exe] {
+            std::fs::remove_file(path).unwrap();
+        }
+        for path in [assets, game.join("bin"), game, root] {
+            std::fs::remove_dir(path).unwrap();
+        }
     }
 }

@@ -7466,6 +7466,7 @@ pub fn run() -> Result<(), String> {
                 .encode()?,
             );
         }
+        let mut behavior_bundle = None;
         if let Some(path) = player_path {
             let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
             let mut text = String::new();
@@ -7478,6 +7479,13 @@ pub fn run() -> Result<(), String> {
             }
             let scene = scene_io::decode(&text)?;
             editor.replace_scene(scene, Some(path.clone()));
+            let behavior_path = path.with_extension("gana-ai");
+            if behavior_path.try_exists().map_err(|e| e.to_string())? {
+                behavior_bundle = Some(gana_runtime::SceneBehaviorBundle::load(
+                    &behavior_path,
+                    &editor.scene,
+                )?);
+            }
             let hlod_path = path.with_extension("gana-hlod");
             if hlod_path.exists() {
                 if std::fs::metadata(&hlod_path)
@@ -7498,6 +7506,17 @@ pub fn run() -> Result<(), String> {
         editor.start_play();
         if editor.play.is_none() {
             return Err(editor.status.clone());
+        }
+        if let Some(bundle) = behavior_bundle {
+            editor
+                .play
+                .as_mut()
+                .ok_or("Player session is missing")?
+                .attach_scene_behavior_bundle(
+                    &bundle,
+                    gana_runtime::SimulationLodConfig::default(),
+                    4096,
+                )?;
         }
     }
     if character_smoke {
