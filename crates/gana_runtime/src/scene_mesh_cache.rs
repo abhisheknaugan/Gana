@@ -1,0 +1,179 @@
+//! Incremental scene mesh uploads, independent of the graphics backend.
+use crate::{GlMeshDevice, MeshDrawData};
+use gana_core::{Mesh, Scene};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+/// Upload replaces a mesh atomically on failure. Removal is idempotent.
+pub trait MeshBufferDevice {
+    fn upload_mesh(&mut self, id: u64, data: &MeshDrawData) -> Result<(), String>;
+    fn remove_mesh(&mut self, id: u64);
+}
+
+impl MeshBufferDevice for GlMeshDevice {
+    fn upload_mesh(&mut self, id: u64, data: &MeshDrawData) -> Result<(), String> {
+        self.upload(id, data)
+    }
+    fn remove_mesh(&mut self, id: u64) {
+        self.remove(id);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MeshSyncStats {
+    pub uploaded: usize,
+    pub reused: usize,
+}
+
+/// Retains source Arcs so pointer identity is safe across scene snapshots.
+/// Successful uploads are recorded individually and can be reused on retry.
+pub struct SceneMeshCache<D> {
+    device: D,
+    sources: BTreeMap<u64, Arc<Mesh>>,
+}
+
+impl<D: MeshBufferDevice> SceneMeshCache<D> {
+    pub fn new(device: D) -> Self {
+        Self {
+            device,
+            sources: BTreeMap::new(),
+        }
+    }
+    pub fn device(&self) -> &D {
+        &self.device
+    }
+    pub fn len(&self) -> usize {
+        self.sources.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.sources.is_empty()
+    }
+
+    /// Validate all requested IDs before uploading. Unrequested meshes stay
+    /// resident until explicitly evicted, avoiding streaming boundary churn.
+    pub fn sync(
+        &mut self,
+        scene: &Scene,
+        ids: impl IntoIterator<Item = u64>,
+    ) -> Result<MeshSyncStats, String> {
+        let ids: BTreeSet<_> = ids.into_iter().collect();
+        let mut sources = Vec::with_capacity(ids.len());
+        for id in ids {
+            let mesh = &scene.asset(id).ok_or("Missing scene mesh")?.mesh;
+            if !self
+                .sources
+                .get(&id)
+                .is_some_and(|old| Arc::ptr_eq(old, mesh))
+            {
+                if mesh.content_id() != id {
+                    return Err("Scene mesh ID mismatch".into());
+                }
+                if self
+                    .sources
+                    .get(&id)
+                    .is_some_and(|old| old.as_ref() != mesh.as_ref())
+                {
+                    return Err("Scene mesh ID collision".into());
+                }
+            }
+            sources.push((id, Arc::clone(mesh)));
+        }
+        let mut stats = MeshSyncStats::default();
+        for (id, mesh) in sources {
+            if self.sources.contains_key(&id) {
+                self.sources.insert(id, mesh);
+                stats.reused += 1;
+            } else {
+                self.device
+                    .upload_mesh(id, &MeshDrawData::from_mesh(&mesh)?)?;
+                self.sources.insert(id, mesh);
+                stats.uploaded += 1;
+            }
+        }
+        Ok(stats)
+    }
+
+    pub fn evict(&mut self, id: u64) {
+        if self.sources.remove(&id).is_some() {
+            self.device.remove_mesh(id);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        for id in self.sources.keys().copied() {
+            self.device.remove_mesh(id);
+        }
+        self.sources.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::MeshAsset;
+
+    #[derive(Default)]
+    struct Device {
+        uploaded: Vec<u64>,
+        removed: Vec<u64>,
+        fail: Option<u64>,
+    }
+    impl MeshBufferDevice for Device {
+        fn upload_mesh(&mut self, id: u64, _: &MeshDrawData) -> Result<(), String> {
+            if self.fail == Some(id) {
+                return Err("Upload failed".into());
+            }
+            self.uploaded.push(id);
+            Ok(())
+        }
+        fn remove_mesh(&mut self, id: u64) {
+            self.removed.push(id);
+        }
+    }
+
+    fn scene() -> (Scene, [u64; 2]) {
+        let mut scene = Scene::default();
+        let mut ids = [0; 2];
+        for (i, id) in ids.iter_mut().enumerate() {
+            let mesh = Mesh::new(
+                vec![[0.; 3], [1., 0., 0.], [0., 1., i as f32]],
+                vec![[0, 1, 2]],
+            )
+            .unwrap();
+            *id = scene
+                .add_asset(MeshAsset::new("mesh".into(), mesh).unwrap())
+                .unwrap();
+        }
+        ids.sort();
+        (scene, ids)
+    }
+
+    #[test]
+    fn sync_reuses_sources_and_retries_partial_failure() {
+        let (scene, ids) = scene();
+        let mut cache = SceneMeshCache::new(Device {
+            fail: Some(ids[1]),
+            ..Default::default()
+        });
+        assert!(cache.sync(&scene, [ids[0], u64::MAX]).is_err());
+        assert!(cache.is_empty());
+        assert!(cache.sync(&scene, ids).is_err());
+        assert_eq!(cache.len(), 1);
+        cache.device.fail = None;
+        assert_eq!(
+            cache.sync(&scene, ids).unwrap(),
+            MeshSyncStats {
+                uploaded: 1,
+                reused: 1
+            }
+        );
+        assert_eq!(cache.sync(&scene.clone(), ids).unwrap().reused, 2);
+        cache.evict(ids[0]);
+        cache.evict(ids[0]);
+        cache.clear();
+        assert_eq!(cache.device().removed.len(), 2);
+        assert!(cache.is_empty());
+    }
+}
