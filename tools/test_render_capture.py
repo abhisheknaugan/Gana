@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from render_capture import Capture, compare_captures, read_pfm, read_ppm, tone_map_srgb, write_error_map
+from render_capture import Capture, compare_captures, read_pfm, read_ppm, tone_map_srgb, write_error_map, write_reference
 
 
 class CaptureTests(unittest.TestCase):
@@ -16,6 +16,17 @@ class CaptureTests(unittest.TestCase):
             path = Path(directory) / "capture"
             path.write_bytes(data)
             return reader(path)
+
+    def test_reference_round_trip(self):
+        hdr = Capture(2, 1, array("f", [0, 0.1, 1, 2, 4, 0]))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reference.ppm"
+            write_reference(path, hdr, 1)
+            display = read_ppm(path)
+            self.assertLessEqual(compare_captures(hdr, display, 1)["max_error"], 0.5 / 255 + 1e-7)
+            with self.assertRaises(ValueError):
+                write_reference(path, Capture(2, 1, array("f", [0])))
+            self.assertEqual(read_ppm(path).width, 2)
 
     def test_compare_captures(self):
         hdr = Capture(1, 1, array("f", [0, 0, 0]))

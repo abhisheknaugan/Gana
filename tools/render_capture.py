@@ -144,6 +144,21 @@ def write_error_map(path, hdr, display, exposure=0.0):
         stream.write(pixels)
 
 
+
+def write_reference(path, hdr, exposure=0.0):
+    """Write a quantized sRGB P6 reference from a linear HDR capture."""
+    if hdr.width <= 0 or hdr.height <= 0 or hdr.width * hdr.height > MAX_PIXELS:
+        raise ValueError("Invalid capture dimensions")
+    if len(hdr.rgb) != hdr.width * hdr.height * 3:
+        raise ValueError("Invalid capture buffer size")
+    pixels = bytearray()
+    for i in range(0, len(hdr.rgb), 3):
+        pixels.extend(round(v * 255) for v in tone_map_srgb(hdr.rgb[i:i + 3], exposure))
+    with Path(path).open("wb") as stream:
+        stream.write(f"P6\n{hdr.width} {hdr.height}\n255\n".encode("ascii"))
+        stream.write(pixels)
+
+
 def main(argv=None):
     import argparse
     import json
