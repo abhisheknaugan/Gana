@@ -172,16 +172,28 @@ impl DepthGrid {
     }
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct OcclusionStats {
+    pub occluders: usize,
+    pub mesh_triangles: usize,
+    pub culled: usize,
+}
+
 thread_local! {
     static OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static CULLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static STATS: std::cell::Cell<OcclusionStats> = const { std::cell::Cell::new(OcclusionStats {
+        occluders: 0, mesh_triangles: 0, culled: 0,
+    }) };
 }
 
 pub fn force_off(off: bool) {
     OFF.set(off);
 }
 pub fn culled_count() -> usize {
-    CULLED.get()
+    STATS.get().culled
+}
+pub fn stats() -> OcclusionStats {
+    STATS.get()
 }
 
 /// Return indices that can be removed from the main view. Shadow passes remain independent.
@@ -194,7 +206,7 @@ pub fn culled(
     height: i32,
     selected: Option<usize>,
 ) -> Vec<usize> {
-    CULLED.set(0);
+    STATS.set(OcclusionStats::default());
     if OFF.get() || candidates.len() < 2 {
         return Vec::new();
     }
@@ -251,9 +263,12 @@ pub fn culled(
     }
     occluders.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut grid = DepthGrid::new(width, height);
+    let mut stats = OcclusionStats::default();
     for (_, i, points, asset) in occluders.into_iter().take(MAX_OCCLUDERS) {
+        stats.occluders += 1;
         if scene.objects[i].mesh.is_some() {
             if let Some(asset) = asset {
+                stats.mesh_triangles += asset.mesh.triangles().len();
                 grid.add_mesh(&projection, transforms[i], &asset.mesh);
             }
         } else {
@@ -277,7 +292,8 @@ pub fn culled(
             result.push(i);
         }
     }
-    CULLED.set(result.len());
+    stats.culled = result.len();
+    STATS.set(stats);
     result
 }
 
@@ -531,12 +547,21 @@ mod tests {
             culled(&scene, &worlds, &candidates, camera(), 1000, 600, None),
             [1]
         );
+        assert_eq!(
+            stats(),
+            OcclusionStats {
+                occluders: 1,
+                mesh_triangles: 1,
+                culled: 1
+            }
+        );
         scene.objects[0].material = Some(gana_core::Material {
             base_color: [1., 1., 1., 0.5],
             ..Default::default()
         });
         let candidates = [(0, scene.asset(id)), (1, None), (2, None)];
         assert!(culled(&scene, &worlds, &candidates, camera(), 1000, 600, None).is_empty());
+        assert_eq!(stats(), OcclusionStats::default());
     }
 
     #[test]

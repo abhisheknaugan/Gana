@@ -2327,21 +2327,20 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             },
             0.65,
         );
-        let culled = if e.play.is_none() {
-            crate::occlusion::culled_count()
-        } else {
-            0
-        };
+        let occlusion = crate::occlusion::stats();
         let detail = if e.play.is_some() {
             let particles = particle_view_stats();
             format!(
-                "Particles  /  {} visible  {} batches culled",
-                particles.visible_instances, particles.culled_batches
+                "Occlusion {}  /  Particles {}",
+                occlusion.culled, particles.visible_instances
             )
         } else if fallback {
-            format!("Direct fallback  /  {culled} culled")
+            format!("Direct fallback  /  {} culled", occlusion.culled)
         } else {
-            format!("Occlusion  /  {culled} culled")
+            format!(
+                "Occlusion {}  /  {} sources  /  {} tris",
+                occlusion.culled, occlusion.occluders, occlusion.mesh_triangles
+            )
         };
         label(base, left + 8., top + 73., &detail, 0.65);
     }

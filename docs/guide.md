@@ -360,3 +360,5 @@ Replaced mesh bounds are reflected in viewport culling without moving the object
 The Windows occlusion smoke test compares built-in and static mesh occluders against unculled rendering. Textured meshes, terrain and water are excluded as occluders.
 
 The occlusion smoke test also compares play-mode output with culling disabled.
+
+Viewport diagnostics show culled objects, occlusion sources and projected mesh triangle counts.
