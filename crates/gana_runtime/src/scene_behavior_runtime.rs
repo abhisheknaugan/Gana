@@ -6,6 +6,9 @@ use crate::{
 use gana_core::Scene;
 use std::collections::BTreeMap;
 
+#[path = "scene_behavior_checkpoint.rs"]
+mod checkpoint;
+
 /// Owns scene AI scheduling, graph conditions and the host action mailbox.
 #[derive(Clone)]
 pub struct SceneBehaviorRuntime {
@@ -110,20 +113,6 @@ impl SceneBehaviorRuntime {
 
     pub fn tier(&self, entity: u64) -> Option<SimulationTier> {
         self.machines.tier(entity)
-    }
-
-    /// Save machine and scheduling state. Host effects and timers are not included.
-    pub fn encode_checkpoint(&self) -> Result<String, String> {
-        self.machines.encode_checkpoint()
-    }
-
-    /// Restore machine and scheduling state; host actions must be recreated.
-    pub fn restore_checkpoint(&mut self, text: &str) -> Result<(), String> {
-        self.machines.restore_checkpoint(text, &mut self.mailbox)?;
-        if let Some(actions) = &mut self.timed_actions {
-            actions.clear_running();
-        }
-        Ok(())
     }
 
     pub fn checkpoint(&self, entity: u64) -> Result<Option<BehaviorMachineCheckpoint>, String> {

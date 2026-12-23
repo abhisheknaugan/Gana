@@ -1397,3 +1397,5 @@ Bundle edits copy, remove and remap behavior and graph bindings together. Collid
 Simulation schedulers can save and restore their tick, positions, tiers and due times with matching configuration and entity IDs. Invalid restores leave the scheduler unchanged.
 
 Behavior checkpoints now include scheduler timing and all machine states. Restore validates the complete snapshot before cancelling active host actions. Host effects and timed action progress must be recreated separately.
+
+Scene checkpoint files validate fixed-step settings, graph bindings and timed-action configuration before restoring machine and scheduler state. External action effects and elapsed timers are excluded.
