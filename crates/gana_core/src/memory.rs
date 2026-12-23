@@ -71,6 +71,7 @@ impl Scene {
         h.vec(&self.audio_emitters);
         h.vec(&self.audio_zones);
         h.vec(&self.particle_emitters);
+        h.vec(&self.vegetation_mesh_bindings);
         if let Some(profile) = &self.vegetation_profile {
             h.add(
                 profile

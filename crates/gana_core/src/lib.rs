@@ -88,7 +88,7 @@ pub use vegetation::{
     scatter_vegetation, VegetationInstance, VegetationLod, VegetationRegion, VegetationSettings,
     VegetationSpecies, VegetationSurface,
 };
-pub use vegetation_profile::VegetationProfile;
+pub use vegetation_profile::{VegetationMeshBinding, VegetationProfile};
 pub use water::{water_mesh, water_mesh_id, water_wave_mesh, WaterHit, WaterSurfaceIndex};
 pub use world_catalog::WorldCellCatalog;
 pub use world_cells::WorldSceneCells;
@@ -213,6 +213,7 @@ pub struct Scene {
     pub player_hud: PlayerHud,
     /// Optional vegetation placement and distance settings.
     pub vegetation_profile: Option<VegetationProfile>,
+    pub vegetation_mesh_bindings: Vec<VegetationMeshBinding>,
     /// Optional versioned localization catalog, validated by the runtime.
     pub localization_catalog: Option<String>,
     /// Optional versioned cinematic timeline, validated by the runtime.
@@ -224,6 +225,31 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Check that configured species map to existing scene meshes.
+    pub fn validate_vegetation_bindings(&self) -> Result<(), String> {
+        use std::collections::BTreeSet;
+        if self.vegetation_mesh_bindings.is_empty() {
+            return Ok(());
+        }
+        let profile = self
+            .vegetation_profile
+            .as_ref()
+            .ok_or("Missing vegetation profile")?;
+        if self.vegetation_mesh_bindings.len() > 64 {
+            return Err("Too many vegetation mesh bindings".into());
+        }
+        let mut seen = BTreeSet::new();
+        for binding in &self.vegetation_mesh_bindings {
+            if !seen.insert(binding.species)
+                || !profile.species().iter().any(|s| s.id == binding.species)
+                || self.asset(binding.mesh).is_none()
+            {
+                return Err("Invalid vegetation mesh binding".into());
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate_mesh_ray_colliders(&self) -> Result<(), String> {
         use std::collections::{HashMap, HashSet};
         if self.mesh_ray_colliders.len() > 4096 {

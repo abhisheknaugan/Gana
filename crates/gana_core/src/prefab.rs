@@ -706,7 +706,7 @@ mod tests {
         let legacy = encoded
             .lines()
             .map(|line| {
-                if line == "gana-scene 46" {
+                if line == "gana-scene 47" {
                     "gana-scene 34"
                 } else if line.starts_with("prefab-member ") {
                     line.rsplit_once(' ').unwrap().0

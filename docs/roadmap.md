@@ -483,3 +483,5 @@ The core can scatter weighted vegetation species in deterministic global grid re
 Vegetation profiles preserve scatter and distance settings. The runtime streams bounded CPU chunks around observers and selects stable distance-based subsets. Terrain changes require explicit invalidation. GPU rendering and automatic terrain invalidation remain open.
 
 Scene format 46 saves optional vegetation profiles and runtime streams can initialize from them. Species mesh bindings and GPU submission remain open.
+
+Scene format 47 saves validated vegetation mesh bindings and runtime render preparation can consume them. GPU submission and authoring controls remain open.

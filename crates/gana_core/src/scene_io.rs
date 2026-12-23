@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 46";
+const HEADER: &str = "gana-scene 47";
 pub const MAX_SCENE_LOCALIZATION_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_SCENE_CINEMATIC_BYTES: usize = 1024 * 1024;
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
@@ -93,6 +93,7 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         return Err("Scene has too many objects".into());
     }
     scene.world_transforms()?;
+    scene.validate_vegetation_bindings()?;
     scene.validate_assets()?;
     scene.validate_terrains()?;
     scene.validate_box_colliders()?;
@@ -161,6 +162,14 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
             &mut out,
             "scene-camera {x} {y} {z} {} {}",
             camera.yaw, camera.pitch
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for binding in &scene.vegetation_mesh_bindings {
+        writeln!(
+            &mut out,
+            "vegetation-mesh {} {}",
+            binding.species, binding.mesh
         )
         .map_err(|e| e.to_string())?;
     }
@@ -368,7 +377,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 46,
+        Some(HEADER) => 47,
+        Some("gana-scene 46") => 46,
         Some("gana-scene 45") => 45,
         Some("gana-scene 44") => 44,
         Some("gana-scene 43") => 43,
@@ -534,6 +544,22 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             };
             start.validate()?;
             scene.player_start = Some(start);
+            continue;
+        }
+        if version >= 47 && line.starts_with("vegetation-mesh ") {
+            let parts: Vec<_> = line.split_whitespace().collect();
+            let ["vegetation-mesh", species, mesh] = parts.as_slice() else {
+                return Err("Invalid vegetation mesh binding".into());
+            };
+            if scene.vegetation_mesh_bindings.len() >= 64 {
+                return Err("Too many vegetation mesh bindings".into());
+            }
+            scene
+                .vegetation_mesh_bindings
+                .push(crate::VegetationMeshBinding {
+                    species: species.parse().map_err(|_| "Invalid vegetation species")?,
+                    mesh: mesh.parse().map_err(|_| "Invalid vegetation mesh")?,
+                });
             continue;
         }
         if version >= 46 && line.starts_with("scene-vegetation ") {
@@ -1073,6 +1099,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
         return Err("Missing scene lighting".into());
     }
     scene.world_transforms()?;
+    scene.validate_vegetation_bindings()?;
     scene.validate_assets()?;
     scene.validate_terrains()?;
     scene.validate_box_colliders()?;
@@ -1123,7 +1150,7 @@ mod tests {
                 !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
             })
             .map(|line| {
-                if line == "gana-scene 46" {
+                if line == "gana-scene 47" {
                     "gana-scene 28"
                 } else if line.starts_with("object ") {
                     line.split_once(" e ").map_or(line, |(prefix, _)| prefix)
@@ -1193,7 +1220,7 @@ mod tests {
         .is_err());
         let legacy = encode(&Scene::default())
             .unwrap()
-            .replace("gana-scene 46", "gana-scene 44");
+            .replace("gana-scene 47", "gana-scene 44");
         assert!(decode(&legacy).unwrap().localization_catalog.is_none());
     }
 
@@ -1227,7 +1254,7 @@ mod tests {
         assert!(encode(&oversized).is_err());
         let legacy = encode(&Scene::default())
             .unwrap()
-            .replace("gana-scene 46", "gana-scene 43");
+            .replace("gana-scene 47", "gana-scene 43");
         assert!(decode(&legacy).unwrap().cinematic_timeline.is_none());
     }
 
@@ -1254,7 +1281,7 @@ mod tests {
             .filter(|line| !line.starts_with("scene-camera "))
             .collect::<Vec<_>>()
             .join("\n")
-            .replace("gana-scene 46", "gana-scene 42");
+            .replace("gana-scene 47", "gana-scene 42");
         assert!(decode(&legacy).unwrap().scene_camera.is_none());
     }
 
@@ -1416,7 +1443,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 unknown 1")).is_err());
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 fxaa-high NaN")).is_err());
         let v32 = encoded
-            .replace("gana-scene 46", "gana-scene 32")
+            .replace("gana-scene 47", "gana-scene 32")
             .replace(line, "post-processing 0 2.5 1.2");
         let legacy_post = decode(&v32).unwrap().post_processing;
         assert!(!legacy_post.bloom);
@@ -1426,7 +1453,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "")).is_err());
         assert!(decode(&format!("{encoded}\n{line}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 46", "gana-scene 31")
+            .replace("gana-scene 47", "gana-scene 31")
             .replace(line, "");
         assert_eq!(decode(&legacy).unwrap().post_processing, Default::default());
         scene.post_processing.strength = -1.;
@@ -1449,7 +1476,7 @@ mod tests {
         assert!(decode(&encoded.replace(env, "")).is_err());
         assert!(decode(&format!("{encoded}\n{env}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 46", "gana-scene 30")
+            .replace("gana-scene 47", "gana-scene 30")
             .replace(env, "")
             .lines()
             .filter(|line| !line.starts_with("post-processing "))
@@ -1525,7 +1552,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "water-waves 1 1 0 NaN 1 1 0")).is_err());
         assert!(decode(&encoded.replace(line, "water-waves 17")).is_err());
         let legacy = encoded
-            .replace("gana-scene 46", "gana-scene 41")
+            .replace("gana-scene 47", "gana-scene 41")
             .replace(line, "");
         assert_eq!(
             decode(&legacy).unwrap().water_waves,
@@ -1605,6 +1632,55 @@ mod vegetation_scene_tests {
     use crate::{VegetationLod, VegetationProfile, VegetationSettings, VegetationSpecies};
 
     #[test]
+    fn vegetation_mesh_bindings_round_trip_and_validate_references() {
+        let mut scene = Scene::default();
+        let mesh = crate::Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let mesh = scene
+            .add_asset(crate::MeshAsset::new("tree".into(), mesh).unwrap())
+            .unwrap();
+        scene.vegetation_profile = Some(
+            VegetationProfile::new(
+                VegetationSettings {
+                    spacing: 2.,
+                    density: 0.8,
+                    max_slope_degrees: 35.,
+                    seed: 42,
+                },
+                vec![VegetationSpecies {
+                    id: 1,
+                    weight: 1.,
+                    scale: [0.8, 1.2],
+                }],
+                VegetationLod::new(10., 30., 60., 0.3, 9).unwrap(),
+            )
+            .unwrap(),
+        );
+        let binding = crate::VegetationMeshBinding { species: 1, mesh };
+        scene.vegetation_mesh_bindings.push(binding);
+        let text = encode(&scene).unwrap();
+        assert_eq!(
+            decode(&text).unwrap().vegetation_mesh_bindings,
+            vec![binding]
+        );
+        let record = text
+            .lines()
+            .find(|line| line.starts_with("vegetation-mesh "))
+            .unwrap();
+        assert!(decode(&text.replace(record, &format!("{record}\n{record}"))).is_err());
+        scene.vegetation_mesh_bindings[0].species = 99;
+        assert!(encode(&scene).is_err());
+        scene.vegetation_mesh_bindings[0] = crate::VegetationMeshBinding {
+            species: 1,
+            mesh: 0,
+        };
+        assert!(encode(&scene).is_err());
+    }
+
+    #[test]
     fn scene_vegetation_profile_round_trips_and_rejects_invalid_records() {
         let profile = VegetationProfile::new(
             VegetationSettings {
@@ -1626,7 +1702,7 @@ mod vegetation_scene_tests {
             ..Scene::default()
         };
         let text = encode(&scene).unwrap();
-        assert!(text.starts_with("gana-scene 46"));
+        assert!(text.starts_with("gana-scene 47"));
         assert_eq!(decode(&text).unwrap().vegetation_profile, Some(profile));
         let record = text
             .lines()
@@ -1635,7 +1711,7 @@ mod vegetation_scene_tests {
         assert!(decode(&text.replace(record, "scene-vegetation zz")).is_err());
         assert!(decode(&text.replace(record, &format!("{record}\n{record}"))).is_err());
         let legacy = text
-            .replace("gana-scene 46", "gana-scene 45")
+            .replace("gana-scene 47", "gana-scene 45")
             .replace(record, "");
         assert!(decode(&legacy).unwrap().vegetation_profile.is_none());
     }

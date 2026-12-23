@@ -1521,3 +1521,5 @@ VegetationStream::sculpt_terrain stages a heightfield sculpt and invalidates aff
 VegetationRenderCache prepares visible batches and incremental upload requests together. It keeps vegetation buffer history separate from ordinary scene buffers and preserves history on validation errors. Release returns removal requests for the graphics consumer. GPU submission is still the consumer's responsibility.
 
 Scene format 46 embeds an optional validated vegetation profile. Older scenes load without one. VegetationStream::from_scene constructs the CPU stream from the saved profile using caller-selected residency limits. Species-to-mesh bindings and graphics submission remain separate.
+
+Scene format 47 adds species-to-mesh bindings. Scene load and save validate species references, mesh existence and duplicates. VegetationRenderCache::prepare_scene uses the saved bindings with the mesh materials. Profiles may omit bindings for externally supplied rendering configurations.

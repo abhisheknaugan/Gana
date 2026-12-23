@@ -38,6 +38,27 @@ impl VegetationRenderCache {
         Ok(VegetationRenderFrame { batches, uploads })
     }
 
+    /// Prepare using the scene's validated species-to-mesh bindings.
+    pub fn prepare_scene(
+        &mut self,
+        stream: &VegetationStream,
+        scene: &Scene,
+        observers: &[[f64; 2]],
+        max_instances: usize,
+    ) -> Result<VegetationRenderFrame, String> {
+        scene.validate_vegetation_bindings()?;
+        let bindings: Vec<_> = scene
+            .vegetation_mesh_bindings
+            .iter()
+            .map(|binding| VegetationRenderBinding {
+                species: binding.species,
+                mesh: binding.mesh,
+                material: None,
+            })
+            .collect();
+        self.prepare(stream, scene, observers, &bindings, max_instances)
+    }
+
     /// Release all tracked buffers. Submit these removals before discarding
     /// the cache when the graphics device remains alive.
     pub fn release(&mut self) -> Vec<InstanceBufferUpdate> {
@@ -104,6 +125,21 @@ mod tests {
             .prepare(&stream, &scene, &[[0., 0.]], &bindings, 2)
             .unwrap();
         assert!(same.uploads.is_empty());
+        scene.vegetation_profile = Some(stream.profile().unwrap());
+        scene
+            .vegetation_mesh_bindings
+            .push(gana_core::VegetationMeshBinding { species: 1, mesh });
+        let from_scene = cache
+            .prepare_scene(&stream, &scene, &[[0., 0.]], 2)
+            .unwrap();
+        assert!(from_scene.uploads.is_empty());
+        scene
+            .vegetation_mesh_bindings
+            .push(scene.vegetation_mesh_bindings[0]);
+        assert!(cache
+            .prepare_scene(&stream, &scene, &[[0., 0.]], 2)
+            .is_err());
+        scene.vegetation_mesh_bindings.pop();
         let removed = cache.release();
         assert_eq!(removed.len(), first.batches.len());
         assert!(removed

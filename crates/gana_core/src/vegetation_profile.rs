@@ -6,6 +6,13 @@ use std::{fmt::Write, io::Read, path::Path};
 
 const MAX_BYTES: usize = 64 * 1024;
 
+/// Scene mesh used for a vegetation species. The mesh retains its materials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VegetationMeshBinding {
+    pub species: u32,
+    pub mesh: u64,
+}
+
 /// Versioned, reusable vegetation placement and distance-detail settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegetationProfile {
