@@ -3033,6 +3033,11 @@
         "name": "Skeletal meshes",
         "checks": [
           {
+            "name": "One-shot character preview playback",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#one_shot_preview_holds_last_pose_and_restarts"
+          },
+          {
             "name": "Drag character preview timeline",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#preview_timeline_scrubs_and_steps_without_playing"

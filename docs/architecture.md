@@ -1121,3 +1121,5 @@ Character preview supports 0.25x through 4x playback. Use minus and plus to chan
 The character preview timeline supports captured mouse dragging. Dragging beyond either edge clamps to the clip endpoint, and releasing or losing capture ends the drag.
 
 The character preview smoke test exercises seeking, stepping and speed changes before rendering the animated mesh.
+
+Press L in character preview to toggle looping. One-shot playback holds the final pose and restarts from the beginning when played again.

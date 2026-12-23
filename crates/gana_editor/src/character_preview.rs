@@ -53,6 +53,7 @@ pub struct CharacterPreview {
     take: usize,
     time: f64,
     speed: f64,
+    looping: bool,
     pub scrubbing: bool,
     last_tick: Instant,
     pub playing: bool,
@@ -62,6 +63,13 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    pub fn looping(&self) -> bool {
+        self.looping
+    }
+
+    pub fn toggle_loop(&mut self) {
+        self.looping = !self.looping;
+    }
     pub fn speed(&self) -> f64 {
         self.speed
     }
@@ -150,6 +158,7 @@ impl CharacterPreview {
             take: 0,
             time: 0.,
             speed: 1.,
+            looping: true,
             scrubbing: false,
             playing: false,
             upload_pending: true,
@@ -222,13 +231,24 @@ impl CharacterPreview {
             self.playing = false;
             return Ok(false);
         }
-        self.time = (self.time + elapsed.clamp(0., 0.1) * self.speed).rem_euclid(take.duration);
+        let next = self.time + elapsed.clamp(0., 0.1) * self.speed;
+        self.time = if self.looping {
+            next.rem_euclid(take.duration)
+        } else {
+            if next >= take.duration {
+                self.playing = false;
+            }
+            next.min(take.duration)
+        };
         self.pose()?;
         Ok(true)
     }
 
     pub fn toggle(&mut self) {
         if !self.takes.is_empty() {
+            if !self.playing && !self.looping && self.time >= self.timeline().1 {
+                self.time = 0.;
+            }
             self.playing = !self.playing;
             self.last_tick = Instant::now();
         }
@@ -256,6 +276,24 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_shot_preview_holds_last_pose_and_restarts() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let duration = preview.timeline().1;
+        assert!(duration > 0.);
+        preview.toggle_loop();
+        preview.seek((duration - 0.01).max(0.)).unwrap();
+        preview.toggle();
+        assert!(preview.tick(0.1).unwrap());
+        assert_eq!(preview.timeline().0, duration);
+        assert!(!preview.playing);
+        preview.toggle();
+        assert_eq!(preview.timeline().0, 0.);
+        assert!(preview.playing);
+    }
     #[test]
     fn preview_speed_changes_playback_without_exceeding_limits() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

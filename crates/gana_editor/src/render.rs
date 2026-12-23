@@ -3852,10 +3852,9 @@ pub fn draw_character_controls(
     h: i32,
     base: u32,
     playing: bool,
-    time: f64,
-    duration: f64,
-    speed: f64,
+    transport: (f64, f64, f64, bool),
 ) {
+    let (time, duration, speed, looping) = transport;
     unsafe {
         glDisable(DEPTH_TEST);
         glMatrixMode(PROJECTION);
@@ -3883,7 +3882,10 @@ pub fn draw_character_controls(
         base,
         x as f32,
         y as f32 - 22.,
-        &format!("{time:.2}s / {duration:.2}s | {speed}x [- / +]"),
+        &format!(
+            "{time:.2}s / {duration:.2}s | {speed}x | Loop {} [L]",
+            if looping { "on" } else { "off" }
+        ),
         0.95,
     );
     let labels = [
