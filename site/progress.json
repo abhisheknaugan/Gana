@@ -3151,6 +3151,11 @@
         "name": "Root motion",
         "checks": [
           {
+            "name": "Exact stationary root motion",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/root_motion.rs#stationary_rotated_root_has_exact_identity_motion"
+          },
+          {
             "name": "In-place root pose sampling",
             "status": "done",
             "evidence": "crates/gana_runtime/src/animation.rs#in_place_sampling_preserves_origin_scale_and_child_motion"

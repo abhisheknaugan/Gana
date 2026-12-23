@@ -1075,3 +1075,5 @@ Root motion samples the requested local joint without allocating a full skeleton
 AnimationPlayer::advance_with_root_motion returns rigid displacement and crossed events together. Looping, reverse playback and once-mode endpoints are supported. Failed extraction leaves playback unchanged.
 
 AnimationPlayer::sample_in_place holds the selected root's translation and rotation at the clip origin while preserving animated scale and child joints. Apply extracted root displacement separately to the character transform.
+
+Stationary root motion requests return exact identity after validating the sample, avoiding accumulated floating-point drift when playback is paused.

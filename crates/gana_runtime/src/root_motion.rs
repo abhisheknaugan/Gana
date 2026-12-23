@@ -100,6 +100,10 @@ pub fn root_motion(
             .power(turns as i64)
             .compose(origin.compose(sample(phase)?)))
     };
+    if from == to {
+        at(from)?;
+        return Ok(RootMotion::default());
+    }
     let delta = at(from)?.inverse().compose(at(to)?);
     if !delta.translation.iter().all(|v| v.is_finite()) {
         return Err("Root motion overflow".into());
@@ -111,6 +115,31 @@ pub fn root_motion(
 mod tests {
     use super::*;
     use gana_core::{AnimationTrack, Interpolation, Joint, Keyframe, TrackProperty};
+    #[test]
+    fn stationary_rotated_root_has_exact_identity_motion() {
+        let skeleton = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        let track = AnimationTrack::new(
+            0,
+            TrackProperty::Rotation,
+            Interpolation::Linear,
+            vec![
+                Keyframe::new(0., [0., 0., 0., 1.]),
+                Keyframe::new(2., [0., 0.7, 0., 0.7]),
+            ],
+        )
+        .unwrap();
+        let clip = AnimationClip::new("turn".into(), 1, vec![track]).unwrap();
+        assert_eq!(
+            root_motion(&clip, &skeleton, 0, 0.7, 0.7, true).unwrap(),
+            RootMotion::default()
+        );
+        assert!(root_motion(&clip, &skeleton, 0, 1e20, 1e20, true).is_err());
+    }
     #[test]
     fn extracts_forward_reverse_and_wrapped_translation() {
         let skeleton = Skeleton::new(vec![Joint {
