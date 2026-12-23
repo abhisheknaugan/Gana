@@ -3,7 +3,10 @@ use crate::{
     math::{Camera, V3},
 };
 use gana_assets::ImportedCharacter;
-use gana_core::{JointRotationOffsets, MeshAsset, Rotation, SceneObject, Transform};
+use gana_core::{
+    AnimationEvent, AnimationEventDocument, JointRotationOffsets, MeshAsset, Rotation, SceneObject,
+    Transform,
+};
 use gana_runtime::{morph_vertices, skin_vertices};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -103,6 +106,17 @@ pub fn loop_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize>
         .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
 }
 
+pub fn event_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 4] {
+    let left = (width - 332) / 2;
+    std::array::from_fn(|i| (left + i as i32 * 83, height - 340, 78, 24))
+}
+
+pub fn event_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize> {
+    event_controls(width, height)
+        .iter()
+        .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -131,6 +145,16 @@ struct JointEdit {
     after: Option<Rotation>,
 }
 
+#[derive(Clone)]
+enum PreviewEdit {
+    Joints(Vec<JointEdit>),
+    Events {
+        clip: usize,
+        before: Vec<AnimationEvent>,
+        after: Vec<AnimationEvent>,
+    },
+}
+
 /// A read-only, isolated view of an imported character.
 pub struct CharacterPreview {
     source: ImportedCharacter,
@@ -146,8 +170,9 @@ pub struct CharacterPreview {
     joint_positions: Vec<[f32; 3]>,
     selected_joint: Option<usize>,
     joint_overrides: HashMap<usize, Rotation>,
-    undo: Vec<Vec<JointEdit>>,
-    redo: Vec<Vec<JointEdit>>,
+    undo: Vec<PreviewEdit>,
+    redo: Vec<PreviewEdit>,
+    event_input: Option<Vec<u16>>,
     file_notice: Option<&'static str>,
     pub scrubbing: bool,
     last_tick: Instant,
@@ -158,6 +183,127 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    pub fn events(&self) -> &[AnimationEvent] {
+        self.selected_clip()
+            .ok()
+            .map_or(&[], |i| self.source.rig.clips[i].events())
+    }
+
+    pub fn event_input(&self) -> Option<&[u16]> {
+        self.event_input.as_deref()
+    }
+
+    pub fn begin_event_input(&mut self) -> Result<(), String> {
+        self.selected_clip()?;
+        self.playing = false;
+        self.event_input = Some(Vec::new());
+        Ok(())
+    }
+
+    pub fn type_event_char(&mut self, unit: u16) {
+        if let Some(input) = &mut self.event_input {
+            if unit == 8 {
+                if input.pop().is_some_and(|u| (0xdc00..=0xdfff).contains(&u))
+                    && input.last().is_some_and(|u| (0xd800..=0xdbff).contains(u))
+                {
+                    input.pop();
+                }
+            } else if unit >= 32 && input.len() < 1024 {
+                input.push(unit);
+            }
+        }
+    }
+
+    pub fn finish_event_input(&mut self, commit: bool) -> Result<(), String> {
+        let input = self
+            .event_input
+            .take()
+            .ok_or("No event name being edited")?;
+        if commit {
+            let name = String::from_utf16(&input).map_err(|_| "Invalid event name")?;
+            self.add_event(name.trim().to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn event_action(&mut self, action: usize) -> Result<(), String> {
+        self.playing = false;
+        match action {
+            0 => self.begin_event_input(),
+            1 => self.remove_event_at_playhead(),
+            2 => self.seek_event(false),
+            3 => self.seek_event(true),
+            _ => Err("Invalid event action".into()),
+        }
+    }
+
+    fn selected_clip(&self) -> Result<usize, String> {
+        self.takes
+            .get(self.take)
+            .and_then(|take| take.skeletal)
+            .ok_or_else(|| "This take has no skeletal animation".into())
+    }
+
+    pub fn event_document(&self) -> Result<AnimationEventDocument, String> {
+        let clip = self.selected_clip()?;
+        AnimationEventDocument::new(self.source.rig.clips[clip].events().to_vec())
+    }
+
+    pub fn set_event_document(&mut self, document: &AnimationEventDocument) -> Result<(), String> {
+        let clip = self.selected_clip()?;
+        let source = &self.source.rig.clips[clip];
+        let updated = document.apply(source)?;
+        let before = source.events().to_vec();
+        let after = updated.events().to_vec();
+        if before != after {
+            self.source.rig.clips[clip] = updated;
+            self.record_edit(PreviewEdit::Events {
+                clip,
+                before,
+                after,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn add_event(&mut self, name: String) -> Result<(), String> {
+        let mut events = self.event_document()?.events().to_vec();
+        events.push(AnimationEvent {
+            time: self.time as f32,
+            name,
+        });
+        self.set_event_document(&AnimationEventDocument::new(events)?)
+    }
+
+    pub fn remove_event_at_playhead(&mut self) -> Result<(), String> {
+        let mut events = self.event_document()?.events().to_vec();
+        let index = events
+            .iter()
+            .position(|event| (f64::from(event.time) - self.time).abs() < 0.00001)
+            .ok_or("Seek to an event before removing it")?;
+        events.remove(index);
+        self.set_event_document(&AnimationEventDocument::new(events)?)
+    }
+
+    pub fn seek_event(&mut self, forward: bool) -> Result<(), String> {
+        let events = self.event_document()?;
+        let time = if forward {
+            events
+                .events()
+                .iter()
+                .find(|e| f64::from(e.time) > self.time + 0.00001)
+        } else {
+            events
+                .events()
+                .iter()
+                .rev()
+                .find(|e| f64::from(e.time) < self.time - 0.00001)
+        }
+        .ok_or("No further animation event")?
+        .time;
+        self.seek(f64::from(time))
+    }
+
     /// Bake the current preview offsets into the selected skeletal take.
     pub fn baked_animation(&self) -> Result<gana_core::AnimationClip, String> {
         let index = self
@@ -253,6 +399,18 @@ impl CharacterPreview {
         }
         self.playing = false;
         self.clear_loop_range();
+        for history in [&mut self.undo, &mut self.redo] {
+            history.retain_mut(|edit| match edit {
+                PreviewEdit::Events { clip, .. } if *clip == index => false,
+                PreviewEdit::Events { clip, .. } => {
+                    if *clip > index {
+                        *clip -= 1;
+                    }
+                    true
+                }
+                PreviewEdit::Joints(_) => true,
+            });
+        }
         Ok(())
     }
 
@@ -347,11 +505,15 @@ impl CharacterPreview {
         if edits.is_empty() {
             return;
         }
+        self.record_edit(PreviewEdit::Joints(edits));
+    }
+
+    fn record_edit(&mut self, edit: PreviewEdit) {
         self.file_notice = None;
         if self.undo.len() == 128 {
             self.undo.remove(0);
         }
-        self.undo.push(edits);
+        self.undo.push(edit);
         self.redo.clear();
     }
 
@@ -374,22 +536,47 @@ impl CharacterPreview {
         Ok(())
     }
 
+    fn apply_edit(&mut self, edit: &PreviewEdit, after: bool) -> Result<(), String> {
+        match edit {
+            PreviewEdit::Joints(edits) => self.apply_joint_edits(edits, after),
+            PreviewEdit::Events {
+                clip,
+                before,
+                after: next,
+            } => {
+                let source = self
+                    .source
+                    .rig
+                    .clips
+                    .get(*clip)
+                    .ok_or("Animation clip no longer exists")?;
+                let updated = source.clone().with_events(if after {
+                    next.clone()
+                } else {
+                    before.clone()
+                })?;
+                self.source.rig.clips[*clip] = updated;
+                Ok(())
+            }
+        }
+    }
+
     pub fn undo_joint_edit(&mut self) -> Result<(), String> {
-        if let Some(edits) = self.undo.last().cloned() {
-            self.apply_joint_edits(&edits, false)?;
+        if let Some(edit) = self.undo.last().cloned() {
+            self.apply_edit(&edit, false)?;
             self.file_notice = None;
             self.undo.pop();
-            self.redo.push(edits);
+            self.redo.push(edit);
         }
         Ok(())
     }
 
     pub fn redo_joint_edit(&mut self) -> Result<(), String> {
-        if let Some(edits) = self.redo.last().cloned() {
-            self.apply_joint_edits(&edits, true)?;
+        if let Some(edit) = self.redo.last().cloned() {
+            self.apply_edit(&edit, true)?;
             self.file_notice = None;
             self.redo.pop();
-            self.undo.push(edits);
+            self.undo.push(edit);
         }
         Ok(())
     }
@@ -648,6 +835,7 @@ impl CharacterPreview {
             joint_overrides: HashMap::new(),
             undo: Vec::new(),
             redo: Vec::new(),
+            event_input: None,
             file_notice: None,
             scrubbing: false,
             playing: false,
@@ -802,6 +990,37 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_events_edit_export_and_undo_with_joint_edits() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let initial = preview.events().to_vec();
+        preview.seek(preview.timeline().1 * 0.5).unwrap();
+        preview.begin_event_input().unwrap();
+        for unit in "footstep".encode_utf16() {
+            preview.type_event_char(unit);
+        }
+        preview.finish_event_input(true).unwrap();
+        assert!(preview.events().iter().any(|e| e.name == "footstep"));
+        assert!(preview
+            .baked_animation()
+            .unwrap()
+            .events()
+            .iter()
+            .any(|e| e.name == "footstep"));
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        preview.rotate_selected([1., 0., 0.]).unwrap();
+        preview.undo_joint_edit().unwrap();
+        preview.undo_joint_edit().unwrap();
+        assert_eq!(preview.events(), initial);
+        preview.redo_joint_edit().unwrap();
+        assert!(preview.events().iter().any(|e| e.name == "footstep"));
+        preview.remove_event_at_playhead().unwrap();
+        assert_eq!(preview.events(), initial);
+    }
     #[test]
     fn endpoint_navigation_pauses_and_preserves_loop_marks() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

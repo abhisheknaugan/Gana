@@ -288,3 +288,5 @@ Search Cycle adaptive resolution target FPS to switch the GPU budget between 60,
 Character preview supports a session-only loop range. Seek to a time and choose In or Out, or press I or O. Clear or U restores full-take looping. The markers appear on the timeline. The range applies while looping is enabled and resets when switching takes.
 
 In character preview, Home and End jump to the full take endpoints. The left and right bracket keys jump to the loop in and out markers, falling back to the take endpoints when no range is set. These commands pause playback.
+
+Character preview displays skeletal event markers above the timeline. Add event or Insert opens a name field at the playhead. Enter commits and Esc cancels. Remove or Delete removes the first event at the playhead. Prev event and Next event, or J and K, seek to adjacent event times. Ctrl+Z and Ctrl+Y undo and redo event edits alongside joint edits. Export clip includes the edited events.

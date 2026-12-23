@@ -3531,7 +3531,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                         }
                         let (time, duration) = preview.timeline();
-                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), (preview.take_info(), preview.file_notice()), preview.skeleton_visible());
+                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), events: preview.events() }, preview.skeleton_visible());
                         if win.smoke && !win.painted {
                             if let Err(error) = preview.tick(0.1) {
                                 win.smoke_error = Some(error);
@@ -3543,7 +3543,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                             }
                             let (time, duration) = preview.timeline();
-                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), (preview.take_info(), preview.file_notice()), preview.skeleton_visible());
+                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), events: preview.events() }, preview.skeleton_visible());
                         }
                         SwapBuffers(win.dc);
                         if render::pending_texture_uploads() { SetTimer(hwnd, 5, 16, 0); }
@@ -5418,6 +5418,25 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
         };
         let e = &mut win.editor;
         if e.character_preview.is_some() {
+            if e.character_preview
+                .as_ref()
+                .unwrap()
+                .event_input()
+                .is_some()
+                && (msg == KEY || msg == CHAR || msg == DOWN || msg == UP)
+            {
+                let preview = e.character_preview.as_mut().unwrap();
+                if msg == CHAR {
+                    preview.type_event_char(wp as u16);
+                } else if msg == KEY && (wp == 13 || wp == 27) {
+                    if let Err(error) = preview.finish_event_input(wp == 13) {
+                        preview.view.status = error;
+                        alert(hwnd, &preview.view.status);
+                    }
+                }
+                invalidate(hwnd);
+                return true;
+            }
             if msg == CAPTURE_CHANGED {
                 e.character_preview.as_mut().unwrap().scrubbing = false;
                 return true;
@@ -5442,6 +5461,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
+                if let Some(action) = crate::character_preview::event_control_at(w, h, x, y) {
+                    let preview = e.character_preview.as_mut().unwrap();
+                    KillTimer(hwnd, 6);
+                    if let Err(error) = preview.event_action(action) {
+                        preview.view.status = error;
+                        alert(hwnd, &preview.view.status);
+                    }
+                    invalidate(hwnd);
+                    return true;
+                }
                 if let Some(action) = crate::character_preview::loop_control_at(w, h, x, y) {
                     let preview = e.character_preview.as_mut().unwrap();
                     if let Err(error) = preview.loop_action(action) {
@@ -5571,6 +5600,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             }
                         }
                         76 => preview.toggle_loop(),
+                        45 | 46 | 74 | 75 => {
+                            KillTimer(hwnd, 6);
+                            let control = match action {
+                                45 => 0,
+                                46 => 1,
+                                74 => 2,
+                                _ => 3,
+                            };
+                            if let Err(error) = preview.event_action(control) {
+                                preview.view.status = error;
+                                alert(hwnd, &preview.view.status);
+                            }
+                        }
                         35 | 36 => {
                             KillTimer(hwnd, 6);
                             if let Err(error) = preview.seek_endpoint(action == 35) {

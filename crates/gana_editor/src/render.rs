@@ -3887,13 +3887,20 @@ pub fn draw_character_bones(
     }
 }
 
+pub struct CharacterControls<'a> {
+    pub take: (&'a str, usize, usize),
+    pub notice: Option<&'a str>,
+    pub event_input: Option<&'a [u16]>,
+    pub events: &'a [gana_core::AnimationEvent],
+}
+
 pub fn draw_character_controls(
     w: i32,
     h: i32,
     base: u32,
     playing: bool,
     transport: (f64, f64, f64, bool, Option<(f64, f64)>),
-    take: ((&str, usize, usize), Option<&str>),
+    take: CharacterControls<'_>,
     skeleton: bool,
 ) {
     let (time, duration, speed, looping, loop_range) = transport;
@@ -3905,7 +3912,12 @@ pub fn draw_character_controls(
         glMatrixMode(MODELVIEW);
         glLoadIdentity();
     }
-    let ((name, index, count), notice) = take;
+    let CharacterControls {
+        take: (name, index, count),
+        notice,
+        event_input,
+        events,
+    } = take;
     let (x, y, bw, bh) = crate::character_preview::animation_export_control(w, h);
     rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
     border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
@@ -3934,8 +3946,29 @@ pub fn draw_character_controls(
         border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
         label(base, x as f32 + 3., y as f32 + 3., name, 0.95);
     }
+    for ((x, y, bw, bh), name) in crate::character_preview::event_controls(w, h)
+        .into_iter()
+        .zip(["Add event", "Remove", "Prev event", "Next event"])
+    {
+        rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
+        border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
+        label(base, x as f32 + 3., y as f32 + 3., name, 0.95);
+    }
     if let Some(notice) = notice {
-        label(base, ((w - 332) / 2) as f32, (h - 340) as f32, notice, 0.95);
+        label(base, ((w - 332) / 2) as f32, (h - 370) as f32, notice, 0.95);
+    }
+    if let Some(input) = event_input {
+        let text = String::from_utf16_lossy(input);
+        label(
+            base,
+            ((w - 332) / 2) as f32,
+            (h - 394) as f32,
+            &format!(
+                "Event name: {} | Enter / Esc",
+                text.chars().take(18).collect::<String>()
+            ),
+            0.95,
+        );
     }
     let short_name: String = name.chars().take(24).collect();
     label(
@@ -3999,6 +4032,17 @@ pub fn draw_character_controls(
                 let px = x as f32 + width as f32 * (mark / duration).clamp(0., 1.) as f32;
                 rect(px - 1., y as f32 - 3., 2., height as f32 + 6., 0.95);
             }
+        }
+    }
+    if duration > 0. {
+        let mut occupied = vec![false; width as usize + 1];
+        for event in events {
+            let pixel = (f64::from(width) * (f64::from(event.time) / duration).clamp(0., 1.))
+                .round() as usize;
+            occupied[pixel] = true;
+        }
+        for (pixel, _) in occupied.iter().enumerate().filter(|(_, used)| **used) {
+            rect(x as f32 + pixel as f32 - 1., y as f32 - 6., 3., 4., 0.75);
         }
     }
     label(
