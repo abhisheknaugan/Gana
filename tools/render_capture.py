@@ -146,12 +146,15 @@ def compare_displays(reference, candidate, region=None):
     return _compare_channels(reference, candidate, identity, region)
 
 
-def write_error_map(path, hdr, display, exposure=0.0):
+def write_error_map(path, hdr, display, exposure=0.0, display_reference=False):
     """Write a P6 image of absolute per-pixel maximum channel error."""
-    compare_captures(hdr, display, exposure)
+    if display_reference:
+        compare_displays(hdr, display)
+    else:
+        compare_captures(hdr, display, exposure)
     pixels = bytearray()
     for i in range(0, len(hdr.rgb), 3):
-        mapped = tone_map_srgb(hdr.rgb[i:i + 3], exposure)
+        mapped = hdr.rgb[i:i + 3] if display_reference else tone_map_srgb(hdr.rgb[i:i + 3], exposure)
         error = max(abs(a - b) for a, b in zip(mapped, display.rgb[i:i + 3]))
         value = min(255, round(error * 255))
         pixels.extend((value, value, value))
@@ -182,6 +185,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Compare HDR PFM with sRGB PPM captures")
     parser.add_argument("hdr")
     parser.add_argument("display")
+    parser.add_argument("--display-reference", action="store_true", help="Compare two P6 sRGB captures")
     parser.add_argument("--exposure", type=float, default=0.0, help="Exposure in EV")
     parser.add_argument("--region", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
     parser.add_argument("--max-rmse", type=float, help="Fail if normalized sRGB RMSE exceeds this value")
@@ -192,10 +196,14 @@ def main(argv=None):
             raise ValueError("RMSE threshold must be between 0 and 1")
         if args.heatmap and Path(args.heatmap).resolve() in (Path(args.hdr).resolve(), Path(args.display).resolve()):
             raise ValueError("Heatmap must not overwrite an input")
-        hdr, display = read_pfm(args.hdr), read_ppm(args.display)
-        metrics = compare_captures(hdr, display, args.exposure, args.region)
+        if args.display_reference and args.exposure != 0:
+            raise ValueError("Exposure does not apply to display comparisons")
+        hdr = read_ppm(args.hdr) if args.display_reference else read_pfm(args.hdr)
+        display = read_ppm(args.display)
+        metrics = (compare_displays(hdr, display, args.region) if args.display_reference
+                   else compare_captures(hdr, display, args.exposure, args.region))
         if args.heatmap:
-            write_error_map(args.heatmap, hdr, display, args.exposure)
+            write_error_map(args.heatmap, hdr, display, args.exposure, args.display_reference)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(metrics, sort_keys=True))

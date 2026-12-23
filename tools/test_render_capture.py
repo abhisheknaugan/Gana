@@ -17,6 +17,19 @@ class CaptureTests(unittest.TestCase):
             path.write_bytes(data)
             return reader(path)
 
+    def test_display_cli_and_heatmap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            a, b, heat = (Path(directory) / name for name in ("a.ppm", "b.ppm", "heat.ppm"))
+            a.write_bytes(b"P6\n1 1\n255\n" + bytes([255, 0, 0]))
+            b.write_bytes(b"P6\n1 1\n255\n" + bytes([0, 0, 0]))
+            command = [sys.executable, str(Path(__file__).with_name("render_capture.py")), str(a), str(b), "--display-reference"]
+            result = subprocess.run(command + ["--heatmap", str(heat)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertAlmostEqual(json.loads(result.stdout)["rmse"], (1 / 3) ** 0.5)
+            self.assertEqual(list(read_ppm(heat).rgb), [1, 1, 1])
+            result = subprocess.run(command + ["--exposure", "1"], capture_output=True)
+            self.assertEqual(result.returncode, 2)
+
     def test_display_comparison_does_not_tone_map(self):
         reference = Capture(2, 1, array("f", [0, 0, 0, 1, 1, 1]))
         candidate = Capture(2, 1, array("f", [0, 0, 0, 1, 1, 1]))
