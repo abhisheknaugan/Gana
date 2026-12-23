@@ -1,0 +1,292 @@
+//! OpenGL program for the shared instanced material shaders.
+use crate::{
+    RenderSurface, SurfaceTextureSet, INSTANCED_MATERIAL_FRAGMENT, INSTANCED_MATERIAL_VERTEX,
+};
+use std::{collections::BTreeMap, ffi::CString, marker::PhantomData, rc::Rc};
+
+#[derive(Clone, Copy)]
+pub struct GlMaterialApi {
+    pub create_shader: unsafe extern "system" fn(u32) -> u32,
+    pub shader_source: unsafe extern "system" fn(u32, i32, *const *const u8, *const i32),
+    pub compile_shader: unsafe extern "system" fn(u32),
+    pub shader_iv: unsafe extern "system" fn(u32, u32, *mut i32),
+    pub shader_log: unsafe extern "system" fn(u32, i32, *mut i32, *mut u8),
+    pub delete_shader: unsafe extern "system" fn(u32),
+    pub create_program: unsafe extern "system" fn() -> u32,
+    pub attach_shader: unsafe extern "system" fn(u32, u32),
+    pub link_program: unsafe extern "system" fn(u32),
+    pub program_iv: unsafe extern "system" fn(u32, u32, *mut i32),
+    pub program_log: unsafe extern "system" fn(u32, i32, *mut i32, *mut u8),
+    pub delete_program: unsafe extern "system" fn(u32),
+    pub use_program: unsafe extern "system" fn(u32),
+    pub uniform_location: unsafe extern "system" fn(u32, *const u8) -> i32,
+    pub uniform_1i: unsafe extern "system" fn(i32, i32),
+    pub uniform_1f: unsafe extern "system" fn(i32, f32),
+    pub uniform_3fv: unsafe extern "system" fn(i32, i32, *const f32),
+    pub uniform_4fv: unsafe extern "system" fn(i32, i32, *const f32),
+    pub uniform_matrix_4fv: unsafe extern "system" fn(i32, i32, u8, *const f32),
+    pub get_error: unsafe extern "system" fn() -> u32,
+}
+
+/// Column-major view-projection matrix and linear light colors.
+#[derive(Clone, Copy, Debug)]
+pub struct MaterialFrame {
+    pub view_projection: [f32; 16],
+    pub eye: [f32; 3],
+    /// World-space direction toward the light.
+    pub light_direction: [f32; 3],
+    pub light_color: [f32; 3],
+    pub ambient_color: [f32; 3],
+}
+
+pub struct GlMaterialProgram {
+    api: GlMaterialApi,
+    program: u32,
+    uniforms: BTreeMap<&'static str, i32>,
+    _thread: PhantomData<Rc<()>>,
+}
+
+const UNIFORMS: [&str; 21] = [
+    "view_projection",
+    "eye_position",
+    "light_direction",
+    "light_color",
+    "ambient_color",
+    "base_color",
+    "emissive",
+    "roughness",
+    "metallic",
+    "normal_scale",
+    "occlusion_strength",
+    "base_map",
+    "normal_map",
+    "metallic_roughness_map",
+    "emissive_map",
+    "occlusion_map",
+    "has_base",
+    "has_normal",
+    "has_metallic_roughness",
+    "has_emissive",
+    "has_occlusion",
+];
+
+impl GlMaterialProgram {
+    /// # Safety
+    /// The functions must belong to the context kept current on this thread
+    /// for construction, use and destruction.
+    pub unsafe fn new(api: GlMaterialApi) -> Result<Self, String> {
+        let error = unsafe { (api.get_error)() };
+        if error != 0 {
+            return Err(format!("Pending OpenGL error 0x{error:04x}"));
+        }
+        let compile = |kind, source: &str| -> Result<u32, String> {
+            let shader = unsafe { (api.create_shader)(kind) };
+            if shader == 0 {
+                return Err("OpenGL failed to create shader".into());
+            }
+            let ptr = source.as_ptr();
+            let length = i32::try_from(source.len()).map_err(|_| "Shader source too long")?;
+            let mut ok = 0;
+            unsafe {
+                (api.shader_source)(shader, 1, &ptr, &length);
+                (api.compile_shader)(shader);
+                (api.shader_iv)(shader, 0x8b81, &mut ok);
+            }
+            if ok == 0 {
+                let log = read_log(shader, api.shader_log);
+                unsafe {
+                    (api.delete_shader)(shader);
+                }
+                return Err(format!("Shader compilation failed: {log}"));
+            }
+            Ok(shader)
+        };
+        let vertex = compile(0x8b31, INSTANCED_MATERIAL_VERTEX)?;
+        let fragment = match compile(0x8b30, INSTANCED_MATERIAL_FRAGMENT) {
+            Ok(shader) => shader,
+            Err(error) => {
+                unsafe {
+                    (api.delete_shader)(vertex);
+                }
+                return Err(error);
+            }
+        };
+        let program = unsafe { (api.create_program)() };
+        if program == 0 {
+            unsafe {
+                (api.delete_shader)(vertex);
+                (api.delete_shader)(fragment);
+            }
+            return Err("OpenGL failed to create program".into());
+        }
+        let mut ok = 0;
+        unsafe {
+            (api.attach_shader)(program, vertex);
+            (api.attach_shader)(program, fragment);
+            (api.link_program)(program);
+            (api.program_iv)(program, 0x8b82, &mut ok);
+            (api.delete_shader)(vertex);
+            (api.delete_shader)(fragment);
+        }
+        if ok == 0 {
+            let log = read_log(program, api.program_log);
+            unsafe {
+                (api.delete_program)(program);
+            }
+            return Err(format!("Material program link failed: {log}"));
+        }
+        let mut uniforms = BTreeMap::new();
+        for name in UNIFORMS {
+            let c = CString::new(name).expect("static uniform name");
+            let location = unsafe { (api.uniform_location)(program, c.as_ptr().cast()) };
+            if location < 0 {
+                unsafe {
+                    (api.delete_program)(program);
+                }
+                return Err(format!("Missing material uniform {name}"));
+            }
+            uniforms.insert(name, location);
+        }
+        let result = Self {
+            api,
+            program,
+            uniforms,
+            _thread: PhantomData,
+        };
+        unsafe {
+            (api.use_program)(program);
+            for (unit, name) in [
+                "base_map",
+                "normal_map",
+                "metallic_roughness_map",
+                "emissive_map",
+                "occlusion_map",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                (api.uniform_1i)(result.location(name), unit as i32);
+            }
+        }
+        result.check()?;
+        Ok(result)
+    }
+
+    fn location(&self, name: &str) -> i32 {
+        self.uniforms[name]
+    }
+    fn check(&self) -> Result<(), String> {
+        let error = unsafe { (self.api.get_error)() };
+        if error == 0 {
+            Ok(())
+        } else {
+            Err(format!("OpenGL material error 0x{error:04x}"))
+        }
+    }
+
+    /// Bind the program and upload frame uniforms. Leaves the program active.
+    pub fn bind_frame(&self, frame: &MaterialFrame) -> Result<(), String> {
+        if !frame
+            .view_projection
+            .iter()
+            .chain(&frame.eye)
+            .chain(&frame.light_direction)
+            .chain(&frame.light_color)
+            .chain(&frame.ambient_color)
+            .all(|v| v.is_finite())
+            || frame
+                .light_color
+                .iter()
+                .chain(&frame.ambient_color)
+                .any(|v| *v < 0.)
+            || frame.light_direction.iter().map(|v| v * v).sum::<f32>() < 1e-10
+        {
+            return Err("Invalid material frame".into());
+        }
+        self.check()?;
+        unsafe {
+            (self.api.use_program)(self.program);
+            (self.api.uniform_matrix_4fv)(
+                self.location("view_projection"),
+                1,
+                0,
+                frame.view_projection.as_ptr(),
+            );
+            for (name, value) in [
+                ("eye_position", &frame.eye),
+                ("light_direction", &frame.light_direction),
+                ("light_color", &frame.light_color),
+                ("ambient_color", &frame.ambient_color),
+            ] {
+                (self.api.uniform_3fv)(self.location(name), 1, value.as_ptr());
+            }
+        }
+        self.check()
+    }
+
+    /// Bind factors after the matching texture units have been bound.
+    pub fn bind_surface(
+        &self,
+        surface: RenderSurface,
+        textures: SurfaceTextureSet,
+    ) -> Result<(), String> {
+        surface.material.validate()?;
+        let normal = surface.normal.map_or(1., |n| n.scale);
+        let occlusion = surface.extra.occlusion.map_or(1., |o| o.strength);
+        if !normal.is_finite() || !occlusion.is_finite() || !(0.0..=1.0).contains(&occlusion) {
+            return Err("Invalid surface texture factors".into());
+        }
+        self.check()?;
+        let m = surface.material;
+        unsafe {
+            (self.api.use_program)(self.program);
+            (self.api.uniform_4fv)(self.location("base_color"), 1, m.base_color.as_ptr());
+            (self.api.uniform_3fv)(self.location("emissive"), 1, m.emissive.as_ptr());
+            for (name, value) in [
+                ("roughness", m.roughness),
+                ("metallic", m.metallic),
+                ("normal_scale", normal),
+                ("occlusion_strength", occlusion),
+            ] {
+                (self.api.uniform_1f)(self.location(name), value);
+            }
+            for (name, present) in [
+                "has_base",
+                "has_normal",
+                "has_metallic_roughness",
+                "has_emissive",
+                "has_occlusion",
+            ]
+            .into_iter()
+            .zip(textures.units())
+            {
+                (self.api.uniform_1i)(self.location(name), i32::from(present.is_some()));
+            }
+        }
+        self.check()
+    }
+
+    pub fn unbind(&self) {
+        unsafe {
+            (self.api.use_program)(0);
+        }
+    }
+}
+
+fn read_log(name: u32, get: unsafe extern "system" fn(u32, i32, *mut i32, *mut u8)) -> String {
+    let mut bytes = vec![0u8; 8192];
+    let mut length = 0;
+    unsafe {
+        get(name, bytes.len() as i32, &mut length, bytes.as_mut_ptr());
+    }
+    bytes.truncate((length as usize).min(bytes.len()));
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+impl Drop for GlMaterialProgram {
+    fn drop(&mut self) {
+        unsafe {
+            (self.api.delete_program)(self.program);
+        }
+    }
+}

@@ -1605,3 +1605,5 @@ Texture retention releases unused usage variants and updates GPU payload account
 The WGL smoke renders saved vegetation with a material texture, verifies green pixels and checks reuse of the mesh cache.
 
 The runtime provides GLSL 330 instanced shaders with linear RGB output, directional GGX lighting, ambient, emission and material maps. Camera and lighting uniforms remain caller supplied.
+
+GlMaterialProgram owns compiled shader programs and validates frame and surface uniforms. Material texture units match SurfaceTextureSet.

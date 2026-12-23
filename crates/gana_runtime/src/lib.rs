@@ -29,6 +29,7 @@ mod foot_plant;
 mod fragments;
 mod gl_instance_device;
 mod gl_instanced_draw;
+mod gl_material_program;
 mod gl_mesh_device;
 mod gl_texture_device;
 mod gl_vegetation_renderer;
@@ -169,6 +170,7 @@ pub use foot_plant::{
 pub use fragments::{FragmentAssembler, Fragmenter};
 pub use gl_instance_device::{GlInstanceApi, GlInstanceDevice};
 pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
+pub use gl_material_program::{GlMaterialApi, GlMaterialProgram, MaterialFrame};
 pub use gl_mesh_device::GlMeshDevice;
 pub use gl_texture_device::{GlTextureApi, GlTextureDevice};
 pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};

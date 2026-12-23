@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Manage runtime material shader programs",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_material_program.rs#GlMaterialProgram"
+          },
+          {
             "name": "Define shared instanced material shaders",
             "status": "done",
             "evidence": "crates/gana_runtime/src/material_shader.rs#shader_sources_declare_instance_layout_and_material_inputs"
