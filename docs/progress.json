@@ -3314,6 +3314,11 @@
         "name": "State machines",
         "checks": [
           {
+            "name": "Run behavior trees in guarded state machines",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior_machine.rs#transitions_cancel_old_state_and_run_only_one_transition_per_tick"
+          },
+          {
             "name": "Transitions can synchronize normalized clip phase",
             "status": "done",
             "evidence": "crates/gana_runtime/src/animation_machine.rs#phase_sync_aligns_different_clip_durations_without_replaying_skipped_events"

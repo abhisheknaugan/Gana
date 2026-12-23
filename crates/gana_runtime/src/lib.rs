@@ -9,6 +9,7 @@ mod behavior_debug;
 mod behavior_graph;
 mod behavior_io;
 mod behavior_lod;
+mod behavior_machine;
 mod camera;
 mod character;
 mod character_take_player;
@@ -99,6 +100,9 @@ pub use behavior::{
 pub use behavior_debug::{BehaviorChange, BehaviorHistory};
 pub use behavior_graph::{GraphBehaviorBindings, GraphBehaviorContext, GraphComparison};
 pub use behavior_lod::{BehaviorLod, EntityBehaviorContext};
+pub use behavior_machine::{
+    BehaviorMachine, BehaviorMachineState, BehaviorMachineStep, BehaviorTransition,
+};
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
 pub use character_take_player::{

@@ -1323,3 +1323,5 @@ Behavior checkpoints can be exchanged as bounded versioned documents. Loading va
 BehaviorLod can capture and restore individual entity checkpoints without changing their scheduling tier or position. Gameplay action state remains the caller's responsibility.
 
 GraphBehaviorContext reads named conditions from visual script numeric variables and delegates other callbacks. It can wrap a perception behavior context.
+
+BehaviorMachine evaluates ordered guards and runs the active state's tree. A transition cancels running actions in the previous state. At most one transition occurs per tick.
