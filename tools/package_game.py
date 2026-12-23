@@ -11,8 +11,8 @@ MAX_TOTAL = 2 * 1024 * 1024 * 1024
 MAX_ENTRIES = 100_000
 BLOCK = 1024 * 1024
 MAX_MANIFEST = 16 * 1024 * 1024
-WINDOWS_NAMES = {"con", "prn", "aux", "nul"} | {
-    f"{prefix}{n}" for prefix in ("com", "lpt") for n in range(1, 10)
+WINDOWS_NAMES = {"con", "prn", "aux", "nul", "conin$", "conout$"} | {
+    f"{prefix}{n}" for prefix in ("com", "lpt") for n in (*range(1, 10), "¹", "²", "³")
 }
 
 
@@ -20,11 +20,22 @@ def safe_name(name: str) -> str:
     path = PurePosixPath(name)
     parts = name.split("/")
     if (not name or "\\" in name or path.is_absolute() or ":" in name
-            or any(ord(c) < 32 for c in name)
+            or any(ord(c) < 32 or c in '<>"|?*' for c in name)
             or any(p in ("", ".", "..") or p.endswith((" ", "."))
                    or p.split(".")[0].lower() in WINDOWS_NAMES for p in parts)):
         raise ValueError(f"Invalid package path: {name}")
     return path.as_posix()
+
+
+
+def validate_path_set(names: list[str]) -> None:
+    folded = {name.casefold() for name in names}
+    if len(folded) != len(names):
+        raise ValueError("Duplicate package path")
+    for name in folded:
+        parts = name.split("/")
+        if any("/".join(parts[:i]) in folded for i in range(1, len(parts))):
+            raise ValueError("Package file conflicts with a directory")
 
 
 def valid_platform(value: object) -> bool:
@@ -63,6 +74,7 @@ def package(executable: Path, assets: Path | None, output: Path, platform: str,
                     raise ValueError("Too many package entries")
     if len(files) > MAX_ENTRIES or len({name.casefold() for name, _, _ in files}) != len(files):
         raise ValueError("Duplicate package path")
+    validate_path_set([name for name, _, _ in files])
     sizes = [path.stat().st_size for _, path, _ in files]
     if any(size > MAX_FILE for size in sizes) or sum(sizes) > MAX_TOTAL:
         raise ValueError("Package exceeds size limit")
@@ -108,6 +120,7 @@ def verify(path: Path) -> None:
         if (len(names) > MAX_ENTRIES + 1 or len(names) != len({n.casefold() for n in names})
                 or "manifest.json" not in names):
             raise ValueError("Invalid package entries")
+        validate_path_set(names)
         if any(i.is_dir() or i.flag_bits & 1 or stat.S_ISLNK(i.external_attr >> 16) for i in infos):
             raise ValueError("Only unencrypted regular files are supported")
         if (any(i.file_size > MAX_FILE for i in infos)

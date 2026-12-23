@@ -5,7 +5,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from package_game import package, safe_name, verify
+from package_game import package, safe_name, validate_path_set, verify
 
 
 class PackageTests(unittest.TestCase):
@@ -65,6 +65,14 @@ class PackageTests(unittest.TestCase):
                 archive.writestr("manifest.json", "{}")
             with self.assertRaisesRegex(ValueError, "Invalid package entries"):
                 verify(output)
+
+    def test_windows_names_and_file_directory_conflicts(self):
+        for name in ('assets/a?.bin', 'assets/COM¹.txt', 'assets/CONOUT$', 'assets/a|b'):
+            with self.assertRaises(ValueError):
+                safe_name(name)
+        with self.assertRaisesRegex(ValueError, 'conflicts'):
+            validate_path_set(['assets/Tree', 'assets/tree/leaf'])
+        validate_path_set(['assets/tree/a', 'assets/tree/b'])
 
     def test_package_rejects_case_collisions(self):
         with tempfile.TemporaryDirectory() as root:
