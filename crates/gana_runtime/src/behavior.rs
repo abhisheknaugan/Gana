@@ -78,6 +78,12 @@ pub struct BehaviorCheckpoint {
     states: Vec<State>,
 }
 
+impl BehaviorCheckpoint {
+    pub fn definition(&self) -> &str {
+        &self.definition
+    }
+}
+
 impl BehaviorTree {
     pub fn new(nodes: Vec<BehaviorNode>) -> Result<Self, String> {
         if nodes.is_empty() || nodes.len() > 4096 {

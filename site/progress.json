@@ -3314,6 +3314,11 @@
         "name": "State machines",
         "checks": [
           {
+            "name": "Serialize active state machine checkpoints",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior_machine_checkpoint.rs#machine_checkpoint_documents_restore_and_validate_active_tree"
+          },
+          {
             "name": "Restore active state machine checkpoints",
             "status": "done",
             "evidence": "crates/gana_runtime/src/behavior_machine.rs#machine_checkpoint_restores_active_state"

@@ -227,5 +227,7 @@ mod tests {
         assert_eq!(ctx.aborted, ["patrol", "investigate"]);
     }
 }
+#[path = "behavior_machine_checkpoint.rs"]
+mod machine_checkpoint;
 #[path = "behavior_machine_io.rs"]
 mod machine_io;

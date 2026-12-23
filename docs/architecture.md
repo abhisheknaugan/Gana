@@ -1329,3 +1329,5 @@ BehaviorMachine evaluates ordered guards and runs the active state's tree. A tra
 BehaviorMachine encodes authored trees and ordered transitions in a bounded versioned document. Loading starts in the initial state and validates byte lengths and references.
 
 BehaviorMachine checkpoints retain the active state and its tree state. Restore requires an identical machine definition and cancels the current state's actions.
+
+Machine checkpoint documents retain the active state and its tree checkpoint. Loading validates that the checkpoint tree matches the active authored state.
