@@ -215,13 +215,33 @@ impl AnimationMachine {
         Ok(events)
     }
     pub fn sample(&self, skeleton: &Skeleton) -> Result<Vec<JointPose>, String> {
-        let pose = self
-            .player
-            .sample(&self.clips[self.states[self.current].clip], skeleton)?;
+        self.sample_inner(skeleton, None)
+    }
+
+    /// Sample each participating clip in place before blending during a fade.
+    pub fn sample_in_place(
+        &self,
+        skeleton: &Skeleton,
+        root: usize,
+    ) -> Result<Vec<JointPose>, String> {
+        self.sample_inner(skeleton, Some(root))
+    }
+
+    fn sample_inner(
+        &self,
+        skeleton: &Skeleton,
+        root: Option<usize>,
+    ) -> Result<Vec<JointPose>, String> {
+        let sample = |player: &AnimationPlayer, state: usize| {
+            let clip = &self.clips[self.states[state].clip];
+            match root {
+                Some(root) => player.sample_in_place(clip, skeleton, root),
+                None => player.sample(clip, skeleton),
+            }
+        };
+        let pose = sample(&self.player, self.current)?;
         if let Some(fade) = &self.fade {
-            let source = fade
-                .player
-                .sample(&self.clips[self.states[fade.from].clip], skeleton)?;
+            let source = sample(&fade.player, fade.from)?;
             blend_poses(&source, &pose, (fade.elapsed / fade.duration) as f32, None)
         } else {
             Ok(pose)
@@ -246,6 +266,57 @@ mod tests {
             .unwrap()],
         )
         .unwrap()
+    }
+    #[test]
+    fn in_place_crossfade_removes_each_clips_root_travel() {
+        let moving = |start: f32| {
+            AnimationClip::new(
+                "walk".into(),
+                1,
+                vec![AnimationTrack::new(
+                    0,
+                    TrackProperty::Translation,
+                    Interpolation::Linear,
+                    vec![
+                        Keyframe::new(0., [start, 0., 0., 0.]),
+                        Keyframe::new(2., [start + 4., 0., 0., 0.]),
+                    ],
+                )
+                .unwrap()],
+            )
+            .unwrap()
+        };
+        let states = (0..2)
+            .map(|i| AnimationState {
+                name: i.to_string(),
+                clip: i,
+                speed: 1.,
+                mode: PlaybackMode::Loop,
+            })
+            .collect();
+        let transition = Transition {
+            from: 0,
+            to: 1,
+            conditions: vec![Condition::Trigger("go".into())],
+            fade_seconds: 1.,
+        };
+        let mut machine =
+            AnimationMachine::new(vec![moving(0.), moving(4.)], states, vec![transition], 0)
+                .unwrap();
+        let skeleton = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        machine.trigger("go".into());
+        machine.advance(0.5).unwrap();
+        assert_eq!(machine.sample(&skeleton).unwrap()[0].translation[0], 3.);
+        assert_eq!(
+            machine.sample_in_place(&skeleton, 0).unwrap()[0].translation[0],
+            2.
+        );
+        assert!(machine.sample_in_place(&skeleton, 1).is_err());
     }
     #[test]
     fn trigger_crossfades_and_consumes_once() {
