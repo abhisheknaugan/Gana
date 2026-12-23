@@ -92,6 +92,17 @@ pub fn animation_remove_at(width: i32, height: i32, x: i32, y: i32) -> bool {
     x >= left && x < left + w && y >= top && y < top + h
 }
 
+pub fn loop_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 3] {
+    let left = (width - 332) / 2;
+    std::array::from_fn(|i| (left + i as i32 * 110, height - 310, 104, 24))
+}
+
+pub fn loop_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize> {
+    loop_controls(width, height)
+        .iter()
+        .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -129,6 +140,7 @@ pub struct CharacterPreview {
     time: f64,
     speed: f64,
     looping: bool,
+    loop_range: Option<(f64, f64)>,
     skeleton_visible: bool,
     bone_lines: Vec<[[f32; 3]; 2]>,
     joint_positions: Vec<[f32; 3]>,
@@ -192,6 +204,7 @@ impl CharacterPreview {
             return Err(error);
         }
         self.playing = false;
+        self.clear_loop_range();
         self.record_joint_edits(
             offsets
                 .into_iter()
@@ -239,6 +252,7 @@ impl CharacterPreview {
             return Err(error);
         }
         self.playing = false;
+        self.clear_loop_range();
         Ok(())
     }
 
@@ -474,6 +488,42 @@ impl CharacterPreview {
     pub fn toggle_loop(&mut self) {
         self.looping = !self.looping;
     }
+
+    pub fn loop_range(&self) -> Option<(f64, f64)> {
+        self.loop_range
+    }
+
+    /// Set the in or out point at the current playhead position.
+    pub fn mark_loop(&mut self, start: bool) -> Result<(), String> {
+        let duration = self.timeline().1;
+        let (a, b) = self.loop_range.unwrap_or((0., duration));
+        let range = if start {
+            (self.time, b)
+        } else {
+            (a, self.time)
+        };
+        if duration <= 0. || range.1 - range.0 < 0.000001 {
+            return Err("Loop out must be after loop in".into());
+        }
+        self.loop_range = Some(range);
+        Ok(())
+    }
+
+    pub fn clear_loop_range(&mut self) {
+        self.loop_range = None;
+    }
+
+    pub fn loop_action(&mut self, action: usize) -> Result<(), String> {
+        match action {
+            0 => self.mark_loop(true),
+            1 => self.mark_loop(false),
+            2 => {
+                self.clear_loop_range();
+                Ok(())
+            }
+            _ => Err("Invalid loop action".into()),
+        }
+    }
     pub fn speed(&self) -> f64 {
         self.speed
     }
@@ -564,6 +614,7 @@ impl CharacterPreview {
             time: 0.,
             speed: 1.,
             looping: true,
+            loop_range: None,
             skeleton_visible: false,
             bone_lines: Vec::new(),
             joint_positions: Vec::new(),
@@ -673,7 +724,8 @@ impl CharacterPreview {
         }
         let next = self.time + elapsed.clamp(0., 0.1) * self.speed;
         self.time = if self.looping {
-            next.rem_euclid(take.duration)
+            let (start, end) = self.loop_range.unwrap_or((0., take.duration));
+            start + (next - start).rem_euclid(end - start)
         } else {
             if next >= take.duration {
                 self.playing = false;
@@ -686,6 +738,13 @@ impl CharacterPreview {
 
     pub fn toggle(&mut self) {
         if !self.takes.is_empty() {
+            if !self.playing && self.looping {
+                if let Some((start, end)) = self.loop_range {
+                    if self.time < start || self.time >= end {
+                        self.time = start;
+                    }
+                }
+            }
             if !self.playing && !self.looping && self.time >= self.timeline().1 {
                 self.time = 0.;
             }
@@ -709,6 +768,7 @@ impl CharacterPreview {
             (self.take + self.takes.len() - 1) % self.takes.len()
         };
         self.time = 0.;
+        self.clear_loop_range();
         self.pose()
     }
 }
@@ -716,6 +776,29 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_loop_range_wraps_and_resets_on_take_change() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let duration = preview.timeline().1;
+        assert!(duration > 0.);
+        preview.seek(duration * 0.25).unwrap();
+        preview.mark_loop(true).unwrap();
+        preview.seek(duration * 0.75).unwrap();
+        preview.mark_loop(false).unwrap();
+        let range = preview.loop_range().unwrap();
+        preview.seek(range.1).unwrap();
+        assert!(preview.mark_loop(true).is_err());
+        assert_eq!(preview.loop_range(), Some(range));
+        preview.toggle();
+        assert_eq!(preview.timeline().0, range.0);
+        preview.tick(0.1).unwrap();
+        assert!(preview.timeline().0 >= range.0 && preview.timeline().0 < range.1);
+        preview.change_take(true).unwrap();
+        assert!(preview.loop_range().is_none());
+    }
     #[test]
     fn removing_session_takes_keeps_other_clip_indices_valid() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

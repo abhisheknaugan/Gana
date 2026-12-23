@@ -3175,6 +3175,11 @@
       {
         "name": "Animation playback",
         "checks": [
+          {
+            "name": "Set and preview a bounded animation loop range",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#preview_loop_range_wraps_and_resets_on_take_change"
+          },
             {
               "name": "Stabilize pose LOD transitions with configurable distance margins",
               "status": "done",

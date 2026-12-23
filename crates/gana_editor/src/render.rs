@@ -3892,11 +3892,11 @@ pub fn draw_character_controls(
     h: i32,
     base: u32,
     playing: bool,
-    transport: (f64, f64, f64, bool),
+    transport: (f64, f64, f64, bool, Option<(f64, f64)>),
     take: ((&str, usize, usize), Option<&str>),
     skeleton: bool,
 ) {
-    let (time, duration, speed, looping) = transport;
+    let (time, duration, speed, looping, loop_range) = transport;
     unsafe {
         glDisable(DEPTH_TEST);
         glMatrixMode(PROJECTION);
@@ -3926,8 +3926,16 @@ pub fn draw_character_controls(
         border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
         label(base, x as f32 + 3., y as f32 + 3., name, 0.95);
     }
+    for ((x, y, bw, bh), name) in crate::character_preview::loop_controls(w, h)
+        .into_iter()
+        .zip(["In [I]", "Out [O]", "Clear [U]"])
+    {
+        rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
+        border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
+        label(base, x as f32 + 3., y as f32 + 3., name, 0.95);
+    }
     if let Some(notice) = notice {
-        label(base, ((w - 332) / 2) as f32, (h - 276) as f32, notice, 0.95);
+        label(base, ((w - 332) / 2) as f32, (h - 340) as f32, notice, 0.95);
     }
     let short_name: String = name.chars().take(24).collect();
     label(
@@ -3985,6 +3993,14 @@ pub fn draw_character_controls(
         0.35,
     );
     border(x as f32, y as f32, width as f32, height as f32, 0.4);
+    if let Some((start, end)) = loop_range {
+        if duration > 0. {
+            for mark in [start, end] {
+                let px = x as f32 + width as f32 * (mark / duration).clamp(0., 1.) as f32;
+                rect(px - 1., y as f32 - 3., 2., height as f32 + 6., 0.95);
+            }
+        }
+    }
     label(
         base,
         x as f32,

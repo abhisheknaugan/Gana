@@ -3531,7 +3531,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                         }
                         let (time, duration) = preview.timeline();
-                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), (preview.take_info(), preview.file_notice()), preview.skeleton_visible());
+                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), (preview.take_info(), preview.file_notice()), preview.skeleton_visible());
                         if win.smoke && !win.painted {
                             if let Err(error) = preview.tick(0.1) {
                                 win.smoke_error = Some(error);
@@ -3543,7 +3543,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                             }
                             let (time, duration) = preview.timeline();
-                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), (preview.take_info(), preview.file_notice()), preview.skeleton_visible());
+                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), (preview.take_info(), preview.file_notice()), preview.skeleton_visible());
                         }
                         SwapBuffers(win.dc);
                         if render::pending_texture_uploads() { SetTimer(hwnd, 5, 16, 0); }
@@ -5442,6 +5442,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
+                if let Some(action) = crate::character_preview::loop_control_at(w, h, x, y) {
+                    let preview = e.character_preview.as_mut().unwrap();
+                    if let Err(error) = preview.loop_action(action) {
+                        preview.view.status = error;
+                    }
+                    invalidate(hwnd);
+                    return true;
+                }
                 if crate::character_preview::animation_remove_at(w, h, x, y) {
                     let preview = e.character_preview.as_mut().unwrap();
                     match preview.remove_session_take() {
@@ -5549,6 +5557,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         66 => {
                             if let Err(error) = preview.toggle_skeleton() {
+                                preview.view.status = error;
+                            }
+                        }
+                        73 | 79 | 85 => {
+                            let control = match action {
+                                73 => 0,
+                                79 => 1,
+                                _ => 2,
+                            };
+                            if let Err(error) = preview.loop_action(control) {
                                 preview.view.status = error;
                             }
                         }

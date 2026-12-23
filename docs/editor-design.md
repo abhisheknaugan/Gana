@@ -284,3 +284,5 @@ Viewport diagnostics include the latest transform cache result and the number of
 Search Toggle adaptive viewport resolution in Ctrl+P to enable or disable the session-only preview. Toggle viewport diagnostics to see the internal target dimensions and GPU timings. The scene render scale remains the upper limit. GPU timestamp support is required for automatic adjustment.
 
 Search Cycle adaptive resolution target FPS to switch the GPU budget between 60, 120 and 30 FPS. The target is session-only and resets the adaptive timing history when changed.
+
+Character preview supports a session-only loop range. Seek to a time and choose In or Out, or press I or O. Clear or U restores full-take looping. The markers appear on the timeline. The range applies while looping is enabled and resets when switching takes.
