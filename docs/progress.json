@@ -1332,6 +1332,11 @@
         "name": "Visibility culling",
         "checks": [
           {
+            "name": "Bound triangle work for dense occluder meshes",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/occlusion.rs#dense_mesh_occlusion_respects_triangle_budget"
+          },
+          {
             "name": "Share conservative occlusion with play and player views",
             "status": "done",
             "evidence": "crates/gana_editor/src/occlusion.rs#verify"

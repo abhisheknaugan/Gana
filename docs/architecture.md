@@ -1024,8 +1024,10 @@ Viewport instance groups and transform buffers include all material override fac
 
 The viewport visibility hierarchy checks asset bounds and rebuilds when a mesh changes under an existing ID.
 
-The viewport occlusion grid accepts small opaque untextured static meshes. It covers only cells fully inside projected triangles and keeps near-plane intersections visible.
+The viewport occlusion grid accepts opaque untextured static meshes. It covers only cells fully inside projected triangles and keeps near-plane intersections visible.
 
 Editor and play views use the same conservative occlusion pass. Shadow submission remains independent.
 
 Occlusion statistics reset each frame and report the selected source count and submitted mesh triangles.
+
+Dense static occluders sample at most 2048 triangles per source. Missing coverage remains visible.

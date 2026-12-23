@@ -112,14 +112,24 @@ impl DepthGrid {
         }
     }
 
-    fn add_mesh(&mut self, projection: &Projection, world: Affine, mesh: &gana_core::Mesh) {
-        for triangle in mesh.triangles() {
+    fn add_mesh(
+        &mut self,
+        projection: &Projection,
+        world: Affine,
+        mesh: &gana_core::Mesh,
+    ) -> usize {
+        // Sampling can leave gaps in coverage, which conservatively keeps objects visible.
+        let stride = mesh.triangles().len().div_ceil(MAX_MESH_TRIANGLES).max(1);
+        let mut tested = 0;
+        for triangle in mesh.triangles().iter().step_by(stride) {
+            tested += 1;
             let points = triangle
                 .map(|index| projection.point(world.point(mesh.vertices()[index as usize])));
             if let [Some(a), Some(b), Some(c)] = points {
                 self.add_face([a, b, c]);
             }
         }
+        tested
     }
 
     fn add_face<const N: usize>(&mut self, face: [Point; N]) {
@@ -134,6 +144,9 @@ impl DepthGrid {
         let cell = |v: f32, n: usize| ((v.clamp(0., 1.) * n as f32) as usize).min(n - 1);
         for y in cell(min_y, ROWS)..=cell(max_y, ROWS) {
             for x in cell(min_x, COLS)..=cell(max_x, COLS) {
+                if self.depth[y][x] <= far {
+                    continue;
+                }
                 let corners = [
                     (x as f32 / COLS as f32, y as f32 / ROWS as f32),
                     ((x + 1) as f32 / COLS as f32, y as f32 / ROWS as f32),
@@ -227,7 +240,6 @@ pub fn culled(
             let mesh = &asset.mesh;
             if scene.terrain(mesh_id).is_some()
                 || object.mesh == Some(gana_core::water_mesh_id())
-                || mesh.triangles().len() > MAX_MESH_TRIANGLES
                 || !mesh.textures().is_empty()
                 || (object.material.is_none()
                     && mesh.materials().iter().any(|m| m.base_color[3] < 1.))
@@ -268,8 +280,7 @@ pub fn culled(
         stats.occluders += 1;
         if scene.objects[i].mesh.is_some() {
             if let Some(asset) = asset {
-                stats.mesh_triangles += asset.mesh.triangles().len();
-                grid.add_mesh(&projection, transforms[i], &asset.mesh);
+                stats.mesh_triangles += grid.add_mesh(&projection, transforms[i], &asset.mesh);
             }
         } else {
             grid.add_cube(points);
@@ -562,6 +573,28 @@ mod tests {
         let candidates = [(0, scene.asset(id)), (1, None), (2, None)];
         assert!(culled(&scene, &worlds, &candidates, camera(), 1000, 600, None).is_empty());
         assert_eq!(stats(), OcclusionStats::default());
+    }
+
+    #[test]
+    fn dense_mesh_occlusion_respects_triangle_budget() {
+        let mesh = gana_core::Mesh::new(
+            vec![[-8., -6., 0.], [8., -6., 0.], [0., 8., 0.]],
+            vec![[0, 1, 2]; MAX_MESH_TRIANGLES * 3 + 1],
+        )
+        .unwrap();
+        let projection = Projection::new(camera(), 1000, 600).unwrap();
+        let world = Affine::from_transform(&Transform {
+            position: [0., 0., 8.],
+            ..Default::default()
+        });
+        let mut grid = DepthGrid::new(1000, 600);
+        let tested = grid.add_mesh(&projection, world, &mesh);
+        assert!(tested > 0 && tested <= MAX_MESH_TRIANGLES);
+        let behind = Affine::from_transform(&Transform {
+            position: [0., 0., 16.],
+            ..Default::default()
+        });
+        assert!(grid.hidden(projection.bounds(CUBE, behind).unwrap()));
     }
 
     #[test]
