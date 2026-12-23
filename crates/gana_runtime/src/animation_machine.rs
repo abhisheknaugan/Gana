@@ -46,6 +46,7 @@ pub struct AnimationMachine {
     flags: HashMap<String, bool>,
     numbers: HashMap<String, f32>,
     triggers: HashSet<String>,
+    phase_sync: HashSet<usize>,
 }
 
 impl AnimationMachine {
@@ -99,6 +100,7 @@ impl AnimationMachine {
             flags: HashMap::new(),
             numbers: HashMap::new(),
             triggers: HashSet::new(),
+            phase_sync: HashSet::new(),
         })
     }
     fn player_for(state: &AnimationState) -> Result<AnimationPlayer, String> {
@@ -109,6 +111,22 @@ impl AnimationMachine {
     }
     pub fn current_state(&self) -> &str {
         &self.states[self.current].name
+    }
+    /// Start a transition at the source clip's normalized phase. Disabled by default.
+    pub fn set_transition_phase_sync(
+        &mut self,
+        transition: usize,
+        enabled: bool,
+    ) -> Result<(), String> {
+        if transition >= self.transitions.len() {
+            return Err("Animation transition does not exist".into());
+        }
+        if enabled {
+            self.phase_sync.insert(transition);
+        } else {
+            self.phase_sync.remove(&transition);
+        }
+        Ok(())
     }
     pub fn set_flag(&mut self, name: String, value: bool) {
         self.flags.insert(name, value);
@@ -148,11 +166,9 @@ impl AnimationMachine {
         let mut player = self.player.clone();
         let mut fade = self.fade.clone();
         if fade.is_none() {
-            if let Some(t) = self
-                .transitions
-                .iter()
-                .find(|t| t.from == self.current && t.conditions.iter().all(|c| self.matches(c)))
-            {
+            if let Some((transition, t)) = self.transitions.iter().enumerate().find(|(_, t)| {
+                t.from == self.current && t.conditions.iter().all(|c| self.matches(c))
+            }) {
                 let next = t.to;
                 let duration = t.fade_seconds;
                 if duration > 0. {
@@ -165,6 +181,15 @@ impl AnimationMachine {
                 }
                 current = next;
                 player = Self::player_for(&self.states[next])?;
+                if self.phase_sync.contains(&transition) {
+                    let source_duration =
+                        f64::from(self.clips[self.states[self.current].clip].duration());
+                    let destination = &self.clips[self.states[next].clip];
+                    if source_duration > 0. {
+                        let phase = (self.player.time() / source_duration).clamp(0., 1.);
+                        player.seek(phase * f64::from(destination.duration()), destination)?;
+                    }
+                }
             }
         }
         let clip = &self.clips[self.states[current].clip];
@@ -251,6 +276,55 @@ mod tests {
         assert_eq!(m.sample(&s).unwrap()[0].translation[0], 2.);
         m.advance(0.5).unwrap();
         assert_eq!(m.sample(&s).unwrap()[0].translation[0], 4.);
+    }
+
+    #[test]
+    fn phase_sync_aligns_different_clip_durations_without_replaying_skipped_events() {
+        let timed = |duration| {
+            AnimationClip::new(
+                "walk".into(),
+                1,
+                vec![AnimationTrack::new(
+                    0,
+                    TrackProperty::Translation,
+                    Interpolation::Linear,
+                    vec![
+                        Keyframe::new(0., [0.; 4]),
+                        Keyframe::new(duration, [1., 0., 0., 0.]),
+                    ],
+                )
+                .unwrap()],
+            )
+            .unwrap()
+            .with_events(vec![AnimationEvent {
+                time: 0.5,
+                name: "step".into(),
+            }])
+            .unwrap()
+        };
+        let states = (0..2)
+            .map(|i| AnimationState {
+                name: i.to_string(),
+                clip: i,
+                speed: 1.,
+                mode: PlaybackMode::Loop,
+            })
+            .collect();
+        let transition = Transition {
+            from: 0,
+            to: 1,
+            conditions: vec![Condition::Trigger("go".into())],
+            fade_seconds: 0.5,
+        };
+        let mut machine =
+            AnimationMachine::new(vec![timed(2.), timed(4.)], states, vec![transition], 0).unwrap();
+        assert!(machine.set_transition_phase_sync(1, true).is_err());
+        machine.set_transition_phase_sync(0, true).unwrap();
+        machine.advance(0.5).unwrap();
+        machine.trigger("go".into());
+        assert!(machine.advance_with_events(0.25).unwrap().is_empty());
+        assert_eq!(machine.player.time(), 1.25);
+        assert_eq!(machine.current_state(), "1");
     }
 
     #[test]

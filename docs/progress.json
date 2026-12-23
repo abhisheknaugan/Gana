@@ -3099,6 +3099,11 @@
         "name": "State machines",
         "checks": [
           {
+            "name": "Transitions can synchronize normalized clip phase",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/animation_machine.rs#phase_sync_aligns_different_clip_durations_without_replaying_skipped_events"
+          },
+          {
             "name": "Deterministic transitions and crossfades",
             "status": "done",
             "evidence": "crates/gana_runtime/src/animation_machine.rs#trigger_crossfades_and_consumes_once"
