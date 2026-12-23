@@ -27,6 +27,40 @@ pub struct IkResult {
     pub target_error: f32,
 }
 
+/// Blend a two-bone solve into the input pose in local rotation space.
+/// Weight zero preserves the pose and weight one applies the full solve.
+#[allow(clippy::too_many_arguments)]
+pub fn solve_two_bone_weighted(
+    skeleton: &Skeleton,
+    pose: &mut [JointPose],
+    root: usize,
+    middle: usize,
+    end: usize,
+    target: V,
+    pole: V,
+    weight: f32,
+) -> Result<IkResult, String> {
+    if !weight.is_finite() || !(0. ..=1.).contains(&weight) {
+        return Err("Invalid IK weight".into());
+    }
+    let mut solved = pose.to_vec();
+    solve_two_bone(skeleton, &mut solved, root, middle, end, target, pole)?;
+    let mut blended = pose.to_vec();
+    for index in [root, middle] {
+        blended[index].rotation = pose[index].rotation.slerp(solved[index].rotation, weight);
+    }
+    let end_position = skeleton.global_pose(&blended)?[end].translation;
+    let error = length(sub(end_position, target));
+    if !error.is_finite() {
+        return Err("IK overflow".into());
+    }
+    pose.copy_from_slice(&blended);
+    Ok(IkResult {
+        end: end_position,
+        target_error: error,
+    })
+}
+
 /// Solve a direct root, middle and end chain in skeleton space.
 /// Chain ancestors must have unit scale. The pole is a point in skeleton space.
 pub fn solve_two_bone(
@@ -160,5 +194,36 @@ mod tests {
         let before = p.clone();
         assert!(solve_two_bone(&s, &mut p, 0, 2, 1, [1.; 3], [0.; 3]).is_err());
         assert_eq!(p, before);
+    }
+    #[test]
+    fn weighted_solve_preserves_endpoints_and_rejects_invalid_weights() {
+        let skeleton = chain();
+        let rest = skeleton.rest_pose();
+        let target = [1., 1., 0.];
+        let pole = [0., 1., 0.];
+        let mut full = rest.clone();
+        solve_two_bone(&skeleton, &mut full, 0, 1, 2, target, pole).unwrap();
+        let mut weighted = rest.clone();
+        solve_two_bone_weighted(&skeleton, &mut weighted, 0, 1, 2, target, pole, 0.).unwrap();
+        assert_eq!(weighted, rest);
+        let result =
+            solve_two_bone_weighted(&skeleton, &mut weighted, 0, 1, 2, target, pole, 0.5).unwrap();
+        assert!(result.target_error < 1. && result.target_error > 0.);
+        weighted = rest.clone();
+        solve_two_bone_weighted(&skeleton, &mut weighted, 0, 1, 2, target, pole, 1.).unwrap();
+        for i in 0..3 {
+            assert!(
+                length(sub(
+                    skeleton.global_pose(&weighted).unwrap()[i].translation,
+                    skeleton.global_pose(&full).unwrap()[i].translation
+                )) < 1e-5
+            );
+        }
+        let before = weighted.clone();
+        assert!(
+            solve_two_bone_weighted(&skeleton, &mut weighted, 0, 1, 2, target, pole, f32::NAN)
+                .is_err()
+        );
+        assert_eq!(weighted, before);
     }
 }

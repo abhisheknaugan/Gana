@@ -109,7 +109,7 @@ pub use graph::{
 pub use headless::{run_headless, HeadlessReport, MAX_HEADLESS_TICKS};
 pub use hierarchical_lod::{HlodGroup, HlodProxy, HlodSelection, HlodTree};
 pub use hlod_bake::{bake_hlod_hierarchy_proxy, bake_hlod_proxy, HlodBakePlan, HlodBakeReport};
-pub use ik::{solve_two_bone, IkResult};
+pub use ik::{solve_two_bone, solve_two_bone_weighted, IkResult};
 pub use input::{Action, InputFrame, InputMap};
 pub use interpolation::{PoseInterpolator, RemotePose};
 pub use jobs::{CancelToken, Job, JobError, JobPool};

@@ -3392,6 +3392,11 @@
         "name": "Inverse kinematics",
         "checks": [
           {
+            "name": "Weighted two-bone IK blending",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/ik.rs#weighted_solve_preserves_endpoints_and_rejects_invalid_weights"
+          },
+          {
             "name": "Solve direct two bone chains with a pole target",
             "status": "done",
             "evidence": "crates/gana_runtime/src/ik.rs#reaches_target_with_pole_and_clamps_unreachable"
