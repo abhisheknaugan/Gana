@@ -172,12 +172,32 @@ pub fn animation_save_map_at(width: i32, height: i32, x: i32, y: i32) -> bool {
     x >= left && x < left + w && y >= top && y < top + h
 }
 
-pub fn facial_expression_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 2] {
+pub fn facial_expression_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 3] {
     let left = (width - 332) / 2;
     [
         (left, height - 430, 100, 24),
         (left + 106, height - 430, 100, 24),
+        (left + 212, height - 430, 116, 24),
     ]
+}
+
+const FACE_PAGE_SIZE: usize = 8;
+
+pub fn face_picker_rect(width: i32) -> (i32, i32, i32, i32) {
+    ((width - 252).max(0), 76, 240, 24)
+}
+
+pub struct FacePickerRow<'a> {
+    pub name: &'a str,
+    pub weight: f32,
+    pub selected: bool,
+    pub overridden: bool,
+}
+
+pub struct FacePickerPage<'a> {
+    pub page: usize,
+    pub pages: usize,
+    pub rows: Vec<FacePickerRow<'a>>,
 }
 
 pub fn facial_expression_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize> {
@@ -379,6 +399,8 @@ pub struct CharacterPreview {
     take_picker_cursor: usize,
     joint_overrides: HashMap<usize, Rotation>,
     expression: FacialExpression,
+    face_page: Option<usize>,
+    face_target: Option<usize>,
     undo: Vec<PreviewEdit>,
     redo: Vec<PreviewEdit>,
     event_input: Option<Vec<u16>>,
@@ -419,6 +441,7 @@ impl CharacterPreview {
 
     pub fn toggle_take_picker(&mut self) {
         self.playing = false;
+        self.face_page = None;
         self.take_picker_page = if self.take_picker_page.is_some() {
             None
         } else {
@@ -998,6 +1021,115 @@ impl CharacterPreview {
 
     pub fn facial_expression(&self) -> &FacialExpression {
         &self.expression
+    }
+
+    fn facial_weights(&self) -> Result<Vec<f32>, String> {
+        let mut weights = match self.takes.get(self.take).and_then(|take| take.morph) {
+            Some(i) => self.source.morph_animations[i].sample(self.time as f32)?,
+            None => self.source.morph_weights.clone(),
+        };
+        for (target, weight) in self.source.morph_targets.iter().zip(&mut weights) {
+            if let Some(&value) = self.expression.weights().get(&target.name) {
+                *weight = value;
+            }
+        }
+        Ok(weights)
+    }
+
+    pub fn toggle_face_picker(&mut self) {
+        self.playing = false;
+        self.take_picker_page = None;
+        self.face_page = if self.face_page.is_some() {
+            None
+        } else {
+            Some(self.face_target.unwrap_or(0) / FACE_PAGE_SIZE)
+        };
+    }
+
+    pub fn face_picker(&self) -> Option<FacePickerPage<'_>> {
+        let page = self.face_page?;
+        let weights = self.facial_weights().ok()?;
+        let rows = self
+            .source
+            .morph_targets
+            .iter()
+            .enumerate()
+            .skip(page * FACE_PAGE_SIZE)
+            .take(FACE_PAGE_SIZE)
+            .map(|(i, target)| FacePickerRow {
+                name: &target.name,
+                weight: weights[i],
+                selected: self.face_target == Some(i),
+                overridden: self.expression.weights().contains_key(&target.name),
+            })
+            .collect();
+        Some(FacePickerPage {
+            page,
+            pages: self
+                .source
+                .morph_targets
+                .len()
+                .div_ceil(FACE_PAGE_SIZE)
+                .max(1),
+            rows,
+        })
+    }
+
+    pub fn pick_face(&mut self, width: i32, x: i32, y: i32) -> Result<bool, String> {
+        let Some(page) = self.face_page else {
+            return Ok(false);
+        };
+        let (left, top, span, row) = face_picker_rect(width);
+        if x < left || x >= left + span || y < top || y >= top + row * 11 {
+            return Ok(false);
+        }
+        match (y - top) / row {
+            0 => self.face_page = None,
+            1..=8 => {
+                let index = page * FACE_PAGE_SIZE + ((y - top) / row - 1) as usize;
+                if index < self.source.morph_targets.len() {
+                    self.face_target = Some(index);
+                }
+            }
+            9 => {
+                let pages = self
+                    .source
+                    .morph_targets
+                    .len()
+                    .div_ceil(FACE_PAGE_SIZE)
+                    .max(1);
+                let next = if x < left + span / 2 {
+                    page.saturating_sub(1)
+                } else {
+                    (page + 1).min(pages - 1)
+                };
+                if next != page {
+                    self.face_target = None;
+                }
+                self.face_page = Some(next);
+            }
+            10 => {
+                if let Some(index) = self.face_target {
+                    let name = &self.source.morph_targets[index].name;
+                    let mut weights = self.expression.weights().clone();
+                    match (x - left) / (span / 4) {
+                        0 | 1 => {
+                            let current = self.facial_weights()?[index];
+                            let delta = if x < left + span / 4 { -0.1 } else { 0.1 };
+                            weights.insert(name.clone(), (current + delta).clamp(-1., 2.));
+                        }
+                        2 => {
+                            weights.remove(name);
+                        }
+                        _ => weights.clear(),
+                    }
+                    self.set_facial_expression(&FacialExpression::new(weights)?)?;
+                }
+            }
+            _ => {}
+        }
+        self.playing = false;
+        Ok(true)
     }
 
     fn apply_facial_expression(&mut self, expression: &FacialExpression) -> Result<(), String> {
@@ -1800,6 +1932,8 @@ impl CharacterPreview {
             take_picker_cursor: 0,
             joint_overrides: HashMap::new(),
             expression: FacialExpression::default(),
+            face_page: None,
+            face_target: None,
             undo: Vec::new(),
             redo: Vec::new(),
             event_input: None,
@@ -1856,15 +1990,7 @@ impl CharacterPreview {
         } else {
             (Vec::new(), Vec::new())
         };
-        let mut weights = match take.and_then(|t| t.morph) {
-            Some(i) => self.source.morph_animations[i].sample(self.time as f32)?,
-            None => self.source.morph_weights.clone(),
-        };
-        for (target, weight) in self.source.morph_targets.iter().zip(&mut weights) {
-            if let Some(&value) = self.expression.weights().get(&target.name) {
-                *weight = value;
-            }
-        }
+        let weights = self.facial_weights()?;
         let mesh = &self.source.mesh.mesh;
         let morphed = morph_vertices(
             mesh.vertices(),
@@ -2656,6 +2782,32 @@ mod tests {
         assert_eq!(preview.takes.len(), original_count);
         assert!(preview.remove_session_take().is_err());
     }
+    #[test]
+    fn face_picker_edits_and_resets_named_weights() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let name = source.morph_targets[0].name.clone();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        preview.toggle_face_picker();
+        let (x, y, width, row) = face_picker_rect(1000);
+        assert!(preview.pick_face(1000, x + 5, y + row + 2).unwrap());
+        assert!(preview.face_picker().unwrap().rows[0].selected);
+        let original = preview.face_picker().unwrap().rows[0].weight;
+        assert!(preview
+            .pick_face(1000, x + width / 4 + 2, y + row * 10 + 2)
+            .unwrap());
+        assert!((preview.facial_expression().weights()[&name] - original - 0.1).abs() < 1e-5);
+        assert!(preview
+            .pick_face(1000, x + width / 2 + 2, y + row * 10 + 2)
+            .unwrap());
+        assert!(preview.facial_expression().weights().is_empty());
+        preview.undo_joint_edit().unwrap();
+        assert!(preview.facial_expression().weights().contains_key(&name));
+        assert!(preview.pick_face(1000, x + 2, y + 2).unwrap());
+        assert!(preview.face_picker().is_none());
+    }
+
     #[test]
     fn facial_expression_preview_is_atomic_and_undoable() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

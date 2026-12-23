@@ -3888,6 +3888,7 @@ pub fn draw_character_bones(
 }
 
 pub struct CharacterControls<'a> {
+    pub face_picker: Option<crate::character_preview::FacePickerPage<'a>>,
     pub take_picker: Option<crate::character_preview::TakePickerPage<'a>>,
     pub take: (&'a str, usize, usize),
     pub notice: Option<&'a str>,
@@ -3922,6 +3923,7 @@ pub fn draw_character_controls(
         glLoadIdentity();
     }
     let CharacterControls {
+        face_picker,
         take_picker,
         take: (name, index, count),
         notice,
@@ -4039,7 +4041,7 @@ pub fn draw_character_controls(
     );
     for ((x, y, bw, bh), name) in crate::character_preview::facial_expression_controls(w, h)
         .into_iter()
-        .zip(["Save face", "Load face"])
+        .zip(["Save face", "Load face", "Edit face"])
     {
         rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
         border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
@@ -4241,6 +4243,48 @@ pub fn draw_character_controls(
         rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
         border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
         label(base, x as f32 + 9., y as f32 + 6., name, 0.95);
+    }
+    if let Some(picker) = face_picker {
+        let (left, top, width, row) = crate::character_preview::face_picker_rect(w);
+        let (x, y, width, row) = (left as f32, top as f32, width as f32, row as f32);
+        rect(x, y, width, row * 11., 0.035);
+        border(x, y, width, row * 11., 0.4);
+        label(
+            base,
+            x + 4.,
+            y + 3.,
+            &format!("Face {}/{}   Close", picker.page + 1, picker.pages),
+            0.95,
+        );
+        for (i, target) in picker.rows.iter().enumerate() {
+            let top = y + (i + 1) as f32 * row;
+            if target.selected {
+                rect(x + 2., top, width - 4., row, 0.25);
+            }
+            let name: String = target.name.chars().take(20).collect();
+            label(
+                base,
+                x + 4.,
+                top + 3.,
+                &format!(
+                    "{} {name} {:.2}",
+                    if target.overridden { "*" } else { " " },
+                    target.weight
+                ),
+                0.95,
+            );
+        }
+        label(base, x + 4., y + row * 9. + 3., "Previous", 0.95);
+        label(base, x + width / 2. + 4., y + row * 9. + 3., "Next", 0.95);
+        for (i, name) in ["-", "+", "Reset", "Clear"].iter().enumerate() {
+            label(
+                base,
+                x + i as f32 * width / 4. + 4.,
+                y + row * 10. + 3.,
+                name,
+                0.95,
+            );
+        }
     }
     if let Some(picker) = take_picker {
         let (x, y, width, row) = crate::character_preview::take_picker_rect(w);
