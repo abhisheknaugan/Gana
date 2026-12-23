@@ -464,6 +464,9 @@ mod tests {
         let edited = changes.encode().unwrap();
         let patch = WorldChangePatch::between(&WorldChanges::default(), &changes);
         assert_eq!(patch.len(), 2);
+        let patch_file = root.join("exchange.patch");
+        patch.save(&patch_file).unwrap();
+        let patch = WorldChangePatch::load(&patch_file).unwrap();
         let mut replica = WorldChanges::default();
         replica.apply_patch(&patch, &bundle).unwrap();
         assert_eq!(replica.encode().unwrap(), edited);

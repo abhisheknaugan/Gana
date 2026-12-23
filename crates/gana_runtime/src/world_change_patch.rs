@@ -1,9 +1,16 @@
-use super::{TransformOverride, WorldChanges, MAX_CHANGES};
+use super::{TransformOverride, WorldChanges, HEADER, MAX_BYTES, MAX_CHANGES};
 use crate::{WorldBundle, WorldCellStore};
-use gana_core::{CellCoord, WorldCellCatalog};
-use std::collections::{BTreeMap, BTreeSet};
+use gana_core::{scene_io, CellCoord, WorldCellCatalog};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+    path::Path,
+};
 
 type Key = (CellCoord, u64);
+const PATCH_HEADER: &str = "gana-world-patch 1";
+const AFTER_MARKER: &str = "--- after ---";
+const MAX_PATCH_BYTES: usize = 2 * MAX_BYTES + 128;
 
 /// A reversible set of changes with expected prior values.
 /// Applying a patch rejects concurrent edits to the same objects.
@@ -33,6 +40,81 @@ impl WorldChangePatch {
             }
         }
         Self { entries }
+    }
+
+    /// Encode expected and replacement overrides as two bounded change documents.
+    pub fn encode(&self) -> Result<String, String> {
+        let mut before = WorldChanges::default();
+        let mut after = WorldChanges::default();
+        for (&(cell, id), (old, new)) in &self.entries {
+            if let Some(value) = old {
+                before
+                    .transforms
+                    .entry(cell)
+                    .or_default()
+                    .insert(id, value.clone());
+            }
+            if let Some(value) = new {
+                after
+                    .transforms
+                    .entry(cell)
+                    .or_default()
+                    .insert(id, value.clone());
+            }
+        }
+        let text = format!(
+            "{PATCH_HEADER}\n{}{AFTER_MARKER}\n{}",
+            before.encode()?,
+            after.encode()?
+        );
+        if text.len() > MAX_PATCH_BYTES {
+            return Err("World patch is too large".into());
+        }
+        Ok(text)
+    }
+
+    pub fn decode(text: &str) -> Result<Self, String> {
+        if text.len() > MAX_PATCH_BYTES {
+            return Err("World patch is too large".into());
+        }
+        let normalized = text.replace("\r\n", "\n");
+        let body = normalized
+            .strip_prefix(&format!("{PATCH_HEADER}\n"))
+            .ok_or("Unsupported world patch")?;
+        let (before, after) = body
+            .split_once(&format!("{AFTER_MARKER}\n"))
+            .ok_or("Missing world patch replacement section")?;
+        let header = format!("{HEADER}\n");
+        if !before.starts_with(&header) || !after.starts_with(&header) {
+            return Err("Unsupported world patch change document".into());
+        }
+        let before = WorldChanges::decode(before)?;
+        let after = WorldChanges::decode(after)?;
+        let patch = Self::between(&before, &after);
+        let expected_count: usize = before.transforms.values().map(BTreeMap::len).sum::<usize>()
+            + after.transforms.values().map(BTreeMap::len).sum::<usize>();
+        let represented_count: usize = patch
+            .entries
+            .values()
+            .map(|(a, b)| usize::from(a.is_some()) + usize::from(b.is_some()))
+            .sum();
+        if expected_count != represented_count {
+            return Err("World patch contains unchanged entries".into());
+        }
+        Ok(patch)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        scene_io::save_text(path, &self.encode()?)
+    }
+
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut text = String::new();
+        file.take(MAX_PATCH_BYTES as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        Self::decode(&text)
     }
 
     pub fn len(&self) -> usize {
@@ -100,5 +182,40 @@ impl WorldChanges {
         }
         *self = next;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patch_documents_round_trip_and_reject_ambiguous_input() {
+        let before =
+            WorldChanges::decode("gana-world-changes 2\ntransform 0 0 1 1 2 1 0 0 0 1 1 1\n")
+                .unwrap();
+        let after =
+            WorldChanges::decode("gana-world-changes 2\ntransform 0 0 2 2 3 2 0 0 0 1 1 1\n")
+                .unwrap();
+        let patch = WorldChangePatch::between(&before, &after);
+        let encoded = patch.encode().unwrap();
+        let decoded = WorldChangePatch::decode(&encoded.replace('\n', "\r\n")).unwrap();
+        assert_eq!(decoded.len(), 2);
+        assert_eq!(decoded.encode().unwrap(), encoded);
+        assert_eq!(decoded.inverse().inverse().encode().unwrap(), encoded);
+        assert!(WorldChangePatch::decode("gana-world-patch 2\n").is_err());
+        assert!(WorldChangePatch::decode(&encoded.replace(AFTER_MARKER, "missing")).is_err());
+        let unchanged = format!(
+            "{PATCH_HEADER}\n{}{AFTER_MARKER}\n{}",
+            before.encode().unwrap(),
+            before.encode().unwrap()
+        );
+        assert!(WorldChangePatch::decode(&unchanged).is_err());
+        let duplicate = encoded.replace(
+            "transform 0 0 1",
+            "transform 0 0 1 1 2 1 0 0 0 1 1 1\ntransform 0 0 1",
+        );
+        assert!(WorldChangePatch::decode(&duplicate).is_err());
+        assert!(WorldChangePatch::decode(&"x".repeat(MAX_PATCH_BYTES + 1)).is_err());
     }
 }
