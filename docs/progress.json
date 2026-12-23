@@ -5442,6 +5442,11 @@
         "name": "Integration tests",
         "checks": [
           {
+            "name": "Exercise scripted AI state restoration with navigation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/perception_navigation.rs#scripted_state_machine_restores_perception_driven_navigation"
+          },
+          {
             "name": "Exercise perception driven navigation and cancellation",
             "status": "done",
             "evidence": "crates/gana_runtime/tests/perception_navigation.rs#visible_target_drives_navigation_and_loss_cancels_it"

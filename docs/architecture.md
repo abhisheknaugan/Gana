@@ -1343,3 +1343,5 @@ BehaviorMachineDocument loads and saves authored machine files. Runtime machines
 Local light selection is shared runtime policy. The Windows renderer supplies its frustum test and editor focus, while callers can use the same scoring and retention rules.
 
 The Windows renderer resolves material factors and texture slots through the runtime's shared surface resolver. Object overrides retain source texture bindings.
+
+An integration test connects visual graph variables, guarded AI states, perception and navigation, then restores a machine checkpoint after sight loss.
