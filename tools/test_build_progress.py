@@ -1,12 +1,32 @@
 import json
 import unittest
 import xml.etree.ElementTree as ET
+from collections import Counter
+from html.parser import HTMLParser
 
 import build_progress as progress
 import progress_graphics as graphics
 
 
 class ProgressTests(unittest.TestCase):
+    def test_summary_uses_exact_catalog_counts(self):
+        class ProgressParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.bars = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag == "progress":
+                    self.bars.append(dict(attrs))
+
+        groups = progress.load_groups()
+        done, count, _ = graphics.totals(groups)
+        parser = ProgressParser()
+        parser.feed(progress.render(groups))
+        self.assertEqual(len(parser.bars), 1)
+        self.assertEqual(int(parser.bars[0]["value"]), done)
+        self.assertEqual(int(parser.bars[0]["max"]), count)
+
     def test_counts_use_only_complete_checks(self):
         items = [("feature", {"status": s}) for s in ("done", "todo", "todo")]
         self.assertEqual(progress.percent(items), 33.3)
@@ -38,6 +58,8 @@ class ProgressTests(unittest.TestCase):
             self.assertEqual(len(owners), side)
             self.assertTrue(all(len(row) == side for row in owners))
             self.assertEqual({owner for row in owners for owner in row}, set(range(count)))
+            areas = Counter(owner for row in owners for owner in row)
+            self.assertEqual(len(set(areas.values())), 1)
 
     def test_map_cell_colors_match_catalog(self):
         groups = progress.load_groups()

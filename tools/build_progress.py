@@ -80,7 +80,17 @@ def render(groups):
 <body><main>
 <nav class="site-nav" aria-label="Project"><a href="guide.html">Documentation</a><a href="progress.html" aria-current="page">Progress</a><a href="{REPO}">GitHub</a></nav>
 <h1>Progress</h1>
+<section class="check-summary" aria-label="Checklist summary">
+<div class="check-summary-heading"><strong>Current checklist</strong><span>{total:g}%</span></div>
+<progress aria-label="Verified checks" value="{done}" max="{len(items)}">{total:g}%</progress>
+<p>{done} verified · {len(items) - done} open · {len(items)} total checks</p>
+<p class="hint">Each check has equal weight. The catalog can grow, so this percentage can rise
+when new verified checks are added even if the open count stays the same. It does not measure
+completion of the Gana 1.0 release.</p>
+</section>
 <div class="badges">{graphics.badges(groups)}</div>
+<p class="hint">Each square below represents a system. Colors show its checks. Square sizes are
+equal across systems regardless of check count. Use the summary for the overall percentage.</p>
 <div class="map">{graphics.feature_map(groups)}</div>
 <details class="all-checks"><summary>Check details</summary>
 <div class="filters"><label>Search <input id="search" type="search" placeholder="Find a system or check"></label>

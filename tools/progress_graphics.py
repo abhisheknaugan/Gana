@@ -74,8 +74,9 @@ def tile_cells(count):
     if not count:
         return 0, []
     minimum = max(12, math.ceil(math.sqrt(count)))
-    side = next((n for n in range(minimum, min(max(count, minimum), 64) + 1)
-                 if n * n % count == 0), minimum)
+    # Every check must occupy the same number of complete square cells.
+    side = next(n for n in range(minimum, minimum + count)
+                if n * n % count == 0)
 
     def morton(point):
         x, y = point
@@ -117,7 +118,9 @@ def feature_map(groups):
                     end += 1
                 paths[owner].append(f'M{start} {row}h{end-start}v1H{start}z')
                 start = end
-        parts.append(f'<g transform="translate({x:g} {y:g})"><title>{esc(group["name"])}</title>')
+        verified = sum(check["status"] == "done" for _, check in entries)
+        parts.append(f'<g transform="translate({x:g} {y:g})"><title>{esc(group["name"])}'
+                     f' - {verified}/{len(entries)} verified, {percent(entries):g}%</title>')
         parts.append(f'<g transform="scale({step:.8f})">')
         for i, ((feature, check), segments) in enumerate(zip(entries, paths)):
             label = f'{feature} / {check["name"]} - {check["status"]}'

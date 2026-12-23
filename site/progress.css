@@ -11,6 +11,11 @@ main { max-width: 1032px; margin: 0 auto; padding: 16px; }
 .site-nav a { color: #fff; text-decoration: none; }
 .site-nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 4px; }
 h1 { font-size: 26px; margin: 0 0 10px; border-bottom: 1px solid #30363d; padding-bottom: 6px; }
+.check-summary { margin: 16px 0; }
+.check-summary-heading { display: flex; justify-content: space-between; align-items: baseline; }
+.check-summary progress { display: block; width: 100%; height: 16px; margin: 8px 0; accent-color: #2ea043; }
+.check-summary p { margin: 4px 0; }
+.check-summary .hint { max-width: 760px; }
 .badges { margin-bottom: 16px; }
 .badges svg { display: block; max-width: 100%; height: auto; }
 .map svg { display: block; width: 100%; height: auto; }
