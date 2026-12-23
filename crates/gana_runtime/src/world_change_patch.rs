@@ -122,6 +122,22 @@ impl WorldChangePatch {
         Self::decode(&text)
     }
 
+    /// List objects whose current override differs from this patch's expected value.
+    pub fn conflicts_with(&self, changes: &WorldChanges) -> Vec<(CellCoord, u64)> {
+        self.entries
+            .iter()
+            .filter_map(|(&(cell, id), (expected, _))| {
+                let current = changes.transforms.get(&cell).and_then(|m| m.get(&id));
+                (current != expected.as_ref()).then_some((cell, id))
+            })
+            .collect()
+    }
+
+    /// Cells touched by this patch, in deterministic order.
+    pub fn affected_cells(&self) -> BTreeSet<CellCoord> {
+        self.entries.keys().map(|(cell, _)| *cell).collect()
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -180,13 +196,12 @@ impl WorldChanges {
         store: &WorldCellStore,
         catalog: &WorldCellCatalog,
     ) -> Result<(), String> {
+        if let Some((_, id)) = patch.conflicts_with(self).first() {
+            return Err(format!("Conflicting world patch for object {id}"));
+        }
         let mut next = self.clone();
-        let mut cells = BTreeSet::new();
-        for (&(cell, id), (before, after)) in &patch.entries {
-            let current = self.transforms.get(&cell).and_then(|m| m.get(&id));
-            if current != before.as_ref() {
-                return Err(format!("Conflicting world patch for object {id}"));
-            }
+        let cells = patch.affected_cells();
+        for (&(cell, id), (_, after)) in &patch.entries {
             match after {
                 Some(value) => {
                     next.transforms
@@ -198,7 +213,6 @@ impl WorldChanges {
                     next.remove(cell, id);
                 }
             }
-            cells.insert(cell);
         }
         if next.transforms.values().map(BTreeMap::len).sum::<usize>() > MAX_CHANGES {
             return Err("World change limit reached".into());
@@ -238,6 +252,9 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(ab.then(&independent).unwrap().len(), 2);
+        assert!(ab.conflicts_with(&a).is_empty());
+        assert_eq!(ab.conflicts_with(&b), [(CellCoord { x: 0, z: 0 }, 1)]);
+        assert_eq!(ac.affected_cells().len(), 2);
     }
 
     #[test]

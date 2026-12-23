@@ -1459,3 +1459,5 @@ The world_edit_bench example measures synchronous edit and undo with preexisting
 World patches can be saved and loaded in a versioned text format. Both override documents are bounded and validated. Decoding rejects unchanged entries and unsupported formats. Applying a loaded patch still checks expected values and cell coverage.
 
 WorldChangePatch::then composes sequential changes, rejects incompatible overlapping values and removes changes that cancel. Cancelled entries no longer carry a precondition. Composition enforces file and change limits.
+
+World patches expose affected cells and expected-value conflicts before application. Conflict inspection compares stored overrides; source-file validation still occurs when applying the patch.

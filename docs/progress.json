@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Patch conflict inspection",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_change_patch.rs#conflicts_with"
+          },
+          {
             "name": "World patch composition",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_patch.rs#then"
