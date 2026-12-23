@@ -152,6 +152,31 @@ fn patch_cli_inspects_composes_and_applies_without_writing_on_conflict() {
             .layers()[0]
             .enabled()
     );
+    let batch_path = root.join("batch");
+    assert!(layers_cli(&[
+        &verb("disable-many"),
+        &bundle_path,
+        &layer_path,
+        &verb("1"),
+        &batch_path
+    ])
+    .status
+    .success());
+    assert!(!gana_runtime::WorldChangeLayers::load(&batch_path, &bundle)
+        .unwrap()
+        .layers()[0]
+        .enabled());
+    let saved_batch = std::fs::read(&batch_path).unwrap();
+    assert!(!layers_cli(&[
+        &verb("enable-many"),
+        &bundle_path,
+        &batch_path,
+        &verb("1,999"),
+        &batch_path
+    ])
+    .status
+    .success());
+    assert_eq!(std::fs::read(&batch_path).unwrap(), saved_batch);
     let baked_path = root.join("baked");
     assert!(layers_cli(&[
         &verb("bake"),

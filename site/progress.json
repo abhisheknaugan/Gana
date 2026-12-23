@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "World layer batch CLI",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/bin/gana_world_layers.rs#run"
+          },
+          {
             "name": "World layer batch benchmark",
             "status": "done",
             "evidence": "crates/gana_runtime/examples/world_layers_bench.rs#run"

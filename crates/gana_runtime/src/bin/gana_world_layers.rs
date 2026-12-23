@@ -1,8 +1,8 @@
 //! Inspect and resolve persisted world change layers.
-use gana_runtime::{WorldBundle, WorldChangeLayers};
+use gana_runtime::{WorldBundle, WorldChangeLayers, WorldLayerEdit};
 use std::{ffi::OsString, path::Path};
 
-const USAGE: &str = "Usage: gana_world_layers inspect BUNDLE LAYERS | resolve BUNDLE LAYERS OUTPUT | enable|disable BUNDLE LAYERS ID OUTPUT | move BUNDLE LAYERS ID INDEX OUTPUT | bake BUNDLE LAYERS COUNT OUTPUT";
+const USAGE: &str = "Usage: gana_world_layers inspect BUNDLE LAYERS | resolve BUNDLE LAYERS OUTPUT | enable|disable BUNDLE LAYERS ID OUTPUT | move BUNDLE LAYERS ID INDEX OUTPUT | bake BUNDLE LAYERS COUNT OUTPUT | enable-many|disable-many BUNDLE LAYERS ID,ID,... OUTPUT";
 
 fn run(args: &[OsString]) -> Result<(), String> {
     let command = args.first().and_then(|s| s.to_str()).ok_or(USAGE)?;
@@ -37,6 +37,23 @@ fn run(args: &[OsString]) -> Result<(), String> {
         ("resolve", [output]) => layers.resolved().save(Path::new(output))?,
         ("enable" | "disable", [layer_id, output]) => {
             layers.set_enabled(id(layer_id)?, command == "enable", &bundle)?;
+            layers.save(Path::new(output))?;
+        }
+        ("enable-many" | "disable-many", [ids, output]) => {
+            let ids = ids.to_str().ok_or("Invalid layer IDs")?;
+            let edits: Result<Vec<_>, String> = ids
+                .split(',')
+                .map(|value| {
+                    let id = value
+                        .parse::<u64>()
+                        .map_err(|_| "Invalid layer ID".to_string())?;
+                    Ok(WorldLayerEdit::SetEnabled {
+                        id,
+                        enabled: command == "enable-many",
+                    })
+                })
+                .collect();
+            layers.apply_edits(&edits?, &bundle)?;
             layers.save(Path::new(output))?;
         }
         ("bake", [count, output]) => {
