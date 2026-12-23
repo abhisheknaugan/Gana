@@ -3249,6 +3249,11 @@
         "name": "Facial animation",
         "checks": [
           {
+            "name": "Scrub facial animation clips",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/facial.rs#facial_scrubbing_wraps_or_clamps_and_cancels_fades"
+          },
+          {
             "name": "Fade to authored facial defaults",
             "status": "done",
             "evidence": "crates/gana_runtime/src/facial.rs#stopping_fades_to_imported_rest_weights"

@@ -135,6 +135,28 @@ impl FacialAnimator {
         Ok(())
     }
 
+    /// Scrub the active clip. Seeking cancels an in-progress fade and preserves overrides.
+    pub fn seek(&mut self, time: f64) -> Result<(), String> {
+        if !time.is_finite() || time < 0. {
+            return Err("Invalid facial seek time".into());
+        }
+        let index = self.active.ok_or("No active facial clip")?;
+        let duration = f64::from(self.clips[index].duration());
+        self.time = if duration <= 0. {
+            0.
+        } else if self.looping {
+            time.rem_euclid(duration)
+        } else {
+            time.min(duration)
+        };
+        self.fade = None;
+        Ok(())
+    }
+
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
     /// Override one target after animation blending. Weights may exceed the unit interval.
     pub fn set_override(&mut self, name: &str, weight: f32) -> Result<(), String> {
         if !weight.is_finite() {
@@ -240,5 +262,20 @@ mod tests {
         assert!(face.set_rest_weights(&[f32::NAN, 0.]).is_err());
         assert!(face.set_rest_weights(&[]).is_err());
         assert_eq!(face.weights().unwrap(), [0.2, 0.4]);
+    }
+    #[test]
+    fn facial_scrubbing_wraps_or_clamps_and_cancels_fades() {
+        let mut face = FacialAnimator::new(&targets(), vec![clip("smile", [1., 0.])]).unwrap();
+        assert!(face.seek(0.).is_err());
+        face.play("smile", true, 1.).unwrap();
+        face.set_override("blink", 0.7).unwrap();
+        face.seek(1.25).unwrap();
+        assert_eq!(face.time(), 0.25);
+        assert_eq!(face.weights().unwrap(), [0.25, 0.7]);
+        assert!(face.seek(f64::INFINITY).is_err());
+        assert_eq!(face.time(), 0.25);
+        face.play("smile", false, 0.).unwrap();
+        face.seek(10.).unwrap();
+        assert_eq!(face.time(), 1.);
     }
 }
