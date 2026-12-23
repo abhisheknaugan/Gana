@@ -322,3 +322,5 @@ Decode RemotePlayerBatch, apply it to RemotePlayerTracks, then sample at the des
 After tick, call send_remote_players with the recipient and visible player IDs. Decode remote batches separately from the recipient's own PlayerSnapshot.
 
 Apply reliable RemoteRosterEvent messages to RemoteRoster, then apply unreliable RemotePlayerBatch messages. Call send_remote_players again on later ticks to retry pending roster changes.
+
+Run cargo run --release -p gana_runtime --example multiplayer_world_bench -- PLAYERS TICKS for the synthetic shared-world CPU benchmark.

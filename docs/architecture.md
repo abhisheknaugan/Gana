@@ -993,3 +993,5 @@ RemotePlayerTracks maintains bounded interpolation histories per player. It igno
 MultiplayerServer can queue remote player batches for a caller-selected interest list. It excludes the recipient and deduplicates IDs. Unreliable queue overflow is reported.
 
 Reliable RemoteRosterEvent messages track interest membership. RemoteRoster gates unreliable samples by membership and admission tick, preventing late packets from reviving departed tracks. Server roster changes retry when the reliable queue is full.
+
+A synthetic Windows release benchmark on the local development PC ran 120 ticks in an empty scene including input ingestion and world stepping. Observed averages were 0.026 ms for 128 players, 0.100 ms for 512 and 0.213 ms for 1024. These single-run CPU measurements exclude networking, rendering, terrain and scene complexity.

@@ -4231,6 +4231,11 @@
             "evidence": "crates/gana_runtime/src/network_input.rs#player_command_round_trips_view_and_rejects_invalid_angles"
           },
           {
+            "name": "Verify deterministic shared-world simulation with 64 players",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_world.rs#many_players_remain_deterministic_across_worlds"
+          },
+          {
             "name": "Implement, test and document Authority and replication",
             "status": "todo"
           }

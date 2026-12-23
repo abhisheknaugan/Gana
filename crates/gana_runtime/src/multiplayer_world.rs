@@ -370,4 +370,33 @@ mod tests {
         assert_eq!(step.graph_signals, [5]);
         assert_eq!(step.audio_interactions, [1]);
     }
+
+    #[test]
+    fn many_players_remain_deterministic_across_worlds() {
+        let scene = Scene::default();
+        let mut a = MultiplayerWorld::new(&scene, &[], 3).unwrap();
+        let mut b = MultiplayerWorld::new(&scene, &[], 3).unwrap();
+        for i in 1..=64 {
+            let spawn = [i as f32 * 2., 0., 0.];
+            a.join(PlayerId(i), spawn).unwrap();
+            b.join(PlayerId(i), spawn).unwrap();
+        }
+        for tick in 1..=120 {
+            for i in 1..=64 {
+                let input = NetworkInput {
+                    sequence: tick,
+                    frame: InputFrame {
+                        movement: [if i % 2 == 0 { 1. } else { -1. }, 0.],
+                        jump_pressed: tick == 30,
+                        interact_pressed: false,
+                    },
+                };
+                a.receive(PlayerId(i), input).unwrap();
+                b.receive(PlayerId(i), input).unwrap();
+            }
+            let left = a.tick().unwrap();
+            let right = b.tick().unwrap();
+            assert_eq!(left.players, right.players);
+        }
+    }
 }
