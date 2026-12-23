@@ -5644,6 +5644,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     invalidate(hwnd);
                     return true;
                 }
+                if crate::character_preview::animation_duplicate_at(w, h, x, y) {
+                    KillTimer(hwnd, 6);
+                    let preview = e.character_preview.as_mut().unwrap();
+                    match preview.duplicate_take() {
+                        Ok(()) => preview.set_file_notice("Take copied"),
+                        Err(error) => {
+                            preview.view.status = error;
+                            alert(hwnd, &preview.view.status);
+                        }
+                    }
+                    invalidate(hwnd);
+                    return true;
+                }
                 if crate::character_preview::animation_remove_at(w, h, x, y) {
                     let preview = e.character_preview.as_mut().unwrap();
                     match preview.remove_session_take() {

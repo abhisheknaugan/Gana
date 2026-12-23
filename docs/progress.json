@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Duplicate skeletal preview takes",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#duplicate_take_bakes_offsets_without_changing_source"
+          },
+          {
             "name": "Preview rotation tangent smoothing",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#smoothing_rotation_in_preview_is_undoable"

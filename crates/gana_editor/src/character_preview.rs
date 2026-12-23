@@ -145,6 +145,15 @@ pub fn animation_remove_at(width: i32, height: i32, x: i32, y: i32) -> bool {
     x >= left && x < left + w && y >= top && y < top + h
 }
 
+pub fn animation_duplicate_control(width: i32, height: i32) -> (i32, i32, i32, i32) {
+    ((width - 332) / 2 + 106, height - 250, 100, 24)
+}
+
+pub fn animation_duplicate_at(width: i32, height: i32, x: i32, y: i32) -> bool {
+    let (left, top, w, h) = animation_duplicate_control(width, height);
+    x >= left && x < left + w && y >= top && y < top + h
+}
+
 pub fn loop_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 3] {
     let left = (width - 332) / 2;
     std::array::from_fn(|i| (left + i as i32 * 110, height - 310, 104, 24))
@@ -760,6 +769,14 @@ impl CharacterPreview {
     pub fn load_animation_document(&mut self, text: &str) -> Result<(), String> {
         let clip = gana_core::AnimationClip::decode_for_skeleton(text, &self.source.rig.skeleton)?;
         self.add_session_clip(clip, 0., None)
+    }
+
+    /// Duplicate the selected skeletal take, baking pending joint offsets into the copy.
+    pub fn duplicate_take(&mut self) -> Result<(), String> {
+        let mut clip = self.baked_animation()?;
+        clip.name = format!("{} copy", clip.name.chars().take(80).collect::<String>());
+        let morph = self.takes[self.take].morph;
+        self.add_session_clip(clip, self.time, morph)
     }
 
     /// Create a session take with the selected joint's current pose keyed at the playhead.
@@ -1589,6 +1606,32 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn duplicate_take_bakes_offsets_without_changing_source() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let original = preview.selected_clip().unwrap();
+        let original_doc = preview.animation_document().unwrap();
+        let morph = preview.takes[preview.take].morph;
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        preview.seek(preview.timeline().1 * 0.5).unwrap();
+        preview.rotate_selected([1., 0., 0.]).unwrap();
+        let expected = preview.animation_document().unwrap();
+        preview.duplicate_take().unwrap();
+        assert_ne!(preview.selected_clip().unwrap(), original);
+        assert_eq!(preview.takes[preview.take].morph, morph);
+        assert!(preview.joint_overrides.is_empty());
+        let copy = preview.animation_document().unwrap();
+        let skeleton = &preview.source.rig.skeleton;
+        let expected = gana_core::AnimationClip::decode_for_skeleton(&expected, skeleton).unwrap();
+        let copy = gana_core::AnimationClip::decode_for_skeleton(&copy, skeleton).unwrap();
+        assert_eq!(expected.tracks()[0].keys(), copy.tracks()[0].keys());
+        preview.remove_session_take().unwrap();
+        assert_eq!(preview.animation_document().unwrap(), original_doc);
+    }
     #[test]
     fn smoothing_rotation_in_preview_is_undoable() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

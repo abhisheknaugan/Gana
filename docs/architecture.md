@@ -1207,3 +1207,5 @@ The preview Interp button cycles the selected session joint through step, linear
 Rotation channels can fit cubic tangents from neighboring keys. The fit aligns quaternion signs and projects derivatives onto the unit quaternion tangent plane.
 
 Smooth fits cubic tangents for the selected joint in a session take. The operation is undoable and leaves the imported source unchanged.
+
+A duplicate take retains the source morph reference and bakes pending joint offsets into a new session-only skeletal clip. The original remains unchanged.
