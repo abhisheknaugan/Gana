@@ -39,6 +39,48 @@ pub struct MaterialFrame {
     pub ambient_color: [f32; 3],
 }
 
+impl MaterialFrame {
+    /// Map the scene's directional and ambient intensities to neutral linear
+    /// light colors. Exposure and environment reflections belong to compositing.
+    pub fn from_scene_lighting(
+        view_projection: [f32; 16],
+        eye: [f32; 3],
+        lighting: gana_core::SceneLighting,
+    ) -> Result<Self, String> {
+        lighting.validate()?;
+        let frame = Self {
+            view_projection,
+            eye,
+            light_direction: lighting.direction,
+            light_color: [lighting.intensity; 3],
+            ambient_color: [lighting.ambient; 3],
+        };
+        frame.validate()?;
+        Ok(frame)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !self
+            .view_projection
+            .iter()
+            .chain(&self.eye)
+            .chain(&self.light_direction)
+            .chain(&self.light_color)
+            .chain(&self.ambient_color)
+            .all(|v| v.is_finite())
+            || self
+                .light_color
+                .iter()
+                .chain(&self.ambient_color)
+                .any(|v| *v < 0.)
+            || self.light_direction.iter().map(|v| v * v).sum::<f32>() < 1e-10
+        {
+            return Err("Invalid material frame".into());
+        }
+        Ok(())
+    }
+}
+
 pub struct GlMaterialProgram {
     api: GlMaterialApi,
     program: u32,
@@ -189,23 +231,7 @@ impl GlMaterialProgram {
     /// Bind the program and upload frame uniforms. Leaves the program active.
     pub fn bind_frame(&self, frame: &MaterialFrame) -> Result<(), String> {
         self.frame_ready.set(false);
-        if !frame
-            .view_projection
-            .iter()
-            .chain(&frame.eye)
-            .chain(&frame.light_direction)
-            .chain(&frame.light_color)
-            .chain(&frame.ambient_color)
-            .all(|v| v.is_finite())
-            || frame
-                .light_color
-                .iter()
-                .chain(&frame.ambient_color)
-                .any(|v| *v < 0.)
-            || frame.light_direction.iter().map(|v| v * v).sum::<f32>() < 1e-10
-        {
-            return Err("Invalid material frame".into());
-        }
+        frame.validate()?;
         self.check()?;
         unsafe {
             (self.api.use_program)(self.program);
@@ -296,5 +322,29 @@ impl Drop for GlMaterialProgram {
         unsafe {
             (self.api.delete_program)(self.program);
         }
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    #[test]
+    fn scene_lighting_maps_validated_intensities() {
+        let matrix = [1.; 16];
+        let light = gana_core::SceneLighting {
+            intensity: 2.,
+            ambient: 0.25,
+            ..Default::default()
+        };
+        let frame = MaterialFrame::from_scene_lighting(matrix, [0.; 3], light).unwrap();
+        assert_eq!(frame.light_color, [2.; 3]);
+        assert_eq!(frame.ambient_color, [0.25; 3]);
+        assert!(MaterialFrame::from_scene_lighting(matrix, [f32::NAN; 3], light).is_err());
+        let invalid = gana_core::SceneLighting {
+            direction: [0.; 3],
+            ..light
+        };
+        assert!(MaterialFrame::from_scene_lighting(matrix, [0.; 3], invalid).is_err());
     }
 }

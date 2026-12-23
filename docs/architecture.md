@@ -1615,3 +1615,5 @@ GlVegetationRenderer::render_lit binds the shared material program, frame lighti
 The WGL smoke draws saved vegetation through render_lit and verifies the lit texture pixels.
 
 The material program requires a valid frame before surface binding. Invalid frame input invalidates previous frame state, preventing stale camera or lighting uniforms.
+
+MaterialFrame can derive validated directional and ambient intensities from saved scene lighting. Exposure and environment reflections remain compositing responsibilities.

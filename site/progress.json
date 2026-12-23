@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Map saved scene lighting to runtime material frames",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_material_program.rs#scene_lighting_maps_validated_intensities"
+          },
+          {
             "name": "Reject material draws without valid frame uniforms",
             "status": "done",
             "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"
