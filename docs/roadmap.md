@@ -474,4 +474,4 @@ Dynamic collision queries are shared across player steps within each world tick.
 
 A typed client endpoint now connects command submission, snapshot reception and remote roster updates to the shared server.
 
-The Windows viewport caches validated world transforms for unchanged poses and hierarchy. Incremental updates for changed subtrees remain open.
+The Windows viewport caches validated world transforms for unchanged poses and hierarchy. Pose changes update affected descendants; structural changes rebuild the hierarchy.

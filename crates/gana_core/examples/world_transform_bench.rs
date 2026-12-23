@@ -12,7 +12,7 @@ fn main() {
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(50)
         .clamp(1, 1000);
-    let scene = Scene {
+    let mut scene = Scene {
         objects: (0..objects)
             .map(|i| SceneObject {
                 id: i as u64 + 1,
@@ -45,6 +45,21 @@ fn main() {
         println!(
             "{}: {objects} objects, {runs} runs, median {:.3} ms, max {:.3} ms",
             if cached { "cached" } else { "recomputed" },
+            samples[runs / 2].as_secs_f64() * 1000.,
+            samples[runs - 1].as_secs_f64() * 1000.
+        );
+    }
+    for index in [objects - 1, 0] {
+        let mut samples = Vec::with_capacity(runs);
+        for run in 0..runs {
+            scene.objects[index].transform.position[1] = (run % 2) as f32;
+            let start = Instant::now();
+            black_box(cache.resolve(black_box(&scene)).expect("valid scene"));
+            samples.push(start.elapsed());
+        }
+        samples.sort_unstable();
+        println!(
+            "edit index {index}: {objects} objects, {runs} runs, median {:.3} ms, max {:.3} ms",
             samples[runs / 2].as_secs_f64() * 1000.,
             samples[runs - 1].as_secs_f64() * 1000.
         );

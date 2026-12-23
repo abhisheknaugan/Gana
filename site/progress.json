@@ -23,6 +23,16 @@
         "name": "Scene data",
         "checks": [
           {
+            "name": "Pose edits update affected descendants in the transform cache",
+            "status": "done",
+            "evidence": "crates/gana_core/src/hierarchy.rs#world_cache_updates_descendants_and_preserves_valid_snapshot_on_overflow"
+          },
+          {
+            "name": "Incremental transforms match full rebuilds across mixed edits",
+            "status": "done",
+            "evidence": "crates/gana_core/src/hierarchy.rs#world_cache_matches_full_rebuild_across_mixed_edits"
+          },
+          {
             "name": "World transforms are reused for unchanged scene poses",
             "status": "done",
             "evidence": "crates/gana_core/src/hierarchy.rs#world_cache_reuses_metadata_changes_and_invalidates_pose_and_order"

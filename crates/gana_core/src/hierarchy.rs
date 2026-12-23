@@ -5,36 +5,89 @@ use std::{collections::HashMap, sync::Arc};
 #[derive(Default)]
 pub struct WorldTransformCache {
     inputs: Vec<(u64, Option<u64>, Transform)>,
+    parents: Vec<Option<usize>>,
+    order: Vec<usize>,
     world: Option<Arc<[Affine]>>,
+}
+
+fn compose_world(parent: Option<Affine>, transform: &Transform) -> Result<Affine, String> {
+    let local = Affine::from_transform(transform);
+    let world = parent.map_or(local, |p| p.compose(local));
+    if !world.matrix().iter().all(|v| v.is_finite()) {
+        return Err("World transform overflow".into());
+    }
+    Ok(world)
 }
 
 impl WorldTransformCache {
     pub fn clear(&mut self) {
         self.inputs.clear();
+        self.parents.clear();
+        self.order.clear();
         self.world = None;
     }
 
     pub fn resolve(&mut self, scene: &Scene) -> Result<Arc<[Affine]>, String> {
-        if self.inputs.len() == scene.objects.len()
+        let same_layout = self.world.is_some()
+            && self.inputs.len() == scene.objects.len()
             && self
                 .inputs
                 .iter()
                 .zip(&scene.objects)
-                .all(|((id, parent, transform), object)| {
-                    *id == object.id && *parent == object.parent && *transform == object.transform
-                })
-        {
-            if let Some(world) = &self.world {
-                return Ok(world.clone());
+                .all(|((id, parent, _), object)| *id == object.id && *parent == object.parent);
+        if same_layout {
+            if self
+                .inputs
+                .iter()
+                .zip(&scene.objects)
+                .all(|((_, _, transform), object)| *transform == object.transform)
+            {
+                return Ok(self.world.as_ref().unwrap().clone());
             }
+            // Work on a copy so existing snapshots and the last valid cache survive errors.
+            let mut world = self.world.as_ref().unwrap().to_vec();
+            let mut changed = vec![false; world.len()];
+            for &i in &self.order {
+                let parent = self.parents[i];
+                if self.inputs[i].2 != scene.objects[i].transform
+                    || parent.is_some_and(|p| changed[p])
+                {
+                    world[i] =
+                        compose_world(parent.map(|p| world[p]), &scene.objects[i].transform)?;
+                    changed[i] = true;
+                }
+            }
+            for (input, object) in self.inputs.iter_mut().zip(&scene.objects) {
+                input.2 = object.transform.clone();
+            }
+            let world: Arc<[Affine]> = world.into();
+            self.world = Some(world.clone());
+            return Ok(world);
+        }
+        let ids = scene.indices()?;
+        let order: Vec<_> = scene
+            .order_with(&ids)?
+            .into_iter()
+            .map(|(i, _)| i)
+            .collect();
+        let parents: Vec<_> = scene
+            .objects
+            .iter()
+            .map(|o| o.parent.map(|id| ids[&id]))
+            .collect();
+        let mut world = vec![Affine::default(); scene.objects.len()];
+        for &i in &order {
+            world[i] = compose_world(parents[i].map(|p| world[p]), &scene.objects[i].transform)?;
         }
         // Commit the cache only after validation succeeds.
-        let world: Arc<[Affine]> = scene.world_transforms()?.into();
+        let world: Arc<[Affine]> = world.into();
         self.inputs = scene
             .objects
             .iter()
             .map(|object| (object.id, object.parent, object.transform.clone()))
             .collect();
+        self.parents = parents;
+        self.order = order;
         self.world = Some(world.clone());
         Ok(world)
     }
@@ -83,15 +136,10 @@ impl Scene {
         let mut world = vec![Affine::default(); self.objects.len()];
         for (i, _) in order {
             let object = &self.objects[i];
-            let local = Affine::from_transform(&object.transform);
-            world[i] = if let Some(parent) = object.parent {
-                world[ids[&parent]].compose(local)
-            } else {
-                local
-            };
-            if !world[i].matrix().iter().all(|v| v.is_finite()) {
-                return Err("World transform overflow".into());
-            }
+            world[i] = compose_world(
+                object.parent.map(|parent| world[ids[&parent]]),
+                &object.transform,
+            )?;
         }
         Ok(world)
     }
@@ -239,6 +287,57 @@ mod tests {
         assert!(Arc::ptr_eq(&valid, &cache.resolve(&scene).unwrap()));
         scene.objects[0].transform.position[0] = f32::INFINITY;
         assert!(cache.resolve(&scene).is_err());
+    }
+
+    #[test]
+    fn world_cache_updates_descendants_and_preserves_valid_snapshot_on_overflow() {
+        let mut scene = Scene {
+            objects: vec![
+                object(3, Some(2), 1.),
+                object(1, None, 3.),
+                object(2, Some(1), 2.),
+                object(4, None, 8.),
+            ],
+            ..Scene::default()
+        };
+        let mut cache = WorldTransformCache::default();
+        let original = cache.resolve(&scene).unwrap();
+        scene.objects[1].transform.position[0] = 10.;
+        let moved = cache.resolve(&scene).unwrap();
+        assert_eq!(moved[0].translation, [13., 0., 0.]);
+        assert_eq!(moved[3], original[3]);
+        assert_eq!(original[0].translation, [6., 0., 0.]);
+        scene.objects[2].transform.scale[0] = f32::INFINITY;
+        assert!(cache.resolve(&scene).is_err());
+        scene.objects[2].transform.scale[0] = 1.;
+        assert!(Arc::ptr_eq(&moved, &cache.resolve(&scene).unwrap()));
+        scene.objects[2].parent = Some(4);
+        assert_eq!(cache.resolve(&scene).unwrap()[0].translation, [11., 0., 0.]);
+    }
+
+    #[test]
+    fn world_cache_matches_full_rebuild_across_mixed_edits() {
+        let mut scene = Scene {
+            objects: (0..64)
+                .map(|i| object(i + 1, (i % 8 != 0).then_some(i), i as f32))
+                .collect(),
+            ..Scene::default()
+        };
+        let mut cache = WorldTransformCache::default();
+        for step in 0..100 {
+            let i = (step * 17) % scene.objects.len();
+            scene.objects[i].transform.position[1] = step as f32 * 0.25;
+            scene.objects[i].transform.rotation[2] = step as f32;
+            if step % 7 == 0 {
+                scene.objects.swap(0, i);
+            }
+            let expected = scene.world_transforms().unwrap();
+            let actual = cache.resolve(&scene).unwrap();
+            assert!(expected
+                .iter()
+                .zip(actual.iter())
+                .all(|(a, b)| a.approximately_equals(*b)));
+        }
     }
     #[test]
     fn hierarchy_composes_and_rejects_cycles() {
