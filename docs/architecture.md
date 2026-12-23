@@ -1419,3 +1419,5 @@ World changes expose their affected cells and transforms and support explicit va
 Independent world change sets can be merged after validating the underlying cells. Conflicting edits are rejected without changing the destination.
 
 World change audits collect errors for every modified cell, including unknown cells, without changing the base world.
+
+A streamed world can explicitly replace persistent changes, validating affected cells before refreshing residents. Pending loads from the previous change set are discarded. The operation reads changed files on the calling thread.

@@ -53,6 +53,10 @@ impl StreamMetrics {
         }
     }
 
+    pub(crate) fn record_cancelled(&mut self, count: usize) {
+        self.totals.cancelled = self.totals.cancelled.saturating_add(count as u64);
+    }
+
     pub(crate) fn snapshot(&self) -> WorldStreamMetrics {
         let mut values: Vec<_> = self.latencies.iter().copied().collect();
         values.sort_unstable();

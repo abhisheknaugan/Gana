@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Live world change replacement",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_change_apply.rs#replace_changes"
+          },
+          {
             "name": "World change audit reports",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_changes.rs#audit_bundle"

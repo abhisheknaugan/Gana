@@ -90,6 +90,10 @@ impl WorldStreamer {
         self.resident.iter().copied()
     }
 
+    pub(crate) fn cancel_pending(&mut self) -> Vec<StreamRequest> {
+        std::mem::take(&mut self.pending).into_values().collect()
+    }
+
     pub(crate) fn retains(&self, cell: CellCoord) -> bool {
         self.resident.contains(&cell)
             || self

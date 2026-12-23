@@ -4,7 +4,11 @@ use crate::{
 };
 use gana_core::{CellCoord, Scene, WorldCellCatalog};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+#[path = "world_change_apply.rs"]
+mod change_apply;
 
 #[derive(Debug, Default)]
 pub struct WorldUpdate {
@@ -45,6 +49,7 @@ pub struct StreamedWorld {
     failed: BTreeSet<CellCoord>,
     submitted: HashMap<u64, Instant>,
     metrics: crate::world_stream_metrics::StreamMetrics,
+    changes: Option<Arc<crate::WorldChanges>>,
 }
 
 impl StreamedWorld {
@@ -111,15 +116,13 @@ impl StreamedWorld {
         }
         let streamer = WorldStreamer::for_catalog(&bundle.catalog, config)?;
         let store = bundle.store;
-        let worker_store = store.clone();
-        let worker_catalog = changes.as_ref().map(|_| bundle.catalog.clone());
-        let loader = WorldLoader::new(config.max_in_flight, move |request| {
-            let (mut scene, size) = worker_store.load_with_size(request.cell)?;
-            if let (Some(changes), Some(catalog)) = (&changes, &worker_catalog) {
-                changes.apply_to_cell(catalog, request.cell, &mut scene)?;
-            }
-            Ok((scene, size))
-        })?;
+        let changes = changes.map(Arc::new);
+        let loader = Self::make_loader(
+            &store,
+            &bundle.catalog,
+            changes.clone(),
+            config.max_in_flight,
+        )?;
         Ok(Self {
             global: bundle.global,
             catalog: bundle.catalog,
@@ -139,6 +142,24 @@ impl StreamedWorld {
             failed: BTreeSet::new(),
             submitted: HashMap::new(),
             metrics: Default::default(),
+            changes,
+        })
+    }
+
+    fn make_loader(
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+        changes: Option<Arc<crate::WorldChanges>>,
+        capacity: usize,
+    ) -> Result<WorldLoader<(Scene, u64)>, String> {
+        let store = store.clone();
+        let catalog = changes.as_ref().map(|_| catalog.clone());
+        WorldLoader::new(capacity, move |request| {
+            let (mut scene, size) = store.load_with_size(request.cell)?;
+            if let (Some(changes), Some(catalog)) = (&changes, &catalog) {
+                changes.apply_to_cell(catalog, request.cell, &mut scene)?;
+            }
+            Ok((scene, size))
         })
     }
 

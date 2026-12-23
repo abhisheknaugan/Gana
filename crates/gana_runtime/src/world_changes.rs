@@ -509,6 +509,36 @@ mod tests {
                 );
             }
         }
+        world.replace_changes(WorldChanges::default()).unwrap();
+        assert_eq!(
+            world.cells()[&first]
+                .objects
+                .iter()
+                .find(|o| o.id == 1)
+                .unwrap()
+                .transform,
+            base.objects.iter().find(|o| o.id == 1).unwrap().transform
+        );
+        world.replace_changes(changes.clone()).unwrap();
+        assert_eq!(
+            world.cells()[&first]
+                .objects
+                .iter()
+                .find(|o| o.id == 1)
+                .unwrap()
+                .transform,
+            moved
+        );
+        assert!(world.replace_changes(invalid_cells).is_err());
+        assert_eq!(
+            world.cells()[&first]
+                .objects
+                .iter()
+                .find(|o| o.id == 1)
+                .unwrap()
+                .transform,
+            moved
+        );
         world.shutdown().unwrap();
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir_all(root).unwrap();
