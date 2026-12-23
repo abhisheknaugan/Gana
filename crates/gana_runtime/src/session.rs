@@ -36,6 +36,8 @@ pub struct PlaySession {
     colliders: Option<CollisionWorld>,
     dynamics: Option<BoxDynamics>,
     body_objects: Vec<(usize, u64)>,
+    box_objects: HashSet<u64>,
+    mesh_objects: HashSet<u64>,
     dynamic_overlaps: HashSet<(u64, u64)>,
     trigger_events: Vec<TriggerEvent>,
     terrain: TerrainCollision,
@@ -80,6 +82,8 @@ impl PlaySession {
             colliders: None,
             dynamics: None,
             body_objects: Vec::new(),
+            box_objects: HashSet::new(),
+            mesh_objects: HashSet::new(),
             dynamic_overlaps: HashSet::new(),
             trigger_events: Vec::new(),
             terrain: TerrainCollision::new(scene)?,
@@ -173,6 +177,7 @@ impl PlaySession {
                 static_boxes.push(collider);
             }
         }
+        session.box_objects = seen;
         session.trigger_events = world.sync(scene, &static_boxes)?;
         if session.trigger_events.len() > MAX_PENDING_TRIGGERS {
             return Err("Too many pending trigger events".into());
@@ -241,6 +246,48 @@ impl PlaySession {
 
     pub fn scene(&self) -> &Scene {
         &self.scene
+    }
+
+    /// Move visual-only root leaf objects in the play snapshot as one validated batch.
+    /// Objects with collision, terrain or water require their own simulation path.
+    pub fn set_kinematic_positions(&mut self, positions: &[(u64, [f32; 3])]) -> Result<(), String> {
+        let indices: std::collections::HashMap<_, _> = self
+            .scene
+            .objects
+            .iter()
+            .enumerate()
+            .map(|(i, object)| (object.id, i))
+            .collect();
+        let parents: HashSet<_> = self
+            .scene
+            .objects
+            .iter()
+            .filter_map(|object| object.parent)
+            .collect();
+        let mut seen = HashSet::new();
+        let mut updates = Vec::with_capacity(positions.len());
+        for &(id, position) in positions {
+            let &index = indices.get(&id).ok_or("Unknown kinematic object")?;
+            let object = &self.scene.objects[index];
+            if !seen.insert(id)
+                || !position.iter().all(|v| v.is_finite())
+                || object.parent.is_some()
+                || parents.contains(&id)
+                || self.box_objects.contains(&id)
+                || self.mesh_objects.contains(&id)
+                || self.scene.box_colliders.iter().any(|c| c.object == id)
+                || object.mesh.is_some_and(|mesh| {
+                    self.scene.terrain(mesh).is_some() || mesh == gana_core::water_mesh_id()
+                })
+            {
+                return Err("Kinematic movement requires a visual-only root leaf".into());
+            }
+            updates.push((index, position));
+        }
+        for (index, position) in updates {
+            self.scene.objects[index].transform.position = position;
+        }
+        Ok(())
     }
 
     fn localize_ui(&mut self) -> Result<usize, String> {
@@ -338,6 +385,7 @@ impl PlaySession {
         }
         let collision = crate::MeshCollision::from_scene(&self.scene, objects)?;
         self.mesh_collision = collision;
+        self.mesh_objects = objects.iter().copied().collect();
         Ok(())
     }
 
@@ -2918,5 +2966,46 @@ mod tests {
         play.set_mesh_colliders(&[1]).unwrap();
         let pose = play.camera_pose(&rig, 0., 0.).unwrap();
         assert!((pose.position[2] + 1.8).abs() < 0.001);
+    }
+}
+
+#[cfg(test)]
+mod kinematic_tests {
+    use super::*;
+    use gana_core::{BoxCollider, SceneObject};
+
+    #[test]
+    fn kinematic_updates_reject_collision_and_are_atomic() {
+        let mut scene = Scene::default();
+        for id in 1..=3 {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: id.to_string(),
+                transform: Default::default(),
+            });
+        }
+        let collider = BoxCollider {
+            object: 2,
+            half_extents: [1.; 3],
+            trigger: false,
+            body: None,
+        };
+        let mut play = PlaySession::new_with_colliders(&scene, [0.; 3], &[collider]).unwrap();
+        assert!(play
+            .set_kinematic_positions(&[(1, [1.; 3]), (2, [2.; 3])])
+            .is_err());
+        assert_eq!(play.scene().objects[0].transform.position, [0.; 3]);
+        assert!(play
+            .set_kinematic_positions(&[(1, [1.; 3]), (1, [2.; 3])])
+            .is_err());
+        assert!(play
+            .set_kinematic_positions(&[(1, [f32::NAN, 0., 0.])])
+            .is_err());
+        play.set_kinematic_positions(&[(1, [1.; 3]), (3, [3.; 3])])
+            .unwrap();
+        assert_eq!(play.scene().objects[2].transform.position, [3.; 3]);
     }
 }

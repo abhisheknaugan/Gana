@@ -1401,3 +1401,5 @@ Behavior checkpoints now include scheduler timing and all machine states. Restor
 Scene checkpoint files validate fixed-step settings, graph bindings and timed-action configuration before restoring machine and scheduler state. External action effects and elapsed timers are excluded.
 
 An optional navigation host services named scene actions using registered navigation agents. It retargets, stops on cancellation and reports arrival or blockage through action generations. The caller applies agent positions to scene transforms.
+
+Navigation agents can apply positions to visual-only root leaf objects in a play session. The batch rejects collision, terrain and water objects before making any changes.

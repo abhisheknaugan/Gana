@@ -63,6 +63,16 @@ impl<'a> NavigationBehaviorHost<'a> {
             .map(|binding| binding.agent.position())
     }
 
+    /// Apply agent positions to visual-only objects in a play session atomically.
+    pub fn apply_positions(&self, session: &mut crate::PlaySession) -> Result<(), String> {
+        let positions: Vec<_> = self
+            .agents
+            .iter()
+            .map(|(&entity, binding)| (entity, binding.agent.position()))
+            .collect();
+        session.set_kinematic_positions(&positions)
+    }
+
     pub fn remove(&mut self, entity: u64) -> bool {
         self.agents.remove(&entity).is_some()
     }
@@ -132,6 +142,22 @@ mod tests {
         mailbox.action(7, "move", 0.);
         host.update(&mut mailbox, &obstacles, 0.5).unwrap();
         assert!(host.position(7).unwrap()[0] > 1.);
+        let mut scene = gana_core::Scene::default();
+        scene.objects.push(gana_core::SceneObject {
+            id: 7,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Actor".into(),
+            transform: Default::default(),
+        });
+        let mut play = crate::PlaySession::new(&scene, [0.; 3]).unwrap();
+        host.apply_positions(&mut play).unwrap();
+        assert_eq!(
+            play.scene().objects[0].transform.position,
+            host.position(7).unwrap()
+        );
+        assert_eq!(scene.objects[0].transform.position, [0.; 3]);
         mailbox.abort(7, "move");
         host.update(&mut mailbox, &obstacles, 0.5).unwrap();
         let stopped = host.position(7).unwrap();
