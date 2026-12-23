@@ -1453,3 +1453,5 @@ StreamedWorld exposes its active overrides and can save or load a change file. L
 WorldChangePatch records per-object expected and replacement overrides between snapshots. Applying or reversing a patch validates affected cells and rejects conflicting values atomically. Patches are currently in-memory only.
 
 StreamedWorld installs external patches after checking expected overrides and refreshing affected cells. Successful external installation clears local history; conflicts preserve the active world and history.
+
+The world_edit_bench example measures synchronous edit and undo with preexisting overrides across a configurable number of cells. Run cargo run -p gana_runtime --release --example world_edit_bench -- 64 20. One Windows release run with 64 cells and 20 iterations measured 0.856 ms per edit and undo pair. The world is synthetic and no cells are resident during timing.
