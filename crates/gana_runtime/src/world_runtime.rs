@@ -85,6 +85,20 @@ impl StreamedWorld {
         Self::with_budget(bundle, config, None, None, Some(changes))
     }
 
+    /// Combine persistent overrides with serialized and decoded memory limits.
+    pub fn with_changes_and_budgets(
+        bundle: WorldBundle,
+        config: StreamConfig,
+        changes: crate::WorldChanges,
+        byte_budget: Option<u64>,
+        memory_budget: Option<u64>,
+    ) -> Result<Self, String> {
+        if byte_budget == Some(0) || memory_budget == Some(0) {
+            return Err("World budgets must be positive".into());
+        }
+        Self::with_budget(bundle, config, byte_budget, memory_budget, Some(changes))
+    }
+
     fn with_budget(
         bundle: WorldBundle,
         config: StreamConfig,
@@ -98,11 +112,11 @@ impl StreamedWorld {
         let streamer = WorldStreamer::for_catalog(&bundle.catalog, config)?;
         let store = bundle.store;
         let worker_store = store.clone();
-        let worker_catalog = bundle.catalog.clone();
+        let worker_catalog = changes.as_ref().map(|_| bundle.catalog.clone());
         let loader = WorldLoader::new(config.max_in_flight, move |request| {
             let (mut scene, size) = worker_store.load_with_size(request.cell)?;
-            if let Some(changes) = &changes {
-                changes.apply_to_cell(&worker_catalog, request.cell, &mut scene)?;
+            if let (Some(changes), Some(catalog)) = (&changes, &worker_catalog) {
+                changes.apply_to_cell(catalog, request.cell, &mut scene)?;
             }
             Ok((scene, size))
         })?;

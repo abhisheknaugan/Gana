@@ -79,6 +79,42 @@ impl WorldChanges {
         Ok(())
     }
 
+    pub fn changed_cells(&self) -> impl Iterator<Item = CellCoord> + '_ {
+        self.transforms.keys().copied()
+    }
+
+    pub fn transform(&self, cell: CellCoord, object: u64) -> Option<&Transform> {
+        self.transforms
+            .get(&cell)?
+            .get(&object)
+            .map(|change| &change.value)
+    }
+
+    /// Explicitly accept a new base for one cell, validating all overrides together.
+    pub fn rebase_cell(
+        &mut self,
+        catalog: &WorldCellCatalog,
+        cell: CellCoord,
+        base: &Scene,
+    ) -> Result<(), String> {
+        let mut next = self.clone();
+        if let Some(changes) = next.transforms.get_mut(&cell) {
+            let objects: BTreeMap<_, _> =
+                base.objects.iter().map(|o| (o.id, &o.transform)).collect();
+            for (&id, change) in changes {
+                let source = objects
+                    .get(&id)
+                    .ok_or("World change references a missing object")?;
+                Self::validate_transform(id, source)?;
+                change.source = Some((*source).clone());
+            }
+        }
+        let mut candidate = base.clone();
+        next.apply_to_cell(catalog, cell, &mut candidate)?;
+        *self = next;
+        Ok(())
+    }
+
     pub fn remove(&mut self, cell: CellCoord, object: u64) -> bool {
         let Some(changes) = self.transforms.get_mut(&cell) else {
             return false;
@@ -323,6 +359,24 @@ mod tests {
             .apply_to_cell(&bundle.catalog, first, &mut changed_source)
             .is_err());
         assert_eq!(changed_source, original_source);
+        let mut rebased = changes.clone();
+        rebased
+            .rebase_cell(&bundle.catalog, first, &changed_source)
+            .unwrap();
+        rebased
+            .apply_to_cell(&bundle.catalog, first, &mut changed_source)
+            .unwrap();
+        assert_eq!(
+            changed_source
+                .objects
+                .iter()
+                .find(|o| o.id == 1)
+                .unwrap()
+                .transform,
+            moved
+        );
+        assert_eq!(rebased.changed_cells().collect::<Vec<_>>(), [first]);
+        assert_eq!(rebased.transform(first, 1), Some(&moved));
         changes.validate_bundle(&bundle).unwrap();
         let legacy =
             WorldChanges::decode("gana-world-changes 1\ntransform 0 0 1 2 3 2 0 0 0 1 1 1\n")
@@ -339,7 +393,7 @@ mod tests {
         changes.save(&path).unwrap();
         let loaded = WorldChanges::load(&path).unwrap();
         assert_eq!(loaded.encode().unwrap(), before);
-        let mut world = StreamedWorld::with_changes(
+        let mut world = StreamedWorld::with_changes_and_budgets(
             bundle,
             StreamConfig {
                 load_distance: 0.,
@@ -348,6 +402,8 @@ mod tests {
                 max_in_flight: 1,
             },
             loaded,
+            Some(1024 * 1024),
+            Some(1024 * 1024),
         )
         .unwrap();
         for (observer, expected) in [
