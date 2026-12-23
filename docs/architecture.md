@@ -1633,3 +1633,5 @@ The WGL smoke verifies point and spot contributions, radius and cone rejection, 
 MaterialFrame::from_scene combines saved directional and environment lighting with view-selected local lights. Callers supply a conservative visibility test.
 
 ToneMapper provides a validated CPU reference for exposure, color-ratio-preserving highlight compression and sRGB encoding.
+
+Runtime shader compilation and linking share a helper that releases intermediate shader objects on failure.

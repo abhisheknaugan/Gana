@@ -1458,6 +1458,11 @@
         "name": "HDR and tone mapping",
         "checks": [
           {
+            "name": "Share runtime OpenGL program compilation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_material_program.rs#compile_gl_program"
+          },
+          {
             "name": "Reference exposure and highlight compression",
             "status": "done",
             "evidence": "crates/gana_runtime/src/tone_mapping.rs#exposure_and_highlights_preserve_ratios"

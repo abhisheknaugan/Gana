@@ -163,62 +163,8 @@ impl GlMaterialProgram {
         if error != 0 {
             return Err(format!("Pending OpenGL error 0x{error:04x}"));
         }
-        let compile = |kind, source: &str| -> Result<u32, String> {
-            let shader = unsafe { (api.create_shader)(kind) };
-            if shader == 0 {
-                return Err("OpenGL failed to create shader".into());
-            }
-            let ptr = source.as_ptr();
-            let length = i32::try_from(source.len()).map_err(|_| "Shader source too long")?;
-            let mut ok = 0;
-            unsafe {
-                (api.shader_source)(shader, 1, &ptr, &length);
-                (api.compile_shader)(shader);
-                (api.shader_iv)(shader, 0x8b81, &mut ok);
-            }
-            if ok == 0 {
-                let log = read_log(shader, api.shader_log);
-                unsafe {
-                    (api.delete_shader)(shader);
-                }
-                return Err(format!("Shader compilation failed: {log}"));
-            }
-            Ok(shader)
-        };
-        let vertex = compile(0x8b31, INSTANCED_MATERIAL_VERTEX)?;
-        let fragment = match compile(0x8b30, INSTANCED_MATERIAL_FRAGMENT) {
-            Ok(shader) => shader,
-            Err(error) => {
-                unsafe {
-                    (api.delete_shader)(vertex);
-                }
-                return Err(error);
-            }
-        };
-        let program = unsafe { (api.create_program)() };
-        if program == 0 {
-            unsafe {
-                (api.delete_shader)(vertex);
-                (api.delete_shader)(fragment);
-            }
-            return Err("OpenGL failed to create program".into());
-        }
-        let mut ok = 0;
-        unsafe {
-            (api.attach_shader)(program, vertex);
-            (api.attach_shader)(program, fragment);
-            (api.link_program)(program);
-            (api.program_iv)(program, 0x8b82, &mut ok);
-            (api.delete_shader)(vertex);
-            (api.delete_shader)(fragment);
-        }
-        if ok == 0 {
-            let log = read_log(program, api.program_log);
-            unsafe {
-                (api.delete_program)(program);
-            }
-            return Err(format!("Material program link failed: {log}"));
-        }
+        let program =
+            compile_gl_program(api, INSTANCED_MATERIAL_VERTEX, INSTANCED_MATERIAL_FRAGMENT)?;
         let mut uniforms = BTreeMap::new();
         for name in UNIFORMS {
             let c = CString::new(name).expect("static uniform name");
@@ -371,6 +317,75 @@ impl GlMaterialProgram {
             (self.api.use_program)(0);
         }
     }
+}
+
+/// Compile and link a program, cleaning up all intermediate objects on failure.
+pub(crate) fn compile_gl_program(
+    api: GlMaterialApi,
+    vertex_source: &str,
+    fragment_source: &str,
+) -> Result<u32, String> {
+    let error = unsafe { (api.get_error)() };
+    if error != 0 {
+        return Err(format!("Pending OpenGL error 0x{error:04x}"));
+    }
+    let compile = |kind, source: &str| -> Result<u32, String> {
+        let shader = unsafe { (api.create_shader)(kind) };
+        if shader == 0 {
+            return Err("OpenGL failed to create shader".into());
+        }
+        let ptr = source.as_ptr();
+        let length = i32::try_from(source.len()).map_err(|_| "Shader source too long")?;
+        let mut ok = 0;
+        unsafe {
+            (api.shader_source)(shader, 1, &ptr, &length);
+            (api.compile_shader)(shader);
+            (api.shader_iv)(shader, 0x8b81, &mut ok);
+        }
+        if ok == 0 {
+            let log = read_log(shader, api.shader_log);
+            unsafe {
+                (api.delete_shader)(shader);
+            }
+            return Err(format!("Shader compilation failed: {log}"));
+        }
+        Ok(shader)
+    };
+    let vertex = compile(0x8b31, vertex_source)?;
+    let fragment = match compile(0x8b30, fragment_source) {
+        Ok(shader) => shader,
+        Err(error) => {
+            unsafe {
+                (api.delete_shader)(vertex);
+            }
+            return Err(error);
+        }
+    };
+    let program = unsafe { (api.create_program)() };
+    if program == 0 {
+        unsafe {
+            (api.delete_shader)(vertex);
+            (api.delete_shader)(fragment);
+        }
+        return Err("OpenGL failed to create program".into());
+    }
+    let mut ok = 0;
+    unsafe {
+        (api.attach_shader)(program, vertex);
+        (api.attach_shader)(program, fragment);
+        (api.link_program)(program);
+        (api.program_iv)(program, 0x8b82, &mut ok);
+        (api.delete_shader)(vertex);
+        (api.delete_shader)(fragment);
+    }
+    if ok == 0 {
+        let log = read_log(program, api.program_log);
+        unsafe {
+            (api.delete_program)(program);
+        }
+        return Err(format!("Shader program link failed: {log}"));
+    }
+    Ok(program)
 }
 
 fn read_log(name: u32, get: unsafe extern "system" fn(u32, i32, *mut i32, *mut u8)) -> String {
