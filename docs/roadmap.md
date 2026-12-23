@@ -477,3 +477,5 @@ Dynamic collision queries are shared across player steps within each world tick.
 A typed client endpoint now connects command submission, snapshot reception and remote roster updates to the shared server.
 
 The Windows viewport caches validated world transforms for unchanged poses and hierarchy. Pose changes update affected descendants; structural changes rebuild the hierarchy.
+
+The core can scatter weighted vegetation species in deterministic global grid regions using slope and density masks. TerrainSurfaceIndex reuses terrain transforms for repeated sampling. Scene authoring and runtime vegetation streaming remain open.

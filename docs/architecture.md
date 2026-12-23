@@ -1495,3 +1495,7 @@ Live layer edits, undo and redo stage layer history and refresh the world before
 The world_layers_bench example compares atomic batches with individual layer toggles on independent synthetic cells. One Windows release run with 8 layers and 3 iterations took 3.677 ms in batches and 27.818 ms individually. Run cargo run -p gana_runtime --release --example world_layers_bench -- 8 3. Timings include synchronous file validation and vary by machine.
 
 The layer CLI supports enable-many and disable-many with comma-separated IDs. It validates the whole batch before writing the output.
+
+TerrainSurfaceIndex snapshots transforms for repeated terrain raycasts against an immutable scene. Vegetation scattering uses deterministic global grid sites, weighted species, minimum spacing, slope checks and a caller-supplied density mask. Adjacent regions agree at their borders. Spacing competition occurs before terrain sampling, so rejected sites can leave gaps.
+
+A synthetic Windows release run of terrain_sampling_bench with 16 terrains and 1,000 rays measured 1.630 ms for scene queries and 0.163 ms using a reused index. The indexed timing includes construction and result comparison. Repeat on representative terrain before generalizing.

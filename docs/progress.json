@@ -1931,6 +1931,16 @@
       {
         "name": "Vegetation placement",
         "checks": [
+          {
+            "name": "Generate deterministic chunk vegetation with density and slope masks",
+            "status": "done",
+            "evidence": "crates/gana_core/src/vegetation.rs#scatter_vegetation"
+          },
+          {
+            "name": "Sample terrain using cached transforms for vegetation placement",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_sampling.rs#TerrainSurfaceIndex"
+          },
             {
               "name": "Vary terrain scatter size and rotation reproducibly",
               "status": "done",

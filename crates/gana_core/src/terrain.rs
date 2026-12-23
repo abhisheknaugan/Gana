@@ -180,69 +180,8 @@ impl Scene {
         max_distance: f32,
         exclude: Option<u64>,
     ) -> Result<Option<TerrainHit>, String> {
-        let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
-        if !origin.iter().chain(&direction).all(|v| v.is_finite())
-            || !length.is_finite()
-            || length < 1e-8
-            || !max_distance.is_finite()
-            || max_distance < 0.
-        {
-            return Err("Invalid terrain ray".into());
-        }
-        let direction = direction.map(|v| v / length);
-        let transforms = self.world_transforms()?;
-        let mut best: Option<TerrainHit> = None;
-        for (object, world) in self.objects.iter().zip(transforms) {
-            if exclude == Some(object.id) {
-                continue;
-            }
-            let Some(field) = object.mesh.and_then(|id| self.terrain(id)) else {
-                continue;
-            };
-            let (Some(inverse), Some(normal_transform)) =
-                (world.inverse(), world.normal_transform())
-            else {
-                continue;
-            };
-            let Some(local) = field.raycast(inverse.point(origin), inverse.vector(direction))
-            else {
-                continue;
-            };
-            let position = world.point(local);
-            let distance = (0..3)
-                .map(|i| (position[i] - origin[i]) * direction[i])
-                .sum::<f32>();
-            if distance < 0.
-                || distance > max_distance
-                || best.is_some_and(|hit| distance >= hit.distance)
-            {
-                continue;
-            }
-            let (width, depth, spacing) = field.dimensions();
-            let x = local[0].clamp(
-                -((width - 1) as f32) * spacing * 0.5,
-                (width - 1) as f32 * spacing * 0.5,
-            );
-            let z = local[2].clamp(
-                -((depth - 1) as f32) * spacing * 0.5,
-                (depth - 1) as f32 * spacing * 0.5,
-            );
-            let Some((_, normal)) = field.surface_at(x, z) else {
-                continue;
-            };
-            let normal = normal_transform.vector(normal);
-            let length = normal.iter().map(|v| v * v).sum::<f32>().sqrt();
-            if !length.is_finite() || length < 1e-8 {
-                continue;
-            }
-            best = Some(TerrainHit {
-                object: object.id,
-                position,
-                normal: normal.map(|v| v / length),
-                distance,
-            });
-        }
-        Ok(best)
+        self.terrain_surface_index()?
+            .raycast(origin, direction, max_distance, exclude)
     }
 
     pub fn terrain(&self, mesh: u64) -> Option<&HeightField> {
@@ -907,6 +846,80 @@ impl HeightField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vegetation_scatter_uses_cached_terrain_and_density_mask() {
+        let field = HeightField::flat(33, 33, 1., 4.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(crate::MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(crate::SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Terrain".into(),
+            transform: crate::Transform::default(),
+        });
+        let index = scene.terrain_surface_index().unwrap();
+        let ray = [2., 20., 2.];
+        assert_eq!(
+            index.raycast(ray, [0., -1., 0.], 30., None).unwrap(),
+            scene
+                .terrain_raycast(ray, [0., -1., 0.], 30., None)
+                .unwrap()
+        );
+        let placements = index
+            .scatter(
+                crate::VegetationSettings {
+                    spacing: 2.,
+                    density: 1.,
+                    max_slope_degrees: 30.,
+                    seed: 7,
+                },
+                crate::VegetationRegion {
+                    min: [-4, -4],
+                    max: [4, 4],
+                },
+                &[crate::VegetationSpecies {
+                    id: 1,
+                    weight: 1.,
+                    scale: [1., 1.],
+                }],
+                20.,
+                -10.,
+                |x, _| if x < 0. { 1. } else { 0. },
+            )
+            .unwrap();
+        assert!(!placements.is_empty());
+        assert!(placements
+            .iter()
+            .all(|p| p.position[0] < 0. && (p.position[1] - 4.).abs() < 0.0001));
+        assert!(index
+            .scatter(
+                crate::VegetationSettings {
+                    spacing: 2.,
+                    density: 1.,
+                    max_slope_degrees: 30.,
+                    seed: 7
+                },
+                crate::VegetationRegion {
+                    min: [0, 0],
+                    max: [1, 1]
+                },
+                &[crate::VegetationSpecies {
+                    id: 1,
+                    weight: 1.,
+                    scale: [1., 1.]
+                }],
+                -10.,
+                20.,
+                |_, _| 1.,
+            )
+            .is_err());
+    }
 
     #[test]
     fn terrain_world_hits_follow_triangles_and_transforms() {

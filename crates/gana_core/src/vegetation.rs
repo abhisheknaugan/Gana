@@ -1,0 +1,304 @@
+//! Deterministic, chunk-independent vegetation placement on sampled terrain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VegetationRegion {
+    /// Inclusive global grid coordinates.
+    pub min: [i32; 2],
+    /// Exclusive global grid coordinates.
+    pub max: [i32; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegetationSpecies {
+    pub id: u32,
+    pub weight: f64,
+    pub scale: [f64; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegetationSettings {
+    /// Minimum horizontal spacing in world units.
+    pub spacing: f64,
+    /// Fraction of candidate grid sites considered before spacing and terrain tests.
+    pub density: f64,
+    pub max_slope_degrees: f64,
+    pub seed: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegetationSurface {
+    pub height: f64,
+    pub normal: [f64; 3],
+    /// Local density mask in the range zero to one.
+    pub density: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegetationInstance {
+    pub species: u32,
+    pub position: [f64; 3],
+    pub yaw_degrees: f64,
+    pub scale: f64,
+}
+
+const MAX_CANDIDATES: i64 = 1_000_000;
+
+fn mix(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+    x ^ (x >> 31)
+}
+
+fn hash(seed: u64, x: i64, z: i64, salt: u64) -> u64 {
+    mix(seed ^ mix(x as u64) ^ mix((z as u64).wrapping_add(0x9e3779b97f4a7c15)) ^ salt)
+}
+
+fn unit(value: u64) -> f64 {
+    (value >> 11) as f64 / 9_007_199_254_740_992.
+}
+
+fn site(settings: &VegetationSettings, x: i64, z: i64) -> Option<(f64, f64, u64)> {
+    if unit(hash(settings.seed, x, z, 0)) >= settings.density {
+        return None;
+    }
+    let px = (x as f64 + unit(hash(settings.seed, x, z, 1))) * settings.spacing;
+    let pz = (z as f64 + unit(hash(settings.seed, x, z, 2))) * settings.spacing;
+    Some((px, pz, hash(settings.seed, x, z, 3)))
+}
+
+/// Generate placements for a region. Neighbor sites outside the region participate
+/// in spacing checks, so adjacent regions produce the same result as a single region.
+/// Surface sampling is called only for spacing winners. Rejected terrain can leave
+/// empty space because neighboring sites compete before terrain sampling.
+pub fn scatter_vegetation(
+    settings: VegetationSettings,
+    region: VegetationRegion,
+    species: &[VegetationSpecies],
+    mut surface: impl FnMut(f64, f64) -> Result<Option<VegetationSurface>, String>,
+) -> Result<Vec<VegetationInstance>, String> {
+    use std::collections::BTreeSet;
+    if !settings.spacing.is_finite()
+        || !(0.01..=10_000.).contains(&settings.spacing)
+        || !settings.density.is_finite()
+        || !(0. ..=1.).contains(&settings.density)
+        || !settings.max_slope_degrees.is_finite()
+        || !(0. ..=90.).contains(&settings.max_slope_degrees)
+        || species.is_empty()
+        || species.len() > 64
+    {
+        return Err("Invalid vegetation settings".into());
+    }
+    let mut ids = BTreeSet::new();
+    let mut total_weight = 0.;
+    for item in species {
+        if item.id == 0
+            || !ids.insert(item.id)
+            || !item.weight.is_finite()
+            || item.weight <= 0.
+            || !item.scale.iter().all(|v| v.is_finite())
+            || item.scale[0] <= 0.
+            || item.scale[1] < item.scale[0]
+        {
+            return Err("Invalid vegetation species".into());
+        }
+        total_weight += item.weight;
+    }
+    if !total_weight.is_finite() {
+        return Err("Vegetation weight overflow".into());
+    }
+    let width = i64::from(region.max[0]) - i64::from(region.min[0]);
+    let depth = i64::from(region.max[1]) - i64::from(region.min[1]);
+    if width < 0 || depth < 0 || width.checked_mul(depth).is_none_or(|n| n > MAX_CANDIDATES) {
+        return Err("Invalid or excessive vegetation region".into());
+    }
+    if width == 0 || depth == 0 {
+        return Ok(Vec::new());
+    }
+    let min_y = settings.max_slope_degrees.to_radians().cos();
+    let mut result = Vec::new();
+    for z in i64::from(region.min[1])..i64::from(region.max[1]) {
+        for x in i64::from(region.min[0])..i64::from(region.max[0]) {
+            let Some((px, pz, priority)) = site(&settings, x, z) else {
+                continue;
+            };
+            let mut wins = true;
+            'neighbors: for nz in z - 2..=z + 2 {
+                for nx in x - 2..=x + 2 {
+                    if (nx, nz) == (x, z) {
+                        continue;
+                    }
+                    if let Some((qx, qz, other)) = site(&settings, nx, nz) {
+                        if (other, nx, nz) > (priority, x, z)
+                            && (px - qx).hypot(pz - qz) < settings.spacing
+                        {
+                            wins = false;
+                            break 'neighbors;
+                        }
+                    }
+                }
+            }
+            if !wins {
+                continue;
+            }
+            let Some(hit) = surface(px, pz)? else {
+                continue;
+            };
+            if !hit.height.is_finite()
+                || !hit.normal.iter().all(|v| v.is_finite())
+                || !hit.density.is_finite()
+                || !(0. ..=1.).contains(&hit.density)
+            {
+                return Err("Invalid vegetation surface".into());
+            }
+            let length = hit.normal[0].hypot(hit.normal[1]).hypot(hit.normal[2]);
+            if !length.is_finite() || length <= 0. {
+                return Err("Invalid vegetation normal".into());
+            }
+            if hit.normal[1] / length + 1e-12 < min_y
+                || unit(hash(settings.seed, x, z, 4)) >= hit.density
+            {
+                continue;
+            }
+            let mut choice = unit(hash(settings.seed, x, z, 5)) * total_weight;
+            let mut selected = species.last().unwrap();
+            for item in species {
+                if choice < item.weight {
+                    selected = item;
+                    break;
+                }
+                choice -= item.weight;
+            }
+            let scale = selected.scale[0]
+                + (selected.scale[1] - selected.scale[0]) * unit(hash(settings.seed, x, z, 6));
+            result.push(VegetationInstance {
+                species: selected.id,
+                position: [px, hit.height, pz],
+                yaw_degrees: 360. * unit(hash(settings.seed, x, z, 7)),
+                scale,
+            });
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> VegetationSettings {
+        VegetationSettings {
+            spacing: 2.,
+            density: 0.9,
+            max_slope_degrees: 35.,
+            seed: 42,
+        }
+    }
+    fn species() -> [VegetationSpecies; 2] {
+        [
+            VegetationSpecies {
+                id: 1,
+                weight: 3.,
+                scale: [0.8, 1.2],
+            },
+            VegetationSpecies {
+                id: 2,
+                weight: 1.,
+                scale: [1., 2.],
+            },
+        ]
+    }
+    fn flat(_: f64, _: f64) -> Result<Option<VegetationSurface>, String> {
+        Ok(Some(VegetationSurface {
+            height: 5.,
+            normal: [0., 1., 0.],
+            density: 1.,
+        }))
+    }
+
+    #[test]
+    fn chunks_match_and_spacing_is_respected() {
+        let region = |min, max| VegetationRegion { min, max };
+        let all =
+            scatter_vegetation(settings(), region([-8, -6], [8, 6]), &species(), flat).unwrap();
+        let left =
+            scatter_vegetation(settings(), region([-8, -6], [0, 6]), &species(), flat).unwrap();
+        let right =
+            scatter_vegetation(settings(), region([0, -6], [8, 6]), &species(), flat).unwrap();
+        assert!(!all.is_empty());
+        let mut joined = left;
+        joined.extend(right);
+        for item in &all {
+            assert!(joined.contains(item));
+        }
+        assert_eq!(all.len(), joined.len());
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert!(
+                    (a.position[0] - b.position[0]).hypot(a.position[2] - b.position[2])
+                        >= settings().spacing
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn masks_slopes_and_invalid_inputs_are_handled() {
+        let region = VegetationRegion {
+            min: [0, 0],
+            max: [10, 10],
+        };
+        let steep = |_, _| {
+            Ok(Some(VegetationSurface {
+                height: 0.,
+                normal: [1., 0., 0.],
+                density: 1.,
+            }))
+        };
+        assert!(scatter_vegetation(settings(), region, &species(), steep)
+            .unwrap()
+            .is_empty());
+        let masked = |_, _| {
+            Ok(Some(VegetationSurface {
+                height: 0.,
+                normal: [0., 1., 0.],
+                density: 0.,
+            }))
+        };
+        assert!(scatter_vegetation(settings(), region, &species(), masked)
+            .unwrap()
+            .is_empty());
+        assert!(scatter_vegetation(
+            VegetationSettings {
+                spacing: f64::NAN,
+                ..settings()
+            },
+            region,
+            &species(),
+            flat
+        )
+        .is_err());
+        assert!(
+            scatter_vegetation(settings(), region, &[species()[0], species()[0]], flat).is_err()
+        );
+        assert!(scatter_vegetation(
+            settings(),
+            VegetationRegion {
+                min: [i32::MIN; 2],
+                max: [i32::MAX; 2]
+            },
+            &species(),
+            flat
+        )
+        .is_err());
+        assert!(scatter_vegetation(
+            settings(),
+            VegetationRegion {
+                min: [0, i32::MIN],
+                max: [0, i32::MAX]
+            },
+            &species(),
+            flat
+        )
+        .unwrap()
+        .is_empty());
+    }
+}

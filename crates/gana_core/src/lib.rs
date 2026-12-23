@@ -32,7 +32,9 @@ mod skeleton;
 mod sources;
 mod surface_motion;
 mod terrain;
+mod terrain_sampling;
 mod texture;
+mod vegetation;
 mod water;
 mod world_catalog;
 mod world_cells;
@@ -79,7 +81,12 @@ pub use terrain::{
     TerrainChunkUpdate, TerrainHit, TerrainNoise, TerrainRenderCache, TerrainSurface,
     TERRAIN_LAYER_COLORS,
 };
+pub use terrain_sampling::TerrainSurfaceIndex;
 pub use texture::{Texture, TextureUsage, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
+pub use vegetation::{
+    scatter_vegetation, VegetationInstance, VegetationRegion, VegetationSettings,
+    VegetationSpecies, VegetationSurface,
+};
 pub use water::{water_mesh, water_mesh_id, water_wave_mesh, WaterHit, WaterSurfaceIndex};
 pub use world_catalog::WorldCellCatalog;
 pub use world_cells::WorldSceneCells;
