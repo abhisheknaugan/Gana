@@ -1321,3 +1321,5 @@ BehaviorCheckpoint retains tree execution state in memory and only restores agai
 Behavior checkpoints can be exchanged as bounded versioned documents. Loading validates node state and retains the authored definition for restore matching.
 
 BehaviorLod can capture and restore individual entity checkpoints without changing their scheduling tier or position. Gameplay action state remains the caller's responsibility.
+
+GraphBehaviorContext reads named conditions from visual script numeric variables and delegates other callbacks. It can wrap a perception behavior context.

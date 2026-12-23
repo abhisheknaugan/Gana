@@ -3889,6 +3889,11 @@
         "name": "Behavior trees",
         "checks": [
           {
+            "name": "Drive behavior conditions from visual script variables",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior_graph.rs#visual_script_variables_drive_behavior_conditions"
+          },
+          {
             "name": "Restore checkpoints for scheduled entities",
             "status": "done",
             "evidence": "crates/gana_runtime/src/behavior_lod.rs#scheduled_tree_restores_its_checkpoint"
