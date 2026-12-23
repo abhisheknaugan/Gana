@@ -1421,3 +1421,5 @@ Independent world change sets can be merged after validating the underlying cell
 World change audits collect errors for every modified cell, including unknown cells, without changing the base world.
 
 A streamed world can explicitly replace persistent changes, validating affected cells before refreshing residents. Pending loads from the previous change set are discarded. The operation reads changed files on the calling thread.
+
+Streaming tests cover disk changes during replacement and cancellation of pending loads from an older change set.

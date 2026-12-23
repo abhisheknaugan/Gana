@@ -539,7 +539,56 @@ mod tests {
                 .transform,
             moved
         );
+        let disk = WorldBundle::open(&root).unwrap();
+        let mut edited = disk.store.load(first).unwrap();
+        edited
+            .objects
+            .iter_mut()
+            .find(|o| o.id == 1)
+            .unwrap()
+            .transform
+            .position[1] = 9.;
+        disk.store.save(first, &edited).unwrap();
+        assert!(world.replace_changes(WorldChanges::default()).is_err());
+        assert_eq!(
+            world.cells()[&first]
+                .objects
+                .iter()
+                .find(|o| o.id == 1)
+                .unwrap()
+                .transform,
+            moved
+        );
+        disk.store.save(first, &base).unwrap();
         world.shutdown().unwrap();
+
+        let bundle = WorldBundle::open(&root).unwrap();
+        let config = StreamConfig {
+            load_distance: 0.,
+            unload_distance: 0.,
+            max_resident: 1,
+            max_in_flight: 1,
+        };
+        let mut pending = StreamedWorld::with_changes(bundle, config, changes).unwrap();
+        pending.update([1., 1.]).unwrap();
+        pending.replace_changes(WorldChanges::default()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !pending.cells().contains_key(&first) {
+            assert!(pending.update([1., 1.]).unwrap().failed.is_empty());
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            pending.cells()[&first]
+                .objects
+                .iter()
+                .find(|o| o.id == 1)
+                .unwrap()
+                .transform,
+            base.objects.iter().find(|o| o.id == 1).unwrap().transform
+        );
+        assert!(pending.stream_metrics().cancelled >= 1);
+        pending.shutdown().unwrap();
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
