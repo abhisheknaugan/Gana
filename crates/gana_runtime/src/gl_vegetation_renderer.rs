@@ -1,0 +1,93 @@
+//! OpenGL presentation of saved scene vegetation.
+use crate::{
+    GlDrawApi, GlDrawStats, GlInstanceApi, GlInstanceDevice, GlInstancedDraw, GlMeshDevice,
+    InstancePresentation, MeshSyncStats, PlaySession, SceneMeshCache, VegetationUpdate,
+};
+use gana_core::{Mesh, Scene};
+
+#[derive(Debug)]
+pub struct GlVegetationFrame {
+    pub streaming: VegetationUpdate,
+    pub meshes: MeshSyncStats,
+    pub draws: GlDrawStats,
+}
+
+/// Owns the GPU resources and upload history for vegetation presentation.
+/// The caller supplies the material shader and texture binding policy.
+pub struct GlVegetationRenderer {
+    meshes: SceneMeshCache<GlMeshDevice>,
+    instances: InstancePresentation<GlInstanceDevice>,
+    draw: GlInstancedDraw,
+}
+
+impl GlVegetationRenderer {
+    /// # Safety
+    /// Both APIs must refer to the same context, kept current on this thread
+    /// during all operations and destruction.
+    pub unsafe fn new(
+        buffers: GlInstanceApi,
+        draws: GlDrawApi,
+        mesh_budget: usize,
+        instance_budget: usize,
+    ) -> Result<Self, String> {
+        let draw = unsafe { GlInstancedDraw::new(draws)? };
+        Ok(Self {
+            meshes: SceneMeshCache::new(unsafe { GlMeshDevice::new(buffers, mesh_budget) }),
+            instances: InstancePresentation::new(unsafe {
+                GlInstanceDevice::new(buffers, instance_budget)
+            }),
+            draw,
+        })
+    }
+
+    /// Prepare, upload and draw the session's saved vegetation. Material
+    /// callbacks receive the source mesh for resolving texture references.
+    pub fn render(
+        &mut self,
+        session: &mut PlaySession,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+        bind_material: impl FnMut(u64, &Mesh, crate::RenderSurface) -> Result<(), String>,
+    ) -> Result<Option<GlVegetationFrame>, String> {
+        let Some(frame) = session.prepare_vegetation_batches(observers, density)? else {
+            self.release()?;
+            return Ok(None);
+        };
+        self.draw_frame(session.scene(), frame, bind_material)
+            .map(Some)
+    }
+
+    fn draw_frame(
+        &mut self,
+        scene: &Scene,
+        frame: crate::SceneVegetationBatches,
+        mut bind_material: impl FnMut(u64, &Mesh, crate::RenderSurface) -> Result<(), String>,
+    ) -> Result<GlVegetationFrame, String> {
+        let meshes = self
+            .meshes
+            .sync(scene, frame.batches.iter().map(|b| b.mesh))?;
+        self.instances.submit(&frame.batches)?;
+        let draws = self.draw.draw_batches(
+            self.meshes.device(),
+            self.instances.device(),
+            &frame.batches,
+            |key, range, material| {
+                let mesh = &scene.asset(key.mesh).ok_or("Missing vegetation mesh")?.mesh;
+                let surface = crate::resolve_render_surface(mesh, range.material, material);
+                bind_material(key.mesh, mesh, surface)
+            },
+        )?;
+        Ok(GlVegetationFrame {
+            streaming: frame.streaming,
+            meshes,
+            draws,
+        })
+    }
+
+    /// Release resources while the context is still current.
+    pub fn release(&mut self) -> Result<(), String> {
+        self.instances.release()?;
+        self.meshes.clear();
+        Ok(())
+    }
+}

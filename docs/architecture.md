@@ -1579,3 +1579,5 @@ SceneMeshCache retains immutable mesh sources and reuses uploaded buffers. It va
 PlaySession can build vegetation presentation batches without advancing a device upload history. This allows separate renderers to track their own buffers.
 
 InstancePresentation owns one device and its upload history. Failed writes force a resync and release can be retried.
+
+GlVegetationRenderer owns mesh and instance resources, prepares session vegetation, uploads changed data and draws material ranges. Shader and texture binding are supplied by the caller.
