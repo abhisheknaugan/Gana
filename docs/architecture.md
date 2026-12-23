@@ -1583,3 +1583,5 @@ InstancePresentation owns one device and its upload history. Failed writes force
 GlVegetationRenderer owns mesh and instance resources, prepares session vegetation, uploads changed data and draws material ranges. Shader and texture binding are supplied by the caller.
 
 The WGL draw smoke now creates a saved vegetation scene, renders it through GlVegetationRenderer, checks pixels and verifies mesh reuse on the next frame.
+
+SceneMeshCache can retain a configured set of mesh IDs. The vegetation renderer evicts meshes from prior scenes before new allocations, while keeping currently configured species across visibility changes.

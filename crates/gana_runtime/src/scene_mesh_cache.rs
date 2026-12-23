@@ -101,6 +101,22 @@ impl<D: MeshBufferDevice> SceneMeshCache<D> {
         }
     }
 
+    /// Evict meshes outside the retained set before allocating new resources.
+    pub fn retain(&mut self, ids: impl IntoIterator<Item = u64>) -> usize {
+        let keep: BTreeSet<_> = ids.into_iter().collect();
+        let removed: Vec<_> = self
+            .sources
+            .keys()
+            .copied()
+            .filter(|id| !keep.contains(id))
+            .collect();
+        let count = removed.len();
+        for id in removed {
+            self.evict(id);
+        }
+        count
+    }
+
     pub fn clear(&mut self) {
         for id in self.sources.keys().copied() {
             self.device.remove_mesh(id);
@@ -148,6 +164,17 @@ mod tests {
         }
         ids.sort();
         (scene, ids)
+    }
+
+    #[test]
+    fn retain_evicts_only_unreferenced_meshes() {
+        let (scene, ids) = scene();
+        let mut cache = SceneMeshCache::new(Device::default());
+        cache.sync(&scene, ids).unwrap();
+        assert_eq!(cache.retain([ids[1], ids[1]]), 1);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.device().removed, [ids[0]]);
+        assert_eq!(cache.sync(&scene, [ids[1]]).unwrap().reused, 1);
     }
 
     #[test]

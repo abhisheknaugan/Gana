@@ -63,6 +63,14 @@ impl GlVegetationRenderer {
         frame: crate::SceneVegetationBatches,
         mut bind_material: impl FnMut(u64, &Mesh, crate::RenderSurface) -> Result<(), String>,
     ) -> Result<GlVegetationFrame, String> {
+        // Retain configured species across visibility changes, and release
+        // meshes belonging to previous scenes before allocating replacements.
+        self.meshes.retain(
+            scene
+                .vegetation_mesh_bindings
+                .iter()
+                .map(|binding| binding.mesh),
+        );
         let meshes = self
             .meshes
             .sync(scene, frame.batches.iter().map(|b| b.mesh))?;
