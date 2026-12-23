@@ -334,3 +334,5 @@ Use MultiplayerServer::peer_stats to inspect a connected player's packet counts,
 Bind MultiplayerClient with the verified server address and session ID, queue sequenced commands, and call poll with monotonic time. Use its roster for remote poses.
 
 After reconnecting, create a fresh client and restart command sequences at one.
+
+Use send_predicted with the shared movement step to queue the same quantized input that the local prediction buffer records. Reconcile newer snapshots through PlayerPrediction.

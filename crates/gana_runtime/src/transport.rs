@@ -200,11 +200,15 @@ impl DatagramPeer {
         Ok(())
     }
     pub fn queue_unreliable(&mut self, data: &[u8]) -> Result<(), String> {
-        if self.failed || data.len() > MAX_PAYLOAD || self.unreliable.len() >= WINDOW {
+        if !self.unreliable_available() || data.len() > MAX_PAYLOAD {
             return Err("Unreliable send queue unavailable".into());
         }
         self.unreliable.push_back(data.to_vec());
         Ok(())
+    }
+    /// Whether another best-effort message can be queued.
+    pub fn unreliable_available(&self) -> bool {
+        !self.failed && self.unreliable.len() < WINDOW
     }
     fn time(&mut self, now: f64) -> Result<(), String> {
         if !now.is_finite() || now < 0. || self.last_time.is_some_and(|t| now < t) {

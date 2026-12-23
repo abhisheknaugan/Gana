@@ -1,6 +1,7 @@
 use crate::{
-    DatagramPeer, DatagramSocket, Delivery, NetworkStats, PlayerCommand, PlayerSnapshot,
-    RemotePlayerBatch, RemoteRoster, RemoteRosterEvent,
+    Character, DatagramPeer, DatagramSocket, Delivery, InputFrame, NetworkInput, NetworkStats,
+    PlayerCommand, PlayerPrediction, PlayerSnapshot, RemotePlayerBatch, RemoteRoster,
+    RemoteRosterEvent,
 };
 use std::net::SocketAddr;
 
@@ -54,6 +55,30 @@ impl MultiplayerClient {
     /// Queue a best-effort command. Sequence numbers are assigned by the caller.
     pub fn send_command(&mut self, command: PlayerCommand) -> Result<(), String> {
         self.transport.queue_unreliable(&command.encode()?)
+    }
+
+    /// Predict a quantized input and queue its matching command atomically.
+    /// The step must use the same movement rules as the server.
+    pub fn send_predicted(
+        &mut self,
+        prediction: &mut PlayerPrediction,
+        frame: InputFrame,
+        yaw: f32,
+        pitch: f32,
+        step: impl FnOnce(&Character, &InputFrame) -> Result<Character, String>,
+    ) -> Result<NetworkInput, String> {
+        PlayerCommand {
+            input: NetworkInput { sequence: 1, frame },
+            yaw,
+            pitch,
+        }
+        .encode()?;
+        if !self.transport.unreliable_available() {
+            return Err("Unreliable send queue unavailable".into());
+        }
+        let input = prediction.predict(frame, step)?;
+        self.send_command(PlayerCommand { input, yaw, pitch })?;
+        Ok(input)
     }
 
     /// Receive bounded traffic, apply roster events and flush outgoing packets.
@@ -117,6 +142,46 @@ mod tests {
     use crate::{InputFrame, MultiplayerServer, NetworkInput, PlayerId, SessionSettings};
     use gana_core::Scene;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn predicted_commands_preserve_history_when_queue_or_view_is_invalid() {
+        let mut client = MultiplayerClient::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            "127.0.0.1:9".parse().unwrap(),
+            42,
+            8,
+            0.1,
+        )
+        .unwrap();
+        let mut prediction = PlayerPrediction::new(Character::new([0.; 3]).unwrap(), 8).unwrap();
+        let step = |character: &Character, _: &InputFrame| Ok(character.clone());
+        assert!(client
+            .send_predicted(&mut prediction, InputFrame::default(), f32::NAN, 0., step)
+            .is_err());
+        assert_eq!(prediction.pending(), 0);
+        assert!(client
+            .send_predicted(&mut prediction, InputFrame::default(), 0., 0., |_, _| Err(
+                "step failed".into()
+            ))
+            .is_err());
+        assert_eq!(prediction.pending(), 0);
+        let input = client
+            .send_predicted(&mut prediction, InputFrame::default(), 0., 0., step)
+            .unwrap();
+        assert_eq!(input.sequence, 1);
+        let command = PlayerCommand {
+            input,
+            yaw: 0.,
+            pitch: 0.,
+        };
+        for _ in 0..255 {
+            client.send_command(command).unwrap();
+        }
+        assert!(client
+            .send_predicted(&mut prediction, InputFrame::default(), 0., 0., step)
+            .is_err());
+        assert_eq!(prediction.pending(), 1);
+    }
 
     #[test]
     fn client_routes_commands_snapshots_and_remote_rosters() {
