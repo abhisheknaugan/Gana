@@ -79,7 +79,7 @@ impl Character {
     }
 
     pub fn step(&mut self, scene: &Scene, input: InputFrame, dt: f32) -> Result<(), String> {
-        self.step_internal(scene, CharacterQueries::default(), input, dt)
+        self.step_internal(scene, CharacterQueries::default(), input, dt, None)
     }
 
     pub fn step_with_colliders(
@@ -97,6 +97,35 @@ impl Character {
             },
             input,
             dt,
+            None,
+        )
+    }
+
+    /// Step using a world-space horizontal displacement, such as extracted animation motion.
+    /// Gravity and jumping still control vertical movement. Rotation remains caller-owned.
+    pub fn step_with_displacement(
+        &mut self,
+        scene: &Scene,
+        colliders: Option<&CollisionWorld>,
+        displacement: [f32; 2],
+        jump_pressed: bool,
+        dt: f32,
+    ) -> Result<(), String> {
+        if !displacement.iter().all(|v| v.is_finite()) {
+            return Err("Invalid character displacement".into());
+        }
+        self.step_internal(
+            scene,
+            CharacterQueries {
+                colliders,
+                ..Default::default()
+            },
+            InputFrame {
+                jump_pressed,
+                ..Default::default()
+            },
+            dt,
+            Some(displacement),
         )
     }
 
@@ -107,7 +136,7 @@ impl Character {
         input: InputFrame,
         dt: f32,
     ) -> Result<(), String> {
-        self.step_internal(scene, queries, input, dt)
+        self.step_internal(scene, queries, input, dt, None)
     }
 
     fn step_internal(
@@ -116,6 +145,7 @@ impl Character {
         queries: CharacterQueries<'_>,
         input: InputFrame,
         dt: f32,
+        displacement: Option<[f32; 2]>,
     ) -> Result<(), String> {
         let CharacterQueries {
             colliders,
@@ -144,10 +174,14 @@ impl Character {
         }
         let [x, y, z] = self.position;
         let length = input.movement[0].hypot(input.movement[1]).max(1.);
-        let (mut nx, mut nz) = (
-            x + input.movement[0] / length * c.speed * dt,
-            z + input.movement[1] / length * c.speed * dt,
-        );
+        let [dx, dz] = displacement.unwrap_or([
+            input.movement[0] / length * c.speed * dt,
+            input.movement[1] / length * c.speed * dt,
+        ]);
+        let (mut nx, mut nz) = (x + dx, z + dz);
+        if !nx.is_finite() || !nz.is_finite() || !dx.hypot(dz).is_finite() {
+            return Err("Character position overflow".into());
+        }
         let half = [c.radius, c.height * 0.5, c.radius];
         let cast = |center, direction, distance| -> Result<Option<crate::BoxCastHit>, String> {
             let a = match colliders {
@@ -353,6 +387,46 @@ mod tests {
         let before = c.clone();
         assert!(c.step(&scene, InputFrame::default(), f32::NAN).is_err());
         assert_eq!(c, before);
+    }
+
+    #[test]
+    fn authored_displacement_uses_collision_and_preserves_state_on_error() {
+        use crate::BoxCollider;
+        let mut scene = terrain();
+        scene.objects.push(SceneObject {
+            id: 2,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Wall".into(),
+            transform: Transform {
+                position: [1.5, 1., 0.],
+                ..Default::default()
+            },
+        });
+        let mut world = CollisionWorld::default();
+        world
+            .sync(
+                &scene,
+                &[BoxCollider {
+                    object: 2,
+                    half_extents: [0.25, 1., 2.],
+                    trigger: false,
+                    body: None,
+                }],
+            )
+            .unwrap();
+        let mut character = Character::new([0., 0., 0.]).unwrap();
+        character
+            .step_with_displacement(&scene, Some(&world), [2., 0.], false, 1. / 60.)
+            .unwrap();
+        assert!(character.position[0] > 0.9 && character.position[0] <= 1.001);
+        assert!(character.grounded);
+        let before = character.clone();
+        assert!(character
+            .step_with_displacement(&scene, Some(&world), [f32::NAN, 0.], false, 1. / 60.)
+            .is_err());
+        assert_eq!(character, before);
     }
 
     #[test]

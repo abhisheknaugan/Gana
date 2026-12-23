@@ -1079,3 +1079,5 @@ AnimationPlayer::sample_in_place holds the selected root's translation and rotat
 Stationary root motion requests return exact identity after validating the sample, avoiding accumulated floating-point drift when playback is paused.
 
 AnimationMachine::sample_in_place removes each clip's root travel before blending poses, preserving authored root origins across transitions.
+
+Character::step_with_displacement accepts world-space horizontal motion for animation-driven locomotion. It uses the existing collision, slope and gravity handling. The caller converts root motion to world space and owns rotation.
