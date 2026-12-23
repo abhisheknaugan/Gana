@@ -1523,3 +1523,5 @@ VegetationRenderCache prepares visible batches and incremental upload requests t
 Scene format 46 embeds an optional validated vegetation profile. Older scenes load without one. VegetationStream::from_scene constructs the CPU stream from the saved profile using caller-selected residency limits. Species-to-mesh bindings and graphics submission remain separate.
 
 Scene format 47 adds species-to-mesh bindings. Scene load and save validate species references, mesh existence and duplicates. VegetationRenderCache::prepare_scene uses the saved bindings with the mesh materials. Profiles may omit bindings for externally supplied rendering configurations.
+
+SceneVegetation coordinates budgeted streaming against cached terrain collision surfaces and prepares render frames from saved bindings. PlaySession exposes explicit presentation updates so vegetation work stays outside fixed-step simulation. Graphics submission remains the caller's responsibility.

@@ -3277,6 +3277,16 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Prepare scene vegetation in play sessions using cached terrain",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_vegetation.rs#play_session_prepares_saved_vegetation_without_advancing_simulation"
+          },
+          {
+            "name": "Sample cached terrain for vegetation streaming",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/vegetation_stream.rs#collision_surfaces_match_indexed_terrain_sampling"
+          },
+          {
             "name": "Persist and validate vegetation mesh bindings",
             "status": "done",
             "evidence": "crates/gana_core/src/scene_io.rs#vegetation_mesh_bindings_round_trip_and_validate_references"

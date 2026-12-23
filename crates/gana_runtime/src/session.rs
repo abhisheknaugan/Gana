@@ -41,6 +41,7 @@ pub struct PlaySession {
     dynamic_overlaps: HashSet<(u64, u64)>,
     trigger_events: Vec<TriggerEvent>,
     terrain: TerrainCollision,
+    vegetation: Option<crate::SceneVegetation>,
     mesh_collision: crate::MeshCollision,
     graph: Option<(Program, GraphState)>,
     behaviors: Option<crate::SceneBehaviorRuntime>,
@@ -87,6 +88,10 @@ impl PlaySession {
             dynamic_overlaps: HashSet::new(),
             trigger_events: Vec::new(),
             terrain: TerrainCollision::new(scene)?,
+            vegetation: crate::SceneVegetation::from_scene(
+                scene,
+                crate::SceneVegetationConfig::default(),
+            )?,
             mesh_collision: crate::MeshCollision::default(),
             graph: None,
             behaviors: None,
@@ -242,6 +247,26 @@ impl PlaySession {
                 .scene
                 .water_wave_at(point, self.water_seconds(), &self.water_waves),
         }
+    }
+
+    /// Prepare a presentation frame from the session's cached terrain. This
+    /// does not advance simulation or submit graphics commands.
+    pub fn prepare_vegetation(
+        &mut self,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+    ) -> Result<Option<crate::SceneVegetationFrame>, String> {
+        self.vegetation
+            .as_mut()
+            .map(|vegetation| vegetation.update(&self.scene, &self.terrain, observers, density))
+            .transpose()
+    }
+
+    /// Release tracked vegetation buffers before disposing of the graphics consumer.
+    pub fn release_vegetation(&mut self) -> Vec<crate::InstanceBufferUpdate> {
+        self.vegetation
+            .as_mut()
+            .map_or_else(Vec::new, |v| v.release())
     }
 
     pub fn scene(&self) -> &Scene {

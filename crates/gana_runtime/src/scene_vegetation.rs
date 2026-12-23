@@ -1,0 +1,228 @@
+//! Scene-configured CPU vegetation streaming and render preparation.
+use crate::{
+    InstanceBufferUpdate, TerrainCollision, VegetationRenderCache, VegetationRenderFrame,
+    VegetationStream, VegetationUpdate,
+};
+use gana_core::Scene;
+
+/// Bounds on CPU residency, generation and render batch size.
+#[derive(Clone, Copy, Debug)]
+pub struct SceneVegetationConfig {
+    pub sites_per_chunk: i32,
+    pub max_chunks: usize,
+    pub loads_per_update: usize,
+    pub instances_per_batch: usize,
+}
+
+impl Default for SceneVegetationConfig {
+    fn default() -> Self {
+        Self {
+            sites_per_chunk: 16,
+            max_chunks: 256,
+            loads_per_update: 2,
+            instances_per_batch: 65_535,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct SceneVegetationFrame {
+    pub streaming: VegetationUpdate,
+    pub rendering: VegetationRenderFrame,
+}
+
+/// Owns vegetation CPU state independently of the graphics device.
+/// Call update at the desired presentation rate, outside fixed-step simulation.
+pub struct SceneVegetation {
+    stream: VegetationStream,
+    render: VegetationRenderCache,
+    config: SceneVegetationConfig,
+}
+
+impl SceneVegetation {
+    /// A scene without a vegetation profile needs no controller.
+    pub fn from_scene(
+        scene: &Scene,
+        config: SceneVegetationConfig,
+    ) -> Result<Option<Self>, String> {
+        if !(1..=4096).contains(&config.loads_per_update) || config.instances_per_batch == 0 {
+            return Err("Invalid scene vegetation budget".into());
+        }
+        scene.validate_vegetation_bindings()?;
+        Ok(
+            VegetationStream::from_scene(scene, config.sites_per_chunk, config.max_chunks)?.map(
+                |stream| Self {
+                    stream,
+                    render: VegetationRenderCache::default(),
+                    config,
+                },
+            ),
+        )
+    }
+
+    pub fn stream(&self) -> &VegetationStream {
+        &self.stream
+    }
+
+    /// Sample cached terrain, then prepare visible instances and upload requests.
+    /// A failed render preparation can be retried without advancing upload history.
+    pub fn update(
+        &mut self,
+        scene: &Scene,
+        terrain: &TerrainCollision,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+    ) -> Result<SceneVegetationFrame, String> {
+        scene.validate_vegetation_bindings()?;
+        let profile = self.stream.profile()?;
+        if scene.vegetation_profile.as_ref() != Some(&profile) {
+            return Err("Scene vegetation profile changed; rebuild the controller".into());
+        }
+        if profile.species().iter().any(|species| {
+            !scene
+                .vegetation_mesh_bindings
+                .iter()
+                .any(|binding| binding.species == species.id)
+        }) {
+            return Err("Missing scene vegetation mesh binding".into());
+        }
+        let streaming = self.stream.update_collision_budgeted(
+            observers,
+            self.config.loads_per_update,
+            terrain,
+            density,
+        )?;
+        let rendering = self.render.prepare_scene(
+            &self.stream,
+            scene,
+            observers,
+            self.config.instances_per_batch,
+        )?;
+        Ok(SceneVegetationFrame {
+            streaming,
+            rendering,
+        })
+    }
+
+    pub fn invalidate_bounds(
+        &mut self,
+        min: [f64; 2],
+        max: [f64; 2],
+    ) -> Result<Vec<[i32; 2]>, String> {
+        self.stream.invalidate_bounds(min, max)
+    }
+
+    /// Return buffer removals to the graphics consumer.
+    pub fn release(&mut self) -> Vec<InstanceBufferUpdate> {
+        self.render.release()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::{
+        HeightField, Mesh, MeshAsset, SceneObject, TerrainAsset, Transform, VegetationLod,
+        VegetationMeshBinding, VegetationProfile, VegetationSettings, VegetationSpecies,
+    };
+
+    fn scene() -> Scene {
+        let mut scene = Scene::default();
+        let field = HeightField::flat(65, 65, 1., 4.).unwrap();
+        let terrain = scene
+            .add_asset(MeshAsset::new("terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset {
+            mesh: terrain,
+            field,
+        });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(terrain),
+            material: None,
+            name: "terrain".into(),
+            transform: Transform::default(),
+        });
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let tree = scene
+            .add_asset(MeshAsset::new("tree".into(), mesh).unwrap())
+            .unwrap();
+        scene.vegetation_profile = Some(
+            VegetationProfile::new(
+                VegetationSettings {
+                    spacing: 2.,
+                    density: 1.,
+                    max_slope_degrees: 45.,
+                    seed: 7,
+                },
+                vec![VegetationSpecies {
+                    id: 1,
+                    weight: 1.,
+                    scale: [1., 1.],
+                }],
+                VegetationLod::new(5., 10., 20., 0.5, 3).unwrap(),
+            )
+            .unwrap(),
+        );
+        scene.vegetation_mesh_bindings.push(VegetationMeshBinding {
+            species: 1,
+            mesh: tree,
+        });
+        scene
+    }
+
+    #[test]
+    fn play_session_prepares_saved_vegetation_without_advancing_simulation() {
+        let scene =
+            gana_core::scene_io::decode(&gana_core::scene_io::encode(&scene()).unwrap()).unwrap();
+        let mut session = crate::PlaySession::new(&scene, [0.; 3]).unwrap();
+        let first = session
+            .prepare_vegetation(&[[0., 0.]], |_, _| 1.)
+            .unwrap()
+            .unwrap();
+        assert!(!first.streaming.loaded.is_empty());
+        assert!(first.streaming.loaded.len() <= SceneVegetationConfig::default().loads_per_update);
+        assert!(!first.rendering.batches.is_empty());
+        assert!(!first.rendering.uploads.is_empty());
+        for _ in 0..10 {
+            let frame = session
+                .prepare_vegetation(&[[0., 0.]], |_, _| 1.)
+                .unwrap()
+                .unwrap();
+            if frame.streaming.pending == 0 {
+                break;
+            }
+        }
+        let stable = session
+            .prepare_vegetation(&[[0., 0.]], |_, _| 1.)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stable.streaming.pending, 0);
+        assert!(stable.rendering.uploads.is_empty());
+        assert!(!session.release_vegetation().is_empty());
+        assert_eq!(session.character().position, [0.; 3]);
+    }
+
+    #[test]
+    fn missing_bindings_and_invalid_budgets_are_reported() {
+        let mut scene = scene();
+        let config = SceneVegetationConfig {
+            loads_per_update: 0,
+            ..Default::default()
+        };
+        assert!(SceneVegetation::from_scene(&scene, config).is_err());
+        scene.vegetation_mesh_bindings.clear();
+        let mut session = crate::PlaySession::new(&scene, [0.; 3]).unwrap();
+        assert!(session.prepare_vegetation(&[[0., 0.]], |_, _| 1.).is_err());
+        let mut empty = crate::PlaySession::new(&Scene::default(), [0.; 3]).unwrap();
+        assert!(empty
+            .prepare_vegetation(&[[0., 0.]], |_, _| 1.)
+            .unwrap()
+            .is_none());
+    }
+}

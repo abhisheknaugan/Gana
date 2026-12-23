@@ -392,6 +392,34 @@ impl VegetationStream {
         })
     }
 
+    /// Generate against the runtime's cached terrain collision surfaces.
+    /// No terrain produces empty chunks. Density is evaluated in world XZ.
+    pub fn update_collision_budgeted(
+        &mut self,
+        observers: &[[f64; 2]],
+        max_loads: usize,
+        terrain: &crate::TerrainCollision,
+        mut density: impl FnMut(f64, f64) -> f64,
+    ) -> Result<VegetationUpdate, String> {
+        let bounds = terrain.height_bounds();
+        self.update_budgeted(observers, max_loads, |x, z| {
+            let Some([floor, ceiling]) = bounds else {
+                return Ok(None);
+            };
+            let (px, pz) = (x as f32, z as f32);
+            if !px.is_finite() || !pz.is_finite() {
+                return Err("Vegetation coordinate exceeds terrain range".into());
+            }
+            Ok(terrain
+                .surface(px, pz, ceiling, floor)
+                .map(|(height, normal)| VegetationSurface {
+                    height: f64::from(height),
+                    normal: normal.map(f64::from),
+                    density: density(x, z),
+                }))
+        })
+    }
+
     pub fn visible(&self, observers: &[[f64; 2]]) -> Result<Vec<VegetationInstance>, String> {
         self.lod.filter(self.chunks.values().flatten(), observers)
     }
@@ -475,6 +503,52 @@ mod tests {
             original.visible(&[[0., 0.]]).unwrap(),
             restored.visible(&[[0., 0.]]).unwrap()
         );
+    }
+
+    #[test]
+    fn collision_surfaces_match_indexed_terrain_sampling() {
+        use gana_core::{HeightField, MeshAsset, Scene, SceneObject, TerrainAsset, Transform};
+        let field = HeightField::flat(65, 65, 1., 4.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Terrain".into(),
+            transform: Transform::default(),
+        });
+        let collision = crate::TerrainCollision::new(&scene).unwrap();
+        assert_eq!(collision.height_bounds(), Some([4., 4.]));
+        let index = scene.terrain_surface_index().unwrap();
+        let mut indexed = stream();
+        let mut cached = stream();
+        indexed
+            .update_terrain(
+                &[[0., 0.]],
+                &index,
+                20.,
+                -10.,
+                |x, _| if x < 0. { 1. } else { 0. },
+            )
+            .unwrap();
+        cached
+            .update_collision_budgeted(
+                &[[0., 0.]],
+                8,
+                &collision,
+                |x, _| if x < 0. { 1. } else { 0. },
+            )
+            .unwrap();
+        assert_eq!(indexed.chunks(), cached.chunks());
+        assert!(crate::TerrainCollision::new(&Scene::default())
+            .unwrap()
+            .height_bounds()
+            .is_none());
     }
 
     #[test]

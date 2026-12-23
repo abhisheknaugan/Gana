@@ -485,3 +485,5 @@ Vegetation profiles preserve scatter and distance settings. The runtime streams 
 Scene format 46 saves optional vegetation profiles and runtime streams can initialize from them. Species mesh bindings and GPU submission remain open.
 
 Scene format 47 saves validated vegetation mesh bindings and runtime render preparation can consume them. GPU submission and authoring controls remain open.
+
+Play sessions can prepare budgeted vegetation frames from saved scene configuration and cached terrain. Graphics submission and editor authoring remain open.

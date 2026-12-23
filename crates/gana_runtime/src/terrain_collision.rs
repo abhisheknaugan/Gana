@@ -294,6 +294,17 @@ impl TerrainCollision {
         found.then_some(best)
     }
 
+    /// Conservative world-space height range of the cached terrain surfaces.
+    pub fn height_bounds(&self) -> Option<[f32; 2]> {
+        let first = self.terrain.first()?;
+        let mut bounds = [first.bounds[0][1], first.bounds[1][1]];
+        for terrain in &self.terrain[1..] {
+            bounds[0] = bounds[0].min(terrain.bounds[0][1]);
+            bounds[1] = bounds[1].max(terrain.bounds[1][1]);
+        }
+        Some(bounds)
+    }
+
     /// Highest upward-facing surface between the supplied world heights.
     pub fn surface(&self, x: f32, z: f32, ceiling: f32, floor: f32) -> Option<(f32, [f32; 3])> {
         if ![x, z, ceiling, floor].iter().all(|v| v.is_finite()) || ceiling < floor {
