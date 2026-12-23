@@ -3392,6 +3392,11 @@
         "name": "Inverse kinematics",
         "checks": [
           {
+            "name": "Atomic paired terrain foot plants",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/foot_plant.rs#terrain_controller_keeps_contact_when_actor_moves"
+          },
+          {
             "name": "Terrain-driven foot plant controller",
             "status": "done",
             "evidence": "crates/gana_runtime/src/foot_plant.rs#terrain_controller_keeps_contact_when_actor_moves"

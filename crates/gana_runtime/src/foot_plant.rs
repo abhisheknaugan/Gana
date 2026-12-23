@@ -49,6 +49,70 @@ pub struct FootPlantController {
     lock: FootLock,
 }
 
+/// Apply two independently tracked feet to a single pose.
+#[derive(Clone, Debug)]
+pub struct BipedFootPlants {
+    feet: [FootPlantController; 2],
+}
+
+impl BipedFootPlants {
+    pub fn new(plant: [FootPlantSettings; 2], lock: [FootLockSettings; 2]) -> Result<Self, String> {
+        Ok(Self {
+            feet: [
+                FootPlantController::new(plant[0], lock[0])?,
+                FootPlantController::new(plant[1], lock[1])?,
+            ],
+        })
+    }
+
+    pub fn reset(&mut self) {
+        for foot in &mut self.feet {
+            foot.reset();
+        }
+    }
+
+    /// Probe both feet against the uncorrected pose, then solve in array order.
+    /// A failure leaves both controllers and the input pose unchanged.
+    pub fn update_on_terrain(
+        &mut self,
+        skeleton: &Skeleton,
+        pose: &mut [JointPose],
+        terrain: &TerrainCollision,
+        frames: [TerrainPlantFrame; 2],
+    ) -> Result<[Option<IkResult>; 2], String> {
+        let mut contacts = [None; 2];
+        for i in 0..2 {
+            contacts[i] = probe_foot_contact(
+                skeleton,
+                pose,
+                frames[i].rig.chain,
+                terrain,
+                frames[i].skeleton_world,
+                frames[i].probe,
+            )?;
+        }
+        let mut next = self.clone();
+        let mut next_pose = pose.to_vec();
+        let mut results = [None; 2];
+        for i in 0..2 {
+            results[i] = next.feet[i].update_and_apply(
+                skeleton,
+                &mut next_pose,
+                FootPlantFrame {
+                    dt: frames[i].dt,
+                    sole_world: frames[i].sole_world,
+                    contact: contacts[i],
+                    skeleton_world: frames[i].skeleton_world,
+                    rig: frames[i].rig,
+                },
+            )?;
+        }
+        pose.copy_from_slice(&next_pose);
+        *self = next;
+        Ok(results)
+    }
+}
+
 impl FootPlantController {
     pub fn new(plant: FootPlantSettings, lock: FootLockSettings) -> Result<Self, String> {
         Ok(Self {
@@ -311,6 +375,40 @@ mod tests {
             .update_on_terrain(&skeleton, &mut pose, &terrain, excluded)
             .unwrap()
             .is_none());
+        let plant = FootPlantSettings {
+            enter_speed: 1.,
+            exit_speed: 2.,
+            enter_height: 0.1,
+            exit_height: 0.2,
+            enter_seconds: 0.,
+        };
+        let lock = FootLockSettings {
+            blend_in_seconds: 0.,
+            blend_out_seconds: 0.,
+        };
+        let mut biped = BipedFootPlants::new([plant; 2], [lock; 2]).unwrap();
+        pose = skeleton.rest_pose();
+        assert!(biped
+            .update_on_terrain(&skeleton, &mut pose, &terrain, [frame; 2])
+            .unwrap()
+            .iter()
+            .all(Option::is_none));
+        let bad = TerrainPlantFrame {
+            rig: FootLockRig {
+                sole_height: -1.,
+                ..frame.rig
+            },
+            ..frame
+        };
+        assert!(biped
+            .update_on_terrain(&skeleton, &mut pose, &terrain, [frame, bad])
+            .is_err());
+        assert_eq!(pose, skeleton.rest_pose());
+        assert!(biped
+            .update_on_terrain(&skeleton, &mut pose, &terrain, [frame; 2])
+            .unwrap()
+            .iter()
+            .all(Option::is_some));
     }
     #[test]
     fn controller_locks_detected_contact_and_rolls_back_failed_frames() {

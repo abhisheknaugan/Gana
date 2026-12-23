@@ -1235,3 +1235,5 @@ The optional foot plant detector uses uncorrected world-space sole velocity and 
 FootPlantController combines detection, contact locking and IK. It uses the uncorrected sole position and restores detector and lock state if applying the frame fails.
 
 The foot plant controller can query cached terrain, detect a plant and apply the retained contact in one call. The sole sample comes from the uncorrected animation.
+
+BipedFootPlants probes both feet against the original pose and applies the two controllers in order. A failed solve leaves both controllers and the pose unchanged.

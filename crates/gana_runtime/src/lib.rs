@@ -107,7 +107,8 @@ pub use foot_lock::{
     FootContact, FootLock, FootLockFrame, FootLockRig, FootLockSettings, LockedFoot,
 };
 pub use foot_plant::{
-    FootPlantController, FootPlantDetector, FootPlantFrame, FootPlantSettings, TerrainPlantFrame,
+    BipedFootPlants, FootPlantController, FootPlantDetector, FootPlantFrame, FootPlantSettings,
+    TerrainPlantFrame,
 };
 pub use fragments::{FragmentAssembler, Fragmenter};
 pub use graph::{
