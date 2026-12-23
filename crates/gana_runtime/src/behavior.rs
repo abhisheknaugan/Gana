@@ -71,6 +71,13 @@ pub struct BehaviorTree {
     states: Vec<State>,
 }
 
+/// Runtime state tied to an exact authored tree definition.
+#[derive(Clone)]
+pub struct BehaviorCheckpoint {
+    definition: String,
+    states: Vec<State>,
+}
+
 impl BehaviorTree {
     pub fn new(nodes: Vec<BehaviorNode>) -> Result<Self, String> {
         if nodes.is_empty() || nodes.len() > 4096 {
@@ -117,6 +124,28 @@ impl BehaviorTree {
 
     pub fn nodes(&self) -> &[BehaviorNode] {
         &self.nodes
+    }
+
+    pub fn checkpoint(&self) -> Result<BehaviorCheckpoint, String> {
+        Ok(BehaviorCheckpoint {
+            definition: self.encode()?,
+            states: self.states.clone(),
+        })
+    }
+
+    /// Cancel current actions before restoring. Gameplay must restore any action
+    /// side effects separately; actions are called again on the next tick.
+    pub fn restore(
+        &mut self,
+        checkpoint: &BehaviorCheckpoint,
+        context: &mut impl BehaviorContext,
+    ) -> Result<(), String> {
+        if self.encode()? != checkpoint.definition {
+            return Err("Behavior checkpoint belongs to another definition".into());
+        }
+        self.reset(context);
+        self.states.clone_from(&checkpoint.states);
+        Ok(())
     }
 
     pub fn structure(&self) -> Vec<BehaviorNodeInfo> {
@@ -430,5 +459,20 @@ mod tests {
             ]
         );
         assert!(matches!(&tree.nodes()[3], BehaviorNode::Action(name) if name == "patrol"));
+    }
+
+    #[test]
+    fn checkpoint_restores_wait_and_rejects_other_definitions() {
+        let mut tree = BehaviorTree::new(vec![BehaviorNode::Wait(1.)]).unwrap();
+        let mut ctx = Context::default();
+        tree.tick(0.25, &mut ctx).unwrap();
+        let checkpoint = tree.checkpoint().unwrap();
+        tree.tick(0.5, &mut ctx).unwrap();
+        tree.restore(&checkpoint, &mut ctx).unwrap();
+        assert_eq!(tree.debug_nodes()[0].waited, 0.25);
+        assert_eq!(tree.tick(0.75, &mut ctx).unwrap(), BehaviorStatus::Success);
+        let mut other = BehaviorTree::new(vec![BehaviorNode::Wait(2.)]).unwrap();
+        assert!(other.restore(&checkpoint, &mut ctx).is_err());
+        assert!(other.status(0).is_none());
     }
 }

@@ -92,8 +92,8 @@ pub use audio::{
     VoiceSettings,
 };
 pub use behavior::{
-    BehaviorContext, BehaviorNode, BehaviorNodeDebug, BehaviorNodeInfo, BehaviorStatus,
-    BehaviorTree,
+    BehaviorCheckpoint, BehaviorContext, BehaviorNode, BehaviorNodeDebug, BehaviorNodeInfo,
+    BehaviorStatus, BehaviorTree,
 };
 pub use behavior_debug::{BehaviorChange, BehaviorHistory};
 pub use behavior_lod::{BehaviorLod, EntityBehaviorContext};
