@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "World patch command line tools",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/bin/gana_world_patch.rs#run"
+          },
+          {
             "name": "Prepared live patch installation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_apply.rs#install_prepared_patch"
