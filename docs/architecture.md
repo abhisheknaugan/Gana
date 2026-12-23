@@ -1103,3 +1103,5 @@ Retargeter::from_joint_names resolves explicit source and target names and rejec
 Retargeter::apply_with_root_translation optionally transfers one mapped root's displacement with explicit scale and parent-space alignment. Default retargeting preserves target translations.
 
 FacialAnimator plays morph weight clips with looping or clamped playback, snapshot crossfades and named expression overrides. Its weights feed morph_vertices before skeletal deformation.
+
+morph_and_skin_vertices applies facial morphs in bind space before the skeletal palette transforms them. A test verifies the order with a scaled and translated joint.

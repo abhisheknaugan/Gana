@@ -1,5 +1,5 @@
 use crate::SkinnedVertices;
-use gana_core::MorphTarget;
+use gana_core::{Affine, MorphTarget, SkinWeights};
 
 /// Apply blend shapes in bind space before skeletal deformation.
 pub fn morph_vertices(
@@ -51,10 +51,52 @@ pub fn morph_vertices(
     Ok(result)
 }
 
+/// Apply bind-space morphs before skinning into skeleton space.
+pub fn morph_and_skin_vertices(
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    targets: &[MorphTarget],
+    morph_weights: &[f32],
+    skin_weights: &[SkinWeights],
+    matrices: &[Affine],
+) -> Result<SkinnedVertices, String> {
+    let morphed = morph_vertices(positions, normals, targets, morph_weights)?;
+    crate::skin_vertices(&morphed.positions, &morphed.normals, skin_weights, matrices)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use gana_core::MorphDelta;
+    #[test]
+    fn morphs_are_transformed_by_skinning() {
+        let target = MorphTarget::new(
+            "stretch".into(),
+            1,
+            vec![MorphDelta {
+                vertex: 0,
+                position: [1., 0., 0.],
+                normal: [0.; 3],
+            }],
+        )
+        .unwrap();
+        let skin = SkinWeights::new([0; 4], [1., 0., 0., 0.], 1).unwrap();
+        let matrix = Affine {
+            basis: [[2., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            translation: [3., 0., 0.],
+        };
+        let result = morph_and_skin_vertices(
+            &[[1., 0., 0.]],
+            &[[0., 1., 0.]],
+            &[target],
+            &[0.5],
+            &[skin],
+            &[matrix],
+        )
+        .unwrap();
+        assert_eq!(result.positions, [[6., 0., 0.]]);
+        assert_eq!(result.normals, [[0., 1., 0.]]);
+    }
     #[test]
     fn sparse_shapes_accumulate_and_normalize() {
         let shape = MorphTarget::new(
