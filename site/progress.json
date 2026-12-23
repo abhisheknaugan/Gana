@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Paged character take picker",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#take_picker_pages_and_selects_without_changing_source"
+          },
+          {
             "name": "Rename session takes with undo",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#session_take_rename_is_validated_and_undoable"

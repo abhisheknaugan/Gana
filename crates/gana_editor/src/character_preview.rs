@@ -222,6 +222,16 @@ pub fn smooth_rotation_control_at(x: i32, y: i32) -> bool {
     (596..686).contains(&x) && (12..36).contains(&y)
 }
 
+pub const TAKE_PICKER_PAGE_SIZE: usize = 8;
+
+pub fn take_picker_toggle_at(x: i32, y: i32) -> bool {
+    (692..792).contains(&x) && (12..36).contains(&y)
+}
+
+pub fn take_picker_rect(width: i32) -> (i32, i32, i32, i32) {
+    ((width - 252).max(0), 44, 240, 24)
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -241,6 +251,18 @@ struct Take {
     morph: Option<usize>,
     duration: f64,
     session: bool,
+}
+
+pub struct TakePickerRow<'a> {
+    pub name: &'a str,
+    pub selected: bool,
+    pub session: bool,
+}
+
+pub struct TakePickerPage<'a> {
+    pub page: usize,
+    pub pages: usize,
+    pub rows: Vec<TakePickerRow<'a>>,
 }
 
 #[derive(Clone, Copy)]
@@ -298,6 +320,7 @@ pub struct CharacterPreview {
     joint_positions: Vec<[f32; 3]>,
     selected_joint: Option<usize>,
     selected_rotation_key: Option<(usize, usize, f32)>,
+    take_picker_page: Option<usize>,
     joint_overrides: HashMap<usize, Rotation>,
     undo: Vec<PreviewEdit>,
     redo: Vec<PreviewEdit>,
@@ -317,6 +340,65 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    pub fn take_picker(&self) -> Option<TakePickerPage<'_>> {
+        let page = self.take_picker_page?;
+        let pages = self.takes.len().div_ceil(TAKE_PICKER_PAGE_SIZE).max(1);
+        let start = page * TAKE_PICKER_PAGE_SIZE;
+        let rows = self
+            .takes
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(TAKE_PICKER_PAGE_SIZE)
+            .map(|(index, take)| TakePickerRow {
+                name: &take.name,
+                selected: index == self.take,
+                session: take.session,
+            })
+            .collect();
+        Some(TakePickerPage { page, pages, rows })
+    }
+
+    pub fn toggle_take_picker(&mut self) {
+        self.playing = false;
+        self.take_picker_page = if self.take_picker_page.is_some() {
+            None
+        } else {
+            Some(self.take / TAKE_PICKER_PAGE_SIZE)
+        };
+    }
+
+    pub fn dismiss_take_picker(&mut self) {
+        self.take_picker_page = None;
+    }
+
+    /// Handle a click in the take picker, including its page controls.
+    pub fn pick_take(&mut self, width: i32, x: i32, y: i32) -> Result<bool, String> {
+        let Some(page) = self.take_picker_page else {
+            return Ok(false);
+        };
+        let (left, top, span, row) = take_picker_rect(width);
+        let height = row * (TAKE_PICKER_PAGE_SIZE as i32 + 2);
+        if x < left || x >= left + span || y < top || y >= top + height {
+            return Ok(false);
+        }
+        let line = ((y - top) / row) as usize;
+        if line == TAKE_PICKER_PAGE_SIZE + 1 {
+            let pages = self.takes.len().div_ceil(TAKE_PICKER_PAGE_SIZE).max(1);
+            self.take_picker_page = Some(if x < left + span / 2 {
+                page.saturating_sub(1)
+            } else {
+                (page + 1).min(pages - 1)
+            });
+        } else if line > 0 {
+            let index = page * TAKE_PICKER_PAGE_SIZE + line - 1;
+            if index < self.takes.len() {
+                self.select_take(index)?;
+                self.take_picker_page = None;
+            }
+        }
+        Ok(true)
+    }
     pub fn playback_event(&self) -> Option<&str> {
         self.playback_events.last().map(|event| event.name.as_str())
     }
@@ -914,6 +996,7 @@ impl CharacterPreview {
         }
         self.playing = false;
         self.clear_loop_range();
+        self.take_picker_page = None;
         self.selected_event = None;
         self.selected_rotation_key = None;
         self.playback_events.clear();
@@ -965,6 +1048,7 @@ impl CharacterPreview {
         }
         self.playing = false;
         self.clear_loop_range();
+        self.take_picker_page = None;
         self.selected_event = None;
         self.playback_events.clear();
         for history in [&mut self.undo, &mut self.redo] {
@@ -1494,6 +1578,7 @@ impl CharacterPreview {
             joint_positions: Vec::new(),
             selected_joint: None,
             selected_rotation_key: None,
+            take_picker_page: None,
             joint_overrides: HashMap::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -1661,11 +1746,21 @@ impl CharacterPreview {
         if self.takes.is_empty() {
             return Ok(());
         }
-        self.take = if forward {
+        let index = if forward {
             (self.take + 1) % self.takes.len()
         } else {
             (self.take + self.takes.len() - 1) % self.takes.len()
         };
+        self.select_take(index)
+    }
+
+    pub fn select_take(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.takes.len() {
+            return Err("Take no longer exists".into());
+        }
+        self.take = index;
+        self.playing = false;
+        self.take_picker_page = None;
         self.time = 0.;
         self.clear_loop_range();
         self.selected_event = None;
@@ -1678,6 +1773,32 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn take_picker_pages_and_selects_without_changing_source() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let original = preview.take;
+        for _ in 0..TAKE_PICKER_PAGE_SIZE {
+            preview.duplicate_take().unwrap();
+        }
+        preview.toggle_take_picker();
+        let picker = preview.take_picker().unwrap();
+        assert_eq!(picker.page, 1);
+        assert!(picker.rows.iter().any(|row| row.selected && row.session));
+        let (left, top, width, row) = take_picker_rect(1000);
+        assert!(preview
+            .pick_take(1000, left + 2, top + row * 9 + 2)
+            .unwrap());
+        assert_eq!(preview.take_picker().unwrap().page, 0);
+        assert!(preview.pick_take(1000, left + 2, top + row + 2).unwrap());
+        assert_eq!(preview.take, original);
+        assert!(preview.take_picker().is_none());
+        assert!(!preview.pick_take(1000, left + width, top).unwrap());
+        assert!(preview.select_take(usize::MAX).is_err());
+        assert!(take_picker_toggle_at(692, 12));
+    }
     #[test]
     fn session_take_rename_is_validated_and_undoable() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

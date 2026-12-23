@@ -3888,6 +3888,7 @@ pub fn draw_character_bones(
 }
 
 pub struct CharacterControls<'a> {
+    pub take_picker: Option<crate::character_preview::TakePickerPage<'a>>,
     pub take: (&'a str, usize, usize),
     pub notice: Option<&'a str>,
     pub event_input: Option<&'a [u16]>,
@@ -3921,6 +3922,7 @@ pub fn draw_character_controls(
         glLoadIdentity();
     }
     let CharacterControls {
+        take_picker,
         take: (name, index, count),
         notice,
         event_input,
@@ -3987,6 +3989,9 @@ pub fn draw_character_controls(
     rect(596., 12., 90., 24., 0.035);
     border(596., 12., 90., 24., 0.4);
     label(base, 599., 15., "Smooth", 0.95);
+    rect(692., 12., 100., 24., 0.035);
+    border(692., 12., 100., 24., 0.4);
+    label(base, 695., 15., "Takes", 0.95);
     if let Some(log) = event_log {
         rect(12., 40., 250., 150., 0.035);
         border(12., 40., 250., 150., 0.4);
@@ -4206,6 +4211,38 @@ pub fn draw_character_controls(
         rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
         border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
         label(base, x as f32 + 9., y as f32 + 6., name, 0.95);
+    }
+    if let Some(picker) = take_picker {
+        let (x, y, width, row) = crate::character_preview::take_picker_rect(w);
+        let x = x as f32;
+        let y = y as f32;
+        let width = width as f32;
+        let row = row as f32;
+        rect(x, y, width, row * 10., 0.035);
+        border(x, y, width, row * 10., 0.4);
+        label(
+            base,
+            x + 4.,
+            y + 3.,
+            &format!("Takes {}/{}", picker.page + 1, picker.pages),
+            0.95,
+        );
+        for (i, take) in picker.rows.iter().enumerate() {
+            let top = y + (i + 1) as f32 * row;
+            if take.selected {
+                rect(x + 2., top, width - 4., row, 0.25);
+            }
+            let name: String = take.name.chars().take(25).collect();
+            label(
+                base,
+                x + 4.,
+                top + 3.,
+                &format!("{} {name}", if take.session { "S" } else { "I" }),
+                0.95,
+            );
+        }
+        label(base, x + 4., y + 9. * row + 3., "Previous", 0.95);
+        label(base, x + width / 2. + 4., y + 9. * row + 3., "Next", 0.95);
     }
 }
 

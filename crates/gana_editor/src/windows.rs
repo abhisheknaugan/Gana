@@ -3583,7 +3583,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                         }
                         let (time, duration) = preview.timeline();
-                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), editing_take_name: preview.editing_take_name(), events: preview.events(), joint_keys: preview.joint_rotation_keys(), selected_joint_key: preview.selected_joint_key_time(), key_editable: preview.can_edit_selected_joint_key(), interpolation: preview.joint_rotation_interpolation(), selected_event: preview.selected_event(), playback_event: preview.playback_event(), event_log: preview.event_log() }, preview.skeleton_visible());
+                        render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take_picker: preview.take_picker(), take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), editing_take_name: preview.editing_take_name(), events: preview.events(), joint_keys: preview.joint_rotation_keys(), selected_joint_key: preview.selected_joint_key_time(), key_editable: preview.can_edit_selected_joint_key(), interpolation: preview.joint_rotation_interpolation(), selected_event: preview.selected_event(), playback_event: preview.playback_event(), event_log: preview.event_log() }, preview.skeleton_visible());
                         if win.smoke && !win.painted {
                             if let Err(error) = preview.tick(0.1) {
                                 win.smoke_error = Some(error);
@@ -3595,7 +3595,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                             }
                             let (time, duration) = preview.timeline();
-                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), editing_take_name: preview.editing_take_name(), events: preview.events(), joint_keys: preview.joint_rotation_keys(), selected_joint_key: preview.selected_joint_key_time(), key_editable: preview.can_edit_selected_joint_key(), interpolation: preview.joint_rotation_interpolation(), selected_event: preview.selected_event(), playback_event: preview.playback_event(), event_log: preview.event_log() }, preview.skeleton_visible());
+                            render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping(), preview.loop_range()), render::CharacterControls { take_picker: preview.take_picker(), take: preview.take_info(), notice: preview.file_notice(), event_input: preview.event_input(), editing_take_name: preview.editing_take_name(), events: preview.events(), joint_keys: preview.joint_rotation_keys(), selected_joint_key: preview.selected_joint_key_time(), key_editable: preview.can_edit_selected_joint_key(), interpolation: preview.joint_rotation_interpolation(), selected_event: preview.selected_event(), playback_event: preview.playback_event(), event_log: preview.event_log() }, preview.skeleton_visible());
                         }
                         SwapBuffers(win.dc);
                         if render::pending_texture_uploads() { SetTimer(hwnd, 5, 16, 0); }
@@ -5643,6 +5643,25 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     }
                     invalidate(hwnd);
                     return true;
+                }
+                if crate::character_preview::take_picker_toggle_at(x, y) {
+                    KillTimer(hwnd, 6);
+                    e.character_preview.as_mut().unwrap().toggle_take_picker();
+                    invalidate(hwnd);
+                    return true;
+                }
+                match e.character_preview.as_mut().unwrap().pick_take(w, x, y) {
+                    Ok(true) => {
+                        KillTimer(hwnd, 6);
+                        invalidate(hwnd);
+                        return true;
+                    }
+                    Ok(false) => e.character_preview.as_mut().unwrap().dismiss_take_picker(),
+                    Err(error) => {
+                        e.character_preview.as_mut().unwrap().view.status = error;
+                        invalidate(hwnd);
+                        return true;
+                    }
                 }
                 if crate::character_preview::animation_rename_at(w, h, x, y) {
                     KillTimer(hwnd, 6);
