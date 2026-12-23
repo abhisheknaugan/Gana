@@ -25,18 +25,9 @@ impl Distribution {
 }
 
 #[cfg(windows)]
-pub fn run(
-    editor: &mut crate::editor::Editor,
-    width: i32,
-    height: i32,
-    font: u32,
-) -> Result<(), String> {
-    use crate::{gpu_timing, math::V3, native::glFinish, render};
-    use gana_core::{Material, PointLight, Scene, SceneObject, Transform};
-    use std::time::Instant;
-
-    // Hex keeps the driver identity safe inside the JSON record.
-    let device = [0x1f00, 0x1f01, 0x1f02]
+pub fn device_id() -> String {
+    // Hex encoding keeps driver strings safe in JSON records.
+    [0x1f00, 0x1f01, 0x1f02]
         .map(|key| unsafe {
             let ptr = crate::native::glGetString(key);
             if ptr.is_null() {
@@ -48,7 +39,21 @@ pub fn run(
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>()
         })
-        .join("-");
+        .join("-")
+}
+
+#[cfg(windows)]
+pub fn run(
+    editor: &mut crate::editor::Editor,
+    width: i32,
+    height: i32,
+    font: u32,
+) -> Result<(), String> {
+    use crate::{gpu_timing, math::V3, native::glFinish, render};
+    use gana_core::{Material, PointLight, Scene, SceneObject, Transform};
+    use std::time::Instant;
+
+    let device = device_id();
     let sphere =
         gana_assets::import_gltf(std::path::Path::new("examples/assets/smooth-sphere.gltf"))
             .map_err(|e| format!("Cannot load benchmark sphere: {e}"))?;

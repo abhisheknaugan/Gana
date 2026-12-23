@@ -374,3 +374,5 @@ Run cargo run -p gana_editor -- --instancing-cube-bench for alternating warmed c
 Viewport diagnostics show submitted instances and draws, including shadow submissions. Counts reset for each viewport draw.
 
 The cube instancing smoke test also checks that removing scene objects releases their instance buffers.
+
+Capture the instancing benchmark output and run python tools/extract_benchmark.py log.txt sample.json. Compare samples with python tools/compare_benchmarks.py baseline.json sample.json.

@@ -3638,6 +3638,18 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 if index == 1 { "individual" } else { "instanced" },
                                 stats.median_ms, stats.p95_ms, stats.samples);
                         }
+                        let stats = samples.each_ref().map(|samples|
+                            crate::viewport_profile::Distribution::from_durations(samples).unwrap());
+                        let scene = if std::env::args().any(|a| a == "--instancing-cube-bench") {
+                            "cube_grid_v1"
+                        } else {
+                            "mesh_grid_v1"
+                        };
+                        let device = crate::viewport_profile::device_id();
+                        println!(
+                            r#"GANA_BENCH {{"workload":{{"scene":"{scene}","width":{w},"height":{h},"device":"{device}","shadows":false}},"metrics":{{"instanced_p50":{{"value":{:.6},"unit":"ms","direction":"lower"}},"instanced_p95":{{"value":{:.6},"unit":"ms","direction":"lower"}},"individual_p50":{{"value":{:.6},"unit":"ms","direction":"lower"}},"individual_p95":{{"value":{:.6},"unit":"ms","direction":"lower"}}}}}}"#,
+                            stats[0].median_ms, stats[0].p95_ms, stats[1].median_ms, stats[1].p95_ms
+                        );
                         instancing::force_off(false);
                         if instancing::draw_count() == 0 {
                             win.smoke_error = Some("Benchmark could not draw instances".into());

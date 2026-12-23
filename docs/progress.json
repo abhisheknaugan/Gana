@@ -1465,6 +1465,11 @@
             "evidence": "crates/gana_editor/src/instancing.rs#frame_stats"
           },
           {
+            "name": "Export instancing benchmarks for regression checks",
+            "status": "done",
+            "evidence": "tools/test_extract_benchmark.py#test_extracts_and_validates_a_single_record"
+          },
+          {
             "name": "Implement, test and document GPU profiling",
             "status": "todo"
           }

@@ -7,6 +7,10 @@ from pathlib import Path
 
 def read_metrics(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return parse_metrics(data)
+
+
+def parse_metrics(data):
     if not isinstance(data, dict) or not isinstance(data.get("metrics"), dict) or not data["metrics"]:
         raise ValueError("Expected a nonempty metrics object")
     result = {}
