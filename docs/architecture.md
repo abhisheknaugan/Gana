@@ -1173,3 +1173,5 @@ Animation event documents store named, timed events in a versioned bounded forma
 Character preview can add named events at the playhead, seek between event times and remove an event at the playhead. Event edits share undo and redo with joint edits and are included in exported skeletal clips.
 
 Character preview saves and loads .gana-events lists. Loading validates the complete list against the selected clip and records a single undoable edit.
+
+Event renaming preserves the event time and participates in shared preview undo. Removing a session take prunes its event history and updates remaining clip references.

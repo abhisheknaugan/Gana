@@ -292,3 +292,5 @@ In character preview, Home and End jump to the full take endpoints. The left and
 Character preview displays skeletal event markers above the timeline. Add event or Insert opens a name field at the playhead. Enter commits and Esc cancels. Remove or Delete removes the first event at the playhead. Prev event and Next event, or J and K, seek to adjacent event times. Ctrl+Z and Ctrl+Y undo and redo event edits alongside joint edits. Export clip includes the edited events.
 
 Save events and Load events in character preview write and read .gana-events files. Ctrl+Shift+S and Ctrl+Shift+O open the same dialogs. Loading validates the entire list against the selected clip duration before applying it as one undoable edit.
+
+Rename or F2 edits the first event at the playhead. Enter commits the name and Esc cancels. Event time is preserved.

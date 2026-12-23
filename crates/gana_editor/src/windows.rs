@@ -5514,11 +5514,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
                 if let Some(action) = crate::character_preview::event_file_control_at(w, h, x, y) {
-                    character_events_dialog(
-                        hwnd,
-                        e.character_preview.as_mut().unwrap(),
-                        action == 0,
-                    );
+                    let preview = e.character_preview.as_mut().unwrap();
+                    if action == 2 {
+                        KillTimer(hwnd, 6);
+                        if let Err(error) = preview.begin_event_rename() {
+                            preview.view.status = error;
+                            alert(hwnd, &preview.view.status);
+                        }
+                    } else {
+                        character_events_dialog(hwnd, preview, action == 0);
+                    }
                     invalidate(hwnd);
                     return true;
                 }
@@ -5664,6 +5669,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             }
                         }
                         76 => preview.toggle_loop(),
+                        113 => {
+                            KillTimer(hwnd, 6);
+                            if let Err(error) = preview.begin_event_rename() {
+                                preview.view.status = error;
+                                alert(hwnd, &preview.view.status);
+                            }
+                        }
                         45 | 46 | 74 | 75 => {
                             KillTimer(hwnd, 6);
                             let control = match action {

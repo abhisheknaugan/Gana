@@ -117,11 +117,12 @@ pub fn event_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize
         .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
 }
 
-pub fn event_file_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 2] {
+pub fn event_file_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 3] {
     let left = (width - 332) / 2;
     [
-        (left, height - 370, 156, 24),
-        (left + 166, height - 370, 162, 24),
+        (left, height - 370, 100, 24),
+        (left + 106, height - 370, 100, 24),
+        (left + 212, height - 370, 116, 24),
     ]
 }
 
@@ -187,6 +188,7 @@ pub struct CharacterPreview {
     undo: Vec<PreviewEdit>,
     redo: Vec<PreviewEdit>,
     event_input: Option<Vec<u16>>,
+    editing_event: Option<usize>,
     file_notice: Option<&'static str>,
     pub scrubbing: bool,
     last_tick: Instant,
@@ -211,6 +213,19 @@ impl CharacterPreview {
         self.selected_clip()?;
         self.playing = false;
         self.event_input = Some(Vec::new());
+        self.editing_event = None;
+        Ok(())
+    }
+
+    pub fn begin_event_rename(&mut self) -> Result<(), String> {
+        let index = self
+            .events()
+            .iter()
+            .position(|event| (f64::from(event.time) - self.time).abs() < 0.00001)
+            .ok_or("Seek to an event before renaming it")?;
+        self.event_input = Some(self.events()[index].name.encode_utf16().collect());
+        self.editing_event = Some(index);
+        self.playing = false;
         Ok(())
     }
 
@@ -233,9 +248,17 @@ impl CharacterPreview {
             .event_input
             .take()
             .ok_or("No event name being edited")?;
+        let editing = self.editing_event.take();
         if commit {
             let name = String::from_utf16(&input).map_err(|_| "Invalid event name")?;
-            self.add_event(name.trim().to_string())?;
+            let name = name.trim().to_string();
+            if let Some(index) = editing {
+                let mut events = self.event_document()?.events().to_vec();
+                events.get_mut(index).ok_or("Event no longer exists")?.name = name;
+                self.set_event_document(&AnimationEventDocument::new(events)?)?;
+            } else {
+                self.add_event(name)?;
+            }
         }
         Ok(())
     }
@@ -850,6 +873,7 @@ impl CharacterPreview {
             undo: Vec::new(),
             redo: Vec::new(),
             event_input: None,
+            editing_event: None,
             file_notice: None,
             scrubbing: false,
             playing: false,
@@ -1004,6 +1028,50 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn renaming_event_preserves_time_and_supports_undo() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        preview.seek(preview.timeline().1 * 0.5).unwrap();
+        preview.add_event("step".into()).unwrap();
+        let original = preview.events().to_vec();
+        preview.begin_event_rename().unwrap();
+        preview.finish_event_input(false).unwrap();
+        assert_eq!(preview.events(), original);
+        preview.begin_event_rename().unwrap();
+        for _ in 0..4 {
+            preview.type_event_char(8);
+        }
+        for unit in "contact".encode_utf16() {
+            preview.type_event_char(unit);
+        }
+        preview.finish_event_input(true).unwrap();
+        assert_eq!(preview.events()[0].name, "contact");
+        assert_eq!(preview.events()[0].time, original[0].time);
+        preview.undo_joint_edit().unwrap();
+        assert_eq!(preview.events(), original);
+    }
+    #[test]
+    fn removing_session_clip_prunes_only_its_event_history() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let document = preview.animation_document().unwrap();
+        let first = preview.takes.len();
+        preview.load_animation_document(&document).unwrap();
+        preview.add_event("first".into()).unwrap();
+        preview.load_animation_document(&document).unwrap();
+        preview.add_event("second".into()).unwrap();
+        preview.take = first;
+        preview.remove_session_take().unwrap();
+        preview.undo_joint_edit().unwrap();
+        assert!(preview.events().is_empty());
+        preview.redo_joint_edit().unwrap();
+        assert!(preview.events().iter().any(|event| event.name == "second"));
+    }
     #[test]
     fn loading_event_documents_is_atomic_and_undoable() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
