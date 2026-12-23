@@ -1,9 +1,13 @@
 use crate::{
     BoxCollider, Character, ConnectionKey, Delivery, MultiplayerWorld, PlayerCommand, PlayerId,
-    ServerPeers, SessionEvent, SessionSettings, WorldStep,
+    PlayerSnapshot, RemotePlayerBatch, RemotePlayerSample, ServerPeers, SessionEvent,
+    SessionSettings, WorldStep, MAX_REMOTE_SAMPLES,
 };
 use gana_core::Scene;
-use std::{collections::BTreeMap, net::SocketAddr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::SocketAddr,
+};
 
 #[derive(Default)]
 pub struct MultiplayerPoll {
@@ -17,12 +21,19 @@ pub struct MultiplayerTick {
     pub dropped_snapshots: usize,
 }
 
+#[derive(Default)]
+pub struct RemoteDelivery {
+    pub queued_batches: usize,
+    pub dropped_batches: usize,
+}
+
 /// Coordinates externally authenticated UDP peers with a shared world.
 /// The caller supplies authentication and schedules poll and fixed ticks.
 pub struct MultiplayerServer {
     peers: ServerPeers,
     world: MultiplayerWorld,
     connections: BTreeMap<PlayerId, ConnectionKey>,
+    latest: BTreeMap<PlayerId, PlayerSnapshot>,
 }
 impl MultiplayerServer {
     pub fn bind(
@@ -36,6 +47,7 @@ impl MultiplayerServer {
             peers: ServerPeers::bind(address, settings)?,
             world: MultiplayerWorld::new(scene, colliders, input_timeout)?,
             connections: BTreeMap::new(),
+            latest: BTreeMap::new(),
         })
     }
     pub fn local_addr(&self) -> Result<SocketAddr, String> {
@@ -78,6 +90,7 @@ impl MultiplayerServer {
                 }
                 SessionEvent::Left(id) => {
                     self.connections.remove(&id);
+                    self.latest.remove(&id);
                     self.world.leave(id);
                 }
                 _ => {}
@@ -108,6 +121,7 @@ impl MultiplayerServer {
     /// Advance exactly one server tick and enqueue each player's own snapshot.
     pub fn tick(&mut self) -> Result<MultiplayerTick, String> {
         let world = self.world.tick()?;
+        self.latest = world.players.iter().copied().collect();
         let mut dropped_snapshots = 0;
         for (id, snapshot) in &world.players {
             if let Some(&key) = self.connections.get(id) {
@@ -124,6 +138,46 @@ impl MultiplayerServer {
             world,
             dropped_snapshots,
         })
+    }
+
+    /// Queue selected remote players for one client. The caller owns interest
+    /// selection and can retry with the next tick when the queue is full.
+    pub fn send_remote_players(
+        &mut self,
+        recipient: PlayerId,
+        visible: &[PlayerId],
+    ) -> Result<RemoteDelivery, String> {
+        let key = *self
+            .connections
+            .get(&recipient)
+            .ok_or("Unknown recipient")?;
+        if visible.len() > 1024 {
+            return Err("Remote interest list exceeds limit".into());
+        }
+        let mut ids = BTreeSet::new();
+        for &id in visible {
+            if id != recipient && self.latest.contains_key(&id) {
+                ids.insert(id);
+            }
+        }
+        let samples: Vec<_> = ids
+            .into_iter()
+            .map(|id| RemotePlayerSample::from_snapshot(id, self.latest[&id]))
+            .collect();
+        let mut result = RemoteDelivery::default();
+        for chunk in samples.chunks(MAX_REMOTE_SAMPLES) {
+            let batch = RemotePlayerBatch {
+                tick: self.latest[&chunk[0].player].tick,
+                players: chunk.to_vec(),
+            };
+            let bytes = batch.encode()?;
+            if self.peers.queue_unreliable(key, &bytes).is_ok() {
+                result.queued_batches += 1;
+            } else {
+                result.dropped_batches += 1;
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -220,5 +274,29 @@ mod tests {
         };
         assert_eq!((a.processed_input, b.processed_input), (1, 1));
         assert!(a.position[0] > 0. && b.position[0] < 10.);
+        let delivery = server
+            .send_remote_players(PlayerId(1), &[PlayerId(2), PlayerId(2), PlayerId(1)])
+            .unwrap();
+        assert_eq!(delivery.queued_batches, 1);
+        assert_eq!(delivery.dropped_batches, 0);
+        let mut remote = None;
+        while remote.is_none() && Instant::now() < deadline {
+            let now = start.elapsed().as_secs_f64();
+            server.poll(now).unwrap();
+            while let Some((n, _)) = sockets[0].receive(&mut buffer).unwrap() {
+                for delivery in clients[0].receive(&buffer[..n], now).unwrap() {
+                    let Delivery::Unreliable(data) = delivery else {
+                        panic!()
+                    };
+                    remote = Some(RemotePlayerBatch::decode(&data).unwrap());
+                }
+            }
+            std::thread::yield_now();
+        }
+        let remote = remote.expect("remote batch");
+        assert_eq!(remote.tick, tick.world.tick);
+        assert_eq!(remote.players.len(), 1);
+        assert_eq!(remote.players[0].player, PlayerId(2));
+        assert_eq!(remote.players[0].position, b.position);
     }
 }

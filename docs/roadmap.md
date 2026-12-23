@@ -461,3 +461,5 @@ The shared multiplayer server routes player commands and returns per-client snap
 Remote player states have a bounded batch codec.
 
 Remote player tracks interpolate bounded histories and ignore stale samples.
+
+The server supports caller-selected remote player state delivery.

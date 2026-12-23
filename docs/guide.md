@@ -318,3 +318,5 @@ Bind MultiplayerServer, admit externally authenticated clients, poll regularly a
 Use RemotePlayerSample::from_snapshot to build remote batches. Encode and send batches as unreliable messages. Player removal requires a separate roster update.
 
 Decode RemotePlayerBatch, apply it to RemotePlayerTracks, then sample at the desired server time in seconds. Remove tracks when roster updates report departure.
+
+After tick, call send_remote_players with the recipient and visible player IDs. Decode remote batches separately from the recipient's own PlayerSnapshot.

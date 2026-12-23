@@ -4283,6 +4283,11 @@
             "evidence": "crates/gana_runtime/src/remote_players.rs#remote_tracks_interpolate_and_ignore_stale_batches"
           },
           {
+            "name": "Queue interest-selected remote player batches",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_server.rs#shared_server_routes_two_clients_and_returns_snapshots"
+          },
+          {
             "name": "Implement, test and document Interpolation",
             "status": "todo"
           }

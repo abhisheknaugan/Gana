@@ -989,3 +989,5 @@ MultiplayerServer coordinates ServerPeers and MultiplayerWorld. It routes sequen
 RemotePlayerBatch carries up to 40 independent player samples for a single tick. Each packet fits the current unreliable transport payload limit. Duplicate IDs and invalid values are rejected.
 
 RemotePlayerTracks maintains bounded interpolation histories per player. It ignores stale samples independently and limits extrapolation through PoseInterpolator. Removing departed players is explicit.
+
+MultiplayerServer can queue remote player batches for a caller-selected interest list. It excludes the recipient and deduplicates IDs. Unreliable queue overflow is reported.
