@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from render_capture import read_pfm
+from render_capture import read_pfm, read_ppm
 
 
 class CaptureTests(unittest.TestCase):
@@ -12,6 +12,14 @@ class CaptureTests(unittest.TestCase):
             path = Path(directory) / "capture"
             path.write_bytes(data)
             return reader(path)
+
+    def test_ppm_preserves_binary_whitespace_and_hash(self):
+        image = self.read(b"P6\n1 1\n255\n" + bytes([10, 32, 35]), read_ppm)
+        self.assertEqual((image.width, image.height), (1, 1))
+        self.assertAlmostEqual(image.rgb[2], 35 / 255, places=6)
+        for data in [b"P3\n1 1\n255\nabc", b"P6\n1 1\n65535\nabc", b"P6\n1 1\n255\nabcd"]:
+            with self.assertRaises(ValueError):
+                self.read(data, read_ppm)
 
     def test_pfm_endianness_scale_and_row_order(self):
         for scale, endian in [("-2", "<"), ("2", ">")]:

@@ -65,3 +65,18 @@ def read_pfm(path):
                 raise ValueError("PFM contains invalid HDR values")
             result.append(scaled)
     return Capture(width, height, result)
+
+
+def read_ppm(path):
+    """Read a binary P6, 8-bit RGB capture without skipping pixel bytes."""
+    with Path(path).open("rb") as stream:
+        if _line(stream) != b"P6":
+            raise ValueError("Expected binary RGB PPM")
+        width, height = _dimensions(_line(stream))
+        if _line(stream) != b"255":
+            raise ValueError("PPM must have 8-bit channels")
+        size = width * height * 3
+        data = stream.read(size + 1)
+        if len(data) != size:
+            raise ValueError("PPM payload size mismatch")
+    return Capture(width, height, array("f", (v / 255 for v in data)))
