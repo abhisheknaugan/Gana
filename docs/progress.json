@@ -1371,6 +1371,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Instance built-in cubes in the viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#cube_instance_smoke"
+          },
+          {
             "name": "Compare material override instancing against individual draws",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#material_instance_smoke"

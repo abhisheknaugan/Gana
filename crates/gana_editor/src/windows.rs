@@ -6279,9 +6279,11 @@ pub fn run() -> Result<(), String> {
         std::env::args().any(|a| a == "--instancing-unshadowed-smoke-test");
     let shadow_buffer_smoke = std::env::args().any(|a| a == "--shadow-buffer-smoke-test");
     let material_instance_smoke = std::env::args().any(|a| a == "--instancing-material-smoke-test");
+    let cube_instance_smoke = std::env::args().any(|a| a == "--instancing-cube-smoke-test");
     let instance_smoke = uniform_smoke
         || shadow_buffer_smoke
         || material_instance_smoke
+        || cube_instance_smoke
         || unshadowed_instance_smoke
         || std::env::args().any(|a| a == "--instancing-smoke-test");
     let buffer_smoke = std::env::args().any(|a| a == "--buffer-smoke-test");
@@ -7026,7 +7028,10 @@ pub fn run() -> Result<(), String> {
             object.transform.position = [(i % 3) as f32 * 2.5 - 2.5, 3. + (i / 3) as f32 * 2.5, 0.];
             object.transform.rotation = [0., i as f32 * 12., 0.];
             object.transform.scale = [1., 0.8, 1.3];
-            if material_instance_smoke {
+            if cube_instance_smoke {
+                object.mesh = None;
+            }
+            if material_instance_smoke || cube_instance_smoke {
                 object.material = Some(gana_core::Material {
                     base_color: if i % 2 == 0 {
                         [0.8, 0.2, 0.1, 1.]

@@ -528,6 +528,34 @@ const EDGES: [[usize; 2]; 12] = [
     [2, 6],
     [3, 7],
 ];
+
+// The same face normals as the individual built-in cube path.
+fn cube_asset() -> &'static gana_core::MeshAsset {
+    static CUBE: std::sync::OnceLock<gana_core::MeshAsset> = std::sync::OnceLock::new();
+    CUBE.get_or_init(|| {
+        let normals = [
+            [0., 0., -1.],
+            [0., 0., 1.],
+            [-1., 0., 0.],
+            [1., 0., 0.],
+            [0., 1., 0.],
+            [0., -1., 0.],
+        ];
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
+        let mut vertex_normals = Vec::new();
+        for (face, normal) in FACES.into_iter().zip(normals) {
+            let start = vertices.len() as u32;
+            vertices.extend(face.map(|i| P[i]));
+            vertex_normals.extend([normal; 4]);
+            triangles.extend([[start, start + 1, start + 2], [start, start + 2, start + 3]]);
+        }
+        let mesh = gana_core::Mesh::new(vertices, triangles)
+            .and_then(|mesh| mesh.with_vertex_normals(vertex_normals))
+            .expect("valid built-in cube");
+        gana_core::MeshAsset::new("Built-in cube".into(), mesh).expect("valid cube asset")
+    })
+}
 /// A material with alpha below one opts the object into sorted blending.
 pub(crate) fn transparent_object(
     object: &gana_core::SceneObject,
@@ -1178,7 +1206,13 @@ fn world(
         {
             return None;
         }
-        asset.map(|a| (i, a, e.render_scene().objects[i].material))
+        let object = &e.render_scene().objects[i];
+        let asset = if object.mesh.is_none() {
+            Some(cube_asset())
+        } else {
+            asset
+        };
+        asset.map(|a| (i, a, object.material))
     }));
     let mut drawn = vec![false; transforms.len()];
     for (asset, indices) in groups {
@@ -1952,7 +1986,11 @@ fn retain_resources(e: &Editor, terrain: &BTreeMap<usize, Vec<gana_core::MeshAss
     });
     mesh_buffer::retain(
         e.render_scene(),
-        terrain.values().flatten().map(|asset| asset.id),
+        terrain
+            .values()
+            .flatten()
+            .map(|asset| asset.id)
+            .chain([cube_asset().id]),
     );
 }
 

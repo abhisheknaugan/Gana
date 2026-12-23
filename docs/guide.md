@@ -364,3 +364,5 @@ The occlusion smoke test also compares play-mode output with culling disabled.
 Viewport diagnostics show culled objects, occlusion sources and projected mesh triangle counts.
 
 Dense opaque untextured meshes use a bounded triangle sample for occlusion. The diagnostics count triangles examined.
+
+Run cargo run -p gana_editor -- --instancing-cube-smoke-test to compare built-in cube batches with individual draws on Windows.
