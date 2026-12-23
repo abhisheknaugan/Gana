@@ -1229,3 +1229,5 @@ A foot lock can apply its retained world contact to a configured two-bone chain 
 Terrain foot probing can return a world-space contact without changing the pose. The contact can be passed to a foot lock before applying IK.
 
 FootLock can update its contact state and apply IK in one frame. Failed application restores the previous lock and leaves the pose unchanged.
+
+The optional foot plant detector uses uncorrected world-space sole velocity and contact height with separate enter and exit thresholds. A dwell time delays acquisition, and missing contacts release the plant.

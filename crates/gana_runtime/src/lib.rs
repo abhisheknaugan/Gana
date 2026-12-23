@@ -18,6 +18,7 @@ mod dynamics;
 mod environment;
 mod facial;
 mod foot_lock;
+mod foot_plant;
 mod fragments;
 mod graph;
 mod graph_io;
@@ -105,6 +106,7 @@ pub use facial::FacialAnimator;
 pub use foot_lock::{
     FootContact, FootLock, FootLockFrame, FootLockRig, FootLockSettings, LockedFoot,
 };
+pub use foot_plant::{FootPlantDetector, FootPlantSettings};
 pub use fragments::{FragmentAssembler, Fragmenter};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,

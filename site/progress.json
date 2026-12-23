@@ -3392,6 +3392,11 @@
         "name": "Inverse kinematics",
         "checks": [
           {
+            "name": "Hysteresis-based foot plant detection",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/foot_plant.rs#plant_hysteresis_and_contact_loss"
+          },
+          {
             "name": "Atomic foot lock frame application",
             "status": "done",
             "evidence": "crates/gana_runtime/src/foot_lock.rs#locked_foot_stays_at_world_contact_as_actor_moves"
