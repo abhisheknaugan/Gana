@@ -6,6 +6,7 @@ const COPY_WRITE: u32 = 0x8f37;
 const STATIC_DRAW: u32 = 0x88e4;
 
 struct MeshBuffers {
+    revision: u64,
     vertex: u32,
     index: u32,
     bytes: usize,
@@ -33,6 +34,10 @@ impl GlMeshDevice {
             budget,
             _thread: PhantomData,
         }
+    }
+
+    pub(crate) fn revision(&self, mesh: u64) -> Option<u64> {
+        self.meshes.get(&mesh).map(|m| m.revision)
     }
 
     pub fn bytes(&self) -> usize {
@@ -108,6 +113,7 @@ impl GlMeshDevice {
         if let Some(old) = self.meshes.insert(
             mesh,
             MeshBuffers {
+                revision: crate::gl_resource_revision(),
                 vertex: names[0],
                 index: names[1],
                 bytes,

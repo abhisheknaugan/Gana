@@ -1561,3 +1561,5 @@ The hidden-window Windows WGL smoke example allocates, writes, resizes and reads
 MeshDrawData packs position, normal and UV vertices and groups triangle indices by material. Ranges use index units and retain triangle order within each slot.
 
 GlMeshDevice owns budgeted vertex and index buffers. Replacement preserves the previous mesh on allocation failure. Context lifetime remains the caller's responsibility.
+
+GlInstancedDraw submits indexed material ranges with per-instance transforms. Resource revisions invalidate cached vertex layouts even when OpenGL recycles names. Callers bind shader and material state.

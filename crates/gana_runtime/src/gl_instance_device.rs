@@ -20,6 +20,7 @@ pub struct GlInstanceApi {
 }
 
 struct Buffer {
+    revision: u64,
     name: u32,
     length: usize,
 }
@@ -50,6 +51,14 @@ impl GlInstanceDevice {
 
     pub fn buffer(&self, key: InstanceBufferKey) -> Option<u32> {
         self.buffers.get(&key).map(|b| b.name)
+    }
+
+    pub(crate) fn revision(&self, key: InstanceBufferKey) -> Option<u64> {
+        self.buffers.get(&key).map(|b| b.revision)
+    }
+
+    pub fn length(&self, key: InstanceBufferKey) -> Option<usize> {
+        self.buffers.get(&key).map(|b| b.length)
     }
 
     pub fn bytes(&self) -> usize {
@@ -124,7 +133,14 @@ impl InstanceBufferDevice for GlInstanceDevice {
             return Err(error);
         }
         self.delete(old_name);
-        self.buffers.insert(key, Buffer { name, length });
+        self.buffers.insert(
+            key,
+            Buffer {
+                name,
+                length,
+                revision: crate::gl_resource_revision(),
+            },
+        );
         self.bytes = total;
         Ok(())
     }

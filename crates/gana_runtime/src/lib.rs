@@ -28,6 +28,7 @@ mod foot_lock;
 mod foot_plant;
 mod fragments;
 mod gl_instance_device;
+mod gl_instanced_draw;
 mod gl_mesh_device;
 mod graph;
 mod graph_io;
@@ -161,6 +162,7 @@ pub use foot_plant::{
 };
 pub use fragments::{FragmentAssembler, Fragmenter};
 pub use gl_instance_device::{GlInstanceApi, GlInstanceDevice};
+pub use gl_instanced_draw::{GlDrawApi, GlInstancedDraw};
 pub use gl_mesh_device::GlMeshDevice;
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
@@ -272,3 +274,10 @@ pub use world_runtime::{StreamedWorld, WorldDiagnostics, WorldUpdate};
 pub use world_store::{WorldBundle, WorldCellStore};
 pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, WorldStreamer};
 pub use world_stream_metrics::WorldStreamMetrics;
+
+// Resource revisions distinguish recycled OpenGL names across device lifetimes.
+fn gl_resource_revision() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
