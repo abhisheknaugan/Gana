@@ -216,6 +216,22 @@ def inspect_package(path: Path) -> dict:
     }
 
 
+
+def compare_packages(before: Path, after: Path) -> dict:
+    """Compare verified file records and release metadata."""
+    old, new = verify(before), verify(after)
+    a, b = old["files"], new["files"]
+    return {
+        "added": sorted(b.keys() - a.keys()),
+        "removed": sorted(a.keys() - b.keys()),
+        "changed": sorted(name for name in a.keys() & b.keys() if a[name] != b[name]),
+        "metadata_changed": {
+            key: {"before": old.get(key), "after": new.get(key)}
+            for key in ("platform", "entrypoint", "scene") if old.get(key) != new.get(key)
+        },
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -232,10 +248,15 @@ def main() -> None:
     unpack = commands.add_parser("unpack")
     unpack.add_argument("package", type=Path)
     unpack.add_argument("destination", type=Path)
+    diff = commands.add_parser("compare")
+    diff.add_argument("before", type=Path)
+    diff.add_argument("after", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "build":
             package(args.executable, args.assets, args.output, args.platform, args.scene)
+        elif args.command == "compare":
+            print(json.dumps(compare_packages(args.before, args.after), indent=2, sort_keys=True))
         elif args.command == "unpack":
             unpack_package(args.package, args.destination)
         elif args.command == "inspect":

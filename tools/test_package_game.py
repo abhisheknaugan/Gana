@@ -7,10 +7,31 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from package_game import inspect_package, package, safe_name, unpack_package, validate_path_set, verify
+from package_game import compare_packages, inspect_package, package, safe_name, unpack_package, validate_path_set, verify
 
 
 class PackageTests(unittest.TestCase):
+    def test_compare_verified_releases(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            exe, assets = root / "game.exe", root / "assets"
+            exe.write_bytes(b"v1")
+            assets.mkdir()
+            (assets / "old").write_bytes(b"old")
+            first, second = root / "a.zip", root / "b.zip"
+            package(exe, assets, first, "windows")
+            exe.write_bytes(b"v2")
+            (assets / "old").unlink()
+            (assets / "new").write_bytes(b"new")
+            package(exe, assets, second, "windows")
+            result = compare_packages(first, second)
+            self.assertEqual(result["added"], ["assets/new"])
+            self.assertEqual(result["removed"], ["assets/old"])
+            self.assertEqual(result["changed"], ["bin/game.exe"])
+            self.assertEqual(result["metadata_changed"], {})
+            command = [sys.executable, str(Path(__file__).with_name("package_game.py")), "compare", str(first), str(second)]
+            self.assertEqual(json.loads(subprocess.check_output(command)), result)
+
     def test_rejects_special_files_and_truncated_names(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "bad.zip"
