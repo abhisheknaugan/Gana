@@ -3893,6 +3893,7 @@ pub struct CharacterControls<'a> {
     pub event_input: Option<&'a [u16]>,
     pub events: &'a [gana_core::AnimationEvent],
     pub selected_event: Option<usize>,
+    pub playback_event: Option<&'a str>,
 }
 
 pub fn draw_character_controls(
@@ -3919,6 +3920,7 @@ pub fn draw_character_controls(
         event_input,
         events,
         selected_event,
+        playback_event,
     } = take;
     let (x, y, bw, bh) = crate::character_preview::animation_export_control(w, h);
     rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
@@ -3977,6 +3979,15 @@ pub fn draw_character_controls(
                 "Event name: {} | Enter / Esc",
                 text.chars().take(18).collect::<String>()
             ),
+            0.95,
+        );
+    }
+    if let Some(event) = playback_event {
+        label(
+            base,
+            ((w - 332) / 2) as f32,
+            (h - 448) as f32,
+            &format!("Last event: {}", event.chars().take(27).collect::<String>()),
             0.95,
         );
     }

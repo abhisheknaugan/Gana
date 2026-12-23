@@ -16,6 +16,56 @@ use std::{
 
 const PREVIEW_MESH: u64 = u64::MAX - 1;
 
+/// Traverse forward events across the preview's optional loop range.
+fn preview_crossed_events(
+    clip: &gana_core::AnimationClip,
+    time: f64,
+    delta: f64,
+    range: Option<(f64, f64)>,
+) -> Result<Vec<AnimationEvent>, String> {
+    use gana_runtime::{AnimationPlayer, PlaybackMode};
+    if !time.is_finite() || !delta.is_finite() || delta < 0. {
+        return Err("Invalid preview playback time".into());
+    }
+    let (start, end) = range.unwrap_or((0., f64::from(clip.duration())));
+    if end <= start || delta == 0. || clip.events().is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut current = if range.is_some() {
+        start + (time - start).rem_euclid(end - start)
+    } else {
+        time
+    };
+    let mut remaining = delta;
+    let mut hits = Vec::new();
+    let mut player = AnimationPlayer::default();
+    player.set_mode(PlaybackMode::Once);
+    for _ in 0..4096 {
+        let step = remaining.min((end - current).max(0.));
+        player.seek(current, clip)?;
+        hits.extend(player.advance_with_events(step, clip)?);
+        if hits.len() > 65_536 {
+            return Err("Too many preview events".into());
+        }
+        remaining -= step;
+        if step < end - current || range.is_none() {
+            return Ok(hits);
+        }
+        let events = clip.events();
+        let first = events.partition_point(|e| f64::from(e.time) < start);
+        let last = events.partition_point(|e| f64::from(e.time) <= start);
+        hits.extend_from_slice(&events[first..last]);
+        if hits.len() > 65_536 {
+            return Err("Too many preview events".into());
+        }
+        current = start;
+        if remaining <= 0. {
+            return Ok(hits);
+        }
+    }
+    Err("Too many preview loop cycles".into())
+}
+
 /// Shared screen rectangles for drawing and clicking the preview controls.
 pub fn controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 4] {
     let left = (width - 332) / 2;
@@ -186,6 +236,7 @@ pub struct CharacterPreview {
     event_input: Option<Vec<u16>>,
     editing_event: Option<usize>,
     selected_event: Option<usize>,
+    playback_event: Option<String>,
     file_notice: Option<&'static str>,
     pub scrubbing: bool,
     last_tick: Instant,
@@ -196,6 +247,10 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    pub fn playback_event(&self) -> Option<&str> {
+        self.playback_event.as_deref()
+    }
+
     pub fn selected_event(&self) -> Option<usize> {
         self.selected_event
     }
@@ -857,6 +912,7 @@ impl CharacterPreview {
         }
         let duration = self.timeline().1;
         self.time = seconds.clamp(0., duration);
+        self.playback_event = None;
         self.playing = false;
         self.pose()
     }
@@ -956,6 +1012,7 @@ impl CharacterPreview {
             event_input: None,
             editing_event: None,
             selected_event: None,
+            playback_event: None,
             file_notice: None,
             scrubbing: false,
             playing: false,
@@ -1045,6 +1102,9 @@ impl CharacterPreview {
     }
 
     pub fn tick(&mut self, elapsed: f64) -> Result<bool, String> {
+        if !elapsed.is_finite() || elapsed < 0. {
+            return Err("Invalid preview elapsed time".into());
+        }
         if !self.playing {
             return Ok(false);
         }
@@ -1056,7 +1116,17 @@ impl CharacterPreview {
             self.playing = false;
             return Ok(false);
         }
-        let next = self.time + elapsed.clamp(0., 0.1) * self.speed;
+        let delta = elapsed.min(0.1) * self.speed;
+        let range = self
+            .looping
+            .then_some(self.loop_range.unwrap_or((0., take.duration)));
+        let crossed = match take.skeletal {
+            Some(index) => {
+                preview_crossed_events(&self.source.rig.clips[index], self.time, delta, range)?
+            }
+            None => Vec::new(),
+        };
+        let next = self.time + delta;
         self.time = if self.looping {
             let (start, end) = self.loop_range.unwrap_or((0., take.duration));
             start + (next - start).rem_euclid(end - start)
@@ -1067,6 +1137,9 @@ impl CharacterPreview {
             next.min(take.duration)
         };
         self.pose()?;
+        if let Some(event) = crossed.last() {
+            self.playback_event = Some(event.name.clone());
+        }
         Ok(true)
     }
 
@@ -1111,6 +1184,45 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_event_traversal_handles_loop_boundaries() {
+        use gana_core::{AnimationClip, AnimationTrack, Interpolation, Keyframe, TrackProperty};
+        let track = AnimationTrack::new(
+            0,
+            TrackProperty::Translation,
+            Interpolation::Linear,
+            vec![Keyframe::new(0., [0.; 4]), Keyframe::new(1., [1.; 4])],
+        )
+        .unwrap();
+        let clip = AnimationClip::new("test".into(), 1, vec![track])
+            .unwrap()
+            .with_events(vec![
+                AnimationEvent {
+                    time: 0.25,
+                    name: "in".into(),
+                },
+                AnimationEvent {
+                    time: 0.5,
+                    name: "middle".into(),
+                },
+                AnimationEvent {
+                    time: 0.75,
+                    name: "out".into(),
+                },
+            ])
+            .unwrap();
+        let crossed = preview_crossed_events(&clip, 0.5, 0.5, Some((0.25, 0.75))).unwrap();
+        assert_eq!(
+            crossed.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            vec!["out", "in", "middle"]
+        );
+        let once = preview_crossed_events(&clip, 0.5, 0.5, None).unwrap();
+        assert_eq!(
+            once.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            vec!["out"]
+        );
+        assert!(preview_crossed_events(&clip, 0., f64::NAN, None).is_err());
+    }
     #[test]
     fn clicking_overlapping_event_markers_cycles_selection() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -1179,3 +1179,5 @@ Event renaming preserves the event time and participates in shared preview undo.
 Preview navigation distinguishes equal-time events. Move retimes the selected event to the playhead and records the change in undo history.
 
 Clicking a preview timeline event marker selects and seeks to its event. Repeated clicks cycle events sharing the same marker pixel.
+
+Character playback reports the last crossed skeletal event. Loop boundaries use runtime event traversal and include events at the loop in point on each wrap. Scrubbing clears the notification.
