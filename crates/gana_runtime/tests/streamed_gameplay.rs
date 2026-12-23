@@ -3,8 +3,8 @@ use gana_core::{
     SceneObject, TrackProperty, Transform,
 };
 use gana_runtime::{
-    Action, AnimationMachine, AnimationState, Condition, ExecLink, ExecPort, Graph, GraphNode,
-    NavAgent, NavAgentState, NavMesh, NavObstacles, NodeKind, PlaySession, PlaybackMode,
+    Action, AnimationMachine, AnimationState, Condition, DataLink, ExecLink, ExecPort, Graph,
+    GraphNode, NavAgent, NavAgentState, NavMesh, NavObstacles, NodeKind, PlaySession, PlaybackMode,
     StreamConfig, StreamedWorld, Transition, TriggerEvent, WorldBundle,
 };
 use std::{
@@ -119,17 +119,76 @@ fn streamed_gameplay_combines_navigation_animation_physics_and_graph() {
                 id: 2,
                 kind: NodeKind::Emit(42),
             },
+            GraphNode {
+                id: 3,
+                kind: NodeKind::Tick,
+            },
+            GraphNode {
+                id: 4,
+                kind: NodeKind::Number(1.),
+            },
+            GraphNode {
+                id: 5,
+                kind: NodeKind::SetNumber(0),
+            },
         ],
-        exec: vec![ExecLink {
-            from: 1,
-            port: ExecPort::Next,
-            to: 2,
+        exec: vec![
+            ExecLink {
+                from: 1,
+                port: ExecPort::Next,
+                to: 2,
+            },
+            ExecLink {
+                from: 3,
+                port: ExecPort::Next,
+                to: 5,
+            },
+        ],
+        data: vec![DataLink {
+            from: 4,
+            to: 5,
+            input: 0,
         }],
-        data: vec![],
     };
     let mut play =
         PlaySession::new_with_colliders(&loaded, [0.; 3], &loaded.box_colliders).unwrap();
     play.attach_graph(&graph).unwrap();
+    use gana_runtime::{
+        BehaviorDocument, BehaviorMachineDocument, BehaviorNode, BehaviorTransition,
+        GraphBehaviorBindings, GraphComparison, MachineDocumentState, SceneBehaviorDocument,
+        SimulationLodConfig, TimedBehaviorActions,
+    };
+    let states = ["patrol", "investigate"]
+        .into_iter()
+        .map(|name| MachineDocumentState {
+            name: name.into(),
+            behavior: BehaviorDocument::new(vec![BehaviorNode::Action(name.into())]).unwrap(),
+        })
+        .collect();
+    let machine = BehaviorMachineDocument::new(
+        states,
+        vec![BehaviorTransition {
+            from: 0,
+            to: 1,
+            condition: "ready".into(),
+            invert: false,
+        }],
+        0,
+    )
+    .unwrap();
+    let mut behaviors = SceneBehaviorDocument::default();
+    behaviors.set(1, machine).unwrap();
+    play.attach_scene_behaviors(&behaviors, SimulationLodConfig::default(), 64)
+        .unwrap();
+    let mut bindings = GraphBehaviorBindings::default();
+    bindings
+        .bind_condition("ready", 0, GraphComparison::Greater, 0.5)
+        .unwrap();
+    let runtime = play.scene_behaviors_mut().unwrap();
+    runtime.bind_graph(1, bindings).unwrap();
+    let mut timed = TimedBehaviorActions::default();
+    timed.set_duration("investigate", 0.1).unwrap();
+    runtime.set_timed_actions(Some(timed));
     play.set_view_direction(0., 0.).unwrap();
     play.input().bind(69, Action::Interact);
     play.input().set_key(69, true);
@@ -186,10 +245,15 @@ fn streamed_gameplay_combines_navigation_animation_physics_and_graph() {
         agent.advance(1. / 60., &obstacles).unwrap();
         animation.advance(1. / 60.).unwrap();
         play.advance(1. / 60.).unwrap();
+        assert_eq!(play.graph_state().unwrap().number(0), Some(1.));
         signals.extend(play.drain_graph_signals());
         triggers.extend(play.drain_trigger_events());
         play.input().set_key(69, false);
     }
+    let runtime = play.scene_behaviors_mut().unwrap();
+    let events: Vec<_> = runtime.mailbox_mut().drain_events().collect();
+    assert!(events.iter().any(|event| matches!(event,
+        gana_runtime::BehaviorActionEvent::Started { entity: 1, name } if name == "investigate")));
     assert_eq!(agent.state(), NavAgentState::Arrived);
     assert!((agent.position()[0] - 3.).abs() < 0.001);
     assert_eq!(animation.current_state(), "walk");

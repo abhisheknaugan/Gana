@@ -1387,3 +1387,5 @@ An optional timed-action host completes explicitly configured actions using fixe
 Behavior bundles can include authored timed actions in version 2. Version 1 bundles still load, and running timers are excluded from authored configuration.
 
 Asynchronous hosts can complete a specific action generation. A completion from a cancelled instance cannot finish a later action with the same name.
+
+The streamed gameplay test now also runs a scene-bound behavior machine driven by visual-script variables and a timed action, alongside navigation, animation and physics.

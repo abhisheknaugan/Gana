@@ -5532,6 +5532,11 @@
         "name": "Integration tests",
         "checks": [
           {
+            "name": "Streamed scene behavior integration",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/streamed_gameplay.rs#streamed_gameplay_combines_navigation_animation_physics_and_graph"
+          },
+          {
             "name": "Exercise authored scene behavior actions",
             "status": "done",
             "evidence": "crates/gana_runtime/tests/scene_behavior.rs#authored_scene_actions_start_cancel_and_complete"
