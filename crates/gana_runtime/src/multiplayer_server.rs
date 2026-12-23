@@ -1,7 +1,7 @@
 use crate::{
     BoxCollider, Character, ConnectionKey, Delivery, MultiplayerWorld, PlayerCommand, PlayerId,
-    PlayerSnapshot, RemotePlayerBatch, RemotePlayerSample, ServerPeers, SessionEvent,
-    SessionSettings, WorldStep, MAX_REMOTE_SAMPLES,
+    PlayerSnapshot, RemotePlayerBatch, RemotePlayerSample, RemoteRosterEvent, ServerPeers,
+    SessionEvent, SessionSettings, WorldStep, MAX_REMOTE_SAMPLES,
 };
 use gana_core::Scene;
 use std::{
@@ -25,6 +25,7 @@ pub struct MultiplayerTick {
 pub struct RemoteDelivery {
     pub queued_batches: usize,
     pub dropped_batches: usize,
+    pub pending_roster_events: usize,
 }
 
 /// Coordinates externally authenticated UDP peers with a shared world.
@@ -34,6 +35,7 @@ pub struct MultiplayerServer {
     world: MultiplayerWorld,
     connections: BTreeMap<PlayerId, ConnectionKey>,
     latest: BTreeMap<PlayerId, PlayerSnapshot>,
+    rosters: BTreeMap<PlayerId, BTreeSet<PlayerId>>,
 }
 impl MultiplayerServer {
     pub fn bind(
@@ -48,6 +50,7 @@ impl MultiplayerServer {
             world: MultiplayerWorld::new(scene, colliders, input_timeout)?,
             connections: BTreeMap::new(),
             latest: BTreeMap::new(),
+            rosters: BTreeMap::new(),
         })
     }
     pub fn local_addr(&self) -> Result<SocketAddr, String> {
@@ -76,6 +79,7 @@ impl MultiplayerServer {
             _ => unreachable!(),
         };
         self.connections.insert(key.player, key);
+        self.rosters.insert(key.player, BTreeSet::new());
         Ok(event)
     }
 
@@ -87,9 +91,11 @@ impl MultiplayerServer {
             match *event {
                 SessionEvent::Disconnected(id) => {
                     self.connections.remove(&id);
+                    self.rosters.remove(&id);
                 }
                 SessionEvent::Left(id) => {
                     self.connections.remove(&id);
+                    self.rosters.remove(&id);
                     self.latest.remove(&id);
                     self.world.leave(id);
                 }
@@ -154,17 +160,51 @@ impl MultiplayerServer {
         if visible.len() > 1024 {
             return Err("Remote interest list exceeds limit".into());
         }
+        let tick = self
+            .latest
+            .get(&recipient)
+            .ok_or("Tick the world before sending remote players")?
+            .tick;
         let mut ids = BTreeSet::new();
         for &id in visible {
-            if id != recipient && self.latest.contains_key(&id) {
+            if id != recipient
+                && self.latest.contains_key(&id)
+                && self.connections.contains_key(&id)
+            {
                 ids.insert(id);
             }
         }
-        let samples: Vec<_> = ids
-            .into_iter()
-            .map(|id| RemotePlayerSample::from_snapshot(id, self.latest[&id]))
+        let roster = self
+            .rosters
+            .get_mut(&recipient)
+            .ok_or("Missing recipient roster")?;
+        let changes: Vec<_> = roster
+            .difference(&ids)
+            .map(|&id| (id, false))
+            .chain(ids.difference(roster).map(|&id| (id, true)))
             .collect();
         let mut result = RemoteDelivery::default();
+        for (player, present) in changes {
+            let event = RemoteRosterEvent {
+                tick,
+                player,
+                present,
+            }
+            .encode()?;
+            if self.peers.queue_reliable(key, &event).is_err() {
+                result.pending_roster_events += 1;
+                continue;
+            }
+            if present {
+                roster.insert(player);
+            } else {
+                roster.remove(&player);
+            }
+        }
+        let samples: Vec<_> = ids
+            .intersection(roster)
+            .map(|&id| RemotePlayerSample::from_snapshot(id, self.latest[&id]))
+            .collect();
         for chunk in samples.chunks(MAX_REMOTE_SAMPLES) {
             let batch = RemotePlayerBatch {
                 tick: self.latest[&chunk[0].player].tick,
@@ -280,20 +320,28 @@ mod tests {
         assert_eq!(delivery.queued_batches, 1);
         assert_eq!(delivery.dropped_batches, 0);
         let mut remote = None;
-        while remote.is_none() && Instant::now() < deadline {
+        let mut roster = None;
+        while (remote.is_none() || roster.is_none()) && Instant::now() < deadline {
             let now = start.elapsed().as_secs_f64();
             server.poll(now).unwrap();
             while let Some((n, _)) = sockets[0].receive(&mut buffer).unwrap() {
                 for delivery in clients[0].receive(&buffer[..n], now).unwrap() {
-                    let Delivery::Unreliable(data) = delivery else {
-                        panic!()
-                    };
-                    remote = Some(RemotePlayerBatch::decode(&data).unwrap());
+                    match delivery {
+                        Delivery::Unreliable(data) => {
+                            remote = Some(RemotePlayerBatch::decode(&data).unwrap())
+                        }
+                        Delivery::Reliable(data) => {
+                            roster = Some(RemoteRosterEvent::decode(&data).unwrap())
+                        }
+                    }
                 }
             }
             std::thread::yield_now();
         }
         let remote = remote.expect("remote batch");
+        let roster = roster.expect("roster event");
+        assert_eq!(roster.player, PlayerId(2));
+        assert!(roster.present);
         assert_eq!(remote.tick, tick.world.tick);
         assert_eq!(remote.players.len(), 1);
         assert_eq!(remote.players[0].player, PlayerId(2));

@@ -3,6 +3,96 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_REMOTE_SAMPLES: usize = 40;
 
+/// Reliable interest membership change for a remote player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RemoteRosterEvent {
+    pub tick: u64,
+    pub player: PlayerId,
+    pub present: bool,
+}
+impl RemoteRosterEvent {
+    pub fn encode(self) -> Result<Vec<u8>, String> {
+        if self.tick == 0 || self.player.0 == 0 {
+            return Err("Invalid remote roster event".into());
+        }
+        let mut bytes = b"GRM1".to_vec();
+        bytes.extend(self.tick.to_le_bytes());
+        bytes.extend(self.player.0.to_le_bytes());
+        bytes.push(u8::from(self.present));
+        Ok(bytes)
+    }
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() != 21 || &bytes[..4] != b"GRM1" || bytes[20] > 1 {
+            return Err("Invalid remote roster packet".into());
+        }
+        let event = Self {
+            tick: u64::from_le_bytes(bytes[4..12].try_into().unwrap()),
+            player: PlayerId(u64::from_le_bytes(bytes[12..20].try_into().unwrap())),
+            present: bytes[20] != 0,
+        };
+        event.encode()?;
+        Ok(event)
+    }
+}
+
+/// Roster-gated remote interpolation. Late state packets cannot revive a
+/// departed player or precede its latest admission.
+pub struct RemoteRoster {
+    members: BTreeMap<PlayerId, u64>,
+    last_event_tick: u64,
+    tracks: RemotePlayerTracks,
+}
+impl RemoteRoster {
+    pub fn new(capacity: usize, extrapolation: f64) -> Result<Self, String> {
+        Ok(Self {
+            members: BTreeMap::new(),
+            last_event_tick: 0,
+            tracks: RemotePlayerTracks::new(capacity, extrapolation)?,
+        })
+    }
+    /// Apply reliably ordered membership events.
+    pub fn apply_event(&mut self, event: RemoteRosterEvent) -> Result<(), String> {
+        event.encode()?;
+        if event.tick < self.last_event_tick {
+            return Err("Stale remote roster event".into());
+        }
+        if event.present {
+            if !self.members.contains_key(&event.player) && self.members.len() >= 1024 {
+                return Err("Remote roster limit exceeded".into());
+            }
+            self.members.entry(event.player).or_insert(event.tick);
+        } else {
+            self.members.remove(&event.player);
+            self.tracks.remove(event.player);
+        }
+        self.last_event_tick = event.tick;
+        Ok(())
+    }
+    pub fn apply_batch(&mut self, batch: &RemotePlayerBatch) -> Result<usize, String> {
+        batch.validate()?;
+        let players: Vec<_> = batch
+            .players
+            .iter()
+            .copied()
+            .filter(|p| {
+                self.members
+                    .get(&p.player)
+                    .is_some_and(|&joined| batch.tick >= joined)
+            })
+            .collect();
+        if players.is_empty() {
+            return Ok(0);
+        }
+        self.tracks.apply(&RemotePlayerBatch {
+            tick: batch.tick,
+            players,
+        })
+    }
+    pub fn tracks(&self) -> &RemotePlayerTracks {
+        &self.tracks
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RemotePlayerSample {
     pub player: PlayerId,
@@ -237,5 +327,42 @@ mod tests {
         );
         assert!(tracks.remove(PlayerId(1)));
         assert!(tracks.sample(PlayerId(1), 1.5).unwrap().is_none());
+    }
+
+    #[test]
+    fn roster_rejects_late_samples_after_departure_and_rejoin() {
+        let mut roster = RemoteRoster::new(4, 0.1).unwrap();
+        let id = PlayerId(1);
+        let event = RemoteRosterEvent {
+            tick: 10,
+            player: id,
+            present: true,
+        };
+        roster
+            .apply_event(RemoteRosterEvent::decode(&event.encode().unwrap()).unwrap())
+            .unwrap();
+        let batch = RemotePlayerBatch {
+            tick: 11,
+            players: vec![RemotePlayerSample {
+                player: id,
+                position: [0.; 3],
+                vertical_velocity: 0.,
+                grounded: true,
+            }],
+        };
+        assert_eq!(roster.apply_batch(&batch).unwrap(), 1);
+        roster
+            .apply_event(RemoteRosterEvent {
+                tick: 12,
+                present: false,
+                ..event
+            })
+            .unwrap();
+        assert_eq!(roster.apply_batch(&batch).unwrap(), 0);
+        roster
+            .apply_event(RemoteRosterEvent { tick: 15, ..event })
+            .unwrap();
+        assert_eq!(roster.apply_batch(&batch).unwrap(), 0);
+        assert!(roster.apply_event(event).is_err());
     }
 }

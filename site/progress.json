@@ -4288,6 +4288,11 @@
             "evidence": "crates/gana_runtime/src/multiplayer_server.rs#shared_server_routes_two_clients_and_returns_snapshots"
           },
           {
+            "name": "Synchronize remote interest rosters over reliable delivery",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/remote_players.rs#roster_rejects_late_samples_after_departure_and_rejoin"
+          },
+          {
             "name": "Implement, test and document Interpolation",
             "status": "todo"
           }

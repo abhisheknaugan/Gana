@@ -991,3 +991,5 @@ RemotePlayerBatch carries up to 40 independent player samples for a single tick.
 RemotePlayerTracks maintains bounded interpolation histories per player. It ignores stale samples independently and limits extrapolation through PoseInterpolator. Removing departed players is explicit.
 
 MultiplayerServer can queue remote player batches for a caller-selected interest list. It excludes the recipient and deduplicates IDs. Unreliable queue overflow is reported.
+
+Reliable RemoteRosterEvent messages track interest membership. RemoteRoster gates unreliable samples by membership and admission tick, preventing late packets from reviving departed tracks. Server roster changes retry when the reliable queue is full.

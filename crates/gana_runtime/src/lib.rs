@@ -129,7 +129,8 @@ pub use player_authority::{PlayerAuthority, PlayerPrediction, PlayerSnapshot, Pl
 pub use prediction::PredictionBuffer;
 pub use quality::{QualitySettings, QualityTier};
 pub use remote_players::{
-    RemotePlayerBatch, RemotePlayerSample, RemotePlayerTracks, MAX_REMOTE_SAMPLES,
+    RemotePlayerBatch, RemotePlayerSample, RemotePlayerTracks, RemoteRoster, RemoteRosterEvent,
+    MAX_REMOTE_SAMPLES,
 };
 pub use render_batches::{
     InstanceBufferKey, InstanceBufferUpdate, InstanceUploadTracker, RenderBatch, RenderBatcher,
