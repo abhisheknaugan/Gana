@@ -3392,6 +3392,11 @@
         "name": "Inverse kinematics",
         "checks": [
           {
+            "name": "Foot plant state inspection",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/foot_plant.rs#terrain_controller_keeps_contact_when_actor_moves"
+          },
+          {
             "name": "Animated character terrain plant integration",
             "status": "done",
             "evidence": "crates/gana_runtime/src/animated_character.rs#animated_character_runs_paired_terrain_plants"

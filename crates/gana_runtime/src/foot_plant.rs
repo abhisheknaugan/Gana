@@ -1,6 +1,6 @@
 use crate::{
     probe_foot_contact, FootContact, FootLock, FootLockFrame, FootLockRig, FootLockSettings,
-    IkResult, TerrainCollision, TerrainFootProbe,
+    IkResult, LockedFoot, TerrainCollision, TerrainFootProbe,
 };
 use gana_core::{JointPose, Skeleton};
 
@@ -90,6 +90,13 @@ pub struct FootPlantController {
     lock: FootLock,
 }
 
+/// Detection and lock state can differ while a contact fades out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FootPlantStatus {
+    pub planted: bool,
+    pub lock: Option<LockedFoot>,
+}
+
 /// Apply two independently tracked feet to a single pose.
 #[derive(Clone, Debug)]
 pub struct BipedFootPlants {
@@ -110,6 +117,10 @@ impl BipedFootPlants {
         for foot in &mut self.feet {
             foot.reset();
         }
+    }
+
+    pub fn status(&self) -> [FootPlantStatus; 2] {
+        [self.feet[0].status(), self.feet[1].status()]
     }
 
     /// Derive both sole samples from the original pose before either foot is corrected.
@@ -186,6 +197,13 @@ impl FootPlantController {
     pub fn reset(&mut self) {
         self.detector.reset();
         self.lock.reset();
+    }
+
+    pub fn status(&self) -> FootPlantStatus {
+        FootPlantStatus {
+            planted: self.detector.planted,
+            lock: self.lock.current(),
+        }
     }
 
     /// Derive the sole sample from the uncorrected pose before probing terrain.
@@ -554,6 +572,15 @@ mod tests {
             .unwrap()
             .iter()
             .all(Option::is_some));
+        assert!(biped
+            .status()
+            .iter()
+            .all(|s| s.planted && s.lock.is_some_and(|l| l.weight == 1.)));
+        biped.reset();
+        assert!(biped
+            .status()
+            .iter()
+            .all(|s| !s.planted && s.lock.is_none()));
     }
     #[test]
     fn controller_locks_detected_contact_and_rolls_back_failed_frames() {

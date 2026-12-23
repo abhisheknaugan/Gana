@@ -110,7 +110,7 @@ pub use foot_lock::{
 };
 pub use foot_plant::{
     animated_sole_world, BipedFootPlants, FootPlantController, FootPlantDetector, FootPlantFrame,
-    FootPlantSettings, TerrainPlantFrame, TerrainPosePlantFrame,
+    FootPlantSettings, FootPlantStatus, TerrainPlantFrame, TerrainPosePlantFrame,
 };
 pub use fragments::{FragmentAssembler, Fragmenter};
 pub use graph::{

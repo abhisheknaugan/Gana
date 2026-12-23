@@ -78,6 +78,14 @@ impl FootLock {
         self.weight = 0.;
     }
 
+    /// Current anchor and blend weight, including a fading release.
+    pub fn current(&self) -> Option<LockedFoot> {
+        self.contact.map(|contact| LockedFoot {
+            contact,
+            weight: self.weight,
+        })
+    }
+
     /// Update the lock and apply it to the pose as one operation.
     /// Failed application leaves both the lock and pose unchanged.
     pub fn update_and_apply(

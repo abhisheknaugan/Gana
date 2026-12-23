@@ -1241,3 +1241,5 @@ BipedFootPlants probes both feet against the original pose and applies the two c
 Sole samples can be derived from the uncorrected foot joint pose and its local sole offset. Single and paired terrain controllers accept pose-derived frames; both feet are sampled before correction.
 
 AnimatedCharacter can advance root motion and movement, then apply paired terrain foot plants to the returned pose. Failed correction restores animation playback, character movement and facing.
+
+Foot plant controllers expose detected plant state and the retained lock contact and weight. A releasing lock can remain visible after detection ends.
