@@ -1563,3 +1563,5 @@ MeshDrawData packs position, normal and UV vertices and groups triangle indices 
 GlMeshDevice owns budgeted vertex and index buffers. Replacement preserves the previous mesh on allocation failure. Context lifetime remains the caller's responsibility.
 
 GlInstancedDraw submits indexed material ranges with per-instance transforms. Resource revisions invalidate cached vertex layouts even when OpenGL recycles names. Callers bind shader and material state.
+
+The Windows WGL draw smoke compiles shaders, renders two instances and reads back their pixels and the gap between them. Run cargo run -p gana_runtime --example gl_draw_smoke on a supported driver.
