@@ -4,8 +4,8 @@ mod windows {
     use gana_core::{Affine, Mesh, Transform};
     use gana_runtime::{
         pack_instance_updates, submit_instance_updates, GlDrawApi, GlInstanceApi, GlInstanceDevice,
-        GlInstancedDraw, GlMeshDevice, InstanceBufferKey, InstanceUploadTracker, MeshDrawData,
-        RenderBatch, RenderInstance,
+        GlInstancedDraw, GlMeshDevice, InstanceBufferDevice, InstanceBufferKey,
+        InstanceUploadTracker, MeshDrawData, RenderBatch, RenderInstance,
     };
     use std::ffi::c_void;
     type Handle = *mut c_void;
@@ -274,7 +274,7 @@ mod windows {
             mirrored: false,
             chunk: 0,
         };
-        let batches = vec![RenderBatch {
+        let mut batches = vec![RenderBatch {
             mesh: 1,
             material: None,
             mirrored: false,
@@ -331,6 +331,42 @@ mod windows {
         }
         if gap[0] > 20 || unsafe { glGetError() } != 0 {
             return Err(format!("Unexpected center pixel or OpenGL error: {gap:?}"));
+        }
+        // Replace both resources while retaining the draw object and its VAO.
+        instances.remove(key)?;
+        let mut premature_bind = false;
+        if draw
+            .draw_batches(&meshes, &instances, &batches, |_, _, _| {
+                premature_bind = true;
+                Ok(())
+            })
+            .is_ok()
+            || premature_bind
+        {
+            return Err("Missing buffers should fail before binding".into());
+        }
+        meshes.upload(1, &data)?;
+        for (instance, x) in batches[0].instances.iter_mut().zip([-0.65, 0.65]) {
+            instance.world = Affine::from_transform(&Transform {
+                position: [x, 0., 0.],
+                ..Transform::default()
+            });
+        }
+        tracker.invalidate_device_state();
+        let updates = tracker.update(&batches);
+        submit_instance_updates(&mut instances, &pack_instance_updates(&batches, &updates)?)?;
+        unsafe {
+            glClear(0x4000);
+        }
+        draw.draw_batches(&meshes, &instances, &batches, |_, _, _| Ok(()))?;
+        for x in [3, 13] {
+            let mut pixel = [0u8; 4];
+            unsafe {
+                glReadPixels(x, 7, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+            }
+            if pixel[0] < 200 || pixel[1] > 20 || pixel[2] > 20 {
+                return Err(format!("Replacement draw failed at {x}: {pixel:?}"));
+            }
         }
         unsafe {
             use_program(0);

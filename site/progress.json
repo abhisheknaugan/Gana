@@ -1441,6 +1441,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Verify draw recovery after GPU resource replacement",
+            "status": "done",
+            "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"
+          },
+          {
             "name": "Draw prepared runtime batches with material bindings",
             "status": "done",
             "evidence": "crates/gana_runtime/src/gl_instanced_draw.rs#draw_batches"

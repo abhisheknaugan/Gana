@@ -1569,3 +1569,5 @@ The Windows WGL draw smoke compiles shaders, renders two instances and reads bac
 Upload tracking and packing share batch key generation, including interleaved chunks and mirrored winding.
 
 draw_batches validates resources and counts before issuing draws, binds each material range through a caller callback, and reports submitted work. The WGL smoke now exercises tracked uploads and batch drawing together.
+
+The WGL draw smoke removes instance storage, verifies preflight failure, replaces mesh storage and resynchronizes instances. Pixel readback verifies the retained draw object uses the new resources.
