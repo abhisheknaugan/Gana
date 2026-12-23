@@ -182,3 +182,66 @@ fn play_session_ticks_behaviors_and_cancels_on_detach() {
     );
     assert_eq!(detached.mailbox().active_actions().count(), 0);
 }
+
+#[test]
+fn navigation_host_drives_a_play_session_actor_to_the_next_action() {
+    use gana_runtime::{NavAgent, NavMesh, NavObstacles, NavigationBehaviorHost, PlaySession};
+    let mesh = NavMesh::new(
+        vec![[0., 0., 0.], [0., 0., 8.], [8., 0., 8.], [8., 0., 0.]],
+        vec![vec![0, 1, 2, 3]],
+    )
+    .unwrap();
+    let obstacles = NavObstacles::new(&mesh);
+    let agent = NavAgent::new(&obstacles, [1., 0., 1.], 3., 0.5).unwrap();
+    let mut host = NavigationBehaviorHost::new("move").unwrap();
+    host.register(7, agent, [3., 0., 1.]).unwrap();
+    let mut scene = Scene::default();
+    scene.objects.push(SceneObject {
+        id: 7,
+        parent: None,
+        mesh: None,
+        material: None,
+        name: "Actor".into(),
+        transform: Transform {
+            position: [1., 0., 1.],
+            ..Default::default()
+        },
+    });
+    let tree = BehaviorDocument::new(vec![
+        BehaviorNode::Sequence(vec![1, 2]),
+        BehaviorNode::Action("move".into()),
+        BehaviorNode::Action("arrived".into()),
+    ])
+    .unwrap();
+    let machine = BehaviorMachineDocument::new(
+        vec![MachineDocumentState {
+            name: "travel".into(),
+            behavior: tree,
+        }],
+        vec![],
+        0,
+    )
+    .unwrap();
+    let mut doc = SceneBehaviorDocument::default();
+    doc.set(7, machine).unwrap();
+    let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+    play.attach_scene_behaviors(&doc, SimulationLodConfig::default(), 32)
+        .unwrap();
+    let mut arrived = false;
+    for _ in 0..120 {
+        play.advance(1. / 60.).unwrap();
+        let mailbox = play.scene_behaviors_mut().unwrap().mailbox_mut();
+        host.update(mailbox, &obstacles, 1. / 60.).unwrap();
+        arrived = mailbox
+            .pending_actions()
+            .any(|(_, name, _)| name == "arrived");
+        mailbox.drain_events().for_each(drop);
+        host.apply_positions(&mut play).unwrap();
+        if arrived {
+            break;
+        }
+    }
+    assert!(arrived);
+    assert!((play.scene().objects[0].transform.position[0] - 3.).abs() < 0.001);
+    assert_eq!(scene.objects[0].transform.position, [1., 0., 1.]);
+}

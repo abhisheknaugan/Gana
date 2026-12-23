@@ -5567,6 +5567,11 @@
         "name": "Integration tests",
         "checks": [
           {
+            "name": "Play-session navigation behavior traversal",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/scene_behavior.rs#navigation_host_drives_a_play_session_actor_to_the_next_action"
+          },
+          {
             "name": "Streamed scene behavior integration",
             "status": "done",
             "evidence": "crates/gana_runtime/tests/streamed_gameplay.rs#streamed_gameplay_combines_navigation_animation_physics_and_graph"
