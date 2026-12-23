@@ -1557,3 +1557,5 @@ PlaySession can submit vegetation through an instance device and release tracked
 Device-state invalidation forces complete writes on the next frame. Callers should release buffers on the old device if it remains usable.
 
 The hidden-window Windows WGL smoke example allocates, writes, resizes and reads back an instance buffer. It passed on the local context. Run cargo run -p gana_runtime --example gl_instance_smoke on Windows.
+
+MeshDrawData packs position, normal and UV vertices and groups triangle indices by material. Ranges use index units and retain triangle order within each slot.

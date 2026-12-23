@@ -1441,6 +1441,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Prepare indexed mesh ranges for instanced runtime draws",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/mesh_draw_data.rs#packs_vertices_and_groups_material_indices"
+          },
+          {
             "name": "Smoke test OpenGL instance buffers on Windows",
             "status": "done",
             "evidence": "crates/gana_runtime/examples/gl_instance_smoke.rs#OpenGL resize lost buffer contents"

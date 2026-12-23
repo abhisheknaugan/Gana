@@ -44,6 +44,7 @@ mod local_light_selection;
 mod localization;
 mod memory;
 mod mesh_collision;
+mod mesh_draw_data;
 mod mesh_lod;
 mod morph;
 mod multiplayer_client;
@@ -183,6 +184,7 @@ pub use local_light_selection::{select_local_lights, LocalLightSelection, MAX_SE
 pub use localization::{format_message, locale_id, LocalizationCatalog, PluralForm, PluralRule};
 pub use memory::{MemoryKind, MemoryReservation, MemorySnapshot, MemoryTracker, MemoryUsage};
 pub use mesh_collision::MeshCollision;
+pub use mesh_draw_data::{MeshDrawData, MeshDrawRange, MESH_VERTEX_FLOATS};
 pub use mesh_lod::MeshLodSelector;
 pub use morph::{morph_and_skin_vertices, morph_vertices};
 pub use multiplayer_client::{ClientPoll, MultiplayerClient};
