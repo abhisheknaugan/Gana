@@ -1593,3 +1593,5 @@ Scene mesh synchronization resolves requested IDs in one scene pass and rejects 
 SurfaceTextureSet resolves material images into color, normal and data usage keys. Invalid references fail before GPU upload.
 
 GlTextureDevice owns budgeted complete mip chains. Color uses sRGB storage while normal and data maps use linear storage. Failed uploads leave existing entries intact.
+
+GlTextureDevice binds the five material maps in a fixed order, clears absent maps and restores active unit zero. Failed uploads may remain cached for retry.

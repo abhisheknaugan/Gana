@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Bind runtime material texture units",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_texture_device.rs#binds_material_units_and_clears_missing_maps"
+          },
+          {
             "name": "Store usage-aware OpenGL texture mip chains",
             "status": "done",
             "evidence": "crates/gana_runtime/src/gl_texture_device.rs#uploads_usage_specific_mips_and_preserves_cache_on_failure"

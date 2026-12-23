@@ -1,6 +1,6 @@
 //! OpenGL storage for usage-aware material textures.
-use crate::SurfaceTextureKey;
-use gana_core::{Texture, TextureUsage};
+use crate::{RenderSurface, SurfaceTextureKey, SurfaceTextureSet};
+use gana_core::{Mesh, Texture, TextureUsage};
 use std::{collections::BTreeMap, ffi::c_void, marker::PhantomData, rc::Rc};
 
 const TEXTURE_2D: u32 = 0x0de1;
@@ -142,6 +142,53 @@ impl GlTextureDevice {
         Ok(true)
     }
 
+    /// Upload missing images, then bind the five material units in shader
+    /// order. Missing maps bind zero. The active unit is reset to zero.
+    /// A failed upload may leave earlier images cached for a retry.
+    pub fn bind_surface(
+        &mut self,
+        mesh: &Mesh,
+        surface: RenderSurface,
+    ) -> Result<SurfaceTextureSet, String> {
+        let keys = SurfaceTextureSet::resolve(mesh, surface)?;
+        for (key, image) in SurfaceTextureSet::images(mesh, surface)? {
+            self.ensure(key, image)?;
+        }
+        let mut names = [0; 5];
+        for (name, key) in names.iter_mut().zip(keys.units()) {
+            if let Some(key) = key {
+                *name = self.name(key).ok_or("Missing uploaded texture")?;
+            }
+        }
+        self.bind_units(names)?;
+        Ok(keys)
+    }
+
+    /// Clear the material units and restore active unit zero.
+    pub fn unbind_surface(&self) -> Result<(), String> {
+        self.bind_units([0; 5])
+    }
+
+    fn bind_units(&self, names: [u32; 5]) -> Result<(), String> {
+        let error = unsafe { (self.api.get_error)() };
+        if error != 0 {
+            return Err(format!("Pending OpenGL error 0x{error:04x}"));
+        }
+        unsafe {
+            for (unit, name) in names.into_iter().enumerate() {
+                (self.api.active_texture)(0x84c0 + unit as u32);
+                (self.api.bind_texture)(TEXTURE_2D, name);
+            }
+            (self.api.active_texture)(0x84c0);
+        }
+        let error = unsafe { (self.api.get_error)() };
+        if error == 0 {
+            Ok(())
+        } else {
+            Err(format!("OpenGL material binding error 0x{error:04x}"))
+        }
+    }
+
     pub fn remove(&mut self, key: SurfaceTextureKey) {
         if let Some(entry) = self.entries.remove(&key) {
             unsafe {
@@ -173,6 +220,8 @@ mod tests {
         fail: bool,
         live: Vec<u32>,
         levels: Vec<(i32, i32, i32)>,
+        active: u32,
+        bindings: BTreeMap<u32, u32>,
     }
     thread_local! { static GL: RefCell<Mock> = RefCell::new(Mock::default()); }
     unsafe extern "system" fn gen(_: i32, p: *mut u32) {
@@ -189,7 +238,13 @@ mod tests {
     unsafe extern "system" fn delete(_: i32, p: *const u32) {
         GL.with(|s| s.borrow_mut().live.retain(|n| *n != unsafe { *p }));
     }
-    unsafe extern "system" fn bind(_: u32, _: u32) {}
+    unsafe extern "system" fn bind(_: u32, name: u32) {
+        GL.with(|s| {
+            let mut s = s.borrow_mut();
+            let unit = s.active;
+            s.bindings.insert(unit, name);
+        });
+    }
     unsafe extern "system" fn image(
         _: u32,
         level: i32,
@@ -210,9 +265,49 @@ mod tests {
         });
     }
     unsafe extern "system" fn param(_: u32, _: u32, _: i32) {}
-    unsafe extern "system" fn active(_: u32) {}
+    unsafe extern "system" fn active(unit: u32) {
+        GL.with(|s| s.borrow_mut().active = unit);
+    }
     unsafe extern "system" fn error() -> u32 {
         GL.with(|s| std::mem::take(&mut s.borrow_mut().error))
+    }
+
+    #[test]
+    fn binds_material_units_and_clears_missing_maps() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mut device = unsafe { GlTextureDevice::new(api, 1024) };
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Default::default()], vec![0])
+            .unwrap()
+            .with_textures(
+                vec![[0.; 2]; 3],
+                vec![Texture::new(1, 1, vec![255; 4]).unwrap()],
+                vec![Some(0)],
+            )
+            .unwrap();
+        let surface = crate::resolve_render_surface(&mesh, Some(0), None);
+        let keys = device.bind_surface(&mesh, surface).unwrap();
+        let name = device.name(keys.base.unwrap()).unwrap();
+        GL.with(|s| {
+            let s = s.borrow();
+            assert_eq!(s.active, 0x84c0);
+            assert_eq!(s.bindings[&0x84c0], name);
+            for unit in 1..5 {
+                assert_eq!(s.bindings[&(0x84c0 + unit)], 0);
+            }
+        });
+        device.unbind_surface().unwrap();
+        GL.with(|s| assert_eq!(s.borrow().bindings[&0x84c0], 0));
     }
 
     #[test]
