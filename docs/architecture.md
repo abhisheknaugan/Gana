@@ -1265,3 +1265,5 @@ FacialExpression stores bounded named morph weights in a versioned document. Fac
 Character preview applies named facial expressions over sampled morph weights. Unknown or ambiguous names leave the preview unchanged. Expression changes participate in undo and redo.
 
 Character preview provides a paginated facial target picker with weight adjustments and override reset. Changes share the preview undo history.
+
+MorphAnimation supports immutable weight-key insertion and replacement. Replacement retains cubic tangents; inserted cubic keys use zero tangents.
