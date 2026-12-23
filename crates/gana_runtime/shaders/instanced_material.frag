@@ -7,6 +7,9 @@ uniform vec3 eye_position;
 uniform vec3 light_direction;
 uniform vec3 light_color;
 uniform vec3 ambient_color;
+uniform vec3 sky_color;
+uniform vec3 ground_color;
+uniform float environment_reflection;
 uniform vec4 base_color;
 uniform vec3 emissive;
 uniform float roughness;
@@ -65,5 +68,11 @@ void main() {
     vec3 diffuse = (1.0 - fresnel) * (1.0 - m) * base.rgb / PI;
     float ao = has_occlusion != 0 ? mix(1.0, texture(occlusion_map, uv).r, occlusion_strength) : 1.0;
     vec3 emission = emissive * (has_emissive != 0 ? texture(emissive_map, uv).rgb : vec3(1));
-    color = vec4((diffuse + specular) * light_color * nl + ambient_color * base.rgb * ao + emission, base.a);
+    vec3 hemisphere = mix(ground_color, sky_color, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    vec3 reflected = reflect(-v, n);
+    vec3 environment = mix(ground_color, sky_color, clamp(reflected.y * 0.5 + 0.5, 0.0, 1.0));
+    environment = mix(environment, (sky_color + ground_color) * 0.5, r * r);
+    vec3 indirect = ambient_color * (hemisphere * base.rgb * (1.0 - m)
+        + environment * fresnel * environment_reflection) * ao;
+    color = vec4((diffuse + specular) * light_color * nl + indirect + emission, base.a);
 }

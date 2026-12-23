@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Render scene hemisphere lighting and reflections",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_material_program.rs#scene_lighting_maps_validated_intensities"
+          },
+          {
             "name": "Map saved scene lighting to runtime material frames",
             "status": "done",
             "evidence": "crates/gana_runtime/src/gl_material_program.rs#scene_lighting_maps_validated_intensities"

@@ -622,6 +622,9 @@ mod windows {
             light_direction: [0., 0., 1.],
             light_color: [2.; 3],
             ambient_color: [0.1; 3],
+            sky_color: [1.; 3],
+            ground_color: [1.; 3],
+            environment_reflection: 0.,
         };
         let surface = gana_runtime::resolve_render_surface(&textured, Some(0), None);
         if material_program
@@ -676,6 +679,9 @@ mod windows {
             light_direction: [0., -1., 0.],
             light_color: [2.; 3],
             ambient_color: [0.2; 3],
+            sky_color: [1.; 3],
+            ground_color: [1.; 3],
+            environment_reflection: 0.,
         };
         unsafe {
             glClear(0x4000);

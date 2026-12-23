@@ -1617,3 +1617,5 @@ The WGL smoke draws saved vegetation through render_lit and verifies the lit tex
 The material program requires a valid frame before surface binding. Invalid frame input invalidates previous frame state, preventing stale camera or lighting uniforms.
 
 MaterialFrame can derive validated directional and ambient intensities from saved scene lighting. Exposure and environment reflections remain compositing responsibilities.
+
+The shared shader uses scene sky and ground colors for hemisphere diffuse and a roughness-filtered environment reflection approximation. Frame inputs validate the environment range.

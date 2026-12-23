@@ -37,6 +37,9 @@ pub struct MaterialFrame {
     pub light_direction: [f32; 3],
     pub light_color: [f32; 3],
     pub ambient_color: [f32; 3],
+    pub sky_color: [f32; 3],
+    pub ground_color: [f32; 3],
+    pub environment_reflection: f32,
 }
 
 impl MaterialFrame {
@@ -54,6 +57,9 @@ impl MaterialFrame {
             light_direction: lighting.direction,
             light_color: [lighting.intensity; 3],
             ambient_color: [lighting.ambient; 3],
+            sky_color: lighting.environment.sky,
+            ground_color: lighting.environment.ground,
+            environment_reflection: lighting.environment.reflection,
         };
         frame.validate()?;
         Ok(frame)
@@ -67,12 +73,20 @@ impl MaterialFrame {
             .chain(&self.light_direction)
             .chain(&self.light_color)
             .chain(&self.ambient_color)
+            .chain(&self.sky_color)
+            .chain(&self.ground_color)
             .all(|v| v.is_finite())
             || self
                 .light_color
                 .iter()
                 .chain(&self.ambient_color)
                 .any(|v| *v < 0.)
+            || !self
+                .sky_color
+                .iter()
+                .chain(&self.ground_color)
+                .all(|v| (0.0..=1.0).contains(v))
+            || !(0.0..=4.0).contains(&self.environment_reflection)
             || self.light_direction.iter().map(|v| v * v).sum::<f32>() < 1e-10
         {
             return Err("Invalid material frame".into());
@@ -89,12 +103,15 @@ pub struct GlMaterialProgram {
     _thread: PhantomData<Rc<()>>,
 }
 
-const UNIFORMS: [&str; 21] = [
+const UNIFORMS: [&str; 24] = [
     "view_projection",
     "eye_position",
     "light_direction",
     "light_color",
     "ambient_color",
+    "sky_color",
+    "ground_color",
+    "environment_reflection",
     "base_color",
     "emissive",
     "roughness",
@@ -246,9 +263,15 @@ impl GlMaterialProgram {
                 ("light_direction", &frame.light_direction),
                 ("light_color", &frame.light_color),
                 ("ambient_color", &frame.ambient_color),
+                ("sky_color", &frame.sky_color),
+                ("ground_color", &frame.ground_color),
             ] {
                 (self.api.uniform_3fv)(self.location(name), 1, value.as_ptr());
             }
+            (self.api.uniform_1f)(
+                self.location("environment_reflection"),
+                frame.environment_reflection,
+            );
         }
         self.check()?;
         self.frame_ready.set(true);
@@ -340,6 +363,15 @@ mod frame_tests {
         let frame = MaterialFrame::from_scene_lighting(matrix, [0.; 3], light).unwrap();
         assert_eq!(frame.light_color, [2.; 3]);
         assert_eq!(frame.ambient_color, [0.25; 3]);
+        assert_eq!(frame.sky_color, light.environment.sky);
+        assert_eq!(frame.ground_color, light.environment.ground);
+        assert_eq!(frame.environment_reflection, light.environment.reflection);
+        assert!(MaterialFrame {
+            environment_reflection: f32::NAN,
+            ..frame
+        }
+        .validate()
+        .is_err());
         assert!(MaterialFrame::from_scene_lighting(matrix, [f32::NAN; 3], light).is_err());
         let invalid = gana_core::SceneLighting {
             direction: [0.; 3],
