@@ -1115,3 +1115,5 @@ Run cargo run -p gana_runtime --example facial_animation to scrub a named facial
 Facial rig construction rejects empty or duplicate target names, duplicate clips and mismatched weight counts. Interrupted fades snapshot the current animation weights to preserve continuity.
 
 The Windows character preview has a clickable timeline and comma/period frame stepping at 30 Hz. Seeking pauses playback and clamps to the clip endpoints.
+
+Character preview supports 0.25x through 4x playback. Use minus and plus to change speed; the current rate appears above the timeline.

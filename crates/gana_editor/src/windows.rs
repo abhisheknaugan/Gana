@@ -3411,7 +3411,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         render::draw(&preview.view, w, h, win.font);
                         let (time, duration) = preview.timeline();
-                        render::draw_character_controls(w, h, win.font, preview.playing, time, duration);
+                        render::draw_character_controls(w, h, win.font, preview.playing, time, duration, preview.speed());
                         if win.smoke && !win.painted {
                             if let Err(error) = preview.tick(0.1) {
                                 win.smoke_error = Some(error);
@@ -3420,7 +3420,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             mesh_buffer::update_dynamic(asset.id, &asset.mesh);
                             render::draw(&preview.view, w, h, win.font);
                             let (time, duration) = preview.timeline();
-                            render::draw_character_controls(w, h, win.font, preview.playing, time, duration);
+                            render::draw_character_controls(w, h, win.font, preview.playing, time, duration, preview.speed());
                         }
                         SwapBuffers(win.dc);
                         if render::pending_texture_uploads() { SetTimer(hwnd, 5, 16, 0); }
@@ -5330,6 +5330,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     }
                 } else if let Some(preview) = &mut e.character_preview {
                     match action {
+                        187 | 107 | 189 | 109 => {
+                            preview.change_speed(action == 187 || action == 107)
+                        }
                         188 | 190 => {
                             let result = preview.step_frame(action == 190);
                             KillTimer(hwnd, 6);

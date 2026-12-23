@@ -46,6 +46,7 @@ pub struct CharacterPreview {
     takes: Vec<Take>,
     take: usize,
     time: f64,
+    speed: f64,
     last_tick: Instant,
     pub playing: bool,
     pub upload_pending: bool,
@@ -54,6 +55,20 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    /// Cycle through the preview's fixed playback speeds.
+    pub fn change_speed(&mut self, faster: bool) {
+        const SPEEDS: [f64; 5] = [0.25, 0.5, 1., 2., 4.];
+        let index = SPEEDS.iter().position(|&s| s == self.speed).unwrap_or(2);
+        self.speed = SPEEDS[if faster {
+            (index + 1).min(4)
+        } else {
+            index.saturating_sub(1)
+        }];
+    }
     pub fn timeline(&self) -> (f64, f64) {
         (
             self.time,
@@ -127,6 +142,7 @@ impl CharacterPreview {
             takes,
             take: 0,
             time: 0.,
+            speed: 1.,
             playing: false,
             upload_pending: true,
             view,
@@ -198,7 +214,7 @@ impl CharacterPreview {
             self.playing = false;
             return Ok(false);
         }
-        self.time = (self.time + elapsed.clamp(0., 0.1)).rem_euclid(take.duration);
+        self.time = (self.time + elapsed.clamp(0., 0.1) * self.speed).rem_euclid(take.duration);
         self.pose()?;
         Ok(true)
     }
@@ -232,6 +248,26 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_speed_changes_playback_without_exceeding_limits() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        preview.change_speed(true);
+        assert_eq!(preview.speed(), 2.);
+        preview.toggle();
+        preview.tick(0.05).unwrap();
+        assert!((preview.timeline().0 - 0.1).abs() < 1e-8);
+        for _ in 0..10 {
+            preview.change_speed(false);
+        }
+        assert_eq!(preview.speed(), 0.25);
+        for _ in 0..10 {
+            preview.change_speed(true);
+        }
+        assert_eq!(preview.speed(), 4.);
+    }
     #[test]
     fn preview_timeline_scrubs_and_steps_without_playing() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
