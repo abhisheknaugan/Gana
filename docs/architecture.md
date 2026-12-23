@@ -1015,3 +1015,5 @@ Explicit player removal releases the session slot and removes the character with
 MultiplayerRunner uses the fixed clock to bound catch-up work and returns each simulated tick's results.
 
 The server replaces an unsent local player snapshot with the newest one, keeping the best-effort queue bounded under load.
+
+Each remote interest update replaces unsent remote batches for that recipient. The local authoritative snapshot remains in its own stream.

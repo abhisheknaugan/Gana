@@ -269,13 +269,19 @@ impl MultiplayerServer {
             .intersection(roster)
             .map(|&id| RemotePlayerSample::from_snapshot(id, self.latest[&id]))
             .collect();
-        for chunk in samples.chunks(MAX_REMOTE_SAMPLES) {
+        // Replace the previous interest update, including batches no longer visible.
+        self.peers.discard_latest_unreliable_from(key, 1)?;
+        for (index, chunk) in samples.chunks(MAX_REMOTE_SAMPLES).enumerate() {
             let batch = RemotePlayerBatch {
                 tick: self.latest[&chunk[0].player].tick,
                 players: chunk.to_vec(),
             };
             let bytes = batch.encode()?;
-            if self.peers.queue_unreliable(key, &bytes).is_ok() {
+            if self
+                .peers
+                .queue_latest_unreliable(key, 1 + index as u64, &bytes)
+                .is_ok()
+            {
                 result.queued_batches += 1;
             } else {
                 result.dropped_batches += 1;
@@ -290,6 +296,61 @@ mod tests {
     use super::*;
     use crate::{DatagramPeer, DatagramSocket, InputFrame, NetworkInput, PlayerSnapshot};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn pending_remote_batches_follow_latest_interest() {
+        let mut server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &Scene::default(),
+            &[],
+            SessionSettings::default(),
+            3,
+        )
+        .unwrap();
+        let sockets: Vec<_> = (0..3)
+            .map(|_| DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap())
+            .collect();
+        for (index, socket) in sockets.iter().enumerate() {
+            server
+                .admit_authenticated(
+                    index as u64 + 1,
+                    socket.local_addr().unwrap(),
+                    10 + index as u64,
+                    [index as f32 * 10., 0., 0.],
+                    0.,
+                )
+                .unwrap();
+        }
+        server.tick().unwrap();
+        server
+            .send_remote_players(PlayerId(1), &[PlayerId(2), PlayerId(3)])
+            .unwrap();
+        server.tick().unwrap();
+        server
+            .send_remote_players(PlayerId(1), &[PlayerId(2)])
+            .unwrap();
+        let mut client = DatagramPeer::new(10).unwrap();
+        let mut buffer = [0u8; 2048];
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut batch = None;
+        while batch.is_none() && Instant::now() < deadline {
+            server.poll(0.).unwrap();
+            while let Some((size, _)) = sockets[0].receive(&mut buffer).unwrap() {
+                for delivery in client.receive(&buffer[..size], 0.).unwrap() {
+                    if let Delivery::Unreliable(data) = delivery {
+                        if data.starts_with(b"GRP1") {
+                            batch = Some(RemotePlayerBatch::decode(&data).unwrap());
+                        }
+                    }
+                }
+            }
+            std::thread::yield_now();
+        }
+        let batch = batch.expect("remote batch");
+        assert_eq!(batch.tick, 2);
+        assert_eq!(batch.players.len(), 1);
+        assert_eq!(batch.players[0].player, PlayerId(2));
+    }
 
     #[test]
     fn runner_bounds_catchup_and_retains_fractional_time() {

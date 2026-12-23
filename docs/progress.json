@@ -4353,6 +4353,11 @@
             "evidence": "crates/gana_runtime/src/remote_players.rs#roster_rejects_late_samples_after_departure_and_rejoin"
           },
           {
+            "name": "Replace pending remote batches when interest changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_server.rs#pending_remote_batches_follow_latest_interest"
+          },
+          {
             "name": "Implement, test and document Interpolation",
             "status": "todo"
           }

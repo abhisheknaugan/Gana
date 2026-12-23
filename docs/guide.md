@@ -346,3 +346,5 @@ Wrap the server in MultiplayerRunner to advance at 60 Hz with bounded catch-up. 
 The loopback prediction test demonstrates sending predicted inputs and reconciling returned authoritative snapshots.
 
 A delayed server poll sends the latest queued player snapshot instead of every intermediate snapshot.
+
+Remote state queued before a later interest update is replaced with the latest visible set.

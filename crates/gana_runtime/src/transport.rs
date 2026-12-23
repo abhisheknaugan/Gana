@@ -223,6 +223,11 @@ impl DatagramPeer {
         self.latest_unreliable.insert(stream, data.to_vec());
         Ok(())
     }
+    /// Discard unsent messages at or above a stream ID.
+    pub fn discard_latest_unreliable_from(&mut self, first_stream: u64) {
+        self.latest_unreliable
+            .retain(|stream, _| *stream < first_stream);
+    }
     fn time(&mut self, now: f64) -> Result<(), String> {
         if !now.is_finite() || now < 0. || self.last_time.is_some_and(|t| now < t) {
             return Err("Network time must be monotonic".into());
