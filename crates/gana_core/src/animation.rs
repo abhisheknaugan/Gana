@@ -258,6 +258,62 @@ impl AnimationClip {
         Self::new(self.name.clone(), self.joint_count, tracks)?.with_events(self.events.clone())
     }
 
+    /// Remove an existing rotation key while preserving the clip duration.
+    pub fn without_joint_rotation_key(&self, joint: usize, time: f32) -> Result<Self, String> {
+        self.edit_joint_rotation_keys(joint, time, None)
+    }
+
+    /// Move an existing rotation key without changing its value or tangents.
+    pub fn with_retimed_joint_rotation_key(
+        &self,
+        joint: usize,
+        time: f32,
+        new_time: f32,
+    ) -> Result<Self, String> {
+        self.edit_joint_rotation_keys(joint, time, Some(new_time))
+    }
+
+    fn edit_joint_rotation_keys(
+        &self,
+        joint: usize,
+        time: f32,
+        new_time: Option<f32>,
+    ) -> Result<Self, String> {
+        if !time.is_finite()
+            || new_time.is_some_and(|t| !t.is_finite() || t < 0. || t > self.duration)
+        {
+            return Err("Invalid rotation key time".into());
+        }
+        let mut tracks = self.tracks.clone();
+        let track = tracks
+            .iter_mut()
+            .find(|t| t.joint == joint && t.property == TrackProperty::Rotation)
+            .ok_or("Joint has no rotation channel")?;
+        let mut keys = track.keys.clone();
+        let index = keys
+            .iter()
+            .position(|key| key.time == time)
+            .ok_or("Rotation key not found")?;
+        let mut key = keys.remove(index);
+        if let Some(new_time) = new_time {
+            if keys.iter().any(|key| key.time == new_time) {
+                return Err("A rotation key already exists at that time".into());
+            }
+            key.time = new_time;
+            keys.push(key);
+            keys.sort_by(|a, b| a.time.total_cmp(&b.time));
+        }
+        if keys.is_empty() {
+            return Err("Cannot remove the only key in a rotation channel".into());
+        }
+        *track = AnimationTrack::new(joint, TrackProperty::Rotation, track.interpolation, keys)?;
+        let edited = Self::new(self.name.clone(), self.joint_count, tracks)?;
+        if edited.duration != self.duration {
+            return Err("Editing this key would change the clip duration".into());
+        }
+        edited.with_events(self.events.clone())
+    }
+
     /// Post-compose named local rotation offsets onto every key in the clip.
     /// Cubic quaternion tangents receive the same linear multiplication.
     pub fn with_joint_rotation_offsets(
@@ -368,6 +424,41 @@ impl AnimationClip {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rotation_key_retiming_and_removal_preserve_duration_and_events() {
+        let mut middle = Keyframe::new(0.5, [0., 0., 0., 1.]);
+        middle.outgoing = [0.2, 0., 0., 0.];
+        let track = AnimationTrack::new(
+            0,
+            TrackProperty::Rotation,
+            Interpolation::Cubic,
+            vec![
+                Keyframe::new(0., [0., 0., 0., 1.]),
+                middle,
+                Keyframe::new(1., [0., 0., 0., 1.]),
+            ],
+        )
+        .unwrap();
+        let clip = AnimationClip::new("turn".into(), 1, vec![track])
+            .unwrap()
+            .with_events(vec![AnimationEvent {
+                time: 0.5,
+                name: "step".into(),
+            }])
+            .unwrap();
+        let moved = clip.with_retimed_joint_rotation_key(0, 0.5, 0.25).unwrap();
+        assert_eq!(moved.tracks()[0].keys()[1].outgoing, middle.outgoing);
+        assert_eq!(moved.events(), clip.events());
+        let removed = moved.without_joint_rotation_key(0, 0.25).unwrap();
+        assert_eq!(removed.tracks()[0].keys().len(), 2);
+        assert_eq!(removed.duration(), 1.);
+        assert!(clip.with_retimed_joint_rotation_key(0, 0.5, 1.).is_err());
+        assert!(clip
+            .with_retimed_joint_rotation_key(0, 0.5, f32::NAN)
+            .is_err());
+        assert!(clip.without_joint_rotation_key(0, 1.).is_err());
+        assert!(clip.without_joint_rotation_key(0, 0.3).is_err());
+    }
     #[test]
     fn rotation_keys_insert_replace_and_preserve_events() {
         let rig = skeleton();

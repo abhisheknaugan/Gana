@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Rotation key retiming and removal",
+            "status": "done",
+            "evidence": "crates/gana_core/src/animation.rs#rotation_key_retiming_and_removal_preserve_duration_and_events"
+          },
+          {
             "name": "Selected joint rotation key markers and navigation",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#joint_key_navigation_stops_at_track_endpoints"

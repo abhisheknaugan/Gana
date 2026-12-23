@@ -1191,3 +1191,5 @@ Character preview can create a session take with the selected joint's local rota
 Session takes accept repeated joint keys in place. Key edits retain the previous clip and joint offsets for undo and redo, while imported source takes remain unchanged.
 
 The character timeline shows selected joint rotation keys along its lower edge. Shift+comma and Shift+period seek to the previous and next key without wrapping.
+
+Rotation keys can be moved or removed immutably. Edits preserve tangents, events and clip duration, and reject time collisions or removal of the only channel key.
