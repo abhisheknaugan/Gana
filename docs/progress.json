@@ -1362,6 +1362,11 @@
         "name": "Visibility culling",
         "checks": [
           {
+            "name": "Stationary queries share immutable candidate snapshots",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/visibility.rs#query_cache_invalidates_on_camera_motion_refit_and_layout_changes"
+          },
+          {
             "name": "Stationary frustum queries reuse candidates",
             "status": "done",
             "evidence": "crates/gana_editor/src/visibility.rs#query_cache_invalidates_on_camera_motion_refit_and_layout_changes"

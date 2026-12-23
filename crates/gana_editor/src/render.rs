@@ -2098,7 +2098,8 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         let mut history = history.borrow_mut();
         history.begin_frame();
         visibility::candidates(e.render_scene(), &transforms, &frustum)
-            .into_iter()
+            .iter()
+            .copied()
             .filter_map(|i| {
                 let world = transforms[i];
                 let object = &e.render_scene().objects[i];

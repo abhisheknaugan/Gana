@@ -1,7 +1,7 @@
 //! Cached world-space bounds hierarchy for the editor viewport.
 use crate::math::Frustum;
 use gana_core::{Affine, LodChain, Scene};
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 type Bounds = [[f32; 3]; 2];
 const CUBE: Bounds = [[-0.5; 3], [0.5; 3]];
@@ -215,7 +215,7 @@ struct Cache {
     asset_bounds: Vec<(u64, Bounds)>,
     tree: Option<Tree>,
     refits: u32,
-    query: Option<(Frustum, Vec<usize>)>,
+    query: Option<(Frustum, Rc<[usize]>)>,
 }
 
 impl Cache {
@@ -224,7 +224,7 @@ impl Cache {
         scene: &Scene,
         transforms: &[Affine],
         frustum: &Frustum,
-    ) -> Vec<usize> {
+    ) -> Rc<[usize]> {
         let same_layout = self.tree.is_some()
             && self.objects.len() == scene.objects.len()
             && transforms.len() == scene.objects.len()
@@ -292,10 +292,14 @@ impl Cache {
                 return candidates.clone();
             }
         }
-        let candidates = self.tree.as_ref().map_or_else(
-            || (0..transforms.len()).collect(),
-            |tree| tree.query(frustum),
-        );
+        let candidates: Rc<[usize]> = self
+            .tree
+            .as_ref()
+            .map_or_else(
+                || (0..transforms.len()).collect(),
+                |tree| tree.query(frustum),
+            )
+            .into();
         self.query = Some((*frustum, candidates.clone()));
         candidates
     }
@@ -305,7 +309,7 @@ thread_local! {
     static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
 }
 
-pub fn candidates(scene: &Scene, transforms: &[Affine], frustum: &Frustum) -> Vec<usize> {
+pub fn candidates(scene: &Scene, transforms: &[Affine], frustum: &Frustum) -> Rc<[usize]> {
     CACHE.with(|cache| cache.borrow_mut().candidates(scene, transforms, frustum))
 }
 
@@ -414,13 +418,19 @@ mod tests {
         );
         let mut cache = Cache::default();
         let initial = cache.candidates(&scene, &worlds, &first);
-        assert_eq!(initial, cache.candidates(&scene, &worlds, &first));
+        assert!(Rc::ptr_eq(
+            &initial,
+            &cache.candidates(&scene, &worlds, &first)
+        ));
         let moved_camera = cache.candidates(&scene, &worlds, &second);
         assert_ne!(initial, moved_camera);
         worlds[0].translation = [1000., 0., 5.];
         let refitted = cache.candidates(&scene, &worlds, &second);
         assert!(refitted.contains(&0));
-        assert_eq!(refitted, cache.tree.as_ref().unwrap().query(&second));
+        assert_eq!(
+            refitted.as_ref(),
+            cache.tree.as_ref().unwrap().query(&second).as_slice()
+        );
         scene.objects[0].mesh = Some(999);
         assert_eq!(
             cache.candidates(&scene, &worlds, &second).len(),
@@ -522,7 +532,7 @@ mod tests {
             1.,
         );
         let mut cache = Cache::default();
-        assert_eq!(cache.candidates(&scene, &worlds, &frustum), vec![0]);
+        assert_eq!(cache.candidates(&scene, &worlds, &frustum).as_ref(), &[0]);
         scene.lod_chains.clear();
         assert!(cache.candidates(&scene, &worlds, &frustum).is_empty());
     }
@@ -562,7 +572,7 @@ mod tests {
         let mut replacement = make(0.);
         replacement.id = id;
         scene.assets[0] = replacement;
-        assert_eq!(cache.candidates(&scene, &worlds, &frustum), [0]);
+        assert_eq!(cache.candidates(&scene, &worlds, &frustum).as_ref(), &[0]);
     }
 
     #[test]
