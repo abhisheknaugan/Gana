@@ -1347,3 +1347,5 @@ The Windows renderer resolves material factors and texture slots through the run
 An integration test connects visual graph variables, guarded AI states, perception and navigation, then restores a machine checkpoint after sight loss.
 
 The Windows renderer and runtime share transparent object classification and transformed bounds depth for sorting. Object material overrides take precedence.
+
+BehaviorMachineLod schedules guarded machines on fixed ticks. Per-entity checkpoints and removal preserve action cancellation semantics.

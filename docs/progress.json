@@ -3002,6 +3002,11 @@
       {
         "name": "Distance-based simulation",
         "checks": [
+          {
+            "name": "Schedule state machines by distance",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior_lod.rs#scheduled_machines_restore_and_cancel_per_entity"
+          },
             {
               "name": "Reconcile scene simulation registrations without resetting existing schedules",
               "status": "done",

@@ -1,6 +1,7 @@
 use crate::{
-    BehaviorCheckpoint, BehaviorContext, BehaviorStatus, BehaviorTree, SimulationLod,
-    SimulationLodConfig, SimulationTier,
+    BehaviorCheckpoint, BehaviorContext, BehaviorMachine, BehaviorMachineCheckpoint,
+    BehaviorMachineStep, BehaviorStatus, BehaviorTree, SimulationLod, SimulationLodConfig,
+    SimulationTier,
 };
 use std::collections::BTreeMap;
 
@@ -129,10 +130,148 @@ impl BehaviorLod {
     }
 }
 
+/// Distance-scheduled state machines, using the same fixed-step policy as trees.
+pub struct BehaviorMachineLod {
+    scheduler: SimulationLod,
+    machines: BTreeMap<u64, BehaviorMachine>,
+    fixed_seconds: f64,
+}
+
+impl BehaviorMachineLod {
+    pub fn new(config: SimulationLodConfig, fixed_seconds: f64) -> Result<Self, String> {
+        if !fixed_seconds.is_finite() || !(0.000001..=1.).contains(&fixed_seconds) {
+            return Err("Invalid behavior fixed step".into());
+        }
+        Ok(Self {
+            scheduler: SimulationLod::new(config)?,
+            machines: BTreeMap::new(),
+            fixed_seconds,
+        })
+    }
+
+    pub fn insert(
+        &mut self,
+        id: u64,
+        position: [f64; 2],
+        machine: BehaviorMachine,
+    ) -> Result<(), String> {
+        self.scheduler.insert(id, position)?;
+        self.machines.insert(id, machine);
+        Ok(())
+    }
+
+    pub fn move_entity(&mut self, id: u64, position: [f64; 2]) -> Result<(), String> {
+        self.scheduler.move_entity(id, position)
+    }
+
+    pub fn tier(&self, id: u64) -> Option<SimulationTier> {
+        self.scheduler.tier(id)
+    }
+
+    pub fn checkpoint(&self, id: u64) -> Result<Option<BehaviorMachineCheckpoint>, String> {
+        self.machines
+            .get(&id)
+            .map(BehaviorMachine::checkpoint)
+            .transpose()
+    }
+
+    pub fn restore(
+        &mut self,
+        id: u64,
+        checkpoint: &BehaviorMachineCheckpoint,
+        context: &mut impl EntityBehaviorContext,
+    ) -> Result<bool, String> {
+        let Some(machine) = self.machines.get_mut(&id) else {
+            return Ok(false);
+        };
+        machine.restore(
+            checkpoint,
+            &mut ScopedContext {
+                entity: id,
+                context,
+            },
+        )?;
+        Ok(true)
+    }
+
+    pub fn remove(&mut self, id: u64, context: &mut impl EntityBehaviorContext) -> bool {
+        let Some(mut machine) = self.machines.remove(&id) else {
+            return false;
+        };
+        self.scheduler.remove(id);
+        machine.reset(&mut ScopedContext {
+            entity: id,
+            context,
+        });
+        true
+    }
+
+    pub fn tick(
+        &mut self,
+        observer: [f64; 2],
+        context: &mut impl EntityBehaviorContext,
+    ) -> Result<Vec<(u64, BehaviorMachineStep)>, String> {
+        let steps = self.scheduler.advance(observer)?;
+        let mut results = Vec::with_capacity(steps.len());
+        for step in steps {
+            let machine = self
+                .machines
+                .get_mut(&step.id)
+                .expect("scheduled machine exists");
+            let result = machine.tick(
+                self.fixed_seconds * step.elapsed_ticks as f64,
+                &mut ScopedContext {
+                    entity: step.id,
+                    context,
+                },
+            )?;
+            results.push((step.id, result));
+        }
+        Ok(results)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::BehaviorNode;
+    use crate::{BehaviorMachineState, BehaviorTransition};
+
+    #[test]
+    fn scheduled_machines_restore_and_cancel_per_entity() {
+        let states = ["idle", "walk"]
+            .into_iter()
+            .map(|name| BehaviorMachineState {
+                name: name.into(),
+                tree: BehaviorTree::new(vec![BehaviorNode::Action(name.into())]).unwrap(),
+            })
+            .collect();
+        let machine = BehaviorMachine::new(
+            states,
+            vec![BehaviorTransition {
+                from: 0,
+                to: 1,
+                condition: "ready".into(),
+                invert: false,
+            }],
+            0,
+        )
+        .unwrap();
+        let mut lod = BehaviorMachineLod::new(SimulationLodConfig::default(), 1. / 60.).unwrap();
+        lod.insert(7, [0., 0.], machine).unwrap();
+        let mut context = Context::default();
+        assert_eq!(
+            lod.tick([0., 0.], &mut context).unwrap()[0].1.transition,
+            Some((0, 1))
+        );
+        let saved = lod.checkpoint(7).unwrap().unwrap();
+        assert!(lod.restore(7, &saved, &mut context).unwrap());
+        assert_eq!(context.aborted, [7]);
+        assert!(!lod.restore(8, &saved, &mut context).unwrap());
+        assert!(lod.remove(7, &mut context));
+        assert_eq!(context.aborted, [7, 7]);
+        assert!(lod.tick([0., 0.], &mut context).unwrap().is_empty());
+    }
 
     #[derive(Default)]
     struct Context {

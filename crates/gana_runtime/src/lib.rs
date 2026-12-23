@@ -105,7 +105,7 @@ pub use behavior::{
 pub use behavior_debug::{BehaviorChange, BehaviorHistory};
 pub use behavior_document::BehaviorDocument;
 pub use behavior_graph::{GraphBehaviorBindings, GraphBehaviorContext, GraphComparison};
-pub use behavior_lod::{BehaviorLod, EntityBehaviorContext};
+pub use behavior_lod::{BehaviorLod, BehaviorMachineLod, EntityBehaviorContext};
 pub use behavior_machine::{
     BehaviorMachine, BehaviorMachineCheckpoint, BehaviorMachineState, BehaviorMachineStep,
     BehaviorTransition,
