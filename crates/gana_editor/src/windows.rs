@@ -3410,7 +3410,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             preview.upload_pending = false;
                         }
                         render::draw(&preview.view, w, h, win.font);
-                        render::draw_character_controls(w, h, win.font, preview.playing);
+                        let (time, duration) = preview.timeline();
+                        render::draw_character_controls(w, h, win.font, preview.playing, time, duration);
                         if win.smoke && !win.painted {
                             if let Err(error) = preview.tick(0.1) {
                                 win.smoke_error = Some(error);
@@ -3418,7 +3419,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             let asset = &preview.view.scene.assets[0];
                             mesh_buffer::update_dynamic(asset.id, &asset.mesh);
                             render::draw(&preview.view, w, h, win.font);
-                            render::draw_character_controls(w, h, win.font, preview.playing);
+                            let (time, duration) = preview.timeline();
+                            render::draw_character_controls(w, h, win.font, preview.playing, time, duration);
                         }
                         SwapBuffers(win.dc);
                         if render::pending_texture_uploads() { SetTimer(hwnd, 5, 16, 0); }
@@ -5293,6 +5295,20 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
         };
         let e = &mut win.editor;
         if e.character_preview.is_some() {
+            if msg == DOWN {
+                let (w, h) = dimensions(hwnd);
+                let (x, y) = xy(lp);
+                if let Some(fraction) = crate::character_preview::timeline_fraction(w, h, x, y) {
+                    let preview = e.character_preview.as_mut().unwrap();
+                    let result = preview.seek(fraction * preview.timeline().1);
+                    KillTimer(hwnd, 6);
+                    if let Err(error) = result {
+                        preview.view.status = error;
+                    }
+                    invalidate(hwnd);
+                    return true;
+                }
+            }
             let action = if msg == KEY {
                 Some(wp)
             } else if msg == DOWN {
@@ -5314,6 +5330,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     }
                 } else if let Some(preview) = &mut e.character_preview {
                     match action {
+                        188 | 190 => {
+                            let result = preview.step_frame(action == 190);
+                            KillTimer(hwnd, 6);
+                            if let Err(error) = result {
+                                preview.view.status = error;
+                            }
+                        }
                         32 => {
                             preview.toggle();
                             if preview.playing {

@@ -1113,3 +1113,5 @@ FacialAnimator::seek supports clip scrubbing, wrapping looping clips and clampin
 Run cargo run -p gana_runtime --example facial_animation to scrub a named facial clip and apply its weights through the morph and skinning pipeline.
 
 Facial rig construction rejects empty or duplicate target names, duplicate clips and mismatched weight counts. Interrupted fades snapshot the current animation weights to preserve continuity.
+
+The Windows character preview has a clickable timeline and comma/period frame stepping at 30 Hz. Seeking pauses playback and clamps to the clip endpoints.

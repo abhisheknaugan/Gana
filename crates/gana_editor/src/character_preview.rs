@@ -21,6 +21,16 @@ pub fn control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize> {
         .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
 }
 
+pub fn timeline_rect(width: i32, height: i32) -> (i32, i32, i32, i32) {
+    ((width - 332) / 2, height - 108, 330, 18)
+}
+
+pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
+    let (left, top, width, height) = timeline_rect(width, height);
+    (x >= left && x < left + width && y >= top && y < top + height)
+        .then(|| f64::from(x - left) / f64::from(width - 1))
+}
+
 #[derive(Debug)]
 struct Take {
     name: String,
@@ -44,6 +54,27 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    pub fn timeline(&self) -> (f64, f64) {
+        (
+            self.time,
+            self.takes.get(self.take).map_or(0., |t| t.duration),
+        )
+    }
+
+    /// Seek without wrapping at the endpoint and pause playback.
+    pub fn seek(&mut self, seconds: f64) -> Result<(), String> {
+        if !seconds.is_finite() {
+            return Err("Invalid character preview time".into());
+        }
+        let duration = self.timeline().1;
+        self.time = seconds.clamp(0., duration);
+        self.playing = false;
+        self.pose()
+    }
+
+    pub fn step_frame(&mut self, forward: bool) -> Result<(), String> {
+        self.seek(self.time + if forward { 1. / 30. } else { -1. / 30. })
+    }
     pub fn new(source: ImportedCharacter, camera: Camera) -> Result<Self, String> {
         let indices: BTreeSet<_> = source
             .rig
@@ -201,6 +232,26 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_timeline_scrubs_and_steps_without_playing() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let (x, y, width, _) = timeline_rect(1000, 700);
+        assert_eq!(timeline_fraction(1000, 700, x, y), Some(0.));
+        assert_eq!(timeline_fraction(1000, 700, x + width - 1, y), Some(1.));
+        assert_eq!(timeline_fraction(1000, 700, x - 1, y), None);
+        preview.toggle();
+        preview.seek(0.25).unwrap();
+        assert!(!preview.playing);
+        assert_eq!(preview.timeline().0, 0.25);
+        preview.step_frame(true).unwrap();
+        assert!((preview.timeline().0 - (0.25 + 1. / 30.)).abs() < 1e-8);
+        assert!(preview.seek(f64::NAN).is_err());
+        preview.seek(-1.).unwrap();
+        assert_eq!(preview.timeline().0, 0.);
+    }
     #[test]
     fn example_character_poses_and_animates() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

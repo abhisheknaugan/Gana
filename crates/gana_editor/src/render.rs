@@ -3847,7 +3847,7 @@ pub fn draw_tooltip(hover: &tooltip::Hover, w: i32, h: i32, base: u32) {
     label(base, x + 8., y + 6., tool.text, 0.95);
 }
 
-pub fn draw_character_controls(w: i32, h: i32, base: u32, playing: bool) {
+pub fn draw_character_controls(w: i32, h: i32, base: u32, playing: bool, time: f64, duration: f64) {
     unsafe {
         glDisable(DEPTH_TEST);
         glMatrixMode(PROJECTION);
@@ -3856,6 +3856,28 @@ pub fn draw_character_controls(w: i32, h: i32, base: u32, playing: bool) {
         glMatrixMode(MODELVIEW);
         glLoadIdentity();
     }
+    let (x, y, width, height) = crate::character_preview::timeline_rect(w, h);
+    rect(x as f32, y as f32, width as f32, height as f32, 0.035);
+    let progress = if duration > 0. {
+        (time / duration).clamp(0., 1.)
+    } else {
+        0.
+    };
+    rect(
+        x as f32,
+        y as f32,
+        width as f32 * progress as f32,
+        height as f32,
+        0.35,
+    );
+    border(x as f32, y as f32, width as f32, height as f32, 0.4);
+    label(
+        base,
+        x as f32,
+        y as f32 - 22.,
+        &format!("{time:.2}s / {duration:.2}s | Click to seek"),
+        0.95,
+    );
     let labels = [
         "Previous",
         if playing { "Pause" } else { "Play" },
