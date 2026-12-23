@@ -1183,3 +1183,5 @@ Clicking a preview timeline event marker selects and seeks to its event. Repeate
 Character playback reports the last crossed skeletal event. Loop boundaries use runtime event traversal and include events at the loop in point on each wrap. Scrubbing clears the notification.
 
 The character preview event monitor retains the latest 64 crossed events and displays the most recent six. Seeking and changing takes clear the log.
+
+Animation clips support immutable local rotation key insertion and replacement. Existing cubic tangents are retained and newly inserted cubic keys use zero tangents. Missing rotation channels start from the joint rest pose.

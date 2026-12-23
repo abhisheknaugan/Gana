@@ -208,6 +208,56 @@ impl AnimationClip {
         self.joint_count
     }
 
+    /// Insert or replace a local rotation key without modifying the source clip.
+    /// Existing cubic key tangents are retained. New cubic keys use zero tangents.
+    pub fn with_joint_rotation_key(
+        &self,
+        skeleton: &Skeleton,
+        joint: usize,
+        time: f32,
+        rotation: Rotation,
+    ) -> Result<Self, String> {
+        if skeleton.joints().len() != self.joint_count
+            || joint >= self.joint_count
+            || !time.is_finite()
+            || time < 0.
+            || time > self.duration
+        {
+            return Err("Invalid animation rotation key".into());
+        }
+        let mut tracks = self.tracks.clone();
+        if let Some(track) = tracks
+            .iter_mut()
+            .find(|t| t.joint == joint && t.property == TrackProperty::Rotation)
+        {
+            let mut keys = track.keys.clone();
+            let index = keys.partition_point(|key| key.time < time);
+            if keys.get(index).is_some_and(|key| key.time == time) {
+                keys[index].value = rotation.xyzw();
+            } else {
+                keys.insert(index, Keyframe::new(time, rotation.xyzw()));
+            }
+            *track =
+                AnimationTrack::new(joint, TrackProperty::Rotation, track.interpolation, keys)?;
+        } else {
+            let mut keys = Vec::new();
+            if time > 0. {
+                keys.push(Keyframe::new(
+                    0.,
+                    skeleton.joints()[joint].rest.rotation.xyzw(),
+                ));
+            }
+            keys.push(Keyframe::new(time, rotation.xyzw()));
+            tracks.push(AnimationTrack::new(
+                joint,
+                TrackProperty::Rotation,
+                Interpolation::Linear,
+                keys,
+            )?);
+        }
+        Self::new(self.name.clone(), self.joint_count, tracks)?.with_events(self.events.clone())
+    }
+
     /// Post-compose named local rotation offsets onto every key in the clip.
     /// Cubic quaternion tangents receive the same linear multiplication.
     pub fn with_joint_rotation_offsets(
@@ -318,6 +368,61 @@ impl AnimationClip {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rotation_keys_insert_replace_and_preserve_events() {
+        let rig = skeleton();
+        let mut first = Keyframe::new(0., [0., 0., 0., 1.]);
+        first.outgoing = [0.1, 0., 0., 0.];
+        let track = AnimationTrack::new(
+            0,
+            TrackProperty::Rotation,
+            Interpolation::Cubic,
+            vec![first, Keyframe::new(1., [0., 0., 0.6, 0.8])],
+        )
+        .unwrap();
+        let clip = AnimationClip::new("turn".into(), 1, vec![track])
+            .unwrap()
+            .with_events(vec![AnimationEvent {
+                time: 0.5,
+                name: "step".into(),
+            }])
+            .unwrap();
+        let rotation = Rotation::from_xyzw([0., 0.4, 0., 1.]).unwrap();
+        let inserted = clip
+            .with_joint_rotation_key(&rig, 0, 0.5, rotation)
+            .unwrap();
+        assert_eq!(clip.tracks()[0].keys().len(), 2);
+        assert_eq!(inserted.tracks()[0].keys().len(), 3);
+        assert_eq!(inserted.tracks()[0].keys()[0].outgoing, first.outgoing);
+        assert_eq!(inserted.events(), clip.events());
+        let replaced = inserted
+            .with_joint_rotation_key(&rig, 0, 0.5, Rotation::default())
+            .unwrap();
+        assert_eq!(replaced.tracks()[0].keys().len(), 3);
+        assert!(clip.with_joint_rotation_key(&rig, 1, 0., rotation).is_err());
+        assert!(clip
+            .with_joint_rotation_key(&rig, 0, f32::NAN, rotation)
+            .is_err());
+        assert!(clip.with_joint_rotation_key(&rig, 0, 2., rotation).is_err());
+    }
+
+    #[test]
+    fn rotation_key_creates_missing_channel_from_rest_pose() {
+        let rig = skeleton();
+        let clip =
+            AnimationClip::new("move".into(), 1, vec![track(Interpolation::Linear)]).unwrap();
+        let rotation = Rotation::from_xyzw([0.2, 0., 0., 1.]).unwrap();
+        let keyed = clip.with_joint_rotation_key(&rig, 0, 1., rotation).unwrap();
+        let keys = keyed
+            .tracks()
+            .iter()
+            .find(|t| t.property() == TrackProperty::Rotation)
+            .unwrap()
+            .keys();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0].value, Rotation::default().xyzw());
+        assert_eq!(keys[1].value, rotation.xyzw());
+    }
     use crate::Joint;
     fn skeleton() -> Skeleton {
         Skeleton::new(vec![Joint {

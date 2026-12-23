@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Insert and replace local joint rotation keys",
+            "status": "done",
+            "evidence": "crates/gana_core/src/animation.rs#rotation_keys_insert_replace_and_preserve_events"
+          },
+          {
             "name": "Navigate between preview loop markers",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#loop_boundary_navigation_uses_marks_or_take_endpoints"
