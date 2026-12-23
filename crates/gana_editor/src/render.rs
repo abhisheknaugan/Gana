@@ -3894,6 +3894,7 @@ pub struct CharacterControls<'a> {
     pub events: &'a [gana_core::AnimationEvent],
     pub selected_event: Option<usize>,
     pub playback_event: Option<&'a str>,
+    pub event_log: Option<&'a [gana_core::AnimationEvent]>,
 }
 
 pub fn draw_character_controls(
@@ -3921,7 +3922,36 @@ pub fn draw_character_controls(
         events,
         selected_event,
         playback_event,
+        event_log,
     } = take;
+    rect(12., 12., 110., 24., 0.035);
+    border(12., 12., 110., 24., 0.4);
+    label(
+        base,
+        15.,
+        15.,
+        if event_log.is_some() {
+            "Events on [V]"
+        } else {
+            "Events off [V]"
+        },
+        0.95,
+    );
+    if let Some(log) = event_log {
+        rect(12., 40., 250., 150., 0.035);
+        border(12., 40., 250., 150., 0.4);
+        label(base, 18., 44., "Recent playback events", 0.95);
+        for (i, event) in log.iter().rev().take(6).enumerate() {
+            let name: String = event.name.chars().take(22).collect();
+            label(
+                base,
+                18.,
+                64. + i as f32 * 19.,
+                &format!("{:.3}s {name}", event.time),
+                0.95,
+            );
+        }
+    }
     let (x, y, bw, bh) = crate::character_preview::animation_export_control(w, h);
     rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
     border(x as f32, y as f32, bw as f32, bh as f32, 0.4);

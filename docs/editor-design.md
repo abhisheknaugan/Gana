@@ -298,3 +298,5 @@ Rename or F2 edits the first event at the playhead. Enter commits the name and E
 Prev/Next event select individual events, including events at the same time. The selected marker is highlighted. Seek to a new time and choose Move or press M to retime the selected event. Rename and Remove operate on the selected event at the playhead when times overlap.
 
 Click the small event markers above the character timeline to select and seek to an event. Repeated clicks on a shared marker cycle through its events.
+
+The Events button or V toggles the recent playback event monitor. It retains the latest 64 crossed events and displays the most recent six. Seeking or changing takes clears the log.

@@ -3258,6 +3258,11 @@
         "name": "Animation events",
         "checks": [
           {
+            "name": "Monitor recent preview playback events",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#playback_event_log_is_bounded_and_clears_on_seek"
+          },
+          {
             "name": "Preview crossed animation events during playback",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#preview_event_traversal_handles_loop_boundaries"

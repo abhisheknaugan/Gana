@@ -178,6 +178,10 @@ pub fn event_file_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<
         .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
 }
 
+pub fn event_log_control_at(x: i32, y: i32) -> bool {
+    (12..122).contains(&x) && (12..36).contains(&y)
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -236,7 +240,8 @@ pub struct CharacterPreview {
     event_input: Option<Vec<u16>>,
     editing_event: Option<usize>,
     selected_event: Option<usize>,
-    playback_event: Option<String>,
+    playback_events: Vec<AnimationEvent>,
+    event_log_visible: bool,
     file_notice: Option<&'static str>,
     pub scrubbing: bool,
     last_tick: Instant,
@@ -248,7 +253,16 @@ pub struct CharacterPreview {
 
 impl CharacterPreview {
     pub fn playback_event(&self) -> Option<&str> {
-        self.playback_event.as_deref()
+        self.playback_events.last().map(|event| event.name.as_str())
+    }
+
+    pub fn event_log(&self) -> Option<&[AnimationEvent]> {
+        self.event_log_visible
+            .then_some(self.playback_events.as_slice())
+    }
+
+    pub fn toggle_event_log(&mut self) {
+        self.event_log_visible = !self.event_log_visible;
     }
 
     pub fn selected_event(&self) -> Option<usize> {
@@ -522,6 +536,7 @@ impl CharacterPreview {
         self.playing = false;
         self.clear_loop_range();
         self.selected_event = None;
+        self.playback_events.clear();
         self.record_joint_edits(
             offsets
                 .into_iter()
@@ -571,6 +586,7 @@ impl CharacterPreview {
         self.playing = false;
         self.clear_loop_range();
         self.selected_event = None;
+        self.playback_events.clear();
         for history in [&mut self.undo, &mut self.redo] {
             history.retain_mut(|edit| match edit {
                 PreviewEdit::Events { clip, .. } if *clip == index => false,
@@ -912,7 +928,7 @@ impl CharacterPreview {
         }
         let duration = self.timeline().1;
         self.time = seconds.clamp(0., duration);
-        self.playback_event = None;
+        self.playback_events.clear();
         self.playing = false;
         self.pose()
     }
@@ -1012,7 +1028,8 @@ impl CharacterPreview {
             event_input: None,
             editing_event: None,
             selected_event: None,
-            playback_event: None,
+            playback_events: Vec::new(),
+            event_log_visible: false,
             file_notice: None,
             scrubbing: false,
             playing: false,
@@ -1137,8 +1154,10 @@ impl CharacterPreview {
             next.min(take.duration)
         };
         self.pose()?;
-        if let Some(event) = crossed.last() {
-            self.playback_event = Some(event.name.clone());
+        if !crossed.is_empty() {
+            self.playback_events.extend(crossed);
+            let excess = self.playback_events.len().saturating_sub(64);
+            self.playback_events.drain(..excess);
         }
         Ok(true)
     }
@@ -1177,6 +1196,7 @@ impl CharacterPreview {
         self.time = 0.;
         self.clear_loop_range();
         self.selected_event = None;
+        self.playback_events.clear();
         self.pose()
     }
 }
@@ -1184,6 +1204,33 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn playback_event_log_is_bounded_and_clears_on_seek() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let events = (0..70)
+            .map(|i| AnimationEvent {
+                time: 0.01,
+                name: format!("event {i}"),
+            })
+            .collect();
+        preview
+            .set_event_document(&AnimationEventDocument::new(events).unwrap())
+            .unwrap();
+        preview.toggle_event_log();
+        preview.toggle();
+        preview.tick(0.1).unwrap();
+        let log = preview.event_log().unwrap();
+        assert_eq!(log.len(), 64);
+        assert_eq!(log[0].name, "event 6");
+        assert_eq!(preview.playback_event(), Some("event 69"));
+        preview.seek(0.).unwrap();
+        assert!(preview.event_log().unwrap().is_empty());
+        assert!(event_log_control_at(12, 12));
+        assert!(!event_log_control_at(122, 12));
+    }
     #[test]
     fn preview_event_traversal_handles_loop_boundaries() {
         use gana_core::{AnimationClip, AnimationTrack, Interpolation, Keyframe, TrackProperty};

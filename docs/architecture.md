@@ -1181,3 +1181,5 @@ Preview navigation distinguishes equal-time events. Move retimes the selected ev
 Clicking a preview timeline event marker selects and seeks to its event. Repeated clicks cycle events sharing the same marker pixel.
 
 Character playback reports the last crossed skeletal event. Loop boundaries use runtime event traversal and include events at the loop in point on each wrap. Scrubbing clears the notification.
+
+The character preview event monitor retains the latest 64 crossed events and displays the most recent six. Seeking and changing takes clear the log.
