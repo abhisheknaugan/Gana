@@ -1575,3 +1575,5 @@ The WGL draw smoke removes instance storage, verifies preflight failure, replace
 The synthetic instance_upload_bench measures CPU tracking and packing only. A Windows release run with 10,000 instances over 20 iterations prepared 20,000,000 full bytes in 18.114 ms and 2,000 sparse bytes in 3.839 ms. Results vary by machine and exclude GPU submission.
 
 SceneMeshCache retains immutable mesh sources and reuses uploaded buffers. It validates requested IDs before uploading and retains successful work on partial failure. Eviction is explicit.
+
+PlaySession can build vegetation presentation batches without advancing a device upload history. This allows separate renderers to track their own buffers.

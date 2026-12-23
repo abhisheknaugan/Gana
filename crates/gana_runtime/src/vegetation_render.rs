@@ -64,6 +64,28 @@ impl VegetationRenderCache {
         Ok(frame)
     }
 
+    /// Build scene batches without changing the upload history of any device.
+    pub fn build_scene_batches(
+        &mut self,
+        stream: &VegetationStream,
+        scene: &Scene,
+        observers: &[[f64; 2]],
+        max_instances: usize,
+    ) -> Result<Vec<RenderBatch>, String> {
+        scene.validate_vegetation_bindings()?;
+        let bindings: Vec<_> = scene
+            .vegetation_mesh_bindings
+            .iter()
+            .map(|binding| VegetationRenderBinding {
+                species: binding.species,
+                mesh: binding.mesh,
+                material: None,
+            })
+            .collect();
+        self.batcher
+            .build_vegetation(scene, &stream.visible(observers)?, &bindings, max_instances)
+    }
+
     pub fn prepare_scene(
         &mut self,
         stream: &VegetationStream,

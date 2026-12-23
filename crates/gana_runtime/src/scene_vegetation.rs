@@ -31,6 +31,13 @@ pub struct SceneVegetationFrame {
     pub rendering: VegetationRenderFrame,
 }
 
+/// Presentation batches with no device-specific upload history.
+#[derive(Debug)]
+pub struct SceneVegetationBatches {
+    pub streaming: VegetationUpdate,
+    pub batches: Vec<crate::RenderBatch>,
+}
+
 /// Owns vegetation CPU state independently of the graphics device.
 /// Call update at the desired presentation rate, outside fixed-step simulation.
 pub struct SceneVegetation {
@@ -84,6 +91,24 @@ impl SceneVegetation {
             streaming,
             rendering,
         })
+    }
+
+    /// Prepare batches for an independently owned graphics consumer.
+    pub fn update_batches(
+        &mut self,
+        scene: &Scene,
+        terrain: &TerrainCollision,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+    ) -> Result<SceneVegetationBatches, String> {
+        let streaming = self.update_stream(scene, terrain, observers, density)?;
+        let batches = self.render.build_scene_batches(
+            &self.stream,
+            scene,
+            observers,
+            self.config.instances_per_batch,
+        )?;
+        Ok(SceneVegetationBatches { streaming, batches })
     }
 
     fn update_stream(
@@ -322,6 +347,22 @@ mod tests {
         assert!(stable.rendering.uploads.is_empty());
         assert!(!session.release_vegetation().is_empty());
         assert_eq!(session.character().position, [0.; 3]);
+    }
+
+    #[test]
+    fn independent_batches_do_not_advance_device_history() {
+        let scene = scene();
+        let mut session = crate::PlaySession::new(&scene, [0.; 3]).unwrap();
+        let frame = session
+            .prepare_vegetation_batches(&[[0., 0.]], |_, _| 1.)
+            .unwrap()
+            .unwrap();
+        assert!(!frame.batches.is_empty());
+        let mut device = crate::CpuInstanceDevice::new(1_000_000);
+        session
+            .submit_vegetation(&[[0., 0.]], |_, _| 1., &mut device)
+            .unwrap();
+        assert!(device.bytes() > 0);
     }
 
     #[test]

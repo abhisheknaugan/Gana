@@ -1441,6 +1441,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Prepare vegetation batches without device history",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_vegetation.rs#independent_batches_do_not_advance_device_history"
+          },
+          {
             "name": "Cache scene mesh uploads by immutable source",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_mesh_cache.rs#sync_reuses_sources_and_retries_partial_failure"

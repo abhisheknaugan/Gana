@@ -262,6 +262,18 @@ impl PlaySession {
             .transpose()
     }
 
+    /// Build presentation batches without changing the session's device upload history.
+    pub fn prepare_vegetation_batches(
+        &mut self,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+    ) -> Result<Option<crate::SceneVegetationBatches>, String> {
+        self.vegetation
+            .as_mut()
+            .map(|v| v.update_batches(&self.scene, &self.terrain, observers, density))
+            .transpose()
+    }
+
     /// Prepare and submit vegetation to the supplied device. Simulation
     /// remains independent of presentation and device errors.
     pub fn submit_vegetation(

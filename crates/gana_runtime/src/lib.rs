@@ -245,7 +245,9 @@ pub use scene_behavior_runtime::SceneBehaviorRuntime;
 pub use scene_mesh_cache::{MeshBufferDevice, MeshSyncStats, SceneMeshCache};
 pub use scene_particles::{ParticleBatch, SceneParticles};
 pub use scene_simulation::SceneSimulationLod;
-pub use scene_vegetation::{SceneVegetation, SceneVegetationConfig, SceneVegetationFrame};
+pub use scene_vegetation::{
+    SceneVegetation, SceneVegetationBatches, SceneVegetationConfig, SceneVegetationFrame,
+};
 pub use server_peers::{ServerPeers, ServerPoll};
 pub use session::PlaySession;
 pub use simulation_lod::{SimulationLod, SimulationLodConfig, SimulationStep, SimulationTier};
