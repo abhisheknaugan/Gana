@@ -1095,3 +1095,5 @@ AnimationMachine::advance_with_root_motion emits destination-state motion and ev
 AnimatedCharacter couples state-machine root motion, collision-aware movement, facing rotation and in-place poses. A failed step restores playback and leaves the character unchanged. Crossfades use destination motion and events.
 
 The root_motion_walk example uses AnimatedCharacter to advance a state machine and return an in-place pose and events after collision-aware movement. Its facing is updated by root rotation after each successful step.
+
+Retargeter::by_joint_name maps identical case-sensitive joint names and leaves unmatched target joints at rest. Explicit index mappings remain available for differently named rigs.

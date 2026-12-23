@@ -1,5 +1,5 @@
 use gana_core::{JointPose, Rotation, Skeleton};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 struct Mapping {
@@ -17,6 +17,31 @@ pub struct Retargeter {
 }
 
 impl Retargeter {
+    /// Map joints with identical, case-sensitive names. Unmatched target joints retain their rest pose.
+    pub fn by_joint_name(source: &Skeleton, target: &Skeleton) -> Result<Self, String> {
+        let indices: HashMap<&str, usize> = source
+            .joints()
+            .iter()
+            .enumerate()
+            .map(|(index, joint)| (joint.name.as_str(), index))
+            .collect();
+        let pairs: Vec<_> = target
+            .joints()
+            .iter()
+            .enumerate()
+            .filter_map(|(target, joint)| {
+                indices
+                    .get(joint.name.as_str())
+                    .map(|&source| (source, target))
+            })
+            .collect();
+        Self::new(source, target, &pairs)
+    }
+
+    pub fn mapped_joint_count(&self) -> usize {
+        self.mappings.len()
+    }
+
     /// Joint pairs are source and target indices. Unmapped joints retain their rest pose.
     pub fn new(
         source: &Skeleton,
@@ -86,6 +111,50 @@ impl Retargeter {
 mod tests {
     use super::*;
     use gana_core::Joint;
+    #[test]
+    fn name_mapping_matches_exact_names_and_keeps_unmatched_rest() {
+        let source = Skeleton::new(vec![
+            Joint {
+                name: "root".into(),
+                parent: None,
+                rest: JointPose::default(),
+            },
+            Joint {
+                name: "arm".into(),
+                parent: Some(0),
+                rest: JointPose::default(),
+            },
+        ])
+        .unwrap();
+        let target = Skeleton::new(vec![
+            Joint {
+                name: "root".into(),
+                parent: None,
+                rest: JointPose::default(),
+            },
+            Joint {
+                name: "Arm".into(),
+                parent: Some(0),
+                rest: JointPose {
+                    translation: [3., 0., 0.],
+                    ..Default::default()
+                },
+            },
+        ])
+        .unwrap();
+        let map = Retargeter::by_joint_name(&source, &target).unwrap();
+        assert_eq!(map.mapped_joint_count(), 1);
+        let mut pose = source.rest_pose();
+        pose[1].rotation = Rotation::from_xyzw([0., 0., 1., 1.]).unwrap();
+        assert_eq!(map.apply(&pose).unwrap()[1], target.rest_pose()[1]);
+        let other = Skeleton::new(vec![Joint {
+            name: "other".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        assert!(Retargeter::by_joint_name(&source, &other).is_err());
+    }
     #[test]
     fn transfers_rotation_and_preserves_target_proportions() {
         let make = |length| {

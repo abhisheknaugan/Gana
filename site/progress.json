@@ -3220,6 +3220,11 @@
         "name": "Retargeting",
         "checks": [
           {
+            "name": "Match retarget joints by name",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/retarget.rs#name_mapping_matches_exact_names_and_keeps_unmatched_rest"
+          },
+          {
             "name": "Transfer mapped rotations in rest joint frames",
             "status": "done",
             "evidence": "crates/gana_runtime/src/retarget.rs#transfers_rotation_and_preserves_target_proportions"
