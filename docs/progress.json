@@ -1351,6 +1351,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Compare material override instancing against individual draws",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#material_instance_smoke"
+          },
+          {
             "name": "Instance meshes with matching material overrides",
             "status": "done",
             "evidence": "crates/gana_editor/src/instancing.rs#material_overrides_split_instance_groups_and_cache_keys"
