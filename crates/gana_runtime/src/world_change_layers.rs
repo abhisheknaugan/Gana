@@ -200,11 +200,24 @@ impl WorldChangeLayers {
     }
 
     pub fn push(&mut self, layer: WorldChangeLayer, bundle: &WorldBundle) -> Result<(), String> {
+        self.insert(self.layers.len(), layer, bundle)
+    }
+
+    /// Insert at a specific position and validate the resulting dependencies.
+    pub fn insert(
+        &mut self,
+        index: usize,
+        layer: WorldChangeLayer,
+        bundle: &WorldBundle,
+    ) -> Result<(), String> {
+        if index > self.layers.len() {
+            return Err("Invalid world layer index".into());
+        }
         if self.layers.len() >= MAX_LAYERS || self.layers.iter().any(|l| l.id == layer.id) {
             return Err("Duplicate or excessive world layers".into());
         }
         let mut layers = self.layers.clone();
-        layers.push(layer);
+        layers.insert(index, layer);
         self.install(self.base.clone(), layers, bundle)
     }
 

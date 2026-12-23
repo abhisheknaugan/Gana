@@ -1479,3 +1479,5 @@ World layers can be renamed or have their patches replaced. Patch replacement va
 The gana_world_layers binary can inspect, resolve, enable, disable and reorder saved layer stacks. It requires a world bundle to validate dependencies before writing output.
 
 An enabled prefix of world layers can be baked into the base. Baking rejects disabled layers in the prefix and validates the remaining stack before committing. The layer CLI exposes bake BUNDLE LAYERS COUNT OUTPUT.
+
+World layer stacks support insertion at a chosen index. The new order is validated atomically, including dependencies on subsequent layers.

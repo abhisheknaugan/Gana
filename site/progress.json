@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Indexed world layer insertion",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_change_layers.rs#insert"
+          },
+          {
             "name": "World layer prefix baking",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_layers.rs#bake_prefix"

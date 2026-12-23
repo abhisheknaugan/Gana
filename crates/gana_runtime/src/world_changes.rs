@@ -501,12 +501,10 @@ mod tests {
             )
             .unwrap();
         let upper_patch = WorldChangePatch::between(&changes, &upper);
-        layers
-            .push(
-                crate::WorldChangeLayer::new(2, "Adjustment".into(), upper_patch).unwrap(),
-                &bundle,
-            )
-            .unwrap();
+        let adjustment = crate::WorldChangeLayer::new(2, "Adjustment".into(), upper_patch).unwrap();
+        assert!(layers.insert(0, adjustment.clone(), &bundle).is_err());
+        assert!(layers.insert(2, adjustment.clone(), &bundle).is_err());
+        layers.insert(1, adjustment, &bundle).unwrap();
         let resolved = layers.resolved().encode().unwrap();
         layers.rename(1, "Placement revised".into()).unwrap();
         assert!(layers.rename(1, "\n".into()).is_err());
