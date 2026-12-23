@@ -11,6 +11,7 @@ mod behavior_graph;
 mod behavior_io;
 mod behavior_lod;
 mod behavior_machine;
+mod behavior_machine_document;
 mod camera;
 mod character;
 mod character_take_player;
@@ -106,6 +107,7 @@ pub use behavior_machine::{
     BehaviorMachine, BehaviorMachineCheckpoint, BehaviorMachineState, BehaviorMachineStep,
     BehaviorTransition,
 };
+pub use behavior_machine_document::{BehaviorMachineDocument, MachineDocumentState};
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
 pub use character_take_player::{

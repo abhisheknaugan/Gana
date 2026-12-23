@@ -1335,3 +1335,5 @@ Machine checkpoint documents retain the active state and its tree checkpoint. Lo
 BehaviorDocument validates edits before committing. It supports leaf insertion, branch reordering and subtree removal with an index map for editor selection.
 
 BehaviorDocument inserts complete subtrees and moves children between branches. Invalid hierarchies leave the document unchanged.
+
+BehaviorMachineDocument validates state and transition edits before committing. Removing a state removes incident transitions and remaps remaining indices.
