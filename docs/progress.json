@@ -994,6 +994,11 @@
         "name": "Rasterized preview",
         "checks": [
           {
+            "name": "Share local light selection policy",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/local_light_selection.rs#selection_respects_visibility_focus_and_retention"
+          },
+          {
             "name": "Render play snapshots without editor selection overlays",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#--render-snapshot-smoke-test"

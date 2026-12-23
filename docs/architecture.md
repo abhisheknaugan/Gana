@@ -1339,3 +1339,5 @@ BehaviorDocument inserts complete subtrees and moves children between branches. 
 BehaviorMachineDocument validates state and transition edits before committing. Removing a state removes incident transitions and remaps remaining indices.
 
 BehaviorMachineDocument loads and saves authored machine files. Runtime machines can extract their authored definitions without execution state.
+
+Local light selection is shared runtime policy. The Windows renderer supplies its frustum test and editor focus, while callers can use the same scoring and retention rules.

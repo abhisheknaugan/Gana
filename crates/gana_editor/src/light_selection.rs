@@ -1,24 +1,9 @@
 use crate::math::{Camera, Frustum, V3};
 use gana_core::PointLight;
+pub use gana_runtime::{
+    LocalLightSelection as LightSelection, MAX_SELECTED_LIGHTS as PREVIEW_LIGHTS,
+};
 
-/// Uniform-array budget for each local light type in the Windows preview.
-pub const PREVIEW_LIGHTS: usize = 4;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LightSelection {
-    indices: [usize; PREVIEW_LIGHTS],
-    count: usize,
-}
-
-impl LightSelection {
-    pub fn indices(&self) -> &[usize] {
-        &self.indices[..self.count]
-    }
-}
-
-/// Select conservatively by influence sphere, then estimated brightness at the
-/// camera. Spots use their enclosing sphere so a cone cannot be culled early.
-/// Previously selected lights get a small priority bonus to reduce switching.
 pub fn select(
     lights: impl Iterator<Item = PointLight>,
     camera: Camera,
@@ -26,46 +11,13 @@ pub fn select(
     previous: LightSelection,
     focused: Option<usize>,
 ) -> LightSelection {
-    let mut result = LightSelection::default();
-    let mut scores = [0.; PREVIEW_LIGHTS];
-    for (index, light) in lights.enumerate() {
-        let center = V3::from(light.position);
-        if light.intensity <= 0.
-            || light.color == [0.; 3]
-            || !frustum.intersects_sphere(center, light.radius)
-        {
-            continue;
-        }
-        let distance_squared = (center - camera.position).dot(center - camera.position);
-        let radius_squared = light.radius * light.radius;
-        let brightness = light.color[0].max(light.color[1]).max(light.color[2]);
-        let mut score =
-            light.intensity * brightness * radius_squared / (distance_squared + radius_squared);
-        if previous.indices().contains(&index) {
-            score *= 1.1;
-        }
-        if focused == Some(index) {
-            score = f32::MAX;
-        }
-        if !score.is_finite() || score <= 0. {
-            continue;
-        }
-        let position = (0..result.count)
-            .find(|&i| score > scores[i])
-            .unwrap_or(result.count);
-        if position >= PREVIEW_LIGHTS {
-            continue;
-        }
-        let end = result.count.min(PREVIEW_LIGHTS - 1);
-        for i in (position..end).rev() {
-            scores[i + 1] = scores[i];
-            result.indices[i + 1] = result.indices[i];
-        }
-        scores[position] = score;
-        result.indices[position] = index;
-        result.count = (result.count + 1).min(PREVIEW_LIGHTS);
-    }
-    result
+    gana_runtime::select_local_lights(
+        lights,
+        camera.position.array(),
+        |position, radius| frustum.intersects_sphere(V3::from(position), radius),
+        previous,
+        focused,
+    )
 }
 
 #[cfg(test)]
