@@ -1,6 +1,6 @@
 use crate::{
-    BehaviorContext, BehaviorStatus, BehaviorTree, SimulationLod, SimulationLodConfig,
-    SimulationTier,
+    BehaviorCheckpoint, BehaviorContext, BehaviorStatus, BehaviorTree, SimulationLod,
+    SimulationLodConfig, SimulationTier,
 };
 use std::collections::BTreeMap;
 
@@ -64,6 +64,33 @@ impl BehaviorLod {
 
     pub fn tier(&self, id: u64) -> Option<SimulationTier> {
         self.scheduler.tier(id)
+    }
+
+    pub fn checkpoint(&self, id: u64) -> Result<Option<BehaviorCheckpoint>, String> {
+        self.trees
+            .get(&id)
+            .map(BehaviorTree::checkpoint)
+            .transpose()
+    }
+
+    /// Restore a scheduled tree without changing its distance tier or position.
+    pub fn restore(
+        &mut self,
+        id: u64,
+        checkpoint: &BehaviorCheckpoint,
+        context: &mut impl EntityBehaviorContext,
+    ) -> Result<bool, String> {
+        let Some(tree) = self.trees.get_mut(&id) else {
+            return Ok(false);
+        };
+        tree.restore(
+            checkpoint,
+            &mut ScopedContext {
+                entity: id,
+                context,
+            },
+        )?;
+        Ok(true)
     }
 
     /// Removing a tree aborts any running actions through the supplied context.
@@ -153,5 +180,41 @@ mod tests {
         assert_eq!(context.calls.last(), Some(&(7, 0.25)));
         assert!(lod.remove(7, &mut context));
         assert_eq!(context.aborted, [7]);
+    }
+
+    #[test]
+    fn scheduled_tree_restores_its_checkpoint() {
+        let config = SimulationLodConfig {
+            enter: [10., 20., 30.],
+            exit: [12., 22., 32.],
+            intervals: [1, 4, 8],
+            max_updates: 1,
+        };
+        let mut lod = BehaviorLod::new(config, 0.25).unwrap();
+        lod.insert(
+            7,
+            [0., 0.],
+            BehaviorTree::new(vec![BehaviorNode::Wait(1.)]).unwrap(),
+        )
+        .unwrap();
+        let mut context = Context::default();
+        lod.tick([0., 0.], &mut context).unwrap();
+        let checkpoint = lod.checkpoint(7).unwrap().unwrap();
+        lod.tick([0., 0.], &mut context).unwrap();
+        assert!(lod.restore(7, &checkpoint, &mut context).unwrap());
+        assert!(!lod.restore(8, &checkpoint, &mut context).unwrap());
+        assert!(lod.checkpoint(8).unwrap().is_none());
+        assert_eq!(
+            lod.tick([0., 0.], &mut context).unwrap(),
+            [(7, BehaviorStatus::Running)]
+        );
+        assert_eq!(
+            lod.tick([0., 0.], &mut context).unwrap(),
+            [(7, BehaviorStatus::Running)]
+        );
+        assert_eq!(
+            lod.tick([0., 0.], &mut context).unwrap(),
+            [(7, BehaviorStatus::Success)]
+        );
     }
 }

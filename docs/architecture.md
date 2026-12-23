@@ -1319,3 +1319,5 @@ BehaviorTree encodes authored nodes in a bounded versioned text document. Decodi
 BehaviorCheckpoint retains tree execution state in memory and only restores against an identical authored definition. Gameplay must separately restore action side effects.
 
 Behavior checkpoints can be exchanged as bounded versioned documents. Loading validates node state and retains the authored definition for restore matching.
+
+BehaviorLod can capture and restore individual entity checkpoints without changing their scheduling tier or position. Gameplay action state remains the caller's responsibility.
