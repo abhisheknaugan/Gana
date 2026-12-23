@@ -95,7 +95,7 @@ pub use behavior_lod::{BehaviorLod, EntityBehaviorContext};
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
 pub use character_take_player::{
-    CharacterDeformInput, CharacterTakePlayer, DeformedCharacterFrame,
+    CharacterDeformInput, CharacterTakeLod, CharacterTakePlayer, DeformedCharacterFrame,
 };
 pub use cinematic::{CameraInterpolation, CameraKey, CameraSequence, CinematicPose};
 pub use clock::{FixedClock, StepPlan};

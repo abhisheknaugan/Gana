@@ -7,6 +7,7 @@ pub struct CharacterTake {
     pub morph: Option<MorphAnimation>,
 }
 
+#[derive(Clone, Debug)]
 pub struct CharacterTakePose {
     pub joints: Vec<JointPose>,
     pub morph_weights: Vec<f32>,

@@ -1279,3 +1279,7 @@ CharacterTake samples skeletal and morph tracks together, holding the shorter tr
 CharacterTakePlayer advances one clock over the longer track and delivers skeletal events. A failed sample leaves playback unchanged.
 
 CharacterTakePlayer can morph and skin a mesh in one transaction. Invalid mesh inputs leave the playback clock unchanged.
+
+CharacterTakeLod samples skeletal and facial channels together at distance-based intervals. Events advance every update. Reset the cache when replacing the take or rig.
+
+Synthetic CPU benchmark: cargo run --release -p gana_runtime --example character_take_lod_bench. One Windows run on AMD64 Family 25 Model 97 (24 logical processors) used 128 joints, 16 morph channels and 2,000 frames. Full sampling averaged 7.626 us/frame, near LOD 7.796 us/frame and far LOD 1.905 us/frame with 500 samples. This measures CPU pose sampling only, without skinning, rendering or GPU work.

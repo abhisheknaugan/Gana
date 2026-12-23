@@ -3604,6 +3604,11 @@
         "name": "Facial animation",
         "checks": [
           {
+            "name": "Distance-based combined take sampling",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/character_take_player.rs#combined_lod_keeps_events_and_resamples_on_tier_change"
+          },
+          {
             "name": "Deform combined character takes",
             "status": "done",
             "evidence": "crates/gana_runtime/src/character_take_player.rs#combined_deformation_applies_morph_before_skin_and_rolls_back"

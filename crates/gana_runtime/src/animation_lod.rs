@@ -18,6 +18,7 @@ impl Default for PoseLodSettings {
 }
 
 /// Per-character pose cache. Reset it when replacing the clip or skeleton.
+#[derive(Clone)]
 pub struct AnimationPoseLod {
     settings: PoseLodSettings,
     pose: Vec<JointPose>,
@@ -78,6 +79,23 @@ impl AnimationPoseLod {
         &self.pose
     }
 
+    /// Advance the sampling schedule without evaluating a pose.
+    pub(crate) fn sample_due(&mut self, distance: f32) -> Result<bool, String> {
+        let (tier, sample) = self.plan(distance)?;
+        self.skipped = if sample { 0 } else { self.skipped + 1 };
+        self.tier = Some(tier);
+        Ok(sample)
+    }
+
+    fn plan(&self, distance: f32) -> Result<(usize, bool), String> {
+        if !distance.is_finite() || distance < 0. {
+            return Err("Invalid animation distance".into());
+        }
+        let tier = self.select_tier(distance);
+        let sample = self.tier != Some(tier) || self.skipped >= self.settings.intervals[tier] - 1;
+        Ok((tier, sample))
+    }
+
     /// Returns crossed events and whether the cached pose was sampled this frame.
     pub fn update(
         &mut self,
@@ -87,20 +105,18 @@ impl AnimationPoseLod {
         elapsed: f64,
         distance: f32,
     ) -> Result<(Vec<AnimationEvent>, bool), String> {
-        if !distance.is_finite() || distance < 0. {
-            return Err("Invalid animation distance".into());
-        }
-        let tier = self.select_tier(distance);
+        let (_, sample) = self.plan(distance)?;
         let mut next = player.clone();
         let events = next.advance_with_events(elapsed, clip)?;
-        let sample = self.tier != Some(tier) || self.skipped >= self.settings.intervals[tier] - 1;
-        if sample {
-            self.pose = next.sample(clip, skeleton)?;
-            self.skipped = 0;
+        let pose = if sample {
+            Some(next.sample(clip, skeleton)?)
         } else {
-            self.skipped += 1;
+            None
+        };
+        self.sample_due(distance)?;
+        if let Some(pose) = pose {
+            self.pose = pose;
         }
-        self.tier = Some(tier);
         *player = next;
         Ok((events, sample))
     }
