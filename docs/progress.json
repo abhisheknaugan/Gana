@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Bounded world transform edit history",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_change_history.rs#WorldChangeHistory"
+          },
+          {
             "name": "Background world change audits",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_audit.rs#WorldChangeAudit"

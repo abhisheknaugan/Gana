@@ -1,6 +1,10 @@
 use gana_core::{scene_io, CellCoord, Scene, Transform, WorldCellCatalog, WorldSceneCells};
 use std::{collections::BTreeMap, fmt::Write, io::Read, path::Path};
 
+#[path = "world_change_history.rs"]
+mod history;
+pub use history::WorldChangeHistory;
+
 const HEADER: &str = "gana-world-changes 2";
 const LEGACY_HEADER: &str = "gana-world-changes 1";
 const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -466,6 +470,30 @@ mod tests {
         assert_eq!(issues.len(), 2);
         assert_eq!(issues[0].cell.x, 98);
         assert_eq!(issues[1].cell.x, 99);
+        let mut history = WorldChangeHistory::new(2).unwrap();
+        let mut historical = WorldChanges::default();
+        history
+            .set_transform(&mut historical, &bundle, first, 1, moved.clone())
+            .unwrap();
+        assert!(history.undo(&mut historical, &bundle).unwrap());
+        assert!(historical.transform(first, 1).is_none());
+        assert!(history.redo(&mut historical, &bundle).unwrap());
+        assert_eq!(historical.transform(first, 1), Some(&moved));
+        historical
+            .set_transform(
+                &bundle.catalog,
+                first,
+                &base,
+                1,
+                Transform {
+                    position: [2., 4., 2.],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let before_undo = historical.encode().unwrap();
+        assert!(history.undo(&mut historical, &bundle).is_err());
+        assert_eq!(historical.encode().unwrap(), before_undo);
         let mut independent = WorldChanges::default();
         let second = Transform {
             position: [8., 2., 8.],

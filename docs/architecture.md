@@ -1433,3 +1433,5 @@ World override application validates source transforms first and rolls back stag
 A synthetic Windows release run of the 4,096-object, 20-iteration world-change benchmark measured 5.429 ms per application before single-cell coverage validation, 3.961 ms after it, and 3.031 ms after in-place transform staging. Each number is one run and includes a base scene copy. Repeat on representative assets before generalizing.
 
 A background audit checks changed cells without blocking the caller, exposes progress, and supports cooperative cancellation between cell reads.
+
+Persistent transform edits support bounded undo and redo. History checks for intervening edits and validates the source cell before applying a change.
