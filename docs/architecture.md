@@ -1541,3 +1541,5 @@ VegetationDensityMap exchanges binary PGM masks with 8-bit and 16-bit inputs. Im
 Vegetation stream metrics report resident chunks, instances, allocated instance capacity and cumulative successful generation. The synthetic benchmark checks budgeted convergence.
 
 pack_instance_updates produces model and normal matrix payloads for changed ranges. It validates lengths, ordering and transforms before returning data.
+
+InstanceUploadQueue drains validated packed updates within a byte budget. Consumers must submit each drained packet before continuing and handle device failure through resynchronization.

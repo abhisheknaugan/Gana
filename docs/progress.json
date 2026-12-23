@@ -3277,6 +3277,11 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Budget packed instance uploads by whole instances",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/instance_upload.rs#upload_queue_splits_whole_instances_and_rejects_overlapping_frames"
+          },
+          {
             "name": "Pack validated instance upload payloads",
             "status": "done",
             "evidence": "crates/gana_runtime/src/instance_upload.rs#packs_partial_updates_and_rejects_invalid_ranges"

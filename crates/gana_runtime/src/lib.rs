@@ -169,7 +169,8 @@ pub use ik::{
 };
 pub use input::{Action, InputFrame, InputMap};
 pub use instance_upload::{
-    pack_instance_updates, InstanceDataRange, PackedInstanceUpdate, INSTANCE_FLOATS,
+    pack_instance_updates, InstanceDataRange, InstanceUploadQueue, PackedInstanceUpdate,
+    INSTANCE_FLOATS,
 };
 pub use interpolation::{PoseInterpolator, RemotePose};
 pub use jobs::{CancelToken, Job, JobError, JobPool};
