@@ -3392,6 +3392,11 @@
         "name": "Inverse kinematics",
         "checks": [
           {
+            "name": "Ground contact foot placement",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/ik.rs#foot_placement_aligns_sole_to_slope_and_is_atomic"
+          },
+          {
             "name": "Weighted two-bone IK blending",
             "status": "done",
             "evidence": "crates/gana_runtime/src/ik.rs#weighted_solve_preserves_endpoints_and_rejects_invalid_weights"

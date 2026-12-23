@@ -27,6 +27,60 @@ pub struct IkResult {
     pub target_error: f32,
 }
 
+/// A ground contact in skeleton space and the foot's local sole direction.
+#[derive(Clone, Copy, Debug)]
+pub struct FootPlacement {
+    pub contact: V,
+    pub normal: V,
+    pub sole_up: V,
+    pub sole_height: f32,
+    pub pole: V,
+    pub weight: f32,
+}
+
+/// Place and orient the end joint against a supplied ground contact.
+/// The caller supplies contact queries and converts world coordinates to skeleton space.
+pub fn place_foot(
+    skeleton: &Skeleton,
+    pose: &mut [JointPose],
+    chain: [usize; 3],
+    placement: FootPlacement,
+) -> Result<IkResult, String> {
+    let FootPlacement {
+        contact,
+        normal,
+        sole_up,
+        sole_height,
+        pole,
+        weight,
+    } = placement;
+    if !contact.iter().all(|v| v.is_finite()) || !sole_height.is_finite() || sole_height < 0. {
+        return Err("Invalid foot contact".into());
+    }
+    let normal = unit(normal).ok_or("Invalid foot contact normal")?;
+    let sole_up = unit(sole_up).ok_or("Invalid foot sole direction")?;
+    let target = add(contact, mul(normal, sole_height));
+    let [root, middle, end] = chain;
+    let mut next = pose.to_vec();
+    let result =
+        solve_two_bone_weighted(skeleton, &mut next, root, middle, end, target, pole, weight)?;
+    if weight > 0. {
+        let global = skeleton.global_pose(&next)?;
+        let foot_rotation = JointPose::from_affine(global[end])?.rotation;
+        let parent_rotation = JointPose::from_affine(global[middle])?.rotation;
+        let swing = Rotation::between(foot_rotation.rotate_vector(sole_up), normal)?;
+        let local = parent_rotation
+            .inverse()
+            .compose(swing)
+            .compose(parent_rotation)
+            .compose(next[end].rotation);
+        next[end].rotation = next[end].rotation.slerp(local, weight);
+    }
+    skeleton.global_pose(&next)?;
+    pose.copy_from_slice(&next);
+    Ok(result)
+}
+
 /// Blend a two-bone solve into the input pose in local rotation space.
 /// Weight zero preserves the pose and weight one applies the full solve.
 #[allow(clippy::too_many_arguments)]
@@ -225,5 +279,54 @@ mod tests {
                 .is_err()
         );
         assert_eq!(weighted, before);
+    }
+    #[test]
+    fn foot_placement_aligns_sole_to_slope_and_is_atomic() {
+        let skeleton = chain();
+        let rest = skeleton.rest_pose();
+        let mut pose = rest.clone();
+        let placement = FootPlacement {
+            contact: [1., 1., 0.],
+            normal: [0., 1., 1.],
+            sole_up: [0., 1., 0.],
+            sole_height: 0.,
+            pole: [0., 1., 0.],
+            weight: 1.,
+        };
+        let result = place_foot(&skeleton, &mut pose, [0, 1, 2], placement).unwrap();
+        assert!(result.target_error < 1e-4);
+        let rotation = JointPose::from_affine(skeleton.global_pose(&pose).unwrap()[2])
+            .unwrap()
+            .rotation;
+        assert!(
+            length(sub(
+                rotation.rotate_vector(placement.sole_up),
+                unit(placement.normal).unwrap()
+            )) < 1e-5
+        );
+        let before = pose.clone();
+        assert!(place_foot(
+            &skeleton,
+            &mut pose,
+            [0, 1, 2],
+            FootPlacement {
+                normal: [0.; 3],
+                ..placement
+            }
+        )
+        .is_err());
+        assert_eq!(pose, before);
+        pose = rest.clone();
+        place_foot(
+            &skeleton,
+            &mut pose,
+            [0, 1, 2],
+            FootPlacement {
+                weight: 0.,
+                ..placement
+            },
+        )
+        .unwrap();
+        assert_eq!(pose, rest);
     }
 }

@@ -1215,3 +1215,5 @@ Rename take edits the name of a session-only skeletal take and its exported clip
 The Takes panel lists imported and session takes in pages of eight. Selecting a take pauses playback and resets the playhead and loop markers.
 
 Two-bone IK supports a weight from zero to one, blending solved local rotations into the input pose and reporting the resulting target error. Invalid requests leave the pose unchanged.
+
+Foot placement accepts a skeleton-space ground contact, surface normal, sole direction and height. It blends the two-bone solve and aligns the foot to the normal. Ground queries and world-to-skeleton conversion remain caller-owned.
