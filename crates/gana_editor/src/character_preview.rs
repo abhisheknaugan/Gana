@@ -71,6 +71,13 @@ struct Take {
     duration: f64,
 }
 
+#[derive(Clone, Copy)]
+struct JointEdit {
+    index: usize,
+    before: Option<Rotation>,
+    after: Option<Rotation>,
+}
+
 /// A read-only, isolated view of an imported character.
 pub struct CharacterPreview {
     source: ImportedCharacter,
@@ -85,6 +92,8 @@ pub struct CharacterPreview {
     joint_positions: Vec<[f32; 3]>,
     selected_joint: Option<usize>,
     joint_overrides: HashMap<usize, Rotation>,
+    undo: Vec<JointEdit>,
+    redo: Vec<JointEdit>,
     pub scrubbing: bool,
     last_tick: Instant,
     pub playing: bool,
@@ -94,6 +103,55 @@ pub struct CharacterPreview {
 }
 
 impl CharacterPreview {
+    fn apply_joint_edit(&mut self, index: usize, value: Option<Rotation>) -> Result<(), String> {
+        let previous = self.joint_overrides.get(&index).copied();
+        match value {
+            Some(rotation) => {
+                self.joint_overrides.insert(index, rotation);
+            }
+            None => {
+                self.joint_overrides.remove(&index);
+            }
+        }
+        if let Err(error) = self.pose() {
+            match previous {
+                Some(rotation) => {
+                    self.joint_overrides.insert(index, rotation);
+                }
+                None => {
+                    self.joint_overrides.remove(&index);
+                }
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn record_joint_edit(&mut self, edit: JointEdit) {
+        if self.undo.len() == 128 {
+            self.undo.remove(0);
+        }
+        self.undo.push(edit);
+        self.redo.clear();
+    }
+
+    pub fn undo_joint_edit(&mut self) -> Result<(), String> {
+        if let Some(edit) = self.undo.last().copied() {
+            self.apply_joint_edit(edit.index, edit.before)?;
+            self.undo.pop();
+            self.redo.push(edit);
+        }
+        Ok(())
+    }
+
+    pub fn redo_joint_edit(&mut self) -> Result<(), String> {
+        if let Some(edit) = self.redo.last().copied() {
+            self.apply_joint_edit(edit.index, edit.after)?;
+            self.redo.pop();
+            self.undo.push(edit);
+        }
+        Ok(())
+    }
     /// Apply a temporary local rotation to the selected joint.
     pub fn rotate_selected(&mut self, axis: [f32; 3]) -> Result<(), String> {
         let index = self.selected_joint.ok_or("Select a skeleton joint first")?;
@@ -109,30 +167,26 @@ impl CharacterPreview {
             c,
         ])?;
         let previous = self.joint_overrides.get(&index).copied();
-        self.joint_overrides
-            .insert(index, previous.unwrap_or_default().compose(delta));
-        if let Err(error) = self.pose() {
-            match previous {
-                Some(rotation) => {
-                    self.joint_overrides.insert(index, rotation);
-                }
-                None => {
-                    self.joint_overrides.remove(&index);
-                }
-            }
-            return Err(error);
-        }
+        let next = Some(previous.unwrap_or_default().compose(delta));
+        self.apply_joint_edit(index, next)?;
+        self.record_joint_edit(JointEdit {
+            index,
+            before: previous,
+            after: next,
+        });
         Ok(())
     }
 
     pub fn reset_selected_joint(&mut self) -> Result<(), String> {
         let index = self.selected_joint.ok_or("Select a skeleton joint first")?;
-        let previous = self.joint_overrides.remove(&index);
-        if let Err(error) = self.pose() {
-            if let Some(rotation) = previous {
-                self.joint_overrides.insert(index, rotation);
-            }
-            return Err(error);
+        let previous = self.joint_overrides.get(&index).copied();
+        if previous.is_some() {
+            self.apply_joint_edit(index, None)?;
+            self.record_joint_edit(JointEdit {
+                index,
+                before: previous,
+                after: None,
+            });
         }
         Ok(())
     }
@@ -287,6 +341,8 @@ impl CharacterPreview {
             joint_positions: Vec::new(),
             selected_joint: None,
             joint_overrides: HashMap::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
             scrubbing: false,
             playing: false,
             upload_pending: true,
@@ -448,6 +504,15 @@ mod tests {
         assert_eq!(preview.joint_overrides[&0], rotation);
         preview.reset_selected_joint().unwrap();
         assert!(preview.joint_overrides.is_empty());
+        preview.undo_joint_edit().unwrap();
+        assert_eq!(preview.joint_overrides[&0], rotation);
+        preview.undo_joint_edit().unwrap();
+        assert!(preview.joint_overrides.is_empty());
+        preview.redo_joint_edit().unwrap();
+        assert_eq!(preview.joint_overrides[&0], rotation);
+        preview.rotate_selected([0., 1., 0.]).unwrap();
+        preview.redo_joint_edit().unwrap();
+        assert_ne!(preview.joint_overrides[&0], rotation);
     }
     #[test]
     fn skeleton_overlay_tracks_the_sampled_pose() {

@@ -1133,3 +1133,5 @@ Character preview can display projected skeleton links and joint markers over th
 Click a joint marker in the character skeleton overlay to inspect its name. Selection follows the joint during playback and clears when the overlay is hidden.
 
 With a skeleton joint selected, X, Y and Z apply a temporary 5-degree local rotation. Hold Shift to reverse and press R to reset the selected joint. Overrides remain in the preview while scrubbing and are discarded when it closes.
+
+Character preview keeps up to 128 temporary joint edits. Ctrl+Z and Ctrl+Y undo and redo rotations and resets. Editing after undo clears the redo history.

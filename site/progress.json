@@ -3033,6 +3033,11 @@
         "name": "Skeletal meshes",
         "checks": [
           {
+            "name": "Undo and redo preview joint edits",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#temporary_joint_rotation_survives_scrubbing_and_resets"
+          },
+          {
             "name": "Temporary joint rotation preview",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#temporary_joint_rotation_survives_scrubbing_and_resets"
