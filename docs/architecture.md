@@ -1341,3 +1341,5 @@ BehaviorMachineDocument validates state and transition edits before committing. 
 BehaviorMachineDocument loads and saves authored machine files. Runtime machines can extract their authored definitions without execution state.
 
 Local light selection is shared runtime policy. The Windows renderer supplies its frustum test and editor focus, while callers can use the same scoring and retention rules.
+
+The Windows renderer resolves material factors and texture slots through the runtime's shared surface resolver. Object overrides retain source texture bindings.

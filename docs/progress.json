@@ -1269,6 +1269,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Resolve shared material and texture bindings",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_surface.rs#overrides_preserve_source_texture_bindings"
+          },
+          {
             "name": "Preview GGX metallic-roughness direct lighting",
             "status": "done",
             "evidence": "crates/gana_editor/src/normal_preview.rs#ggx_distribution"

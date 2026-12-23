@@ -60,6 +60,7 @@ mod prediction;
 mod quality;
 mod remote_players;
 mod render_batches;
+mod render_surface;
 mod replication;
 mod retarget;
 mod retarget_map;
@@ -187,6 +188,7 @@ pub use render_batches::{
     InstanceBufferKey, InstanceBufferUpdate, InstanceUploadTracker, RenderBatch, RenderBatcher,
     RenderInstance,
 };
+pub use render_surface::{resolve_render_surface, RenderSurface};
 pub use replication::{
     ComponentChange, ComponentId, EntityId, ReplicaStore, ReplicationDelta, ReplicationSender,
     ReplicationWorld,

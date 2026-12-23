@@ -754,68 +754,40 @@ fn bind_mesh_material(
     shadow: Option<shadows::Binding>,
     instanced: bool,
 ) -> (Material, bool) {
-    let material = material_override
-        .or_else(|| slot.and_then(|s| asset.mesh.materials().get(s as usize).copied()))
-        .unwrap_or_default();
-    let texture = slot
-        .and_then(|s| {
-            asset
-                .mesh
-                .material_textures()
-                .get(s as usize)
-                .copied()
-                .flatten()
-        })
-        .map(|s| s as usize);
-    let normal = slot.and_then(|s| {
-        asset
-            .mesh
-            .normal_textures()
-            .get(s as usize)
-            .copied()
-            .flatten()
-    });
-    let normal_id =
-        normal.and_then(|n| texture_id(asset, Some(n.texture as usize), TextureUsage::Normal));
-    let metallic_roughness_id = slot
-        .and_then(|s| {
-            asset
-                .mesh
-                .metallic_roughness_textures()
-                .get(s as usize)
-                .copied()
-                .flatten()
-        })
-        .and_then(|s| texture_id(asset, Some(s as usize), TextureUsage::Data));
-    let base_id = texture_id(asset, texture, TextureUsage::Color);
-    let surface = slot
-        .and_then(|s| asset.mesh.surface_textures().get(s as usize))
-        .copied()
-        .unwrap_or_default();
+    let surface = gana_runtime::resolve_render_surface(&asset.mesh, slot, material_override);
+    let base_id = texture_id(asset, surface.base.map(|i| i as usize), TextureUsage::Color);
+    let normal_id = surface
+        .normal
+        .and_then(|n| texture_id(asset, Some(n.texture as usize), TextureUsage::Normal));
+    let metallic_roughness_id = surface
+        .metallic_roughness
+        .and_then(|i| texture_id(asset, Some(i as usize), TextureUsage::Data));
     let emissive_id = surface
+        .extra
         .emissive
-        .and_then(|s| texture_id(asset, Some(s as usize), TextureUsage::Color));
+        .and_then(|i| texture_id(asset, Some(i as usize), TextureUsage::Color));
     let occlusion_id = surface
+        .extra
         .occlusion
         .and_then(|o| texture_id(asset, Some(o.texture as usize), TextureUsage::Data));
     bind_texture(base_id);
     let shader = normal_preview::enable_mode(
         normal_preview::PreviewTextures {
-            normal,
+            normal: surface.normal,
             normal_id,
             metallic_roughness_id,
             emissive_id,
             occlusion_id,
-            occlusion_strength: surface.occlusion.map_or(1., |o| o.strength),
+            occlusion_strength: surface.extra.occlusion.map_or(1., |o| o.strength),
             has_base: base_id.is_some(),
         },
-        material,
+        surface.material,
         light,
         shadow,
         false,
         instanced,
     );
-    (material, shader)
+    (surface.material, shader)
 }
 
 fn water_render_material(override_material: Option<Material>, mut material: Material) -> Material {
