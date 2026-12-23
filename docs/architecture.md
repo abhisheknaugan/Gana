@@ -1313,3 +1313,5 @@ A runtime integration test drives a navigation agent through a perception-bound 
 BehaviorHistory records bounded changes between observed tick boundaries. It does not record intermediate transitions within a tick. Clear it when replacing the tree.
 
 BehaviorTree exposes authored nodes and depth-first parent links for debugger views.
+
+BehaviorTree encodes authored nodes in a bounded versioned text document. Decoding validates the hierarchy and starts with fresh execution state.

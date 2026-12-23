@@ -6,6 +6,7 @@ mod animation_machine;
 mod audio;
 mod behavior;
 mod behavior_debug;
+mod behavior_io;
 mod behavior_lod;
 mod camera;
 mod character;
