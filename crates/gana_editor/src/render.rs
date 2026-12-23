@@ -2061,19 +2061,15 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     } else {
         None
     };
-    let hidden = if e.play.is_none() && !e.player_mode {
-        crate::occlusion::culled(
-            e.render_scene(),
-            &transforms,
-            &visible,
-            e.camera,
-            vw,
-            vh,
-            selected,
-        )
-    } else {
-        Vec::new()
-    };
+    let hidden = crate::occlusion::culled(
+        e.render_scene(),
+        &transforms,
+        &visible,
+        e.camera,
+        vw,
+        vh,
+        selected,
+    );
     if !hidden.is_empty() {
         let hidden: std::collections::HashSet<_> = hidden.into_iter().collect();
         visible.retain(|(i, _)| !hidden.contains(i));

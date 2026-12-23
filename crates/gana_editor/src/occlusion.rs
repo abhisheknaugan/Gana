@@ -401,6 +401,50 @@ pub fn verify(
     }
     editor.scene.objects[0].mesh = None;
     editor.scene.objects[0].transform = wall;
+    let camera = editor.camera;
+    editor.start_play();
+    if editor.play.is_none() {
+        return Err("Could not start play-mode occlusion test".into());
+    }
+    editor.camera = camera;
+    let mut images = Vec::new();
+    let mut count = 0;
+    for off in [true, false] {
+        force_off(off);
+        render::draw(editor, width, height, font);
+        let mut pixels = vec![0u8; vw as usize * vh as usize * 4];
+        unsafe {
+            glReadPixels(
+                geometry.viewport_x,
+                crate::editor::BOTTOM,
+                vw,
+                vh,
+                0x1908,
+                0x1401,
+                pixels.as_mut_ptr().cast(),
+            );
+        }
+        images.push(pixels);
+        if !off {
+            count = culled_count();
+        }
+    }
+    let changed = images[0]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(images[1].as_chunks::<4>().0.iter())
+        .take((vh.saturating_sub(40) as usize) * vw as usize)
+        .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(x, y)| x.abs_diff(*y) > 2))
+        .count();
+    editor.stop_play();
+    editor.camera = camera;
+    println!("Play occlusion smoke test -- {count} objects culled, {changed} changed pixels");
+    if count == 0 || changed != 0 {
+        return Err(format!(
+            "Play occlusion verification failed: {count} culled, {changed} changed pixels"
+        ));
+    }
     if benchmark {
         let mut samples = [Vec::new(), Vec::new()];
         for round in 0..2 {
