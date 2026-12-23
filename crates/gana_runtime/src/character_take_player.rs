@@ -1,5 +1,21 @@
-use crate::{AnimationPlayer, PlaybackMode};
-use gana_core::{AnimationEvent, CharacterTake, CharacterTakePose, Skeleton};
+use crate::{morph_and_skin_vertices, AnimationPlayer, PlaybackMode, SkinnedVertices};
+use gana_core::{
+    AnimationEvent, CharacterTake, CharacterTakePose, MorphTarget, Skeleton, SkinWeights,
+};
+
+pub struct CharacterDeformInput<'a> {
+    pub positions: &'a [[f32; 3]],
+    pub normals: &'a [[f32; 3]],
+    pub targets: &'a [MorphTarget],
+    pub skin_weights: &'a [SkinWeights],
+    pub rest_weights: &'a [f32],
+}
+
+pub struct DeformedCharacterFrame {
+    pub pose: CharacterTakePose,
+    pub vertices: SkinnedVertices,
+    pub events: Vec<AnimationEvent>,
+}
 
 /// Playback for a combined skeletal and facial take.
 #[derive(Clone, Debug, Default)]
@@ -55,6 +71,32 @@ impl CharacterTakePlayer {
         *self = next;
         Ok((pose, events))
     }
+
+    /// Advance and deform a mesh as one transaction, applying morphs before skinning.
+    pub fn advance_deformed(
+        &mut self,
+        elapsed: f64,
+        take: &CharacterTake,
+        skeleton: &Skeleton,
+        mesh: CharacterDeformInput<'_>,
+    ) -> Result<DeformedCharacterFrame, String> {
+        let mut next = self.clone();
+        let (pose, events) = next.advance(elapsed, take, skeleton, mesh.rest_weights)?;
+        let vertices = morph_and_skin_vertices(
+            mesh.positions,
+            mesh.normals,
+            mesh.targets,
+            &pose.morph_weights,
+            mesh.skin_weights,
+            &skeleton.skin_matrices(&pose.joints)?,
+        )?;
+        *self = next;
+        Ok(DeformedCharacterFrame {
+            pose,
+            vertices,
+            events,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -64,6 +106,87 @@ mod tests {
         AnimationClip, AnimationTrack, Interpolation, Joint, JointPose, Keyframe, MorphAnimation,
         MorphKey, TrackProperty,
     };
+
+    #[test]
+    fn combined_deformation_applies_morph_before_skin_and_rolls_back() {
+        use gana_core::{MorphDelta, MorphTarget};
+        let skeleton = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        let track = AnimationTrack::new(
+            0,
+            TrackProperty::Translation,
+            Interpolation::Linear,
+            vec![
+                Keyframe::new(0., [0.; 4]),
+                Keyframe::new(1., [2., 0., 0., 0.]),
+            ],
+        )
+        .unwrap();
+        let key = |time, value| MorphKey {
+            time,
+            values: vec![value],
+            incoming: vec![0.],
+            outgoing: vec![0.],
+        };
+        let take = CharacterTake {
+            skeletal: AnimationClip::new("move".into(), 1, vec![track]).unwrap(),
+            morph: Some(
+                MorphAnimation::new(
+                    "face".into(),
+                    Interpolation::Linear,
+                    vec![key(0., 0.), key(1., 1.)],
+                    1,
+                )
+                .unwrap(),
+            ),
+        };
+        let targets = [MorphTarget::new(
+            "stretch".into(),
+            1,
+            vec![MorphDelta {
+                vertex: 0,
+                position: [0., 2., 0.],
+                normal: [0.; 3],
+            }],
+        )
+        .unwrap()];
+        let skin = [SkinWeights::new([0; 4], [1., 0., 0., 0.], 1).unwrap()];
+        let mut player = CharacterTakePlayer::default();
+        let frame = player
+            .advance_deformed(
+                0.5,
+                &take,
+                &skeleton,
+                CharacterDeformInput {
+                    positions: &[[0.; 3]],
+                    normals: &[[0., 1., 0.]],
+                    targets: &targets,
+                    skin_weights: &skin,
+                    rest_weights: &[0.],
+                },
+            )
+            .unwrap();
+        assert_eq!(frame.vertices.positions[0], [1., 1., 0.]);
+        assert!(player
+            .advance_deformed(
+                0.25,
+                &take,
+                &skeleton,
+                CharacterDeformInput {
+                    positions: &[],
+                    normals: &[],
+                    targets: &targets,
+                    skin_weights: &skin,
+                    rest_weights: &[0.],
+                }
+            )
+            .is_err());
+        assert_eq!(player.time(), 0.5);
+    }
 
     #[test]
     fn combined_player_loops_at_longer_track_and_rolls_back_errors() {

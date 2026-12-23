@@ -3604,6 +3604,11 @@
         "name": "Facial animation",
         "checks": [
           {
+            "name": "Deform combined character takes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/character_take_player.rs#combined_deformation_applies_morph_before_skin_and_rolls_back"
+          },
+          {
             "name": "Play combined character takes",
             "status": "done",
             "evidence": "crates/gana_runtime/src/character_take_player.rs#combined_player_loops_at_longer_track_and_rolls_back_errors"

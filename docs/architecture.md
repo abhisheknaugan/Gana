@@ -1277,3 +1277,5 @@ CharacterTake packages a skeleton-bound clip and optional named morph animation 
 CharacterTake samples skeletal and morph tracks together, holding the shorter track at its final key. The take duration is the maximum track duration.
 
 CharacterTakePlayer advances one clock over the longer track and delivers skeletal events. A failed sample leaves playback unchanged.
+
+CharacterTakePlayer can morph and skin a mesh in one transaction. Invalid mesh inputs leave the playback clock unchanged.
