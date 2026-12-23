@@ -1621,3 +1621,5 @@ MaterialFrame can derive validated directional and ambient intensities from save
 The shared shader uses scene sky and ground colors for hemisphere diffuse and a roughness-filtered environment reflection approximation. Frame inputs validate the environment range.
 
 The WGL smoke checks red and blue environment lighting and confirms reflection strength changes metallic pixels.
+
+MaterialLocalLights packs up to four selected points and four spots into validated shader inputs. Spot cone angles are converted to cosines.
