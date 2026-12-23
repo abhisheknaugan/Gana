@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def read_metrics(path):
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     return parse_metrics(data)
 
 
@@ -30,9 +30,13 @@ def parse_metrics(data):
 
 
 def check_workload(baseline_path, candidate_path):
-    baseline = json.loads(Path(baseline_path).read_text(encoding="utf-8"))
-    candidate = json.loads(Path(candidate_path).read_text(encoding="utf-8"))
-    if baseline.get("workload") != candidate.get("workload"):
+    def workload(path):
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict) or not isinstance(data.get("workload"), dict) or not data["workload"]:
+            raise ValueError("Invalid benchmark workload")
+        return data["workload"]
+
+    if workload(baseline_path) != workload(candidate_path):
         raise ValueError("Benchmark workloads differ")
 
 

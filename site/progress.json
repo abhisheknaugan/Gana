@@ -4626,6 +4626,11 @@
             "evidence": "tools/compare_benchmarks.py#compare"
           },
           {
+            "name": "Validate benchmark workloads and Windows encodings",
+            "status": "done",
+            "evidence": "tools/test_compare_benchmarks.py#test_workloads_are_required_and_windows_bom_is_supported"
+          },
+          {
             "name": "Implement, test and document Performance regression tests",
             "status": "todo"
           }

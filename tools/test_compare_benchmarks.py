@@ -39,3 +39,16 @@ class BenchmarkComparisonTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_workload(first, second)
             check_workload(first, first)
+
+    def test_workloads_are_required_and_windows_bom_is_supported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.json"
+            path.write_text(json.dumps({"workload": {}, "metrics": {}}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                check_workload(path, path)
+            data = {"workload": {"side": 2}, "metrics": {
+                "time": {"value": 1, "unit": "ms", "direction": "lower"}
+            }}
+            path.write_text(json.dumps(data), encoding="utf-8-sig")
+            check_workload(path, path)
+            self.assertEqual(read_metrics(path)["time"], (1, "ms", "lower"))

@@ -376,3 +376,5 @@ Viewport diagnostics show submitted instances and draws, including shadow submis
 The cube instancing smoke test also checks that removing scene objects releases their instance buffers.
 
 Capture the instancing benchmark output and run python tools/extract_benchmark.py log.txt sample.json. Compare samples with python tools/compare_benchmarks.py baseline.json sample.json.
+
+Benchmark comparisons require matching nonempty workload metadata and accept UTF-8 files with a Windows byte-order mark.
