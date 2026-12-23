@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Navigate between preview loop markers",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#loop_boundary_navigation_uses_marks_or_take_endpoints"
+          },
+          {
             "name": "Jump to take endpoints in character preview",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#endpoint_navigation_pauses_and_preserves_loop_marks"

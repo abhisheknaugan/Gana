@@ -286,3 +286,5 @@ Search Toggle adaptive viewport resolution in Ctrl+P to enable or disable the se
 Search Cycle adaptive resolution target FPS to switch the GPU budget between 60, 120 and 30 FPS. The target is session-only and resets the adaptive timing history when changed.
 
 Character preview supports a session-only loop range. Seek to a time and choose In or Out, or press I or O. Clear or U restores full-take looping. The markers appear on the timeline. The range applies while looping is enabled and resets when switching takes.
+
+In character preview, Home and End jump to the full take endpoints. The left and right bracket keys jump to the loop in and out markers, falling back to the take endpoints when no range is set. These commands pause playback.

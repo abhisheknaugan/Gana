@@ -577,6 +577,14 @@ impl CharacterPreview {
     pub fn seek_endpoint(&mut self, end: bool) -> Result<(), String> {
         self.seek(if end { self.timeline().1 } else { 0. })
     }
+
+    /// Jump to a loop marker, falling back to the take endpoint.
+    pub fn seek_loop_boundary(&mut self, end: bool) -> Result<(), String> {
+        match self.loop_range {
+            Some((start, stop)) => self.seek(if end { stop } else { start }),
+            None => self.seek_endpoint(end),
+        }
+    }
     pub fn new(source: ImportedCharacter, camera: Camera) -> Result<Self, String> {
         let indices: BTreeSet<_> = source
             .rig
@@ -811,6 +819,26 @@ mod tests {
         preview.seek_endpoint(false).unwrap();
         assert_eq!(preview.timeline().0, 0.);
         assert_eq!(preview.loop_range(), range);
+    }
+    #[test]
+    fn loop_boundary_navigation_uses_marks_or_take_endpoints() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let duration = preview.timeline().1;
+        preview.seek_loop_boundary(true).unwrap();
+        assert_eq!(preview.timeline().0, duration);
+        preview.seek(duration * 0.25).unwrap();
+        preview.mark_loop(true).unwrap();
+        preview.seek(duration * 0.75).unwrap();
+        preview.mark_loop(false).unwrap();
+        preview.toggle();
+        preview.seek_loop_boundary(false).unwrap();
+        assert!(!preview.playing);
+        assert_eq!(preview.timeline().0, duration * 0.25);
+        preview.seek_loop_boundary(true).unwrap();
+        assert_eq!(preview.timeline().0, duration * 0.75);
     }
     #[test]
     fn frame_steps_snap_to_the_next_grid_boundary() {

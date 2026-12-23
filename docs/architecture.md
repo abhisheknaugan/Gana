@@ -1165,3 +1165,5 @@ Character preview supports a session-only in and out range for looping. The time
 Frame stepping in character preview selects the next or previous 30 Hz grid boundary from arbitrary seek times. Endpoint steps clamp to the take duration.
 
 Home and End seek to the full take endpoints and pause playback without changing loop markers.
+
+Preview bracket keys jump to the loop markers, falling back to full-take endpoints when no range is set.
