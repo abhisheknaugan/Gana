@@ -1274,6 +1274,11 @@
         "name": "Physically based materials",
         "checks": [
           {
+            "name": "Define shared instanced material shaders",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/material_shader.rs#shader_sources_declare_instance_layout_and_material_inputs"
+          },
+          {
             "name": "Verify textured vegetation presentation",
             "status": "done",
             "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"

@@ -1603,3 +1603,5 @@ GlVegetationRenderer can bind material textures through a caller-owned texture d
 Texture retention releases unused usage variants and updates GPU payload accounting. Shared devices require the union of live keys.
 
 The WGL smoke renders saved vegetation with a material texture, verifies green pixels and checks reuse of the mesh cache.
+
+The runtime provides GLSL 330 instanced shaders with linear RGB output, directional GGX lighting, ambient, emission and material maps. Camera and lighting uniforms remain caller supplied.
