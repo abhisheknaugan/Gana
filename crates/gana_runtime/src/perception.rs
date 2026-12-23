@@ -349,6 +349,62 @@ impl PerceptionSnapshot {
     }
 }
 
+/// Retains a qualifying target until a better contact exceeds the switch margin.
+pub struct ContactTracker {
+    query: ContactQuery,
+    switch_margin: f64,
+    selected: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ContactSelection {
+    pub previous: Option<u64>,
+    pub current: Option<PerceptionContact>,
+}
+
+impl ContactTracker {
+    pub fn new(query: ContactQuery, switch_margin: f64) -> Result<Self, String> {
+        query.validate()?;
+        if !switch_margin.is_finite() || !(0. ..=1.).contains(&switch_margin) {
+            return Err("Invalid contact switch margin".into());
+        }
+        Ok(Self {
+            query,
+            switch_margin,
+            selected: None,
+        })
+    }
+
+    pub fn update(&mut self, snapshot: &PerceptionSnapshot) -> ContactSelection {
+        let previous = self.selected;
+        let best = snapshot
+            .contacts
+            .iter()
+            .copied()
+            .find(|&c| self.query.matches(c));
+        let retained = snapshot
+            .contacts
+            .iter()
+            .copied()
+            .find(|&c| Some(c.id) == previous && self.query.matches(c));
+        let current = match (retained, best) {
+            (Some(old), Some(new))
+                if old.visible == new.visible
+                    && new.confidence <= old.confidence + self.switch_margin =>
+            {
+                Some(old)
+            }
+            (_, best) => best,
+        };
+        self.selected = current.map(|c| c.id);
+        ContactSelection { previous, current }
+    }
+
+    pub fn clear(&mut self) {
+        self.selected = None;
+    }
+}
+
 /// Fuse sensor memories by source ID. Visible contacts rank first, followed by
 /// strength discounted by age. A contact's position comes from its best evidence.
 pub fn perceived_contacts(sight: &SightSensor, hearing: &HearingSensor) -> Vec<PerceptionContact> {
@@ -398,6 +454,47 @@ pub fn perceived_contacts(sight: &SightSensor, hearing: &HearingSensor) -> Vec<P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contact_tracker_resists_small_changes_and_drops_missing_targets() {
+        fn contact(id: u64, confidence: f64, visible: bool) -> PerceptionContact {
+            PerceptionContact {
+                id,
+                confidence,
+                visible,
+                position: [0.; 3],
+                age: 0.,
+                evidence: if visible {
+                    ContactEvidence::Sight
+                } else {
+                    ContactEvidence::Hearing
+                },
+            }
+        }
+        let mut tracker = ContactTracker::new(ContactQuery::default(), 0.1).unwrap();
+        assert!(ContactTracker::new(ContactQuery::default(), f64::NAN).is_err());
+        let snapshot = |contacts| PerceptionSnapshot { contacts };
+        let first = tracker.update(&snapshot(vec![contact(1, 0.7, false)]));
+        assert_eq!(first.previous, None);
+        let close = tracker.update(&snapshot(vec![
+            contact(2, 0.75, false),
+            contact(1, 0.7, false),
+        ]));
+        assert_eq!(close.current.unwrap().id, 1);
+        let strong = tracker.update(&snapshot(vec![
+            contact(2, 0.9, false),
+            contact(1, 0.7, false),
+        ]));
+        assert_eq!(strong.current.unwrap().id, 2);
+        let visible = tracker.update(&snapshot(vec![
+            contact(3, 0.2, true),
+            contact(2, 0.9, false),
+        ]));
+        assert_eq!(visible.current.unwrap().id, 3);
+        let gone = tracker.update(&snapshot(vec![]));
+        assert_eq!(gone.previous, Some(3));
+        assert!(gone.current.is_none());
+    }
 
     #[test]
     fn fused_contacts_prefer_visible_and_deduplicate_sources() {

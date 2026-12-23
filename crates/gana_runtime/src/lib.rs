@@ -154,9 +154,9 @@ pub use network_input::{InputInbox, NetworkInput, PlayerCommand};
 pub use network_session::{ConnectionKey, PlayerId, SessionEvent, SessionHost, SessionSettings};
 pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, ParticleStep};
 pub use perception::{
-    hear, perceived_contacts, ContactEvidence, ContactQuery, HeardTarget, HearingSensor, Noise,
-    PerceptionContact, PerceptionSnapshot, SeenTarget, SenseTarget, SightSensor, SightSettings,
-    SoundEvent,
+    hear, perceived_contacts, ContactEvidence, ContactQuery, ContactSelection, ContactTracker,
+    HeardTarget, HearingSensor, Noise, PerceptionContact, PerceptionSnapshot, SeenTarget,
+    SenseTarget, SightSensor, SightSettings, SoundEvent,
 };
 pub use perception_behavior::{PerceptionActions, PerceptionBehaviorContext, PerceptionBindings};
 pub use player_authority::{PlayerAuthority, PlayerPrediction, PlayerSnapshot, PlayerState};

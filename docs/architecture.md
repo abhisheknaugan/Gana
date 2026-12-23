@@ -1305,3 +1305,5 @@ PerceptionSnapshot captures ranked contacts for a tick and supports validated vi
 PerceptionBindings maps behavior names to validated queries. PerceptionBehaviorContext supplies one snapshot per tick and delegates action effects and cancellation to gameplay.
 
 ReactiveSelector reevaluates branches in priority order each tick and aborts the previously running branch when selection changes. ReactiveSequence reevaluates guards and aborts a running child when a guard fails. Ordinary selectors and sequences remain memoryful.
+
+ContactTracker retains a qualifying target within a configurable confidence margin, switches immediately to visible evidence and clears missing targets.

@@ -3850,6 +3850,11 @@
         "name": "Perception",
         "checks": [
           {
+            "name": "Stabilize target selection across snapshots",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/perception.rs#contact_tracker_resists_small_changes_and_drops_missing_targets"
+          },
+          {
             "name": "Query immutable perception snapshots",
             "status": "done",
             "evidence": "crates/gana_runtime/src/perception.rs#snapshot_queries_filter_without_changing_sensor_memory"
