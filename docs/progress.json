@@ -3314,6 +3314,11 @@
         "name": "State machines",
         "checks": [
           {
+            "name": "Restore active state machine checkpoints",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/behavior_machine.rs#machine_checkpoint_restores_active_state"
+          },
+          {
             "name": "Exchange validated state machine documents",
             "status": "done",
             "evidence": "crates/gana_runtime/src/behavior_machine_io.rs#machine_documents_preserve_unicode_and_validate_lengths"

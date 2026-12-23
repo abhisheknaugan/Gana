@@ -101,7 +101,8 @@ pub use behavior_debug::{BehaviorChange, BehaviorHistory};
 pub use behavior_graph::{GraphBehaviorBindings, GraphBehaviorContext, GraphComparison};
 pub use behavior_lod::{BehaviorLod, EntityBehaviorContext};
 pub use behavior_machine::{
-    BehaviorMachine, BehaviorMachineState, BehaviorMachineStep, BehaviorTransition,
+    BehaviorMachine, BehaviorMachineCheckpoint, BehaviorMachineState, BehaviorMachineStep,
+    BehaviorTransition,
 };
 pub use camera::{CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};

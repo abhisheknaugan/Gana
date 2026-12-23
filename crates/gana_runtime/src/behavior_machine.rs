@@ -1,4 +1,4 @@
-use crate::{BehaviorContext, BehaviorStatus, BehaviorTree};
+use crate::{BehaviorCheckpoint, BehaviorContext, BehaviorStatus, BehaviorTree};
 use std::collections::BTreeSet;
 
 pub struct BehaviorMachineState {
@@ -28,6 +28,13 @@ pub struct BehaviorMachine {
     transitions: Vec<BehaviorTransition>,
     initial: usize,
     current: usize,
+}
+
+#[derive(Clone)]
+pub struct BehaviorMachineCheckpoint {
+    definition: String,
+    current: usize,
+    tree: BehaviorCheckpoint,
 }
 
 impl BehaviorMachine {
@@ -65,6 +72,31 @@ impl BehaviorMachine {
 
     pub fn current(&self) -> usize {
         self.current
+    }
+
+    pub fn checkpoint(&self) -> Result<BehaviorMachineCheckpoint, String> {
+        Ok(BehaviorMachineCheckpoint {
+            definition: self.encode()?,
+            current: self.current,
+            tree: self.states[self.current].tree.checkpoint()?,
+        })
+    }
+
+    /// Restore the active state and its tree. Gameplay restores action effects separately.
+    pub fn restore(
+        &mut self,
+        checkpoint: &BehaviorMachineCheckpoint,
+        context: &mut impl BehaviorContext,
+    ) -> Result<(), String> {
+        if self.encode()? != checkpoint.definition || checkpoint.current >= self.states.len() {
+            return Err("State machine checkpoint belongs to another definition".into());
+        }
+        self.states[self.current].tree.reset(context);
+        self.states[checkpoint.current]
+            .tree
+            .restore(&checkpoint.tree, context)?;
+        self.current = checkpoint.current;
+        Ok(())
     }
 
     pub fn state_name(&self, index: usize) -> Option<&str> {
@@ -167,6 +199,32 @@ mod tests {
         assert_eq!(ctx.aborted, ["patrol", "investigate"]);
         machine.reset(&mut ctx);
         assert_eq!(ctx.aborted, ["patrol", "investigate", "patrol"]);
+    }
+
+    #[test]
+    fn machine_checkpoint_restores_active_state() {
+        let states = ["patrol", "investigate"]
+            .into_iter()
+            .map(|name| BehaviorMachineState {
+                name: name.into(),
+                tree: BehaviorTree::new(vec![BehaviorNode::Action(name.into())]).unwrap(),
+            })
+            .collect();
+        let transitions = vec![BehaviorTransition {
+            from: 0,
+            to: 1,
+            condition: "alert".into(),
+            invert: false,
+        }];
+        let mut machine = BehaviorMachine::new(states, transitions, 0).unwrap();
+        let mut ctx = Context::default();
+        machine.tick(0.1, &mut ctx).unwrap();
+        let checkpoint = machine.checkpoint().unwrap();
+        ctx.alert = true;
+        machine.tick(0.1, &mut ctx).unwrap();
+        machine.restore(&checkpoint, &mut ctx).unwrap();
+        assert_eq!(machine.current(), 0);
+        assert_eq!(ctx.aborted, ["patrol", "investigate"]);
     }
 }
 #[path = "behavior_machine_io.rs"]

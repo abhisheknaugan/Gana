@@ -1327,3 +1327,5 @@ GraphBehaviorContext reads named conditions from visual script numeric variables
 BehaviorMachine evaluates ordered guards and runs the active state's tree. A transition cancels running actions in the previous state. At most one transition occurs per tick.
 
 BehaviorMachine encodes authored trees and ordered transitions in a bounded versioned document. Loading starts in the initial state and validates byte lengths and references.
+
+BehaviorMachine checkpoints retain the active state and its tree state. Restore requires an identical machine definition and cancels the current state's actions.
