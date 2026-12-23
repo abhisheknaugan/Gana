@@ -1405,3 +1405,5 @@ An optional navigation host services named scene actions using registered naviga
 Navigation agents can apply positions to visual-only root leaf objects in a play session. The batch rejects collision, terrain and water objects before making any changes.
 
 An end-to-end test runs a scene behavior through navigation, applies the agent position to the play snapshot and verifies the next action starts at arrival.
+
+Streamed worlds expose cumulative request, cancellation, load, unload and failure counts plus p50, p95 and maximum end-to-end latency over the most recent 256 loads.

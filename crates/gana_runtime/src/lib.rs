@@ -95,6 +95,7 @@ mod world_loader;
 mod world_runtime;
 mod world_store;
 mod world_stream;
+mod world_stream_metrics;
 
 pub use animated_character::{
     AnimatedCharacter, AnimatedCharacterFrame, CharacterFootPlantConfig, PlantedCharacterFrame,
@@ -237,3 +238,4 @@ pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
 pub use world_runtime::{StreamedWorld, WorldDiagnostics, WorldUpdate};
 pub use world_store::{WorldBundle, WorldCellStore};
 pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, WorldStreamer};
+pub use world_stream_metrics::WorldStreamMetrics;

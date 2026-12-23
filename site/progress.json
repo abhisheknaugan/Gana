@@ -2774,6 +2774,11 @@
       {
         "name": "Background streaming",
         "checks": [
+          {
+            "name": "Streaming latency and counter metrics",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_stream_metrics.rs#stream_metrics_bound_samples_and_report_percentiles"
+          },
             {
               "name": "Stream shared cells around multiple observers",
               "status": "done",

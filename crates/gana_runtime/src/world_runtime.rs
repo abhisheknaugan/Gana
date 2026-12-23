@@ -44,6 +44,7 @@ pub struct StreamedWorld {
     owners: HashMap<u64, CellCoord>,
     failed: BTreeSet<CellCoord>,
     submitted: HashMap<u64, Instant>,
+    metrics: crate::world_stream_metrics::StreamMetrics,
 }
 
 impl StreamedWorld {
@@ -105,6 +106,7 @@ impl StreamedWorld {
             owners: HashMap::new(),
             failed: BTreeSet::new(),
             submitted: HashMap::new(),
+            metrics: Default::default(),
         })
     }
 
@@ -135,6 +137,11 @@ impl StreamedWorld {
             serialized_bytes: self.resident_serialized_bytes(),
             estimated_bytes: self.resident_estimated_bytes(),
         }
+    }
+
+    /// Cumulative streaming counts and latency percentiles over the latest 256 loads.
+    pub fn stream_metrics(&self) -> crate::WorldStreamMetrics {
+        self.metrics.snapshot()
     }
 
     pub fn budget_excluded(&self) -> &BTreeSet<CellCoord> {
@@ -226,10 +233,13 @@ impl StreamedWorld {
             self.streamer
                 .plan_catalog_observers_excluding(&self.catalog, observers, &excluded)?;
         let mut update = WorldUpdate::default();
+        let mut submitted_count = 0;
+        let mut cancelled_count = 0;
         for request in plan.cancelled {
             if request.action == StreamAction::Load {
                 self.loader.cancel(request.ticket);
                 self.submitted.remove(&request.ticket);
+                cancelled_count += 1;
             }
         }
         while let Some(result) = self.loader.poll() {
@@ -301,6 +311,7 @@ impl StreamedWorld {
                         update.failed.push((request.cell, error));
                     } else {
                         self.submitted.insert(request.ticket, submitted);
+                        submitted_count += 1;
                     }
                 }
                 StreamAction::Unload => {
@@ -317,6 +328,8 @@ impl StreamedWorld {
                 }
             }
         }
+        self.metrics
+            .record(submitted_count, cancelled_count, &update);
         Ok(update)
     }
 
