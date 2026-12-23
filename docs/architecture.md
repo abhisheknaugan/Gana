@@ -1097,3 +1097,5 @@ AnimatedCharacter couples state-machine root motion, collision-aware movement, f
 The root_motion_walk example uses AnimatedCharacter to advance a state machine and return an in-place pose and events after collision-aware movement. Its facing is updated by root rotation after each successful step.
 
 Retargeter::by_joint_name maps identical case-sensitive joint names and leaves unmatched target joints at rest. Explicit index mappings remain available for differently named rigs.
+
+Retargeter::from_joint_names resolves explicit source and target names and rejects missing names or duplicate targets.

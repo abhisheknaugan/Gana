@@ -42,6 +42,38 @@ impl Retargeter {
         self.mappings.len()
     }
 
+    /// Resolve explicit source and target names. Unknown names and duplicate targets are rejected.
+    pub fn from_joint_names(
+        source: &Skeleton,
+        target: &Skeleton,
+        names: &[(&str, &str)],
+    ) -> Result<Self, String> {
+        let indices = |skeleton: &Skeleton| -> HashMap<String, usize> {
+            skeleton
+                .joints()
+                .iter()
+                .enumerate()
+                .map(|(i, j)| (j.name.clone(), i))
+                .collect()
+        };
+        let source_names = indices(source);
+        let target_names = indices(target);
+        let pairs = names
+            .iter()
+            .map(|(s, t)| {
+                Ok((
+                    *source_names
+                        .get(*s)
+                        .ok_or_else(|| format!("Unknown source joint {s}"))?,
+                    *target_names
+                        .get(*t)
+                        .ok_or_else(|| format!("Unknown target joint {t}"))?,
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Self::new(source, target, &pairs)
+    }
+
     /// Joint pairs are source and target indices. Unmapped joints retain their rest pose.
     pub fn new(
         source: &Skeleton,
@@ -154,6 +186,33 @@ mod tests {
         }])
         .unwrap();
         assert!(Retargeter::by_joint_name(&source, &other).is_err());
+    }
+    #[test]
+    fn explicit_names_map_differently_named_joints_and_reject_errors() {
+        let source = Skeleton::new(vec![Joint {
+            name: "hips".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        let target = Skeleton::new(vec![Joint {
+            name: "pelvis".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        let map = Retargeter::from_joint_names(&source, &target, &[("hips", "pelvis")]).unwrap();
+        let mut pose = source.rest_pose();
+        pose[0].rotation = Rotation::from_xyzw([0., 1., 0., 1.]).unwrap();
+        assert_eq!(map.apply(&pose).unwrap()[0].rotation, pose[0].rotation);
+        assert!(Retargeter::from_joint_names(&source, &target, &[("missing", "pelvis")]).is_err());
+        assert!(Retargeter::from_joint_names(&source, &target, &[("hips", "missing")]).is_err());
+        assert!(Retargeter::from_joint_names(
+            &source,
+            &target,
+            &[("hips", "pelvis"), ("hips", "pelvis")]
+        )
+        .is_err());
     }
     #[test]
     fn transfers_rotation_and_preserves_target_proportions() {

@@ -3220,6 +3220,11 @@
         "name": "Retargeting",
         "checks": [
           {
+            "name": "Explicit named retarget mappings",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/retarget.rs#explicit_names_map_differently_named_joints_and_reject_errors"
+          },
+          {
             "name": "Match retarget joints by name",
             "status": "done",
             "evidence": "crates/gana_runtime/src/retarget.rs#name_mapping_matches_exact_names_and_keeps_unmatched_rest"
