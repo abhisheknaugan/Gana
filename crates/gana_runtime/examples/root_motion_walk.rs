@@ -3,7 +3,10 @@ use gana_core::{
     Keyframe, MeshAsset, Rotation, Scene, SceneObject, Skeleton, TerrainAsset, TrackProperty,
     Transform,
 };
-use gana_runtime::{AnimationPlayer, BoxCollider, Character, CollisionWorld};
+use gana_runtime::{
+    AnimatedCharacter, AnimationMachine, AnimationState, BoxCollider, Character, CollisionWorld,
+    PlaybackMode,
+};
 
 fn main() -> Result<(), String> {
     let field = HeightField::flat(33, 33, 1., 0.)?;
@@ -58,25 +61,33 @@ fn main() -> Result<(), String> {
             time: 0.5,
             name: "step".into(),
         }])?;
-    let mut player = AnimationPlayer::default();
-    let mut character = Character::new([0.; 3])?;
+    let machine = AnimationMachine::new(
+        vec![clip],
+        vec![AnimationState {
+            name: "walk".into(),
+            clip: 0,
+            speed: 1.,
+            mode: PlaybackMode::Loop,
+        }],
+        vec![],
+        0,
+    )?;
+    let mut actor = AnimatedCharacter::new(
+        machine,
+        skeleton,
+        0,
+        Character::new([0.; 3])?,
+        Rotation::default(),
+    )?;
     let mut steps = 0;
     for _ in 0..24 {
-        let (motion, events) = player.advance_with_root_motion(0.0625, &clip, &skeleton, 0)?;
-        steps += events.len();
-        character.step_with_root_motion(
-            &scene,
-            Some(&collision),
-            motion,
-            Rotation::default(),
-            false,
-            0.0625,
-        )?;
-        let _pose = player.sample_in_place(&clip, &skeleton, 0)?;
+        let frame = actor.step(&scene, Some(&collision), false, 0.0625)?;
+        steps += frame.events.len();
+        let _pose = frame.pose;
     }
     println!(
         "Position: {:?}, grounded: {}, step events: {steps}",
-        character.position, character.grounded
+        actor.character.position, actor.character.grounded
     );
     Ok(())
 }
