@@ -1189,3 +1189,5 @@ Animation clips support immutable local rotation key insertion and replacement. 
 Character preview can create a session take with the selected joint's local rotation keyed at the playhead. Other pending joint offsets are baked into the new take. The original take remains unchanged.
 
 Session takes accept repeated joint keys in place. Key edits retain the previous clip and joint offsets for undo and redo, while imported source takes remain unchanged.
+
+The character timeline shows selected joint rotation keys along its lower edge. Shift+comma and Shift+period seek to the previous and next key without wrapping.

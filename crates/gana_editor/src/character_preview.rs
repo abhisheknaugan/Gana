@@ -410,6 +410,36 @@ impl CharacterPreview {
             .ok_or_else(|| "This take has no skeletal animation".into())
     }
 
+    /// Rotation keys for the selected joint in the current take.
+    pub fn joint_rotation_keys(&self) -> &[gana_core::Keyframe] {
+        let (Some(joint), Ok(clip)) = (self.selected_joint, self.selected_clip()) else {
+            return &[];
+        };
+        self.source.rig.clips[clip]
+            .tracks()
+            .iter()
+            .find(|track| {
+                track.joint() == joint && track.property() == gana_core::TrackProperty::Rotation
+            })
+            .map_or(&[], |track| track.keys())
+    }
+
+    /// Seek to the next or previous rotation key without wrapping.
+    pub fn seek_joint_key(&mut self, forward: bool) -> Result<(), String> {
+        let keys = self.joint_rotation_keys();
+        let time = if forward {
+            keys.iter()
+                .find(|key| f64::from(key.time) > self.time + 0.00001)
+        } else {
+            keys.iter()
+                .rev()
+                .find(|key| f64::from(key.time) < self.time - 0.00001)
+        }
+        .map(|key| f64::from(key.time))
+        .ok_or("No further joint rotation key")?;
+        self.seek(time)
+    }
+
     pub fn event_document(&self) -> Result<AnimationEventDocument, String> {
         let clip = self.selected_clip()?;
         AnimationEventDocument::new(self.source.rig.clips[clip].events().to_vec())
@@ -1315,6 +1345,33 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn joint_key_navigation_stops_at_track_endpoints() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        assert!(preview.joint_rotation_keys().is_empty());
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        let duration = preview.timeline().1;
+        preview.seek(duration * 0.25).unwrap();
+        preview.key_selected_joint().unwrap();
+        preview.seek(duration * 0.75).unwrap();
+        preview.key_selected_joint().unwrap();
+        let keys = preview.joint_rotation_keys().to_vec();
+        assert!(keys.len() >= 2);
+        let first = f64::from(keys.first().unwrap().time);
+        let last = f64::from(keys.last().unwrap().time);
+        preview.seek(first).unwrap();
+        assert!(preview.seek_joint_key(false).is_err());
+        preview.seek(last).unwrap();
+        assert!(preview.seek_joint_key(true).is_err());
+        preview.seek_joint_key(false).unwrap();
+        assert!(preview.timeline().0 < last);
+        preview.seek_joint_key(true).unwrap();
+        assert!((preview.timeline().0 - last).abs() < 1e-5);
+    }
     #[test]
     fn repeated_joint_keys_edit_one_session_take_with_undo() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Selected joint rotation key markers and navigation",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#joint_key_navigation_stops_at_track_endpoints"
+          },
+          {
             "name": "Repeated joint keys edit the same session take",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#repeated_joint_keys_edit_one_session_take_with_undo"

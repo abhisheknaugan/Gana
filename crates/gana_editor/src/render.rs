@@ -3892,6 +3892,7 @@ pub struct CharacterControls<'a> {
     pub notice: Option<&'a str>,
     pub event_input: Option<&'a [u16]>,
     pub events: &'a [gana_core::AnimationEvent],
+    pub joint_keys: &'a [gana_core::Keyframe],
     pub selected_event: Option<usize>,
     pub playback_event: Option<&'a str>,
     pub event_log: Option<&'a [gana_core::AnimationEvent]>,
@@ -3920,6 +3921,7 @@ pub fn draw_character_controls(
         notice,
         event_input,
         events,
+        joint_keys,
         selected_event,
         playback_event,
         event_log,
@@ -4097,6 +4099,21 @@ pub fn draw_character_controls(
         }
         for (pixel, _) in occupied.iter().enumerate().filter(|(_, used)| **used) {
             rect(x as f32 + pixel as f32 - 1., y as f32 - 6., 3., 4., 0.75);
+        }
+        occupied.fill(false);
+        for key in joint_keys {
+            let pixel = (f64::from(width) * (f64::from(key.time) / duration).clamp(0., 1.)).round()
+                as usize;
+            occupied[pixel] = true;
+        }
+        for (pixel, _) in occupied.iter().enumerate().filter(|(_, used)| **used) {
+            rect(
+                x as f32 + pixel as f32 - 1.,
+                y as f32 + height as f32 - 4.,
+                3.,
+                4.,
+                1.,
+            );
         }
         if let Some(event) = selected_event.and_then(|i| events.get(i)) {
             let px =
