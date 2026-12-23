@@ -223,6 +223,11 @@ enum PreviewEdit {
         after: Box<gana_core::AnimationClip>,
         offsets: HashMap<usize, Rotation>,
     },
+    RotationKeys {
+        clip: usize,
+        before: Box<gana_core::AnimationClip>,
+        after: Box<gana_core::AnimationClip>,
+    },
     Events {
         clip: usize,
         before: Vec<AnimationEvent>,
@@ -244,6 +249,7 @@ pub struct CharacterPreview {
     bone_lines: Vec<[[f32; 3]; 2]>,
     joint_positions: Vec<[f32; 3]>,
     selected_joint: Option<usize>,
+    selected_rotation_key: Option<(usize, usize, f32)>,
     joint_overrides: HashMap<usize, Rotation>,
     undo: Vec<PreviewEdit>,
     redo: Vec<PreviewEdit>,
@@ -437,7 +443,96 @@ impl CharacterPreview {
         }
         .map(|key| f64::from(key.time))
         .ok_or("No further joint rotation key")?;
-        self.seek(time)
+        self.seek(time)?;
+        self.selected_rotation_key = Some((
+            self.selected_clip()?,
+            self.selected_joint.unwrap(),
+            time as f32,
+        ));
+        Ok(())
+    }
+
+    pub fn selected_joint_key_time(&self) -> Option<f32> {
+        let (clip, joint, time) = self.selected_rotation_key?;
+        (self.selected_clip().ok() == Some(clip)
+            && self.selected_joint == Some(joint)
+            && self
+                .joint_rotation_keys()
+                .iter()
+                .any(|key| key.time == time))
+        .then_some(time)
+    }
+
+    pub fn pick_joint_key_marker(
+        &mut self,
+        width: i32,
+        height: i32,
+        x: i32,
+        y: i32,
+    ) -> Result<bool, String> {
+        let (left, top, span, bar_height) = timeline_rect(width, height);
+        let duration = self.timeline().1;
+        if duration <= 0.
+            || y < top + bar_height - 5
+            || y > top + bar_height + 3
+            || x < left - 4
+            || x > left + span + 4
+        {
+            return Ok(false);
+        }
+        let key = self
+            .joint_rotation_keys()
+            .iter()
+            .min_by_key(|key| {
+                let px = left + (f64::from(span) * f64::from(key.time) / duration).round() as i32;
+                (px - x).abs()
+            })
+            .filter(|key| {
+                let px = left + (f64::from(span) * f64::from(key.time) / duration).round() as i32;
+                (px - x).abs() <= 4
+            })
+            .map(|key| key.time);
+        let Some(time) = key else {
+            return Ok(false);
+        };
+        self.seek(f64::from(time))?;
+        self.selected_rotation_key =
+            Some((self.selected_clip()?, self.selected_joint.unwrap(), time));
+        Ok(true)
+    }
+
+    /// Remove or move the selected key in a session take. The playhead is the move destination.
+    pub fn edit_selected_joint_key(&mut self, move_to_playhead: bool) -> Result<(), String> {
+        let time = self
+            .selected_joint_key_time()
+            .ok_or("Select a rotation key first")?;
+        if !self.takes[self.take].session {
+            return Err("Key the joint into a session take before editing keys".into());
+        }
+        let clip = self.selected_clip()?;
+        let joint = self.selected_joint.unwrap();
+        let before = self.source.rig.clips[clip].clone();
+        let after = if move_to_playhead {
+            before.with_retimed_joint_rotation_key(joint, time, self.time as f32)?
+        } else {
+            before.without_joint_rotation_key(joint, time)?
+        };
+        self.source.rig.clips[clip] = after.clone();
+        if let Err(error) = self.pose() {
+            self.source.rig.clips[clip] = before;
+            return Err(error);
+        }
+        self.selected_rotation_key = if move_to_playhead {
+            Some((clip, joint, self.time as f32))
+        } else {
+            None
+        };
+        self.record_edit(PreviewEdit::RotationKeys {
+            clip,
+            before: Box::new(before),
+            after: Box::new(after),
+        });
+        Ok(())
     }
 
     pub fn event_document(&self) -> Result<AnimationEventDocument, String> {
@@ -638,6 +733,7 @@ impl CharacterPreview {
         self.playing = false;
         self.clear_loop_range();
         self.selected_event = None;
+        self.selected_rotation_key = None;
         self.playback_events.clear();
         self.record_joint_edits(
             offsets
@@ -691,12 +787,16 @@ impl CharacterPreview {
         self.playback_events.clear();
         for history in [&mut self.undo, &mut self.redo] {
             history.retain_mut(|edit| match edit {
-                PreviewEdit::Events { clip, .. } | PreviewEdit::Keyed { clip, .. }
+                PreviewEdit::Events { clip, .. }
+                | PreviewEdit::Keyed { clip, .. }
+                | PreviewEdit::RotationKeys { clip, .. }
                     if *clip == index =>
                 {
                     false
                 }
-                PreviewEdit::Events { clip, .. } | PreviewEdit::Keyed { clip, .. } => {
+                PreviewEdit::Events { clip, .. }
+                | PreviewEdit::Keyed { clip, .. }
+                | PreviewEdit::RotationKeys { clip, .. } => {
                     if *clip > index {
                         *clip -= 1;
                     }
@@ -864,6 +964,31 @@ impl CharacterPreview {
                 if let Err(error) = self.pose() {
                     self.source.rig.clips[*clip] = previous;
                     self.joint_overrides = previous_offsets;
+                    return Err(error);
+                }
+                Ok(())
+            }
+            PreviewEdit::RotationKeys {
+                clip,
+                before,
+                after: next,
+            } => {
+                let current = self
+                    .source
+                    .rig
+                    .clips
+                    .get_mut(*clip)
+                    .ok_or("Animation clip no longer exists")?;
+                let previous = std::mem::replace(
+                    current,
+                    if after {
+                        (**next).clone()
+                    } else {
+                        (**before).clone()
+                    },
+                );
+                if let Err(error) = self.pose() {
+                    self.source.rig.clips[*clip] = previous;
                     return Err(error);
                 }
                 Ok(())
@@ -1163,6 +1288,7 @@ impl CharacterPreview {
             bone_lines: Vec::new(),
             joint_positions: Vec::new(),
             selected_joint: None,
+            selected_rotation_key: None,
             joint_overrides: HashMap::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -1337,6 +1463,7 @@ impl CharacterPreview {
         self.time = 0.;
         self.clear_loop_range();
         self.selected_event = None;
+        self.selected_rotation_key = None;
         self.playback_events.clear();
         self.pose()
     }
@@ -1345,6 +1472,41 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selected_rotation_keys_move_and_delete_with_undo() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let duration = preview.timeline().1;
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        preview.seek(duration * 0.4).unwrap();
+        preview.key_selected_joint().unwrap();
+        let time = (duration * 0.4) as f32;
+        let (left, top, span, height) = timeline_rect(1000, 700);
+        let x = left + (f64::from(span) * f64::from(time) / duration).round() as i32;
+        assert!(preview
+            .pick_joint_key_marker(1000, 700, x, top + height - 2)
+            .unwrap());
+        assert_eq!(preview.selected_joint_key_time(), Some(time));
+        preview.seek(duration * 0.6).unwrap();
+        preview.edit_selected_joint_key(true).unwrap();
+        let moved = preview.selected_joint_key_time().unwrap();
+        assert_ne!(moved, time);
+        preview.edit_selected_joint_key(false).unwrap();
+        assert!(preview.selected_joint_key_time().is_none());
+        preview.undo_joint_edit().unwrap();
+        assert!(preview
+            .joint_rotation_keys()
+            .iter()
+            .any(|key| key.time == moved));
+        preview.undo_joint_edit().unwrap();
+        assert!(preview
+            .joint_rotation_keys()
+            .iter()
+            .any(|key| key.time == time));
+    }
     #[test]
     fn joint_key_navigation_stops_at_track_endpoints() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
