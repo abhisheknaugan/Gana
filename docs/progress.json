@@ -3003,6 +3003,11 @@
         "name": "Distance-based simulation",
         "checks": [
           {
+            "name": "Cache scene transforms for scheduled AI",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_behavior.rs#cached_scene_bindings_survive_object_reordering"
+          },
+          {
             "name": "Associate scheduled AI with scene objects",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_behavior.rs#scene_machines_follow_parent_positions_and_require_explicit_removal"
@@ -5466,6 +5471,11 @@
       {
         "name": "Integration tests",
         "checks": [
+          {
+            "name": "Exercise authored scene behavior actions",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/scene_behavior.rs#authored_scene_actions_start_cancel_and_complete"
+          },
           {
             "name": "Exercise scripted AI state restoration with navigation",
             "status": "done",

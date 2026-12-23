@@ -2,7 +2,7 @@ use crate::{
     BehaviorMachine, BehaviorMachineCheckpoint, BehaviorMachineLod, BehaviorMachineStep,
     EntityBehaviorContext, SimulationLodConfig, SimulationTier,
 };
-use gana_core::Scene;
+use gana_core::{Scene, WorldTransformCache};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn positions(scene: &Scene) -> Result<BTreeMap<u64, [f64; 2]>, String> {
@@ -26,6 +26,8 @@ pub(crate) fn positions(scene: &Scene) -> Result<BTreeMap<u64, [f64; 2]>, String
 pub struct SceneBehaviorMachines {
     machines: BehaviorMachineLod,
     objects: BTreeSet<u64>,
+    transforms: WorldTransformCache,
+    indices: BTreeMap<u64, usize>,
 }
 
 impl SceneBehaviorMachines {
@@ -33,6 +35,8 @@ impl SceneBehaviorMachines {
         Ok(Self {
             machines: BehaviorMachineLod::new(config, fixed_seconds)?,
             objects: BTreeSet::new(),
+            transforms: WorldTransformCache::default(),
+            indices: BTreeMap::new(),
         })
     }
 
@@ -91,12 +95,28 @@ impl SceneBehaviorMachines {
         if !observer.iter().all(|v| v.is_finite()) {
             return Err("Invalid simulation observer".into());
         }
-        let positions = positions(scene)?;
-        if self.objects.iter().any(|id| !positions.contains_key(id)) {
-            return Err("Registered behavior object was removed".into());
+        let world = self.transforms.resolve(scene)?;
+        if self.objects.iter().any(|id| {
+            self.indices
+                .get(id)
+                .and_then(|&i| scene.objects.get(i))
+                .is_none_or(|o| o.id != *id)
+        }) {
+            let indices: BTreeMap<_, _> = scene
+                .objects
+                .iter()
+                .enumerate()
+                .map(|(i, o)| (o.id, i))
+                .collect();
+            if self.objects.iter().any(|id| !indices.contains_key(id)) {
+                return Err("Registered behavior object was removed".into());
+            }
+            self.indices = indices;
         }
         for id in &self.objects {
-            self.machines.move_entity(*id, positions[id])?;
+            let position = world[self.indices[id]].translation;
+            self.machines
+                .move_entity(*id, [f64::from(position[0]), f64::from(position[2])])?;
         }
         self.machines.tick(observer, context)
     }
@@ -164,5 +184,46 @@ mod tests {
         assert!(machines.tick(&scene, [0., 0.], &mut context).is_err());
         assert!(machines.remove(2, &mut context));
         assert_eq!(context.aborted, [2]);
+    }
+
+    #[test]
+    fn cached_scene_bindings_survive_object_reordering() {
+        let mut scene = Scene::default();
+        for id in [1, 2] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                name: id.to_string(),
+                mesh: None,
+                material: None,
+                transform: Transform::default(),
+            });
+        }
+        let machine = BehaviorMachine::new(
+            vec![BehaviorMachineState {
+                name: "idle".into(),
+                tree: BehaviorTree::new(vec![BehaviorNode::Action("idle".into())]).unwrap(),
+            }],
+            vec![],
+            0,
+        )
+        .unwrap();
+        let mut machines =
+            SceneBehaviorMachines::new(SimulationLodConfig::default(), 1. / 60.).unwrap();
+        machines.register(&scene, 2, machine).unwrap();
+        let mut context = Context::default();
+        machines.tick(&scene, [0., 0.], &mut context).unwrap();
+        scene.objects.swap(0, 1);
+        scene.objects[0].transform.position[0] = 1000.;
+        assert!(machines
+            .tick(&scene, [0., 0.], &mut context)
+            .unwrap()
+            .is_empty());
+        assert_eq!(machines.tier(2), Some(SimulationTier::Sleeping));
+        scene.objects[0].transform.position[0] = 0.;
+        assert_eq!(
+            machines.tick(&scene, [0., 0.], &mut context).unwrap()[0].0,
+            2
+        );
     }
 }

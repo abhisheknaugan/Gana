@@ -1357,3 +1357,7 @@ SceneBehaviorMachines registers machines against stable object IDs and updates t
 SceneBehaviorDocument stores machine definitions keyed by stable object IDs in a bounded versioned sidecar. It validates references before instantiating scene machines.
 
 SceneBehaviorMailbox supplies per-entity conditions and action completion to scheduled machines. It reports action starts and cancellations with a bounded queue and exposes dropped-event counts.
+
+A scene behavior integration test loads an authored binding, schedules its machine, and verifies action start, cancellation and completion through the host mailbox.
+
+SceneBehaviorMachines reuses validated world transforms and cached object indices. Reordered objects refresh the index mapping before scheduling.
