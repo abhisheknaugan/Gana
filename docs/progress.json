@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "World layer command line tools",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/bin/gana_world_layers.rs#run"
+          },
+          {
             "name": "World layer editing",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_layers.rs#replace_patch"

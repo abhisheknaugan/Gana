@@ -13,6 +13,13 @@ fn cli(args: &[&Path]) -> std::process::Output {
         .unwrap()
 }
 
+fn layers_cli(args: &[&Path]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_gana_world_layers"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
 #[test]
 fn patch_cli_inspects_composes_and_applies_without_writing_on_conflict() {
     let nonce = SystemTime::now()
@@ -103,6 +110,47 @@ fn patch_cli_inspects_composes_and_applies_without_writing_on_conflict() {
     assert_eq!(
         WorldChanges::load(&output_path).unwrap().encode().unwrap(),
         changed.encode().unwrap()
+    );
+    let mut layers = gana_runtime::WorldChangeLayers::new(empty.clone(), &bundle).unwrap();
+    layers
+        .push(
+            gana_runtime::WorldChangeLayer::new(1, "Placement".into(), patch.clone()).unwrap(),
+            &bundle,
+        )
+        .unwrap();
+    let layer_path = root.join("layers");
+    let disabled_path = root.join("disabled");
+    let resolved_path = root.join("resolved");
+    layers.save(&layer_path).unwrap();
+    assert!(layers_cli(&[&verb("inspect"), &bundle_path, &layer_path])
+        .status
+        .success());
+    assert!(
+        layers_cli(&[&verb("resolve"), &bundle_path, &layer_path, &resolved_path])
+            .status
+            .success()
+    );
+    assert_eq!(
+        WorldChanges::load(&resolved_path)
+            .unwrap()
+            .encode()
+            .unwrap(),
+        changed.encode().unwrap()
+    );
+    assert!(layers_cli(&[
+        &verb("disable"),
+        &bundle_path,
+        &layer_path,
+        &verb("1"),
+        &disabled_path
+    ])
+    .status
+    .success());
+    assert!(
+        !gana_runtime::WorldChangeLayers::load(&disabled_path, &bundle)
+            .unwrap()
+            .layers()[0]
+            .enabled()
     );
     let previous = std::fs::read(&output_path).unwrap();
     assert!(!cli(&[

@@ -1475,3 +1475,5 @@ World layer documents store a bounded base, ordered layer metadata and patches w
 Live layer replacement checks the previous resolved overrides against the current world, refreshes affected cells and clears history only after success. Unchanged results preserve history.
 
 World layers can be renamed or have their patches replaced. Patch replacement validates downstream dependencies before committing the stack.
+
+The gana_world_layers binary can inspect, resolve, enable, disable and reorder saved layer stacks. It requires a world bundle to validate dependencies before writing output.
