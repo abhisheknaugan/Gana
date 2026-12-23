@@ -571,6 +571,33 @@ mod tests {
         assert!(live.redo_world_edit(&mut live_history).is_err());
         bundle.store.save(second, &second_base).unwrap();
         assert!(live.redo_world_edit(&mut live_history).unwrap());
+        let saved = root.join("session.changes");
+        let invalid = root.join("invalid.changes");
+        live.save_changes(&saved).unwrap();
+        let saved_bytes = live.persistent_changes().unwrap().encode().unwrap();
+        std::fs::write(&invalid, "invalid").unwrap();
+        let depths = live_history.depths();
+        assert!(live.load_changes(&invalid, &mut live_history).is_err());
+        assert_eq!(live_history.depths(), depths);
+        live.edit_world_transforms(
+            &mut live_history,
+            &[(
+                first,
+                1,
+                Transform {
+                    position: [1., 6., 1.],
+                    ..Default::default()
+                },
+            )],
+        )
+        .unwrap();
+        live.load_changes(&saved, &mut live_history).unwrap();
+        assert_eq!(live_history.depths(), (0, 0));
+        assert_eq!(
+            live.persistent_changes().unwrap().encode().unwrap(),
+            saved_bytes
+        );
+        assert!(!live.undo_world_edit(&mut live_history).unwrap());
         live.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }

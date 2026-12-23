@@ -4,6 +4,31 @@ use gana_core::{CellCoord, Transform};
 use std::{collections::BTreeSet, sync::Arc};
 
 impl StreamedWorld {
+    /// The active persistent overrides, if a change set has been installed.
+    pub fn persistent_changes(&self) -> Option<&WorldChanges> {
+        self.changes.as_deref()
+    }
+
+    /// Save the active overrides using the world change file format.
+    pub fn save_changes(&self, path: &std::path::Path) -> Result<(), String> {
+        match self.persistent_changes() {
+            Some(changes) => changes.save(path),
+            None => WorldChanges::default().save(path),
+        }
+    }
+
+    /// Load and validate a change file, clearing history only after installation succeeds.
+    pub fn load_changes(
+        &mut self,
+        path: &std::path::Path,
+        history: &mut WorldChangeHistory,
+    ) -> Result<(), String> {
+        let changes = WorldChanges::load(path)?;
+        self.replace_changes(changes)?;
+        history.clear();
+        Ok(())
+    }
+
     fn update_history(
         &mut self,
         history: &mut WorldChangeHistory,

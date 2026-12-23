@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Live change file sessions",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_change_apply.rs#load_changes"
+          },
+          {
             "name": "Selective live cell refresh",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_changes.rs#differing_cells"
