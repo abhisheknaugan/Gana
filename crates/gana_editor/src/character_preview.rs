@@ -25,6 +25,17 @@ pub fn timeline_rect(width: i32, height: i32) -> (i32, i32, i32, i32) {
     ((width - 332) / 2, height - 108, 330, 18)
 }
 
+pub fn transport_controls(width: i32, height: i32) -> [(i32, i32, i32, i32); 3] {
+    let left = (width - 332) / 2;
+    std::array::from_fn(|i| (left + i as i32 * 84, height - 158, 78, 24))
+}
+
+pub fn transport_control_at(width: i32, height: i32, x: i32, y: i32) -> Option<usize> {
+    transport_controls(width, height)
+        .iter()
+        .position(|&(a, b, w, h)| x >= a && x < a + w && y >= b && y < b + h)
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -324,6 +335,9 @@ mod tests {
         assert_eq!(timeline_fraction(1000, 700, x, y), Some(0.));
         assert_eq!(timeline_fraction(1000, 700, x + width - 1, y), Some(1.));
         assert_eq!(timeline_fraction(1000, 700, x - 1, y), None);
+        for (index, (left, top, _, _)) in transport_controls(1000, 700).into_iter().enumerate() {
+            assert_eq!(transport_control_at(1000, 700, left, top), Some(index));
+        }
         assert_eq!(timeline_drag_fraction(1000, x - 100), 0.);
         assert_eq!(timeline_drag_fraction(1000, x + width + 100), 1.);
         assert!((timeline_drag_fraction(1000, x + 100) - 100. / 329.).abs() < 1e-8);

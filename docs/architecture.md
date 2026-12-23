@@ -1123,3 +1123,5 @@ The character preview timeline supports captured mouse dragging. Dragging beyond
 The character preview smoke test exercises seeking, stepping and speed changes before rendering the animated mesh.
 
 Press L in character preview to toggle looping. One-shot playback holds the final pose and restarts from the beginning when played again.
+
+Character preview provides clickable slower, faster and loop controls alongside the timeline. Keyboard shortcuts remain available.

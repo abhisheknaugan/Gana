@@ -3863,6 +3863,22 @@ pub fn draw_character_controls(
         glMatrixMode(MODELVIEW);
         glLoadIdentity();
     }
+    for ((x, y, bw, bh), name) in crate::character_preview::transport_controls(w, h)
+        .into_iter()
+        .zip([
+            "Slower [-]",
+            "Faster [+]",
+            if looping {
+                "Loop on [L]"
+            } else {
+                "Loop off [L]"
+            },
+        ])
+    {
+        rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
+        border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
+        label(base, x as f32 + 3., y as f32 + 3., name, 0.95);
+    }
     let (x, y, width, height) = crate::character_preview::timeline_rect(w, h);
     rect(x as f32, y as f32, width as f32, height as f32, 0.035);
     let progress = if duration > 0. {

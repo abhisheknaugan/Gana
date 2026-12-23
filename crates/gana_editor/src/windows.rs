@@ -5337,7 +5337,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             } else if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
-                crate::character_preview::control_at(w, h, x, y).map(|i| [37, 32, 39, 27][i])
+                crate::character_preview::control_at(w, h, x, y)
+                    .map(|i| [37, 32, 39, 27][i])
+                    .or_else(|| {
+                        crate::character_preview::transport_control_at(w, h, x, y)
+                            .map(|i| [189, 187, 76][i])
+                    })
             } else {
                 None
             };
