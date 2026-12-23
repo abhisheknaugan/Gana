@@ -1017,3 +1017,5 @@ MultiplayerRunner uses the fixed clock to bound catch-up work and returns each s
 The server replaces an unsent local player snapshot with the newest one, keeping the best-effort queue bounded under load.
 
 Each remote interest update replaces unsent remote batches for that recipient. The local authoritative snapshot remains in its own stream.
+
+Duplicate or out-of-window datagrams do not refresh the server's session timeout. This replay handling does not provide cryptographic authentication.

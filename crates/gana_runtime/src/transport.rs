@@ -150,6 +150,7 @@ pub struct DatagramPeer {
     sent: VecDeque<Sent>,
     reorder: BTreeMap<u64, Vec<u8>>,
     ack_dirty: bool,
+    last_packet_fresh: bool,
     last_time: Option<f64>,
     failed: bool,
     stats: NetworkStats,
@@ -171,6 +172,7 @@ impl DatagramPeer {
             sent: VecDeque::new(),
             reorder: BTreeMap::new(),
             ack_dirty: false,
+            last_packet_fresh: false,
             last_time: None,
             failed: false,
             stats: NetworkStats::default(),
@@ -314,6 +316,10 @@ impl DatagramPeer {
         }
         Ok(self.encode(Kind::Ack, 0, &[]).1)
     }
+    /// Whether the last successfully received datagram was new to the window.
+    pub fn last_packet_fresh(&self) -> bool {
+        self.last_packet_fresh
+    }
     /// Validate and ingest a datagram. Reliable messages are returned in order.
     pub fn receive(&mut self, bytes: &[u8], now: f64) -> Result<Vec<Delivery>, String> {
         let packet = decode(bytes)?;
@@ -358,6 +364,7 @@ impl DatagramPeer {
             self.sent.retain(|s| !ids.contains(&s.message));
         }
         let fresh = self.receive.observe(packet.sequence);
+        self.last_packet_fresh = fresh;
         if !fresh {
             self.stats.duplicate_packets = self.stats.duplicate_packets.saturating_add(1);
         }

@@ -169,7 +169,10 @@ impl ServerPeers {
                 result.rejected_packets += 1;
                 continue;
             };
-            self.host.heartbeat(peer.key, now)?;
+            // Replayed datagrams must not extend a connection's lifetime.
+            if peer.transport.last_packet_fresh() {
+                self.host.heartbeat(peer.key, now)?;
+            }
             result
                 .messages
                 .extend(deliveries.into_iter().map(|d| (peer.key, d)));
@@ -204,6 +207,42 @@ mod tests {
     use super::*;
     use crate::{ReplicationWorld, SnapshotReceiver};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn duplicate_packets_do_not_refresh_session_timeout() {
+        let mut server = ServerPeers::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            SessionSettings {
+                capacity: 1,
+                timeout: 1.,
+                reconnect_grace: 2.,
+            },
+        )
+        .unwrap();
+        let socket = DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let SessionEvent::Joined(key) = server
+            .admit_authenticated(1, socket.local_addr().unwrap(), 42, 0.)
+            .unwrap()
+        else {
+            panic!()
+        };
+        let mut peer = DatagramPeer::new(42).unwrap();
+        let packet = peer.keepalive(0.).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        for (count, now) in [(1, 0.), (2, 0.8)] {
+            socket.send(&packet, server.local_addr().unwrap()).unwrap();
+            while server.peer_stats(key).unwrap().packets_received < count {
+                assert!(Instant::now() < deadline);
+                server.poll(now).unwrap();
+                std::thread::yield_now();
+            }
+        }
+        assert_eq!(server.peer_stats(key).unwrap().duplicate_packets, 1);
+        assert_eq!(
+            server.poll(1.1).unwrap().events,
+            [SessionEvent::Disconnected(key.player)]
+        );
+    }
 
     #[test]
     fn snapshot_round_trips_through_server_udp_router() {

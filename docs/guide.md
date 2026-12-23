@@ -348,3 +348,5 @@ The loopback prediction test demonstrates sending predicted inputs and reconcili
 A delayed server poll sends the latest queued player snapshot instead of every intermediate snapshot.
 
 Remote state queued before a later interest update is replaced with the latest visible set.
+
+A connection must send fresh packets to remain active. Replayed duplicates do not keep it alive.
