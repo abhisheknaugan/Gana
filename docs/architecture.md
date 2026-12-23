@@ -1185,3 +1185,5 @@ Character playback reports the last crossed skeletal event. Loop boundaries use 
 The character preview event monitor retains the latest 64 crossed events and displays the most recent six. Seeking and changing takes clear the log.
 
 Animation clips support immutable local rotation key insertion and replacement. Existing cubic tangents are retained and newly inserted cubic keys use zero tangents. Missing rotation channels start from the joint rest pose.
+
+Character preview can create a session take with the selected joint's local rotation keyed at the playhead. Other pending joint offsets are baked into the new take. The original take remains unchanged.

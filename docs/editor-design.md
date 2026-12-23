@@ -300,3 +300,5 @@ Prev/Next event select individual events, including events at the same time. The
 Click the small event markers above the character timeline to select and seek to an event. Repeated clicks on a shared marker cycle through its events.
 
 The Events button or V toggles the recent playback event monitor. It retains the latest 64 crossed events and displays the most recent six. Seeking or changing takes clears the log.
+
+Select a bone in character preview, adjust its local rotation, and choose Key joint or press T. Gana creates a session take with the selected joint keyed at the playhead. Other pending joint offsets are baked into the new take. The source take remains unchanged. Export clip saves the skeletal result.

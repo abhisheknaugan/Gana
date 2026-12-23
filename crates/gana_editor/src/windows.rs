@@ -5513,6 +5513,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
+                if crate::character_preview::key_joint_control_at(x, y) {
+                    KillTimer(hwnd, 6);
+                    let preview = e.character_preview.as_mut().unwrap();
+                    match preview.key_selected_joint() {
+                        Ok(()) => preview.set_file_notice("Keyed take created"),
+                        Err(error) => {
+                            preview.view.status = error;
+                            alert(hwnd, &preview.view.status);
+                        }
+                    }
+                    invalidate(hwnd);
+                    return true;
+                }
                 if crate::character_preview::event_log_control_at(x, y) {
                     e.character_preview.as_mut().unwrap().toggle_event_log();
                     invalidate(hwnd);
@@ -5699,6 +5712,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         76 => preview.toggle_loop(),
                         86 => preview.toggle_event_log(),
+                        84 => {
+                            KillTimer(hwnd, 6);
+                            match preview.key_selected_joint() {
+                                Ok(()) => preview.set_file_notice("Keyed take created"),
+                                Err(error) => {
+                                    preview.view.status = error;
+                                    alert(hwnd, &preview.view.status);
+                                }
+                            }
+                        }
                         113 => {
                             KillTimer(hwnd, 6);
                             if let Err(error) = preview.begin_event_rename() {

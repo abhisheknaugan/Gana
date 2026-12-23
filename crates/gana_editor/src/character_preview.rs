@@ -182,6 +182,10 @@ pub fn event_log_control_at(x: i32, y: i32) -> bool {
     (12..122).contains(&x) && (12..36).contains(&y)
 }
 
+pub fn key_joint_control_at(x: i32, y: i32) -> bool {
+    (128..242).contains(&x) && (12..36).contains(&y)
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -506,16 +510,61 @@ impl CharacterPreview {
 
     /// Add a rig-compatible document as a session-only take.
     pub fn load_animation_document(&mut self, text: &str) -> Result<(), String> {
+        let clip = gana_core::AnimationClip::decode_for_skeleton(text, &self.source.rig.skeleton)?;
+        self.add_session_clip(clip, 0., None)
+    }
+
+    /// Create a session take with the selected joint's current pose keyed at the playhead.
+    pub fn key_selected_joint(&mut self) -> Result<(), String> {
+        let joint = self.selected_joint.ok_or("Select a skeleton joint first")?;
+        let index = self.selected_clip()?;
+        let skeleton = &self.source.rig.skeleton;
+        let source = &self.source.rig.clips[index];
+        let time = self.time as f32;
+        if time > source.duration() {
+            return Err("Playhead is outside the skeletal clip".into());
+        }
+        let rotation = source
+            .sample_joint(skeleton, joint, time)?
+            .rotation
+            .compose(
+                self.joint_overrides
+                    .get(&joint)
+                    .copied()
+                    .unwrap_or_default(),
+            );
+        let others = JointRotationOffsets::new(
+            self.joint_overrides
+                .iter()
+                .filter(|(&i, _)| i != joint)
+                .map(|(&i, &rotation)| (skeleton.joints()[i].name.clone(), rotation)),
+        )?;
+        let mut keyed = source
+            .with_joint_rotation_offsets(skeleton, &others)?
+            .with_joint_rotation_key(skeleton, joint, time, rotation)?;
+        keyed.name = format!("{} keyed", keyed.name.chars().take(80).collect::<String>());
+        let morph = self.takes.get(self.take).and_then(|take| take.morph);
+        self.add_session_clip(keyed, self.time, morph)
+    }
+
+    fn add_session_clip(
+        &mut self,
+        clip: gana_core::AnimationClip,
+        time: f64,
+        morph: Option<usize>,
+    ) -> Result<(), String> {
         if self.takes.len() >= 1024 {
             return Err("Too many preview takes".into());
         }
-        let clip = gana_core::AnimationClip::decode_for_skeleton(text, &self.source.rig.skeleton)?;
         let index = self.source.rig.clips.len();
         let take = Take {
             name: clip.name.clone(),
             skeletal: Some(index),
-            morph: None,
-            duration: f64::from(clip.duration()),
+            morph,
+            duration: f64::from(
+                clip.duration()
+                    .max(morph.map_or(0., |i| self.source.morph_animations[i].duration())),
+            ),
             session: true,
         };
         let old_take = self.take;
@@ -524,7 +573,7 @@ impl CharacterPreview {
         self.source.rig.clips.push(clip);
         self.takes.push(take);
         self.take = self.takes.len() - 1;
-        self.time = 0.;
+        self.time = time;
         if let Err(error) = self.pose() {
             self.source.rig.clips.pop();
             self.takes.pop();
@@ -1204,6 +1253,48 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keying_joint_creates_session_take_without_changing_source() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let original = preview.selected_clip().unwrap();
+        let duration = preview.timeline().1;
+        preview.seek(duration * 0.5).unwrap();
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        preview.rotate_selected([1., 0., 0.]).unwrap();
+        let expected = preview.source.rig.clips[original]
+            .sample_joint(&preview.source.rig.skeleton, 0, preview.time as f32)
+            .unwrap()
+            .rotation
+            .compose(preview.joint_overrides[&0])
+            .xyzw();
+        preview.key_selected_joint().unwrap();
+        assert!(preview.takes[preview.take].session);
+        assert!(preview.joint_overrides.is_empty());
+        let keyed = preview.selected_clip().unwrap();
+        assert_ne!(keyed, original);
+        let actual = preview.source.rig.clips[keyed]
+            .sample_joint(&preview.source.rig.skeleton, 0, preview.time as f32)
+            .unwrap()
+            .rotation
+            .xyzw();
+        assert!(expected
+            .iter()
+            .zip(actual)
+            .all(|(a, b)| (a - b).abs() < 1e-5));
+        let exported = preview.animation_document().unwrap();
+        assert!(gana_core::AnimationClip::decode_for_skeleton(
+            &exported,
+            &preview.source.rig.skeleton
+        )
+        .is_ok());
+        preview.remove_session_take().unwrap();
+        assert_eq!(preview.selected_clip().unwrap(), original);
+        assert!(key_joint_control_at(128, 12));
+    }
     #[test]
     fn playback_event_log_is_bounded_and_clears_on_seek() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

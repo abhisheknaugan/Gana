@@ -3937,6 +3937,9 @@ pub fn draw_character_controls(
         },
         0.95,
     );
+    rect(128., 12., 114., 24., 0.035);
+    border(128., 12., 114., 24., 0.4);
+    label(base, 131., 15., "Key joint [T]", 0.95);
     if let Some(log) = event_log {
         rect(12., 40., 250., 150., 0.035);
         border(12., 40., 250., 150., 0.4);

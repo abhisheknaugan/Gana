@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Create a keyed session take from the selected joint",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#keying_joint_creates_session_take_without_changing_source"
+          },
+          {
             "name": "Insert and replace local joint rotation keys",
             "status": "done",
             "evidence": "crates/gana_core/src/animation.rs#rotation_keys_insert_replace_and_preserve_events"
