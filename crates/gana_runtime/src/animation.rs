@@ -92,6 +92,28 @@ impl AnimationPlayer {
         clip.sample(skeleton, self.time as f32)
     }
 
+    /// Sample with the selected root's rigid transform held at the clip origin.
+    /// Root displacement can then be applied to the character separately.
+    pub fn sample_in_place(
+        &self,
+        clip: &AnimationClip,
+        skeleton: &Skeleton,
+        root: usize,
+    ) -> Result<Vec<JointPose>, String> {
+        if skeleton
+            .joints()
+            .get(root)
+            .is_none_or(|joint| joint.parent.is_some())
+        {
+            return Err("Invalid root motion joint".into());
+        }
+        let origin = clip.sample_joint(skeleton, root, 0.)?;
+        let mut pose = self.sample(clip, skeleton)?;
+        pose[root].translation = origin.translation;
+        pose[root].rotation = origin.rotation;
+        Ok(pose)
+    }
+
     /// Advance playback and return rigid root displacement and crossed events.
     /// The player is unchanged if either extraction or event traversal fails.
     pub fn advance_with_root_motion(
@@ -250,6 +272,55 @@ mod tests {
         )
         .unwrap();
         AnimationClip::new("test".into(), 1, vec![t]).unwrap()
+    }
+    #[test]
+    fn in_place_sampling_preserves_origin_scale_and_child_motion() {
+        use gana_core::Joint;
+        let rig = Skeleton::new(vec![
+            Joint {
+                name: "root".into(),
+                parent: None,
+                rest: JointPose::default(),
+            },
+            Joint {
+                name: "child".into(),
+                parent: Some(0),
+                rest: JointPose::default(),
+            },
+        ])
+        .unwrap();
+        let track = |joint, property, a, b| {
+            AnimationTrack::new(
+                joint,
+                property,
+                Interpolation::Linear,
+                vec![Keyframe::new(0., a), Keyframe::new(2., b)],
+            )
+            .unwrap()
+        };
+        let clip = AnimationClip::new(
+            "walk".into(),
+            2,
+            vec![
+                track(
+                    0,
+                    TrackProperty::Translation,
+                    [3., 0., 0., 0.],
+                    [7., 0., 0., 0.],
+                ),
+                track(0, TrackProperty::Scale, [1., 1., 1., 0.], [3., 3., 3., 0.]),
+                track(1, TrackProperty::Translation, [0.; 4], [0., 2., 0., 0.]),
+            ],
+        )
+        .unwrap();
+        let mut player = AnimationPlayer::default();
+        player.seek(1., &clip).unwrap();
+        let pose = player.sample_in_place(&clip, &rig, 0).unwrap();
+        assert_eq!(pose[0].translation, [3., 0., 0.]);
+        assert_eq!(pose[0].scale, [2.; 3]);
+        assert_eq!(pose[1].translation, [0., 1., 0.]);
+        assert!(player.sample_in_place(&clip, &rig, 1).is_err());
+        assert!(player.sample_in_place(&clip, &rig, 2).is_err());
     }
     #[test]
     fn root_motion_advances_with_events_and_rolls_back_on_error() {
