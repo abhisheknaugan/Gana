@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Jump to take endpoints in character preview",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#endpoint_navigation_pauses_and_preserves_loop_marks"
+          },
+          {
             "name": "Snap preview frame steps to the 30 Hz grid",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#frame_steps_snap_to_the_next_grid_boundary"

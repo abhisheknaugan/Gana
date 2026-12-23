@@ -1163,3 +1163,5 @@ Remove clip deletes only a loaded session take. Original imported takes and file
 Character preview supports a session-only in and out range for looping. The timeline displays its markers, and switching takes clears the range.
 
 Frame stepping in character preview selects the next or previous 30 Hz grid boundary from arbitrary seek times. Endpoint steps clamp to the take duration.
+
+Home and End seek to the full take endpoints and pause playback without changing loop markers.

@@ -5571,6 +5571,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             }
                         }
                         76 => preview.toggle_loop(),
+                        35 | 36 => {
+                            KillTimer(hwnd, 6);
+                            if let Err(error) = preview.seek_endpoint(action == 35) {
+                                preview.view.status = error;
+                            }
+                        }
                         187 | 107 | 189 | 109 => {
                             preview.change_speed(action == 187 || action == 107)
                         }
