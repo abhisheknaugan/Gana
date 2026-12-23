@@ -5630,6 +5630,11 @@
         "name": "Large-world benchmarks",
         "checks": [
           {
+            "name": "Traversal streaming metric verification",
+            "status": "done",
+            "evidence": "crates/gana_runtime/examples/world_traversal.rs#Streaming metrics disagree with traversal results"
+          },
+          {
             "name": "Check repeated synthetic traversal measurements against a provisional reference budget",
             "status": "done",
             "evidence": "tools/test_check_budgets.py#test_median_ignores_one_slow_run"

@@ -145,10 +145,20 @@ fn run() -> Result<(), String> {
     let elapsed = start.elapsed();
     let update_p95 = percentile(&mut updates, 95).as_nanos();
     let load_p95 = percentile(&mut loads, 95).as_micros();
+    let streaming = world.stream_metrics();
+    if streaming.loaded != loads.len() as u64
+        || streaming.unloaded != unloaded as u64
+        || streaming.updates != update_count as u64
+    {
+        return Err("Streaming metrics disagree with traversal results".into());
+    }
     println!(
         concat!(
             "{{\"workload\":{{\"side\":{},\"objects_per_cell\":{},\"budget_bytes\":{}}},",
-            "\"loads\":{},\"unloads\":{},\"metrics\":{{",
+            "\"loads\":{},\"unloads\":{},",
+            "\"streaming\":{{\"submitted\":{},\"cancelled\":{},\"failed\":{},",
+            "\"recent_samples\":{},\"recent_load_p50_us\":{},\"recent_load_p95_us\":{},\"recent_load_max_us\":{}}},",
+            "\"metrics\":{{",
             "\"elapsed\":{{\"value\":{:.3},\"unit\":\"ms\",\"direction\":\"lower\"}},",
             "\"update_p95\":{{\"value\":{},\"unit\":\"ns\",\"direction\":\"lower\"}},",
             "\"load_p95\":{{\"value\":{},\"unit\":\"us\",\"direction\":\"lower\"}},",
@@ -159,6 +169,13 @@ fn run() -> Result<(), String> {
         budget,
         loads.len(),
         unloaded,
+        streaming.submitted,
+        streaming.cancelled,
+        streaming.failed,
+        streaming.latency_samples,
+        streaming.latency_p50.as_micros(),
+        streaming.latency_p95.as_micros(),
+        streaming.latency_max.as_micros(),
         elapsed.as_secs_f64() * 1000.,
         update_p95,
         load_p95,
