@@ -1332,6 +1332,11 @@
         "name": "Visibility culling",
         "checks": [
           {
+            "name": "Invalidate bounds hierarchy when mesh bounds change",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/visibility.rs#replacing_mesh_bounds_with_same_id_rebuilds_hierarchy"
+          },
+          {
             "name": "Cull transformed bounds against the viewport frustum",
             "status": "done",
             "evidence": "crates/gana_editor/src/math.rs#transformed_boxes_never_reject_corner_visible_bounds"

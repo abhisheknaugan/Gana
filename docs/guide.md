@@ -354,3 +354,5 @@ A connection must send fresh packets to remain active. Replayed duplicates do no
 Opaque repeated meshes can be instanced when their material overrides match. Selected and transparent objects retain their individual drawing paths.
 
 Run cargo run -p gana_editor -- --instancing-material-smoke-test to compare material override batches against individual rendering on Windows.
+
+Replaced mesh bounds are reflected in viewport culling without moving the object.

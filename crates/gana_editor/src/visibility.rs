@@ -196,6 +196,7 @@ impl Tree {
 struct Cache {
     objects: Vec<(Option<u64>, Affine)>,
     chains: Vec<LodChain>,
+    asset_bounds: Vec<(u64, Bounds)>,
     tree: Option<Tree>,
     refits: u32,
 }
@@ -211,6 +212,12 @@ impl Cache {
             && self.objects.len() == scene.objects.len()
             && transforms.len() == scene.objects.len()
             && self.chains == scene.lod_chains
+            && self.asset_bounds.len() == scene.assets.len()
+            && self
+                .asset_bounds
+                .iter()
+                .zip(&scene.assets)
+                .all(|(&(id, bounds), asset)| id == asset.id && bounds == asset.mesh.bounds())
             && self
                 .objects
                 .iter()
@@ -252,6 +259,11 @@ impl Cache {
                 .map(|(o, &w)| (o.mesh, w))
                 .collect();
             self.chains = scene.lod_chains.clone();
+            self.asset_bounds = scene
+                .assets
+                .iter()
+                .map(|a| (a.id, a.mesh.bounds()))
+                .collect();
         }
         self.tree.as_ref().map_or_else(
             || (0..transforms.len()).collect(),
@@ -383,6 +395,44 @@ mod tests {
         assert_eq!(cache.candidates(&scene, &worlds, &frustum), vec![0]);
         scene.lod_chains.clear();
         assert!(cache.candidates(&scene, &worlds, &frustum).is_empty());
+    }
+
+    #[test]
+    fn replacing_mesh_bounds_with_same_id_rebuilds_hierarchy() {
+        let (mut scene, mut worlds) = scene(1);
+        let make = |x| {
+            MeshAsset::new(
+                "Mesh".into(),
+                Mesh::new(
+                    vec![[x, 0., 0.], [x + 1., 0., 0.], [x, 1., 0.]],
+                    vec![[0, 1, 2]],
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let id = scene.add_asset(make(100.)).unwrap();
+        scene.objects[0].mesh = Some(id);
+        worlds[0] = Affine::from_transform(&Transform {
+            position: [0., 0., 5.],
+            ..Default::default()
+        });
+        let frustum = Frustum::new(
+            Camera {
+                position: V3::default(),
+                yaw: 0.,
+                pitch: 0.,
+                roll: 0.,
+                vertical_fov: 45.,
+            },
+            1.,
+        );
+        let mut cache = Cache::default();
+        assert!(cache.candidates(&scene, &worlds, &frustum).is_empty());
+        let mut replacement = make(0.);
+        replacement.id = id;
+        scene.assets[0] = replacement;
+        assert_eq!(cache.candidates(&scene, &worlds, &frustum), [0]);
     }
 
     #[test]

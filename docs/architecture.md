@@ -1021,3 +1021,5 @@ Each remote interest update replaces unsent remote batches for that recipient. T
 Duplicate or out-of-window datagrams do not refresh the server's session timeout. This replay handling does not provide cryptographic authentication.
 
 Viewport instance groups and transform buffers include all material override factors in their keys.
+
+The viewport visibility hierarchy checks asset bounds and rebuilds when a mesh changes under an existing ID.
