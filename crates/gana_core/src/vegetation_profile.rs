@@ -170,6 +170,14 @@ mod tests {
         )
         .unwrap();
         let text = profile.encode().unwrap();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("gana-vegetation-profile-{nonce}.txt"));
+        profile.save(&path).unwrap();
+        assert_eq!(VegetationProfile::load(&path).unwrap(), profile);
+        std::fs::remove_file(path).unwrap();
         assert_eq!(VegetationProfile::decode(&text).unwrap(), profile);
         assert_eq!(
             VegetationProfile::decode(&text.replace('\n', "\r\n")).unwrap(),

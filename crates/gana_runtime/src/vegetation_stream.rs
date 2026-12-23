@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct VegetationUpdate {
     pub loaded: Vec<[i32; 2]>,
     pub unloaded: Vec<[i32; 2]>,
+    /// Desired chunks still waiting for generation.
+    pub pending: usize,
 }
 
 /// Bounded, deterministic CPU-side vegetation residency around world observers.
@@ -86,12 +88,26 @@ impl VegetationStream {
         Ok(VegetationRegion { min, max })
     }
 
-    /// Generate missing chunks before changing residency. Sampling errors leave the cache intact.
+    /// Generate all missing chunks. Sampling errors leave the cache intact.
     pub fn update(
         &mut self,
         observers: &[[f64; 2]],
+        surface: impl FnMut(f64, f64) -> Result<Option<VegetationSurface>, String>,
+    ) -> Result<VegetationUpdate, String> {
+        self.update_budgeted(observers, self.max_chunks, surface)
+    }
+
+    /// Generate at most max_loads chunks, nearest first. Repeat on later ticks to
+    /// finish loading. Old unwanted chunks are evicted after generation succeeds.
+    pub fn update_budgeted(
+        &mut self,
+        observers: &[[f64; 2]],
+        max_loads: usize,
         mut surface: impl FnMut(f64, f64) -> Result<Option<VegetationSurface>, String>,
     ) -> Result<VegetationUpdate, String> {
+        if max_loads == 0 || max_loads > 4096 {
+            return Err("Invalid vegetation generation budget".into());
+        }
         if observers.is_empty()
             || observers.len() > 64
             || !observers.iter().flatten().all(|v| v.is_finite())
@@ -145,19 +161,17 @@ impl VegetationStream {
         }
         let mut ranked: Vec<_> = candidates.into_iter().collect();
         ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-        let desired: BTreeSet<_> = ranked
-            .into_iter()
-            .take(self.max_chunks)
-            .map(|(chunk, _)| chunk)
-            .collect();
+        ranked.truncate(self.max_chunks);
+        let desired: BTreeSet<_> = ranked.iter().map(|(chunk, _)| *chunk).collect();
         let mut staged = BTreeMap::new();
-        for &chunk in &desired {
-            if !self.chunks.contains_key(&chunk) {
-                let region = self.region(chunk)?;
-                let instances =
-                    scatter_vegetation(self.settings, region, &self.species, &mut surface)?;
-                staged.insert(chunk, instances);
-            }
+        for (chunk, _) in ranked
+            .iter()
+            .filter(|(chunk, _)| !self.chunks.contains_key(chunk))
+            .take(max_loads)
+        {
+            let region = self.region(*chunk)?;
+            let instances = scatter_vegetation(self.settings, region, &self.species, &mut surface)?;
+            staged.insert(*chunk, instances);
         }
         let unloaded = self
             .chunks
@@ -168,7 +182,15 @@ impl VegetationStream {
         let loaded = staged.keys().copied().collect();
         self.chunks.retain(|key, _| desired.contains(key));
         self.chunks.extend(staged);
-        Ok(VegetationUpdate { loaded, unloaded })
+        let pending = desired
+            .iter()
+            .filter(|chunk| !self.chunks.contains_key(*chunk))
+            .count();
+        Ok(VegetationUpdate {
+            loaded,
+            unloaded,
+            pending,
+        })
     }
 
     pub fn chunks(&self) -> &BTreeMap<[i32; 2], Vec<VegetationInstance>> {
@@ -187,13 +209,26 @@ impl VegetationStream {
         terrain: &gana_core::TerrainSurfaceIndex<'_>,
         top: f32,
         bottom: f32,
+        density: impl FnMut(f64, f64) -> f64,
+    ) -> Result<VegetationUpdate, String> {
+        self.update_terrain_budgeted(observers, self.max_chunks, terrain, top, bottom, density)
+    }
+
+    /// Terrain-backed generation with a maximum number of new chunks per update.
+    pub fn update_terrain_budgeted(
+        &mut self,
+        observers: &[[f64; 2]],
+        max_loads: usize,
+        terrain: &gana_core::TerrainSurfaceIndex<'_>,
+        top: f32,
+        bottom: f32,
         mut density: impl FnMut(f64, f64) -> f64,
     ) -> Result<VegetationUpdate, String> {
         let distance = top - bottom;
         if !top.is_finite() || !bottom.is_finite() || !distance.is_finite() || distance <= 0. {
             return Err("Invalid vegetation ray bounds".into());
         }
-        self.update(observers, |x, z| {
+        self.update_budgeted(observers, max_loads, |x, z| {
             let hit = terrain.raycast([x as f32, top, z as f32], [0., -1., 0.], distance, None)?;
             Ok(hit.map(|hit| VegetationSurface {
                 height: f64::from(hit.position[1]),
@@ -237,6 +272,27 @@ mod tests {
             normal: [0., 1., 0.],
             density: 1.,
         }))
+    }
+
+    #[test]
+    fn budgeted_updates_converge_without_regenerating_resident_chunks() {
+        let mut limited = stream();
+        let mut full = stream();
+        let expected = full.update(&[[0., 0.]], flat).unwrap();
+        let first = limited.update_budgeted(&[[0., 0.]], 1, flat).unwrap();
+        assert_eq!(first.loaded.len(), 1);
+        assert_eq!(first.pending, expected.loaded.len() - 1);
+        let mut pending = first.pending;
+        while pending > 0 {
+            let update = limited.update_budgeted(&[[0., 0.]], 1, flat).unwrap();
+            assert_eq!(update.loaded.len(), 1);
+            assert!(update.pending < pending);
+            pending = update.pending;
+        }
+        assert_eq!(limited.chunks(), full.chunks());
+        let snapshot = limited.chunks().clone();
+        assert!(limited.update_budgeted(&[[0., 0.]], 0, flat).is_err());
+        assert_eq!(limited.chunks(), &snapshot);
     }
 
     #[test]

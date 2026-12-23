@@ -1505,3 +1505,5 @@ VegetationLod uses stable site thresholds to reduce density with distance to the
 VegetationProfile stores validated scatter settings, species weights and distance settings in a bounded versioned document. Loading a profile recreates the same placement rules. The runtime can initialize a stream from it.
 
 The vegetation_stream_bench example measures synthetic filtering and cache updates. One Windows release run with 1,497 instances and 10 iterations measured 0.459 ms for individual filtering and 0.324 ms for batch filtering. Generation took 1.546 ms and a repeated update took 0.030 ms. Repeat on representative scenes before generalizing.
+
+VegetationStream::update_budgeted limits newly generated chunks per call and prioritizes nearby chunks. The update reports pending desired chunks. A successful update evicts unwanted chunks even if replacements are still pending. Terrain-backed updates support the same budget.
