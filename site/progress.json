@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Preview rotation tangent smoothing",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#smoothing_rotation_in_preview_is_undoable"
+          },
+          {
             "name": "Smooth quaternion rotation tangents",
             "status": "done",
             "evidence": "crates/gana_core/src/animation.rs#smoothing_rotation_uses_continuous_signs_and_tangent_plane"

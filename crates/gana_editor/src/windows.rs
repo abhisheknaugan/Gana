@@ -5513,6 +5513,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             if msg == DOWN {
                 let (w, h) = dimensions(hwnd);
                 let (x, y) = xy(lp);
+                if crate::character_preview::smooth_rotation_control_at(x, y) {
+                    KillTimer(hwnd, 6);
+                    let preview = e.character_preview.as_mut().unwrap();
+                    match preview.smooth_joint_rotation() {
+                        Ok(()) => preview.set_file_notice("Rotation tangents smoothed"),
+                        Err(error) => {
+                            preview.view.status = error;
+                            alert(hwnd, &preview.view.status);
+                        }
+                    }
+                    invalidate(hwnd);
+                    return true;
+                }
                 if crate::character_preview::interpolation_control_at(x, y) {
                     KillTimer(hwnd, 6);
                     let preview = e.character_preview.as_mut().unwrap();

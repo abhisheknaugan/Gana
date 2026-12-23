@@ -3982,6 +3982,9 @@ pub fn draw_character_controls(
         },
         0.95,
     );
+    rect(596., 12., 90., 24., 0.035);
+    border(596., 12., 90., 24., 0.4);
+    label(base, 599., 15., "Smooth", 0.95);
     if let Some(log) = event_log {
         rect(12., 40., 250., 150., 0.035);
         border(12., 40., 250., 150., 0.4);

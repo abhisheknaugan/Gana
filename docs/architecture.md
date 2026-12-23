@@ -1205,3 +1205,5 @@ Rotation channels support immutable interpolation changes between step, linear a
 The preview Interp button cycles the selected session joint through step, linear and cubic interpolation. Changes participate in undo and redo.
 
 Rotation channels can fit cubic tangents from neighboring keys. The fit aligns quaternion signs and projects derivatives onto the unit quaternion tangent plane.
+
+Smooth fits cubic tangents for the selected joint in a session take. The operation is undoable and leaves the imported source unchanged.

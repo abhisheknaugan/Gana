@@ -200,6 +200,10 @@ pub fn interpolation_control_at(x: i32, y: i32) -> bool {
     (468..590).contains(&x) && (12..36).contains(&y)
 }
 
+pub fn smooth_rotation_control_at(x: i32, y: i32) -> bool {
+    (596..686).contains(&x) && (12..36).contains(&y)
+}
+
 pub fn timeline_fraction(width: i32, height: i32, x: i32, y: i32) -> Option<f64> {
     let (left, top, width, height) = timeline_rect(width, height);
     (x >= left && x < left + width && y >= top && y < top + height)
@@ -478,8 +482,27 @@ impl CharacterPreview {
             gana_core::Interpolation::Linear => gana_core::Interpolation::Cubic,
             gana_core::Interpolation::Cubic => gana_core::Interpolation::Step,
         };
+        let after = self.source.rig.clips[clip].with_joint_rotation_interpolation(joint, next)?;
+        self.apply_rotation_channel_edit(clip, after)
+    }
+
+    /// Fit cubic tangents for the selected joint in an editable session take.
+    pub fn smooth_joint_rotation(&mut self) -> Result<(), String> {
+        let joint = self.selected_joint.ok_or("Select a skeleton joint first")?;
+        let clip = self.selected_clip()?;
+        if !self.takes[self.take].session {
+            return Err("Key the joint into a session take before smoothing".into());
+        }
+        let after = self.source.rig.clips[clip].with_smoothed_joint_rotation(joint)?;
+        self.apply_rotation_channel_edit(clip, after)
+    }
+
+    fn apply_rotation_channel_edit(
+        &mut self,
+        clip: usize,
+        after: gana_core::AnimationClip,
+    ) -> Result<(), String> {
         let before = self.source.rig.clips[clip].clone();
-        let after = before.with_joint_rotation_interpolation(joint, next)?;
         self.source.rig.clips[clip] = after.clone();
         if let Err(error) = self.pose() {
             self.source.rig.clips[clip] = before;
@@ -1566,6 +1589,33 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn smoothing_rotation_in_preview_is_undoable() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        assert!(preview.smooth_joint_rotation().is_err());
+        preview.seek(preview.timeline().1 * 0.5).unwrap();
+        preview.key_selected_joint().unwrap();
+        let before = preview.joint_rotation_interpolation();
+        preview.smooth_joint_rotation().unwrap();
+        assert_eq!(
+            preview.joint_rotation_interpolation(),
+            Some(gana_core::Interpolation::Cubic)
+        );
+        preview.undo_joint_edit().unwrap();
+        assert_eq!(preview.joint_rotation_interpolation(), before);
+        preview.redo_joint_edit().unwrap();
+        assert_eq!(
+            preview.joint_rotation_interpolation(),
+            Some(gana_core::Interpolation::Cubic)
+        );
+        assert!(smooth_rotation_control_at(596, 12));
+        assert!(!smooth_rotation_control_at(686, 12));
+    }
     #[test]
     fn rotation_interpolation_cycles_in_session_with_undo() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
