@@ -1,4 +1,5 @@
 //! Editor-independent simulation systems.
+mod animated_character;
 mod animation;
 mod animation_lod;
 mod animation_machine;
@@ -72,6 +73,7 @@ mod world_runtime;
 mod world_store;
 mod world_stream;
 
+pub use animated_character::{AnimatedCharacter, AnimatedCharacterFrame};
 pub use animation::{blend_poses, AnimationPlayer, PlaybackMode};
 pub use animation_lod::{AnimationPoseLod, PoseLodSettings};
 pub use animation_machine::{AnimationMachine, AnimationState, Condition, Transition};

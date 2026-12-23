@@ -1091,3 +1091,5 @@ Run cargo run -p gana_runtime --example root_motion_walk for a headless example 
 Root motion loop tests cover turning clips, verifying that successive translations are rotated by the accumulated orientation and reverse motion cancels the forward transform.
 
 AnimationMachine::advance_with_root_motion emits destination-state motion and events during fades. Source motion is suppressed. Failed extraction leaves the state and triggers unchanged.
+
+AnimatedCharacter couples state-machine root motion, collision-aware movement, facing rotation and in-place poses. A failed step restores playback and leaves the character unchanged. Crossfades use destination motion and events.

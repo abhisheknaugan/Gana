@@ -2479,6 +2479,11 @@
         "name": "Character controller",
         "checks": [
           {
+            "name": "Atomic animated character runtime",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/animated_character.rs#animated_step_rolls_back_after_character_rejects_delta"
+          },
+          {
             "name": "Collision-aware authored character displacement",
             "status": "done",
             "evidence": "crates/gana_runtime/src/character.rs#authored_displacement_uses_collision_and_preserves_state_on_error"

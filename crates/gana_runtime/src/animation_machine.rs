@@ -49,7 +49,29 @@ pub struct AnimationMachine {
     phase_sync: HashSet<usize>,
 }
 
+pub(crate) struct PlaybackCheckpoint {
+    current: usize,
+    player: AnimationPlayer,
+    fade: Option<Fade>,
+    triggers: HashSet<String>,
+}
+
 impl AnimationMachine {
+    pub(crate) fn checkpoint(&self) -> PlaybackCheckpoint {
+        PlaybackCheckpoint {
+            current: self.current,
+            player: self.player.clone(),
+            fade: self.fade.clone(),
+            triggers: self.triggers.clone(),
+        }
+    }
+
+    pub(crate) fn restore(&mut self, checkpoint: PlaybackCheckpoint) {
+        self.current = checkpoint.current;
+        self.player = checkpoint.player;
+        self.fade = checkpoint.fade;
+        self.triggers = checkpoint.triggers;
+    }
     pub fn new(
         clips: Vec<AnimationClip>,
         states: Vec<AnimationState>,
