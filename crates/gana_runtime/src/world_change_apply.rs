@@ -1,7 +1,7 @@
 use super::StreamedWorld;
 use crate::{
     PreparedWorldLayers, PreparedWorldPatch, StreamAction, WorldChangeHistory, WorldChangeLayers,
-    WorldChangePatch, WorldChanges,
+    WorldChangePatch, WorldChanges, WorldLayerEdit, WorldLayerHistory,
 };
 use gana_core::{CellCoord, Transform};
 use std::{collections::BTreeSet, sync::Arc};
@@ -30,6 +30,65 @@ impl StreamedWorld {
         self.replace_changes(changes)?;
         history.clear();
         Ok(())
+    }
+
+    fn update_layer_history(
+        &mut self,
+        layers: &mut WorldChangeLayers,
+        history: &mut WorldLayerHistory,
+        transforms: &mut WorldChangeHistory,
+        update: impl FnOnce(
+            &mut WorldChangeLayers,
+            &mut WorldLayerHistory,
+            &Self,
+        ) -> Result<bool, String>,
+    ) -> Result<bool, String> {
+        let mut next_layers = layers.clone();
+        let mut next_history = history.clone();
+        if !update(&mut next_layers, &mut next_history, self)? {
+            return Ok(false);
+        }
+        self.replace_world_layers(layers, &next_layers, transforms)?;
+        *layers = next_layers;
+        *history = next_history;
+        Ok(true)
+    }
+
+    /// Apply a layer edit batch and update both histories only after live refresh succeeds.
+    pub fn edit_world_layers(
+        &mut self,
+        layers: &mut WorldChangeLayers,
+        history: &mut WorldLayerHistory,
+        transforms: &mut WorldChangeHistory,
+        edits: &[WorldLayerEdit],
+    ) -> Result<(), String> {
+        self.update_layer_history(layers, history, transforms, |layers, history, world| {
+            history.apply_in(layers, edits, &world.store, &world.catalog)?;
+            Ok(true)
+        })?;
+        Ok(())
+    }
+
+    pub fn undo_world_layers(
+        &mut self,
+        layers: &mut WorldChangeLayers,
+        history: &mut WorldLayerHistory,
+        transforms: &mut WorldChangeHistory,
+    ) -> Result<bool, String> {
+        self.update_layer_history(layers, history, transforms, |layers, history, world| {
+            history.undo_in(layers, &world.store, &world.catalog)
+        })
+    }
+
+    pub fn redo_world_layers(
+        &mut self,
+        layers: &mut WorldChangeLayers,
+        history: &mut WorldLayerHistory,
+        transforms: &mut WorldChangeHistory,
+    ) -> Result<bool, String> {
+        self.update_layer_history(layers, history, transforms, |layers, history, world| {
+            history.redo_in(layers, &world.store, &world.catalog)
+        })
     }
 
     /// Install a prepared stack and its live result as one transaction.

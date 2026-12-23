@@ -1,6 +1,8 @@
-use crate::{WorldBundle, WorldChangeLayers, WorldLayerEdit};
+use crate::{WorldBundle, WorldCellStore, WorldChangeLayers, WorldLayerEdit};
+use gana_core::WorldCellCatalog;
 use std::collections::VecDeque;
 
+#[derive(Clone)]
 struct Entry {
     before: WorldChangeLayers,
     after: WorldChangeLayers,
@@ -9,6 +11,7 @@ struct Entry {
 
 /// Bounded undo and redo for layer metadata and resolved overrides.
 /// The byte budget measures serialized documents, not actual heap allocation.
+#[derive(Clone)]
 pub struct WorldLayerHistory {
     capacity: usize,
     budget: usize,
@@ -48,8 +51,18 @@ impl WorldLayerHistory {
         edits: &[WorldLayerEdit],
         bundle: &WorldBundle,
     ) -> Result<(), String> {
+        self.apply_in(layers, edits, &bundle.store, &bundle.catalog)
+    }
+
+    pub(crate) fn apply_in(
+        &mut self,
+        layers: &mut WorldChangeLayers,
+        edits: &[WorldLayerEdit],
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+    ) -> Result<(), String> {
         let mut next = layers.clone();
-        next.apply_edits(edits, bundle)?;
+        next.apply_edits_in(edits, store, catalog, |_, _| Ok(()))?;
         if &next == layers {
             return Ok(());
         }
@@ -87,13 +100,22 @@ impl WorldLayerHistory {
         layers: &mut WorldChangeLayers,
         bundle: &WorldBundle,
     ) -> Result<bool, String> {
+        self.undo_in(layers, &bundle.store, &bundle.catalog)
+    }
+
+    pub(crate) fn undo_in(
+        &mut self,
+        layers: &mut WorldChangeLayers,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+    ) -> Result<bool, String> {
         let Some(entry) = self.undo.back() else {
             return Ok(false);
         };
         if layers != &entry.after {
             return Err("World layer history conflicts with current edits".into());
         }
-        let target = entry.before.revalidated(bundle)?;
+        let target = entry.before.revalidated_in(store, catalog)?;
         *layers = target;
         self.redo.push(self.undo.pop_back().unwrap());
         Ok(true)
@@ -104,13 +126,22 @@ impl WorldLayerHistory {
         layers: &mut WorldChangeLayers,
         bundle: &WorldBundle,
     ) -> Result<bool, String> {
+        self.redo_in(layers, &bundle.store, &bundle.catalog)
+    }
+
+    pub(crate) fn redo_in(
+        &mut self,
+        layers: &mut WorldChangeLayers,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+    ) -> Result<bool, String> {
         let Some(entry) = self.redo.last() else {
             return Ok(false);
         };
         if layers != &entry.before {
             return Err("World layer history conflicts with current edits".into());
         }
-        let target = entry.after.revalidated(bundle)?;
+        let target = entry.after.revalidated_in(store, catalog)?;
         *layers = target;
         self.undo.push_back(self.redo.pop().unwrap());
         Ok(true)

@@ -1489,3 +1489,5 @@ WorldLayerValidation resolves layer edit batches in a worker with progress and c
 StreamedWorld installs prepared layer results and stack metadata together after checking both snapshots. A failed live refresh leaves the stack and history unchanged.
 
 WorldLayerHistory groups layer edits for undo and redo. It bounds entries and serialized document size, rejects divergent stacks and revalidates files before restoring snapshots.
+
+Live layer edits, undo and redo stage layer history and refresh the world before committing. A changed resolved world clears transform history; metadata-only edits preserve it.

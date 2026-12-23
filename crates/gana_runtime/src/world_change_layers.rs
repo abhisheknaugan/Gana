@@ -242,9 +242,19 @@ impl WorldChangeLayers {
         Ok(())
     }
 
-    pub(crate) fn revalidated(&self, bundle: &WorldBundle) -> Result<Self, String> {
+    pub(crate) fn revalidated_in(
+        &self,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+    ) -> Result<Self, String> {
         let mut result = self.clone();
-        result.install(self.base.clone(), self.layers.clone(), bundle)?;
+        result.install_in(
+            self.base.clone(),
+            self.layers.clone(),
+            store,
+            catalog,
+            |_, _| Ok(()),
+        )?;
         Ok(result)
     }
 

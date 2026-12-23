@@ -760,6 +760,27 @@ mod tests {
             layers.resolved().encode().unwrap()
         );
         layer_job.join().unwrap();
+        let mut live_layer_history = crate::WorldLayerHistory::new(4, 1024 * 1024).unwrap();
+        live.edit_world_layers(
+            &mut live_layers,
+            &mut live_layer_history,
+            &mut live_history,
+            &[crate::WorldLayerEdit::SetEnabled {
+                id: 1,
+                enabled: false,
+            }],
+        )
+        .unwrap();
+        assert!(live
+            .undo_world_layers(&mut live_layers, &mut live_layer_history, &mut live_history)
+            .unwrap());
+        assert!(live
+            .redo_world_layers(&mut live_layers, &mut live_layer_history, &mut live_history)
+            .unwrap());
+        assert!(live
+            .undo_world_layers(&mut live_layers, &mut live_layer_history, &mut live_history)
+            .unwrap());
+
         live.replace_world_layers(&live_layers, &empty_layers, &mut live_history)
             .unwrap();
         live.edit_world_transforms(&mut live_history, &[(first, 1, moved.clone())])
