@@ -204,6 +204,26 @@ impl AnimationClip {
     pub fn tracks(&self) -> &[AnimationTrack] {
         &self.tracks
     }
+
+    /// Change the interpolation of one rotation channel without altering its keys.
+    pub fn with_joint_rotation_interpolation(
+        &self,
+        joint: usize,
+        interpolation: Interpolation,
+    ) -> Result<Self, String> {
+        let mut tracks = self.tracks.clone();
+        let track = tracks
+            .iter_mut()
+            .find(|t| t.joint == joint && t.property == TrackProperty::Rotation)
+            .ok_or("Joint has no rotation channel")?;
+        *track = AnimationTrack::new(
+            joint,
+            TrackProperty::Rotation,
+            interpolation,
+            track.keys.clone(),
+        )?;
+        Self::new(self.name.clone(), self.joint_count, tracks)?.with_events(self.events.clone())
+    }
     pub fn joint_count(&self) -> usize {
         self.joint_count
     }
@@ -454,6 +474,38 @@ impl AnimationClip {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rotation_interpolation_changes_sampling_without_changing_keys() {
+        let track = AnimationTrack::new(
+            0,
+            TrackProperty::Rotation,
+            Interpolation::Linear,
+            vec![
+                Keyframe::new(0., [0., 0., 0., 1.]),
+                Keyframe::new(1., [0., 0., 1., 0.]),
+            ],
+        )
+        .unwrap();
+        let clip = AnimationClip::new("turn".into(), 1, vec![track])
+            .unwrap()
+            .with_events(vec![AnimationEvent {
+                time: 0.5,
+                name: "step".into(),
+            }])
+            .unwrap();
+        let step = clip
+            .with_joint_rotation_interpolation(0, Interpolation::Step)
+            .unwrap();
+        assert_eq!(step.tracks()[0].keys(), clip.tracks()[0].keys());
+        assert_eq!(step.events(), clip.events());
+        assert_ne!(
+            step.sample_joint(&skeleton(), 0, 0.5).unwrap().rotation,
+            clip.sample_joint(&skeleton(), 0, 0.5).unwrap().rotation
+        );
+        assert!(clip
+            .with_joint_rotation_interpolation(1, Interpolation::Cubic)
+            .is_err());
+    }
     #[test]
     fn rotation_key_retiming_and_removal_preserve_duration_and_events() {
         let mut middle = Keyframe::new(0.5, [0., 0., 0., 1.]);
