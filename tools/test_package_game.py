@@ -11,6 +11,23 @@ from package_game import inspect_package, package, safe_name, unpack_package, va
 
 
 class PackageTests(unittest.TestCase):
+    def test_rejects_special_files_and_truncated_names(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "bad.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                info = zipfile.ZipInfo("assets/fifo")
+                info.external_attr = (stat.S_IFIFO | 0o644) << 16
+                archive.writestr(info, "x")
+                archive.writestr("manifest.json", "{}")
+            with self.assertRaisesRegex(ValueError, "regular files"):
+                verify(path)
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("assets/aXb", "x")
+                archive.writestr("manifest.json", "{}")
+            path.write_bytes(path.read_bytes().replace(b"assets/aXb", b"assets/a\x00b"))
+            with self.assertRaisesRegex(ValueError, "Invalid package path"):
+                verify(path)
+
     def test_unpack_verified_package_to_new_directory(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

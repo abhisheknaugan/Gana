@@ -116,12 +116,12 @@ def package(executable: Path, assets: Path | None, output: Path, platform: str,
 def verify(path: Path) -> dict:
     with zipfile.ZipFile(path) as archive:
         infos = archive.infolist()
-        names = [safe_name(i.filename) for i in infos]
+        names = [safe_name(i.orig_filename) for i in infos]
         if (len(names) > MAX_ENTRIES + 1 or len(names) != len({n.casefold() for n in names})
                 or "manifest.json" not in names):
             raise ValueError("Invalid package entries")
         validate_path_set(names)
-        if any(i.is_dir() or i.flag_bits & 1 or stat.S_ISLNK(i.external_attr >> 16) for i in infos):
+        if any(i.is_dir() or i.flag_bits & 1 or stat.S_IFMT(i.external_attr >> 16) not in (0, stat.S_IFREG) for i in infos):
             raise ValueError("Only unencrypted regular files are supported")
         if (any(i.file_size > MAX_FILE for i in infos)
                 or sum(i.file_size for i in infos if i.filename != "manifest.json") > MAX_TOTAL):
