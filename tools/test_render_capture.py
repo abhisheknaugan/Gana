@@ -1,9 +1,10 @@
+from array import array
 import struct
 import tempfile
 import unittest
 from pathlib import Path
 
-from render_capture import read_pfm, read_ppm, tone_map_srgb
+from render_capture import Capture, compare_captures, read_pfm, read_ppm, tone_map_srgb
 
 
 class CaptureTests(unittest.TestCase):
@@ -12,6 +13,18 @@ class CaptureTests(unittest.TestCase):
             path = Path(directory) / "capture"
             path.write_bytes(data)
             return reader(path)
+
+    def test_compare_captures(self):
+        hdr = Capture(1, 1, array("f", [0, 0, 0]))
+        display = Capture(1, 1, array("f", [0, 0, 1]))
+        result = compare_captures(hdr, display)
+        self.assertAlmostEqual(result["mae"], 1 / 3)
+        self.assertAlmostEqual(result["rmse"], (1 / 3) ** 0.5)
+        self.assertEqual(result["max_error"], 1)
+        with self.assertRaises(ValueError):
+            compare_captures(hdr, Capture(2, 1, display.rgb))
+        with self.assertRaises(ValueError):
+            compare_captures(hdr, Capture(1, 1, array("f", [0, 0, float("nan")])))
 
     def test_tone_mapping_exposure_and_highlights(self):
         rgb = tone_map_srgb((0, 0.001, 0.4), 1)
