@@ -3033,6 +3033,11 @@
         "name": "Skeletal meshes",
         "checks": [
           {
+            "name": "Select projected skeleton joints",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#skeleton_joint_picking_selects_and_clears_projected_points"
+          },
+          {
             "name": "Character skeleton overlay",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#skeleton_overlay_tracks_the_sampled_pose"

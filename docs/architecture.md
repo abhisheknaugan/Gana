@@ -1129,3 +1129,5 @@ Character preview provides clickable slower, faster and loop controls alongside 
 Character preview displays the selected take name and its position in the clip list. Click the frame-step buttons to move backward or forward by 1/30 second.
 
 Character preview can display projected skeleton links and joint markers over the mesh. Press B or click Bones to toggle the overlay. The overlay follows the sampled pose and remains visible through the mesh.
+
+Click a joint marker in the character skeleton overlay to inspect its name. Selection follows the joint during playback and clears when the overlay is hidden.

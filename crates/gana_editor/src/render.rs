@@ -3847,7 +3847,14 @@ pub fn draw_tooltip(hover: &tooltip::Hover, w: i32, h: i32, base: u32) {
     label(base, x + 8., y + 6., tool.text, 0.95);
 }
 
-pub fn draw_character_bones(w: i32, h: i32, camera: crate::math::Camera, bones: &[[[f32; 3]; 2]]) {
+pub fn draw_character_bones(
+    w: i32,
+    h: i32,
+    base: u32,
+    camera: crate::math::Camera,
+    bones: &[[[f32; 3]; 2]],
+    selected: Option<([f32; 3], &str)>,
+) {
     if w <= 0 || h <= 0 {
         return;
     }
@@ -3864,6 +3871,12 @@ pub fn draw_character_bones(w: i32, h: i32, camera: crate::math::Camera, bones: 
         if let (Some((ax, ay)), Some((bx, by))) = (project(*a), project(*b)) {
             line(ax, ay, bx, by, 0.95);
             rect(bx - 2., by - 2., 4., 4., 1.);
+        }
+    }
+    if let Some((point, name)) = selected {
+        if let Some((x, y)) = camera.project(crate::math::V3::from(point), w as f32, h as f32) {
+            rect(x - 4., y - 4., 8., 8., 1.);
+            label(base, x + 8., y - 12., name, 1.);
         }
     }
 }

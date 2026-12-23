@@ -3411,7 +3411,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         render::draw(&preview.view, w, h, win.font);
                         if preview.skeleton_visible() {
-                            render::draw_character_bones(w, h, preview.view.camera, preview.bone_lines());
+                            render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                         }
                         let (time, duration) = preview.timeline();
                         render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), preview.take_info(), preview.skeleton_visible());
@@ -3423,7 +3423,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             mesh_buffer::update_dynamic(asset.id, &asset.mesh);
                             render::draw(&preview.view, w, h, win.font);
                             if preview.skeleton_visible() {
-                                render::draw_character_bones(w, h, preview.view.camera, preview.bone_lines());
+                                render::draw_character_bones(w, h, win.font, preview.view.camera, preview.bone_lines(), preview.selected_joint());
                             }
                             let (time, duration) = preview.timeline();
                             render::draw_character_controls(w, h, win.font, preview.playing, (time, duration, preview.speed(), preview.looping()), preview.take_info(), preview.skeleton_visible());
@@ -5335,6 +5335,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         preview.view.status = error;
                     }
                     invalidate(hwnd);
+                    return true;
+                }
+                if y < h - 200 {
+                    let preview = e.character_preview.as_mut().unwrap();
+                    if preview.pick_joint(e.camera, w, h, x, y) {
+                        invalidate(hwnd);
+                    }
                     return true;
                 }
             }

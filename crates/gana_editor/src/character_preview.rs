@@ -78,6 +78,8 @@ pub struct CharacterPreview {
     looping: bool,
     skeleton_visible: bool,
     bone_lines: Vec<[[f32; 3]; 2]>,
+    joint_positions: Vec<[f32; 3]>,
+    selected_joint: Option<usize>,
     pub scrubbing: bool,
     last_tick: Instant,
     pub playing: bool,
@@ -93,6 +95,34 @@ impl CharacterPreview {
 
     pub fn bone_lines(&self) -> &[[[f32; 3]; 2]] {
         &self.bone_lines
+    }
+
+    pub fn selected_joint(&self) -> Option<([f32; 3], &str)> {
+        let index = self.selected_joint?;
+        Some((
+            *self.joint_positions.get(index)?,
+            &self.source.rig.skeleton.joints().get(index)?.name,
+        ))
+    }
+
+    pub fn pick_joint(&mut self, camera: Camera, width: i32, height: i32, x: i32, y: i32) -> bool {
+        if !self.skeleton_visible {
+            return false;
+        }
+        let nearest = self
+            .joint_positions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &point)| {
+                let (px, py) = camera.project(V3::from(point), width as f32, height as f32)?;
+                Some((i, (px - x as f32).hypot(py - y as f32)))
+            })
+            .filter(|(_, distance)| *distance <= 10.)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i);
+        let changed = self.selected_joint != nearest;
+        self.selected_joint = nearest;
+        changed
     }
 
     pub fn toggle_skeleton(&mut self) -> Result<(), String> {
@@ -207,6 +237,8 @@ impl CharacterPreview {
             looping: true,
             skeleton_visible: false,
             bone_lines: Vec::new(),
+            joint_positions: Vec::new(),
+            selected_joint: None,
             scrubbing: false,
             playing: false,
             upload_pending: true,
@@ -232,9 +264,9 @@ impl CharacterPreview {
             Some(i) => self.source.rig.clips[i].sample(skeleton, self.time as f32)?,
             None => skeleton.rest_pose(),
         };
-        let bones = if self.skeleton_visible {
+        let (bones, positions) = if self.skeleton_visible {
             let global = skeleton.global_pose(&pose)?;
-            skeleton
+            let bones = skeleton
                 .joints()
                 .iter()
                 .enumerate()
@@ -243,9 +275,13 @@ impl CharacterPreview {
                         .parent
                         .map(|parent| [global[parent].translation, global[i].translation])
                 })
-                .collect()
+                .collect();
+            (
+                bones,
+                global.iter().map(|matrix| matrix.translation).collect(),
+            )
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         let weights = match take.and_then(|t| t.morph) {
             Some(i) => self.source.morph_animations[i].sample(self.time as f32)?,
@@ -266,6 +302,10 @@ impl CharacterPreview {
         )?;
         let deformed = mesh.deformed(skinned.positions, skinned.normals)?;
         self.bone_lines = bones;
+        self.joint_positions = positions;
+        if !self.skeleton_visible {
+            self.selected_joint = None;
+        }
         let asset = MeshAsset {
             id: PREVIEW_MESH,
             name: self.source.mesh.name.clone(),
@@ -365,6 +405,26 @@ mod tests {
         assert!(preview.bone_lines().is_empty());
         let (x, y, _, _) = timeline_rect(1000, 700);
         assert!(skeleton_control_at(1000, 700, x + 252, y - 80));
+    }
+    #[test]
+    fn skeleton_joint_picking_selects_and_clears_projected_points() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        preview.toggle_skeleton().unwrap();
+        let camera = preview.view.camera;
+        let (x, y) = camera
+            .project(V3::from(preview.joint_positions[0]), 1000., 700.)
+            .unwrap();
+        assert!(preview.pick_joint(camera, 1000, 700, x as i32, y as i32));
+        assert!(preview.selected_joint().is_some());
+        preview.seek(0.5).unwrap();
+        assert!(preview.selected_joint().is_some());
+        assert!(preview.pick_joint(camera, 1000, 700, -1000, -1000));
+        assert!(preview.selected_joint().is_none());
+        preview.toggle_skeleton().unwrap();
+        assert!(!preview.pick_joint(camera, 1000, 700, x as i32, y as i32));
     }
     #[test]
     fn one_shot_preview_holds_last_pose_and_restarts() {
