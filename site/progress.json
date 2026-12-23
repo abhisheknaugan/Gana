@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Coverage equivalence and rollback tests",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_cells.rs#single_cell_coverage_matches_split_for_transformed_hierarchies"
+          },
+          {
             "name": "In-place atomic world override validation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_changes.rs#apply_to_cell"

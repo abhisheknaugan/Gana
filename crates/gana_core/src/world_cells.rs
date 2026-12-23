@@ -426,6 +426,44 @@ mod tests {
     }
 
     #[test]
+    fn single_cell_coverage_matches_split_for_transformed_hierarchies() {
+        let mut scene = Scene::default();
+        for i in 0..24_u64 {
+            let root = i * 2 + 1;
+            scene.objects.push(SceneObject {
+                id: root,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Root {i}"),
+                transform: Transform {
+                    position: [i as f32 * 3. - 30., 0., (i % 3) as f32 * 4.],
+                    rotation: [0., i as f32 * 13., 0.],
+                    scale: [1., 2., 1.5],
+                },
+            });
+            scene.objects.push(SceneObject {
+                id: root + 1,
+                parent: Some(root),
+                mesh: None,
+                material: None,
+                name: format!("Child {i}"),
+                transform: Transform {
+                    position: [2., 1., -1.],
+                    ..Default::default()
+                },
+            });
+        }
+        let split = WorldSceneCells::split(&scene, 10.).unwrap();
+        for (&cell, scene) in &split.cells {
+            assert_eq!(
+                WorldSceneCells::coverage_in_cell(scene, 10., cell).unwrap(),
+                Some(split.coverage[&cell])
+            );
+        }
+    }
+
+    #[test]
     fn split_keeps_hierarchies_and_records_overhangs() {
         let object = |id, parent, x| SceneObject {
             id,

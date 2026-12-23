@@ -401,6 +401,14 @@ mod tests {
             .set_transform(&bundle.catalog, first, &base, 1, invalid)
             .is_err());
         assert_eq!(changes.encode().unwrap(), before);
+        let outside =
+            WorldChanges::decode("gana-world-changes 2\ntransform 0 0 1 50 0 1 0 0 0 1 1 1\n")
+                .unwrap();
+        let mut rolled_back = base.clone();
+        assert!(outside
+            .apply_to_cell(&bundle.catalog, first, &mut rolled_back)
+            .is_err());
+        assert_eq!(rolled_back, base);
         let mut changed_source = base.clone();
         changed_source
             .objects
