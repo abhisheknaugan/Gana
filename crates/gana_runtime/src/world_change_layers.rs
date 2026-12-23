@@ -44,6 +44,34 @@ impl WorldChangeLayer {
     }
 }
 
+/// One operation in an atomic layer editing batch.
+#[derive(Clone)]
+pub enum WorldLayerEdit {
+    Insert {
+        index: usize,
+        layer: WorldChangeLayer,
+    },
+    Remove {
+        id: u64,
+    },
+    Move {
+        id: u64,
+        index: usize,
+    },
+    SetEnabled {
+        id: u64,
+        enabled: bool,
+    },
+    Rename {
+        id: u64,
+        name: String,
+    },
+    ReplacePatch {
+        id: u64,
+        patch: WorldChangePatch,
+    },
+}
+
 /// An ordered stack of patches over a base world change set.
 /// Changes to the stack are atomic and reject invalid downstream dependencies.
 #[derive(Clone)]
@@ -197,6 +225,69 @@ impl WorldChangeLayers {
         self.layers = layers;
         self.resolved = resolved;
         Ok(())
+    }
+
+    /// Stage operations in order and validate the final stack once.
+    /// Intermediate stacks may have unresolved patch dependencies.
+    pub fn apply_edits(
+        &mut self,
+        edits: &[WorldLayerEdit],
+        bundle: &WorldBundle,
+    ) -> Result<(), String> {
+        if edits.len() > 1024 {
+            return Err("Too many world layer edits".into());
+        }
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let mut layers = self.layers.clone();
+        for (operation, edit) in edits.iter().enumerate() {
+            let locate = |id: u64| {
+                layers
+                    .iter()
+                    .position(|layer| layer.id == id)
+                    .ok_or_else(|| format!("Layer edit {operation}: unknown layer {id}"))
+            };
+            match edit {
+                WorldLayerEdit::Insert { index, layer } => {
+                    if *index > layers.len()
+                        || layers.len() >= MAX_LAYERS
+                        || layers.iter().any(|l| l.id == layer.id)
+                    {
+                        return Err(format!("Layer edit {operation}: invalid insertion"));
+                    }
+                    layers.insert(*index, layer.clone());
+                }
+                WorldLayerEdit::Remove { id } => {
+                    let index = locate(*id)?;
+                    layers.remove(index);
+                }
+                WorldLayerEdit::Move { id, index } => {
+                    if *index >= layers.len() {
+                        return Err(format!("Layer edit {operation}: invalid index"));
+                    }
+                    let old = locate(*id)?;
+                    let layer = layers.remove(old);
+                    layers.insert(*index, layer);
+                }
+                WorldLayerEdit::SetEnabled { id, enabled } => {
+                    let index = locate(*id)?;
+                    layers[index].enabled = *enabled;
+                }
+                WorldLayerEdit::Rename { id, name } => {
+                    if !WorldChangeLayer::valid_name(name) {
+                        return Err(format!("Layer edit {operation}: invalid name"));
+                    }
+                    let index = locate(*id)?;
+                    layers[index].name = name.clone();
+                }
+                WorldLayerEdit::ReplacePatch { id, patch } => {
+                    let index = locate(*id)?;
+                    layers[index].patch = Arc::new(patch.clone());
+                }
+            }
+        }
+        self.install(self.base.clone(), layers, bundle)
     }
 
     pub fn push(&mut self, layer: WorldChangeLayer, bundle: &WorldBundle) -> Result<(), String> {

@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Atomic world layer edit batches",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_change_layers.rs#apply_edits"
+          },
+          {
             "name": "Indexed world layer insertion",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_layers.rs#insert"

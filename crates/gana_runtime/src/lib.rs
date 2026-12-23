@@ -239,7 +239,7 @@ pub use waypoints::{
     RouteCheckpoint, RouteGoal, RouteMode, RouteTransition, Waypoint, WaypointRoute,
 };
 pub use world_change_audit::WorldChangeAudit;
-pub use world_change_layers::{WorldChangeLayer, WorldChangeLayers};
+pub use world_change_layers::{WorldChangeLayer, WorldChangeLayers, WorldLayerEdit};
 pub use world_changes::{WorldChangeHistory, WorldChangeIssue, WorldChangePatch, WorldChanges};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
 pub use world_patch_validation::{PreparedWorldPatch, WorldPatchValidation};

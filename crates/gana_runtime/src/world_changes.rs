@@ -510,6 +510,52 @@ mod tests {
         assert!(layers.rename(1, "\n".into()).is_err());
         assert!(layers.replace_patch(1, patch.inverse(), &bundle).is_err());
         assert_eq!(layers.layers()[0].name(), "Placement revised");
+        let mut batch = layers.clone();
+        batch
+            .apply_edits(
+                &[
+                    crate::WorldLayerEdit::SetEnabled {
+                        id: 1,
+                        enabled: false,
+                    },
+                    crate::WorldLayerEdit::SetEnabled {
+                        id: 2,
+                        enabled: false,
+                    },
+                ],
+                &bundle,
+            )
+            .unwrap();
+        assert_eq!(batch.resolved().encode().unwrap(), empty);
+        batch
+            .apply_edits(
+                &[
+                    crate::WorldLayerEdit::SetEnabled {
+                        id: 2,
+                        enabled: true,
+                    },
+                    crate::WorldLayerEdit::SetEnabled {
+                        id: 1,
+                        enabled: true,
+                    },
+                ],
+                &bundle,
+            )
+            .unwrap();
+        assert_eq!(batch.resolved().encode().unwrap(), resolved);
+        assert!(batch
+            .apply_edits(
+                &[
+                    crate::WorldLayerEdit::Rename {
+                        id: 1,
+                        name: "Discarded".into()
+                    },
+                    crate::WorldLayerEdit::Remove { id: 1 },
+                ],
+                &bundle
+            )
+            .is_err());
+        assert_eq!(batch.layers()[0].name(), "Placement revised");
         assert!(layers.set_enabled(1, false, &bundle).is_err());
         assert!(layers.move_to(2, 0, &bundle).is_err());
         assert!(layers.remove(1, &bundle).is_err());
