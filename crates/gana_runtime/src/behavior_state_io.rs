@@ -81,9 +81,9 @@ impl BehaviorCheckpoint {
             if !valid_cursor
                 || !valid_repeats
                 || !valid_wait
-                || (active
-                    && (!matches!(node, BehaviorNode::Action(_))
-                        || last != Some(BehaviorStatus::Running)))
+                || active
+                    != (matches!(node, BehaviorNode::Action(_))
+                        && last == Some(BehaviorStatus::Running))
             {
                 return Err(invalid());
             }
@@ -137,5 +137,9 @@ mod tests {
         assert_eq!(tree.debug_nodes()[1].waited, 0.25);
         assert!(BehaviorCheckpoint::decode(&text.replace("0.25", "NaN")).is_err());
         assert!(BehaviorCheckpoint::decode(&(text + "none 0 0 0 0\n")).is_err());
+        let mut action = BehaviorTree::new(vec![BehaviorNode::Action("walk".into())]).unwrap();
+        action.tick(0.1, &mut Context).unwrap();
+        let active = action.checkpoint().unwrap().encode();
+        assert!(BehaviorCheckpoint::decode(&active.replace("running 1", "running 0")).is_err());
     }
 }
