@@ -217,6 +217,12 @@ struct JointEdit {
 #[derive(Clone)]
 enum PreviewEdit {
     Joints(Vec<JointEdit>),
+    Keyed {
+        clip: usize,
+        before: Box<gana_core::AnimationClip>,
+        after: Box<gana_core::AnimationClip>,
+        offsets: HashMap<usize, Rotation>,
+    },
     Events {
         clip: usize,
         before: Vec<AnimationEvent>,
@@ -542,6 +548,23 @@ impl CharacterPreview {
         let mut keyed = source
             .with_joint_rotation_offsets(skeleton, &others)?
             .with_joint_rotation_key(skeleton, joint, time, rotation)?;
+        if self.takes[self.take].session {
+            let before = self.source.rig.clips[index].clone();
+            let offsets = std::mem::take(&mut self.joint_overrides);
+            self.source.rig.clips[index] = keyed.clone();
+            if let Err(error) = self.pose() {
+                self.source.rig.clips[index] = before;
+                self.joint_overrides = offsets;
+                return Err(error);
+            }
+            self.record_edit(PreviewEdit::Keyed {
+                clip: index,
+                before: Box::new(before),
+                after: Box::new(keyed),
+                offsets,
+            });
+            return Ok(());
+        }
         keyed.name = format!("{} keyed", keyed.name.chars().take(80).collect::<String>());
         let morph = self.takes.get(self.take).and_then(|take| take.morph);
         self.add_session_clip(keyed, self.time, morph)
@@ -638,8 +661,12 @@ impl CharacterPreview {
         self.playback_events.clear();
         for history in [&mut self.undo, &mut self.redo] {
             history.retain_mut(|edit| match edit {
-                PreviewEdit::Events { clip, .. } if *clip == index => false,
-                PreviewEdit::Events { clip, .. } => {
+                PreviewEdit::Events { clip, .. } | PreviewEdit::Keyed { clip, .. }
+                    if *clip == index =>
+                {
+                    false
+                }
+                PreviewEdit::Events { clip, .. } | PreviewEdit::Keyed { clip, .. } => {
                     if *clip > index {
                         *clip -= 1;
                     }
@@ -776,6 +803,41 @@ impl CharacterPreview {
     fn apply_edit(&mut self, edit: &PreviewEdit, after: bool) -> Result<(), String> {
         match edit {
             PreviewEdit::Joints(edits) => self.apply_joint_edits(edits, after),
+            PreviewEdit::Keyed {
+                clip,
+                before,
+                after: next,
+                offsets,
+            } => {
+                let current = self
+                    .source
+                    .rig
+                    .clips
+                    .get_mut(*clip)
+                    .ok_or("Animation clip no longer exists")?;
+                let previous = std::mem::replace(
+                    current,
+                    if after {
+                        (**next).clone()
+                    } else {
+                        (**before).clone()
+                    },
+                );
+                let previous_offsets = std::mem::replace(
+                    &mut self.joint_overrides,
+                    if after {
+                        HashMap::new()
+                    } else {
+                        offsets.clone()
+                    },
+                );
+                if let Err(error) = self.pose() {
+                    self.source.rig.clips[*clip] = previous;
+                    self.joint_overrides = previous_offsets;
+                    return Err(error);
+                }
+                Ok(())
+            }
             PreviewEdit::Events {
                 clip,
                 before,
@@ -1253,6 +1315,35 @@ impl CharacterPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_joint_keys_edit_one_session_take_with_undo() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/animated-character.gltf");
+        let source = gana_assets::import_first_gltf_character(&path).unwrap();
+        let mut preview = CharacterPreview::new(source, Camera::default()).unwrap();
+        let duration = preview.timeline().1;
+        preview.toggle_skeleton().unwrap();
+        preview.selected_joint = Some(0);
+        preview.seek(duration * 0.25).unwrap();
+        preview.key_selected_joint().unwrap();
+        let count = preview.takes.len();
+        let clip = preview.selected_clip().unwrap();
+        let before = preview.animation_document().unwrap();
+        preview.seek(duration * 0.75).unwrap();
+        preview.rotate_selected([0., 1., 0.]).unwrap();
+        preview.key_selected_joint().unwrap();
+        assert_eq!(preview.takes.len(), count);
+        assert_eq!(preview.selected_clip().unwrap(), clip);
+        assert!(preview.joint_overrides.is_empty());
+        let after = preview.animation_document().unwrap();
+        assert_ne!(before, after);
+        preview.undo_joint_edit().unwrap();
+        assert_eq!(preview.joint_overrides.len(), 1);
+        preview.redo_joint_edit().unwrap();
+        assert_eq!(preview.animation_document().unwrap(), after);
+        preview.remove_session_take().unwrap();
+        preview.undo_joint_edit().unwrap();
+    }
     #[test]
     fn keying_joint_creates_session_take_without_changing_source() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

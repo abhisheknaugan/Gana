@@ -3176,6 +3176,11 @@
         "name": "Animation playback",
         "checks": [
           {
+            "name": "Repeated joint keys edit the same session take",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#repeated_joint_keys_edit_one_session_take_with_undo"
+          },
+          {
             "name": "Create a keyed session take from the selected joint",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#keying_joint_creates_session_take_without_changing_source"

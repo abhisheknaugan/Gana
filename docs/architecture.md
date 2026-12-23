@@ -1187,3 +1187,5 @@ The character preview event monitor retains the latest 64 crossed events and dis
 Animation clips support immutable local rotation key insertion and replacement. Existing cubic tangents are retained and newly inserted cubic keys use zero tangents. Missing rotation channels start from the joint rest pose.
 
 Character preview can create a session take with the selected joint's local rotation keyed at the playhead. Other pending joint offsets are baked into the new take. The original take remains unchanged.
+
+Session takes accept repeated joint keys in place. Key edits retain the previous clip and joint offsets for undo and redo, while imported source takes remain unchanged.
