@@ -240,7 +240,7 @@ pub use waypoints::{
 pub use world_change_audit::WorldChangeAudit;
 pub use world_changes::{WorldChangeHistory, WorldChangeIssue, WorldChangePatch, WorldChanges};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
-pub use world_patch_validation::WorldPatchValidation;
+pub use world_patch_validation::{PreparedWorldPatch, WorldPatchValidation};
 pub use world_runtime::{StreamedWorld, WorldDiagnostics, WorldUpdate};
 pub use world_store::{WorldBundle, WorldCellStore};
 pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, WorldStreamer};

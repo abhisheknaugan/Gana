@@ -1,5 +1,5 @@
 use super::StreamedWorld;
-use crate::{StreamAction, WorldChangeHistory, WorldChangePatch, WorldChanges};
+use crate::{PreparedWorldPatch, StreamAction, WorldChangeHistory, WorldChangePatch, WorldChanges};
 use gana_core::{CellCoord, Transform};
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -25,6 +25,28 @@ impl StreamedWorld {
     ) -> Result<(), String> {
         let changes = WorldChanges::load(path)?;
         self.replace_changes(changes)?;
+        history.clear();
+        Ok(())
+    }
+
+    /// Install a prepared patch only if the live overrides still match its snapshot.
+    /// Affected files are checked again during installation.
+    pub fn install_prepared_patch(
+        &mut self,
+        prepared: PreparedWorldPatch,
+        history: &mut WorldChangeHistory,
+    ) -> Result<(), String> {
+        let matches = self.changes.as_deref().map_or_else(
+            || prepared.base == WorldChanges::default(),
+            |current| current == &prepared.base,
+        );
+        if !matches {
+            return Err("World changed after patch preparation".into());
+        }
+        if prepared.cells.is_empty() {
+            return Ok(());
+        }
+        self.replace_changes_selected(prepared.candidate, Some(prepared.cells))?;
         history.clear();
         Ok(())
     }

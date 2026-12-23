@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Prepared live patch installation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_change_apply.rs#install_prepared_patch"
+          },
+          {
             "name": "Background patch validation",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_patch_validation.rs#WorldPatchValidation"

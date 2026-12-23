@@ -1463,3 +1463,5 @@ WorldChangePatch::then composes sequential changes, rejects incompatible overlap
 World patches expose affected cells and expected-value conflicts before application. Conflict inspection compares stored overrides; source-file validation still occurs when applying the patch.
 
 WorldPatchValidation checks a patch against a snapshot in a worker, reports cell progress and supports cancellation between reads. The returned candidate is not automatically installed. Check current state and revalidate before applying it to a live world.
+
+PreparedWorldPatch binds a background-validated candidate to its source override snapshot. Installation rejects a changed live snapshot and rechecks affected files before clearing history. File checks during installation remain synchronous.

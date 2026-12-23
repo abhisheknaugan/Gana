@@ -478,7 +478,7 @@ mod tests {
             std::thread::yield_now();
         };
         assert_eq!(validation.progress(), (2, 2));
-        assert_eq!(prepared.encode().unwrap(), edited);
+        assert_eq!(prepared.changes().encode().unwrap(), edited);
         validation.join().unwrap();
         replica.apply_patch(&patch, &bundle).unwrap();
         let mut conflict = crate::WorldPatchValidation::start(&bundle, &replica, &patch).unwrap();
@@ -652,6 +652,20 @@ mod tests {
             )
             .unwrap();
         let incoming = WorldChangePatch::between(&prior, &remote);
+        let prepare = || {
+            let mut job = crate::WorldPatchValidation::start(&bundle, &prior, &incoming).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let result = loop {
+                if let Some(result) = job.poll() {
+                    break result.unwrap();
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            };
+            job.join().unwrap();
+            result
+        };
+        let stale = prepare();
         live.edit_world_transforms(
             &mut live_history,
             &[(
@@ -668,8 +682,12 @@ mod tests {
             .apply_world_patch(&incoming, &mut live_history)
             .is_err());
         assert_eq!(live_history.depths(), (1, 0));
+        assert!(live
+            .install_prepared_patch(stale, &mut live_history)
+            .is_err());
+        assert_eq!(live_history.depths(), (1, 0));
         assert!(live.undo_world_edit(&mut live_history).unwrap());
-        live.apply_world_patch(&incoming, &mut live_history)
+        live.install_prepared_patch(prepare(), &mut live_history)
             .unwrap();
         assert_eq!(live_history.depths(), (0, 0));
         assert_eq!(
