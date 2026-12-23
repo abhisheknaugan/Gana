@@ -14,7 +14,7 @@ const MAX_PATCH_BYTES: usize = 2 * MAX_BYTES + 128;
 
 /// A reversible set of changes with expected prior values.
 /// Applying a patch rejects concurrent edits to the same objects.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct WorldChangePatch {
     entries: BTreeMap<Key, (Option<TransformOverride>, Option<TransformOverride>)>,
 }

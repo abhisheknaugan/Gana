@@ -2984,6 +2984,11 @@
         "name": "Persistent world changes",
         "checks": [
           {
+            "name": "Background world layer transactions",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_layer_validation.rs#WorldLayerValidation"
+          },
+          {
             "name": "Atomic world layer edit batches",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_layers.rs#apply_edits"

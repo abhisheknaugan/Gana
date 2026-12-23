@@ -1,12 +1,13 @@
+use crate::WorldCellStore;
 use crate::{WorldBundle, WorldChangePatch, WorldChanges};
-use gana_core::scene_io;
+use gana_core::{scene_io, WorldCellCatalog};
 use std::{fmt::Write, io::Read, path::Path, sync::Arc};
 
 const MAX_LAYERS: usize = 256;
 const MAX_LAYER_BYTES: usize = 64 * 1024 * 1024;
 
 /// One ordered set of world overrides. IDs remain stable when layers are reordered.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct WorldChangeLayer {
     id: u64,
     name: String,
@@ -74,7 +75,7 @@ pub enum WorldLayerEdit {
 
 /// An ordered stack of patches over a base world change set.
 /// Changes to the stack are atomic and reject invalid downstream dependencies.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct WorldChangeLayers {
     base: WorldChanges,
     layers: Vec<WorldChangeLayer>,
@@ -212,18 +213,41 @@ impl WorldChangeLayers {
         layers: Vec<WorldChangeLayer>,
         bundle: &WorldBundle,
     ) -> Result<(), String> {
-        base.validate_bundle(bundle)?;
+        self.install_in(base, layers, &bundle.store, &bundle.catalog, |_, _| Ok(()))
+    }
+
+    fn install_in(
+        &mut self,
+        base: WorldChanges,
+        layers: Vec<WorldChangeLayer>,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+        mut progress: impl FnMut(usize, usize) -> Result<(), String>,
+    ) -> Result<(), String> {
+        progress(0, layers.len())?;
+        base.validate_in(store, catalog)?;
         let mut resolved = base.clone();
-        for layer in &layers {
+        for (index, layer) in layers.iter().enumerate() {
+            progress(index, layers.len())?;
             if layer.enabled {
                 resolved
-                    .apply_patch(&layer.patch, bundle)
+                    .apply_patch_in(&layer.patch, store, catalog)
                     .map_err(|e| format!("Layer {} ({}): {e}", layer.id, layer.name))?;
             }
         }
+        progress(layers.len(), layers.len())?;
         self.base = base;
         self.layers = layers;
         self.resolved = resolved;
+        Ok(())
+    }
+
+    /// Commit a background result only if this stack still matches its source.
+    pub fn commit_prepared(&mut self, prepared: crate::PreparedWorldLayers) -> Result<(), String> {
+        if self != &prepared.original {
+            return Err("World layers changed after preparation".into());
+        }
+        *self = prepared.candidate;
         Ok(())
     }
 
@@ -233,6 +257,16 @@ impl WorldChangeLayers {
         &mut self,
         edits: &[WorldLayerEdit],
         bundle: &WorldBundle,
+    ) -> Result<(), String> {
+        self.apply_edits_in(edits, &bundle.store, &bundle.catalog, |_, _| Ok(()))
+    }
+
+    pub(crate) fn apply_edits_in(
+        &mut self,
+        edits: &[WorldLayerEdit],
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+        progress: impl FnMut(usize, usize) -> Result<(), String>,
     ) -> Result<(), String> {
         if edits.len() > 1024 {
             return Err("Too many world layer edits".into());
@@ -287,7 +321,7 @@ impl WorldChangeLayers {
                 }
             }
         }
-        self.install(self.base.clone(), layers, bundle)
+        self.install_in(self.base.clone(), layers, store, catalog, progress)
     }
 
     pub fn push(&mut self, layer: WorldChangeLayer, bundle: &WorldBundle) -> Result<(), String> {

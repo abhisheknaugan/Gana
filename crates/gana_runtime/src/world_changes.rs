@@ -376,10 +376,17 @@ impl WorldChanges {
 
     /// Check every modified cell against the current world files before starting a session.
     pub fn validate_bundle(&self, bundle: &crate::WorldBundle) -> Result<(), String> {
-        self.validate_catalog(&bundle.catalog)?;
+        self.validate_in(&bundle.store, &bundle.catalog)
+    }
+
+    pub(crate) fn validate_in(
+        &self,
+        store: &crate::WorldCellStore,
+        catalog: &WorldCellCatalog,
+    ) -> Result<(), String> {
+        self.validate_catalog(catalog)?;
         for &cell in self.transforms.keys() {
-            let mut scene = bundle.store.load(cell)?;
-            self.apply_to_cell(&bundle.catalog, cell, &mut scene)?;
+            self.audit_cell(store, catalog, cell)?;
         }
         Ok(())
     }
@@ -556,6 +563,55 @@ mod tests {
             )
             .is_err());
         assert_eq!(batch.layers()[0].name(), "Placement revised");
+        let mut job = crate::WorldLayerValidation::start(
+            &bundle,
+            &layers,
+            vec![
+                crate::WorldLayerEdit::SetEnabled {
+                    id: 1,
+                    enabled: false,
+                },
+                crate::WorldLayerEdit::SetEnabled {
+                    id: 2,
+                    enabled: false,
+                },
+            ],
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let prepared = loop {
+            if let Some(result) = job.poll() {
+                break result.unwrap();
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        assert_eq!(job.progress(), (2, 2));
+        assert_eq!(prepared.layers().resolved().encode().unwrap(), empty);
+        let mut stale = layers.clone();
+        stale.rename(1, "Changed".into()).unwrap();
+        let mut stale_job = crate::WorldLayerValidation::start(
+            &bundle,
+            &layers,
+            vec![crate::WorldLayerEdit::SetEnabled {
+                id: 2,
+                enabled: false,
+            }],
+        )
+        .unwrap();
+        let stale_result = loop {
+            if let Some(result) = stale_job.poll() {
+                break result.unwrap();
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        assert!(stale.commit_prepared(stale_result).is_err());
+        let mut committed = layers.clone();
+        committed.commit_prepared(prepared).unwrap();
+        assert_eq!(committed.resolved().encode().unwrap(), empty);
+        job.join().unwrap();
+        stale_job.join().unwrap();
         assert!(layers.set_enabled(1, false, &bundle).is_err());
         assert!(layers.move_to(2, 0, &bundle).is_err());
         assert!(layers.remove(1, &bundle).is_err());
