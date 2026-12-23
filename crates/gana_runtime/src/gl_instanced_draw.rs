@@ -1,5 +1,6 @@
 //! Instanced indexed drawing using a caller-bound shader.
-use crate::{GlInstanceDevice, GlMeshDevice, InstanceBufferKey};
+use crate::{GlInstanceDevice, GlMeshDevice, InstanceBufferKey, MeshDrawRange, RenderBatch};
+use gana_core::Material;
 use std::{ffi::c_void, marker::PhantomData, rc::Rc};
 
 const ARRAY_BUFFER: u32 = 0x8892;
@@ -23,6 +24,14 @@ pub struct GlDrawApi {
     pub draw_elements_instanced: unsafe extern "system" fn(u32, i32, u32, *const c_void, i32),
     pub front_face: unsafe extern "system" fn(u32),
     pub get_error: unsafe extern "system" fn() -> u32,
+}
+
+/// Work actually submitted, including repeated instances across material ranges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GlDrawStats {
+    pub draw_calls: usize,
+    pub submitted_instances: usize,
+    pub triangles: usize,
 }
 
 /// Reuses a VAO while the mesh and instance buffer names remain unchanged.
@@ -60,6 +69,66 @@ impl GlInstancedDraw {
             configured: None,
             _thread: PhantomData,
         })
+    }
+
+    /// Draw all material ranges for the supplied batches. Missing resources and
+    /// invalid counts are checked before any callback or draw. A callback or
+    /// driver failure may occur after earlier ranges have been submitted.
+    pub fn draw_batches(
+        &mut self,
+        meshes: &GlMeshDevice,
+        instances: &GlInstanceDevice,
+        batches: &[RenderBatch],
+        mut bind_material: impl FnMut(
+            InstanceBufferKey,
+            &MeshDrawRange,
+            Option<Material>,
+        ) -> Result<(), String>,
+    ) -> Result<GlDrawStats, String> {
+        let mut commands = Vec::new();
+        let mut stats = GlDrawStats::default();
+        for (key, batch) in crate::render_batches::keyed_batches(batches) {
+            let count = batch.instances.len();
+            if count == 0 {
+                continue;
+            }
+            let (_, _, ranges) = meshes.buffers(key.mesh).ok_or("Missing mesh buffers")?;
+            let length = instances.length(key).ok_or("Missing instance buffer")?;
+            if count > length || count > i32::MAX as usize {
+                return Err("Instance draw exceeds buffer or GL limit".into());
+            }
+            for (index, range) in ranges.iter().enumerate() {
+                if range.index_count > i32::MAX as usize {
+                    return Err("Index count overflow".into());
+                }
+                if range.index_count == 0 {
+                    continue;
+                }
+                stats.draw_calls = stats
+                    .draw_calls
+                    .checked_add(1)
+                    .ok_or("Draw count overflow")?;
+                stats.submitted_instances = stats
+                    .submitted_instances
+                    .checked_add(count)
+                    .ok_or("Instance count overflow")?;
+                stats.triangles = stats
+                    .triangles
+                    .checked_add(
+                        (range.index_count / 3)
+                            .checked_mul(count)
+                            .ok_or("Triangle count overflow")?,
+                    )
+                    .ok_or("Triangle count overflow")?;
+                commands.push((key, index, count, batch.material));
+            }
+        }
+        for (key, index, count, material) in commands {
+            let (_, _, ranges) = meshes.buffers(key.mesh).ok_or("Missing mesh buffers")?;
+            bind_material(key, &ranges[index], material)?;
+            self.draw(meshes, instances, key, index, count)?;
+        }
+        Ok(stats)
     }
 
     pub fn draw(

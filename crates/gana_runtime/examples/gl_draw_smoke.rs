@@ -1,10 +1,11 @@
 //! Hidden-window OpenGL instanced drawing and pixel readback smoke test.
 #[cfg(windows)]
 mod windows {
-    use gana_core::Mesh;
+    use gana_core::{Affine, Mesh, Transform};
     use gana_runtime::{
-        GlDrawApi, GlInstanceApi, GlInstanceDevice, GlInstancedDraw, GlMeshDevice,
-        InstanceBufferDevice, InstanceBufferKey, MeshDrawData,
+        pack_instance_updates, submit_instance_updates, GlDrawApi, GlInstanceApi, GlInstanceDevice,
+        GlInstancedDraw, GlMeshDevice, InstanceBufferKey, InstanceUploadTracker, MeshDrawData,
+        RenderBatch, RenderInstance,
     };
     use std::ffi::c_void;
     type Handle = *mut c_void;
@@ -273,15 +274,26 @@ mod windows {
             mirrored: false,
             chunk: 0,
         };
-        instances.resize(key, 2)?;
-        let mut payload = Vec::new();
-        for x in [-0.5, 0.5] {
-            payload.extend([
-                1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., x, 0., 0., 1., 1., 0., 0., 0., 1.,
-                0., 0., 0., 1.,
-            ]);
-        }
-        instances.write(key, 0, &payload)?;
+        let batches = vec![RenderBatch {
+            mesh: 1,
+            material: None,
+            mirrored: false,
+            instances: [-0.5, 0.5]
+                .into_iter()
+                .enumerate()
+                .map(|(i, x)| RenderInstance {
+                    object: i as u64,
+                    world: Affine::from_transform(&Transform {
+                        position: [x, 0., 0.],
+                        ..Transform::default()
+                    }),
+                })
+                .collect(),
+        }];
+        let mut tracker = InstanceUploadTracker::default();
+        let updates = tracker.update(&batches);
+        let packed = pack_instance_updates(&batches, &updates)?;
+        submit_instance_updates(&mut instances, &packed)?;
         let mut draw = unsafe { GlInstancedDraw::new(draw_api)? };
         unsafe {
             glViewport(0, 0, 16, 16);
@@ -289,7 +301,21 @@ mod windows {
             glClear(0x4000);
             use_program(program);
         }
-        draw.draw(&meshes, &instances, key, 0, 2)?;
+        let mut bindings = 0;
+        let stats = draw.draw_batches(&meshes, &instances, &batches, |bound, _, _| {
+            if bound != key {
+                return Err("Unexpected draw key".into());
+            }
+            bindings += 1;
+            Ok(())
+        })?;
+        if bindings != 1
+            || stats.draw_calls != 1
+            || stats.submitted_instances != 2
+            || stats.triangles != 2
+        {
+            return Err(format!("Unexpected draw statistics: {stats:?}"));
+        }
         for x in [4, 12] {
             let mut pixel = [0u8; 4];
             unsafe {

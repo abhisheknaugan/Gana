@@ -1567,3 +1567,5 @@ GlInstancedDraw submits indexed material ranges with per-instance transforms. Re
 The Windows WGL draw smoke compiles shaders, renders two instances and reads back their pixels and the gap between them. Run cargo run -p gana_runtime --example gl_draw_smoke on a supported driver.
 
 Upload tracking and packing share batch key generation, including interleaved chunks and mirrored winding.
+
+draw_batches validates resources and counts before issuing draws, binds each material range through a caller callback, and reports submitted work. The WGL smoke now exercises tracked uploads and batch drawing together.
