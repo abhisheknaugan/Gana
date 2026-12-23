@@ -1269,3 +1269,5 @@ Character preview provides a paginated facial target picker with weight adjustme
 MorphAnimation supports immutable weight-key insertion and replacement. Replacement retains cubic tangents; inserted cubic keys use zero tangents.
 
 Keying a facial expression creates a session take with a copied skeletal clip and a keyed morph animation. Shared session morphs are released when their last take is removed.
+
+Morph animation documents store named channels, interpolation and tangents. Loading reorders channels to the destination target names and rejects incompatible rigs.

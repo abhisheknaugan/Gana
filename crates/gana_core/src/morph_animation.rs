@@ -1,4 +1,5 @@
-use crate::Interpolation;
+use crate::{Interpolation, MorphTarget};
+use std::{collections::HashMap, fmt::Write};
 
 #[derive(Clone, Debug)]
 pub struct MorphKey {
@@ -17,6 +18,131 @@ pub struct MorphAnimation {
 }
 
 impl MorphAnimation {
+    pub const MAX_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
+
+    /// Encode a named, rig-independent morph clip with its interpolation and tangents.
+    pub fn encode_for_targets(&self, targets: &[MorphTarget]) -> Result<String, String> {
+        Self::target_indices(targets)?;
+        let valid_name =
+            |s: &str| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control);
+        if targets.len() != self.count
+            || !valid_name(&self.name)
+            || targets.iter().any(|t| !valid_name(&t.name))
+        {
+            return Err("Invalid morph document names or dimensions".into());
+        }
+        let mode = match self.mode {
+            Interpolation::Step => "step",
+            Interpolation::Linear => "linear",
+            Interpolation::Cubic => "cubic",
+        };
+        let mut text = format!(
+            "gana-morph-animation 1\nname\t{}\nmode\t{mode}\n",
+            self.name
+        );
+        for target in targets {
+            writeln!(&mut text, "target\t{}", target.name).unwrap();
+        }
+        for key in &self.keys {
+            write!(&mut text, "key\t{}", key.time).unwrap();
+            for value in key.values.iter().chain(&key.incoming).chain(&key.outgoing) {
+                write!(&mut text, "\t{value}").unwrap();
+            }
+            text.push('\n');
+            if text.len() > Self::MAX_DOCUMENT_BYTES {
+                return Err("Morph document is too large".into());
+            }
+        }
+        Ok(text)
+    }
+
+    fn target_indices(targets: &[MorphTarget]) -> Result<HashMap<&str, usize>, String> {
+        let indices: HashMap<_, _> = targets
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.name.as_str(), i))
+            .collect();
+        if targets.is_empty() || targets.len() > 128 || indices.len() != targets.len() {
+            return Err("Invalid morph targets".into());
+        }
+        Ok(indices)
+    }
+
+    /// Decode by target name, reordering all values and tangents to the destination rig.
+    pub fn decode_for_targets(text: &str, targets: &[MorphTarget]) -> Result<Self, String> {
+        if text.len() > Self::MAX_DOCUMENT_BYTES {
+            return Err("Morph document is too large".into());
+        }
+        let indices = Self::target_indices(targets)?;
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-morph-animation 1") {
+            return Err("Unsupported morph document".into());
+        }
+        let name = lines
+            .next()
+            .and_then(|l| l.strip_prefix("name\t"))
+            .ok_or("Missing morph name")?;
+        if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+            return Err("Invalid morph name".into());
+        }
+        let mode = match lines.next() {
+            Some("mode\tstep") => Interpolation::Step,
+            Some("mode\tlinear") => Interpolation::Linear,
+            Some("mode\tcubic") => Interpolation::Cubic,
+            _ => return Err("Invalid morph interpolation".into()),
+        };
+        let mut order = Vec::with_capacity(targets.len());
+        for _ in targets {
+            let target = lines
+                .next()
+                .and_then(|l| l.strip_prefix("target\t"))
+                .ok_or("Missing morph target")?;
+            let index = *indices
+                .get(target)
+                .ok_or_else(|| format!("Unknown morph target {target}"))?;
+            if order.contains(&index) {
+                return Err("Duplicate morph target".into());
+            }
+            order.push(index);
+        }
+        let count = targets.len();
+        let mut keys = Vec::new();
+        for line in lines {
+            if (keys.len() + 1).saturating_mul(count) > 4_000_000 {
+                return Err("Too many morph keys".into());
+            }
+            let mut fields = line.split('\t');
+            if fields.next() != Some("key") {
+                return Err("Invalid morph key record".into());
+            }
+            let time = fields
+                .next()
+                .ok_or("Missing morph key time")?
+                .parse::<f32>()
+                .map_err(|_| "Invalid morph key time")?;
+            let mut groups = [vec![0.; count], vec![0.; count], vec![0.; count]];
+            for group in &mut groups {
+                for &index in &order {
+                    group[index] = fields
+                        .next()
+                        .ok_or("Missing morph key value")?
+                        .parse()
+                        .map_err(|_| "Invalid morph key value")?;
+                }
+            }
+            if fields.next().is_some() {
+                return Err("Unexpected morph key values".into());
+            }
+            let [values, incoming, outgoing] = groups;
+            keys.push(MorphKey {
+                time,
+                values,
+                incoming,
+                outgoing,
+            });
+        }
+        Self::new(name.into(), mode, keys, count)
+    }
     pub fn new(
         name: String,
         mode: Interpolation,
@@ -124,6 +250,37 @@ impl MorphAnimation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn morph_documents_reorder_named_channels_and_preserve_tangents() {
+        let target = |name: &str| MorphTarget::new(name.into(), 1, vec![]).unwrap();
+        let targets = vec![target("smile"), target("blink")];
+        let reversed = vec![target("blink"), target("smile")];
+        let key = |time, values: Vec<f32>| MorphKey {
+            time,
+            values,
+            incoming: vec![0.1, 0.2],
+            outgoing: vec![0.3, 0.4],
+        };
+        let clip = MorphAnimation::new(
+            "face".into(),
+            Interpolation::Cubic,
+            vec![key(0., vec![0., 0.5]), key(1., vec![1., 0.])],
+            2,
+        )
+        .unwrap();
+        let text = clip.encode_for_targets(&targets).unwrap();
+        let decoded = MorphAnimation::decode_for_targets(&text, &reversed).unwrap();
+        assert_eq!(decoded.keys[0].values, [0.5, 0.]);
+        assert_eq!(decoded.keys[0].outgoing, [0.4, 0.3]);
+        assert_eq!(decoded.mode, Interpolation::Cubic);
+        assert!(
+            MorphAnimation::decode_for_targets(&text, &[target("other"), target("blink")]).is_err()
+        );
+        assert!(
+            MorphAnimation::decode_for_targets(&text.replace("key\t0", "key\tNaN"), &targets)
+                .is_err()
+        );
+    }
     #[test]
     fn weight_keys_insert_replace_and_validate_without_changing_source() {
         let key = |time, value| MorphKey {

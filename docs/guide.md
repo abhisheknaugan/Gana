@@ -394,3 +394,5 @@ Save face and Load face write and read .gana-face expression files. Loaded weigh
 Edit face opens a paginated list of morph targets. Select a target and use - or + to adjust its weight. Reset restores that target's animated weight, and Clear removes all facial overrides. Click Close to dismiss the panel.
 
 After adjusting facial weights, seek to a time and choose Key face take. The new take contains the keyed weights and clears live overrides. This requires a skeletal take. Export clip currently exports skeletal animation only.
+
+Save morph exports the selected take's morph animation as .gana-morph. Load morph creates a session take paired with the selected skeletal animation. Clear live facial overrides before loading or saving. Target names must match.

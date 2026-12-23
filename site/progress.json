@@ -3604,6 +3604,11 @@
         "name": "Facial animation",
         "checks": [
           {
+            "name": "Exchange named morph animation clips",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/character_preview.rs#morph_documents_round_trip_through_preview_takes"
+          },
+          {
             "name": "Key facial expressions into session takes",
             "status": "done",
             "evidence": "crates/gana_editor/src/character_preview.rs#keyed_face_takes_keep_shared_morphs_until_last_removal"

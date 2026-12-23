@@ -4043,6 +4043,14 @@ pub fn draw_character_controls(
     rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
     border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
     label(base, x as f32 + 3., y as f32 + 3., "Key face take", 0.95);
+    for ((x, y, bw, bh), name) in crate::character_preview::morph_file_controls(w, h)
+        .into_iter()
+        .zip(["Save morph", "Load morph"])
+    {
+        rect(x as f32, y as f32, bw as f32, bh as f32, 0.035);
+        border(x as f32, y as f32, bw as f32, bh as f32, 0.4);
+        label(base, x as f32 + 3., y as f32 + 3., name, 0.95);
+    }
     for ((x, y, bw, bh), name) in crate::character_preview::facial_expression_controls(w, h)
         .into_iter()
         .zip(["Save face", "Load face", "Edit face"])
