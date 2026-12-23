@@ -1371,6 +1371,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Instance built-in cubes in shadow passes",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#cube_instance_smoke"
+          },
+          {
             "name": "Instance built-in cubes in the viewport",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#cube_instance_smoke"

@@ -629,7 +629,10 @@ fn shadow_geometry_tiles(
             {
                 return None;
             }
-            let asset = *assets.get(&o.mesh?)?;
+            let asset = match o.mesh {
+                Some(id) => *assets.get(&id)?,
+                None => cube_asset(),
+            };
             if transparent_object(o, Some(asset)) {
                 return None;
             }

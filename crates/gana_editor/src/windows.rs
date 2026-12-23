@@ -6277,9 +6277,10 @@ pub fn run() -> Result<(), String> {
         || std::env::args().any(|a| a == "--instancing-bench");
     let unshadowed_instance_smoke =
         std::env::args().any(|a| a == "--instancing-unshadowed-smoke-test");
-    let shadow_buffer_smoke = std::env::args().any(|a| a == "--shadow-buffer-smoke-test");
-    let material_instance_smoke = std::env::args().any(|a| a == "--instancing-material-smoke-test");
     let cube_instance_smoke = std::env::args().any(|a| a == "--instancing-cube-smoke-test");
+    let shadow_buffer_smoke =
+        std::env::args().any(|a| a == "--shadow-buffer-smoke-test") || cube_instance_smoke;
+    let material_instance_smoke = std::env::args().any(|a| a == "--instancing-material-smoke-test");
     let instance_smoke = uniform_smoke
         || shadow_buffer_smoke
         || material_instance_smoke

@@ -1033,3 +1033,5 @@ Occlusion statistics reset each frame and report the selected source count and s
 Dense static occluders sample at most 2048 triangles per source. Missing coverage remains visible.
 
 Built-in cubes share a cached face-normal mesh for opaque instanced viewport draws. Individual drawing remains available as a fallback.
+
+Opaque built-in cubes also share instanced shadow submissions.
