@@ -1,11 +1,15 @@
 //! Hidden-window OpenGL instanced drawing and pixel readback smoke test.
 #[cfg(windows)]
 mod windows {
-    use gana_core::{Affine, Mesh, Transform};
+    use gana_core::{
+        Affine, HeightField, Mesh, MeshAsset, Scene, SceneObject, TerrainAsset, Transform,
+        VegetationLod, VegetationMeshBinding, VegetationProfile, VegetationSettings,
+        VegetationSpecies,
+    };
     use gana_runtime::{
         pack_instance_updates, submit_instance_updates, GlDrawApi, GlInstanceApi, GlInstanceDevice,
-        GlInstancedDraw, GlMeshDevice, InstanceBufferDevice, InstanceBufferKey,
-        InstanceUploadTracker, MeshDrawData, RenderBatch, RenderInstance,
+        GlInstancedDraw, GlMeshDevice, GlVegetationRenderer, InstanceBufferDevice,
+        InstanceBufferKey, InstanceUploadTracker, MeshDrawData, RenderBatch, RenderInstance,
     };
     use std::ffi::c_void;
     type Handle = *mut c_void;
@@ -110,8 +114,8 @@ mod windows {
                 0x80000000,
                 0,
                 0,
-                16,
-                16,
+                128,
+                128,
                 nil,
                 nil,
                 nil,
@@ -229,8 +233,13 @@ mod windows {
         );
         let use_program = proc!("glUseProgram", unsafe extern "system" fn(u32));
         let delete_program = proc!("glDeleteProgram", unsafe extern "system" fn(u32));
+        let uniform_location = proc!(
+            "glGetUniformLocation",
+            unsafe extern "system" fn(u32, *const u8) -> i32
+        );
+        let uniform_int = proc!("glUniform1i", unsafe extern "system" fn(i32, i32));
         let sources: [(u32, &[u8]); 2] = [
-            (0x8b31, b"#version 330\nlayout(location=0) in vec3 p; layout(location=3) in mat4 model; void main(){gl_Position=model*vec4(p,1);}"),
+            (0x8b31, b"#version 330\nlayout(location=0) in vec3 p; layout(location=3) in mat4 model; uniform int mode; void main(){vec4 w=model*vec4(p,1); gl_Position=mode==1?vec4(w.x*0.08,w.z*0.08,0,1):w;}"),
             (0x8b30, b"#version 330\nout vec4 color; void main(){color=vec4(1,0,0,1);}"),
         ];
         let program = unsafe { create_program() };
@@ -368,6 +377,83 @@ mod windows {
                 return Err(format!("Replacement draw failed at {x}: {pixel:?}"));
             }
         }
+        // Exercise saved scene streaming, mesh sync, instance upload and drawing.
+        let mut scene = Scene::default();
+        let field = HeightField::flat(65, 65, 1., 4.)?;
+        let terrain = scene.add_asset(MeshAsset::new("terrain".into(), field.to_mesh()?)?)?;
+        scene.terrains.push(TerrainAsset {
+            mesh: terrain,
+            field,
+        });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(terrain),
+            material: None,
+            name: "terrain".into(),
+            transform: Transform::default(),
+        });
+        let tree = Mesh::new(
+            vec![[-0.7, 0., -0.7], [0.7, 0., -0.7], [0., 0., 0.7]],
+            vec![[0, 1, 2]],
+        )?;
+        let tree = scene.add_asset(MeshAsset::new("tree".into(), tree)?)?;
+        scene.vegetation_profile = Some(VegetationProfile::new(
+            VegetationSettings {
+                spacing: 2.,
+                density: 1.,
+                max_slope_degrees: 45.,
+                seed: 7,
+            },
+            vec![VegetationSpecies {
+                id: 1,
+                weight: 1.,
+                scale: [1., 1.],
+            }],
+            VegetationLod::new(5., 10., 20., 0.5, 3)?,
+        )?);
+        scene.vegetation_mesh_bindings.push(VegetationMeshBinding {
+            species: 1,
+            mesh: tree,
+        });
+        let mut session = gana_runtime::PlaySession::new(&scene, [0.; 3])?;
+        let mut vegetation =
+            unsafe { GlVegetationRenderer::new(api, draw_api, 1_000_000, 1_000_000)? };
+        unsafe {
+            let location = uniform_location(program, c"mode".as_ptr().cast());
+            if location < 0 {
+                return Err("Missing shader mode".into());
+            }
+            uniform_int(location, 1);
+            glViewport(0, 0, 128, 128);
+            glClear(0x4000);
+        }
+        let first = vegetation
+            .render(&mut session, &[[0., 0.]], |_, _| 1., |_, _, _| Ok(()))?
+            .ok_or("Missing vegetation")?;
+        if first.meshes.uploaded != 1 || first.draws.triangles == 0 {
+            return Err(format!("No vegetation drawn: {first:?}"));
+        }
+        let mut pixels = vec![0u8; 128 * 128 * 4];
+        unsafe {
+            glReadPixels(0, 0, 128, 128, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+        }
+        if !pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[0] > 200 && p[1] < 20)
+        {
+            return Err("No vegetation pixels".into());
+        }
+        let next = vegetation
+            .render(&mut session, &[[0., 0.]], |_, _| 1., |_, _, _| Ok(()))?
+            .ok_or("Missing vegetation")?;
+        if next.meshes.uploaded != 0 || next.meshes.reused == 0 {
+            return Err("Vegetation mesh was not reused".into());
+        }
+        vegetation.release()?;
+        drop(vegetation);
         unsafe {
             use_program(0);
             delete_program(program);

@@ -1441,6 +1441,11 @@
         "name": "GPU instancing",
         "checks": [
           {
+            "name": "Verify saved vegetation draws in a Windows GL context",
+            "status": "done",
+            "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"
+          },
+          {
             "name": "Present saved vegetation through the runtime OpenGL renderer",
             "status": "done",
             "evidence": "crates/gana_runtime/src/gl_vegetation_renderer.rs#GlVegetationRenderer"

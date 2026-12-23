@@ -1581,3 +1581,5 @@ PlaySession can build vegetation presentation batches without advancing a device
 InstancePresentation owns one device and its upload history. Failed writes force a resync and release can be retried.
 
 GlVegetationRenderer owns mesh and instance resources, prepares session vegetation, uploads changed data and draws material ranges. Shader and texture binding are supplied by the caller.
+
+The WGL draw smoke now creates a saved vegetation scene, renders it through GlVegetationRenderer, checks pixels and verifies mesh reuse on the next frame.
