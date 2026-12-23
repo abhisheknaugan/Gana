@@ -45,6 +45,19 @@ class BudgetTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_budget(self.profile, "test", [bad, *samples[1:]])
 
+    def test_rejects_duplicate_aggregated_or_mislabeled_runs(self):
+        paths = [self.sample(i) for i in (1, 2, 3)]
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            check_budget(self.profile, "test", [paths[0], paths[0], paths[1]])
+        for key, value in (("machine", "other"), ("sample_count", 3)):
+            data = json.loads(paths[0].read_text(encoding="utf-8-sig"))
+            data[key] = value
+            paths[0].write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                check_budget(self.profile, "test", paths)
+            del data[key]
+            paths[0].write_text(json.dumps(data), encoding="utf-8")
+
     def test_reads_real_profile(self):
         path = Path(__file__).resolve().parents[1] / "benchmarks/windows-ryzen7900x-world.json"
         self.assertEqual(read_budget(path)["minimum_runs"], 3)

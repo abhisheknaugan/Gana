@@ -30,11 +30,20 @@ def read_budget(path):
 def check_budget(profile, machine, samples):
     if machine != profile["machine"]:
         raise ValueError("Machine label does not match the budget profile")
+    paths = [Path(sample).resolve() for sample in samples]
+    if len(set(paths)) != len(paths):
+        raise ValueError("Duplicate benchmark sample path")
     if len(samples) < profile["minimum_runs"]:
         raise ValueError("Insufficient benchmark runs")
     values = {name: [] for name in profile["metrics"]}
     for sample in samples:
         data = json.loads(Path(sample).read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict):
+            raise ValueError(f"Invalid benchmark sample: {sample}")
+        if "machine" in data and data["machine"] != machine:
+            raise ValueError(f"Machine label differs: {sample}")
+        if "sample_count" in data:
+            raise ValueError(f"Expected individual benchmark run: {sample}")
         if data.get("workload") != profile["workload"]:
             raise ValueError(f"Workload differs: {sample}")
         metrics = data.get("metrics")
