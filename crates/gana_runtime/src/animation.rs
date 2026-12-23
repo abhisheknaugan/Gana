@@ -1,3 +1,4 @@
+use crate::{root_motion, RootMotion};
 use gana_core::{AnimationClip, AnimationEvent, JointPose, Skeleton};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +90,40 @@ impl AnimationPlayer {
         skeleton: &Skeleton,
     ) -> Result<Vec<JointPose>, String> {
         clip.sample(skeleton, self.time as f32)
+    }
+
+    /// Advance playback and return rigid root displacement and crossed events.
+    /// The player is unchanged if either extraction or event traversal fails.
+    pub fn advance_with_root_motion(
+        &mut self,
+        elapsed: f64,
+        clip: &AnimationClip,
+        skeleton: &Skeleton,
+        root: usize,
+    ) -> Result<(RootMotion, Vec<AnimationEvent>), String> {
+        if !elapsed.is_finite() || elapsed < 0. {
+            return Err("Invalid elapsed time".into());
+        }
+        let end = if self.playing {
+            self.time + elapsed * self.speed
+        } else {
+            self.time
+        };
+        if !end.is_finite() {
+            return Err("Playback time overflow".into());
+        }
+        let motion = root_motion(
+            clip,
+            skeleton,
+            root,
+            self.time,
+            end,
+            self.mode == PlaybackMode::Loop,
+        )?;
+        let mut next = self.clone();
+        let events = next.advance_with_events(elapsed, clip)?;
+        *self = next;
+        Ok((motion, events))
     }
 
     /// Advance and return events crossed in playback order. The departure
@@ -215,6 +250,57 @@ mod tests {
         )
         .unwrap();
         AnimationClip::new("test".into(), 1, vec![t]).unwrap()
+    }
+    #[test]
+    fn root_motion_advances_with_events_and_rolls_back_on_error() {
+        use gana_core::{AnimationEvent, Joint};
+        let rig = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        let clip = clip()
+            .with_events(vec![AnimationEvent {
+                time: 0.5,
+                name: "step".into(),
+            }])
+            .unwrap();
+        let mut player = AnimationPlayer::default();
+        player.seek(1.5, &clip).unwrap();
+        let (motion, events) = player.advance_with_root_motion(1., &clip, &rig, 0).unwrap();
+        assert_eq!(motion.translation, [1., 0., 0.]);
+        assert_eq!(events[0].name, "step");
+        assert_eq!(player.time(), 0.5);
+        assert!(player.advance_with_root_motion(1., &clip, &rig, 1).is_err());
+        assert_eq!(player.time(), 0.5);
+        player.set_speed(-1.).unwrap();
+        let (reverse, _) = player.advance_with_root_motion(1., &clip, &rig, 0).unwrap();
+        assert_eq!(reverse.translation, [-1., 0., 0.]);
+        player.set_playing(false);
+        let (paused, events) = player.advance_with_root_motion(1., &clip, &rig, 0).unwrap();
+        assert_eq!(paused.translation, [0.; 3]);
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn once_root_motion_stops_at_the_clip_endpoint() {
+        let rig = Skeleton::new(vec![gana_core::Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        let clip = clip();
+        let mut player = AnimationPlayer::default();
+        player.set_mode(PlaybackMode::Once);
+        player.seek(1.5, &clip).unwrap();
+        let (motion, _) = player
+            .advance_with_root_motion(10., &clip, &rig, 0)
+            .unwrap();
+        assert_eq!(motion.translation, [0.5, 0., 0.]);
+        assert_eq!(player.time(), 2.);
+        assert!(!player.playing());
     }
     #[test]
     fn events_follow_loops_and_reverse_without_duplicate_endpoints() {

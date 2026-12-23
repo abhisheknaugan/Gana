@@ -3151,6 +3151,11 @@
         "name": "Root motion",
         "checks": [
           {
+            "name": "Playback returns root motion and events atomically",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/animation.rs#root_motion_advances_with_events_and_rolls_back_on_error"
+          },
+          {
             "name": "Root motion samples only the requested joint",
             "status": "done",
             "evidence": "crates/gana_core/src/animation.rs#joint_sampling_matches_full_pose_and_validates_inputs"

@@ -1071,3 +1071,5 @@ The Windows editor requests repaint frames while adaptive resolution or viewport
 Animation state machines can opt individual transitions into normalized phase synchronization. The destination starts at the source phase mapped to its own duration. Seeking does not replay skipped events. Synchronization is disabled by default.
 
 Root motion samples the requested local joint without allocating a full skeleton pose. Joint sampling scans the clip tracks and uses the same interpolation as full-pose sampling. A manual release benchmark is available with `cargo test --release -p gana_core joint_sampling_benchmark -- --ignored --nocapture`.
+
+AnimationPlayer::advance_with_root_motion returns rigid displacement and crossed events together. Looping, reverse playback and once-mode endpoints are supported. Failed extraction leaves playback unchanged.
