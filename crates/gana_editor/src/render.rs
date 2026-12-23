@@ -2318,6 +2318,14 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             &format!("Scene transforms invalid: {error}"),
             1.,
         );
+    } else if adaptive {
+        let label_text = crate::adaptive_resolution::preview_label(
+            crate::gpu_timing::status(),
+            post.render_scale,
+            e.adaptive_target,
+            target.3,
+        );
+        label(base, vx as f32 + 14., TOP as f32 + 25., &label_text, 0.75);
     }
     let x = geometry.panel_x.or(geometry.inspector_x).unwrap_or(0) as f32;
     let bottom = (h - BOTTOM) as f32;

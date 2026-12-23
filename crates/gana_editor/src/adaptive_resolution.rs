@@ -27,6 +27,28 @@ impl AdaptiveTarget {
     }
 }
 
+pub fn preview_label(
+    status: crate::gpu_timing::Status,
+    scale: f32,
+    target: AdaptiveTarget,
+    fallback: bool,
+) -> String {
+    if fallback {
+        return "Adaptive resolution / render target unavailable".into();
+    }
+    match status {
+        crate::gpu_timing::Status::Unavailable => {
+            "Adaptive resolution / GPU timing unavailable".into()
+        }
+        crate::gpu_timing::Status::Pending => "Adaptive resolution / waiting for GPU timing".into(),
+        crate::gpu_timing::Status::Ready(_) => format!(
+            "Adaptive resolution / {:.0}% / {} FPS target",
+            scale * 100.,
+            target.fps()
+        ),
+    }
+}
+
 #[derive(Default)]
 pub struct AdaptivePreview {
     controller: Option<DynamicResolution>,
@@ -140,6 +162,29 @@ mod tests {
         assert_eq!(
             preview.resolve(1., [800, 600], AdaptiveTarget::Fps60, None),
             1.
+        );
+    }
+
+    #[test]
+    fn preview_labels_explain_missing_measurements_and_targets() {
+        use crate::gpu_timing::{GpuSample, Status};
+        assert!(
+            preview_label(Status::Unavailable, 1., AdaptiveTarget::Fps60, false)
+                .contains("GPU timing unavailable")
+        );
+        assert!(
+            preview_label(Status::Pending, 1., AdaptiveTarget::Fps60, false).contains("waiting")
+        );
+        assert!(preview_label(
+            Status::Ready(GpuSample::default()),
+            0.75,
+            AdaptiveTarget::Fps30,
+            false
+        )
+        .contains("75% / 30 FPS"));
+        assert!(
+            preview_label(Status::Pending, 1., AdaptiveTarget::Fps60, true)
+                .contains("render target unavailable")
         );
     }
 }

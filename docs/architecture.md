@@ -1063,3 +1063,5 @@ Hierarchy validation identifies duplicate IDs, missing parents, cycle members an
 The Windows editor offers session-only adaptive viewport resolution. It uses completed GPU world and post timings once per sample, targeting 16.67 ms with a 0.5 minimum and the authored render scale as its ceiling. Resizing resets the controller. Unsupported GPU timing leaves the authored scale unchanged. Exported players do not use this preview.
 
 The editor adaptive preview can target 30, 60 or 120 FPS. Changing the target resets timing history. These are GPU budgets and do not guarantee the requested game frame rate.
+
+The viewport shows the adaptive scale and FPS target, or reports missing GPU timing or render-target support. This status is visible even when the diagnostics overlay is off.
