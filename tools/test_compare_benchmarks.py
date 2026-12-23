@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +9,21 @@ from compare_benchmarks import check_workload, compare, read_metrics, workload_s
 
 
 class BenchmarkComparisonTests(unittest.TestCase):
+    def test_json_report_preserves_regression_exit_code(self):
+        with tempfile.TemporaryDirectory() as root:
+            paths = [Path(root) / (str(i) + ".json") for i in range(2)]
+            for path, value in zip(paths, (10, 12)):
+                path.write_text(json.dumps({"workload": {"size": 1}, "metrics": {
+                    "time": {"value": value, "unit": "ms", "direction": "lower"}
+                }}), encoding="utf-8")
+            command = [sys.executable, str(Path(__file__).with_name("compare_benchmarks.py")),
+                       *map(str, paths), "--json"]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            report = json.loads(result.stdout)
+            self.assertTrue(report["regression"])
+            self.assertEqual(report["metrics"][0]["candidate"], 12)
+
     def test_directions_and_tolerance(self):
         baseline = {"time": (100, "ms", "lower"), "rate": (100, "fps", "higher")}
         candidate = {"time": (106, "ms", "lower"), "rate": (96, "fps", "higher")}

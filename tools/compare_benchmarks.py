@@ -79,6 +79,7 @@ def main():
     parser.add_argument("candidate")
     parser.add_argument("--relative", type=float, default=0.05)
     parser.add_argument("--absolute", type=float, default=0.0)
+    parser.add_argument("--json", action="store_true", help="Emit a machine-readable report")
     args = parser.parse_args()
     try:
         check_workload(args.baseline, args.candidate)
@@ -86,8 +87,13 @@ def main():
                        args.relative, args.absolute)
     except (OSError, ValueError, TypeError) as error:
         parser.exit(2, f"Error: {error}\n")
-    for name, old, new, unit, failed in rows:
-        print(f"{'regression' if failed else 'ok'} {name}: {old:g} -> {new:g} {unit}")
+    if args.json:
+        report = [{"name": name, "baseline": old, "candidate": new, "unit": unit,
+                   "regression": failed} for name, old, new, unit, failed in rows]
+        print(json.dumps({"metrics": report, "regression": any(row[-1] for row in rows)}, sort_keys=True))
+    else:
+        for name, old, new, unit, failed in rows:
+            print(f"{'regression' if failed else 'ok'} {name}: {old:g} -> {new:g} {unit}")
     return int(any(row[-1] for row in rows))
 
 
