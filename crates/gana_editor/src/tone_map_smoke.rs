@@ -25,6 +25,87 @@ macro_rules! gl {
     };
 }
 
+unsafe fn sentinel_program() -> Result<u32, String> {
+    type CreateShader = unsafe extern "system" fn(u32) -> u32;
+    type ShaderSource = unsafe extern "system" fn(u32, i32, *const *const u8, *const i32);
+    type CompileShader = unsafe extern "system" fn(u32);
+    type ShaderIv = unsafe extern "system" fn(u32, u32, *mut i32);
+    type DeleteShader = unsafe extern "system" fn(u32);
+    type CreateProgram = unsafe extern "system" fn() -> u32;
+    type AttachShader = unsafe extern "system" fn(u32, u32);
+    type LinkProgram = unsafe extern "system" fn(u32);
+    type ProgramIv = unsafe extern "system" fn(u32, u32, *mut i32);
+    type DeleteProgram = unsafe extern "system" fn(u32);
+    let create_shader = unsafe { load::<CreateShader>(b"glCreateShader\0")? };
+    let shader_source = unsafe { load::<ShaderSource>(b"glShaderSource\0")? };
+    let compile_shader = unsafe { load::<CompileShader>(b"glCompileShader\0")? };
+    let get_shader_iv = unsafe { load::<ShaderIv>(b"glGetShaderiv\0")? };
+    let delete_shader = unsafe { load::<DeleteShader>(b"glDeleteShader\0")? };
+    let create_program = unsafe { load::<CreateProgram>(b"glCreateProgram\0")? };
+    let attach_shader = unsafe { load::<AttachShader>(b"glAttachShader\0")? };
+    let link_program = unsafe { load::<LinkProgram>(b"glLinkProgram\0")? };
+    let get_program_iv = unsafe { load::<ProgramIv>(b"glGetProgramiv\0")? };
+    let delete_program = unsafe { load::<DeleteProgram>(b"glDeleteProgram\0")? };
+
+    let sources = [
+        (
+            0x8b31,
+            b"#version 330 core\nvoid main(){gl_Position=vec4(0.0);}".as_slice(),
+        ),
+        (
+            0x8b30,
+            b"#version 330 core\nout vec4 color; void main(){color=vec4(1.0);}".as_slice(),
+        ),
+    ];
+    let mut shaders = [0; 2];
+    for (index, (kind, source)) in sources.into_iter().enumerate() {
+        shaders[index] = unsafe { create_shader(kind) };
+        if shaders[index] == 0 {
+            for shader in shaders.into_iter().filter(|shader| *shader != 0) {
+                unsafe { delete_shader(shader) };
+            }
+            return Err("Could not create GPU state sentinel shader".into());
+        }
+        let source_ptr = source.as_ptr();
+        let source_len = source.len() as i32;
+        unsafe {
+            shader_source(shaders[index], 1, &source_ptr, &source_len);
+            compile_shader(shaders[index]);
+        }
+        let mut compiled = 0;
+        unsafe { get_shader_iv(shaders[index], 0x8b81, &mut compiled) };
+        if compiled == 0 {
+            for shader in shaders.into_iter().filter(|shader| *shader != 0) {
+                unsafe { delete_shader(shader) };
+            }
+            return Err("Could not compile GPU state sentinel shader".into());
+        }
+    }
+    let program = unsafe { create_program() };
+    if program == 0 {
+        for shader in shaders {
+            unsafe { delete_shader(shader) };
+        }
+        return Err("Could not create GPU state sentinel program".into());
+    }
+    unsafe {
+        for shader in shaders {
+            attach_shader(program, shader);
+        }
+        link_program(program);
+        for shader in shaders {
+            delete_shader(shader);
+        }
+    }
+    let mut linked = 0;
+    unsafe { get_program_iv(program, 0x8b82, &mut linked) };
+    if linked == 0 {
+        unsafe { delete_program(program) };
+        return Err("Could not link GPU state sentinel program".into());
+    }
+    Ok(program)
+}
+
 unsafe fn apis() -> Result<(GlHdrTargetApi, GlToneMapApi), String> {
     type Gen = unsafe extern "system" fn(i32, *mut u32);
     type Delete = unsafe extern "system" fn(i32, *const u32);
@@ -128,16 +209,21 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     type BindName = unsafe extern "system" fn(u32);
     type DeleteNames = unsafe extern "system" fn(i32, *const u32);
     type ActiveTexture = unsafe extern "system" fn(u32);
+    type UseProgram = unsafe extern "system" fn(u32);
     let gen_vaos = unsafe { load::<GenNames>(b"glGenVertexArrays\0")? };
     let bind_vao = unsafe { load::<BindName>(b"glBindVertexArray\0")? };
     let delete_vaos = unsafe { load::<DeleteNames>(b"glDeleteVertexArrays\0")? };
     let active_texture = unsafe { load::<ActiveTexture>(b"glActiveTexture\0")? };
+    let use_program = unsafe { load::<UseProgram>(b"glUseProgram\0")? };
+    let sentinel_program = unsafe { sentinel_program()? };
     let mut sentinel_vao = 0;
     let mut sentinel_texture = 0;
-    let (mut original_active_texture, mut original_vao, mut original_texture) = (0, 0, 0);
+    let (mut original_active_texture, mut original_vao, mut original_texture, mut original_program) =
+        (0, 0, 0, 0);
     unsafe {
         crate::native::glGetIntegerv(0x84e0, &mut original_active_texture);
         crate::native::glGetIntegerv(0x85b5, &mut original_vao);
+        crate::native::glGetIntegerv(0x8b8d, &mut original_program);
         active_texture(0x84c0);
         crate::native::glGetIntegerv(0x8069, &mut original_texture);
         gen_vaos(1, &mut sentinel_vao);
@@ -145,6 +231,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
         crate::native::glBindTexture(0x0de1, sentinel_texture);
         active_texture(0x84c3);
         bind_vao(sentinel_vao);
+        use_program(sentinel_program);
     }
     if sentinel_vao == 0 || sentinel_texture == 0 {
         return Err("Could not create GPU state sentinels".into());
@@ -161,6 +248,13 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
         ([0.15_f32, 0.35, 0.7], 1.0, false),
     ];
     let mut results = Vec::new();
+    let sample_points = [
+        (1, 1),
+        (width - 2, 1),
+        (1, height - 2),
+        (width - 2, height - 2),
+        (pixel_x, pixel_y),
+    ];
     for (hdr, exposure, encode_srgb) in cases {
         target.begin()?;
         let clear = [hdr[0], hdr[1], hdr[2], 1.0];
@@ -181,9 +275,11 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
         let mut active_after = 0;
         let mut vao_after = 0;
         let mut texture_after = 0;
+        let mut program_after = 0;
         unsafe {
             crate::native::glGetIntegerv(0x84e0, &mut active_after);
             crate::native::glGetIntegerv(0x85b5, &mut vao_after);
+            crate::native::glGetIntegerv(0x8b8d, &mut program_after);
             active_texture(0x84c0);
             crate::native::glGetIntegerv(0x8069, &mut texture_after);
             active_texture(active_after as u32);
@@ -191,24 +287,21 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
         let restored = restored
             && active_after == 0x84c3
             && vao_after == sentinel_vao as i32
-            && texture_after == sentinel_texture as i32;
+            && texture_after == sentinel_texture as i32
+            && program_after == sentinel_program as i32;
         unsafe {
             crate::native::glDisable(0x0b71);
             crate::native::glDisable(0x0be2);
             crate::native::glDisable(0x0c11);
         }
         unsafe { glFinish() };
-        let mut pixel = [0_u8; 4];
-        unsafe {
-            glReadPixels(
-                pixel_x,
-                pixel_y,
-                1,
-                1,
-                0x1908,
-                0x1401,
-                pixel.as_mut_ptr().cast(),
-            );
+        let mut pixels = Vec::with_capacity(sample_points.len());
+        for (x, y) in sample_points {
+            let mut pixel = [0_u8; 4];
+            unsafe {
+                glReadPixels(x, y, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+            }
+            pixels.push(pixel);
         }
         let expected = if encode_srgb {
             tone.map_srgb(hdr)?
@@ -216,13 +309,17 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
             tone.map_linear(hdr)?
         };
         let error = unsafe { glGetError() };
-        let matches = pixel[..3]
-            .iter()
-            .zip(expected)
-            .all(|(actual, reference)| actual.abs_diff(expected_byte(reference)) <= 3);
+        let matches = pixels.iter().all(|pixel| {
+            pixel[..3]
+                .iter()
+                .zip(expected)
+                .all(|(actual, reference)| actual.abs_diff(expected_byte(reference)) <= 3)
+                && pixel[3] == 255
+        });
+        let pixel = pixels[4];
         println!(
-            "Runtime GPU tone-map -- exposure {exposure:+.1} EV, sRGB encoding {encode_srgb}, pixel {pixel:?}, expected {:?}, GL error 0x{error:04x}",
-            expected.map(expected_byte)
+            "Runtime GPU tone-map -- exposure {exposure:+.1} EV, sRGB encoding {encode_srgb}, 5/5 coverage pixels, center {pixel:?}, expected {:?}, GL error 0x{error:04x}",
+            [expected[0], expected[1], expected[2], 1.0].map(expected_byte)
         );
         if error != 0 || !matches || !restored {
             return Err("Runtime GPU tone-map output or GL state differs from reference".into());
@@ -240,8 +337,12 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
         crate::native::glBindTexture(0x0de1, original_texture as u32);
         active_texture(original_active_texture as u32);
         bind_vao(original_vao as u32);
+        use_program(original_program as u32);
         crate::native::glDeleteTextures(1, &sentinel_texture);
         delete_vaos(1, &sentinel_vao);
+        let delete_program: unsafe extern "system" fn(u32) =
+            load::<unsafe extern "system" fn(u32)>(b"glDeleteProgram\0")?;
+        delete_program(sentinel_program);
     }
     Ok(())
 }
