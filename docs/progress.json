@@ -3048,6 +3048,16 @@
               "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#serialized_rigid_preview_replays_across_frame_schedules"
             },
           {
+            "name": "Apply accumulated rigid forces and torques per tick",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#preview_force_controls_wait_for_a_tick"
+          },
+          {
+            "name": "Count rigid solver work per step",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#step_stats_count_candidates_and_solver_work"
+          },
+          {
             "name": "Preserve preview and clock on failed frames",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#failed_frame_preserves_clock_and_preview"

@@ -6,8 +6,12 @@ This document describes the intended architecture. The current implementation is
 
 ## System boundaries
 
-The experimental `SceneRigidBoxes` adapter exposes dynamic velocity and angular
-impulse controls through the rigid-box world. Fixed bodies reject modifications.
+The experimental `SceneRigidBoxes` adapter exposes dynamic velocity, impulse,
+force and torque controls through the rigid-box world. Fixed bodies reject
+modifications. Forces accumulate until the next successful nonzero simulation
+step and are applied across its substeps. A frame without a fixed tick leaves
+them queued. Continuous forces must be submitted again for each tick.
+Optional step counters report broad-phase candidates and repeated contact solves.
 
 | Area | Responsibilities |
 | --- | --- |

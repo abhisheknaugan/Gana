@@ -135,6 +135,16 @@ pub struct RigidKineticEnergy {
     pub angular: f64,
 }
 
+/// Work performed by a successful discrete world step. Counts are summed over
+/// substeps; contact solves also include repeated solver iterations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RigidStepStats {
+    pub substeps: usize,
+    pub candidate_pairs: usize,
+    pub manifold_solves: usize,
+    pub contact_point_solves: usize,
+}
+
 impl RigidKineticEnergy {
     pub fn total(self) -> f64 {
         self.linear + self.angular
@@ -1693,7 +1703,8 @@ impl RigidBoxWorld {
         pairs
     }
 
-    fn substep(&mut self, dt: f32) -> Result<(), String> {
+    fn substep(&mut self, dt: f32, stats: &mut RigidStepStats) -> Result<(), String> {
+        stats.substeps += 1;
         for entry in &mut self.bodies {
             if !entry.fixed {
                 let acceleration = add(self.gravity, scale(entry.force, 1. / entry.body.mass));
@@ -1705,6 +1716,7 @@ impl RigidBoxWorld {
             }
         }
         let pairs = self.candidates();
+        stats.candidate_pairs += pairs.len();
         for _ in 0..4 {
             for &(i, j) in &pairs {
                 let (left, right) = self.bodies.split_at_mut(j);
@@ -1713,6 +1725,8 @@ impl RigidBoxWorld {
                 let Some(manifold) = a.body.manifold(&b.body) else {
                     continue;
                 };
+                stats.manifold_solves += 1;
+                stats.contact_point_solves += manifold.points.len();
                 let restitution = a.material.restitution.min(b.material.restitution);
                 let friction = a.material.friction.min(b.material.friction);
                 for point in manifold.points {
@@ -1765,29 +1779,60 @@ impl RigidBoxWorld {
     /// Advance up to 0.1 seconds using bounded substeps. Discrete contacts can
     /// tunnel at high speed. On failure the original world is unchanged.
     pub fn step(&mut self, dt: f32) -> Result<(), String> {
+        self.step_with_stats(dt).map(|_| ())
+    }
+
+    /// Advance atomically and return deterministic solver work counters.
+    pub fn step_with_stats(&mut self, dt: f32) -> Result<RigidStepStats, String> {
         if !(0. ..=0.1).contains(&dt) {
             return Err("Invalid rigid world timestep".into());
         }
         if dt == 0. {
-            return Ok(());
+            return Ok(RigidStepStats::default());
         }
         let steps = (dt * 120.).ceil().max(1.) as usize;
         let mut next = self.clone();
+        let mut stats = RigidStepStats::default();
         for _ in 0..steps {
-            next.substep(dt / steps as f32)?;
+            next.substep(dt / steps as f32, &mut stats)?;
         }
         for entry in &mut next.bodies {
             entry.force = [0.; 3];
             entry.torque = [0.; 3];
         }
         *self = next;
-        Ok(())
+        Ok(stats)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn step_stats_count_candidates_and_solver_work() {
+        let mut world = RigidBoxWorld::default();
+        world.set_gravity([0.; 3]).unwrap();
+        let body = RigidBox::new([0.; 3], [1.; 3], 3., Rotation::default()).unwrap();
+        world
+            .insert(1, body.clone(), false, RigidBoxMaterial::default())
+            .unwrap();
+        world
+            .insert(2, body, true, RigidBoxMaterial::default())
+            .unwrap();
+        assert_eq!(
+            world.step_with_stats(0.).unwrap(),
+            RigidStepStats::default()
+        );
+        let stats = world.step_with_stats(0.001).unwrap();
+        assert_eq!(stats.substeps, 1);
+        assert_eq!(stats.candidate_pairs, 1);
+        assert_eq!(stats.manifold_solves, 4);
+        assert!(stats.contact_point_solves >= stats.manifold_solves);
+        let before = world.state_fingerprint();
+        assert!(world.step_with_stats(-1.).is_err());
+        assert_eq!(world.state_fingerprint(), before);
+    }
 
     #[test]
     fn accumulated_forces_act_for_one_complete_step() {

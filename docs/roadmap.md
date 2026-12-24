@@ -629,3 +629,7 @@ Rigid worlds expose an exact-bit state fingerprint for same-build replay checks.
 It includes body properties, motion, materials and gravity.
 An acceptance test reloads a serialized scene and compares rigid previews after
 180 fixed ticks under two frame schedules. Cross-platform parity remains open.
+
+The experimental rigid preview queues world-space forces and torques until the
+next successful simulation tick. Step counters expose candidate pairs and solver
+work. Neither capability changes the default play solver.

@@ -1,6 +1,6 @@
 //! Opt-in adapter for testing the discrete rigid-box world with scene colliders.
 
-use crate::{FixedClock, RigidBox, RigidBoxMaterial, RigidBoxWorld, StepPlan};
+use crate::{FixedClock, RigidBox, RigidBoxMaterial, RigidBoxWorld, RigidStepStats, StepPlan};
 use gana_core::{Affine, JointPose, Rotation, Scene, Transform};
 use std::collections::{BTreeMap, HashMap};
 
@@ -73,8 +73,13 @@ impl SceneRigidBoxes {
     }
 
     pub fn step(&mut self, dt: f32) -> Result<(), String> {
+        self.step_with_stats(dt).map(|_| ())
+    }
+
+    /// Step the preview and report solver work. Failed steps preserve pose history.
+    pub fn step_with_stats(&mut self, dt: f32) -> Result<RigidStepStats, String> {
         if dt == 0. {
-            return Ok(());
+            return Ok(RigidStepStats::default());
         }
         let previous = self
             .dynamic_scales
@@ -84,9 +89,9 @@ impl SceneRigidBoxes {
                 Ok((id, (body.position(), body.rotation())))
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
-        self.world.step(dt)?;
+        let stats = self.world.step_with_stats(dt)?;
         self.previous = previous;
-        Ok(())
+        Ok(stats)
     }
 
     /// Run the clock's fixed steps atomically and return its render alpha.
@@ -134,6 +139,28 @@ impl SceneRigidBoxes {
 
     pub fn apply_angular_impulse(&mut self, id: u64, impulse: [f32; 3]) -> Result<(), String> {
         self.world.apply_body_angular_impulse(id, impulse)
+    }
+
+    /// Queue a world-space force for the next nonzero simulation tick.
+    pub fn apply_force(&mut self, id: u64, force: [f32; 3]) -> Result<(), String> {
+        self.world.apply_force(id, force)
+    }
+
+    pub fn apply_torque(&mut self, id: u64, torque: [f32; 3]) -> Result<(), String> {
+        self.world.apply_torque(id, torque)
+    }
+
+    pub fn apply_force_at(
+        &mut self,
+        id: u64,
+        point: [f32; 3],
+        force: [f32; 3],
+    ) -> Result<(), String> {
+        self.world.apply_force_at(id, point, force)
+    }
+
+    pub fn clear_forces(&mut self, id: u64) -> Result<(), String> {
+        self.world.clear_forces(id)
     }
 
     /// Return a dynamic root's simulated transform with its authored scale.
@@ -250,6 +277,29 @@ mod tests {
         preview.step(1. / 60.).unwrap();
         assert!(preview.pose(1).unwrap().unwrap().position[0] > 0.);
         assert!(preview.world().body(1).unwrap().angular_velocity()[1] > 0.);
+    }
+
+    #[test]
+    fn preview_force_controls_wait_for_a_tick() {
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&scene()).unwrap();
+        let mut clock = FixedClock::new(60., 4).unwrap();
+        preview
+            .apply_force_at(1, [0., 2.5, 0.], [6., 0., 0.])
+            .unwrap();
+        preview.apply_torque(1, [0., 1., 0.]).unwrap();
+        let queued = preview.world().state_fingerprint();
+        assert!(preview.apply_force(2, [1.; 3]).is_err());
+        preview.advance_frame(&mut clock, 1. / 120.).unwrap();
+        assert_eq!(clock.tick(), 0);
+        assert_eq!(preview.world().state_fingerprint(), queued);
+        preview.advance_frame(&mut clock, 1. / 120.).unwrap();
+        assert_eq!(clock.tick(), 1);
+        let body = preview.world().body(1).unwrap();
+        assert!(body.velocity()[0] > 0.);
+        assert!(body.angular_momentum()[1] > 0.);
+        let velocity = body.velocity()[0];
+        preview.advance_frame(&mut clock, 1. / 60.).unwrap();
+        assert!((preview.world().body(1).unwrap().velocity()[0] - velocity).abs() < 1e-6);
     }
 
     #[test]

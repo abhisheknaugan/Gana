@@ -275,7 +275,9 @@ pub use rigid_box::{
     BoxMotionContact, BoxMotionHit, WorldBoxMotionContact, WorldBoxMotionHit, WorldRigidBoxContact,
     WorldSphereSweepHit,
 };
-pub use rigid_box::{RigidContactTracker, RigidContactTransition, RigidKineticEnergy};
+pub use rigid_box::{
+    RigidContactTracker, RigidContactTransition, RigidKineticEnergy, RigidStepStats,
+};
 pub use root_motion::{root_motion, RootMotion};
 pub use route_navigation::RouteNavigator;
 pub use save_game::{migrate_save, SaveStore};
