@@ -1,4 +1,4 @@
-use gana_core::{CellCoord, PartitionBounds, WorldCellCatalog, WorldPartition};
+use gana_core::{CellCoord, PartitionBounds, WorldCellCatalog, WorldOrigin, WorldPartition};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn distance_to_observers(bounds: PartitionBounds, observers: &[[f64; 2]]) -> f64 {
@@ -10,6 +10,23 @@ pub(crate) fn distance_to_observers(bounds: PartitionBounds, observers: &[[f64; 
             dx.hypot(dz)
         })
         .fold(f64::INFINITY, f64::min)
+}
+
+/// Convert local XZ observers through one immutable origin frame before planning.
+pub(crate) fn world_observers(
+    origin: &WorldOrigin,
+    observers: &[[f32; 3]],
+) -> Result<Vec<[f64; 2]>, String> {
+    if observers.is_empty() || observers.len() > 64 {
+        return Err("Invalid world observers".into());
+    }
+    observers
+        .iter()
+        .map(|&local| {
+            let world = origin.to_world(local)?;
+            Ok([world[0], world[2]])
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -159,6 +176,18 @@ impl WorldStreamer {
         self.plan_catalog_observers_excluding(catalog, observers, &BTreeSet::new())
     }
 
+    /// Plan using local positions from the same origin frame. Cell coordinates,
+    /// coverage and tickets remain in the global world frame.
+    pub fn plan_catalog_local_observers(
+        &mut self,
+        catalog: &WorldCellCatalog,
+        origin: &WorldOrigin,
+        observers: &[[f32; 3]],
+    ) -> Result<StreamPlan, String> {
+        let world = world_observers(origin, observers)?;
+        self.plan_catalog_observers(catalog, &world)
+    }
+
     pub(crate) fn plan_catalog_observers_excluding(
         &mut self,
         catalog: &WorldCellCatalog,
@@ -293,6 +322,43 @@ impl WorldStreamer {
 mod tests {
     use super::*;
     use gana_core::PartitionBounds;
+
+    #[test]
+    fn local_observers_keep_global_cells_across_origin_changes() {
+        let cell = CellCoord {
+            x: 100_000_000,
+            z: -100_000_000,
+        };
+        let bounds = PartitionBounds::new([1e9 + 1., -1e9 + 1.], [1e9 + 2., -1e9 + 2.]).unwrap();
+        let catalog = WorldCellCatalog::new(10., [(cell, bounds)].into()).unwrap();
+        let config = StreamConfig {
+            load_distance: 2.,
+            unload_distance: 4.,
+            max_resident: 1,
+            max_in_flight: 1,
+        };
+        let mut stream = WorldStreamer::for_catalog(&catalog, config).unwrap();
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        origin.rebase([1e9, 0., -1e9]).unwrap();
+        let local = origin.to_local([1e9 + 1., 7., -1e9 + 1.]).unwrap();
+        let plan = stream
+            .plan_catalog_local_observers(&catalog, &origin, &[local])
+            .unwrap();
+        assert_eq!(plan.requests[0].cell, cell);
+        let request = plan.requests[0];
+        origin.rebase([1e9 + 4096., 0., -1e9]).unwrap();
+        let local = origin.to_local([1e9 + 1., 7., -1e9 + 1.]).unwrap();
+        assert!(stream
+            .plan_catalog_local_observers(&catalog, &origin, &[local])
+            .unwrap()
+            .requests
+            .is_empty());
+        assert!(stream
+            .plan_catalog_local_observers(&catalog, &origin, &[[f32::NAN, 0., 0.]])
+            .is_err());
+        assert!(stream.complete(request, true));
+        assert_eq!(stream.resident().collect::<Vec<_>>(), vec![cell]);
+    }
 
     #[test]
     fn multiple_observers_share_slots_and_preserve_hysteresis() {

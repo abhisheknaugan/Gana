@@ -1976,6 +1976,10 @@ Capture and placement remap collider IDs, and sync preserves local overrides.
 Version 50 links migrate with mesh ray colliders disabled in their baseline.
 The prefab API offers a dry-run sync preview that reports added, removed and
 reparented template IDs and preserved overrides. It validates against a scene copy.
+The streaming planner and streamed world accept local observers paired with a
+single `WorldOrigin` frame. They convert to global XZ before budget selection
+and cell planning. Rebasing does not change global cell IDs or pending tickets.
+This adapter does not rebase scene, physics or rendering state.
 The experimental rigid-box query API sweeps a translating capsule against
 translating oriented boxes with fixed orientation. It uses segment-to-box
 distance and a bounded numerical search for first entry. Initial penetration

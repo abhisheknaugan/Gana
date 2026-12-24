@@ -93,6 +93,9 @@ Streaming retains cell load errors and can retry a repaired cell individually.
 
 Runtime budgets can change between updates. Reducing a budget triggers cell
 selection and unloading on subsequent updates.
+Streaming accepts local observers in a supplied world-origin frame. Global cell
+IDs and pending tickets remain stable across changes to that frame. Coordinated
+rebasing of all runtime systems remains open.
 
 Streaming exposes per-cell budget exclusions with known required bytes and
 remaining serialized or decoded budgets. Unknown decoded sizes require a load.

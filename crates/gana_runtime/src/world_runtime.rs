@@ -347,6 +347,17 @@ impl StreamedWorld {
         self.update_observers(&[observer])
     }
 
+    /// Update from local observer positions using the frame in which they were
+    /// measured. Rebasing the frame does not change cell IDs or pending tickets.
+    pub fn update_local_observers(
+        &mut self,
+        origin: &gana_core::WorldOrigin,
+        observers: &[[f32; 3]],
+    ) -> Result<WorldUpdate, String> {
+        let world = crate::world_stream::world_observers(origin, observers)?;
+        self.update_observers(&world)
+    }
+
     /// Stream one shared world around multiple observers within the same budgets.
     pub fn update_observers(&mut self, observers: &[[f64; 2]]) -> Result<WorldUpdate, String> {
         self.select_budget(observers)?;
@@ -583,9 +594,13 @@ mod tests {
             },
         )
         .unwrap();
+        let mut origin = gana_core::WorldOrigin::new(100., 200.).unwrap();
+        origin.rebase([1000., 0., 0.]).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let update = shared.update_observers(&[[1., 1.], [21., 1.]]).unwrap();
+            let update = shared
+                .update_local_observers(&origin, &[[-999., 0., 1.], [-979., 0., 1.]])
+                .unwrap();
             assert!(update.failed.is_empty());
             if shared.cells().len() == 2 {
                 break;
@@ -595,6 +610,11 @@ mod tests {
         }
         assert!(shared.cells().contains_key(&cells[0]));
         assert!(shared.cells().contains_key(&cells[2]));
+        let before = shared.diagnostics();
+        assert!(shared
+            .update_local_observers(&origin, &[[f32::NAN, 0., 0.]])
+            .is_err());
+        assert_eq!(shared.diagnostics(), before);
         assert!(shared.set_budgets(Some(0), None).is_err());
         shared.set_budgets(None, Some(1)).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
