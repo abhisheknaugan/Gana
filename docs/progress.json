@@ -2250,7 +2250,8 @@
           },
           {
             "name": "Support normal and roughness maps for terrain layers",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#material_layers_blend_in_linear_space_and_round_trip"
           },
           {
             "name": "Adjust shared layer image tiling",

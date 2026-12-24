@@ -6,12 +6,12 @@ pub(super) const MAX_SIDE: u32 = 256;
 const PREVIEW_SIDE: usize = 256;
 type Layers = [Option<Arc<Texture>>; 4];
 
-pub(super) fn encode(layers: &Layers, out: &mut String) -> Result<(), String> {
+pub(super) fn encode(layers: &Layers, tag: &str, out: &mut String) -> Result<(), String> {
     let count = layers.iter().flatten().count();
     if count == 0 {
         return Ok(());
     }
-    write!(out, " layers {count}").map_err(|e| e.to_string())?;
+    write!(out, " {tag} {count}").map_err(|e| e.to_string())?;
     const HEX: &[u8; 16] = b"0123456789abcdef";
     for (slot, texture) in layers.iter().enumerate() {
         if let Some(texture) = texture {
@@ -60,9 +60,6 @@ pub(super) fn decode<'a>(parts: &mut impl Iterator<Item = &'a str>) -> Result<La
             })
             .collect::<Result<Vec<_>, _>>()?;
         layers[slot] = Some(Arc::new(Texture::new(w, h, pixels)?));
-    }
-    if parts.next().is_some() {
-        return Err(fail());
     }
     Ok(layers)
 }

@@ -8,6 +8,8 @@ mod chunks;
 mod generation;
 #[path = "terrain_layers.rs"]
 mod layers;
+#[path = "terrain_maps.rs"]
+mod maps;
 #[path = "terrain_paths.rs"]
 mod paths;
 pub use chunks::{
@@ -33,6 +35,8 @@ pub struct HeightField {
     heights: Arc<[f32]>,
     paint: Option<Arc<[[u8; 4]]>>,
     layers: [Option<Arc<Texture>>; 4],
+    normal_layers: [Option<Arc<Texture>>; 4],
+    roughness_layers: [Option<Arc<Texture>>; 4],
     layer_tiles: u8,
 }
 
@@ -52,7 +56,13 @@ impl HeightField {
         if let Some(paint) = &self.paint {
             heap.shared(paint.as_ptr() as usize, std::mem::size_of_val(&**paint));
         }
-        for layer in self.layers.iter().flatten() {
+        for layer in self
+            .layers
+            .iter()
+            .chain(&self.normal_layers)
+            .chain(&self.roughness_layers)
+            .flatten()
+        {
             if heap.shared(Arc::as_ptr(layer) as usize, std::mem::size_of::<Texture>()) {
                 layer.account_heap(heap);
             }
@@ -88,7 +98,9 @@ impl TerrainAsset {
         if self.field.layer_tiles != 4 {
             write!(out, " tiling {}", self.field.layer_tiles).map_err(|e| e.to_string())?;
         }
-        layers::encode(&self.field.layers, out)?;
+        layers::encode(&self.field.layers, "layers", out)?;
+        layers::encode(&self.field.normal_layers, "normal-layers", out)?;
+        layers::encode(&self.field.roughness_layers, "roughness-layers", out)?;
         out.push('\n');
         Ok(())
     }
@@ -157,15 +169,21 @@ impl TerrainAsset {
             }
             field.layer_tiles = tiles;
             tag = parts.next();
-            if tag != Some("layers") {
-                return Err(fail());
-            }
         }
-        if let Some(tag) = tag {
-            if tag != "layers" {
+        let mut seen = [false; 3];
+        while let Some(current) = tag {
+            let (index, target) = match current {
+                "layers" => (0, &mut field.layers),
+                "normal-layers" => (1, &mut field.normal_layers),
+                "roughness-layers" => (2, &mut field.roughness_layers),
+                _ => return Err(fail()),
+            };
+            if seen[index] {
                 return Err(fail());
             }
-            field.layers = layers::decode(&mut parts)?;
+            seen[index] = true;
+            *target = layers::decode(&mut parts)?;
+            tag = parts.next();
         }
         Ok(Self { mesh, field })
     }
@@ -247,6 +265,8 @@ impl HeightField {
             heights: heights.into(),
             paint: None,
             layers: Default::default(),
+            normal_layers: Default::default(),
+            roughness_layers: Default::default(),
             layer_tiles: 4,
         })
     }
@@ -274,12 +294,70 @@ impl HeightField {
         self.layers.get(layer)?.as_deref()
     }
 
+    pub fn normal_layer(&self, layer: usize) -> Option<&Texture> {
+        self.normal_layers.get(layer)?.as_deref()
+    }
+
+    pub fn roughness_layer(&self, layer: usize) -> Option<&Texture> {
+        self.roughness_layers.get(layer)?.as_deref()
+    }
+
+    pub(crate) fn has_layer_maps(&self) -> bool {
+        self.layers
+            .iter()
+            .chain(&self.normal_layers)
+            .chain(&self.roughness_layers)
+            .any(Option::is_some)
+    }
+
+    fn set_map_slot(
+        slots: &mut [Option<Arc<Texture>>; 4],
+        layer: usize,
+        texture: Option<Texture>,
+    ) -> Result<(), String> {
+        if layer >= 4
+            || texture
+                .as_ref()
+                .is_some_and(|t| t.width() > layers::MAX_SIDE || t.height() > layers::MAX_SIDE)
+        {
+            return Err("Terrain maps require a valid slot and an image up to 256 by 256".into());
+        }
+        slots[layer] = texture.map(Arc::new);
+        Ok(())
+    }
+
+    /// Set a linear tangent-space RGB normal map for a painted layer.
+    pub fn set_normal_layer(
+        &mut self,
+        layer: usize,
+        texture: Option<Texture>,
+    ) -> Result<(), String> {
+        Self::set_map_slot(&mut self.normal_layers, layer, texture)?;
+        if !self.has_layer_maps() {
+            self.layer_tiles = 4;
+        }
+        Ok(())
+    }
+
+    /// Set a linear roughness map whose red channel contains roughness.
+    pub fn set_roughness_layer(
+        &mut self,
+        layer: usize,
+        texture: Option<Texture>,
+    ) -> Result<(), String> {
+        Self::set_map_slot(&mut self.roughness_layers, layer, texture)?;
+        if !self.has_layer_maps() {
+            self.layer_tiles = 4;
+        }
+        Ok(())
+    }
+
     pub fn layer_tiles(&self) -> u8 {
         self.layer_tiles
     }
 
     pub fn set_layer_tiles(&mut self, tiles: u8) -> Result<(), String> {
-        if !(1..=16).contains(&tiles) || !self.layers.iter().any(Option::is_some) {
+        if !(1..=16).contains(&tiles) || !self.has_layer_maps() {
             return Err("Import a layer image first and use a tiling value from 1 to 16".into());
         }
         self.layer_tiles = tiles;
@@ -291,15 +369,8 @@ impl HeightField {
         layer: usize,
         texture: Option<Texture>,
     ) -> Result<(), String> {
-        if layer >= 4
-            || texture
-                .as_ref()
-                .is_some_and(|t| t.width() > layers::MAX_SIDE || t.height() > layers::MAX_SIDE)
-        {
-            return Err("Terrain layers require a valid slot and a PNG up to 256 by 256".into());
-        }
-        self.layers[layer] = texture.map(Arc::new);
-        if self.layers.iter().all(Option::is_none) {
+        Self::set_map_slot(&mut self.layers, layer, texture)?;
+        if !self.has_layer_maps() {
             self.layer_tiles = 4;
         }
         Ok(())
@@ -631,7 +702,7 @@ impl HeightField {
             }
         }
         let mesh = Mesh::new(vertices, triangles)?.with_vertex_normals(normals)?;
-        let has_layers = self.layers.iter().any(Option::is_some);
+        let has_layers = self.has_layer_maps();
         if has_layers {
             let defaults = vec![[255, 0, 0, 0]; self.width * self.depth];
             let weights = self.paint.as_deref().unwrap_or(&defaults);
@@ -658,6 +729,45 @@ impl HeightField {
                 .collect();
             textures.push(Texture::new(4, 1, flags)?);
             textures.extend(self.layers.iter().flatten().map(|t| (**t).clone()));
+            let mut normal = None;
+            let mut roughness = None;
+            for (maps, is_normal) in [(&self.normal_layers, true), (&self.roughness_layers, false)]
+            {
+                if !maps.iter().any(Option::is_some) {
+                    continue;
+                }
+                let index = textures.len() as u32;
+                textures.push(maps::bake(
+                    maps,
+                    weights,
+                    self.width,
+                    self.depth,
+                    self.layer_tiles,
+                    is_normal,
+                )?);
+                if is_normal {
+                    normal = Some(crate::NormalTexture {
+                        texture: index,
+                        scale: 1.,
+                    });
+                } else {
+                    roughness = Some(index);
+                }
+                // Preserve source data and slot assignments in the mesh identity.
+                let flags = maps
+                    .iter()
+                    .flat_map(|t| {
+                        [
+                            u8::from(t.is_some()),
+                            self.layer_tiles,
+                            u8::from(is_normal),
+                            255,
+                        ]
+                    })
+                    .collect();
+                textures.push(Texture::new(4, 1, flags)?);
+                textures.extend(maps.iter().flatten().map(|t| (**t).clone()));
+            }
             let mut uv = Vec::with_capacity(weights.len());
             for z in 0..self.depth {
                 for x in 0..self.width {
@@ -668,15 +778,30 @@ impl HeightField {
                 }
             }
             let count = mesh.triangles().len();
-            return mesh
+            let mesh = mesh
                 .with_materials(
                     vec![Material {
                         base_color: [1.; 4],
+                        roughness: if roughness.is_some() {
+                            1.
+                        } else {
+                            Material::default().roughness
+                        },
                         ..Material::default()
                     }],
                     vec![0; count],
                 )?
-                .with_textures(uv, textures, vec![Some(0)]);
+                .with_textures(uv, textures, vec![Some(0)])?;
+            let mesh = if normal.is_some() {
+                mesh.with_normal_textures(vec![normal])?
+            } else {
+                mesh
+            };
+            return if roughness.is_some() {
+                mesh.with_metallic_roughness_textures(vec![roughness])
+            } else {
+                Ok(mesh)
+            };
         }
         let Some(weights) = &self.paint else {
             return Ok(mesh);
@@ -1138,6 +1263,49 @@ mod tests {
         assert_eq!(field.layer_tiles(), 4);
         assert!(field.set_layer_tiles(3).is_err());
         assert_ne!(field.to_mesh().unwrap().content_id(), mesh);
+    }
+
+    #[test]
+    fn material_layers_blend_in_linear_space_and_round_trip() {
+        let mut field = HeightField::flat(5, 5, 1., 0.).unwrap();
+        let normal = Texture::new(1, 1, vec![255, 128, 128, 255]).unwrap();
+        let rough = Texture::new(1, 1, vec![32, 0, 0, 255]).unwrap();
+        field.set_normal_layer(1, Some(normal.clone())).unwrap();
+        field.set_roughness_layer(1, Some(rough.clone())).unwrap();
+        field.set_layer_tiles(3).unwrap();
+        let before = field.to_mesh().unwrap();
+        field.paint([0., 0.], 2., 1., 1).unwrap();
+        let mesh = field.to_mesh().unwrap();
+        let normal_id = mesh.normal_textures()[0].unwrap().texture as usize;
+        let rough_id = mesh.metallic_roughness_textures()[0].unwrap() as usize;
+        assert_eq!(mesh.materials()[0].roughness, 1.);
+        let center = (128 * 256 + 128) * 4;
+        let n = &mesh.textures()[normal_id].pixels()[center..center + 4];
+        let r = &mesh.textures()[rough_id].pixels()[center..center + 4];
+        assert!(n[0] > 250 && n[2] < 132);
+        assert_eq!([r[0], r[2], r[3]], [255, 0, 255]);
+        assert!((32..=35).contains(&r[1]));
+        assert_ne!(mesh.content_id(), before.content_id());
+        let mut scene = Scene::default();
+        let id = scene
+            .add_asset(crate::MeshAsset::new("Terrain".into(), mesh).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset {
+            mesh: id,
+            field: field.clone(),
+        });
+        let encoded = crate::scene_io::encode(&scene).unwrap();
+        assert_eq!(crate::scene_io::decode(&encoded).unwrap(), scene);
+        assert_eq!(field.normal_layer(1), Some(&normal));
+        assert_eq!(field.roughness_layer(1), Some(&rough));
+        assert!(field.set_normal_layer(4, None).is_err());
+        assert!(field
+            .set_roughness_layer(0, Some(Texture::new(257, 1, vec![0; 257 * 4]).unwrap()))
+            .is_err());
+        field.set_normal_layer(1, None).unwrap();
+        field.set_roughness_layer(1, None).unwrap();
+        assert_eq!(field.layer_tiles(), 4);
+        assert!(field.to_mesh().unwrap().normal_textures().is_empty());
     }
 
     #[test]

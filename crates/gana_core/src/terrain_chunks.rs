@@ -1,6 +1,6 @@
 //! CPU-side terrain tiles for a future streaming renderer.
 use super::HeightField;
-use crate::{Material, Mesh, MeshAsset, Texture};
+use crate::{Material, Mesh, MeshAsset, NormalTexture, Texture};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +33,8 @@ pub struct TerrainSurface {
     materials: Vec<Material>,
     textures: Vec<Texture>,
     material_textures: Vec<Option<u32>>,
+    normal_textures: Vec<Option<NormalTexture>>,
+    metallic_roughness_textures: Vec<Option<u32>>,
 }
 
 /// Retains renderable CPU meshes for nearby terrain chunks.
@@ -132,6 +134,8 @@ impl TerrainSurface {
             materials: mesh.materials().to_vec(),
             textures: mesh.textures().to_vec(),
             material_textures: mesh.material_textures().to_vec(),
+            normal_textures: mesh.normal_textures().to_vec(),
+            metallic_roughness_textures: mesh.metallic_roughness_textures().to_vec(),
         })
     }
 }
@@ -241,6 +245,13 @@ impl TerrainChunk {
                 surface.textures.clone(),
                 surface.material_textures.clone(),
             )?;
+        }
+        if !surface.normal_textures.is_empty() {
+            mesh = mesh.with_normal_textures(surface.normal_textures.clone())?;
+        }
+        if !surface.metallic_roughness_textures.is_empty() {
+            mesh =
+                mesh.with_metallic_roughness_textures(surface.metallic_roughness_textures.clone())?;
         }
         Ok(mesh)
     }
@@ -443,7 +454,7 @@ impl TerrainChunkGrid {
             uv: Vec::new(),
             triangles: Vec::new(),
         };
-        let layered = (0..4).any(|layer| field.layer_texture(layer).is_some());
+        let layered = field.has_layer_maps();
         for &z in &zs {
             for &x in &xs {
                 chunk.vertices.push(field.grid_position(x, z));
@@ -546,6 +557,36 @@ mod tests {
             .unwrap();
         assert_eq!(moved.removed, 16);
         assert_eq!(cache.meshes().count(), 0);
+    }
+
+    #[test]
+    fn chunk_surfaces_preserve_material_map_bindings() {
+        let mut field = HeightField::flat(17, 17, 1., 0.).unwrap();
+        field
+            .set_normal_layer(
+                0,
+                Some(Texture::new(1, 1, vec![128, 128, 255, 255]).unwrap()),
+            )
+            .unwrap();
+        field
+            .set_roughness_layer(0, Some(Texture::new(1, 1, vec![70, 0, 0, 255]).unwrap()))
+            .unwrap();
+        let full = field.to_mesh().unwrap();
+        let surface = TerrainSurface::new(&field).unwrap();
+        let grid = TerrainChunkGrid::new(&field, 8).unwrap();
+        let chunk = grid.build(&field, [1, 0], 0).unwrap();
+        let mesh = chunk.render_mesh(&surface).unwrap();
+        assert_eq!(mesh.normal_textures(), full.normal_textures());
+        assert_eq!(
+            mesh.metallic_roughness_textures(),
+            full.metallic_roughness_textures()
+        );
+        assert_eq!(mesh.texcoords(), chunk.uv);
+        let n = mesh.normal_textures()[0].unwrap().texture as usize;
+        assert_eq!(
+            mesh.textures()[n].pixels().as_ptr(),
+            surface.textures[n].pixels().as_ptr()
+        );
     }
 
     #[test]
