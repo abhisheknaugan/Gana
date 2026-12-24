@@ -1637,3 +1637,5 @@ ToneMapper provides a validated CPU reference for exposure, color-ratio-preservi
 Runtime shader compilation and linking share a helper that releases intermediate shader objects on failure.
 
 GlHdrTarget owns RGBA16F color and depth storage. Resizing preserves the previous target on failure and validates the payload budget.
+
+GlToneMapper is a context-owned runtime primitive that composites a GlHdrTarget through a fullscreen OpenGL pass. It applies the validated ToneMapper exposure and highlight curve, then either encodes sRGB in the shader or leaves encoding to the output framebuffer. The caller binds the destination framebuffer and viewport and schedules this pass. It does not yet replace the existing editor or player render paths.

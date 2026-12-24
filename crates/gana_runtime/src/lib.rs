@@ -33,6 +33,7 @@ mod gl_instanced_draw;
 mod gl_material_program;
 mod gl_mesh_device;
 mod gl_texture_device;
+mod gl_tone_mapper;
 mod gl_vegetation_renderer;
 mod graph;
 mod graph_io;
@@ -177,6 +178,7 @@ pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
 pub use gl_material_program::{GlMaterialApi, GlMaterialProgram, MaterialFrame};
 pub use gl_mesh_device::GlMeshDevice;
 pub use gl_texture_device::{GlTextureApi, GlTextureDevice};
+pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
 pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
