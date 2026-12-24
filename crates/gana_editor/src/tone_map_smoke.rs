@@ -569,8 +569,16 @@ unsafe fn mesh_to_hdr_smoke(
     {
         return Err("Runtime scene renderer did not release its GPU resources".into());
     }
+    let removed_textures = textures.retain_scene(&Scene::default())?;
+    if removed_textures != 2 || textures.bytes() != 0 || !textures.is_empty() {
+        return Err(format!(
+            "Runtime scene texture cache did not release unused images: removed {removed_textures}, bytes {}, entries {}",
+            textures.bytes(),
+            textures.len()
+        ));
+    }
     println!(
-        "Runtime indexed scene batch -> HDR -> tone-map -- left {left_pixel:?}, right {right_pixel:?}, repeated cache frame {cached:?}"
+        "Runtime indexed scene batch -> HDR -> tone-map -- left {left_pixel:?}, right {right_pixel:?}, repeated cache frame {cached:?}, released {removed_textures} unused textures"
     );
     Ok((left_pixel, right_pixel))
 }

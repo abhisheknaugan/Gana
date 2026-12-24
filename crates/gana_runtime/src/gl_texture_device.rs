@@ -1,6 +1,6 @@
 //! OpenGL storage for usage-aware material textures.
 use crate::{RenderSurface, SurfaceTextureKey, SurfaceTextureSet};
-use gana_core::{Mesh, Texture, TextureUsage};
+use gana_core::{Mesh, Scene, Texture, TextureUsage};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::c_void,
@@ -216,6 +216,27 @@ impl GlTextureDevice {
             self.remove(key);
         }
         count
+    }
+
+    /// Release cached textures not referenced by any material in `scene`.
+    /// Use this convenience method only when this device is dedicated to the
+    /// scene renderer. Shared devices must call [`Self::retain`] with the union
+    /// of scene and other consumers' live keys.
+    pub fn retain_scene(&mut self, scene: &Scene) -> Result<usize, String> {
+        let mut live = BTreeSet::new();
+        for asset in &scene.assets {
+            let mesh = &asset.mesh;
+            for slot in 0..mesh.materials().len() {
+                let surface = crate::resolve_render_surface(mesh, Some(slot as u32), None);
+                live.extend(
+                    SurfaceTextureSet::resolve(mesh, surface)?
+                        .units()
+                        .into_iter()
+                        .flatten(),
+                );
+            }
+        }
+        Ok(self.retain(live))
     }
 
     pub fn remove(&mut self, key: SurfaceTextureKey) {
