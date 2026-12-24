@@ -153,6 +153,193 @@ fn terrain_document_name(id: u64, fingerprint: u64) -> String {
     format!("terrain-{id}-{fingerprint}.gana-terrain")
 }
 
+fn external_terrain_reference(line: &str) -> Result<(u64, u64), String> {
+    let fields: Vec<_> = line.split_whitespace().collect();
+    let ["terrain-external", id, fingerprint] = fields.as_slice() else {
+        return Err("Invalid external terrain reference".into());
+    };
+    Ok((
+        id.parse()
+            .map_err(|_| "Invalid external terrain reference")?,
+        fingerprint
+            .parse()
+            .map_err(|_| "Invalid external terrain reference")?,
+    ))
+}
+
+fn read_external_terrain(
+    directory: &Path,
+    id: u64,
+    fingerprint: u64,
+) -> Result<(crate::TerrainAsset, usize), String> {
+    let path = directory.join(terrain_document_name(id, fingerprint));
+    let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+    if !metadata.file_type().is_file()
+        || metadata.len() > crate::TerrainAsset::MAX_DOCUMENT_BYTES as u64
+    {
+        return Err("Invalid external terrain file".into());
+    }
+    let mut document = String::new();
+    std::fs::File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(crate::TerrainAsset::MAX_DOCUMENT_BYTES as u64 + 1)
+        .read_to_string(&mut document)
+        .map_err(|e| e.to_string())?;
+    if document.len() > crate::TerrainAsset::MAX_DOCUMENT_BYTES
+        || terrain_document_fingerprint(&document) != fingerprint
+    {
+        return Err("External terrain document fingerprint mismatch".into());
+    }
+    let terrain = crate::TerrainAsset::decode_document(&document)?;
+    if terrain.mesh != id {
+        return Err("External terrain mesh identity mismatch".into());
+    }
+    Ok((terrain, document.len()))
+}
+
+/// A snapshot of a bundle's terrain references. Documents are decoded individually.
+/// Retain the bundle directory and its immutable revisions while readers are active.
+pub struct BundleTerrainReader {
+    directory: std::path::PathBuf,
+    references: std::collections::BTreeMap<u64, (u64, u64)>,
+}
+
+/// A terrain revision and its serialized size at snapshot time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BundleTerrainEntry {
+    pub mesh: u64,
+    pub fingerprint: u64,
+    pub serialized_bytes: u64,
+}
+
+impl BundleTerrainReader {
+    pub fn open(directory: &Path) -> Result<Self, String> {
+        let manifest = read_bundle_manifest(directory)?;
+        Self::from_manifest(directory, &manifest)
+    }
+
+    fn from_manifest(directory: &Path, manifest: &str) -> Result<Self, String> {
+        let directory = directory.canonicalize().map_err(|e| e.to_string())?;
+        let sizes = bundle_reference_sizes(&directory, manifest)?;
+        let references = manifest
+            .lines()
+            .filter(|line| line.starts_with("terrain-external "))
+            .map(|line| {
+                let (id, fingerprint) = external_terrain_reference(line)?;
+                let size = *sizes
+                    .get(&terrain_document_name(id, fingerprint))
+                    .ok_or("Missing external terrain file")?;
+                Ok((id, (fingerprint, size)))
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(Self {
+            directory,
+            references,
+        })
+    }
+
+    pub fn terrain_ids(&self) -> impl ExactSizeIterator<Item = u64> + '_ {
+        self.references.keys().copied()
+    }
+
+    pub fn entries(&self) -> impl ExactSizeIterator<Item = BundleTerrainEntry> + '_ {
+        self.references.iter().map(
+            |(&mesh, &(fingerprint, serialized_bytes))| BundleTerrainEntry {
+                mesh,
+                fingerprint,
+                serialized_bytes,
+            },
+        )
+    }
+
+    /// Read and validate only the requested document, using the captured revision.
+    pub fn load(&self, id: u64) -> Result<crate::TerrainAsset, String> {
+        self.load_with_size(id).map(|(terrain, _)| terrain)
+    }
+
+    /// Return actual bytes read so callers can reconcile a preflight budget.
+    pub fn load_with_size(&self, id: u64) -> Result<(crate::TerrainAsset, usize), String> {
+        let &(fingerprint, _) = self.references.get(&id).ok_or("Terrain mesh not found")?;
+        read_external_terrain(&self.directory, id, fingerprint)
+    }
+}
+
+/// Bounded, synchronous terrain staging for a single immutable manifest snapshot.
+/// Call `step` from an IO worker when blocking reads must stay off the frame thread.
+pub struct BundleSceneLoad {
+    manifest: String,
+    reader: BundleTerrainReader,
+    pending: std::collections::VecDeque<BundleTerrainEntry>,
+    loaded: std::collections::HashMap<u64, (crate::TerrainAsset, usize)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BundleLoadStep {
+    pub documents_read: usize,
+    pub bytes_read: u64,
+    pub remaining: usize,
+    /// Size of the next document when the byte budget prevented further progress.
+    pub next_required_bytes: Option<u64>,
+}
+
+impl BundleSceneLoad {
+    pub fn open(directory: &Path) -> Result<Self, String> {
+        let manifest = read_bundle_manifest(directory)?;
+        let reader = BundleTerrainReader::from_manifest(directory, &manifest)?;
+        let pending = reader.entries().collect();
+        Ok(Self {
+            manifest,
+            reader,
+            pending,
+            loaded: std::collections::HashMap::new(),
+        })
+    }
+
+    /// Read up to both limits. Failed steps leave the staging state unchanged.
+    pub fn step(&mut self, max_documents: usize, max_bytes: u64) -> Result<BundleLoadStep, String> {
+        if max_documents == 0 || max_bytes == 0 {
+            return Err("Invalid bundle load budget".into());
+        }
+        let mut staged = Vec::new();
+        let mut bytes = 0u64;
+        for entry in self.pending.iter().take(max_documents) {
+            if entry.serialized_bytes > max_bytes - bytes {
+                break;
+            }
+            let (terrain, actual) = self.reader.load_with_size(entry.mesh)?;
+            let actual = actual as u64;
+            if actual > max_bytes - bytes {
+                return Err("Terrain document changed size during staging".into());
+            }
+            bytes += actual;
+            staged.push((entry.mesh, terrain, actual as usize));
+        }
+        let count = staged.len();
+        for (id, terrain, actual) in staged {
+            self.pending.pop_front();
+            self.loaded.insert(id, (terrain, actual));
+        }
+        Ok(BundleLoadStep {
+            documents_read: count,
+            bytes_read: bytes,
+            remaining: self.pending.len(),
+            next_required_bytes: self
+                .pending
+                .front()
+                .filter(|_| count < max_documents)
+                .map(|entry| entry.serialized_bytes),
+        })
+    }
+
+    /// Assemble and validate the scene once all terrain documents are staged.
+    pub fn finish(mut self) -> Result<Scene, String> {
+        if !self.pending.is_empty() {
+            return Err("Bundle terrain loading is incomplete".into());
+        }
+        decode_with_terrains(&self.manifest, None, Some(&mut self.loaded)).map(|(scene, _)| scene)
+    }
+}
+
 fn account_bundle_terrain(
     totals: &mut (usize, usize),
     bytes: usize,
@@ -332,16 +519,7 @@ fn bundle_reference_sizes(
         .lines()
         .filter(|line| line.starts_with("terrain-external "))
     {
-        let fields: Vec<_> = line.split_whitespace().collect();
-        let [_, id, fingerprint] = fields.as_slice() else {
-            return Err("Invalid external terrain reference".into());
-        };
-        let id: u64 = id
-            .parse()
-            .map_err(|_| "Invalid external terrain reference")?;
-        let fingerprint: u64 = fingerprint
-            .parse()
-            .map_err(|_| "Invalid external terrain reference")?;
+        let (id, fingerprint) = external_terrain_reference(line)?;
         if !ids.insert(id) || ids.len() > 256 {
             return Err("Duplicate or excessive external terrain".into());
         }
@@ -767,6 +945,14 @@ pub fn decode(text: &str) -> Result<Scene, String> {
 }
 
 fn decode_with_bundle(text: &str, bundle: Option<&Path>) -> Result<(Scene, usize), String> {
+    decode_with_terrains(text, bundle, None)
+}
+
+fn decode_with_terrains(
+    text: &str,
+    bundle: Option<&Path>,
+    mut staged: Option<&mut std::collections::HashMap<u64, (crate::TerrainAsset, usize)>>,
+) -> Result<(Scene, usize), String> {
     if text.len() > MAX_SCENE_BYTES {
         return Err("Scene exceeds the 32 MB limit".into());
     }
@@ -1297,40 +1483,19 @@ fn decode_with_bundle(text: &str, bundle: Option<&Path>) -> Result<(Scene, usize
             continue;
         }
         if version >= 54 && line.starts_with("terrain-external ") {
-            let root = bundle.ok_or("External terrain requires loading the scene bundle")?;
-            let fields: Vec<_> = line.split_whitespace().collect();
-            let [_, id, fingerprint] = fields.as_slice() else {
-                return Err("Invalid external terrain reference".into());
-            };
-            let id: u64 = id
-                .parse()
-                .map_err(|_| "Invalid external terrain reference")?;
-            let fingerprint: u64 = fingerprint
-                .parse()
-                .map_err(|_| "Invalid external terrain reference")?;
+            let (id, fingerprint) = external_terrain_reference(line)?;
             if scene.terrains.len() >= 256 || scene.terrains.iter().any(|t| t.mesh == id) {
                 return Err("Duplicate or excessive external terrain".into());
             }
-            let path = root.join(terrain_document_name(id, fingerprint));
-            let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-            if !metadata.file_type().is_file()
-                || metadata.len() > crate::TerrainAsset::MAX_DOCUMENT_BYTES as u64
-            {
-                return Err("Invalid external terrain file".into());
-            }
-            let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-            let mut document = String::new();
-            file.take(crate::TerrainAsset::MAX_DOCUMENT_BYTES as u64 + 1)
-                .read_to_string(&mut document)
-                .map_err(|e| e.to_string())?;
-            if terrain_document_fingerprint(&document) != fingerprint {
-                return Err("External terrain document fingerprint mismatch".into());
-            }
-            let terrain = crate::TerrainAsset::decode_document(&document)?;
-            if terrain.mesh != id {
-                return Err("External terrain mesh identity mismatch".into());
-            }
-            account_bundle_terrain(&mut bundle_terrain_totals, document.len(), &terrain)?;
+            let (terrain, bytes) = if let Some(staged) = staged.as_mut() {
+                staged
+                    .remove(&id)
+                    .ok_or("Missing staged terrain document")?
+            } else {
+                let root = bundle.ok_or("External terrain requires loading the scene bundle")?;
+                read_external_terrain(root, id, fingerprint)?
+            };
+            account_bundle_terrain(&mut bundle_terrain_totals, bytes, &terrain)?;
             scene.terrains.push(terrain);
             continue;
         }
@@ -1689,6 +1854,53 @@ mod tests {
     }
 
     #[test]
+    fn budgeted_bundle_load_stages_atomically_and_preserves_snapshot() {
+        let mut scene = Scene::default();
+        for height in [1., 2.] {
+            let field = crate::HeightField::flat(9, 9, 1., height).unwrap();
+            let mesh = field.to_mesh().unwrap().content_id();
+            scene
+                .add_terrain_asset(
+                    format!("Ground {height}"),
+                    crate::TerrainAsset { mesh, field },
+                )
+                .unwrap();
+        }
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("gana-staged-bundle-{}-{nonce}", std::process::id()));
+        save_bundle(&directory, &scene).unwrap();
+        let reader = BundleTerrainReader::open(&directory).unwrap();
+        let entries: Vec<_> = reader.entries().collect();
+        let mut load = BundleSceneLoad::open(&directory).unwrap();
+        assert!(load.step(0, 1).is_err());
+        let blocked = load.step(2, 1).unwrap();
+        assert_eq!(blocked.documents_read, 0);
+        assert_eq!(
+            blocked.next_required_bytes,
+            Some(entries[0].serialized_bytes)
+        );
+        let path = directory.join(terrain_document_name(
+            entries[1].mesh,
+            entries[1].fingerprint,
+        ));
+        let original = std::fs::read(&path).unwrap();
+        std::fs::write(&path, "corrupt").unwrap();
+        assert!(load.step(2, u64::MAX).is_err());
+        std::fs::write(&path, original).unwrap();
+        let first = load.step(1, u64::MAX).unwrap();
+        assert_eq!(first.documents_read, 1);
+        assert_eq!(first.remaining, 1);
+        update_bundle(&directory, &Scene::default()).unwrap();
+        assert_eq!(load.step(2, u64::MAX).unwrap().remaining, 0);
+        assert_eq!(load.finish().unwrap(), scene);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn updating_bundle_preserves_old_readers_and_counts_only_current_documents() {
         let make_scene = |height| {
             let field = crate::HeightField::flat(9, 9, 1., height).unwrap();
@@ -1708,11 +1920,29 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("gana-update-bundle-{}-{nonce}", std::process::id()));
         save_bundle(&directory, &first).unwrap();
+        let reader = BundleTerrainReader::open(&directory).unwrap();
+        let first_id = first.terrains[0].mesh;
+        assert_eq!(reader.terrain_ids().collect::<Vec<_>>(), vec![first_id]);
+        let (loaded, bytes) = reader.load_with_size(first_id).unwrap();
+        assert_eq!(loaded, first.terrains[0]);
+        assert_eq!(
+            reader.entries().next().unwrap().serialized_bytes,
+            bytes as u64
+        );
+        assert!(reader.load(0).is_err());
         let initial = bundle_inventory(&directory).unwrap();
         assert_eq!(initial.referenced_documents, 1);
         assert_eq!(initial.retained_documents, 0);
         let old_manifest = read_bundle_manifest(&directory).unwrap();
         update_bundle(&directory, &second).unwrap();
+        assert_eq!(reader.load(first_id).unwrap(), first.terrains[0]);
+        assert_eq!(
+            BundleTerrainReader::open(&directory)
+                .unwrap()
+                .load(second.terrains[0].mesh)
+                .unwrap(),
+            second.terrains[0]
+        );
         assert_eq!(load_bundle(&directory).unwrap(), second);
         assert_eq!(
             decode_with_bundle(&old_manifest, Some(&directory))
