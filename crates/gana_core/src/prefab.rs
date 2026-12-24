@@ -1101,7 +1101,7 @@ mod tests {
         let legacy = encoded
             .lines()
             .map(|line| {
-                if line == "gana-scene 52" {
+                if line == "gana-scene 53" {
                     "gana-scene 34"
                 } else if line.starts_with("prefab-member ") {
                     line.rsplitn(5, ' ').last().unwrap()
@@ -1224,7 +1224,7 @@ mod tests {
         let legacy = encoded
             .lines()
             .map(|line| {
-                if line == "gana-scene 52" {
+                if line == "gana-scene 53" {
                     "gana-scene 49"
                 } else if line.starts_with("prefab-member ") {
                     line.rsplitn(4, ' ').last().unwrap()
@@ -1298,7 +1298,7 @@ mod tests {
         let legacy = encoded
             .lines()
             .map(|line| {
-                if line == "gana-scene 52" {
+                if line == "gana-scene 53" {
                     "gana-scene 50"
                 } else if line.starts_with("prefab-member ") {
                     line.rsplit_once(' ').unwrap().0

@@ -167,7 +167,7 @@ mod tests {
             },
         });
         let encoded = scene_io::encode(&scene).unwrap();
-        assert!(encoded.starts_with("gana-scene 52"));
+        assert!(encoded.starts_with("gana-scene 53"));
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
         let split = WorldSceneCells::split(&scene, 32.).unwrap();
         assert!(split.global.particle_emitters.is_empty());
@@ -220,13 +220,13 @@ mod tests {
         };
         assert_eq!(pixels(0), pixels(1));
         assert!(scene_io::decode(&text.replace("texture-ref:", "texture-ref:0")).is_err());
-        assert!(scene_io::decode(&text.replace("gana-scene 52", "gana-scene 39")).is_err());
+        assert!(scene_io::decode(&text.replace("gana-scene 53", "gana-scene 39")).is_err());
         let mut single = scene.clone();
         single.objects.truncate(1);
         single.particle_emitters.truncate(1);
         let legacy = scene_io::encode(&single)
             .unwrap()
-            .replace("gana-scene 52", "gana-scene 39");
+            .replace("gana-scene 53", "gana-scene 39");
         assert_eq!(scene_io::decode(&legacy).unwrap(), single);
     }
 
@@ -297,7 +297,7 @@ mod tests {
         assert_ne!(soft_hash, crate::prefab::particle_hash(Some(&square)));
         let encoded = scene_io::encode(&scene).unwrap();
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
-        let legacy = encoded.replace("gana-scene 52", "gana-scene 35");
+        let legacy = encoded.replace("gana-scene 53", "gana-scene 35");
         assert!(scene_io::decode(&legacy).is_err());
         let legacy = legacy.replace(" soft\n", "\n");
         assert_eq!(
@@ -332,7 +332,7 @@ mod tests {
         });
         let encoded = scene_io::encode(&scene).unwrap();
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
-        let legacy = encoded.replace("gana-scene 52", "gana-scene 37");
+        let legacy = encoded.replace("gana-scene 53", "gana-scene 37");
         assert!(scene_io::decode(&legacy).is_err());
         let legacy = legacy.replace(" radius:2.5", "");
         assert_eq!(
@@ -374,7 +374,7 @@ mod tests {
         let encoded = scene_io::encode(&scene).unwrap();
         assert!(encoded.contains("inherit:0.25"));
         assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
-        let old = encoded.replace("gana-scene 52", "gana-scene 36");
+        let old = encoded.replace("gana-scene 53", "gana-scene 36");
         assert!(scene_io::decode(&old).is_err());
         let old = old.replace(" inherit:0.25", "");
         assert_eq!(

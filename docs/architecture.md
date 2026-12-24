@@ -2041,3 +2041,15 @@ Loading rebuilds the mesh and checks its content ID. The terrain record still co
 heights, paint and source layer textures. Other meshes remain embedded. Older scene
 formats, including 51, remain readable. The 32 MiB scene limit still applies.
 Round-trip tests cover compact references and legacy full mesh records.
+
+Scene format 53 optionally run-encodes repeated terrain height bits and paint
+weights. The encoder uses raw hex when runs would be larger. Decoding checks
+run lengths, total sample count and paint weights before constructing a field.
+Older raw records remain readable. The 32 MiB scene cap still applies.
+
+Run `cargo run --release -p gana_core --example terrain_scene_save_bench` for
+synthetic save and load timings. One Windows release run with a 257 by 257 field
+and no scene objects produced 241 bytes for flat terrain, 70,129 bytes for stepped
+terrain and 528,613 bytes for irregular terrain. Save times were 6.81, 6.95 and
+8.74 ms respectively. Load times were 11.12, 10.92 and 11.77 ms. These single-run
+observations include mesh validation or reconstruction and are not production budgets.

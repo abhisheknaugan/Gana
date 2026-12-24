@@ -604,6 +604,10 @@ heightfield reference. Terrain heights, paint and source textures remain in the
 scene. Older scenes remain readable. Round-trip tests cover both formats.
 External terrain storage remains open.
 
+Scene format 53 run-encodes repeated height and paint values when it saves space.
+Irregular data falls back to raw hex. A synthetic save and load benchmark covers
+flat, stepped and irregular fields. The scene cap and external storage work remain.
+
 The inspector also identifies scene-unreferenced meshes and distinguishes
 source registrations. External document references require separate review.
 

@@ -113,6 +113,61 @@ pub struct TerrainHit {
     pub distance: f32,
 }
 
+// Each run contains a nonzero u32 count followed by a u32 value, both in hex.
+// Only use runs when the complete tagged representation is smaller than raw hex.
+fn encode_runs(
+    values: impl IntoIterator<Item = u32>,
+    count: usize,
+    tag_bytes: usize,
+) -> Option<String> {
+    let mut runs = String::new();
+    let mut values = values.into_iter();
+    let mut value = values.next()?;
+    let mut length = 1u32;
+    for next in values {
+        if next == value {
+            length += 1;
+        } else {
+            if runs.len() + 16 + tag_bytes >= count * 8 {
+                return None;
+            }
+            write!(&mut runs, "{length:08x}{value:08x}").ok()?;
+            value = next;
+            length = 1;
+        }
+    }
+    write!(&mut runs, "{length:08x}{value:08x}").ok()?;
+    (runs.len() + tag_bytes < count * 8).then_some(runs)
+}
+
+fn decode_runs(data: &str, count: usize) -> Result<Vec<u32>, String> {
+    let invalid = || "Invalid terrain run data".to_string();
+    if !data.is_ascii()
+        || data.is_empty()
+        || !data.len().is_multiple_of(16)
+        || data.len() / 16 > count
+    {
+        return Err(invalid());
+    }
+    let mut values = Vec::with_capacity(count);
+    for chunk in data.as_bytes().as_chunks::<16>().0 {
+        let number = |bytes: &[u8]| {
+            u32::from_str_radix(std::str::from_utf8(bytes).map_err(|_| invalid())?, 16)
+                .map_err(|_| invalid())
+        };
+        let length = number(&chunk[..8])? as usize;
+        let value = number(&chunk[8..])?;
+        if length == 0 || length > count - values.len() {
+            return Err(invalid());
+        }
+        values.resize(values.len() + length, value);
+    }
+    if values.len() != count {
+        return Err(invalid());
+    }
+    Ok(values)
+}
+
 impl TerrainAsset {
     pub(crate) fn encode(&self, out: &mut String) -> Result<(), String> {
         self.encode_measured(out).map(|_| ())
@@ -124,16 +179,34 @@ impl TerrainAsset {
         write!(out, "terrain {} {width} {depth} {spacing} ", self.mesh)
             .map_err(|e| e.to_string())?;
         let start = out.len();
-        for height in self.field.heights() {
-            write!(out, "{:08x}", height.to_bits()).map_err(|e| e.to_string())?;
+        if let Some(runs) = encode_runs(
+            self.field.heights().iter().map(|h| h.to_bits()),
+            width * depth,
+            4,
+        ) {
+            out.push_str("rle ");
+            out.push_str(&runs);
+        } else {
+            for height in self.field.heights() {
+                write!(out, "{:08x}", height.to_bits()).map_err(|e| e.to_string())?;
+            }
         }
         let heights = out.len() - start;
         let start = out.len();
         if let Some(weights) = &self.field.paint {
-            out.push_str(" paint ");
-            for pixel in weights.iter() {
-                for weight in pixel {
-                    write!(out, "{weight:02x}").map_err(|e| e.to_string())?;
+            if let Some(runs) = encode_runs(
+                weights.iter().map(|p| u32::from_be_bytes(*p)),
+                weights.len(),
+                4,
+            ) {
+                out.push_str(" paint-rle ");
+                out.push_str(&runs);
+            } else {
+                out.push_str(" paint ");
+                for pixel in weights.iter() {
+                    for weight in pixel {
+                        write!(out, "{weight:02x}").map_err(|e| e.to_string())?;
+                    }
                 }
             }
         }
@@ -157,53 +230,65 @@ impl TerrainAsset {
         let width: usize = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?;
         let depth: usize = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?;
         let spacing = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?;
-        let data = parts.next().ok_or_else(fail)?;
-        if !(2..=MAX_TERRAIN_SIDE).contains(&width)
-            || !(2..=MAX_TERRAIN_SIDE).contains(&depth)
-            || data.len() != width * depth * 8
-            || !data.is_ascii()
-        {
+        let first = parts.next().ok_or_else(fail)?;
+        if !(2..=MAX_TERRAIN_SIDE).contains(&width) || !(2..=MAX_TERRAIN_SIDE).contains(&depth) {
             return Err(fail());
         }
-        let heights = data
-            .as_bytes()
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|chunk| {
-                let s = std::str::from_utf8(chunk).map_err(|_| fail())?;
-                u32::from_str_radix(s, 16)
-                    .map(f32::from_bits)
-                    .map_err(|_| fail())
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut field = HeightField::new(width, depth, spacing, heights)?;
-        let mut tag = parts.next();
-        if tag == Some("paint") {
-            let data = parts.next().ok_or_else(fail)?;
-            if !data.is_ascii() || data.len() != width * depth * 8 {
+        let bits = if first == "rle" {
+            decode_runs(parts.next().ok_or_else(fail)?, width * depth)?
+        } else {
+            if !first.is_ascii() || first.len() != width * depth * 8 {
                 return Err(fail());
             }
-            let weights = data
+            first
                 .as_bytes()
                 .as_chunks::<8>()
                 .0
                 .iter()
                 .map(|chunk| {
-                    let mut pixel = [0; 4];
-                    for i in 0..4 {
-                        pixel[i] = u8::from_str_radix(
-                            std::str::from_utf8(&chunk[i * 2..i * 2 + 2]).map_err(|_| fail())?,
-                            16,
-                        )
-                        .map_err(|_| fail())?;
-                    }
-                    if pixel.iter().map(|&v| u16::from(v)).sum::<u16>() != 255 {
-                        return Err(fail());
-                    }
-                    Ok(pixel)
+                    u32::from_str_radix(std::str::from_utf8(chunk).map_err(|_| fail())?, 16)
+                        .map_err(|_| fail())
                 })
-                .collect::<Result<Vec<_>, String>>()?;
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let heights = bits.into_iter().map(f32::from_bits).collect();
+        let mut field = HeightField::new(width, depth, spacing, heights)?;
+        let mut tag = parts.next();
+        if matches!(tag, Some("paint" | "paint-rle")) {
+            let data = parts.next().ok_or_else(fail)?;
+            let weights = if tag == Some("paint-rle") {
+                decode_runs(data, width * depth)?
+                    .into_iter()
+                    .map(u32::to_be_bytes)
+                    .collect::<Vec<_>>()
+            } else {
+                if !data.is_ascii() || data.len() != width * depth * 8 {
+                    return Err(fail());
+                }
+                data.as_bytes()
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|chunk| {
+                        let mut pixel = [0; 4];
+                        for i in 0..4 {
+                            pixel[i] = u8::from_str_radix(
+                                std::str::from_utf8(&chunk[i * 2..i * 2 + 2])
+                                    .map_err(|_| fail())?,
+                                16,
+                            )
+                            .map_err(|_| fail())?;
+                        }
+                        Ok(pixel)
+                    })
+                    .collect::<Result<Vec<_>, String>>()?
+            };
+            if weights
+                .iter()
+                .any(|pixel| pixel.iter().map(|&v| u16::from(v)).sum::<u16>() != 255)
+            {
+                return Err(fail());
+            }
             field.paint = Some(weights.into());
             tag = parts.next();
         }
@@ -1016,6 +1101,29 @@ impl HeightField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_runs_are_lossless_bounded_and_only_used_when_smaller() {
+        let mut field = HeightField::flat(33, 33, 1., 4.).unwrap();
+        field.paint([0., 0.], 2., 1., 1).unwrap();
+        let terrain = TerrainAsset { mesh: 1, field };
+        let mut record = String::new();
+        let [heights, _, _] = terrain.encode_measured(&mut record).unwrap();
+        assert!(record.contains(" rle "));
+        assert!(record.contains(" paint-rle "));
+        assert!(heights < 33 * 33 * 8);
+        assert_eq!(TerrainAsset::decode(&record).unwrap(), terrain);
+        let bits = [0u32, (-0.0f32).to_bits(), 1, 2];
+        assert!(encode_runs(bits, bits.len(), 4).is_none());
+        assert!(decode_runs("0000000000000000", 1).is_err());
+        assert!(decode_runs("ffffffff00000000", 4).is_err());
+        assert!(decode_runs("0000000100000000", 2).is_err());
+        assert!(decode_runs("00000001zzzzzzzz", 1).is_err());
+        assert_eq!(
+            decode_runs("00000002000000000000000180000000", 3).unwrap(),
+            vec![0, 0, (-0.0f32).to_bits()]
+        );
+    }
 
     #[test]
     fn vegetation_scatter_uses_cached_terrain_and_density_mask() {
