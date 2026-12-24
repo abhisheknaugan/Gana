@@ -601,8 +601,8 @@ unchanged.
 
 Scene format 52 replaces duplicate generated terrain mesh data with a checked
 heightfield reference. Terrain heights, paint and source textures remain in the
-scene. Older scenes remain readable. Workspace test execution is pending for
-this change, and external terrain storage remains open.
+scene. Older scenes remain readable. Round-trip tests cover both formats.
+External terrain storage remains open.
 
 The inspector also identifies scene-unreferenced meshes and distinguishes
 source registrations. External document references require separate review.

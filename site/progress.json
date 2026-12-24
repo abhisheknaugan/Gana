@@ -804,6 +804,11 @@
             "evidence": "crates/gana_core/src/scene_io.rs#terrain_size_reports_record_and_generated_mesh_separately"
           },
           {
+            "name": "Round-trip compact terrain mesh references and legacy scenes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#terrain_mesh_references_preserve_assets_and_read_legacy_scenes"
+          },
+          {
             "name": "Measure texture records within embedded meshes",
             "status": "done",
             "evidence": "crates/gana_core/src/scene_io.rs#mesh_size_reports_exact_texture_record_bytes"

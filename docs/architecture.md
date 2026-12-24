@@ -2040,4 +2040,4 @@ Scene format 52 stores generated terrain meshes as references to their heightfie
 Loading rebuilds the mesh and checks its content ID. The terrain record still contains
 heights, paint and source layer textures. Other meshes remain embedded. Older scene
 formats, including 51, remain readable. The 32 MiB scene limit still applies.
-Workspace test execution for this change remains pending verification.
+Round-trip tests cover compact references and legacy full mesh records.
