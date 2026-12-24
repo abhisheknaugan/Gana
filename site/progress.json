@@ -186,6 +186,11 @@
             "name": "PlaySession consumes device input and releases it on disconnect",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#play_session_consumes_device_input_and_disconnects_cleanly"
+          },
+          {
+            "name": "PlaySession consumes analog movement and clears it on disconnect",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_session_consumes_analog_stick_and_clears_it_on_disconnect"
           }
         ]
       },
