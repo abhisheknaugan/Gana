@@ -21,6 +21,53 @@ pub struct VegetationRenderCache {
 }
 
 impl VegetationRenderCache {
+    /// Build local render transforms from globally stable vegetation sites.
+    pub(crate) fn build_scene_in_frame(
+        &mut self,
+        stream: &VegetationStream,
+        scene: &Scene,
+        world_observers: &[[f64; 2]],
+        origin: [f64; 3],
+        max_instances: usize,
+    ) -> Result<Vec<RenderBatch>, String> {
+        scene.validate_vegetation_bindings()?;
+        let bindings: Vec<_> = scene
+            .vegetation_mesh_bindings
+            .iter()
+            .map(|binding| VegetationRenderBinding {
+                species: binding.species,
+                mesh: binding.mesh,
+                material: None,
+            })
+            .collect();
+        let mut instances = stream.visible(world_observers)?;
+        for instance in &mut instances {
+            instance.position = std::array::from_fn(|i| instance.position[i] - origin[i]);
+        }
+        self.batcher
+            .build_vegetation(scene, &instances, &bindings, max_instances)
+    }
+
+    pub(crate) fn prepare_batches(&mut self, batches: Vec<RenderBatch>) -> VegetationRenderFrame {
+        let uploads = self.uploads.update(&batches);
+        VegetationRenderFrame { batches, uploads }
+    }
+
+    pub(crate) fn submit_batches(
+        &mut self,
+        batches: Vec<RenderBatch>,
+        submit: impl FnOnce(&VegetationRenderFrame) -> Result<(), String>,
+    ) -> Result<VegetationRenderFrame, String> {
+        let (uploads, next) = self.uploads.stage(&batches);
+        let frame = VegetationRenderFrame { batches, uploads };
+        if let Err(error) = submit(&frame) {
+            self.uploads.mark_unknown(&next);
+            return Err(error);
+        }
+        self.uploads = next;
+        Ok(frame)
+    }
+
     /// Prepare visible placements. Validation failures preserve upload history.
     pub fn prepare(
         &mut self,

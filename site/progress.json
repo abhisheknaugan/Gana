@@ -3785,6 +3785,11 @@
             "evidence": "crates/gana_runtime/src/session.rs#play_rebase_preserves_behavior_tiers_and_running_actions"
           },
           {
+            "name": "Preserve vegetation sites and local transforms across shifts",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_vegetation.rs#vegetation_rebase_keeps_sites_density_and_render_transforms_stable"
+          },
+          {
             "name": "Update streamed world budgets from local observers",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_runtime.rs#decoded_memory_budget_evicts_far_cells_and_rejects_oversized_cells"

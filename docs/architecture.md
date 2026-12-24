@@ -1991,7 +1991,7 @@ history, authored scene transforms, audio and rendering remain caller-owned.
 An opt-in play-session rebase also shifts root transforms, player and camera
 positions, local lights, collision caches and interpolation history together.
 Child transforms remain local to their parents. The basic session operation
-rejects vegetation, particles and audio without coordinated external state.
+rejects particles and audio without coordinated external state.
 The editor scene is unchanged.
 Water queries use surface-local wave coordinates. Rebasing rebuilds static water
 indices and preserves live transform queries for moving water bodies.
@@ -2009,7 +2009,10 @@ queued markers. Screen-space UI and the current scalar visual graph retain their
 input and execution state. Behavior scheduling shifts its local XZ positions and
 invalidates cached scene transforms while retaining tiers and running actions.
 Graph numeric values are unchanged and have no declared spatial units.
-Vegetation remains unsupported by this operation.
+Vegetation keeps its deterministic sites and density in the global grid. Terrain
+sampling and render transforms use the current local frame, including after
+resident chunks are regenerated. Vegetation observers are local XZ and density
+callbacks receive global XZ. Device uploads track the changed local transforms.
 The caller supplies the current frame and a world-space observer. Rejection
 identifies the unsupported system, and rebasing is never automatic.
 WorldOrigin also offers an exact local-shift check and accepts local observers.

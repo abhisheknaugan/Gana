@@ -3,7 +3,7 @@ use crate::{
     InstanceBufferUpdate, TerrainCollision, VegetationRenderCache, VegetationRenderFrame,
     VegetationStream, VegetationUpdate,
 };
-use gana_core::Scene;
+use gana_core::{Scene, VegetationSurface};
 
 /// Bounds on CPU residency, generation and render batch size.
 #[derive(Clone, Copy, Debug)]
@@ -44,9 +44,34 @@ pub struct SceneVegetation {
     stream: VegetationStream,
     render: VegetationRenderCache,
     config: SceneVegetationConfig,
+    // Sites and density stay in the original global grid across local shifts.
+    origin: [f64; 3],
 }
 
 impl SceneVegetation {
+    pub(crate) fn shifted_frame(&self, delta: [f32; 3]) -> Result<[f64; 3], String> {
+        let next = std::array::from_fn(|i| self.origin[i] + f64::from(delta[i]));
+        if !next.iter().all(|v| v.is_finite()) {
+            return Err("Invalid vegetation origin shift".into());
+        }
+        Ok(next)
+    }
+
+    pub(crate) fn set_frame(&mut self, origin: [f64; 3]) {
+        self.origin = origin;
+    }
+
+    fn world_observers(&self, observers: &[[f64; 2]]) -> Result<Vec<[f64; 2]>, String> {
+        let world: Vec<_> = observers
+            .iter()
+            .map(|p| [p[0] + self.origin[0], p[1] + self.origin[2]])
+            .collect();
+        if !world.iter().flatten().all(|v| v.is_finite()) {
+            return Err("Invalid vegetation observers".into());
+        }
+        Ok(world)
+    }
+
     /// A scene without a vegetation profile needs no controller.
     pub fn from_scene(
         scene: &Scene,
@@ -62,6 +87,7 @@ impl SceneVegetation {
                     stream,
                     render: VegetationRenderCache::default(),
                     config,
+                    origin: [0.; 3],
                 },
             ),
         )
@@ -81,12 +107,8 @@ impl SceneVegetation {
         density: impl FnMut(f64, f64) -> f64,
     ) -> Result<SceneVegetationFrame, String> {
         let streaming = self.update_stream(scene, terrain, observers, density)?;
-        let rendering = self.render.prepare_scene(
-            &self.stream,
-            scene,
-            observers,
-            self.config.instances_per_batch,
-        )?;
+        let batches = self.build_batches(scene, observers)?;
+        let rendering = self.render.prepare_batches(batches);
         Ok(SceneVegetationFrame {
             streaming,
             rendering,
@@ -102,13 +124,23 @@ impl SceneVegetation {
         density: impl FnMut(f64, f64) -> f64,
     ) -> Result<SceneVegetationBatches, String> {
         let streaming = self.update_stream(scene, terrain, observers, density)?;
-        let batches = self.render.build_scene_batches(
+        let batches = self.build_batches(scene, observers)?;
+        Ok(SceneVegetationBatches { streaming, batches })
+    }
+
+    fn build_batches(
+        &mut self,
+        scene: &Scene,
+        observers: &[[f64; 2]],
+    ) -> Result<Vec<crate::RenderBatch>, String> {
+        let world = self.world_observers(observers)?;
+        self.render.build_scene_in_frame(
             &self.stream,
             scene,
-            observers,
+            &world,
+            self.origin,
             self.config.instances_per_batch,
-        )?;
-        Ok(SceneVegetationBatches { streaming, batches })
+        )
     }
 
     fn update_stream(
@@ -116,7 +148,7 @@ impl SceneVegetation {
         scene: &Scene,
         terrain: &TerrainCollision,
         observers: &[[f64; 2]],
-        density: impl FnMut(f64, f64) -> f64,
+        mut density: impl FnMut(f64, f64) -> f64,
     ) -> Result<VegetationUpdate, String> {
         scene.validate_vegetation_bindings()?;
         let profile = self.stream.profile()?;
@@ -131,12 +163,26 @@ impl SceneVegetation {
         }) {
             return Err("Missing scene vegetation mesh binding".into());
         }
-        self.stream.update_collision_budgeted(
-            observers,
-            self.config.loads_per_update,
-            terrain,
-            density,
-        )
+        let world = self.world_observers(observers)?;
+        let origin = self.origin;
+        let bounds = terrain.height_bounds();
+        self.stream
+            .update_budgeted(&world, self.config.loads_per_update, |x, z| {
+                let Some([floor, ceiling]) = bounds else {
+                    return Ok(None);
+                };
+                let (px, pz) = ((x - origin[0]) as f32, (z - origin[2]) as f32);
+                if !px.is_finite() || !pz.is_finite() {
+                    return Err("Vegetation coordinate exceeds terrain range".into());
+                }
+                Ok(terrain
+                    .surface(px, pz, ceiling, floor)
+                    .map(|(height, normal)| VegetationSurface {
+                        height: f64::from(height) + origin[1],
+                        normal: normal.map(f64::from),
+                        density: density(x, z),
+                    }))
+            })
     }
 
     /// Submit through a device. Failed submissions force a complete
@@ -150,16 +196,11 @@ impl SceneVegetation {
         device: &mut impl crate::InstanceBufferDevice,
     ) -> Result<SceneVegetationFrame, String> {
         let streaming = self.update_stream(scene, terrain, observers, density)?;
-        let rendering = self.render.prepare_scene_and_submit(
-            &self.stream,
-            scene,
-            observers,
-            self.config.instances_per_batch,
-            |frame| {
-                let packed = crate::pack_instance_updates(&frame.batches, &frame.uploads)?;
-                crate::submit_instance_updates(device, &packed)
-            },
-        )?;
+        let batches = self.build_batches(scene, observers)?;
+        let rendering = self.render.submit_batches(batches, |frame| {
+            let packed = crate::pack_instance_updates(&frame.batches, &frame.uploads)?;
+            crate::submit_instance_updates(device, &packed)
+        })?;
         Ok(SceneVegetationFrame {
             streaming,
             rendering,
@@ -347,6 +388,77 @@ mod tests {
         assert!(stable.rendering.uploads.is_empty());
         assert!(!session.release_vegetation().is_empty());
         assert_eq!(session.character().position, [0.; 3]);
+    }
+
+    #[test]
+    fn vegetation_rebase_keeps_sites_density_and_render_transforms_stable() {
+        let mut scene = scene();
+        let mut terrain = TerrainCollision::new(&scene).unwrap();
+        let config = SceneVegetationConfig {
+            loads_per_update: 256,
+            ..Default::default()
+        };
+        let mut vegetation = SceneVegetation::from_scene(&scene, config)
+            .unwrap()
+            .unwrap();
+        let first = vegetation
+            .update(&scene, &terrain, &[[0., 0.]], |_, _| 1.)
+            .unwrap();
+        let instances = |frame: &VegetationRenderFrame| {
+            let mut out: Vec<_> = frame
+                .batches
+                .iter()
+                .flat_map(|b| b.instances.iter().map(|i| (i.object, i.world.translation)))
+                .collect();
+            out.sort_by_key(|i| i.0);
+            out
+        };
+        let before = instances(&first.rendering);
+        assert!(!before.is_empty());
+        let delta = [5120., 5120., 0.];
+        let frame = vegetation.shifted_frame(delta).unwrap();
+        terrain.shift_origin(delta).unwrap();
+        for object in &mut scene.objects {
+            if object.parent.is_none() {
+                object.transform.position =
+                    std::array::from_fn(|i| object.transform.position[i] - delta[i]);
+            }
+        }
+        vegetation.set_frame(frame);
+        let shifted = vegetation
+            .update(&scene, &terrain, &[[-5120., 0.]], |_, _| 1.)
+            .unwrap();
+        assert!(shifted.streaming.loaded.is_empty());
+        let after = instances(&shifted.rendering);
+        assert_eq!(before.len(), after.len());
+        for ((id, a), (other, b)) in before.iter().zip(&after) {
+            assert_eq!(id, other);
+            for i in 0..3 {
+                assert!((a[i] - (b[i] + delta[i])).abs() < 0.001);
+            }
+        }
+        vegetation
+            .invalidate_bounds([-100000.; 2], [100000.; 2])
+            .unwrap();
+        let regenerated = vegetation
+            .update(&scene, &terrain, &[[-5120., 0.]], |x, z| {
+                assert!(x.abs() < 100. && z.abs() < 100.);
+                1.
+            })
+            .unwrap();
+        assert_eq!(after, instances(&regenerated.rendering));
+        let mut session = crate::PlaySession::new(&self::scene(), [0.; 3]).unwrap();
+        let mut origin = gana_core::WorldOrigin::new(1024., 2048.).unwrap();
+        session
+            .rebase_origin(&mut origin, [5000., 5000., 0.])
+            .unwrap();
+        assert!(!session
+            .prepare_vegetation(&[[-5120., 0.]], |_, _| 1.)
+            .unwrap()
+            .unwrap()
+            .rendering
+            .batches
+            .is_empty());
     }
 
     #[test]

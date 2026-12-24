@@ -61,7 +61,7 @@ pub struct PlaySession {
 
 impl PlaySession {
     /// Rebase a supported play snapshot and its interpolation history together.
-    /// Vegetation, particles and audio need
+    /// Particles and audio need
     /// their own frame handling and are rejected without changing the session.
     /// The caller supplies the session's current frame and a world-space observer.
     /// Rebasing is never automatic.
@@ -123,10 +123,6 @@ impl PlaySession {
             return Ok(None);
         };
         let unsupported = [
-            (
-                self.vegetation.is_some() || self.scene.vegetation_profile.is_some(),
-                "vegetation",
-            ),
             (
                 !particles_coordinated && !self.scene.particle_emitters.is_empty(),
                 "particles",
@@ -207,6 +203,11 @@ impl PlaySession {
         if let Some(runtime) = &mut behaviors {
             runtime.shift_origin([f64::from(delta[0]), f64::from(delta[2])])?;
         }
+        let vegetation_frame = self
+            .vegetation
+            .as_ref()
+            .map(|v| v.shifted_frame(delta))
+            .transpose()?;
         // Moving water uses live scene transforms instead of a cached index.
         let water_index = self
             .water_index
@@ -221,6 +222,9 @@ impl PlaySession {
         self.mesh_collision = meshes;
         self.dynamics = dynamics;
         self.behaviors = behaviors;
+        if let (Some(vegetation), Some(frame)) = (&mut self.vegetation, vegetation_frame) {
+            vegetation.set_frame(frame);
+        }
         self.water_index = water_index;
         self.scene_cinematic = scene_cinematic;
         self.cinematic = cinematic;
