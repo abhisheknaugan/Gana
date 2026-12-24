@@ -517,6 +517,14 @@ unsafe fn mesh_to_hdr_smoke(
             "Runtime multi-material pixels {left_pixel:?} / {right_pixel:?} differ from CPU references {expected_left:?} / {expected_right:?}"
         ));
     }
+    let retained_textures = textures.retain_scene(&scene)?;
+    if retained_textures != 0 || textures.bytes() != 8 || textures.len() != 2 {
+        return Err(format!(
+            "Runtime scene texture cache discarded live images: removed {retained_textures}, bytes {}, entries {}",
+            textures.bytes(),
+            textures.len()
+        ));
+    }
 
     target.begin()?;
     unsafe {
@@ -578,7 +586,7 @@ unsafe fn mesh_to_hdr_smoke(
         ));
     }
     println!(
-        "Runtime indexed scene batch -> HDR -> tone-map -- left {left_pixel:?}, right {right_pixel:?}, repeated cache frame {cached:?}, released {removed_textures} unused textures"
+        "Runtime indexed scene batch -> HDR -> tone-map -- left {left_pixel:?}, right {right_pixel:?}, retained {retained_textures} live textures, repeated cache frame {cached:?}, released {removed_textures} unused textures"
     );
     Ok((left_pixel, right_pixel))
 }
