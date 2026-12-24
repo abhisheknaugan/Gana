@@ -216,6 +216,11 @@ pub fn save_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
 
 /// Load a bundle using only the terrain filenames derived from its manifest.
 pub fn load_bundle(directory: &Path) -> Result<Scene, String> {
+    load_bundle_with_size(directory).map(|(scene, _)| scene)
+}
+
+/// Return the actual manifest and referenced terrain bytes read from the bundle.
+pub fn load_bundle_with_size(directory: &Path) -> Result<(Scene, u64), String> {
     let path = directory.join("scene.gana-scene");
     let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
     if !metadata.file_type().is_file() || metadata.len() > MAX_SCENE_BYTES as u64 {
@@ -229,7 +234,8 @@ pub fn load_bundle(directory: &Path) -> Result<Scene, String> {
     if text.lines().next() != Some("gana-scene 54") {
         return Err("Unsupported scene bundle".into());
     }
-    decode_with_bundle(&text, Some(directory))
+    let (scene, terrain_bytes) = decode_with_bundle(&text, Some(directory))?;
+    Ok((scene, (text.len() + terrain_bytes) as u64))
 }
 
 pub fn save_text(path: &Path, data: &str) -> Result<(), String> {
@@ -569,10 +575,10 @@ fn encode_with_terrain_refs(
 }
 
 pub fn decode(text: &str) -> Result<Scene, String> {
-    decode_with_bundle(text, None)
+    decode_with_bundle(text, None).map(|(scene, _)| scene)
 }
 
-fn decode_with_bundle(text: &str, bundle: Option<&Path>) -> Result<Scene, String> {
+fn decode_with_bundle(text: &str, bundle: Option<&Path>) -> Result<(Scene, usize), String> {
     if text.len() > MAX_SCENE_BYTES {
         return Err("Scene exceeds the 32 MB limit".into());
     }
@@ -1419,7 +1425,7 @@ fn decode_with_bundle(text: &str, bundle: Option<&Path>) -> Result<Scene, String
     scene.validate_audio()?;
     scene.validate_particles()?;
     scene.validate_prefab_links()?;
-    Ok(scene)
+    Ok((scene, bundle_terrain_totals.0))
 }
 
 fn validate_transform(transform: &Transform) -> Result<(), String> {

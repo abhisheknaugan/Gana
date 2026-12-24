@@ -30,6 +30,26 @@ impl WorldCellStore {
         self.root.join(format!("cell_{}_{}.gana", cell.x, cell.z))
     }
 
+    fn bundle_path(&self, cell: CellCoord) -> PathBuf {
+        self.root.join(format!("cell_{}_{}.bundle", cell.x, cell.z))
+    }
+
+    fn is_bundle(&self, cell: CellCoord) -> Result<bool, String> {
+        let exists = |path: &Path, directory: bool| match std::fs::symlink_metadata(path) {
+            Ok(metadata) if directory && metadata.file_type().is_dir() => Ok(true),
+            Ok(metadata) if !directory && metadata.file_type().is_file() => Ok(true),
+            Ok(_) => Err("Invalid world cell file type".to_string()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.to_string()),
+        };
+        let inline = exists(&self.path(cell), false)?;
+        let bundle = exists(&self.bundle_path(cell), true)?;
+        if inline && bundle {
+            return Err("Ambiguous world cell storage".into());
+        }
+        Ok(bundle)
+    }
+
     pub fn load_index(&self) -> Result<WorldPartition, String> {
         let file =
             std::fs::File::open(self.root.join("world.gana-index")).map_err(|e| e.to_string())?;
@@ -66,6 +86,29 @@ impl WorldCellStore {
 
     /// The size of the serialized file, not the decoded scene's heap usage.
     pub fn serialized_size(&self, cell: CellCoord) -> Result<u64, String> {
+        if self.is_bundle(cell)? {
+            let mut total = 0u64;
+            let mut count = 0usize;
+            for entry in std::fs::read_dir(self.bundle_path(cell)).map_err(|e| e.to_string())? {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let metadata =
+                    std::fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+                if !metadata.file_type().is_file() {
+                    return Err("Invalid world cell bundle file".into());
+                }
+                count += 1;
+                if count > 257 {
+                    return Err("Too many world cell bundle files".into());
+                }
+                total = total
+                    .checked_add(metadata.len())
+                    .ok_or("World cell bundle exceeds limits")?;
+                if total > (scene_io::MAX_SCENE_BYTES + scene_io::MAX_BUNDLE_TERRAIN_BYTES) as u64 {
+                    return Err("World cell bundle exceeds limits".into());
+                }
+            }
+            return Ok(total);
+        }
         let size = std::fs::metadata(self.path(cell))
             .map_err(|e| e.to_string())?
             .len();
@@ -77,6 +120,9 @@ impl WorldCellStore {
 
     /// Read the actual bytes so a changed file cannot bypass a caller's budget.
     pub fn load_with_size(&self, cell: CellCoord) -> Result<(Scene, u64), String> {
+        if self.is_bundle(cell)? {
+            return scene_io::load_bundle_with_size(&self.bundle_path(cell));
+        }
         let file = std::fs::File::open(self.path(cell)).map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
         file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
@@ -92,7 +138,18 @@ impl WorldCellStore {
 
     /// Replace the cell file atomically after validating the scene.
     pub fn save(&self, cell: CellCoord, scene: &Scene) -> Result<(), String> {
+        if self.is_bundle(cell)? {
+            return Err("World cell already uses bundle storage".into());
+        }
         scene_io::save(&self.path(cell), scene)
+    }
+
+    /// Create a new cell bundle without replacing an existing cell.
+    pub fn save_bundle_new(&self, cell: CellCoord, scene: &Scene) -> Result<(), String> {
+        if self.is_bundle(cell)? || self.path(cell).exists() {
+            return Err("World cell already exists".into());
+        }
+        scene_io::save_bundle(&self.bundle_path(cell), scene)
     }
 
     pub fn loader(self, capacity: usize) -> Result<WorldLoader<Scene>, String> {
@@ -145,6 +202,24 @@ impl WorldBundle {
         scene: &Scene,
         cell_size: f64,
     ) -> Result<Self, String> {
+        Self::export_new_with_storage(root, scene, cell_size, false)
+    }
+
+    /// Export terrain-bearing cells as bundles. Other cells retain inline storage.
+    pub fn export_new_with_terrain_bundles(
+        root: impl AsRef<Path>,
+        scene: &Scene,
+        cell_size: f64,
+    ) -> Result<Self, String> {
+        Self::export_new_with_storage(root, scene, cell_size, true)
+    }
+
+    fn export_new_with_storage(
+        root: impl AsRef<Path>,
+        scene: &Scene,
+        cell_size: f64,
+        terrain_bundles: bool,
+    ) -> Result<Self, String> {
         let split = WorldSceneCells::split(scene, cell_size)?;
         let catalog = split.catalog()?;
         let text = catalog.encode()?;
@@ -154,7 +229,11 @@ impl WorldBundle {
         let write = || -> Result<(), String> {
             scene_io::save(&store.root.join("global.gana"), &split.global)?;
             for (&cell, scene) in &split.cells {
-                store.save(cell, scene)?;
+                if terrain_bundles && !scene.terrains.is_empty() {
+                    store.save_bundle_new(cell, scene)?;
+                } else {
+                    store.save(cell, scene)?;
+                }
             }
             scene_io::save_text(&store.root.join("world.gana-catalog"), &text)
         };
@@ -169,6 +248,145 @@ mod tests {
     use crate::{LoadOutcome, StreamAction, StreamConfig, WorldStreamer};
     use gana_core::{PartitionBounds, WorldPartition};
     use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn terrain_cell_bundles_stream_with_actual_serialized_budgets() {
+        use crate::StreamedWorld;
+        use gana_core::{HeightField, SceneObject, TerrainAsset, Transform};
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "gana-world-terrain-bundle-{}-{nonce}",
+            std::process::id()
+        ));
+        let field = HeightField::flat(9, 9, 1., 0.).unwrap();
+        let mesh = field.to_mesh().unwrap().content_id();
+        let mut scene = Scene::default();
+        scene
+            .add_terrain_asset("Ground".into(), TerrainAsset { mesh, field })
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Ground".into(),
+            transform: Transform {
+                position: [1., 0., 1.],
+                ..Default::default()
+            },
+        });
+        let bundle = WorldBundle::export_new_with_terrain_bundles(&root, &scene, 10.).unwrap();
+        let cell = CellCoord { x: 0, z: 0 };
+        let size = bundle.store.serialized_size(cell).unwrap();
+        let (loaded, actual) = bundle.store.load_with_size(cell).unwrap();
+        assert_eq!(size, actual);
+        assert_eq!(loaded.objects, scene.objects);
+        assert_eq!(loaded.terrains, scene.terrains);
+        assert!(bundle.store.save(cell, &loaded).is_err());
+        assert!(bundle.store.save_bundle_new(cell, &loaded).is_err());
+        let config = StreamConfig {
+            load_distance: 20.,
+            unload_distance: 30.,
+            max_resident: 1,
+            max_in_flight: 1,
+        };
+        let mut small = StreamedWorld::with_byte_budget(bundle, config, size - 1).unwrap();
+        small.update([1., 1.]).unwrap();
+        assert_eq!(
+            small.budget_exclusion_details()[&cell].serialized_required,
+            Some(size)
+        );
+        small.shutdown().unwrap();
+        let mut world =
+            StreamedWorld::with_byte_budget(WorldBundle::open(&root).unwrap(), config, size)
+                .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let update = world.update([1., 1.]).unwrap();
+            assert!(update.failed.is_empty());
+            if world.cells().contains_key(&cell) {
+                assert_eq!(world.resident_serialized_bytes(), size);
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        world.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "large terrain world-cell stress test"]
+    fn terrain_world_cell_exceeds_inline_cap_and_streams() {
+        use crate::StreamedWorld;
+        use gana_core::{HeightField, SceneObject, TerrainAsset, Transform};
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "gana-large-world-cell-{}-{nonce}",
+            std::process::id()
+        ));
+        let mut scene = Scene::default();
+        for height in 0..17 {
+            let mut field = HeightField::flat(9, 9, 1., height as f32).unwrap();
+            for layer in 0..4 {
+                let pixels = [20 + layer as u8, 80, 30, 255].repeat(256 * 256);
+                field
+                    .set_layer_texture(
+                        layer,
+                        Some(gana_core::Texture::new(256, 256, pixels).unwrap()),
+                    )
+                    .unwrap();
+            }
+            let mesh = field.to_mesh().unwrap().content_id();
+            scene
+                .add_terrain_asset("Ground".into(), TerrainAsset { mesh, field })
+                .unwrap();
+            scene.objects.push(SceneObject {
+                id: height + 1,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name: "Ground".into(),
+                transform: Transform {
+                    position: [1., 0., 1.],
+                    ..Default::default()
+                },
+            });
+        }
+        assert!(scene_io::encode(&scene).is_err());
+        let bundle = WorldBundle::export_new_with_terrain_bundles(&root, &scene, 100.).unwrap();
+        let cell = CellCoord { x: 0, z: 0 };
+        let size = bundle.store.serialized_size(cell).unwrap();
+        assert!(size > scene_io::MAX_SCENE_BYTES as u64);
+        let config = StreamConfig {
+            load_distance: 20.,
+            unload_distance: 30.,
+            max_resident: 1,
+            max_in_flight: 1,
+        };
+        let mut world = StreamedWorld::with_byte_budget(bundle, config, size).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let update = world.update([1., 1.]).unwrap();
+            assert!(update.failed.is_empty(), "{:?}", update.failed);
+            if let Some(loaded) = world.cells().get(&cell) {
+                assert_eq!(loaded.objects, scene.objects);
+                assert_eq!(loaded.terrains.len(), 17);
+                assert_eq!(world.resident_serialized_bytes(), size);
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        world.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn world_bundle_exports_and_streams_overhanging_hierarchies() {
