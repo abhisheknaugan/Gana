@@ -4961,21 +4961,29 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     }
                     if win.instance_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
-                        let width = geometry.viewport_width;
-                        let height = (h - TOP - BOTTOM).max(1);
+                        let (viewport_x, viewport_bottom, width, height) = if win.editor.player_mode {
+                            (0, 0, w.max(1), h.max(1))
+                        } else {
+                            (
+                                geometry.viewport_x,
+                                BOTTOM,
+                                geometry.viewport_width,
+                                (h - TOP - BOTTOM).max(1),
+                            )
+                        };
                         let mut batched = vec![0u8; width as usize * height as usize * 4];
                         let mut individual = vec![0u8; batched.len()];
                         let before = instancing::cache_stats();
                         render::draw(&win.editor, w, h, win.font);
                         let reused = instancing::cache_stats();
-                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, batched.as_mut_ptr().cast());
+                        glReadPixels(viewport_x, viewport_bottom, width, height, 0x1908, 0x1401, batched.as_mut_ptr().cast());
                         if win.shadow_buffer_smoke {
                             let has_batch = instancing::shadow_draw_count() > 0;
                             mesh_buffer::force_immediate(true);
                             instancing::force_off(true);
                             shadows::invalidate();
                             render::draw(&win.editor, w, h, win.font);
-                            glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, individual.as_mut_ptr().cast());
+                            glReadPixels(viewport_x, viewport_bottom, width, height, 0x1908, 0x1401, individual.as_mut_ptr().cast());
                             mesh_buffer::force_immediate(false);
                             instancing::force_off(false);
                             shadows::invalidate();
@@ -4989,27 +4997,35 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         instancing::force_off(true);
                         render::draw(&win.editor, w, h, win.font);
-                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, individual.as_mut_ptr().cast());
+                        glReadPixels(viewport_x, viewport_bottom, width, height, 0x1908, 0x1401, individual.as_mut_ptr().cast());
                         instancing::force_off(false);
                         let different = batched.as_chunks::<4>().0.iter().zip(individual.as_chunks::<4>().0.iter())
                             .filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 4)).count();
-                        println!("Instancing smoke test -- {} draws, {different} differing pixels", instancing::draw_count());
+                        println!("{} -- {} draws, {different} differing pixels",
+                            if win.editor.player_mode { "Standalone player instancing smoke test" } else { "Instancing smoke test" },
+                            instancing::draw_count());
                         if instancing::draw_count() == 0 || different > (width as usize * height as usize / 2000).max(10) {
-                            win.smoke_error = Some("Instanced rendering differs from individual rendering or no instanced draw occurred".into());
+                            win.smoke_error = Some(if win.editor.player_mode {
+                                "Standalone player instancing differs from individual rendering or no instanced draw occurred".into()
+                            } else {
+                                "Instanced rendering differs from individual rendering or no instanced draw occurred".into()
+                            });
                         }
-                        win.editor.scene.objects[0].transform.position[1] += 0.2;
-                        render::draw(&win.editor, w, h, win.font);
-                        let changed = instancing::cache_stats();
-                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, batched.as_mut_ptr().cast());
-                        instancing::force_off(true);
-                        render::draw(&win.editor, w, h, win.font);
-                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, individual.as_mut_ptr().cast());
-                        instancing::force_off(false);
-                        let moved_different = batched.as_chunks::<4>().0.iter().zip(individual.as_chunks::<4>().0.iter())
-                            .filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 4)).count();
-                        win.editor.scene.objects[0].transform.position[1] -= 0.2;
-                        if reused.1 <= before.1 || changed.2 <= reused.2 || moved_different > (width as usize * height as usize / 2000).max(10) {
-                            win.smoke_error = Some("Instance cache did not reuse or correctly update transforms".into());
+                        if !win.editor.player_mode {
+                            win.editor.scene.objects[0].transform.position[1] += 0.2;
+                            render::draw(&win.editor, w, h, win.font);
+                            let changed = instancing::cache_stats();
+                            glReadPixels(viewport_x, viewport_bottom, width, height, 0x1908, 0x1401, batched.as_mut_ptr().cast());
+                            instancing::force_off(true);
+                            render::draw(&win.editor, w, h, win.font);
+                            glReadPixels(viewport_x, viewport_bottom, width, height, 0x1908, 0x1401, individual.as_mut_ptr().cast());
+                            instancing::force_off(false);
+                            let moved_different = batched.as_chunks::<4>().0.iter().zip(individual.as_chunks::<4>().0.iter())
+                                .filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 4)).count();
+                            win.editor.scene.objects[0].transform.position[1] -= 0.2;
+                            if reused.1 <= before.1 || changed.2 <= reused.2 || moved_different > (width as usize * height as usize / 2000).max(10) {
+                                win.smoke_error = Some("Instance cache did not reuse or correctly update transforms".into());
+                            }
                         }
                         if std::env::args().any(|a| a == "--instancing-cube-smoke-test") {
                             let before = instancing::cached_buffers();
@@ -7312,6 +7328,7 @@ pub fn run() -> Result<(), String> {
         || std::env::args().any(|a| a == "--instancing-bench");
     let unshadowed_instance_smoke =
         std::env::args().any(|a| a == "--instancing-unshadowed-smoke-test");
+    let player_instancing_smoke = std::env::args().any(|a| a == "--player-instancing-smoke-test");
     let cube_instance_smoke = std::env::args().any(|a| a == "--instancing-cube-smoke-test");
     let shadow_buffer_smoke =
         std::env::args().any(|a| a == "--shadow-buffer-smoke-test") || cube_instance_smoke;
@@ -7321,6 +7338,7 @@ pub fn run() -> Result<(), String> {
         || material_instance_smoke
         || cube_instance_smoke
         || unshadowed_instance_smoke
+        || player_instancing_smoke
         || std::env::args().any(|a| a == "--instancing-smoke-test");
     let buffer_smoke = std::env::args().any(|a| a == "--buffer-smoke-test");
     let buffer_bench = std::env::args().any(|a| a == "--buffer-bench");
@@ -7424,8 +7442,10 @@ pub fn run() -> Result<(), String> {
     }
     let ui_smoke = std::env::args().any(|a| a == "--ui-smoke-test");
     let ui_text_smoke = std::env::args().any(|a| a == "--ui-text-smoke-test");
-    let player_smoke =
-        ui_smoke || ui_text_smoke || std::env::args().any(|a| a == "--player-smoke-test");
+    let player_smoke = ui_smoke
+        || ui_text_smoke
+        || player_instancing_smoke
+        || std::env::args().any(|a| a == "--player-smoke-test");
     let mut args = std::env::args_os().skip(1);
     let mut player_path = None;
     while let Some(arg) = args.next() {
@@ -8127,6 +8147,16 @@ pub fn run() -> Result<(), String> {
                     ..Transform::default()
                 },
             });
+        }
+        if player_instancing_smoke {
+            editor.stop_play();
+            editor.player_mode = true;
+            editor.dock.visible = false;
+            editor.selected = None;
+            editor.start_play();
+            if editor.play.is_none() {
+                return Err(editor.status.clone());
+            }
         }
         editor.selected = None;
         editor.camera = Default::default();

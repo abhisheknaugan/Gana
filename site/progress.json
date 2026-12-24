@@ -1777,7 +1777,8 @@
           },
           {
             "name": "Integrate instancing into the standalone renderer",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--player-instancing-smoke-test"
           }
         ]
       },
