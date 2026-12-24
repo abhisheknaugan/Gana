@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 from collections import Counter
 from html.parser import HTMLParser
@@ -11,6 +12,24 @@ import progress_graphics as graphics
 
 
 class ProgressTests(unittest.TestCase):
+    def test_catalog_reads_shared_evidence_once(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "code.rs").write_text("first second", encoding="utf-8")
+            group = {"id": "core", "name": "Core", "reference": "code.rs",
+                     "features": [{"name": "Feature", "checks": [
+                         {"name": symbol, "status": "done", "evidence": "code.rs#" + symbol}
+                         for symbol in ("first", "second")
+                     ]}]}
+            original = Path.read_text
+            reads = []
+            def read(path, **kwargs):
+                reads.append(path)
+                return original(path, **kwargs)
+            with patch.object(Path, "read_text", read):
+                progress.validate_groups([group], root)
+            self.assertEqual(reads, [(root / "code.rs").resolve()])
+
     def test_catalog_validation_rejects_malformed_data(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

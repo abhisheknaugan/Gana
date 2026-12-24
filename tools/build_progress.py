@@ -30,6 +30,7 @@ def validate_groups(groups, root=ROOT):
     if not isinstance(groups, list) or not groups:
         raise ValueError("Expected a nonempty list of groups")
     ids = set()
+    evidence_text = {}
     for group in groups:
         if not isinstance(group, dict):
             raise ValueError("Invalid group")
@@ -67,7 +68,9 @@ def validate_groups(groups, root=ROOT):
                     target = (root / path).resolve()
                     if not sep or not symbol or not target.is_relative_to(root.resolve()) or not target.is_file():
                         raise ValueError(f"Missing evidence: {check['name']}")
-                    if symbol not in target.read_text(encoding="utf-8"):
+                    if target not in evidence_text:
+                        evidence_text[target] = target.read_text(encoding="utf-8")
+                    if symbol not in evidence_text[target]:
                         raise ValueError(f"Evidence changed: {evidence}")
     return groups
 
