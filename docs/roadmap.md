@@ -566,3 +566,6 @@ validation and full visual parity remain open.
 
 Headless reports now fingerprint ordered simulation events and final object
 poses for repeatability checks on the same build and platform.
+
+The headless CLI can verify repeatability with `--verify-repeat`. Full
+cross-platform determinism remains unverified.

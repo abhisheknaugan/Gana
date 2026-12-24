@@ -4,17 +4,28 @@ use std::io::Read;
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
-    let path = args.next().ok_or("Usage: gana_headless SCENE [TICKS]")?;
-    let ticks = match args.next() {
-        Some(value) => value
-            .to_str()
-            .ok_or("Invalid tick count")?
-            .parse::<u64>()
-            .map_err(|_| "Invalid tick count")?,
-        None => 600,
-    };
-    if args.next().is_some() || ticks > MAX_HEADLESS_TICKS {
-        return Err("Invalid arguments or tick limit exceeded".into());
+    let path = args
+        .next()
+        .ok_or("Usage: gana_headless SCENE [TICKS] [--verify-repeat]")?;
+    let mut ticks = None;
+    let mut verify_repeat = false;
+    for arg in args {
+        if arg == "--verify-repeat" && !verify_repeat {
+            verify_repeat = true;
+        } else if ticks.is_none() {
+            ticks = Some(
+                arg.to_str()
+                    .ok_or("Invalid tick count")?
+                    .parse::<u64>()
+                    .map_err(|_| "Invalid tick count")?,
+            );
+        } else {
+            return Err("Invalid arguments".into());
+        }
+    }
+    let ticks = ticks.unwrap_or(600);
+    if ticks > MAX_HEADLESS_TICKS {
+        return Err("Tick limit exceeded".into());
     }
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut text = String::new();
@@ -23,9 +34,15 @@ fn run() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let scene = scene_io::decode(&text)?;
     let report = run_headless(&scene, ticks)?;
+    if verify_repeat && run_headless(&scene, ticks)? != report {
+        return Err("Repeated headless runs produced different results".into());
+    }
     println!("Ticks: {}\nGraph signals: {}\nTrigger events: {}\nCinematic events: {}\nAudio interactions: {}\nFinal position: {:?}\nFingerprint: {:016x}",
         report.ticks, report.graph_signals, report.trigger_events, report.cinematic_events,
         report.audio_interactions, report.final_position, report.fingerprint);
+    if verify_repeat {
+        println!("Repeat verification: passed");
+    }
     Ok(())
 }
 

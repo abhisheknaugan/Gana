@@ -1862,3 +1862,6 @@ graph, trigger, cinematic and audio-interaction events and final object poses.
 Objects are hashed in ID order. Exact float bits make this useful for repeated
 runs on the same build and platform. The fingerprint excludes UI events,
 rendered pixels and audio samples, and is not a security check.
+
+The `gana_headless` command accepts `--verify-repeat` to run the scene twice
+and fail if reports differ. The tick limit applies to each run.

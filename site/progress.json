@@ -6845,6 +6845,11 @@
             "evidence": "crates/gana_runtime/src/headless.rs#fingerprint_detects_changed_events_with_identical_counts"
           },
           {
+            "name": "Verify repeated headless runs through the command line",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/headless_cli.rs#headless_cli_verifies_repeat_and_rejects_invalid_arguments"
+          },
+          {
             "name": "Implement, test and document Stress and stability tests",
             "status": "todo"
           }
