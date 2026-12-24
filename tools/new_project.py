@@ -76,7 +76,8 @@ fn main() -> Result<(), String> {
 }
 
 
-def create_project(destination: Path, name: str, engine: Path, template: str) -> None:
+def project_files(name: str, engine: Path, template: str) -> dict[str, str]:
+    """Render project files without modifying the destination."""
     if not valid_package_name(name):
         raise ValueError("Use a lowercase Rust package name that is not a keyword")
     if template not in TEMPLATES:
@@ -85,19 +86,43 @@ def create_project(destination: Path, name: str, engine: Path, template: str) ->
     for crate in ("gana_core", "gana_runtime"):
         if not (engine / "crates" / crate / "Cargo.toml").is_file():
             raise ValueError("Engine path must point to a Gana checkout")
+    core = json.dumps((engine / "crates" / "gana_core").as_posix(), ensure_ascii=False)
+    runtime = json.dumps((engine / "crates" / "gana_runtime").as_posix(), ensure_ascii=False)
+    return {
+        "Cargo.toml": (
+            f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n\n'
+            f'[dependencies]\ngana_core = {{ path = {core} }}\n'
+            f'gana_runtime = {{ path = {runtime} }}\n\n[workspace]\n'
+        ),
+        "src/main.rs": TEMPLATES[template],
+        "README.md": (
+            f"# {name}\n\nRun cargo run from this directory.\n\n"
+            "The Cargo dependencies point to the local Gana checkout. Update those paths if it moves.\n"
+        ),
+    }
+
+
+def create_project(destination: Path, name: str, engine: Path, template: str) -> None:
+    files = project_files(name, engine, template)
     destination.mkdir(parents=False, exist_ok=False)
-    (destination / "src").mkdir()
-    core = json.dumps((engine / "crates" / "gana_core").as_posix())
-    runtime = json.dumps((engine / "crates" / "gana_runtime").as_posix())
-    (destination / "Cargo.toml").write_text(
-        f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n\n'
-        f'[dependencies]\ngana_core = {{ path = {core} }}\n'
-        f'gana_runtime = {{ path = {runtime} }}\n\n[workspace]\n', encoding="utf-8")
-    (destination / "src" / "main.rs").write_text(TEMPLATES[template], encoding="utf-8")
-    (destination / "README.md").write_text(
-        f"# {name}\n\nRun `cargo run` from this directory.\n\n"
-        "The Cargo dependencies point to the local Gana checkout. Update those paths if it moves.\n",
-        encoding="utf-8")
+    created = []
+    directories = []
+    try:
+        source = destination / "src"
+        source.mkdir()
+        directories.append(source)
+        for relative, content in files.items():
+            path = destination / relative
+            with path.open("x", encoding="utf-8") as stream:
+                created.append(path)
+                stream.write(content)
+    except Exception:
+        for path in reversed(created):
+            path.unlink(missing_ok=True)
+        for directory in reversed(directories):
+            directory.rmdir()
+        destination.rmdir()
+        raise
 
 
 def main() -> None:

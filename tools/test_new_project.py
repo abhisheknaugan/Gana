@@ -1,10 +1,21 @@
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
-from new_project import create_project, valid_package_name
+from new_project import create_project, project_files, valid_package_name
 
 
 class ProjectTests(unittest.TestCase):
+    def test_project_files_are_valid_without_writing(self):
+        engine = Path(__file__).resolve().parents[1]
+        files = project_files("demo", engine, "scene")
+        cargo = tomllib.loads(files["Cargo.toml"])
+        self.assertEqual(cargo["package"]["name"], "demo")
+        self.assertEqual(Path(cargo["dependencies"]["gana_core"]["path"]), engine / "crates/gana_core")
+        self.assertIn("Scene::default", files["src/main.rs"])
+        with self.assertRaises(ValueError):
+            project_files("demo", engine, "missing")
+
     def test_package_names_reject_rust_keywords(self):
         for name in ("fn", "async", "self", "type", "gen", "a-b", "", "../bad"):
             self.assertFalse(valid_package_name(name), name)
