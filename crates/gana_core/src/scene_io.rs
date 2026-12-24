@@ -177,25 +177,15 @@ fn account_bundle_terrain(
 /// Save a new directory containing a scene manifest and external terrain documents.
 /// The destination must not exist. The manifest is written after its dependencies.
 pub fn save_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
-    let mut references = std::collections::HashMap::new();
-    let mut totals = (0, 0);
-    for terrain in &scene.terrains {
-        let document = terrain.encode_document()?;
-        account_bundle_terrain(&mut totals, document.len(), terrain)?;
-        if references
-            .insert(terrain.mesh, terrain_document_fingerprint(&document))
-            .is_some()
-        {
-            return Err("Duplicate terrain asset".into());
-        }
-    }
-    let manifest = encode_with_terrain_refs(scene, Some(&references))?;
+    let (manifest, references) = prepare_bundle(scene)?;
     std::fs::create_dir(directory).map_err(|e| e.to_string())?;
     let mut written = Vec::new();
     let result = (|| {
         for terrain in &scene.terrains {
-            let name = terrain_document_name(terrain.mesh, references[&terrain.mesh]);
-            let path = directory.join(name);
+            let path = directory.join(terrain_document_name(
+                terrain.mesh,
+                references[&terrain.mesh],
+            ));
             let document = terrain.encode_document()?;
             save_text(&path, &document)?;
             written.push(path);
@@ -214,6 +204,78 @@ pub fn save_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
     result
 }
 
+fn prepare_bundle(scene: &Scene) -> Result<(String, std::collections::HashMap<u64, u64>), String> {
+    let mut references = std::collections::HashMap::new();
+    let mut totals = (0, 0);
+    for terrain in &scene.terrains {
+        let document = terrain.encode_document()?;
+        account_bundle_terrain(&mut totals, document.len(), terrain)?;
+        if references
+            .insert(terrain.mesh, terrain_document_fingerprint(&document))
+            .is_some()
+        {
+            return Err("Duplicate terrain asset".into());
+        }
+    }
+    Ok((
+        encode_with_terrain_refs(scene, Some(&references))?,
+        references,
+    ))
+}
+
+/// Update an existing bundle. Terrain files are immutable and the manifest is
+/// replaced last. Old documents remain available to readers of the old manifest.
+/// Callers must serialize writers to the same directory.
+pub fn update_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
+    let metadata = std::fs::symlink_metadata(directory).map_err(|e| e.to_string())?;
+    if !metadata.file_type().is_dir() {
+        return Err("Invalid scene bundle directory".into());
+    }
+    // Reject an incomplete or unrelated destination before changing it.
+    load_bundle(directory)?;
+    let (manifest, references) = prepare_bundle(scene)?;
+    for terrain in &scene.terrains {
+        let path = directory.join(terrain_document_name(
+            terrain.mesh,
+            references[&terrain.mesh],
+        ));
+        let document = terrain.encode_document()?;
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+                if !metadata.file_type().is_file() || metadata.len() != document.len() as u64 {
+                    return Err("Terrain document name conflicts with existing file".into());
+                }
+                let mut existing = String::new();
+                std::fs::File::open(&path)
+                    .map_err(|e| e.to_string())?
+                    .take(crate::TerrainAsset::MAX_DOCUMENT_BYTES as u64 + 1)
+                    .read_to_string(&mut existing)
+                    .map_err(|e| e.to_string())?;
+                if existing != document {
+                    return Err("Terrain document name conflicts with existing file".into());
+                }
+                continue;
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        let result = file
+            .write_all(document.as_bytes())
+            .and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(error) = result {
+            let _ = std::fs::remove_file(&path);
+            return Err(error.to_string());
+        }
+    }
+    save_text(&directory.join("scene.gana-scene"), &manifest)
+}
+
 /// Load a bundle using only the terrain filenames derived from its manifest.
 pub fn load_bundle(directory: &Path) -> Result<Scene, String> {
     load_bundle_with_size(directory).map(|(scene, _)| scene)
@@ -221,6 +283,12 @@ pub fn load_bundle(directory: &Path) -> Result<Scene, String> {
 
 /// Return the actual manifest and referenced terrain bytes read from the bundle.
 pub fn load_bundle_with_size(directory: &Path) -> Result<(Scene, u64), String> {
+    let text = read_bundle_manifest(directory)?;
+    let (scene, terrain_bytes) = decode_with_bundle(&text, Some(directory))?;
+    Ok((scene, (text.len() + terrain_bytes) as u64))
+}
+
+fn read_bundle_manifest(directory: &Path) -> Result<String, String> {
     let path = directory.join("scene.gana-scene");
     let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
     if !metadata.file_type().is_file() || metadata.len() > MAX_SCENE_BYTES as u64 {
@@ -234,8 +302,51 @@ pub fn load_bundle_with_size(directory: &Path) -> Result<(Scene, u64), String> {
     if text.lines().next() != Some("gana-scene 54") {
         return Err("Unsupported scene bundle".into());
     }
-    let (scene, terrain_bytes) = decode_with_bundle(&text, Some(directory))?;
-    Ok((scene, (text.len() + terrain_bytes) as u64))
+    if text.len() > MAX_SCENE_BYTES {
+        return Err("Invalid scene bundle manifest".into());
+    }
+    Ok(text)
+}
+
+/// Estimate serialized bytes using only documents referenced by the manifest.
+/// Loading verifies actual bytes and fingerprints separately.
+pub fn bundle_serialized_size(directory: &Path) -> Result<u64, String> {
+    let manifest = read_bundle_manifest(directory)?;
+    let mut total = manifest.len() as u64;
+    let mut ids = std::collections::HashSet::new();
+    for line in manifest
+        .lines()
+        .filter(|line| line.starts_with("terrain-external "))
+    {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let [_, id, fingerprint] = fields.as_slice() else {
+            return Err("Invalid external terrain reference".into());
+        };
+        let id: u64 = id
+            .parse()
+            .map_err(|_| "Invalid external terrain reference")?;
+        let fingerprint: u64 = fingerprint
+            .parse()
+            .map_err(|_| "Invalid external terrain reference")?;
+        if !ids.insert(id) || ids.len() > 256 {
+            return Err("Duplicate or excessive external terrain".into());
+        }
+        let metadata =
+            std::fs::symlink_metadata(directory.join(terrain_document_name(id, fingerprint)))
+                .map_err(|e| e.to_string())?;
+        if !metadata.file_type().is_file()
+            || metadata.len() > crate::TerrainAsset::MAX_DOCUMENT_BYTES as u64
+        {
+            return Err("Invalid external terrain file".into());
+        }
+        total = total
+            .checked_add(metadata.len())
+            .ok_or("Terrain bundle exceeds its budget")?;
+        if total > (MAX_SCENE_BYTES + MAX_BUNDLE_TERRAIN_BYTES) as u64 {
+            return Err("Terrain bundle exceeds its budget".into());
+        }
+    }
+    Ok(total)
 }
 
 pub fn save_text(path: &Path, data: &str) -> Result<(), String> {
@@ -1498,6 +1609,46 @@ mod tests {
         assert_eq!(totals, full);
         assert!(account_bundle_terrain(&mut totals, usize::MAX, &terrain).is_err());
         assert_eq!(totals, full);
+    }
+
+    #[test]
+    fn updating_bundle_preserves_old_readers_and_counts_only_current_documents() {
+        let make_scene = |height| {
+            let field = crate::HeightField::flat(9, 9, 1., height).unwrap();
+            let mesh = field.to_mesh().unwrap().content_id();
+            let mut scene = Scene::default();
+            scene
+                .add_terrain_asset("Ground".into(), crate::TerrainAsset { mesh, field })
+                .unwrap();
+            scene
+        };
+        let first = make_scene(1.);
+        let second = make_scene(2.);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("gana-update-bundle-{}-{nonce}", std::process::id()));
+        save_bundle(&directory, &first).unwrap();
+        let old_manifest = read_bundle_manifest(&directory).unwrap();
+        update_bundle(&directory, &second).unwrap();
+        assert_eq!(load_bundle(&directory).unwrap(), second);
+        assert_eq!(
+            decode_with_bundle(&old_manifest, Some(&directory))
+                .unwrap()
+                .0,
+            first
+        );
+        let (_, actual) = load_bundle_with_size(&directory).unwrap();
+        assert_eq!(bundle_serialized_size(&directory).unwrap(), actual);
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 3);
+        let manifest = read_bundle_manifest(&directory).unwrap();
+        let mut invalid = second.clone();
+        invalid.terrains[0].mesh = 0;
+        assert!(update_bundle(&directory, &invalid).is_err());
+        assert_eq!(read_bundle_manifest(&directory).unwrap(), manifest);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

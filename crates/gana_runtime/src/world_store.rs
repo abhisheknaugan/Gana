@@ -87,27 +87,7 @@ impl WorldCellStore {
     /// The size of the serialized file, not the decoded scene's heap usage.
     pub fn serialized_size(&self, cell: CellCoord) -> Result<u64, String> {
         if self.is_bundle(cell)? {
-            let mut total = 0u64;
-            let mut count = 0usize;
-            for entry in std::fs::read_dir(self.bundle_path(cell)).map_err(|e| e.to_string())? {
-                let entry = entry.map_err(|e| e.to_string())?;
-                let metadata =
-                    std::fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
-                if !metadata.file_type().is_file() {
-                    return Err("Invalid world cell bundle file".into());
-                }
-                count += 1;
-                if count > 257 {
-                    return Err("Too many world cell bundle files".into());
-                }
-                total = total
-                    .checked_add(metadata.len())
-                    .ok_or("World cell bundle exceeds limits")?;
-                if total > (scene_io::MAX_SCENE_BYTES + scene_io::MAX_BUNDLE_TERRAIN_BYTES) as u64 {
-                    return Err("World cell bundle exceeds limits".into());
-                }
-            }
-            return Ok(total);
+            return scene_io::bundle_serialized_size(&self.bundle_path(cell));
         }
         let size = std::fs::metadata(self.path(cell))
             .map_err(|e| e.to_string())?
@@ -139,7 +119,7 @@ impl WorldCellStore {
     /// Replace the cell file atomically after validating the scene.
     pub fn save(&self, cell: CellCoord, scene: &Scene) -> Result<(), String> {
         if self.is_bundle(cell)? {
-            return Err("World cell already uses bundle storage".into());
+            return scene_io::update_bundle(&self.bundle_path(cell), scene);
         }
         scene_io::save(&self.path(cell), scene)
     }
@@ -285,7 +265,9 @@ mod tests {
         assert_eq!(size, actual);
         assert_eq!(loaded.objects, scene.objects);
         assert_eq!(loaded.terrains, scene.terrains);
-        assert!(bundle.store.save(cell, &loaded).is_err());
+        bundle.store.save(cell, &loaded).unwrap();
+        assert_eq!(bundle.store.load(cell).unwrap(), loaded);
+        assert_eq!(bundle.store.serialized_size(cell).unwrap(), size);
         assert!(bundle.store.save_bundle_new(cell, &loaded).is_err());
         let config = StreamConfig {
             load_distance: 20.,
