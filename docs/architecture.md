@@ -1988,6 +1988,11 @@ The physics-state rebase helper additionally shifts dynamic box centers and the
 character feet position. Velocities, grounded state, joints and buoyancy settings
 are preserved. It validates before publishing changes. Session interpolation
 history, authored scene transforms, audio and rendering remain caller-owned.
+An opt-in play-session rebase also shifts root transforms, player and camera
+positions, local lights, collision caches and interpolation history together.
+Child transforms remain local to their parents. Sessions with spatial graphs,
+UI, vegetation, water, particles, audio or cinematics reject the operation
+until those systems can participate. The editor scene is unchanged.
 WorldOrigin also offers an exact local-shift check and accepts local observers.
 The rigid preview uses the same check before changing its bodies and history.
 Local cell bounds round outward when converting to f32, preserving conservative

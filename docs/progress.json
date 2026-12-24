@@ -3745,6 +3745,16 @@
             "evidence": "crates/gana_runtime/src/spatial_origin.rs#physics_rebase_preserves_motion_and_rejects_invalid_bodies_atomically"
           },
           {
+            "name": "Rebase supported play snapshots with interpolation history",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_rebase_preserves_scene_physics_and_interpolation"
+          },
+          {
+            "name": "Reject unsupported spatial effects during play rebasing",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_rebase_rejects_spatial_effects_without_mutation"
+          },
+          {
             "name": "Update streamed world budgets from local observers",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_runtime.rs#decoded_memory_budget_evicts_far_cells_and_rejects_oversized_cells"

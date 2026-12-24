@@ -60,6 +60,88 @@ pub struct PlaySession {
 }
 
 impl PlaySession {
+    /// Rebase a supported play snapshot and its interpolation history together.
+    /// Spatial graphs, water, vegetation, particles, audio and cinematics need
+    /// their own frame handling and are rejected without changing the session.
+    pub fn rebase_origin(
+        &mut self,
+        origin: &mut gana_core::WorldOrigin,
+        observer: [f64; 3],
+    ) -> Result<Option<[f32; 3]>, String> {
+        let mut next_origin = *origin;
+        let Some(delta) = next_origin.rebase_exact(observer)? else {
+            return Ok(None);
+        };
+        if self.graph.is_some()
+            || self.behaviors.is_some()
+            || self.cinematic.is_some()
+            || self.scene_cinematic.is_some()
+            || self.scene.visual_graph.is_some()
+            || self.scene.visual_ui.is_some()
+            || self.scene.vegetation_profile.is_some()
+            || !self.scene.particle_emitters.is_empty()
+            || !self.scene.audio_emitters.is_empty()
+            || !self.scene.audio_zones.is_empty()
+            || self
+                .scene
+                .objects
+                .iter()
+                .any(|o| o.mesh == Some(gana_core::water_mesh_id()))
+        {
+            return Err(
+                "Session contains spatial systems without coordinated origin shifting".into(),
+            );
+        }
+        let shift = |p| crate::spatial_origin::shifted_position(p, delta);
+        let mut scene = self.scene.clone();
+        for object in &mut scene.objects {
+            if object.parent.is_none() {
+                object.transform.position = shift(object.transform.position)?;
+            }
+        }
+        if let Some(start) = &mut scene.player_start {
+            start.position = shift(start.position)?;
+            start.validate()?;
+        }
+        if let Some(camera) = &mut scene.scene_camera {
+            camera.position = shift(camera.position)?;
+            camera.validate()?;
+        }
+        for light in &mut scene.point_lights {
+            light.position = shift(light.position)?;
+            light.validate()?;
+        }
+        for light in &mut scene.spot_lights {
+            light.point.position = shift(light.point.position)?;
+            light.validate()?;
+        }
+        scene.world_transforms()?;
+        let mut character = self.character.clone();
+        character.shift_origin(delta)?;
+        let previous = shift(self.previous)?;
+        let mut colliders = self.colliders.clone();
+        if let Some(world) = &mut colliders {
+            world.shift_origin(delta)?;
+        }
+        let mut meshes = self.mesh_collision.clone();
+        meshes.shift_origin(delta)?;
+        let mut dynamics = self.dynamics.clone();
+        if let Some(bodies) = &mut dynamics {
+            bodies.shift_origin(delta)?;
+        }
+        let water_index = Some(gana_core::WaterSurfaceIndex::new(&scene)?);
+        self.terrain.shift_origin(delta)?;
+        self.scene = scene;
+        self.character = character;
+        self.previous = previous;
+        self.colliders = colliders;
+        self.mesh_collision = meshes;
+        self.dynamics = dynamics;
+        self.water_index = water_index;
+        *origin = next_origin;
+        Ok(Some(delta))
+    }
+
     pub fn new(scene: &Scene, spawn: [f32; 3]) -> Result<Self, String> {
         scene.world_transforms()?;
         let localization = scene
@@ -1780,6 +1862,129 @@ impl PlaySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn play_rebase_preserves_scene_physics_and_interpolation() {
+        use gana_core::{BoxBody, SceneObject, Transform, WorldOrigin};
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Parent".into(),
+            transform: Transform {
+                position: [5000., 3., 0.],
+                ..Default::default()
+            },
+        });
+        scene.objects.push(SceneObject {
+            id: 2,
+            parent: Some(1),
+            mesh: None,
+            material: None,
+            name: "Child".into(),
+            transform: Transform {
+                position: [1., 0., 0.],
+                ..Default::default()
+            },
+        });
+        scene.objects.push(SceneObject {
+            id: 3,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Body".into(),
+            transform: Transform {
+                position: [5004., 3., 0.],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 3,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        });
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [5000., 1., 0.], &scene.box_colliders).unwrap();
+        play.advance(1. / 60.).unwrap();
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        let character_world = origin.to_world(play.character().position).unwrap();
+        let render_world = origin.to_world(play.render_position()).unwrap();
+        let body_world = origin
+            .to_world(play.scene().world_transforms().unwrap()[1].translation)
+            .unwrap();
+        assert_eq!(
+            play.rebase_origin(&mut origin, [5000., 1., 0.]).unwrap(),
+            Some([5120., 0., 0.])
+        );
+        assert_eq!(
+            origin.to_world(play.character().position).unwrap(),
+            character_world
+        );
+        assert_eq!(
+            origin.to_world(play.render_position()).unwrap(),
+            render_world
+        );
+        assert_eq!(
+            origin
+                .to_world(play.scene().world_transforms().unwrap()[1].translation)
+                .unwrap(),
+            body_world
+        );
+        assert_eq!(play.scene().objects[1].transform.position, [1., 0., 0.]);
+        assert_eq!(scene.objects[0].transform.position, [5000., 3., 0.]);
+        let y = play.scene().objects[2].transform.position[1];
+        play.advance(1. / 60.).unwrap();
+        assert!(play.scene().objects[2].transform.position[1] < y);
+        assert_eq!(
+            play.rebase_origin(&mut origin, [5000., 1., 0.]).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn play_rebase_rejects_invalid_observer_without_mutation() {
+        let mut play = PlaySession::new(&Scene::default(), [5000., 0., 0.]).unwrap();
+        let mut origin = gana_core::WorldOrigin::new(1024., 2048.).unwrap();
+        let before_origin = origin;
+        let before_character = play.character().clone();
+        let before_render = play.render_position();
+        assert!(play.rebase_origin(&mut origin, [f64::NAN, 0., 0.]).is_err());
+        assert_eq!(origin, before_origin);
+        assert_eq!(play.character(), &before_character);
+        assert_eq!(play.render_position(), before_render);
+    }
+
+    #[test]
+    fn play_rebase_rejects_spatial_effects_without_mutation() {
+        let mut scene = Scene::default();
+        scene.objects.push(gana_core::SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Emitter".into(),
+            transform: Default::default(),
+        });
+        scene
+            .particle_emitters
+            .push(gana_core::SceneParticleEmitter {
+                object: 1,
+                seed: 0,
+                autostart: true,
+                settings: Default::default(),
+            });
+        let mut play = PlaySession::new(&scene, [5000., 0., 0.]).unwrap();
+        let mut origin = gana_core::WorldOrigin::new(1024., 2048.).unwrap();
+        let before_origin = origin;
+        let before_character = play.character().clone();
+        assert!(play.rebase_origin(&mut origin, [5000., 0., 0.]).is_err());
+        assert_eq!(origin, before_origin);
+        assert_eq!(play.character(), &before_character);
+        assert_eq!(play.scene().objects[0].transform.position, [0.; 3]);
+    }
 
     #[test]
     fn network_ticks_match_local_world_movement_and_reject_invalid_input() {

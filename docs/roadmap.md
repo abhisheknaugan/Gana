@@ -647,6 +647,9 @@ Filtered ray and sphere queries select body membership independently of pair mas
 Rigid previews can shift origin while preserving motion, queued forces and pose
 history. Runtime-wide coordinated rebasing remains open.
 The rigid preview can atomically update its `WorldOrigin` frame as well.
+An opt-in play-session rebase covers scene transforms, interpolation and physics
+for supported scenes. Spatial effects and other attached systems still require
+coordinated handling before general runtime rebasing can be enabled.
 Filtered sweeps and a fixed-tick replay test cover rebased force inputs.
 Rigid preview queries include oriented box overlaps and ordered multi-hit rays.
 
