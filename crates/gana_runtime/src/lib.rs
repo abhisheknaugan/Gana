@@ -268,8 +268,8 @@ pub use replication::{
 pub use retarget::Retargeter;
 pub use retarget_map::RetargetMap;
 pub use rigid_box::{
-    BoxContact, BoxManifold, BoxRayHit, BoxSphereContact, BoxSphereSweepHit, BoxSweepHit, RigidBox,
-    RigidBoxMaterial, RigidBoxWorld, WorldBoxRayHit, WorldBoxSweepHit,
+    BoxClosestPoints, BoxContact, BoxManifold, BoxRayHit, BoxSphereContact, BoxSphereSweepHit,
+    BoxSweepHit, RigidBox, RigidBoxMaterial, RigidBoxWorld, WorldBoxRayHit, WorldBoxSweepHit,
 };
 pub use rigid_box::{BoxMotionHit, WorldBoxMotionHit, WorldSphereSweepHit};
 pub use root_motion::{root_motion, RootMotion};

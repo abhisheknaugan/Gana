@@ -3048,6 +3048,16 @@
             "evidence": "crates/gana_runtime/src/rigid_box.rs#swept_sphere_rejection_preserves_rotating_box_hits"
           },
           {
+            "name": "Find separated box witnesses across edge and face features",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#closest_box_witnesses_include_edge_edge_features"
+          },
+          {
+            "name": "Handle parallel and degenerate segment witnesses",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#segment_witnesses_handle_parallel_crossing_and_degenerate_edges"
+          },
+          {
             "name": "Add angular motion and general rigid body shapes",
             "status": "todo"
           }

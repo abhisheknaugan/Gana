@@ -40,6 +40,48 @@ fn unit(v: V) -> Result<V, String> {
     Ok(scale(v, 1. / length))
 }
 
+// Closest points of two closed segments, including parallel and short edges.
+fn segment_witnesses(a: V, b: V, c: V, d: V) -> (V, V) {
+    let difference =
+        |x: V, y: V| -> [f64; 3] { std::array::from_fn(|i| f64::from(x[i]) - f64::from(y[i])) };
+    let product = |x: [f64; 3], y: [f64; 3]| -> f64 { (0..3).map(|i| x[i] * y[i]).sum() };
+    let u = difference(b, a);
+    let v = difference(d, c);
+    let w = difference(a, c);
+    let uu = product(u, u);
+    let vv = product(v, v);
+    let uv = product(u, v);
+    let uw = product(u, w);
+    let vw = product(v, w);
+    let (s, t) = if uu <= 1e-24 && vv <= 1e-24 {
+        (0., 0.)
+    } else if uu <= 1e-24 {
+        (0., (vw / vv).clamp(0., 1.))
+    } else if vv <= 1e-24 {
+        ((-uw / uu).clamp(0., 1.), 0.)
+    } else {
+        let determinant = uu * vv - uv * uv;
+        let mut s = if determinant > 1e-14 * uu * vv {
+            ((uv * vw - vv * uw) / determinant).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let mut t = (uv * s + vw) / vv;
+        if t < 0. {
+            t = 0.;
+            s = (-uw / uu).clamp(0., 1.);
+        } else if t > 1. {
+            t = 1.;
+            s = ((uv - uw) / uu).clamp(0., 1.);
+        }
+        (s, t)
+    };
+    (
+        std::array::from_fn(|i| (f64::from(a[i]) + u[i] * s) as f32),
+        std::array::from_fn(|i| (f64::from(c[i]) + v[i] * t) as f32),
+    )
+}
+
 /// Separating-axis contact. The normal points from the second box toward the first.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxContact {
@@ -68,6 +110,14 @@ pub struct BoxMotionHit {
 pub struct BoxManifold {
     pub contact: BoxContact,
     pub points: Vec<[f32; 3]>,
+}
+
+/// Witness points on two separated boxes, in world space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxClosestPoints {
+    pub on_self: [f32; 3],
+    pub on_other: [f32; 3],
+    pub distance: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -287,13 +337,71 @@ impl RigidBox {
         if !bounded(point, 1e6) {
             return Err("Invalid point".into());
         }
+        Ok(self.closest_point_unchecked(point))
+    }
+
+    fn closest_point_unchecked(&self, point: V) -> V {
         let local = self
             .rotation
             .inverse()
             .rotate_vector(sub(point, self.position));
         let clamped =
             std::array::from_fn(|i| local[i].clamp(-self.half_extents[i], self.half_extents[i]));
-        Ok(add(self.position, self.rotation.rotate_vector(clamped)))
+        add(self.position, self.rotation.rotate_vector(clamped))
+    }
+
+    /// Find closest surface witnesses for separated boxes. Overlapping or
+    /// touching boxes return None and can be inspected with `manifold`.
+    pub fn closest_box_points(&self, other: &Self) -> Option<BoxClosestPoints> {
+        if self.overlap(other).is_some() {
+            return None;
+        }
+        let a = self.corners();
+        let b = other.corners();
+        let mut best = BoxClosestPoints {
+            on_self: a[0],
+            on_other: b[0],
+            distance: f32::INFINITY,
+        };
+        let mut consider = |on_self: V, on_other: V| {
+            let delta = sub(on_self, on_other);
+            let distance = dot(delta, delta).sqrt();
+            if distance < best.distance {
+                best = BoxClosestPoints {
+                    on_self,
+                    on_other,
+                    distance,
+                };
+            }
+        };
+        for p in a {
+            consider(p, other.closest_point_unchecked(p));
+        }
+        for p in b {
+            consider(self.closest_point_unchecked(p), p);
+        }
+        for i in 0..8 {
+            for axis_a in 0..3 {
+                if i & (1 << axis_a) != 0 {
+                    continue;
+                }
+                for j in 0..8 {
+                    for axis_b in 0..3 {
+                        if j & (1 << axis_b) != 0 {
+                            continue;
+                        }
+                        let (p, q) = segment_witnesses(
+                            a[i],
+                            a[i | (1 << axis_a)],
+                            b[j],
+                            b[j | (1 << axis_b)],
+                        );
+                        consider(p, q);
+                    }
+                }
+            }
+        }
+        Some(best)
     }
 
     /// Test a sphere against the oriented box, including centers inside the box.
@@ -1378,6 +1486,46 @@ mod tests {
 
     fn close(a: V, b: V, tolerance: f32) {
         assert!(bounded(sub(a, b), tolerance), "{a:?} != {b:?}");
+    }
+
+    #[test]
+    fn closest_box_witnesses_include_edge_edge_features() {
+        let a = body([0.; 3], [2., 0.1, 0.1]);
+        let b = RigidBox::new(
+            [0., 1., 0.],
+            [2., 0.1, 0.1],
+            3.,
+            Rotation::from_scaled_axis([0., std::f32::consts::FRAC_PI_2, 0.]).unwrap(),
+        )
+        .unwrap();
+        let points = a.closest_box_points(&b).unwrap();
+        assert!((points.distance - 0.8).abs() < 1e-5);
+        assert!(points.on_self[0].abs() < 0.2);
+        assert!(points.on_other[2].abs() < 0.2);
+        close(
+            a.closest_point(points.on_self).unwrap(),
+            points.on_self,
+            1e-5,
+        );
+        close(
+            b.closest_point(points.on_other).unwrap(),
+            points.on_other,
+            1e-5,
+        );
+        assert!((b.closest_box_points(&a).unwrap().distance - points.distance).abs() < 1e-5);
+        assert!(a.closest_box_points(&a).is_none());
+    }
+
+    #[test]
+    fn segment_witnesses_handle_parallel_crossing_and_degenerate_edges() {
+        let (a, b) = segment_witnesses([-2., 0., 0.], [2., 0., 0.], [-1., 1., 0.], [1., 1., 0.]);
+        assert!((dot(sub(a, b), sub(a, b)) - 1.).abs() < 1e-6);
+        let (a, b) = segment_witnesses([-1., 0., 0.], [1., 0., 0.], [0., -1., 0.], [0., 1., 0.]);
+        close(a, [0.; 3], 1e-6);
+        close(b, [0.; 3], 1e-6);
+        let (a, b) = segment_witnesses([0.; 3], [0.; 3], [2., 0., 0.], [3., 0., 0.]);
+        close(a, [0.; 3], 1e-6);
+        close(b, [2., 0., 0.], 1e-6);
     }
 
     fn body(position: V, extents: V) -> RigidBox {

@@ -1865,3 +1865,8 @@ rendered pixels and audio samples, and is not a security check.
 
 The `gana_headless` command accepts `--verify-repeat` to run the scene twice
 and fail if reports differ. The tick limit applies to each run.
+
+Separated oriented boxes can return closest surface witnesses by testing
+vertex-to-box and edge-to-edge features. Overlapping or touching boxes use the
+contact manifold query instead. These witnesses are intended for collision
+queries and do not change the discrete solver.

@@ -569,3 +569,6 @@ poses for repeatability checks on the same build and platform.
 
 The headless CLI can verify repeatability with `--verify-repeat`. Full
 cross-platform determinism remains unverified.
+
+Oriented boxes now expose closest-point witnesses for separated pairs, including
+edge-to-edge features. Continuous response remains open.
