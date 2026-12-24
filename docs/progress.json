@@ -188,7 +188,23 @@
           },
           {
             "name": "Runtime fixed-step timing",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/clock.rs#fixed_clock_is_frame_rate_independent_and_bounds_catchup"
+          },
+          {
+            "name": "Bound catch-up and report simulated, dropped and interpolation time",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/clock.rs#simulated_seconds_excludes_remainder_and_dropped_time"
+          },
+          {
+            "name": "Reject invalid frame times without mutating clock state",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/clock.rs#invalid_frame_times_leave_clock_state_unchanged"
+          },
+          {
+            "name": "Preserve tick and accumulator state on tick overflow",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/clock.rs#tick_overflow_does_not_consume_time_or_change_tick"
           }
         ]
       },

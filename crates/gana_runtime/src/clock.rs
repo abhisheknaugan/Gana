@@ -99,4 +99,31 @@ mod tests {
         assert_eq!(clock.tick(), 0);
         assert_eq!(clock.advance(0.).unwrap().alpha, 0.);
     }
+
+    #[test]
+    fn invalid_frame_times_leave_clock_state_unchanged() {
+        let mut clock = FixedClock::new(60., 4).unwrap();
+        clock.advance(0.007).unwrap();
+        let before = clock.clone();
+        for elapsed in [f64::NAN, f64::INFINITY, -0.001, 1_000_001.] {
+            assert!(clock.advance(elapsed).is_err());
+            assert_eq!(clock.tick, before.tick);
+            assert_eq!(clock.accumulator, before.accumulator);
+        }
+        assert_eq!(
+            clock.advance(0.01).unwrap(),
+            before.clone().advance(0.01).unwrap()
+        );
+    }
+
+    #[test]
+    fn tick_overflow_does_not_consume_time_or_change_tick() {
+        let mut clock = FixedClock::new(60., 4).unwrap();
+        clock.tick = u64::MAX;
+        clock.advance(0.003).unwrap();
+        let remainder = clock.accumulator;
+        assert!(clock.advance(1. / 60.).is_err());
+        assert_eq!(clock.tick, u64::MAX);
+        assert_eq!(clock.accumulator, remainder);
+    }
 }
