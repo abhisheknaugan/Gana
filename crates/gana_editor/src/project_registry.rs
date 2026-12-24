@@ -119,9 +119,9 @@ impl ProjectRegistry {
             self.stop_watch();
             return WatchUpdate::Failed("Asset watcher stopped unexpectedly".into());
         }
-        let before = self.changes.len();
-        self.changes.extend(watch.drain());
-        if self.changes.len() != before {
+        let observed = watch.drain();
+        if !observed.is_empty() {
+            self.changes.extend(observed);
             return WatchUpdate::Changed(self.changes.len());
         }
         if watch.ready() && !self.watch_ready {
@@ -464,6 +464,16 @@ mod tests {
         }
         let report = editor.change_report().unwrap();
         assert!(report.contains("data.bin") && report.contains("model.gltf"));
+        std::fs::write(root.join("data.bin"), b"changed again, longer data").unwrap();
+        loop {
+            match editor.poll_watch() {
+                WatchUpdate::Changed(1) => break,
+                WatchUpdate::Unchanged => {}
+                _ => panic!("Unexpected repeated watcher state"),
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
         editor.dismiss_changes();
         assert!(editor.change_report().unwrap().contains("No indexed"));
         editor.stop_watch();

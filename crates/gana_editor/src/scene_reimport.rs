@@ -2,7 +2,7 @@
 use gana_core::{AssetSource, MeshAsset, Scene};
 use gana_runtime::HlodGroup;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     mpsc::{self, Receiver, TryRecvError},
@@ -11,6 +11,30 @@ use std::sync::{
 
 const MAX_BATCH: usize = 32;
 pub type ReimportResults = Vec<(AssetSource, Result<MeshAsset, String>)>;
+
+// Resolve existing ancestors as well as missing files, so deletions can be
+// reported without allowing paths through symlinks outside the project.
+fn project_path(root: &Path, path: &Path) -> Option<PathBuf> {
+    let path = root.join(path);
+    let mut ancestor = path.as_path();
+    let mut suffix = Vec::new();
+    loop {
+        match ancestor.canonicalize() {
+            Ok(resolved) => {
+                let resolved = suffix
+                    .iter()
+                    .rev()
+                    .fold(resolved, |p, part: &std::ffi::OsString| p.join(part));
+                return resolved.starts_with(root).then_some(resolved);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                suffix.push(ancestor.file_name()?.to_owned());
+                ancestor = ancestor.parent()?;
+            }
+            Err(_) => return None,
+        }
+    }
+}
 
 pub fn plan(root: &Path, paths: &[String], scene: &Scene) -> Result<Vec<AssetSource>, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
@@ -24,20 +48,15 @@ pub fn plan(root: &Path, paths: &[String], scene: &Scene) -> Result<Vec<AssetSou
         }) {
             continue;
         }
-        if let Ok(path) = path.canonicalize() {
-            if path.starts_with(&root) {
-                models.insert(path);
-            }
+        if let Some(path) = project_path(&root, &path) {
+            models.insert(path);
         }
     }
     let mut sources: Vec<_> = scene
         .asset_sources
         .iter()
         .filter(|source| {
-            Path::new(&source.path)
-                .canonicalize()
-                .ok()
-                .is_some_and(|path| models.contains(&path))
+            project_path(&root, Path::new(&source.path)).is_some_and(|path| models.contains(&path))
         })
         .cloned()
         .collect();
@@ -256,6 +275,40 @@ mod tests {
             plan(&root, &["model.gltf".into()], &scene).unwrap().len(),
             1
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn deleted_models_remain_in_plan_without_allowing_external_paths() {
+        let root =
+            std::env::temp_dir().join(format!("gana-reimport-deleted-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene.add_asset(asset(1.)).unwrap();
+        let missing = root.join("missing/model.gltf");
+        scene
+            .register_source(mesh, missing.to_str().unwrap().into())
+            .unwrap();
+        assert_eq!(
+            plan(&root, &["missing/model.gltf".into()], &scene)
+                .unwrap()
+                .len(),
+            1
+        );
+        let outside = root.join("../outside.gltf");
+        assert!(project_path(&root.canonicalize().unwrap(), &outside).is_none());
+        let job = ReimportJob::start(&root, scene.asset_sources.clone()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if let Some(results) = job.poll().unwrap() {
+                let (next, summary) = apply(&scene, &[], results);
+                assert_eq!(summary.skipped.len(), 1);
+                assert_eq!(next.asset_sources, scene.asset_sources);
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

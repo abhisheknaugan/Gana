@@ -1940,5 +1940,11 @@ Texture fitting uses the same area filtering as mip generation, with
 linear-light color, linear data or normalized normal-map handling. An opt-in
 terrain import API fits images to the existing layer limit. Strict import
 continues to reject oversized layers.
+
+Scene reimport planning resolves existing project ancestors for missing models.
+Deleted sources can therefore be reported while their embedded scene meshes stay
+intact. The import worker still requires a canonical path inside the project.
+The editor reports repeated debounced changes even when a file is already pending
+review.
 The asset library also provides a lossless RGBA PNG encoder using the vendored
 zlib implementation. It preserves alpha and writes checked PNG chunks.

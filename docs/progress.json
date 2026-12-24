@@ -640,6 +640,11 @@
             "status": "done",
             "evidence": "crates/gana_editor/src/scene_reimport.rs#apply_preserves_changed_sources_and_protects_proxies"
           },
+          {
+            "name": "Report deleted models without replacing embedded assets",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/scene_reimport.rs#deleted_models_remain_in_plan_without_allowing_external_paths"
+          },
             {
               "name": "Debounced indexed asset change monitoring",
               "status": "done",

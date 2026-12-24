@@ -642,3 +642,6 @@ history. Runtime-wide coordinated rebasing remains open.
 The rigid preview can atomically update its `WorldOrigin` frame as well.
 Filtered sweeps and a fixed-tick replay test cover rebased force inputs.
 Rigid preview queries include oriented box overlaps and ordered multi-hit rays.
+
+Scene reimport now reports deleted model sources without removing embedded data.
+Repeated changes to an already pending indexed file trigger a fresh notification.
