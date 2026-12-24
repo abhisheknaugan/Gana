@@ -849,6 +849,11 @@
             "evidence": "crates/gana_runtime/tests/scene_bundle_cli.rs#scene_bundle_cli_validates_and_preserves_inputs"
           },
           {
+            "name": "Update a validated scene bundle from the CLI",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/scene_bundle_cli.rs#scene_bundle_cli_validates_and_preserves_inputs"
+          },
+          {
             "name": "Measure texture records within embedded meshes",
             "status": "done",
             "evidence": "crates/gana_core/src/scene_io.rs#mesh_size_reports_exact_texture_record_bytes"
@@ -4422,6 +4427,11 @@
             "name": "Stream bundled terrain cells within serialized byte budgets",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_store.rs#terrain_cell_bundles_stream_with_actual_serialized_budgets"
+          },
+          {
+            "name": "Update bundled cells while preserving previous readers",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#updating_bundle_preserves_old_readers_and_counts_only_current_documents"
           },
           {
             "name": "Export terrain-cell bundles from scene bundles",

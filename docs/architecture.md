@@ -2079,7 +2079,9 @@ The editor does not yet open bundles directly.
 Use `cargo run -p gana_runtime --bin gana_scene_bundle -- pack SCENE NEW_DIRECTORY`
 to create a bundle. Use `check DIRECTORY` to validate it or
 `unpack DIRECTORY NEW_SCENE` to write an ordinary scene if it fits the scene cap.
-The commands never overwrite existing output.
+Pack and unpack require new outputs. Use `update SCENE_OR_BUNDLE EXISTING_DIRECTORY`
+to replace a valid bundle manifest after its terrain documents are written.
+Serialize updates to the same directory.
 
 The ignored release stress test `terrain_bundle_exceeds_inline_scene_cap`
 round-trips 17 terrain fields with four 256 by 256 layers each. The local run
@@ -2098,10 +2100,12 @@ observations include mesh validation or reconstruction and are not production bu
 World export can opt into terrain bundles per cell. The world store detects
 `cell_X_Z.bundle` directories alongside ordinary `cell_X_Z.gana` files and
 rejects ambiguous cells. Background loading reports the manifest and referenced
-terrain bytes actually read. Serialized budget preflight counts all regular files
-in a cell bundle, so extra files can conservatively increase its estimate.
-Bundled cells are created in a new world directory. The ordinary cell save API
-rejects replacing them. Editing existing bundle cells remains open.
+terrain bytes actually read. Serialized budget preflight counts only documents
+referenced by the current manifest. The cell save API updates bundled cells by
+writing immutable terrain documents before replacing the manifest. Old documents
+remain available to readers of the previous manifest. Writers must be serialized
+by the caller. Unreferenced documents remain on disk until explicitly cleaned
+up. Direct streaming of individual terrain documents remains open.
 
 Use `cargo run -p gana_runtime --bin gana_world_export -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE --terrain-bundles`
 to export a world with bundled terrain cells. Omit the flag to use inline cells.

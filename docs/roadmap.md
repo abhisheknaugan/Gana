@@ -707,5 +707,7 @@ Direct editor support and streaming terrain documents remain open.
 World export can now store terrain-bearing cells as bundles. The background
 world loader reads them and accounts for their actual serialized bytes.
 An opt-in release stress test streams a cell larger than the inline scene cap.
-Editing existing bundled cells and streaming individual terrain documents within
-a cell remain open.
+Bundled cell saves now replace the manifest after writing new immutable terrain
+documents. Old documents remain for existing readers. Concurrent writers require
+external coordination. Streaming individual terrain documents within a cell
+remains open.

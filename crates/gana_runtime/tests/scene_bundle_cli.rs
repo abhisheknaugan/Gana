@@ -84,5 +84,24 @@ fn scene_bundle_cli_validates_and_preserves_inputs() {
         scene_io::decode(&std::fs::read_to_string(output).unwrap()).unwrap(),
         scene
     );
+    scene.assets[0].name = "Updated ground".into();
+    std::fs::write(&input, scene_io::encode(&scene).unwrap()).unwrap();
+    assert!(command()
+        .arg("update")
+        .arg(&input)
+        .arg(&bundle)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert_eq!(scene_io::load_bundle(&bundle).unwrap(), scene);
+    assert!(!command()
+        .arg("update")
+        .arg(&input)
+        .arg(root.join("missing"))
+        .output()
+        .unwrap()
+        .status
+        .success());
     std::fs::remove_dir_all(root).unwrap();
 }
