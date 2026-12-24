@@ -1712,3 +1712,5 @@ Budgeted updates load new chunks nearest first. A zero budget keeps existing chu
 SceneTerrain prepares transformed terrain objects with a shared new-chunk budget. World preparation combines frustum-culled static meshes and terrain batches. GlSceneRenderer::render_world submits both through the same material program and GPU caches. The caller supplies a matching camera and projection. Nonuniform transforms use a conservative scale bound for error selection. Terrain field replacement currently rebuilds that object's cache.
 
 Run `cargo run --release -p gana_core --example terrain_stream_bench` for a synthetic CPU benchmark. Results do not measure GPU rendering or disk streaming.
+
+SceneTerrain::invalidate can merge edited sample bounds before the next preparation. The caller must include every changed height sample and flag surface changes for full material refresh. Existing affected chunks rebuild even with a zero new-chunk budget. Unannounced storage changes rebuild the object cache for safety.

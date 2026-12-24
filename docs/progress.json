@@ -3259,6 +3259,16 @@
             "evidence": "crates/gana_editor/src/tone_map_smoke.rs#Runtime streamed terrain world smoke passed"
           },
           {
+            "name": "Rebuild localized terrain edits without discarding the cache",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#localized_edits_rebuild_only_affected_terrain_chunks"
+          },
+          {
+            "name": "Refresh all resident chunks after terrain surface edits",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#surface_edits_refresh_all_resident_chunks_without_loading_more"
+          },
+          {
             "name": "Implement, test and document Terrain streaming",
             "status": "todo"
           }

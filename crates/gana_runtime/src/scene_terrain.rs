@@ -7,6 +7,8 @@ struct TerrainInstance {
     mesh: u64,
     field: HeightField,
     cache: TerrainRenderCache,
+    dirty: Option<[[usize; 2]; 2]>,
+    surface_changed: bool,
 }
 
 /// The prepared scene contains render assets only. Submit its batches through
@@ -79,6 +81,36 @@ impl SceneTerrain {
             cells,
             instances: BTreeMap::new(),
         })
+    }
+
+    /// Mark an edited heightfield region for the next prepare call. The caller
+    /// must include every changed sample. Surface changes rebuild all chunks.
+    /// Returns false when the object has no resident cache yet.
+    pub fn invalidate(
+        &mut self,
+        object: u64,
+        bounds: [[usize; 2]; 2],
+        surface_changed: bool,
+    ) -> Result<bool, String> {
+        let Some(instance) = self.instances.get_mut(&object) else {
+            return Ok(false);
+        };
+        let (width, depth, _) = instance.field.dimensions();
+        if (0..2).any(|axis| bounds[0][axis] > bounds[1][axis])
+            || bounds[1][0] >= width
+            || bounds[1][1] >= depth
+        {
+            return Err("Invalid terrain edit bounds".into());
+        }
+        instance.dirty = Some(match instance.dirty {
+            Some(old) => [
+                std::array::from_fn(|i| old[0][i].min(bounds[0][i])),
+                std::array::from_fn(|i| old[1][i].max(bounds[1][i])),
+            ],
+            None => bounds,
+        });
+        instance.surface_changed |= surface_changed;
+        Ok(true)
     }
 
     /// Combine ordinary static meshes and frustum-filtered terrain in one
@@ -225,11 +257,12 @@ impl SceneTerrain {
             removed_chunks: removed,
         };
         for (_, id, mesh, field, world, local, local_radius, error_scale, material) in objects {
-            if self
-                .instances
-                .get(&id)
-                .is_none_or(|old| old.mesh != mesh || !old.field.shares_storage(field))
-            {
+            let needs_new = self.instances.get(&id).is_none_or(|old| {
+                let compatible = old.field.dimensions() == field.dimensions();
+                let has_edit = old.dirty.is_some() || old.surface_changed;
+                !compatible || (!has_edit && (old.mesh != mesh || !old.field.shares_storage(field)))
+            });
+            if needs_new {
                 let cache = TerrainRenderCache::new(field, self.cells)?;
                 if let Some(old) = self.instances.get(&id) {
                     frame.removed_chunks += old.cache.assets().count();
@@ -240,10 +273,13 @@ impl SceneTerrain {
                         mesh,
                         field: field.clone(),
                         cache,
+                        dirty: None,
+                        surface_changed: false,
                     },
                 );
             }
-            let cache = &mut self.instances.get_mut(&id).unwrap().cache;
+            let instance = self.instances.get_mut(&id).unwrap();
+            let cache = &mut instance.cache;
             let before = cache.assets().count();
             let local_view = TerrainLodView {
                 max_pixels: view.max_pixels / error_scale,
@@ -251,8 +287,8 @@ impl SceneTerrain {
             };
             let update = cache.update_screen_budgeted(
                 field,
-                None,
-                false,
+                instance.dirty,
+                instance.surface_changed,
                 gana_core::TerrainStreamView {
                     camera: local,
                     radius: local_radius,
@@ -261,6 +297,10 @@ impl SceneTerrain {
                 },
             )?;
             let after = cache.assets().count();
+            instance.mesh = mesh;
+            instance.field = field.clone();
+            instance.dirty = None;
+            instance.surface_changed = false;
             frame.loaded_chunks += after - (before - update.removed);
             frame.rebuilt_chunks += update.built;
             frame.removed_chunks += update.removed;
@@ -323,6 +363,66 @@ mod tests {
             viewport_height: 1080,
             max_pixels: 2.,
         }
+    }
+
+    #[test]
+    fn surface_edits_refresh_all_resident_chunks_without_loading_more() {
+        let mut scene = scene();
+        scene.objects.truncate(1);
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+        terrain.invalidate(1, [[0, 0], [0, 0]], true).unwrap();
+        let mut field = scene.terrains[0].field.clone();
+        field
+            .set_layer_texture(
+                1,
+                Some(gana_core::Texture::new(1, 1, vec![20, 80, 30, 255]).unwrap()),
+            )
+            .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Painted terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains[0] = gana_core::TerrainAsset { mesh, field };
+        scene.objects[0].mesh = Some(mesh);
+        let frame = terrain.prepare(&scene, [0.; 3], 100., view(), 0).unwrap();
+        assert_eq!(frame.loaded_chunks, 0);
+        assert_eq!(frame.rebuilt_chunks, 16);
+        assert!(frame
+            .scene
+            .assets
+            .iter()
+            .all(|asset| !asset.mesh.textures().is_empty()));
+    }
+
+    #[test]
+    fn localized_edits_rebuild_only_affected_terrain_chunks() {
+        let mut scene = scene();
+        scene.objects.truncate(1);
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+        assert!(!terrain.invalidate(99, [[0, 0], [1, 1]], false).unwrap());
+        assert!(terrain.invalidate(1, [[17, 0], [17, 0]], false).is_err());
+        assert!(terrain.invalidate(1, [[1, 1], [1, 1]], false).unwrap());
+        assert!(terrain.invalidate(1, [[2, 2], [2, 2]], false).unwrap());
+        let mut heights = vec![0.; 17 * 17];
+        heights[17 + 1] = 1.;
+        let field = HeightField::new(17, 17, 1., heights).unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Edited terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains[0] = gana_core::TerrainAsset { mesh, field };
+        scene.objects[0].mesh = Some(mesh);
+        let frame = terrain.prepare(&scene, [0.; 3], 100., view(), 0).unwrap();
+        assert_eq!(frame.loaded_chunks, 0);
+        assert_eq!(frame.removed_chunks, 0);
+        assert!(frame.rebuilt_chunks > 0 && frame.rebuilt_chunks < 16);
+        assert_eq!(
+            terrain
+                .prepare(&scene, [0.; 3], 100., view(), 0)
+                .unwrap()
+                .rebuilt_chunks,
+            0
+        );
     }
 
     #[test]
