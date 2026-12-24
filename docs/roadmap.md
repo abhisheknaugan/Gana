@@ -563,3 +563,6 @@ repeatability. Broader runtime integration and production stability remain open.
 The Windows player-package smoke test now exports and reloads a nonempty
 physics and graph scene before launching the copied player. Clean-machine
 validation and full visual parity remain open.
+
+Headless reports now fingerprint ordered simulation events and final object
+poses for repeatability checks on the same build and platform.

@@ -11,6 +11,29 @@ pub struct HeadlessReport {
     pub cinematic_events: u64,
     pub audio_interactions: u64,
     pub final_position: [f32; 3],
+    /// Non-cryptographic digest of ordered events and final object transforms.
+    /// Exact float bits make comparisons most useful on the same build and platform.
+    pub fingerprint: u64,
+}
+
+struct Fingerprint(u64);
+
+impl Fingerprint {
+    fn bytes(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+    }
+
+    fn number(&mut self, value: u64) {
+        self.bytes(&value.to_le_bytes());
+    }
+
+    fn floats(&mut self, values: [f32; 3]) {
+        for value in values {
+            self.bytes(&value.to_bits().to_le_bytes());
+        }
+    }
 }
 
 /// Run an editor-independent scene for a bounded number of fixed ticks.
@@ -27,19 +50,58 @@ pub fn run_headless(scene: &Scene, ticks: u64) -> Result<HeadlessReport, String>
         cinematic_events: 0,
         audio_interactions: 0,
         final_position: [0.; 3],
+        fingerprint: 0,
     };
-    for _ in 0..ticks {
+    let mut fingerprint = Fingerprint(0xcbf29ce484222325);
+    fingerprint.bytes(b"gana-headless-v1");
+    for tick in 0..ticks {
         let plan = session.advance(1. / 60.)?;
         if plan.steps != 1 {
             return Err("Headless simulation did not advance exactly one tick".into());
         }
-        report.graph_signals += session.drain_graph_signals().len() as u64;
-        report.trigger_events += session.drain_trigger_events().len() as u64;
-        report.cinematic_events += session.drain_cinematic_events().len() as u64;
-        report.audio_interactions += session.drain_audio_interactions().len() as u64;
+        fingerprint.number(tick);
+        let signals = session.drain_graph_signals();
+        report.graph_signals += signals.len() as u64;
+        fingerprint.number(signals.len() as u64);
+        for signal in signals {
+            fingerprint.number(u64::from(signal));
+        }
+        let triggers = session.drain_trigger_events();
+        report.trigger_events += triggers.len() as u64;
+        fingerprint.number(triggers.len() as u64);
+        for event in triggers {
+            fingerprint.number(event.trigger);
+            fingerprint.number(event.other);
+            fingerprint.bytes(&[u8::from(event.entered)]);
+        }
+        let cues = session.drain_cinematic_events();
+        report.cinematic_events += cues.len() as u64;
+        fingerprint.number(cues.len() as u64);
+        for cue in cues {
+            fingerprint.number(cue.time.to_bits());
+            fingerprint.number(cue.name.len() as u64);
+            fingerprint.bytes(cue.name.as_bytes());
+        }
+        let audio = session.drain_audio_interactions();
+        report.audio_interactions += audio.len() as u64;
+        fingerprint.number(audio.len() as u64);
+        for object in audio {
+            fingerprint.number(object);
+        }
         session.drain_ui_events().for_each(drop);
     }
     report.final_position = session.character().position;
+    fingerprint.floats(report.final_position);
+    let mut objects: Vec<_> = session.scene().objects.iter().collect();
+    objects.sort_unstable_by_key(|object| object.id);
+    fingerprint.number(objects.len() as u64);
+    for object in objects {
+        fingerprint.number(object.id);
+        fingerprint.floats(object.transform.position);
+        fingerprint.floats(object.transform.rotation);
+        fingerprint.floats(object.transform.scale);
+    }
+    report.fingerprint = fingerprint.0;
     Ok(report)
 }
 
@@ -76,5 +138,65 @@ mod tests {
         assert_eq!(report.ticks, 120);
         assert_eq!(report.graph_signals, 120);
         assert!(run_headless(&scene, MAX_HEADLESS_TICKS + 1).is_err());
+    }
+
+    #[test]
+    fn fingerprint_detects_changed_events_with_identical_counts() {
+        let make_scene = |signal| {
+            let graph = Graph {
+                nodes: vec![
+                    GraphNode {
+                        id: 1,
+                        kind: NodeKind::Tick,
+                    },
+                    GraphNode {
+                        id: 2,
+                        kind: NodeKind::Emit(signal),
+                    },
+                ],
+                exec: vec![ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 2,
+                }],
+                data: vec![],
+            };
+            Scene {
+                visual_graph: Some(graph.encode().unwrap()),
+                ..Default::default()
+            }
+        };
+        let scene = make_scene(7);
+        let first = run_headless(&scene, 60).unwrap();
+        let repeat = run_headless(&scene, 60).unwrap();
+        let changed = run_headless(&make_scene(8), 60).unwrap();
+        assert_eq!(first, repeat);
+        assert_eq!(first.graph_signals, changed.graph_signals);
+        assert_ne!(first.fingerprint, changed.fingerprint);
+    }
+
+    #[test]
+    fn fingerprint_tracks_final_poses_in_stable_id_order() {
+        use gana_core::{SceneObject, Transform};
+        let make_object = |id, x| SceneObject {
+            id,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: format!("Object {id}"),
+            transform: Transform {
+                position: [x, 0., 0.],
+                ..Default::default()
+            },
+        };
+        let mut scene = Scene {
+            objects: vec![make_object(2, 2.), make_object(1, 1.)],
+            ..Default::default()
+        };
+        let original = run_headless(&scene, 0).unwrap().fingerprint;
+        scene.objects.reverse();
+        assert_eq!(original, run_headless(&scene, 0).unwrap().fingerprint);
+        scene.objects[0].transform.position[0] += 1.;
+        assert_ne!(original, run_headless(&scene, 0).unwrap().fingerprint);
     }
 }

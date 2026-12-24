@@ -6840,6 +6840,11 @@
             "evidence": "crates/gana_runtime/tests/runtime_acceptance.rs#sustained_play_keeps_contacts_settled_and_outputs_repeatable"
           },
           {
+            "name": "Fingerprint ordered headless events and final object poses",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/headless.rs#fingerprint_detects_changed_events_with_identical_counts"
+          },
+          {
             "name": "Implement, test and document Stress and stability tests",
             "status": "todo"
           }

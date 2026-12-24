@@ -23,9 +23,9 @@ fn run() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let scene = scene_io::decode(&text)?;
     let report = run_headless(&scene, ticks)?;
-    println!("Ticks: {}\nGraph signals: {}\nTrigger events: {}\nCinematic events: {}\nAudio interactions: {}\nFinal position: {:?}",
+    println!("Ticks: {}\nGraph signals: {}\nTrigger events: {}\nCinematic events: {}\nAudio interactions: {}\nFinal position: {:?}\nFingerprint: {:016x}",
         report.ticks, report.graph_signals, report.trigger_events, report.cinematic_events,
-        report.audio_interactions, report.final_position);
+        report.audio_interactions, report.final_position, report.fingerprint);
     Ok(())
 }
 

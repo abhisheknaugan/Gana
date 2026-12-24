@@ -1856,3 +1856,9 @@ box and visual graph. It reloads the exported scene and checks simulation
 results before launching the copied player against that scene. The graphics
 smoke check verifies context initialization and a rendered frame. Clean-machine
 validation and full visual parity remain open.
+
+Headless reports include a versioned non-cryptographic fingerprint of ordered
+graph, trigger, cinematic and audio-interaction events and final object poses.
+Objects are hashed in ID order. Exact float bits make this useful for repeated
+runs on the same build and platform. The fingerprint excludes UI events,
+rendered pixels and audio samples, and is not a security check.

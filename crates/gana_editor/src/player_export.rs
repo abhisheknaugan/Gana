@@ -62,6 +62,10 @@ fn verify_package_smoke_scene(game: &Path) -> Result<(), String> {
     let path = game.join("assets/main.gana-scene");
     let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
     let scene = scene_io::decode(&text)?;
+    let report = gana_runtime::run_headless(&scene, 120)?;
+    if report.graph_signals != 120 {
+        return Err("Exported headless scene did not emit expected signals".into());
+    }
     let mut play =
         gana_runtime::PlaySession::new_with_colliders(&scene, [4., 0., 4.], &scene.box_colliders)?;
     for _ in 0..120 {
