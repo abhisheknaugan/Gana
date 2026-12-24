@@ -1898,6 +1898,11 @@
             "evidence": "crates/gana_runtime/src/render_batches.rs#vegetation_frustum_uses_transformed_bounds_and_validates_hidden_sites"
           },
           {
+            "name": "Reject distant vegetation chunks before per-instance LOD filtering",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/vegetation_stream.rs#chunk_visibility_matches_full_scan_after_observer_moves"
+          },
+          {
             "name": "Cache scene mesh uploads by immutable source",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_mesh_cache.rs#sync_reuses_sources_and_retries_partial_failure"

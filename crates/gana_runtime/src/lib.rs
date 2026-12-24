@@ -321,6 +321,7 @@ pub use ui_io::UiDocument;
 pub use vegetation_render::{VegetationRenderCache, VegetationRenderFrame};
 pub use vegetation_stream::{
     VegetationStream, VegetationStreamMetrics, VegetationTerrainEdit, VegetationUpdate,
+    VegetationVisibilityStats,
 };
 pub use view_frustum::ViewFrustum;
 pub use virtual_texture::{PageInstall, TexturePage, VirtualTextureCache, VirtualTextureInfo};

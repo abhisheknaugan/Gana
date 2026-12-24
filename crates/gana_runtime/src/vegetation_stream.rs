@@ -22,6 +22,15 @@ pub struct VegetationStreamMetrics {
     pub generated_chunks: u64,
 }
 
+/// Work performed while selecting resident placements for observers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VegetationVisibilityStats {
+    pub tested_chunks: usize,
+    pub rejected_chunks: usize,
+    pub tested_instances: usize,
+    pub visible_instances: usize,
+}
+
 /// Result of an atomic terrain sculpt and vegetation invalidation.
 #[derive(Debug, PartialEq, Eq)]
 pub struct VegetationTerrainEdit {
@@ -449,7 +458,58 @@ impl VegetationStream {
     }
 
     pub fn visible(&self, observers: &[[f64; 2]]) -> Result<Vec<VegetationInstance>, String> {
-        self.lod.filter(self.chunks.values().flatten(), observers)
+        self.visible_with_stats(observers)
+            .map(|(instances, _)| instances)
+    }
+
+    /// Report broad-phase rejection and the remaining per-instance LOD work.
+    pub fn visible_with_stats(
+        &self,
+        observers: &[[f64; 2]],
+    ) -> Result<(Vec<VegetationInstance>, VegetationVisibilityStats), String> {
+        self.lod.density_at([0., 0.], observers)?;
+        let mut stats = VegetationVisibilityStats::default();
+        let size = f64::from(self.sites_per_chunk) * self.settings.spacing;
+        let radius = self.lod.max_distance();
+        // Placements are jittered within their source chunk. Reject whole chunks
+        // only when even the closest point lies beyond every observer's range.
+        let candidates = self
+            .chunks
+            .iter()
+            .filter(|(chunk, instances)| {
+                stats.tested_chunks += 1;
+                let min = chunk.map(|axis| f64::from(axis) * size);
+                let max = chunk.map(|axis| (f64::from(axis) + 1.) * size);
+                let overlaps = observers.iter().any(|observer| {
+                    let distance = (0..2)
+                        .map(|axis| {
+                            (min[axis] - observer[axis])
+                                .max(0.)
+                                .max(observer[axis] - max[axis])
+                        })
+                        .fold(0f64, f64::hypot);
+                    // Allow for rounding in the independently computed site positions.
+                    let tolerance = min
+                        .iter()
+                        .chain(&max)
+                        .chain(observer)
+                        .map(|v| v.abs())
+                        .fold(1f64, f64::max)
+                        * f64::EPSILON
+                        * 8.;
+                    distance <= radius + tolerance
+                });
+                if overlaps {
+                    stats.tested_instances += instances.len();
+                } else {
+                    stats.rejected_chunks += 1;
+                }
+                overlaps
+            })
+            .flat_map(|(_, instances)| instances.iter());
+        let visible = self.lod.filter(candidates, observers)?;
+        stats.visible_instances = visible.len();
+        Ok((visible, stats))
     }
 }
 
@@ -503,6 +563,31 @@ mod tests {
         let snapshot = limited.chunks().clone();
         assert!(limited.update_budgeted(&[[0., 0.]], 0, flat).is_err());
         assert_eq!(limited.chunks(), &snapshot);
+    }
+
+    #[test]
+    fn chunk_visibility_matches_full_scan_after_observer_moves() {
+        let mut stream = stream();
+        stream.update(&[[-12., -12.], [12., 12.]], flat).unwrap();
+        for observers in [
+            vec![[-12., -12.]],
+            vec![[12., 12.], [-12., -12.]],
+            vec![[1000., -1000.]],
+            vec![[0., 0.], [8., -8.]],
+        ] {
+            let expected = stream
+                .lod
+                .filter(stream.chunks.values().flatten(), &observers)
+                .unwrap();
+            assert_eq!(stream.visible(&observers).unwrap(), expected);
+        }
+        assert!(stream.visible(&[]).is_err());
+        assert!(stream.visible(&[[f64::NAN, 0.]]).is_err());
+        let (visible, stats) = stream.visible_with_stats(&[[1000., -1000.]]).unwrap();
+        assert!(visible.is_empty());
+        assert!(stats.tested_chunks > 0);
+        assert_eq!(stats.rejected_chunks, stats.tested_chunks);
+        assert_eq!(stats.tested_instances, 0);
     }
 
     #[test]

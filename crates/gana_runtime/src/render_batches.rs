@@ -225,9 +225,13 @@ impl RenderBatcher {
         }
         let mut species = BTreeMap::new();
         for binding in bindings {
+            let mesh = scene
+                .asset(binding.mesh)
+                .ok_or("Invalid vegetation render binding")?;
             if binding.species == 0
-                || scene.asset(binding.mesh).is_none()
-                || species.insert(binding.species, binding).is_some()
+                || species
+                    .insert(binding.species, (binding, mesh.mesh.bounds()))
+                    .is_some()
             {
                 return Err("Invalid vegetation render binding".into());
             }
@@ -246,7 +250,7 @@ impl RenderBatcher {
             {
                 return Err("Invalid or duplicate vegetation instance".into());
             }
-            let binding = species
+            let (binding, bounds) = species
                 .get(&instance.species)
                 .ok_or("Missing vegetation render binding")?;
             let transform = Transform {
@@ -267,11 +271,7 @@ impl RenderBatcher {
             let world = Affine::from_transform(&transform);
             if let Some(frustum) = frustum {
                 stats.tested += 1;
-                let mesh = &scene
-                    .asset(binding.mesh)
-                    .ok_or("Missing vegetation mesh")?
-                    .mesh;
-                if !frustum.intersects_bounds(mesh.bounds(), world) {
+                if !frustum.intersects_bounds(*bounds, world) {
                     stats.culled += 1;
                     continue;
                 }

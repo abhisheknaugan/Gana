@@ -2117,6 +2117,8 @@ camera frustum before batching and uploading instances. Streaming residency
 still follows the supplied observers. Cull statistics report tested, culled and
 visible placements and resulting batches. Other rendering paths can opt into
 the same CPU frustum preparation API.
+Vegetation LOD selection first rejects resident chunks beyond all observers.
+`visible_with_stats` reports rejected chunks and remaining instance tests.
 
 Use `cargo run -p gana_runtime --bin gana_world_export -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE --terrain-bundles`
 to export a world with bundled terrain cells. Omit the flag to use inline cells.
