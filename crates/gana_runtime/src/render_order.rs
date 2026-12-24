@@ -24,10 +24,22 @@ pub fn plan_render_passes(
     let mut transparent = Vec::<(f32, RenderBatch)>::new();
     let mut mesh_passes = std::collections::HashMap::new();
     for batch in batches {
+        if batch.instances.iter().any(|instance| {
+            !instance
+                .world
+                .basis
+                .iter()
+                .flatten()
+                .chain(&instance.world.translation)
+                .all(|value| value.is_finite())
+        }) {
+            return Err("Invalid render ordering instance transform".into());
+        }
         let asset = scene
             .asset(batch.mesh)
             .ok_or("Missing render ordering mesh")?;
         let (has_opaque, has_transparent) = if let Some(material) = batch.material {
+            material.validate()?;
             let blended = material.base_color[3] < 1.;
             (!blended, blended)
         } else {
@@ -156,6 +168,52 @@ pub fn transparent_sort_depth(
 mod tests {
     use super::*;
     use gana_core::{Material, Mesh, Transform};
+
+    #[test]
+    fn render_pass_plan_rejects_invalid_instance_transforms() {
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]]).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        for alpha in [1., 0.5] {
+            let batch = RenderBatch {
+                mesh,
+                material: Some(Material {
+                    base_color: [1., 1., 1., alpha],
+                    ..Default::default()
+                }),
+                mirrored: false,
+                instances: vec![RenderInstance {
+                    object: 1,
+                    world: Affine {
+                        translation: [f32::INFINITY, 0., 0.],
+                        ..Default::default()
+                    },
+                }],
+            };
+            assert!(plan_render_passes(&scene, vec![batch], [0.; 3], [0., 0., 1.]).is_err());
+        }
+    }
+
+    #[test]
+    fn render_pass_plan_rejects_invalid_material_overrides() {
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]]).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        let batch = RenderBatch {
+            mesh,
+            material: Some(Material {
+                base_color: [1., 1., 1., f32::NAN],
+                ..Default::default()
+            }),
+            mirrored: false,
+            instances: vec![],
+        };
+        assert!(plan_render_passes(&scene, vec![batch], [0.; 3], [0., 0., 1.]).is_err());
+    }
 
     #[test]
     fn unused_transparent_material_does_not_classify_object_as_transparent() {
