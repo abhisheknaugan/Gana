@@ -253,6 +253,18 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     let mut target = unsafe { GlHdrTarget::new(target_api, 1024 * 1024) };
     target.resize(8, 8)?;
     let mapper = unsafe { GlToneMapper::new(mapper_api)? };
+    target.resize(16, 12)?;
+    let resized_bytes = target.bytes();
+    target.resize(8, 8)?;
+    let resize_error = unsafe { crate::native::glGetError() };
+    println!(
+        "Runtime HDR target resize -- size {:?}, payload {} bytes, GL error 0x{resize_error:04x}",
+        target.size(),
+        target.bytes()
+    );
+    if resized_bytes != 16 * 12 * 12 || target.size() != [8, 8] || resize_error != 0 {
+        return Err("Runtime HDR target resize did not recreate its attachments".into());
+    }
     let (srgb_framebuffer, srgb_texture) = unsafe { srgb_output()? };
     type BindFramebuffer = unsafe extern "system" fn(u32, u32);
     let bind_framebuffer = unsafe { load::<BindFramebuffer>(b"glBindFramebuffer\0")? };
