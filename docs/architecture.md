@@ -2180,3 +2180,7 @@ selections leave the previous session intact.
 Residency status reports selected pending and resident document counts and
 serialized bytes. Cancellation is checked during bounded file reads as well as
 between documents. Document decoding remains non-interruptible.
+The residency budget can be changed after a request. Selection is reconsidered
+in the original priority order, evicting residents or queuing previously excluded
+documents as needed. Pending IDs and serialized sizes are available in that order
+for scheduling without file reads.
