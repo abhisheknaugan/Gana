@@ -76,6 +76,13 @@ fn main() -> Result<(), String> {
 }
 
 
+TEMPLATE_DESCRIPTIONS = {
+    "simulation": "Advance a fixed simulation clock and print the number of steps.",
+    "scene": "Create an empty scene and report its object count.",
+    "localized_ui": "Run a UI button through a visual graph to switch the active locale.",
+}
+
+
 def project_files(name: str, engine: Path, template: str) -> dict[str, str]:
     """Render project files without modifying the destination."""
     if not valid_package_name(name):
@@ -96,7 +103,8 @@ def project_files(name: str, engine: Path, template: str) -> dict[str, str]:
         ),
         "src/main.rs": TEMPLATES[template],
         "README.md": (
-            f"# {name}\n\nRun cargo run from this directory.\n\n"
+            f"# {name}\n\nTemplate: {template}\n\n"
+            f"{TEMPLATE_DESCRIPTIONS[template]}\n\nRun cargo run from this directory.\n\n"
             "The Cargo dependencies point to the local Gana checkout. Update those paths if it moves.\n"
         ),
     }

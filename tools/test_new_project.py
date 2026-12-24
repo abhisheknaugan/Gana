@@ -4,11 +4,26 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from new_project import create_project, project_files, valid_package_name
 
 
 class ProjectTests(unittest.TestCase):
+    def test_failed_write_cleans_only_new_project(self):
+        engine = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as root:
+            destination = Path(root) / "demo"
+            original = Path.open
+            def open_file(path, *args, **kwargs):
+                if path.name == "README.md":
+                    raise OSError("simulated write failure")
+                return original(path, *args, **kwargs)
+            with patch.object(Path, "open", open_file):
+                with self.assertRaisesRegex(OSError, "simulated"):
+                    create_project(destination, "demo", engine, "scene")
+            self.assertFalse(destination.exists())
+
     def test_cli_lists_templates_and_dry_run_writes_nothing(self):
         script = Path(__file__).with_name("new_project.py")
         result = subprocess.check_output([sys.executable, str(script), "--list-templates"], text=True)
@@ -30,6 +45,7 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(cargo["package"]["name"], "demo")
         self.assertEqual(Path(cargo["dependencies"]["gana_core"]["path"]), engine / "crates/gana_core")
         self.assertIn("Scene::default", files["src/main.rs"])
+        self.assertIn("Template: scene", files["README.md"])
         with self.assertRaises(ValueError):
             project_files("demo", engine, "missing")
 
