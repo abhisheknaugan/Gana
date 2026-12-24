@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -9,6 +11,27 @@ import progress_graphics as graphics
 
 
 class ProgressTests(unittest.TestCase):
+    def test_catalog_validation_rejects_malformed_data(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "code.rs").write_text("symbol", encoding="utf-8")
+            check = {"name": "check", "status": "done", "evidence": "code.rs#symbol"}
+            group = {"id": "core", "name": "Core", "reference": "code.rs",
+                     "features": [{"name": "Feature", "checks": [check]}]}
+            progress.validate_groups([group], root)
+            for bad in (None, {}, [None], [{**group, "id": []}], [group, group],
+                        [{**group, "reference": "../missing"}]):
+                with self.assertRaises(ValueError):
+                    progress.validate_groups(bad, root)
+            check["evidence"] = "../outside#symbol"
+            with self.assertRaises(ValueError):
+                progress.validate_groups([group], root)
+            check["evidence"] = "code.rs#missing"
+            with self.assertRaises(ValueError):
+                progress.validate_groups([group], root)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            json.loads('{"id":"a","id":"b"}', object_pairs_hook=progress.unique_keys)
+
     def test_evidence_urls_encode_paths_and_text(self):
         url = progress.evidence_url("docs/a b.md#C++ & Rust")
         self.assertTrue(url.endswith("/docs/a%20b.md#:~:text=C%2B%2B%20%26%20Rust"))

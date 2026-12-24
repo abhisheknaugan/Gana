@@ -13,39 +13,68 @@ LABELS = {"done": "Verified", "todo": "Open"}
 REPO = "https://github.com/abhisheknaugan/Gana"
 
 
-def load_groups():
-    groups = json.loads(SOURCE.read_text(encoding="utf-8"))
+def unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate catalog key: {key}")
+        result[key] = value
+    return result
+
+
+def nonempty_text(value):
+    return isinstance(value, str) and bool(value.strip()) and value == value.strip()
+
+
+def validate_groups(groups, root=ROOT):
     if not isinstance(groups, list) or not groups:
         raise ValueError("Expected a nonempty list of groups")
     ids = set()
     for group in groups:
-        key = group["id"]
-        if not key.isalnum() or key in ids:
+        if not isinstance(group, dict):
+            raise ValueError("Invalid group")
+        key = group.get("id")
+        if not nonempty_text(key) or not key.isascii() or not key.isalnum() or key in ids:
             raise ValueError(f"Invalid or duplicate group id: {key}")
         ids.add(key)
-        reference = (ROOT / group["reference"]).resolve()
-        if not reference.is_relative_to(ROOT) or not reference.is_file():
+        if not nonempty_text(group.get("name")) or not nonempty_text(group.get("reference")):
+            raise ValueError(f"Invalid group metadata: {key}")
+        reference = (root / group["reference"]).resolve()
+        if not reference.is_relative_to(root.resolve()) or not reference.is_file():
             raise ValueError(f"Missing reference for {key}")
-        names = set()
-        if not group["features"]:
+        features = group.get("features")
+        if not isinstance(features, list) or not features:
             raise ValueError(f"Empty group: {key}")
-        for feature in group["features"]:
-            if not feature["name"] or feature["name"] in names or not feature["checks"]:
+        names = set()
+        for feature in features:
+            if (not isinstance(feature, dict) or not nonempty_text(feature.get("name"))
+                    or feature["name"] in names or not isinstance(feature.get("checks"), list)
+                    or not feature["checks"]):
                 raise ValueError(f"Invalid feature in {key}")
             names.add(feature["name"])
             labels = set()
             for check in feature["checks"]:
-                if not check["name"] or check["name"] in labels or check["status"] not in LABELS:
-                    raise ValueError(f"Invalid check in {key}: {check}")
+                if (not isinstance(check, dict) or not nonempty_text(check.get("name"))
+                        or check["name"] in labels or not isinstance(check.get("status"), str)
+                        or check["status"] not in LABELS):
+                    raise ValueError(f"Invalid check in {key}")
                 labels.add(check["name"])
                 if check["status"] == "done":
-                    path, sep, symbol = check.get("evidence", "").partition("#")
-                    target = (ROOT / path).resolve()
-                    if not sep or not symbol or not target.is_relative_to(ROOT) or not target.is_file():
+                    evidence = check.get("evidence")
+                    if not nonempty_text(evidence):
+                        raise ValueError(f"Missing evidence: {check['name']}")
+                    path, sep, symbol = evidence.partition("#")
+                    target = (root / path).resolve()
+                    if not sep or not symbol or not target.is_relative_to(root.resolve()) or not target.is_file():
                         raise ValueError(f"Missing evidence: {check['name']}")
                     if symbol not in target.read_text(encoding="utf-8"):
-                        raise ValueError(f"Evidence changed: {check['evidence']}")
+                        raise ValueError(f"Evidence changed: {evidence}")
     return groups
+
+
+def load_groups():
+    groups = json.loads(SOURCE.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+    return validate_groups(groups)
 
 
 def percent(items):
