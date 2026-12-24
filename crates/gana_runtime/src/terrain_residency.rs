@@ -38,6 +38,7 @@ pub struct BundleTerrainResidency {
     sizes: BTreeMap<u64, u64>,
     resident: BTreeMap<u64, TerrainAsset>,
     pending: VecDeque<u64>,
+    requested: Vec<u64>,
     budget: u64,
     resident_bytes: u64,
 }
@@ -56,6 +57,7 @@ impl BundleTerrainResidency {
             sizes,
             resident: BTreeMap::new(),
             pending: VecDeque::new(),
+            requested: Vec::new(),
             budget,
             resident_bytes: 0,
         })
@@ -88,7 +90,26 @@ impl BundleTerrainResidency {
         self.resident.retain(|id, _| selected.contains(id));
         self.resident_bytes = self.resident.keys().map(|id| self.sizes[id]).sum();
         self.pending = ordered;
+        self.requested = ids.to_vec();
         Ok(excluded)
+    }
+
+    /// Reconsider the last request under a new serialized-byte budget. Shrinking
+    /// may evict residents and growing can admit previously excluded documents.
+    pub fn set_budget(&mut self, budget: u64) -> Result<Vec<u64>, String> {
+        if budget == 0 {
+            return Err("Terrain residency budget must be nonzero".into());
+        }
+        let requested = self.requested.clone();
+        let previous_budget = self.budget;
+        self.budget = budget;
+        match self.request(&requested) {
+            Ok(excluded) => Ok(excluded),
+            Err(error) => {
+                self.budget = previous_budget;
+                Err(error)
+            }
+        }
     }
 
     /// Load at most the given document and serialized-byte limits. A failed
@@ -160,6 +181,11 @@ impl BundleTerrainResidency {
     /// Iterate resident documents in stable mesh-ID order.
     pub fn residents(&self) -> impl ExactSizeIterator<Item = (&u64, &TerrainAsset)> {
         self.resident.iter()
+    }
+
+    /// Pending mesh IDs and serialized sizes in the requested priority order.
+    pub fn pending_documents(&self) -> impl ExactSizeIterator<Item = (u64, u64)> + '_ {
+        self.pending.iter().map(|id| (*id, self.sizes[id]))
     }
 
     pub fn resident_bytes(&self) -> u64 {
@@ -341,6 +367,10 @@ mod tests {
         let mut residency = BundleTerrainResidency::new(reader, budget).unwrap();
         residency.request(&ids).unwrap();
         assert_eq!(
+            residency.pending_documents().collect::<Vec<_>>(),
+            vec![(ids[0], sizes[&ids[0]]), (ids[1], sizes[&ids[1]])]
+        );
+        assert_eq!(
             residency.status(),
             TerrainResidencyStatus {
                 resident_documents: 0,
@@ -351,6 +381,10 @@ mod tests {
             }
         );
         residency.step(1, u64::MAX).unwrap();
+        assert_eq!(
+            residency.pending_documents().collect::<Vec<_>>(),
+            vec![(ids[1], sizes[&ids[1]])]
+        );
         let status = residency.status();
         assert_eq!(status.resident_documents, 1);
         assert_eq!(status.resident_bytes, sizes[&ids[0]]);
@@ -359,6 +393,28 @@ mod tests {
         residency.request(&[]).unwrap();
         let status = residency.status();
         assert_eq!(status.resident_bytes + status.pending_bytes, 0);
+    }
+
+    #[test]
+    fn budget_changes_reconsider_original_priority_without_losing_state_on_error() {
+        let (_directory, reader, ids) = fixture();
+        let sizes: BTreeMap<_, _> = reader
+            .entries()
+            .map(|entry| (entry.mesh, entry.serialized_bytes))
+            .collect();
+        let total = sizes[&ids[0]] + sizes[&ids[1]];
+        let mut residency = BundleTerrainResidency::new(reader, total).unwrap();
+        residency.request(&ids).unwrap();
+        residency.step(2, u64::MAX).unwrap();
+        assert!(residency.set_budget(0).is_err());
+        assert_eq!(residency.status().resident_documents, 2);
+        assert_eq!(residency.set_budget(sizes[&ids[0]]).unwrap(), vec![ids[1]]);
+        assert!(residency.get(ids[0]).is_some());
+        assert!(residency.get(ids[1]).is_none());
+        assert!(residency.set_budget(total).unwrap().is_empty());
+        assert_eq!(residency.status().pending_documents, 1);
+        residency.step(1, u64::MAX).unwrap();
+        assert_eq!(residency.status().resident_bytes, total);
     }
 
     #[test]
