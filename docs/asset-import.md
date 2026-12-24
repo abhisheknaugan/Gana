@@ -16,6 +16,8 @@ cargo run -p gana_assets --bin gana_terrain_fit -- input.png output.png color
 
 Choose `color`, `data` or `normal` for the map type. The output must be a new
 PNG path. The command never overwrites the source or an existing output.
+Add `--max-side 64` to fit within a smaller bound. Bounds from 1 to 256 are
+accepted. Images already within the bound keep their dimensions.
 
 Click Import in the Scene panel or press Ctrl+I. Choose a glTF, GLB or OBJ file. The editor adds a static mesh instance and opens the Assets list. Click an asset to place another instance. Use F to focus the selection.
 

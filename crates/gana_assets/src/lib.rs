@@ -72,7 +72,19 @@ pub fn import_terrain_texture_fitted(
     path: &Path,
     usage: gana_core::TextureUsage,
 ) -> Result<Texture, String> {
-    import_texture(path)?.fit_within(gana_core::MAX_TERRAIN_LAYER_SIDE, usage)
+    import_terrain_texture_fitted_to(path, usage, gana_core::MAX_TERRAIN_LAYER_SIDE)
+}
+
+/// Fit a terrain layer to a caller-selected bound within the layer limit.
+pub fn import_terrain_texture_fitted_to(
+    path: &Path,
+    usage: gana_core::TextureUsage,
+    max_side: u32,
+) -> Result<Texture, String> {
+    if max_side == 0 || max_side > gana_core::MAX_TERRAIN_LAYER_SIDE {
+        return Err("Invalid terrain layer size bound".into());
+    }
+    import_texture(path)?.fit_within(max_side, usage)
 }
 mod project;
 mod registry;

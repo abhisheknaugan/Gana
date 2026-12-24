@@ -592,6 +592,10 @@ embedded assets.
 An opt-in terrain import API fits images to the 256-pixel layer bound using
 usage-aware filtering. The editor still uses strict import.
 
+The terrain fitting command accepts a smaller explicit size bound and rounds
+scaled dimensions to the nearest pixel. Existing dimensions are kept when they
+already fit.
+
 Source reimport now rebinds vegetation references and rejects replacement of
 generated terrain meshes. Terrain edits still use the heightfield workflow.
 

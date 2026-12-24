@@ -32,6 +32,26 @@ fn terrain_fit_cli_creates_png_without_overwriting() {
     let fitted = gana_assets::import_terrain_texture(&output).unwrap();
     assert_eq!((fitted.width(), fitted.height()), (256, 128));
     assert_eq!(&fitted.pixels()[..4], &[20, 80, 160, 128]);
+    let small = root.join("small.png");
+    assert!(Command::new(binary)
+        .arg(&input)
+        .arg(&small)
+        .args(["color", "--max-side", "64"])
+        .status()
+        .unwrap()
+        .success());
+    let fitted = gana_assets::import_terrain_texture(&small).unwrap();
+    assert_eq!((fitted.width(), fitted.height()), (64, 32));
+    for bound in ["0", "257", "invalid"] {
+        assert!(!Command::new(binary)
+            .arg(&input)
+            .arg(root.join("invalid.png"))
+            .args(["data", "--max-side", bound])
+            .status()
+            .unwrap()
+            .success());
+    }
+    assert!(!root.join("invalid.png").exists());
     let saved = std::fs::read(&output).unwrap();
     assert!(!Command::new(binary)
         .arg(&input)
@@ -51,5 +71,6 @@ fn terrain_fit_cli_creates_png_without_overwriting() {
     assert_eq!(std::fs::read(&output).unwrap(), saved);
     std::fs::remove_file(input).unwrap();
     std::fs::remove_file(output).unwrap();
+    std::fs::remove_file(small).unwrap();
     std::fs::remove_dir(root).unwrap();
 }

@@ -97,8 +97,12 @@ impl Texture {
         if longest <= max_side {
             return Ok(self.clone());
         }
-        let width = (u64::from(self.width) * u64::from(max_side) / u64::from(longest)).max(1);
-        let height = (u64::from(self.height) * u64::from(max_side) / u64::from(longest)).max(1);
+        let scaled = |side: u32| {
+            ((u64::from(side) * u64::from(max_side) + u64::from(longest / 2)) / u64::from(longest))
+                .max(1)
+        };
+        let width = scaled(self.width);
+        let height = scaled(self.height);
         Ok(self.resample(width as usize, height as usize, usage))
     }
 
@@ -248,7 +252,7 @@ mod tests {
             .unwrap()
             .fit_within(4, TextureUsage::Color)
             .unwrap();
-        assert_eq!((odd.width(), odd.height()), (4, 1));
+        assert_eq!((odd.width(), odd.height()), (4, 2));
         assert!(odd.pixels().iter().all(|&v| v == 255));
     }
 
