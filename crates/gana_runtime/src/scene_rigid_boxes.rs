@@ -1,7 +1,7 @@
 //! Opt-in adapter for testing the discrete rigid-box world with scene colliders.
 
-use crate::{RigidBox, RigidBoxMaterial, RigidBoxWorld};
-use gana_core::{Affine, JointPose, Scene, Transform};
+use crate::{FixedClock, RigidBox, RigidBoxMaterial, RigidBoxWorld, StepPlan};
+use gana_core::{Affine, JointPose, Rotation, Scene, Transform};
 use std::collections::{BTreeMap, HashMap};
 
 /// A snapshot of scene box colliders. Changes never modify the authoring scene.
@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 #[derive(Clone, Debug)]
 pub struct SceneRigidBoxes {
     world: RigidBoxWorld,
+    previous: BTreeMap<u64, ([f32; 3], Rotation)>,
     dynamic_scales: BTreeMap<u64, [f32; 3]>,
 }
 
@@ -53,7 +54,15 @@ impl SceneRigidBoxes {
                 dynamic_scales.insert(collider.object, scene.objects[index].transform.scale);
             }
         }
+        let previous = dynamic_scales
+            .keys()
+            .map(|&id| {
+                let body = world.body(id).unwrap();
+                (id, (body.position(), body.rotation()))
+            })
+            .collect();
         Ok(Self {
+            previous,
             world,
             dynamic_scales,
         })
@@ -64,7 +73,45 @@ impl SceneRigidBoxes {
     }
 
     pub fn step(&mut self, dt: f32) -> Result<(), String> {
-        self.world.step(dt)
+        if dt == 0. {
+            return Ok(());
+        }
+        let previous = self
+            .dynamic_scales
+            .keys()
+            .map(|&id| {
+                let body = self.world.body(id).ok_or("Missing rigid world body")?;
+                Ok((id, (body.position(), body.rotation())))
+            })
+            .collect::<Result<BTreeMap<_, _>, String>>()?;
+        self.world.step(dt)?;
+        self.previous = previous;
+        Ok(())
+    }
+
+    /// Run the clock's fixed steps atomically and return its render alpha.
+    /// A failed simulation step leaves both the clock and preview unchanged.
+    pub fn advance_frame(
+        &mut self,
+        clock: &mut FixedClock,
+        elapsed: f64,
+    ) -> Result<StepPlan, String> {
+        let mut next_clock = clock.clone();
+        let plan = next_clock.advance(elapsed)?;
+        if plan.step_seconds > 0.1 {
+            return Err("Rigid box clock must run at least 10 Hz".into());
+        }
+        if plan.steps == 0 {
+            *clock = next_clock;
+            return Ok(plan);
+        }
+        let mut next = self.clone();
+        for _ in 0..plan.steps {
+            next.step(plan.step_seconds as f32)?;
+        }
+        *self = next;
+        *clock = next_clock;
+        Ok(plan)
     }
 
     pub fn apply_impulse_at(
@@ -83,15 +130,46 @@ impl SceneRigidBoxes {
             return Ok(None);
         };
         let body = self.world.body(id).ok_or("Missing rigid world body")?;
-        let rotation = body.rotation();
+        Self::transform(body.position(), body.rotation(), scale).map(Some)
+    }
+
+    /// Interpolate between the last successful step's poses. Rotation uses
+    /// shortest-arc quaternion interpolation. The authored scene stays unchanged.
+    pub fn interpolated_pose(&self, id: u64, alpha: f32) -> Result<Option<Transform>, String> {
+        if !(0. ..=1.).contains(&alpha) {
+            return Err("Invalid rigid pose interpolation weight".into());
+        }
+        if alpha == 1. {
+            return self.pose(id);
+        }
+        let Some(&scale) = self.dynamic_scales.get(&id) else {
+            return Ok(None);
+        };
+        let &(previous_position, previous_rotation) = self
+            .previous
+            .get(&id)
+            .ok_or("Missing previous rigid body")?;
+        let current = self.world.body(id).ok_or("Missing rigid world body")?;
+        let position = std::array::from_fn(|i| {
+            previous_position[i] * (1. - alpha) + current.position()[i] * alpha
+        });
+        let rotation = previous_rotation.slerp(current.rotation(), alpha);
+        Self::transform(position, rotation, scale).map(Some)
+    }
+
+    fn transform(
+        position: [f32; 3],
+        rotation: Rotation,
+        scale: [f32; 3],
+    ) -> Result<Transform, String> {
         let affine = Affine {
             basis: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
                 .map(|axis| rotation.rotate_vector(axis)),
-            translation: body.position(),
+            translation: position,
         };
         let mut pose = affine.to_transform()?;
         pose.scale = scale;
-        Ok(Some(pose))
+        Ok(pose)
     }
 }
 
@@ -205,5 +283,65 @@ mod tests {
         let p = preview.world().body(2).unwrap().position();
         assert!((p[0] - 5.).abs() < 1e-5);
         assert!((p[1] + 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn preview_interpolates_position_and_rotation_between_successful_steps() {
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&scene()).unwrap();
+        preview
+            .apply_impulse_at(1, [0., 2.5, 0.], [3., 0., 0.])
+            .unwrap();
+        preview.step(1. / 30.).unwrap();
+        let start = preview.interpolated_pose(1, 0.).unwrap().unwrap();
+        let mid = preview.interpolated_pose(1, 0.5).unwrap().unwrap();
+        let end = preview.interpolated_pose(1, 1.).unwrap().unwrap();
+        assert_eq!(end, preview.pose(1).unwrap().unwrap());
+        for i in 0..3 {
+            assert!((mid.position[i] - (start.position[i] + end.position[i]) * 0.5).abs() < 1e-5);
+        }
+        assert!((mid.rotation[2] - end.rotation[2] * 0.5).abs() < 1e-3);
+        assert!(preview.interpolated_pose(1, f32::NAN).is_err());
+        assert!(preview.interpolated_pose(2, 0.5).unwrap().is_none());
+        assert!(preview.step(-1.).is_err());
+        assert_eq!(preview.interpolated_pose(1, 0.5).unwrap().unwrap(), mid);
+        preview.step(0.).unwrap();
+        assert_eq!(preview.interpolated_pose(1, 0.5).unwrap().unwrap(), mid);
+    }
+
+    #[test]
+    fn frame_clock_drives_fixed_steps_and_render_alpha() {
+        let mut a = SceneRigidBoxes::from_scene_boxes(&scene()).unwrap();
+        let mut b = a.clone();
+        let mut clock_a = FixedClock::new(60., 4).unwrap();
+        let mut clock_b = FixedClock::new(60., 4).unwrap();
+        for _ in 0..120 {
+            let plan = a.advance_frame(&mut clock_a, 1. / 120.).unwrap();
+            assert!((0. ..=1.).contains(&plan.alpha));
+            a.interpolated_pose(1, plan.alpha as f32).unwrap();
+        }
+        for _ in 0..60 {
+            b.advance_frame(&mut clock_b, 1. / 60.).unwrap();
+        }
+        assert_eq!(clock_a.tick(), 60);
+        assert_eq!(clock_a.tick(), clock_b.tick());
+        assert_eq!(a.pose(1).unwrap(), b.pose(1).unwrap());
+    }
+
+    #[test]
+    fn failed_frame_preserves_clock_and_preview() {
+        let mut s = scene();
+        s.objects[0].transform.position[0] = 999_999.;
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&s).unwrap();
+        preview
+            .apply_impulse_at(1, [999_999., 2., 0.], [1000., 0., 0.])
+            .unwrap();
+        let before = preview.pose(1).unwrap();
+        let mut clock = FixedClock::new(60., 4).unwrap();
+        assert!(preview.advance_frame(&mut clock, 0.05).is_err());
+        assert_eq!(clock.tick(), 0);
+        assert_eq!(preview.pose(1).unwrap(), before);
+        let mut slow = FixedClock::new(5., 1).unwrap();
+        assert!(preview.advance_frame(&mut slow, 0.01).is_err());
+        assert_eq!(slow.tick(), 0);
     }
 }

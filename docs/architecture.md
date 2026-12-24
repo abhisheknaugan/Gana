@@ -1808,3 +1808,5 @@ dynamic preview poses with their authored scale. It rejects triggers, buoyancy
 and sheared box transforms. Mesh and terrain collisions are excluded. The
 default play session remains on the translational solver. The rigid world
 also exposes ordered ray and sphere queries with optional body exclusion.
+The adapter can advance against a fixed clock and interpolate positions and
+quaternions for preview. Failed frames preserve both the clock and the world.

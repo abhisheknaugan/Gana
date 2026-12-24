@@ -2968,6 +2968,21 @@
             "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#scene_adapter_rejects_unsupported_trigger_buoyancy_and_shear"
           },
           {
+            "name": "Interpolate rigid box preview poses",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#preview_interpolates_position_and_rotation_between_successful_steps"
+          },
+          {
+            "name": "Drive rigid box previews from a fixed clock",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#frame_clock_drives_fixed_steps_and_render_alpha"
+          },
+          {
+            "name": "Preserve preview and clock on failed frames",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#failed_frame_preserves_clock_and_preview"
+          },
+          {
             "name": "Add angular motion and general rigid body shapes",
             "status": "todo"
           }

@@ -544,3 +544,4 @@ and general convex shapes remain open.
 An opt-in scene adapter previews box colliders and returns dynamic poses
 without changing the authoring scene. It excludes mesh and terrain collisions,
 triggers and buoyancy. The default play session still uses the translational solver.
+The adapter supports fixed-clock stepping and interpolated preview poses.
