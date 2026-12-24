@@ -7004,6 +7004,21 @@
         "name": "Multiplayer tests",
         "checks": [
           {
+            "name": "Deliver respawn notices to owners and interested peers",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_client.rs#respawn_notice_reaches_owner_and_interested_remote_client"
+          },
+          {
+            "name": "Retry respawn notices after reliable queue saturation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_server.rs#respawn_notice_retries_when_reliable_queue_is_full"
+          },
+          {
+            "name": "Handle late respawn notices without rewinding remote tracks",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/remote_players.rs#late_respawn_snaps_to_latest_sample_without_rewinding"
+          },
+          {
             "name": "Respawn clears queued input and retains replay protection",
             "status": "done",
             "evidence": "crates/gana_runtime/src/multiplayer_world.rs#respawn_clears_pending_input_and_keeps_replay_protection"

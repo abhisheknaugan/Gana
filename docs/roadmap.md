@@ -714,8 +714,9 @@ remains open.
 
 The shared multiplayer world supports explicit respawn with input replay
 protection. Client prediction and remote tracks expose discontinuity resets.
-Automatic network delivery of respawn notices and in-flight input coordination
-remain open.
+Reliable respawn notices reach owners and interested peers, with retries when
+the send queue is full. Late notices snap to the latest received sample.
+Rejecting pre-respawn commands still in flight requires a generation fence.
 
 Terrain residency supports budget changes and priority-ordered pending work.
 World cell installation rejects conflicting shared resources and global collision

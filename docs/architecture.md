@@ -2196,11 +2196,14 @@ world catalog before loading. Validation runs on the loader thread.
 
 The shared multiplayer world exposes a server-side respawn operation that
 clears motion and pending inputs while retaining input sequence history.
-Remote tracks can snap at an authoritative discontinuity, including when the
-same tick's ordinary sample arrived first. Local prediction can reset without
-reusing sequence numbers. The application must coordinate discontinuity notices
-and in-flight inputs. A snap older than the latest track sample is rejected.
-These primitives do not yet provide a network event.
+`MultiplayerServer::respawn_player` queues reliable notices after the next tick
+for the owner and interested peers. A full reliable queue defers the notice
+until a later tick. `MultiplayerClient::poll` exposes notices in `respawns` and
+snaps admitted remote tracks. The application applies the owner's notice through
+`PlayerPrediction::snap`. Late notices use the latest received authoritative
+sample to avoid rewinding. Duplicate snaps are rejected. In-flight commands
+from before respawn can still arrive afterward. A command generation fence
+remains necessary to reject them reliably.
 `PlayerPrediction::snap` validates the snapshot and rejects duplicate snaps.
 `RemoteRoster::snap` requires current membership and rejects pre-admission snaps.
 Player admission and respawn validate positions against the snapshot wire limits
