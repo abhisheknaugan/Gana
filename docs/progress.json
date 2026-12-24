@@ -6712,6 +6712,11 @@
         "name": "Session management",
         "checks": [
           {
+            "name": "Reject out-of-range spawns before reserving peers",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_server.rs#invalid_spawn_does_not_reserve_a_peer"
+          },
+          {
             "name": "Authoritative membership and reconnect grace",
             "status": "done",
             "evidence": "crates/gana_runtime/src/network_session.rs#reconnect_keeps_player_and_rejects_old_connection"

@@ -2203,3 +2203,5 @@ and in-flight inputs. A snap older than the latest track sample is rejected.
 These primitives do not yet provide a network event.
 `PlayerPrediction::snap` validates the snapshot and rejects duplicate snaps.
 `RemoteRoster::snap` requires current membership and rejects pre-admission snaps.
+Player admission and respawn validate positions against the snapshot wire limits
+before changing world or peer state.
