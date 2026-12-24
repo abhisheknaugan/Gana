@@ -400,3 +400,5 @@ Save morph exports the selected take's morph animation as .gana-morph. Load morp
 Save take and Load take exchange .gana-take files with skeletal and facial tracks together. Key or clear live facial overrides first. The destination must match the skeleton and morph target names.
 
 Compare saved HDR and display captures with the [render capture validation tool](render-capture-validation.md).
+
+For checklist evidence reports and comparisons between catalog snapshots, see the [progress workflows](progress-workflows.md).
