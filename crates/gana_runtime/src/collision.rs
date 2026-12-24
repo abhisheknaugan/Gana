@@ -442,6 +442,50 @@ impl CollisionWorld {
             overlaps: HashSet::new(),
         }
     }
+    /// Trigger volumes overlapping a world-aligned box.
+    pub(crate) fn trigger_overlaps_box(
+        &self,
+        center: V,
+        half: V,
+        other: u64,
+    ) -> Result<HashSet<(u64, u64)>, String> {
+        if !center.iter().all(|v| v.is_finite())
+            || half.iter().any(|v| !(0.001..=1000.).contains(v))
+        {
+            return Err("Invalid trigger box".into());
+        }
+        let bounds = [
+            sub(center, half),
+            std::array::from_fn(|i| center[i] + half[i]),
+        ];
+        let query = Shape {
+            spec: BoxCollider {
+                object: other,
+                half_extents: half,
+                trigger: false,
+                body: None,
+            },
+            world: Affine {
+                translation: center,
+                ..Default::default()
+            },
+            inverse: Affine {
+                translation: center.map(|v| -v),
+                ..Default::default()
+            },
+            normal: Affine::default(),
+            edges: [[half[0], 0., 0.], [0., half[1], 0.], [0., 0., half[2]]],
+            bounds,
+        };
+        Ok(self
+            .candidates(bounds)
+            .filter(|shape| {
+                shape.spec.trigger && shape.spec.object != other && shape.overlaps(&query)
+            })
+            .map(|shape| (shape.spec.object, other))
+            .collect())
+    }
+
     pub(crate) fn dynamic_trigger_overlaps(
         &self,
         dynamic: &CollisionWorld,

@@ -284,7 +284,7 @@ pub use scene_vegetation::{
     SceneVegetation, SceneVegetationBatches, SceneVegetationConfig, SceneVegetationFrame,
 };
 pub use server_peers::{ServerPeers, ServerPoll};
-pub use session::PlaySession;
+pub use session::{PlaySession, PLAYER_TRIGGER_ID};
 pub use simulation_lod::{SimulationLod, SimulationLodConfig, SimulationStep, SimulationTier};
 pub use skinning::{skin_vertices, SkinnedVertices};
 pub use snapshot_channel::{SnapshotReceiver, SnapshotSender};

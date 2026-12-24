@@ -2837,6 +2837,11 @@
         "name": "Collision and triggers",
         "checks": [
           {
+            "name": "Emit player trigger transitions without dynamic bodies",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#player_enters_and_exits_triggers_without_dynamic_bodies"
+          },
+          {
             "name": "Track transformed box overlaps and trigger transitions",
             "status": "done",
             "evidence": "crates/gana_runtime/src/collision.rs#box_rays_and_trigger_transitions_follow_transforms"

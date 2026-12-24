@@ -521,3 +521,5 @@ Animated root motion can use the same play-session collision sources as characte
 The box solver recovers shallow static penetrations and sweeps constraint corrections against static surfaces. Recovery is bounded and conflicting geometry may require a better initial placement.
 
 The character controller recovers shallow overlaps with registered mesh walls and other scene colliders before movement.
+
+Play-session trigger events now include character enter and exit transitions even in scenes without dynamic boxes. Trigger detection remains discrete.

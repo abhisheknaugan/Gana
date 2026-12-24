@@ -1736,3 +1736,7 @@ Box overlap queries return a separating normal and depth for transformed box col
 A local Windows release benchmark with 1,024 separated boxes resting on a flat 65 by 65 terrain field measured approximately 1.73 ms per simulation step over 50 steps. A separate no-terrain, separated-box benchmark measured approximately 76 us per step. Both are synthetic CPU measurements.
 
 Characters also perform bounded overlap recovery against scene collision sources before movement. Each of four corrections is capped at half a world unit. Terrain recovery accepts upward-facing contacts. Conflicting geometry may require a different spawn position.
+
+## Play-session trigger transitions
+
+The play session tracks the character and dynamic boxes inside authored trigger volumes after each fixed step. Character events use PLAYER_TRIGGER_ID (zero), which is reserved outside scene object IDs. Spawn overlaps emit an enter event. Paused single stepping uses the same transition tracking. Detection is discrete, so a sufficiently fast crossing between ticks can be missed.
