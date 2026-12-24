@@ -37,12 +37,16 @@ impl From<&PlayerState> for PlayerSnapshot {
     }
 }
 impl PlayerSnapshot {
+    pub(crate) fn validate_position(position: [f32; 3]) -> Result<(), String> {
+        if !position.iter().all(|v| v.is_finite() && v.abs() <= 1e9) {
+            return Err("Invalid player position".into());
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<(), String> {
+        Self::validate_position(self.position)?;
         if self.tick == 0
-            || !self
-                .position
-                .iter()
-                .all(|v| v.is_finite() && v.abs() <= 1e9)
             || !self.vertical_velocity.is_finite()
             || self.vertical_velocity.abs() > 1e6
         {

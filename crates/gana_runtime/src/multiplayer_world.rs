@@ -50,6 +50,7 @@ impl MultiplayerWorld {
         })
     }
     pub fn join(&mut self, id: PlayerId, spawn: [f32; 3]) -> Result<(), String> {
+        crate::PlayerSnapshot::validate_position(spawn)?;
         if id.0 == 0 || self.players.contains_key(&id) || self.players.len() >= MAX_PLAYERS {
             return Err("Invalid or duplicate world player".into());
         }
@@ -78,9 +79,7 @@ impl MultiplayerWorld {
     /// Move a player to a server-chosen spawn. Clear motion and queued inputs
     /// while retaining sequence history and the character configuration.
     pub fn respawn(&mut self, id: PlayerId, position: [f32; 3]) -> Result<(), String> {
-        if !position.iter().all(|value| value.is_finite()) {
-            return Err("Invalid character position".into());
-        }
+        crate::PlayerSnapshot::validate_position(position)?;
         let player = self.players.get_mut(&id).ok_or("Unknown world player")?;
         player.character.position = position;
         player.character.vertical_velocity = 0.;
@@ -209,6 +208,8 @@ mod tests {
         };
         assert!(world.receive(id, input).unwrap());
         assert!(world.respawn(id, [f32::NAN, 0., 0.]).is_err());
+        assert!(world.respawn(id, [1e30, 0., 0.]).is_err());
+        assert!(world.join(PlayerId(2), [1e30, 0., 0.]).is_err());
         assert_eq!(world.player(id).unwrap().position, [0.; 3]);
         world.respawn(id, [10., 2., 0.]).unwrap();
         assert!(!world.receive(id, input).unwrap());

@@ -1,5 +1,5 @@
 use crate::{
-    BoxCollider, Character, ConnectionKey, Delivery, MultiplayerWorld, PlayerCommand, PlayerId,
+    BoxCollider, ConnectionKey, Delivery, MultiplayerWorld, PlayerCommand, PlayerId,
     PlayerSnapshot, RemotePlayerBatch, RemotePlayerSample, RemoteRosterEvent, ServerPeers,
     SessionEvent, SessionSettings, WorldStep, MAX_REMOTE_SAMPLES,
 };
@@ -128,7 +128,7 @@ impl MultiplayerServer {
         spawn: [f32; 3],
         now: f64,
     ) -> Result<SessionEvent, String> {
-        Character::new(spawn)?;
+        PlayerSnapshot::validate_position(spawn)?;
         let event = self
             .peers
             .admit_authenticated(identity, address, session, now)?;
@@ -296,6 +296,30 @@ mod tests {
     use super::*;
     use crate::{DatagramPeer, DatagramSocket, InputFrame, NetworkInput, PlayerSnapshot};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn invalid_spawn_does_not_reserve_a_peer() {
+        let mut server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &Scene::default(),
+            &[],
+            SessionSettings::default(),
+            3,
+        )
+        .unwrap();
+        let socket = DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = socket.local_addr().unwrap();
+        assert!(server
+            .admit_authenticated(1, address, 42, [1e30, 0., 0.], 0.)
+            .is_err());
+        assert!(matches!(
+            server
+                .admit_authenticated(1, address, 42, [0.; 3], 0.)
+                .unwrap(),
+            SessionEvent::Joined(_)
+        ));
+        assert_eq!(server.tick().unwrap().dropped_snapshots, 0);
+    }
 
     #[test]
     fn pending_remote_batches_follow_latest_interest() {
