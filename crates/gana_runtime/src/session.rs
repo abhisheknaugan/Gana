@@ -137,6 +137,7 @@ impl PlaySession {
         let mut world = CollisionWorld::default();
         let mut static_boxes = Vec::new();
         let mut dynamics = BoxDynamics::default();
+        dynamics.set_continuous_pairs(scene.continuous_box_collisions);
         let mut seen = std::collections::HashSet::new();
         let objects: std::collections::HashMap<_, _> = scene
             .objects
@@ -222,6 +223,22 @@ impl PlaySession {
             .sort_by_key(|e| (e.trigger, e.other, e.entered));
         session.colliders = Some(world);
         Ok(session)
+    }
+
+    /// Set a dynamic box's world-space velocity for subsequent simulation ticks.
+    pub fn set_box_velocity(&mut self, id: u64, velocity: [f32; 3]) -> Result<(), String> {
+        self.dynamics
+            .as_mut()
+            .ok_or("Session has no dynamic boxes")?
+            .set_velocity(id, velocity)
+    }
+
+    /// Apply a world-space linear impulse to a dynamic box.
+    pub fn apply_box_impulse(&mut self, id: u64, impulse: [f32; 3]) -> Result<(), String> {
+        self.dynamics
+            .as_mut()
+            .ok_or("Session has no dynamic boxes")?
+            .apply_impulse(id, impulse)
     }
 
     /// Opt in to continuous collision detection between dynamic boxes for this session.
@@ -3250,6 +3267,78 @@ mod tests {
             events.iter().map(|e| e.entered).collect::<Vec<_>>(),
             vec![false, true, false]
         );
+    }
+
+    #[test]
+    fn play_impulses_use_continuous_collisions_without_changing_authoring_scene() {
+        use gana_core::{BoxBody, SceneObject, Transform};
+        let mut scene = Scene {
+            continuous_box_collisions: true,
+            ..Default::default()
+        };
+        for (id, x) in [(1, -1.5), (2, 1.5)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Body {id}"),
+                transform: Transform {
+                    position: [x, 0., 0.],
+                    ..Default::default()
+                },
+            });
+            scene.box_colliders.push(BoxCollider {
+                object: id,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: Some(BoxBody {
+                    restitution: 1.,
+                    ..Default::default()
+                }),
+            });
+        }
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [20., 0., 0.], &scene.box_colliders).unwrap();
+        play.set_box_velocity(1, [200., 0., 0.]).unwrap();
+        play.apply_box_impulse(2, [-200., 0., 0.]).unwrap();
+        assert!(play.apply_box_impulse(99, [1.; 3]).is_err());
+        play.set_paused(true);
+        play.step_once().unwrap();
+        let dynamics = play.dynamics.as_ref().unwrap();
+        assert!(dynamics.body(1).unwrap().velocity[0] < 0.);
+        assert!(dynamics.body(2).unwrap().velocity[0] > 0.);
+        assert_eq!(scene.objects[0].transform.position[0], -1.5);
+    }
+
+    #[test]
+    fn play_respects_saved_continuous_box_setting() {
+        use gana_core::{BoxBody, SceneObject, Transform};
+        let mut scene = Scene {
+            continuous_box_collisions: true,
+            ..Default::default()
+        };
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Body".into(),
+            transform: Transform::default(),
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        });
+        let scene =
+            gana_core::scene_io::decode(&gana_core::scene_io::encode(&scene).unwrap()).unwrap();
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [10., 0., 0.], &scene.box_colliders).unwrap();
+        assert!(play.dynamics.as_ref().unwrap().continuous_pairs_enabled());
+        play.set_continuous_box_pairs(false).unwrap();
+        assert!(!play.dynamics.as_ref().unwrap().continuous_pairs_enabled());
     }
 
     #[test]

@@ -34,7 +34,8 @@ impl WorldSceneCells {
         let mut terrains = BTreeMap::new();
         let mut audio = BTreeMap::new();
         for cell in cells {
-            if !cell.point_lights.is_empty()
+            if cell.continuous_box_collisions
+                || !cell.point_lights.is_empty()
                 || !cell.spot_lights.is_empty()
                 || cell.localization_catalog.is_some()
                 || cell.cinematic_timeline.is_some()
@@ -297,6 +298,7 @@ impl WorldSceneCells {
         }
         let global = Scene {
             lighting: scene.lighting,
+            continuous_box_collisions: scene.continuous_box_collisions,
             post_processing: scene.post_processing,
             water_waves: scene.water_waves.clone(),
             point_lights: scene.point_lights.clone(),
@@ -323,6 +325,35 @@ impl WorldSceneCells {
 mod tests {
     use super::*;
     use crate::{SceneObject, Transform};
+
+    #[test]
+    fn continuous_boxes_are_global_across_world_cells() {
+        let scene = Scene {
+            continuous_box_collisions: true,
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Object".into(),
+                transform: Transform::default(),
+            }],
+            ..Default::default()
+        };
+        let split = WorldSceneCells::split(&scene, 32.).unwrap();
+        assert!(split.global.continuous_box_collisions);
+        assert!(split
+            .cells
+            .values()
+            .all(|cell| !cell.continuous_box_collisions));
+        let combined = WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
+        assert!(combined.continuous_box_collisions);
+        let invalid = Scene {
+            continuous_box_collisions: true,
+            ..Default::default()
+        };
+        assert!(WorldSceneCells::combine(&Scene::default(), [&invalid]).is_err());
+    }
 
     #[test]
     fn global_water_waves_survive_world_split() {

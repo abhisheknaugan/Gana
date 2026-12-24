@@ -443,6 +443,11 @@ impl Default for BoxDynamics {
 }
 
 impl BoxDynamics {
+    /// Whether continuous impacts between translating boxes are enabled.
+    pub fn continuous_pairs_enabled(&self) -> bool {
+        self.continuous_pairs
+    }
+
     /// Enable continuous impacts between translating boxes. The default uses discrete pairs.
     /// A step fails atomically if the bounded impact budget is exhausted.
     pub fn set_continuous_pairs(&mut self, enabled: bool) {
@@ -481,6 +486,25 @@ impl BoxDynamics {
 
     pub(crate) fn has_buoyancy(&self) -> bool {
         !self.buoyancy.is_empty()
+    }
+
+    /// Replace the velocity of a dynamic box after validating the complete body.
+    pub fn set_velocity(&mut self, id: u64, velocity: V) -> Result<(), String> {
+        let mut body = *self.bodies.get(&id).ok_or("Unknown dynamic box")?;
+        body.velocity = velocity;
+        body.validate()?;
+        self.bodies.insert(id, body);
+        Ok(())
+    }
+
+    /// Apply an instantaneous linear impulse in world coordinates.
+    pub fn apply_impulse(&mut self, id: u64, impulse: V) -> Result<(), String> {
+        let body = self.bodies.get(&id).ok_or("Unknown dynamic box")?;
+        if impulse.iter().any(|v| !v.is_finite()) {
+            return Err("Invalid box impulse".into());
+        }
+        let velocity = add_scaled(body.velocity, impulse, 1. / body.mass);
+        self.set_velocity(id, velocity)
     }
 
     pub fn body(&self, id: u64) -> Option<&DynamicBox> {
@@ -846,6 +870,89 @@ mod tests {
     }
 
     #[test]
+    fn velocity_and_impulse_updates_are_validated_atomically() {
+        let mut dynamics = BoxDynamics::default();
+        let mut b = body(1, [0.; 3], [1., 0., 0.]);
+        b.mass = 2.;
+        dynamics.insert(b).unwrap();
+        dynamics.apply_impulse(1, [4., -2., 0.]).unwrap();
+        assert_eq!(dynamics.body(1).unwrap().velocity, [3., -1., 0.]);
+        let before = *dynamics.body(1).unwrap();
+        assert!(dynamics.set_velocity(1, [f32::NAN, 0., 0.]).is_err());
+        assert!(dynamics.apply_impulse(1, [f32::INFINITY, 0., 0.]).is_err());
+        assert!(dynamics.apply_impulse(1, [1e10, 0., 0.]).is_err());
+        assert!(dynamics.set_velocity(99, [0.; 3]).is_err());
+        assert_eq!(*dynamics.body(1).unwrap(), before);
+        dynamics.set_velocity(1, [0.; 3]).unwrap();
+        assert_eq!(dynamics.body(1).unwrap().velocity, [0.; 3]);
+    }
+
+    #[test]
+    fn continuous_impact_budget_failure_leaves_bodies_unchanged() {
+        let mut scene = Scene::default();
+        for (id, x) in [(10, -0.61), (11, 0.61)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Wall {id}"),
+                transform: Transform {
+                    position: [x, 0., 0.],
+                    ..Default::default()
+                },
+            });
+        }
+        let mut world = CollisionWorld::default();
+        let walls: Vec<_> = [10, 11]
+            .into_iter()
+            .map(|object| BoxCollider {
+                object,
+                half_extents: [0.1, 5., 5.],
+                trigger: false,
+                body: None,
+            })
+            .collect();
+        world.sync(&scene, &walls).unwrap();
+        let mut dynamics = BoxDynamics::default();
+        dynamics.set_continuous_pairs(true);
+        dynamics.set_gravity([0.; 3]).unwrap();
+        let mut b = body(1, [0.; 3], [100., 0., 0.]);
+        b.restitution = 1.;
+        dynamics.insert(b).unwrap();
+        let error = dynamics.step(&world, 0.1).unwrap_err();
+        assert!(error.contains("impact budget"));
+        assert_eq!(*dynamics.body(1).unwrap(), b);
+    }
+
+    #[test]
+    fn continuous_motion_trace_preserves_pair_bounces() {
+        let mut dynamics = BoxDynamics::default();
+        dynamics.set_continuous_pairs(true);
+        dynamics.set_gravity([0.; 3]).unwrap();
+        let mut a = body(1, [-3., 0., 0.], [80., 0., 0.]);
+        let mut b = body(2, [3., 0., 0.], [-80., 0., 0.]);
+        a.restitution = 1.;
+        b.restitution = 1.;
+        dynamics.insert(a).unwrap();
+        dynamics.insert(b).unwrap();
+        let paths = dynamics
+            .step_with_scene_traced(
+                &CollisionWorld::default(),
+                &TerrainCollision::default(),
+                &MeshCollision::default(),
+                0.1,
+                None,
+            )
+            .unwrap();
+        let path = &paths[&1];
+        assert_eq!(path.len(), 2);
+        assert_eq!(path[0].1, path[1].0);
+        assert!(path[0].1[0] > path[0].0[0]);
+        assert!(path[1].1[0] < path[1].0[0]);
+    }
+
+    #[test]
     fn continuous_pairs_recover_initial_overlap_before_motion() {
         let mut dynamics = BoxDynamics::default();
         dynamics.set_continuous_pairs(true);
@@ -1168,6 +1275,44 @@ mod tests {
             "1024 separated resting boxes on flat terrain, mean step: {:?}",
             start.elapsed() / 50
         );
+    }
+
+    #[test]
+    #[ignore = "manual release benchmark"]
+    fn continuous_box_pairs_benchmark() {
+        let world = CollisionWorld::default();
+        for (count, impacts) in [(1024, false), (64, true)] {
+            for continuous in [false, true] {
+                let mut initial = BoxDynamics::default();
+                initial.set_gravity([0.; 3]).unwrap();
+                initial.set_continuous_pairs(continuous);
+                for i in 0..count {
+                    let (x, speed) = if impacts {
+                        (
+                            (i / 2) as f32 * 5. + (i % 2) as f32 * 1.2,
+                            if i % 2 == 0 { 20. } else { -20. },
+                        )
+                    } else {
+                        (i as f32 * 3., 0.)
+                    };
+                    let mut b = body(i + 1, [x, 0., 0.], [speed, 0., 0.]);
+                    b.restitution = 1.;
+                    initial.insert(b).unwrap();
+                }
+                let mut elapsed = std::time::Duration::ZERO;
+                for _ in 0..50 {
+                    let mut sample = initial.clone();
+                    let start = std::time::Instant::now();
+                    sample.step(&world, 1. / 60.).unwrap();
+                    elapsed += start.elapsed();
+                    std::hint::black_box(sample);
+                }
+                println!(
+                    "{count} boxes, impacts={impacts}, continuous={continuous}: {:?} mean step",
+                    elapsed / 50
+                );
+            }
+        }
     }
 
     #[test]

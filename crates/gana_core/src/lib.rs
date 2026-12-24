@@ -206,6 +206,8 @@ pub struct Scene {
     pub spot_lights: Vec<SpotLight>,
     pub terrains: Vec<TerrainAsset>,
     pub box_colliders: Vec<BoxCollider>,
+    /// Use continuous impacts between translating dynamic boxes in play sessions.
+    pub continuous_box_collisions: bool,
     /// Static mesh objects used for ray queries.
     pub mesh_ray_colliders: Vec<u64>,
     pub audio_clips: Vec<SceneAudioClip>,
