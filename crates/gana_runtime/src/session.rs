@@ -487,6 +487,33 @@ impl PlaySession {
         Ok(best)
     }
 
+    /// Find the deepest non-trigger overlap across the scene collision sources.
+    pub fn overlap_box_scene(
+        &self,
+        center: [f32; 3],
+        half: [f32; 3],
+        exclude: Option<u64>,
+    ) -> Result<Option<crate::BoxOverlap>, String> {
+        let mut best = self.mesh_collision.overlap_box(center, half, exclude)?;
+        let mut consider = |hit: Option<crate::BoxOverlap>| {
+            if let Some(hit) = hit {
+                if best.is_none_or(|h| {
+                    hit.depth > h.depth || (hit.depth == h.depth && hit.object < h.object)
+                }) {
+                    best = Some(hit);
+                }
+            }
+        };
+        if let Some(world) = &self.colliders {
+            consider(world.overlap_box(center, half, exclude)?);
+        }
+        if let Some(bodies) = &self.dynamics {
+            consider(CollisionWorld::dynamic_queries(bodies).overlap_box(center, half, exclude)?);
+        }
+        consider(self.terrain.overlap_box(center, half, exclude)?);
+        Ok(best)
+    }
+
     /// Sweep against boxes, registered static meshes and terrain.
     pub fn boxcast_scene(
         &self,
@@ -3049,6 +3076,49 @@ mod tests {
             ]
         );
         assert!(play.drain_trigger_events().is_empty());
+    }
+
+    #[test]
+    fn character_recovers_from_a_mesh_wall_spawn() {
+        use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+        let mut scene = Scene::default();
+        let wall = Mesh::new(
+            vec![[1., -5., -5.], [1., 5., -5.], [1., -5., 5.], [1., 5., 5.]],
+            vec![[0, 1, 2], [2, 1, 3]],
+        )
+        .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Wall".into(), wall).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Wall".into(),
+            transform: Transform::default(),
+        });
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        play.set_mesh_colliders(&[1]).unwrap();
+        let mut character = Character::new([0.9, 0., 0.]).unwrap();
+        play.step_character(&mut character, None, crate::InputFrame::default(), 1. / 60.)
+            .unwrap();
+        assert!(
+            (character.position[0] - 0.749).abs() < 0.002,
+            "{character:?}"
+        );
+        assert!(play
+            .overlap_box_scene(
+                [
+                    character.position[0],
+                    character.position[1] + 0.8,
+                    character.position[2]
+                ],
+                [0.25, 0.8, 0.25],
+                None,
+            )
+            .unwrap()
+            .is_none());
     }
 
     #[test]

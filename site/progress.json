@@ -2783,6 +2783,26 @@
         "name": "Rigid bodies",
         "checks": [
           {
+            "name": "Query transformed box penetrations without triggers",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/collision.rs#box_overlap_respects_rotated_boxes_triggers_and_exclusion"
+          },
+          {
+            "name": "Compare terrain and mesh box penetration depths",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#box_overlap_terrain_matches_mesh_and_respects_exclusion"
+          },
+          {
+            "name": "Recover embedded dynamic boxes from triangle surfaces",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#embedded_boxes_recover_from_terrain_and_registered_meshes"
+          },
+          {
+            "name": "Sweep joint corrections against static geometry",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#joint_corrections_do_not_leave_boxes_inside_static_floor"
+          },
+          {
             "name": "Simulate translating boxes with gravity and static contacts",
             "status": "done",
             "evidence": "crates/gana_runtime/src/dynamics.rs#falling_box_lands_on_static_floor"
@@ -2908,6 +2928,11 @@
       {
         "name": "Character controller",
         "checks": [
+          {
+            "name": "Recover character spawns from mesh walls",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#character_recovers_from_a_mesh_wall_spawn"
+          },
           {
             "name": "Apply animated root motion through play-session collisions",
             "status": "done",

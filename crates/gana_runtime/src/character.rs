@@ -214,7 +214,50 @@ impl Character {
         {
             return Err("Invalid character state or step".into());
         }
-        let [x, mut y, z] = self.position;
+        // Recover shallow spawn or moving-obstacle penetrations before sweeping.
+        let half = [c.radius, c.height * 0.5, c.radius];
+        let mut center = [
+            self.position[0],
+            self.position[1] + half[1],
+            self.position[2],
+        ];
+        for _ in 0..4 {
+            let mut best: Option<crate::BoxOverlap> = None;
+            let mut consider = |hit: Option<crate::BoxOverlap>| {
+                if let Some(hit) = hit {
+                    if best.is_none_or(|old| {
+                        hit.depth > old.depth || (hit.depth == old.depth && hit.object < old.object)
+                    }) {
+                        best = Some(hit);
+                    }
+                }
+            };
+            if let Some(world) = colliders {
+                consider(world.overlap_box(center, half, None)?);
+            }
+            if let Some(world) = dynamic {
+                consider(world.overlap_box(center, half, None)?);
+            }
+            if let Some((world, id)) = players {
+                consider(world.overlap_box(center, half, Some(id))?);
+            }
+            if let Some(world) = meshes {
+                consider(world.overlap_box(center, half, None)?);
+            }
+            if let Some(world) = terrain {
+                consider(
+                    world
+                        .overlap_box(center, half, None)?
+                        .filter(|h| h.normal[1] > 0.),
+                );
+            }
+            let Some(hit) = best.filter(|h| h.depth > 0.0001) else {
+                break;
+            };
+            let correction = (hit.depth + 0.001).min(0.5);
+            center = std::array::from_fn(|i| center[i] + hit.normal[i] * correction);
+        }
+        let [x, mut y, z] = [center[0], center[1] - half[1], center[2]];
         let length = input.movement[0].hypot(input.movement[1]).max(1.);
         let [dx, dz] = displacement.unwrap_or([
             input.movement[0] / length * c.speed * dt,
@@ -225,7 +268,6 @@ impl Character {
             return Err("Character position overflow".into());
         }
         let slope_limit = c.max_slope_degrees.to_radians().cos();
-        let half = [c.radius, c.height * 0.5, c.radius];
         let cast = |center, direction, distance| -> Result<Option<crate::BoxCastHit>, String> {
             let a = match colliders {
                 Some(world) => world.cast_box(center, half, direction, distance, false, None)?,

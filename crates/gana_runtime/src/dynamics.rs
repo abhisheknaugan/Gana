@@ -27,6 +27,102 @@ fn static_contact(body: &mut DynamicBox, normal: V) {
     }
 }
 
+fn cast_static(
+    body: &DynamicBox,
+    direction: V,
+    distance: f32,
+    world: &CollisionWorld,
+    terrain: Option<&TerrainCollision>,
+    meshes: Option<&MeshCollision>,
+) -> Result<Option<crate::BoxCastHit>, String> {
+    let mut hit = world.cast_box(
+        body.position,
+        body.half_extents,
+        direction,
+        distance,
+        false,
+        None,
+    )?;
+    for candidate in [
+        terrain
+            .map(|t| t.cast_box(body.position, body.half_extents, direction, distance, None))
+            .transpose()?
+            .flatten(),
+        meshes
+            .map(|m| m.cast_box(body.position, body.half_extents, direction, distance, None))
+            .transpose()?
+            .flatten(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if hit.is_none_or(|h| (candidate.distance, candidate.object) < (h.distance, h.object)) {
+            hit = Some(candidate);
+        }
+    }
+    Ok(hit)
+}
+
+// Constraint corrections must also respect static surfaces, including thin meshes.
+fn translate_static(
+    body: &mut DynamicBox,
+    delta: V,
+    world: &CollisionWorld,
+    terrain: Option<&TerrainCollision>,
+    meshes: Option<&MeshCollision>,
+) -> Result<(), String> {
+    let distance = dot(delta, delta).sqrt();
+    if distance < 1e-6 {
+        return Ok(());
+    }
+    let direction = delta.map(|v| v / distance);
+    if let Some(hit) = cast_static(body, direction, distance, world, terrain, meshes)? {
+        body.position = add_scaled(body.position, direction, (hit.distance - 0.001).max(0.));
+        static_contact(body, hit.normal);
+    } else {
+        body.position = add_scaled(body.position, direction, distance);
+    }
+    Ok(())
+}
+
+fn recover_static(
+    body: &mut DynamicBox,
+    world: &CollisionWorld,
+    terrain: Option<&TerrainCollision>,
+    meshes: Option<&MeshCollision>,
+) -> Result<(), String> {
+    // Bound correction distance and iteration count for invalid or conflicting geometry.
+    for _ in 0..4 {
+        let mut hit = world.overlap_box(body.position, body.half_extents, None)?;
+        for candidate in [
+            terrain
+                .map(|t| t.overlap_box(body.position, body.half_extents, None))
+                .transpose()?
+                .flatten(),
+            meshes
+                .map(|m| m.overlap_box(body.position, body.half_extents, None))
+                .transpose()?
+                .flatten(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if hit.is_none_or(|h| {
+                candidate.depth > h.depth
+                    || (candidate.depth == h.depth && candidate.object < h.object)
+            }) {
+                hit = Some(candidate);
+            }
+        }
+        let Some(hit) = hit.filter(|h| h.depth > 0.0001) else {
+            break;
+        };
+        body.position = add_scaled(body.position, hit.normal, (hit.depth + 0.001).min(1.));
+        static_contact(body, hit.normal);
+    }
+    Ok(())
+}
+
 /// A translating world-axis-aligned box. Position is its center.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DynamicBox {
@@ -242,6 +338,7 @@ impl BoxDynamics {
         }
         let mut bodies: Vec<_> = self.bodies.values().copied().collect();
         for body in &mut bodies {
+            recover_static(body, static_world, terrain, meshes)?;
             if let (Some(settings), Some(water)) = (self.buoyancy.get(&body.id), water) {
                 let mut bottom = body.position;
                 bottom[1] -= body.half_extents[1];
@@ -268,43 +365,7 @@ impl BoxDynamics {
                 }
                 let direction = body.velocity.map(|v| v / speed);
                 let distance = speed * remaining;
-                let mut hit = static_world.cast_box(
-                    body.position,
-                    body.half_extents,
-                    direction,
-                    distance,
-                    false,
-                    None,
-                )?;
-                if let Some(terrain) = terrain {
-                    if let Some(ground) = terrain.cast_box(
-                        body.position,
-                        body.half_extents,
-                        direction,
-                        distance,
-                        None,
-                    )? {
-                        if hit.is_none_or(|h| {
-                            (ground.distance, ground.object) < (h.distance, h.object)
-                        }) {
-                            hit = Some(ground);
-                        }
-                    }
-                }
-                if let Some(meshes) = meshes {
-                    if let Some(mesh) = meshes.cast_box(
-                        body.position,
-                        body.half_extents,
-                        direction,
-                        distance,
-                        None,
-                    )? {
-                        if hit.is_none_or(|h| (mesh.distance, mesh.object) < (h.distance, h.object))
-                        {
-                            hit = Some(mesh);
-                        }
-                    }
-                }
+                let hit = cast_static(body, direction, distance, static_world, terrain, meshes)?;
                 let Some(hit) = hit else {
                     body.position = add_scaled(body.position, direction, distance);
                     break;
@@ -358,8 +419,20 @@ impl BoxDynamics {
                 let ia = 1. / a.mass;
                 let ib = 1. / b.mass;
                 let correction = (depth[axis] - 0.0001).max(0.) / (ia + ib);
-                a.position = add_scaled(a.position, normal, correction * ia);
-                b.position = add_scaled(b.position, normal, -correction * ib);
+                translate_static(
+                    a,
+                    normal.map(|v| v * correction * ia),
+                    static_world,
+                    terrain,
+                    meshes,
+                )?;
+                translate_static(
+                    b,
+                    normal.map(|v| -v * correction * ib),
+                    static_world,
+                    terrain,
+                    meshes,
+                )?;
                 let relative: V = std::array::from_fn(|k| a.velocity[k] - b.velocity[k]);
                 let inward = dot(relative, normal);
                 if inward >= 0. {
@@ -391,13 +464,29 @@ impl BoxDynamics {
                 let ia = 1. / a.mass;
                 let ib = 1. / b.mass;
                 let correction = (length - joint.distance) / (ia + ib);
-                a.position = add_scaled(a.position, normal, -correction * ia);
-                b.position = add_scaled(b.position, normal, correction * ib);
+                translate_static(
+                    a,
+                    normal.map(|v| -v * correction * ia),
+                    static_world,
+                    terrain,
+                    meshes,
+                )?;
+                translate_static(
+                    b,
+                    normal.map(|v| v * correction * ib),
+                    static_world,
+                    terrain,
+                    meshes,
+                )?;
                 let relative = std::array::from_fn(|k| a.velocity[k] - b.velocity[k]);
                 let impulse = -dot(relative, normal) / (ia + ib);
                 a.velocity = add_scaled(a.velocity, normal, impulse * ia);
                 b.velocity = add_scaled(b.velocity, normal, -impulse * ib);
             }
+        }
+        // Pair and joint corrections can push a body into a static surface.
+        for body in &mut bodies {
+            recover_static(body, static_world, terrain, meshes)?;
         }
         for body in &bodies {
             body.validate()?;
@@ -492,6 +581,90 @@ mod tests {
     }
 
     #[test]
+    fn embedded_boxes_recover_from_terrain_and_registered_meshes() {
+        use gana_core::{HeightField, MeshAsset, TerrainAsset};
+        let field = HeightField::flat(5, 5, 1., 0.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Floor".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Floor".into(),
+            transform: Transform::default(),
+        });
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let meshes = MeshCollision::from_scene(&scene, &[1]).unwrap();
+        for use_mesh in [false, true] {
+            let mut dynamics = BoxDynamics::default();
+            dynamics.set_gravity([0.; 3]).unwrap();
+            dynamics
+                .insert(body(2, [0.2, 0.25, 0.1], [0., -1., 0.]))
+                .unwrap();
+            let empty_terrain = TerrainCollision::default();
+            let empty_mesh = MeshCollision::default();
+            let (t, m) = if use_mesh {
+                (&empty_terrain, &meshes)
+            } else {
+                (&terrain, &empty_mesh)
+            };
+            dynamics
+                .step_with_scene(&CollisionWorld::default(), t, m, 1. / 60., None)
+                .unwrap();
+            let result = dynamics.body(2).unwrap();
+            assert!((result.position[1] - 0.501).abs() < 0.002, "{result:?}");
+            assert!(result.velocity[1] >= -0.001);
+        }
+    }
+
+    #[test]
+    fn joint_corrections_do_not_leave_boxes_inside_static_floor() {
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Floor".into(),
+            transform: Transform {
+                position: [0., -0.5, 0.],
+                ..Default::default()
+            },
+        });
+        let mut world = CollisionWorld::default();
+        world
+            .sync(
+                &scene,
+                &[BoxCollider {
+                    object: 1,
+                    half_extents: [10., 0.5, 10.],
+                    trigger: false,
+                    body: None,
+                }],
+            )
+            .unwrap();
+        let mut dynamics = BoxDynamics::default();
+        dynamics.set_gravity([0.; 3]).unwrap();
+        dynamics.insert(body(2, [0., 0.5, 0.], [0.; 3])).unwrap();
+        dynamics.insert(body(3, [0., 2., 0.], [0.; 3])).unwrap();
+        dynamics
+            .add_distance_joint(DistanceJoint {
+                a: 2,
+                b: 3,
+                distance: 4.,
+            })
+            .unwrap();
+        dynamics.step(&world, 1. / 60.).unwrap();
+        for id in [2, 3] {
+            assert!(dynamics.body(id).unwrap().position[1] >= 0.499);
+        }
+    }
+
+    #[test]
     fn fast_box_cannot_cross_a_terrain_ridge() {
         use gana_core::{HeightField, MeshAsset, TerrainAsset};
         let heights = (0..25).map(|i| if i % 5 == 2 { 3. } else { 0. }).collect();
@@ -580,6 +753,52 @@ mod tests {
         assert!(dynamics.step(&world, f32::NAN).is_err());
         assert_eq!(*dynamics.body(1).unwrap(), before);
         assert!(dynamics.set_gravity([f32::NAN; 3]).is_err());
+    }
+
+    #[test]
+    #[ignore = "manual release benchmark"]
+    fn resting_terrain_boxes_benchmark() {
+        use gana_core::{HeightField, MeshAsset, TerrainAsset};
+        let field = HeightField::flat(65, 65, 1., 0.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Ground".into(),
+            transform: Transform::default(),
+        });
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let mut dynamics = BoxDynamics::default();
+        for i in 0..1024 {
+            dynamics
+                .insert(body(
+                    i + 1,
+                    [
+                        (i % 32) as f32 * 2. - 31.,
+                        0.501,
+                        (i / 32) as f32 * 2. - 31.,
+                    ],
+                    [0.; 3],
+                ))
+                .unwrap();
+        }
+        let world = CollisionWorld::default();
+        let start = std::time::Instant::now();
+        for _ in 0..50 {
+            dynamics
+                .step_with_terrain(&world, &terrain, 1. / 60.)
+                .unwrap();
+        }
+        println!(
+            "1024 separated resting boxes on flat terrain, mean step: {:?}",
+            start.elapsed() / 50
+        );
     }
 
     #[test]

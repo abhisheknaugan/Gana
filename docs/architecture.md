@@ -1728,3 +1728,11 @@ A local Windows release benchmark on a flat 257 by 257 heightfield measured abou
 Play-session characters use box sweeps against registered static meshes alongside box colliders and dynamic bodies. A grounded character can step onto a walkable landing within its step height when the upward and raised horizontal routes have clearance. The landing sweep checks the slope limit and rejects steps beneath a low ceiling. Terrain grounding still uses its separate height and normal queries.
 
 Animated characters can advance root motion through a play session with cached terrain, registered meshes and box collisions. The animation and character state roll back together when a step fails. This path uses the session's current dynamic collision snapshot.
+
+## Static penetration recovery
+
+Box overlap queries return a separating normal and depth for transformed box colliders and two-sided mesh or terrain triangles. The play session combines these queries. The box solver performs at most four corrections before and after integration, with each correction capped at one world unit. Pair and joint positional corrections also sweep against static geometry so they cannot directly move a box through a floor. Conflicting geometry can remain unresolved within the correction budget.
+
+A local Windows release benchmark with 1,024 separated boxes resting on a flat 65 by 65 terrain field measured approximately 1.73 ms per simulation step over 50 steps. A separate no-terrain, separated-box benchmark measured approximately 76 us per step. Both are synthetic CPU measurements.
+
+Characters also perform bounded overlap recovery against scene collision sources before movement. Each of four corrections is capped at half a world unit. Terrain recovery accepts upward-facing contacts. Conflicting geometry may require a different spawn position.

@@ -517,3 +517,7 @@ Box sweeps now cover transformed terrain triangles and registered static meshes.
 Play-session characters can walk, jump and step against registered static meshes. Bounded step attempts check head clearance and the landing slope.
 
 Animated root motion can use the same play-session collision sources as character movement.
+
+The box solver recovers shallow static penetrations and sweeps constraint corrections against static surfaces. Recovery is bounded and conflicting geometry may require a better initial placement.
+
+The character controller recovers shallow overlaps with registered mesh walls and other scene colliders before movement.
