@@ -1035,6 +1035,11 @@
             "evidence": "crates/gana_core/src/prefab.rs#linked_prefab_syncs_structure_and_rejects_conflicts_atomically"
           },
           {
+            "name": "Remove prefab members with reference and override protection",
+            "status": "done",
+            "evidence": "crates/gana_core/src/prefab.rs#prefab_removal_preserves_references_and_local_overrides"
+          },
+          {
             "name": "File changes refresh linked instances",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#file_changes_sync_linked_instances_and_keep_overrides"

@@ -29,6 +29,7 @@ pub struct PrefabLink {
 pub struct PrefabSyncPreview {
     pub added: Vec<u64>,
     pub reparented: Vec<u64>,
+    pub removed: Vec<u64>,
     pub preserved_overrides: usize,
 }
 
@@ -437,15 +438,22 @@ impl Prefab {
                 _ => {}
             }
         }
+        let templates: HashSet<_> = self.scene.objects.iter().map(|o| o.id).collect();
+        preview.removed = old
+            .keys()
+            .filter(|id| !templates.contains(id))
+            .copied()
+            .collect();
         preview.added.sort_unstable();
         preview.reparented.sort_unstable();
+        preview.removed.sort_unstable();
         let mut next = scene.clone();
         preview.preserved_overrides = self.sync_linked(&mut next, root, revert)?;
         Ok(preview)
     }
     /// Update unchanged properties from the file. Revert also replaces local overrides.
-    /// New children and template reparenting are synchronized. Removed members
-    /// and conflicting local transforms require explicit resolution.
+    /// Synchronize children and reparenting. Remove only members without local
+    /// overrides or external references, unless reverting local overrides.
     pub fn sync_linked(&self, scene: &mut Scene, root: u64, revert: bool) -> Result<usize, String> {
         self.validate()?;
         scene.validate_prefab_links()?;
@@ -456,35 +464,102 @@ impl Prefab {
             .ok_or("Missing prefab link")?;
         let link = &scene.prefab_links[link_index];
         let templates: HashMap<_, _> = self.scene.objects.iter().map(|o| (o.id, o)).collect();
-        let mut mapping: HashMap<_, _> = link
+        if !templates.contains_key(&link.members[0].template)
+            || templates[&link.members[0].template].parent.is_some()
+        {
+            return Err("Prefab root changed -- place a new instance".into());
+        }
+        let removed: Vec<_> = link
+            .members
+            .iter()
+            .filter(|m| !templates.contains_key(&m.template))
+            .collect();
+        let removed_ids: HashSet<_> = removed.iter().map(|m| m.object).collect();
+        let old_mapping: HashMap<_, _> = link
             .members
             .iter()
             .map(|m| (m.template, m.object))
             .collect();
-        if link
+        if !removed.is_empty() {
+            if scene.visual_graph.is_some()
+                || scene.visual_ui.is_some()
+                || scene.cinematic_timeline.is_some()
+                || scene
+                    .audio_emitters
+                    .iter()
+                    .any(|a| removed_ids.contains(&a.object))
+                || scene
+                    .audio_zones
+                    .iter()
+                    .any(|a| removed_ids.contains(&a.object))
+                || scene
+                    .mesh_ray_colliders
+                    .iter()
+                    .any(|id| removed_ids.contains(id))
+            {
+                return Err("Removed prefab members may have external references -- resolve them before syncing".into());
+            }
+            let surviving: HashSet<_> = link
+                .members
+                .iter()
+                .filter(|m| templates.contains_key(&m.template))
+                .map(|m| m.object)
+                .collect();
+            if scene.objects.iter().any(|o| {
+                o.parent.is_some_and(|p| removed_ids.contains(&p))
+                    && !removed_ids.contains(&o.id)
+                    && !surviving.contains(&o.id)
+            }) {
+                return Err("Removed prefab member has an external child".into());
+            }
+            for member in &removed {
+                let object = scene
+                    .objects
+                    .iter()
+                    .find(|o| o.id == member.object)
+                    .ok_or("Missing prefab object")?;
+                if object.parent != member.parent.and_then(|p| old_mapping.get(&p).copied()) {
+                    return Err("Removed prefab member was locally reparented".into());
+                }
+                if !revert && scene_hashes(object, scene) != member.baseline {
+                    return Err(
+                        "Removed prefab member has local overrides -- revert before syncing".into(),
+                    );
+                }
+            }
+        }
+        let mut mapping: HashMap<_, _> = link
             .members
             .iter()
-            .any(|m| !templates.contains_key(&m.template))
-            || templates[&link.members[0].template].parent.is_some()
-        {
-            return Err(
-                "Prefab members were removed or the root changed -- place a new instance".into(),
-            );
-        }
+            .filter(|m| templates.contains_key(&m.template))
+            .map(|m| (m.template, m.object))
+            .collect();
         let mut next = scene.clone();
+        next.objects.retain(|o| !removed_ids.contains(&o.id));
+        next.box_colliders
+            .retain(|c| !removed_ids.contains(&c.object));
+        next.particle_emitters
+            .retain(|e| !removed_ids.contains(&e.object));
+        next.prefab_links[link_index]
+            .members
+            .retain(|m| !removed_ids.contains(&m.object));
         let indices: HashMap<_, _> = next
             .objects
             .iter()
             .enumerate()
             .map(|(i, o)| (o.id, i))
             .collect();
-        for member in &link.members {
+        for member in link
+            .members
+            .iter()
+            .filter(|m| !removed_ids.contains(&m.object))
+        {
             let object = next
                 .objects
                 .get(*indices.get(&member.object).ok_or("Missing prefab object")?)
                 .ok_or("Missing prefab object")?;
             if let Some(parent) = member.parent {
-                if object.parent != mapping.get(&parent).copied() {
+                if object.parent != old_mapping.get(&parent).copied() {
                     return Err(
                         "Prefab member was reparented -- restore its parent before syncing".into(),
                     );
@@ -590,7 +665,7 @@ impl Prefab {
             return Err("Scene object limit reached".into());
         }
         if added > 0 {
-            let first = next.next_id().ok_or("No object IDs available")?;
+            let first = scene.next_id().ok_or("No object IDs available")?;
             first
                 .checked_add(added as u64 - 1)
                 .ok_or("No object IDs available")?;
@@ -1055,7 +1130,13 @@ mod tests {
         let before = scene.clone();
         assert!(reparented.preview_linked_sync(&scene, root, false).is_err());
         assert!(reparented.sync_linked(&mut scene, root, false).is_err());
-        assert!(prefab.sync_linked(&mut scene, root, false).is_err());
+        assert_eq!(
+            prefab
+                .preview_linked_sync(&scene, root, false)
+                .unwrap()
+                .removed,
+            vec![3, 4]
+        );
         assert_eq!(scene, before);
         scene
             .objects
@@ -1096,6 +1177,51 @@ mod tests {
         scene.objects.pop();
         scene.prune_prefab_links();
         assert!(scene.prefab_links.is_empty());
+    }
+
+    #[test]
+    fn prefab_removal_preserves_references_and_local_overrides() {
+        let source = Scene {
+            objects: vec![
+                object(1, None, 0.),
+                object(2, Some(1), 1.),
+                object(3, Some(2), 2.),
+            ],
+            ..Scene::default()
+        };
+        let full = Prefab::from_scene(&source, 1).unwrap();
+        let mut reduced_source = source.clone();
+        reduced_source.objects.truncate(1);
+        let reduced = Prefab::from_scene(&reduced_source, 1).unwrap();
+        let mut scene = Scene::default();
+        let root = full
+            .instantiate_linked(&mut scene, Transform::default(), "a.prefab".into())
+            .unwrap();
+        let child = scene.prefab_links[0].members[1].object;
+        scene
+            .objects
+            .iter_mut()
+            .find(|o| o.id == child)
+            .unwrap()
+            .name = "Local".into();
+        let before = scene.clone();
+        assert!(reduced.sync_linked(&mut scene, root, false).is_err());
+        assert_eq!(scene, before);
+        scene.objects.push(object(99, Some(child), 0.));
+        let before = scene.clone();
+        assert!(reduced.sync_linked(&mut scene, root, true).is_err());
+        assert_eq!(scene, before);
+        scene.objects.pop();
+        scene.visual_graph = Some("opaque graph".into());
+        assert!(reduced.sync_linked(&mut scene, root, true).is_err());
+        scene.visual_graph = None;
+        reduced.sync_linked(&mut scene, root, true).unwrap();
+        assert_eq!(scene.objects.len(), 1);
+        assert_eq!(scene.prefab_links[0].members.len(), 1);
+        assert_eq!(
+            scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
     }
     #[test]
     fn prefab_round_trip_and_instances_remap_hierarchy() {

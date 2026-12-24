@@ -651,6 +651,7 @@ Reimport rejects models whose source or dependency fingerprints change during
 conversion. This check runs in the background worker.
 
 Linked prefab sync adds children and reparents members without replacing IDs.
-Conflicting local transforms and removed members require explicit resolution.
+Conflicting local transforms require explicit resolution. Unreferenced members
+can be removed when local overrides permit it. External references block removal.
 Nested prefab links remain open.
 Prefab sync can be previewed without changing the scene, including conflict checks.
