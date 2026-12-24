@@ -105,6 +105,13 @@ pub struct BoxMotionHit {
     pub initial_overlap: bool,
 }
 
+/// A sweep hit with a representative world-space contact point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxMotionContact {
+    pub hit: BoxMotionHit,
+    pub point: [f32; 3],
+}
+
 /// A bounded contact patch for two overlapping oriented boxes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoxManifold {
@@ -799,6 +806,53 @@ impl RigidBox {
         other: &Self,
         duration: f32,
     ) -> Result<Option<BoxMotionHit>, String> {
+        Ok(self
+            .free_motion_poses(other, duration)?
+            .map(|(hit, _, _)| hit))
+    }
+
+    /// Return a representative contact point on the same numerical trajectory
+    /// used by `sweep_free_motion`. Initial overlaps use the manifold centroid.
+    pub fn sweep_free_motion_contact(
+        &self,
+        other: &Self,
+        duration: f32,
+    ) -> Result<Option<BoxMotionContact>, String> {
+        let Some((hit, a, b)) = self.free_motion_poses(other, duration)? else {
+            return Ok(None);
+        };
+        let centroid = |manifold: BoxManifold| {
+            scale(
+                manifold.points.iter().copied().fold([0.; 3], add),
+                1. / manifold.points.len() as f32,
+            )
+        };
+        let point = if let Some(manifold) = a.manifold(&b) {
+            centroid(manifold)
+        } else {
+            // The sweep stops slightly before contact. Probe a small distance
+            // inward to obtain a face patch when possible, then undo half the
+            // probe displacement on its representative point.
+            let shift = scale(hit.normal, 0.0005);
+            let mut probe = a.clone();
+            probe.position = sub(probe.position, shift);
+            if let Some(manifold) = probe.manifold(&b) {
+                add(centroid(manifold), scale(shift, 0.5))
+            } else {
+                let witness = a
+                    .closest_box_points(&b)
+                    .ok_or("Missing contact witnesses")?;
+                scale(add(witness.on_self, witness.on_other), 0.5)
+            }
+        };
+        Ok(Some(BoxMotionContact { hit, point }))
+    }
+
+    fn free_motion_poses(
+        &self,
+        other: &Self,
+        duration: f32,
+    ) -> Result<Option<(BoxMotionHit, Self, Self)>, String> {
         if !(0. ..=1.).contains(&duration) {
             return Err("Invalid free-motion sweep duration".into());
         }
@@ -820,9 +874,13 @@ impl RigidBox {
             let wa = a.midpoint_angular_velocity(dt)?;
             let wb = b.midpoint_angular_velocity(dt)?;
             if let Some(mut hit) = a.sweep_with_angular_velocities(&b, dt, wa, wb)? {
+                a.position = add(a.position, scale(a.velocity, hit.time));
+                b.position = add(b.position, scale(b.velocity, hit.time));
+                a.rotation = a.rotation.advance_world(wa, hit.time)?;
+                b.rotation = b.rotation.advance_world(wb, hit.time)?;
                 hit.time += segment as f32 * dt;
                 hit.initial_overlap &= segment == 0;
-                return Ok(Some(hit));
+                return Ok(Some((hit, a, b)));
             }
             a.advance(dt)?;
             b.advance(dt)?;
@@ -1885,6 +1943,39 @@ mod tests {
         assert!(a.sweep_free_motion(&b, f32::NAN).is_err());
         a.set_angular_velocity([0., 0., 100.]).unwrap();
         assert!(a.sweep_free_motion(&b, 1.).is_err());
+    }
+
+    #[test]
+    fn free_motion_contact_returns_center_of_face_patch() {
+        let mut a = body([0.; 3], [0.5; 3]);
+        let b = body([3., 0., 0.], [0.5; 3]);
+        a.set_velocity([4., 0., 0.]).unwrap();
+        let contact = a.sweep_free_motion_contact(&b, 1.).unwrap().unwrap();
+        let hit = a.sweep_free_motion(&b, 1.).unwrap().unwrap();
+        assert_eq!(contact.hit, hit);
+        close(contact.point, [2.5, 0., 0.], 0.001);
+        let overlap = b.sweep_free_motion_contact(&b, 0.).unwrap().unwrap();
+        assert!(overlap.hit.initial_overlap);
+        assert!(overlap.point.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn rotating_sweep_contact_uses_the_midpoint_trajectory() {
+        let mut rod = body([0.; 3], [2., 0.3, 0.2]);
+        rod.set_angular_velocity([0.4, 1., 2.]).unwrap();
+        let target = body([0., 1.5, 0.], [0.3; 3]);
+        let hit = rod.sweep_free_motion(&target, 0.7).unwrap().unwrap();
+        let contact = rod
+            .sweep_free_motion_contact(&target, 0.7)
+            .unwrap()
+            .unwrap();
+        assert_eq!(contact.hit, hit);
+        assert!(contact.point.iter().all(|v| v.is_finite()));
+        close(
+            target.closest_point(contact.point).unwrap(),
+            contact.point,
+            0.001,
+        );
     }
 
     #[test]

@@ -271,7 +271,7 @@ pub use rigid_box::{
     BoxClosestPoints, BoxContact, BoxManifold, BoxRayHit, BoxSphereContact, BoxSphereSweepHit,
     BoxSweepHit, RigidBox, RigidBoxMaterial, RigidBoxWorld, WorldBoxRayHit, WorldBoxSweepHit,
 };
-pub use rigid_box::{BoxMotionHit, WorldBoxMotionHit, WorldSphereSweepHit};
+pub use rigid_box::{BoxMotionContact, BoxMotionHit, WorldBoxMotionHit, WorldSphereSweepHit};
 pub use root_motion::{root_motion, RootMotion};
 pub use route_navigation::RouteNavigator;
 pub use save_game::{migrate_save, SaveStore};

@@ -3053,6 +3053,16 @@
             "evidence": "crates/gana_runtime/src/rigid_box.rs#closest_box_witnesses_include_edge_edge_features"
           },
           {
+            "name": "Return representative face contacts for free-motion sweeps",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#free_motion_contact_returns_center_of_face_patch"
+          },
+          {
+            "name": "Verify rotating contact points along midpoint trajectories",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#rotating_sweep_contact_uses_the_midpoint_trajectory"
+          },
+          {
             "name": "Handle parallel and degenerate segment witnesses",
             "status": "done",
             "evidence": "crates/gana_runtime/src/rigid_box.rs#segment_witnesses_handle_parallel_crossing_and_degenerate_edges"

@@ -1870,3 +1870,7 @@ Separated oriented boxes can return closest surface witnesses by testing
 vertex-to-box and edge-to-edge features. Overlapping or touching boxes use the
 contact manifold query instead. These witnesses are intended for collision
 queries and do not change the discrete solver.
+
+Free-motion sweep contacts can include a representative world-space point.
+Face contacts use a clipped patch centroid when available, with closest
+witnesses as a fallback. These estimates do not apply impulses.

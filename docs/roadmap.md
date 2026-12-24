@@ -572,3 +572,6 @@ cross-platform determinism remains unverified.
 
 Oriented boxes now expose closest-point witnesses for separated pairs, including
 edge-to-edge features. Continuous response remains open.
+
+Free-motion sweep queries can also return a representative contact point for
+future response. The discrete world still does not use continuous response.
