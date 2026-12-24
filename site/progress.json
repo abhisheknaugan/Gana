@@ -1562,6 +1562,11 @@
             "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
           },
           {
+            "name": "Benchmark runtime frustum workload and CPU cost",
+            "status": "done",
+            "evidence": "crates/gana_runtime/examples/frustum_cull_bench.rs#run"
+          },
+          {
             "name": "Cache and refit a viewport bounds hierarchy",
             "status": "done",
             "evidence": "crates/gana_editor/src/visibility.rs#hierarchy_keeps_all_visible_objects_and_invalidates_on_move"
