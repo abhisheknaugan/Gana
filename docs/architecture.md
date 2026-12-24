@@ -2177,3 +2177,6 @@ Open a residency session through `WorldCellStore::terrain_residency` for a
 bundled cell. Inline cells return no session. Refreshing with a new bundle
 snapshot reuses unchanged selected revisions and queues replacements. Invalid
 selections leave the previous session intact.
+Residency status reports selected pending and resident document counts and
+serialized bytes. Cancellation is checked during bounded file reads as well as
+between documents. Document decoding remains non-interruptible.
