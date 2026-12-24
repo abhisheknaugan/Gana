@@ -277,7 +277,7 @@ Export playable game validates the embedded localization catalog before creating
 
 Set the localization locale in Ctrl+P, declare it in the catalog, then use Add graph set selected locale. Connect the action to an execution output and bind the catalog to the scene.
 
-Generate a localized example with python tools/new_project.py DEST --name demo --template localized_ui. Run cargo run in DEST to see the UI click switch the active language.
+List templates with python tools/new_project.py --list-templates or describe one with --describe-template localized_ui. Preview files with python tools/new_project.py DEST --name demo --template localized_ui --dry-run. Remove --dry-run to create the project, then run cargo run in DEST to see the UI click switch the active language.
 
 Run python tools/package_game.py verify PACKAGE.zip to verify the manifest and file hashes. Use inspect PACKAGE.zip for verified file metadata, compare OLD.zip NEW.zip for release changes, or unpack PACKAGE.zip NEW_DIRECTORY to extract into a new directory. These commands do not run the packaged game.
 
