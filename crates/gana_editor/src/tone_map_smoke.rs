@@ -1,7 +1,11 @@
 //! GPU pixel check for the editor-independent runtime tone mapper.
 use crate::native::{glFinish, glGetError, glReadPixels, wglGetProcAddress};
+use gana_core::{Affine, Material, Mesh};
 use gana_runtime::{
-    GlHdrTarget, GlHdrTargetApi, GlMaterialApi, GlToneMapApi, GlToneMapper, ToneMapper,
+    resolve_render_surface, GlDrawApi, GlHdrTarget, GlHdrTargetApi, GlInstanceApi,
+    GlInstanceDevice, GlInstancedDraw, GlMaterialApi, GlMaterialProgram, GlMeshDevice,
+    GlToneMapApi, GlToneMapper, InstancePresentation, MaterialFrame, MeshDrawData, RenderBatch,
+    RenderInstance, SurfaceTextureSet, ToneMapper,
 };
 use std::ffi::c_void;
 
@@ -294,6 +298,186 @@ unsafe fn apis() -> Result<(GlHdrTargetApi, GlToneMapApi), String> {
     Ok((target, mapper))
 }
 
+unsafe fn draw_apis() -> Result<(GlInstanceApi, GlDrawApi), String> {
+    type GenBuffers = unsafe extern "system" fn(i32, *mut u32);
+    type DeleteBuffers = unsafe extern "system" fn(i32, *const u32);
+    type BindBuffer = unsafe extern "system" fn(u32, u32);
+    type BufferData = unsafe extern "system" fn(u32, isize, *const c_void, u32);
+    type BufferSubData = unsafe extern "system" fn(u32, isize, isize, *const c_void);
+    type CopyBufferSubData = unsafe extern "system" fn(u32, u32, isize, isize, isize);
+    let buffers = GlInstanceApi {
+        gen_buffers: gl!("glGenBuffers", GenBuffers),
+        delete_buffers: gl!("glDeleteBuffers", DeleteBuffers),
+        bind_buffer: gl!("glBindBuffer", BindBuffer),
+        buffer_data: gl!("glBufferData", BufferData),
+        buffer_sub_data: gl!("glBufferSubData", BufferSubData),
+        copy_buffer_sub_data: gl!("glCopyBufferSubData", CopyBufferSubData),
+        get_error: crate::native::glGetError,
+    };
+    let draw = GlDrawApi {
+        gen_vertex_arrays: gl!(
+            "glGenVertexArrays",
+            unsafe extern "system" fn(i32, *mut u32)
+        ),
+        delete_vertex_arrays: gl!(
+            "glDeleteVertexArrays",
+            unsafe extern "system" fn(i32, *const u32)
+        ),
+        bind_vertex_array: gl!("glBindVertexArray", unsafe extern "system" fn(u32)),
+        bind_buffer: gl!("glBindBuffer", BindBuffer),
+        vertex_attrib_pointer: gl!(
+            "glVertexAttribPointer",
+            unsafe extern "system" fn(u32, i32, u32, u8, i32, *const c_void)
+        ),
+        enable_vertex_attrib_array: gl!(
+            "glEnableVertexAttribArray",
+            unsafe extern "system" fn(u32)
+        ),
+        vertex_attrib_divisor: gl!("glVertexAttribDivisor", unsafe extern "system" fn(u32, u32)),
+        draw_elements_instanced: gl!(
+            "glDrawElementsInstanced",
+            unsafe extern "system" fn(u32, i32, u32, *const c_void, i32)
+        ),
+        front_face: crate::native::glFrontFace,
+        get_error: crate::native::glGetError,
+    };
+    Ok((buffers, draw))
+}
+
+/// Exercise runtime mesh upload, instancing, material shading, HDR storage and
+/// the compositor with one indexed triangle on the editor's current context.
+unsafe fn mesh_to_hdr_smoke(
+    target: &GlHdrTarget,
+    mapper: &GlToneMapper,
+    material_api: GlMaterialApi,
+    width: i32,
+    height: i32,
+) -> Result<[u8; 4], String> {
+    let (buffer_api, draw_api) = unsafe { draw_apis()? };
+    let material_program = unsafe { GlMaterialProgram::new(material_api)? };
+    let mut mesh_device = unsafe { GlMeshDevice::new(buffer_api, 1024 * 1024) };
+    let mut instances =
+        InstancePresentation::new(unsafe { GlInstanceDevice::new(buffer_api, 1024 * 1024) });
+    let mut draw = unsafe { GlInstancedDraw::new(draw_api)? };
+    let material = Material {
+        base_color: [0.5, 0.2, 0.1, 1.0],
+        emissive: [0.8, 0.05, 0.02],
+        ..Material::default()
+    };
+    let mesh = Mesh::new(
+        vec![[-0.8, -0.8, 0.0], [0.8, -0.8, 0.0], [0.0, 0.8, 0.0]],
+        vec![[0, 1, 2]],
+    )?
+    .with_materials(vec![material], vec![0])?;
+    let mesh_data = MeshDrawData::from_mesh(&mesh)?;
+    mesh_device.upload(11, &mesh_data)?;
+    let batch = RenderBatch {
+        mesh: 11,
+        material: None,
+        mirrored: false,
+        instances: [
+            (1, Affine::default()),
+            (
+                2,
+                Affine {
+                    basis: [[0.3, 0.0, 0.0], [0.0, 0.3, 0.0], [0.0, 0.0, 0.3]],
+                    translation: [-0.82, 0.0, 0.0],
+                },
+            ),
+            (
+                3,
+                Affine {
+                    basis: [[0.3, 0.0, 0.0], [0.0, 0.3, 0.0], [0.0, 0.0, 0.3]],
+                    translation: [0.82, 0.0, 0.0],
+                },
+            ),
+        ]
+        .into_iter()
+        .map(|(object, world)| RenderInstance { object, world })
+        .collect(),
+    };
+    instances.submit(std::slice::from_ref(&batch))?;
+    let frame = MaterialFrame {
+        view_projection: [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ],
+        eye: [0.0, 0.0, 2.0],
+        light_direction: [0.0, 0.0, 1.0],
+        light_color: [0.0; 3],
+        ambient_color: [0.0; 3],
+        sky_color: [0.0; 3],
+        ground_color: [0.0; 3],
+        environment_reflection: 0.0,
+        local_lights: Default::default(),
+    };
+    target.begin()?;
+    unsafe {
+        crate::native::glDisable(0x0b71);
+        crate::native::glDisable(0x0b44);
+        crate::native::glColorMask(1, 1, 1, 1);
+        let clear = [0.0_f32; 4];
+        let clear_buffer: unsafe extern "system" fn(u32, i32, *const f32) =
+            load(b"glClearBufferfv\0")?;
+        clear_buffer(0x1800, 0, clear.as_ptr());
+    }
+    material_program.bind_frame(&frame)?;
+    let stats = draw.draw_batches(
+        &mesh_device,
+        instances.device(),
+        std::slice::from_ref(&batch),
+        |_, range, override_material| {
+            let surface = resolve_render_surface(&mesh, range.material, override_material);
+            material_program.bind_surface(surface, SurfaceTextureSet::default())
+        },
+    )?;
+    material_program.unbind();
+    if stats.draw_calls != 1 || stats.submitted_instances != 3 || stats.triangles != 3 {
+        return Err(format!(
+            "Runtime mesh draw statistics were unexpected: {stats:?}"
+        ));
+    }
+    target.end([width as u32, height as u32])?;
+    unsafe {
+        crate::native::glDisable(0x8db9);
+        crate::native::glDisable(0x0b71);
+        crate::native::glDisable(0x0be2);
+        crate::native::glDisable(0x0c11);
+        crate::native::glDisable(0x0b90);
+        crate::native::glDisable(0x0b44);
+        crate::native::glDisable(0x8c89);
+        crate::native::glColorMask(1, 1, 1, 1);
+    }
+    mapper.composite(target, ToneMapper::new(0.0)?, true)?;
+    unsafe { glFinish() };
+    let mut pixel = [0_u8; 4];
+    unsafe {
+        glReadPixels(
+            width / 2,
+            height / 2,
+            1,
+            1,
+            0x1908,
+            0x1401,
+            pixel.as_mut_ptr().cast(),
+        );
+    }
+    let expected = ToneMapper::new(0.0)?.map_srgb([0.8, 0.05, 0.02])?;
+    if pixel[..3]
+        .iter()
+        .zip(expected)
+        .any(|(actual, reference)| actual.abs_diff(expected_byte(reference)) > 4)
+        || pixel[3] != 255
+    {
+        return Err(format!(
+            "Runtime mesh-to-HDR pixel {pixel:?} differs from material reference {expected:?}"
+        ));
+    }
+    instances.release()?;
+    mesh_device.remove(11);
+    println!("Runtime indexed scene batch -> HDR -> tone-map -- center pixel {pixel:?}, {stats:?}");
+    Ok(pixel)
+}
+
 fn expected_byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
@@ -307,6 +491,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     let (target_api, mapper_api) = unsafe { apis()? };
     let mut target = unsafe { GlHdrTarget::new(target_api, 1024 * 1024) };
     target.resize(8, 8)?;
+    let material_api = mapper_api.program;
     let mapper = unsafe { GlToneMapper::new(mapper_api)? };
     target.resize(16, 12)?;
     let resized_bytes = target.bytes();
@@ -530,6 +715,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     if results[2][..3] != results[3][..3] {
         return Err("Runtime GPU and framebuffer sRGB outputs did not match".into());
     }
+    let _mesh_pixel = unsafe { mesh_to_hdr_smoke(&target, &mapper, material_api, width, height)? };
     let (minimum_ns, median_ns) = unsafe { time_composites(&mapper, &target, width, height)? };
     println!(
         "Runtime GPU tone-map timing -- 24 draws, minimum {:.1} us, median {:.1} us",
