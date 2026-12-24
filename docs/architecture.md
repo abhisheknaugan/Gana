@@ -2190,3 +2190,6 @@ sources, LOD chains, terrain and audio clips against resident cells. Conflicting
 identities fail the load and can be retried after repair. The comparison scans
 resident resources without copying them. Global collision settings are also
 rejected in cell payloads.
+The worker also checks each loaded cell's ownership and horizontal bounds
+against the catalog. Edits outside the recorded coverage require rebuilding the
+world catalog before loading. Validation runs on the loader thread.

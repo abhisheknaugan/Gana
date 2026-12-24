@@ -715,6 +715,8 @@ remains open.
 Terrain residency supports budget changes and priority-ordered pending work.
 World cell installation rejects conflicting shared resources and global collision
 settings before they can invalidate an assembled world snapshot.
+The background loader also rejects edited cells that exceed catalog coverage
+or change root ownership. Rebuild the catalog for such edits.
 World cell stores can open residency sessions. Snapshot refresh preserves
 unchanged selected revisions and queues changed documents for loading.
 
