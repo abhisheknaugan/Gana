@@ -2184,3 +2184,9 @@ The residency budget can be changed after a request. Selection is reconsidered
 in the original priority order, evicting residents or queuing previously excluded
 documents as needed. Pending IDs and serialized sizes are available in that order
 for scheduling without file reads.
+
+Before installing a streamed cell, the runtime checks shared mesh assets,
+sources, LOD chains, terrain and audio clips against resident cells. Conflicting
+identities fail the load and can be retried after repair. The comparison scans
+resident resources without copying them. Global collision settings are also
+rejected in cell payloads.

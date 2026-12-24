@@ -711,6 +711,10 @@ Bundled cell saves now replace the manifest after writing new immutable terrain
 documents. Old documents remain for existing readers. Concurrent writers require
 external coordination. Streaming individual terrain documents within a cell
 remains open.
+
+Terrain residency supports budget changes and priority-ordered pending work.
+World cell installation rejects conflicting shared resources and global collision
+settings before they can invalidate an assembled world snapshot.
 World cell stores can open residency sessions. Snapshot refresh preserves
 unchanged selected revisions and queues changed documents for loading.
 
