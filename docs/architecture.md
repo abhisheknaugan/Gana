@@ -2157,6 +2157,9 @@ transparent ranges by instance. Intersecting transparent faces and texture-only
 alpha need additional handling.
 `GlSceneRenderer::render_ordered` submits both passes and requests state changes
 through a caller callback. It requests restoration even when submission fails.
+The planner indexes scene assets once per nonempty plan and validates instance
+transforms and material overrides before submission. Invalid inputs are rejected
+for both opaque and transparent batches.
 
 Use `cargo run -p gana_runtime --bin gana_world_export -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE --terrain-bundles`
 to export a world with bundled terrain cells. Omit the flag to use inline cells.

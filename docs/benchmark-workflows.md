@@ -32,3 +32,8 @@ python tools/compare_benchmarks.py baseline.json candidate.json --relative 0.05
 Add `--json` for a machine-readable comparison report. Comparison exits with 1 on regression and 2 on invalid input. Workloads, metric units and directions must match. Machine labels must match when present. Older unlabeled samples can still be compared with each other.
 
 For an explicit machine budget, pass individual run files to `check_budgets.py` with the matching profile and `--machine` label. Duplicate paths and summaries are rejected as independent runs. Use a profile measured for your own hardware and workload.
+
+Run `cargo run --release -p gana_runtime --example render_order_bench` to measure
+synthetic linear asset lookup, indexed lookup including index construction, and
+complete render planning including batch creation. These timings describe this
+CPU workload only. Use release builds for comparisons.
