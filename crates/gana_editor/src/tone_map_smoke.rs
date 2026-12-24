@@ -761,6 +761,83 @@ unsafe fn mesh_to_hdr_smoke(
         return Err("Projected mip rendering differs from full textures".into());
     }
     println!("Runtime projected archive mip smoke passed");
+    // Exercise the integrated world path with a terrain plane facing the camera.
+    let field = gana_core::HeightField::flat(9, 9, 0.2, 0.)?;
+    let mut terrain_scene = Scene::default();
+    let terrain_id =
+        terrain_scene.add_asset(MeshAsset::new("Smoke terrain".into(), field.to_mesh()?)?)?;
+    terrain_scene.terrains.push(gana_core::TerrainAsset {
+        mesh: terrain_id,
+        field,
+    });
+    terrain_scene.objects.push(SceneObject {
+        id: 1,
+        parent: None,
+        mesh: Some(terrain_id),
+        material: None,
+        name: "Terrain".into(),
+        transform: Transform {
+            rotation: [90., 0., 0.],
+            ..Transform::default()
+        },
+    });
+    let terrain_frame = MaterialFrame {
+        ambient_color: [1.; 3],
+        sky_color: [1.; 3],
+        ground_color: [1.; 3],
+        ..frame
+    };
+    let terrain_view = gana_runtime::WorldTerrainView {
+        camera: terrain_frame.eye,
+        view_projection: terrain_frame.view_projection,
+        radius: 10.,
+        lod: gana_core::TerrainLodView {
+            vertical_fov: 1.,
+            viewport_height: height as u32,
+            max_pixels: 2.,
+        },
+        max_new_chunks: 8,
+        max_instances: 128,
+    };
+    let mut terrain = gana_runtime::SceneTerrain::new(4)?;
+    target.begin()?;
+    unsafe {
+        let clear: unsafe extern "system" fn(u32, i32, *const f32) = load(b"glClearBufferfv\0")?;
+        clear(0x1800, 0, [0.0_f32; 4].as_ptr());
+    }
+    let (terrain_draw, terrain_stats) = renderer.render_world(
+        &terrain_scene,
+        &mut terrain,
+        terrain_view,
+        &mut textures,
+        &material_program,
+        &terrain_frame,
+    )?;
+    target.end([width as u32, height as u32])?;
+    mapper.composite(target, tone, true)?;
+    unsafe { glFinish() };
+    let mut terrain_pixel = [0u8; 4];
+    unsafe {
+        glReadPixels(
+            width / 2,
+            height / 2,
+            1,
+            1,
+            0x1908,
+            0x1401,
+            terrain_pixel.as_mut_ptr().cast(),
+        );
+    }
+    if terrain_draw.draws.draw_calls == 0
+        || terrain_stats.loaded_chunks != 4
+        || terrain_stats.visible_terrain_instances == 0
+        || terrain_pixel[..3] == [0; 3]
+    {
+        return Err(format!(
+            "Runtime terrain world smoke failed: {terrain_stats:?}, {terrain_pixel:?}"
+        ));
+    }
+    println!("Runtime streamed terrain world smoke passed");
     drop(coordinated);
     renderer.release()?;
     if renderer.memory().mesh_bytes != 0

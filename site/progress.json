@@ -2288,6 +2288,16 @@
               "evidence": "crates/gana_core/src/terrain_chunks.rs#screen_error_lod_preserves_terrain_detail_until_distant"
             },
           {
+            "name": "Cache screen-error LOD and invalidate edited terrain",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#screen_cache_reuses_errors_and_invalidates_height_edits"
+          },
+          {
+            "name": "Cover steep mixed-LOD terrain edges with skirts",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#skirts_cover_steep_mixed_lod_edges"
+          },
+          {
             "name": "Implement, test and document Terrain level of detail",
             "status": "todo"
           }
@@ -3222,6 +3232,31 @@
             "name": "Build textured terrain chunk meshes with shared pixels",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain_chunks.rs#chunk_surfaces_share_pixels_and_keep_full_field_uvs"
+          },
+          {
+            "name": "Bound nearest-first terrain chunk loads",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#budgeted_render_cache_loads_nearest_tiles_and_converges"
+          },
+          {
+            "name": "Query only nearby terrain tiles",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#nearby_coordinates_cover_all_intersecting_tiles"
+          },
+          {
+            "name": "Prepare transformed terrain under a shared budget",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#shared_budget_prepares_transformed_and_mirrored_terrain"
+          },
+          {
+            "name": "Combine terrain and static frustum batches",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#world_preparation_combines_static_and_culled_terrain_batches"
+          },
+          {
+            "name": "Render streamed terrain through the native world path",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#Runtime streamed terrain world smoke passed"
           },
           {
             "name": "Implement, test and document Terrain streaming",

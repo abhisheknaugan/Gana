@@ -507,3 +507,5 @@ Indexed texture mip archives support checked, on-demand reads through a runtime 
 The optional mip cache verifies and rebuilds corrupt products. Surface streaming accepts validated source resolvers, including file-backed archives.
 
 An optional shared worker pool can prefetch fine texture mips without blocking the caller. Root registration remains synchronous.
+
+Screen-error terrain LOD is connected to the chunk cache and runtime world preparation. New chunk loads are budgeted and terrain is submitted with static geometry through the shared OpenGL renderer. Terrain data remains embedded in the scene, and existing chunk rebuilds are not budgeted.

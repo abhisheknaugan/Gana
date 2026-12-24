@@ -1702,3 +1702,13 @@ Failed mip reads are quarantined per level until explicitly retried or replaced.
 The root fallback is still read synchronously during registration. Provider temporary allocations and operating-system file buffers are outside the prefetch budget. Pool destruction waits for queued work, so release the last pool reference away from latency-sensitive shutdown paths. The default source interface remains synchronous.
 
 Run `cargo run --release -p gana_runtime --example texture_prefetch_bench` to compare synthetic generation and scheduling times. The wall-time result includes polling delays.
+
+## Screen-error terrain streaming
+
+Terrain chunk and render caches can select LOD using sampled height error, viewport height and vertical field of view. Errors and height ranges are cached per resident chunk and invalidated by dirty sample bounds. The selector uses distance to the local chunk bounds and a 10% dead band. Skirts account for measured edge deviations across LODs to cover steep mixed-resolution seams.
+
+Budgeted updates load new chunks nearest first. A zero budget keeps existing chunks updated while loading none. Dirty chunks and LOD changes can still rebuild immediately. Spatial queries visit only tiles intersecting the view radius and its retention band.
+
+SceneTerrain prepares transformed terrain objects with a shared new-chunk budget. World preparation combines frustum-culled static meshes and terrain batches. GlSceneRenderer::render_world submits both through the same material program and GPU caches. The caller supplies a matching camera and projection. Nonuniform transforms use a conservative scale bound for error selection. Terrain field replacement currently rebuilds that object's cache.
+
+Run `cargo run --release -p gana_core --example terrain_stream_bench` for a synthetic CPU benchmark. Results do not measure GPU rendering or disk streaming.
