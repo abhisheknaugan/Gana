@@ -2909,6 +2909,11 @@
         "name": "Character controller",
         "checks": [
           {
+            "name": "Apply animated root motion through play-session collisions",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/animated_character.rs#session_root_motion_respects_mesh_and_rolls_back_invalid_steps"
+          },
+          {
             "name": "Walk and jump against registered mesh surfaces",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#character_walks_and_jumps_against_registered_meshes"

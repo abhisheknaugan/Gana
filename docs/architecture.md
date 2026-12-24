@@ -1726,3 +1726,5 @@ A local Windows release benchmark on a flat 257 by 257 heightfield measured abou
 ## Character movement on registered meshes
 
 Play-session characters use box sweeps against registered static meshes alongside box colliders and dynamic bodies. A grounded character can step onto a walkable landing within its step height when the upward and raised horizontal routes have clearance. The landing sweep checks the slope limit and rejects steps beneath a low ceiling. Terrain grounding still uses its separate height and normal queries.
+
+Animated characters can advance root motion through a play session with cached terrain, registered meshes and box collisions. The animation and character state roll back together when a step fails. This path uses the session's current dynamic collision snapshot.

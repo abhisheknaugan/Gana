@@ -942,6 +942,31 @@ impl PlaySession {
         )
     }
 
+    pub(crate) fn step_character_root_motion(
+        &self,
+        character: &mut Character,
+        motion: crate::RootMotion,
+        facing: gana_core::Rotation,
+        jump_pressed: bool,
+        dt: f32,
+    ) -> Result<(), String> {
+        let dynamic = self.world_dynamic_queries();
+        character.step_cached_root_motion(
+            &self.scene,
+            crate::character::CharacterQueries {
+                colliders: self.colliders.as_ref(),
+                dynamic: dynamic.as_ref(),
+                players: None,
+                terrain: Some(&self.terrain),
+                meshes: Some(&self.mesh_collision),
+            },
+            motion,
+            facing,
+            jump_pressed,
+            dt,
+        )
+    }
+
     pub(crate) fn step_world_character(
         &self,
         character: &mut crate::Character,

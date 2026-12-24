@@ -125,6 +125,28 @@ impl AnimatedCharacter {
         jump_pressed: bool,
         dt: f32,
     ) -> Result<AnimatedCharacterFrame, String> {
+        self.advance(dt, |character, motion, facing| {
+            character.step_with_root_motion(scene, colliders, motion, facing, jump_pressed, dt)
+        })
+    }
+
+    /// Advance root motion through the play session's terrain, meshes and box colliders.
+    pub fn step_in_session(
+        &mut self,
+        session: &crate::PlaySession,
+        jump_pressed: bool,
+        dt: f32,
+    ) -> Result<AnimatedCharacterFrame, String> {
+        self.advance(dt, |character, motion, facing| {
+            session.step_character_root_motion(character, motion, facing, jump_pressed, dt)
+        })
+    }
+
+    fn advance(
+        &mut self,
+        dt: f32,
+        move_character: impl FnOnce(&mut Character, crate::RootMotion, Rotation) -> Result<(), String>,
+    ) -> Result<AnimatedCharacterFrame, String> {
         let checkpoint = self.animation.checkpoint();
         let mut character = self.character.clone();
         let result = (|| {
@@ -134,14 +156,7 @@ impl AnimatedCharacter {
                 self.root,
             )?;
             let pose = self.animation.sample_in_place(&self.skeleton, self.root)?;
-            character.step_with_root_motion(
-                scene,
-                colliders,
-                motion,
-                self.facing,
-                jump_pressed,
-                dt,
-            )?;
+            move_character(&mut character, motion, self.facing)?;
             Ok((
                 AnimatedCharacterFrame { pose, events },
                 self.facing.compose(motion.rotation),
@@ -404,6 +419,77 @@ mod tests {
             Rotation::default(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn session_root_motion_respects_mesh_and_rolls_back_invalid_steps() {
+        use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+        let mut scene = Scene::default();
+        let wall = Mesh::new(
+            vec![[1., -5., -5.], [1., 5., -5.], [1., -5., 5.], [1., 5., 5.]],
+            vec![[0, 1, 2], [2, 1, 3]],
+        )
+        .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Wall".into(), wall).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Wall".into(),
+            transform: Transform::default(),
+        });
+        let mut session = crate::PlaySession::new(&scene, [0.; 3]).unwrap();
+        session.set_mesh_colliders(&[1]).unwrap();
+        let skeleton = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        let track = AnimationTrack::new(
+            0,
+            TrackProperty::Translation,
+            Interpolation::Linear,
+            vec![
+                Keyframe::new(0., [0.; 4]),
+                Keyframe::new(1., [2., 0., 0., 0.]),
+            ],
+        )
+        .unwrap();
+        let clip = AnimationClip::new("walk".into(), 1, vec![track]).unwrap();
+        let machine = AnimationMachine::new(
+            vec![clip],
+            vec![AnimationState {
+                name: "walk".into(),
+                clip: 0,
+                speed: 1.,
+                mode: PlaybackMode::Once,
+            }],
+            vec![],
+            0,
+        )
+        .unwrap();
+        let mut actor = AnimatedCharacter::new(
+            machine,
+            skeleton,
+            0,
+            Character::new([0.; 3]).unwrap(),
+            Rotation::default(),
+        )
+        .unwrap();
+        actor.character.config.gravity = 0.;
+        assert!(actor.step_in_session(&session, false, 0.2).is_err());
+        for _ in 0..20 {
+            actor.step_in_session(&session, false, 0.05).unwrap();
+        }
+        assert!(
+            (actor.character.position[0] - 0.749).abs() < 0.005,
+            "{:?}",
+            actor.character
+        );
     }
 
     #[test]

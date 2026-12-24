@@ -515,3 +515,5 @@ Runtime terrain caches accept explicit local edit bounds for incremental rebuild
 Box sweeps now cover transformed terrain triangles and registered static meshes. The play session resolves translating boxes against the nearest scene surface. Rotating bodies, general convex contacts and continuous dynamic pairs remain open.
 
 Play-session characters can walk, jump and step against registered static meshes. Bounded step attempts check head clearance and the landing slope.
+
+Animated root motion can use the same play-session collision sources as character movement.

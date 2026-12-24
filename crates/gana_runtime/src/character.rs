@@ -155,6 +155,31 @@ impl Character {
         self.step_internal(scene, queries, input, dt, None)
     }
 
+    pub(crate) fn step_cached_root_motion(
+        &mut self,
+        scene: &Scene,
+        queries: CharacterQueries<'_>,
+        motion: RootMotion,
+        facing: Rotation,
+        jump_pressed: bool,
+        dt: f32,
+    ) -> Result<(), String> {
+        let world = motion.world_translation(facing);
+        if !world.iter().all(|v| v.is_finite()) {
+            return Err("Invalid character root motion".into());
+        }
+        self.step_internal(
+            scene,
+            queries,
+            InputFrame {
+                jump_pressed,
+                ..Default::default()
+            },
+            dt,
+            Some([world[0], world[2]]),
+        )
+    }
+
     fn step_internal(
         &mut self,
         scene: &Scene,
