@@ -1,8 +1,9 @@
 //! Coordinates CPU mip requests and ordered OpenGL uploads.
 use crate::{
-    GlMipTextureDevice, GlTextureApi, MipUpload, RenderSurface, SurfaceMipStream, SurfaceTextureKey,
+    GlMipTextureDevice, GlTextureApi, MipUpload, RenderBatch, RenderSurface, SurfaceMipStream,
+    SurfaceTextureKey, TextureProjection,
 };
-use gana_core::Mesh;
+use gana_core::{Mesh, Scene};
 use std::collections::VecDeque;
 
 /// Owns a matching CPU stream and GPU device. Keep the GL context current
@@ -11,6 +12,13 @@ pub struct GlSurfaceMipStream {
     stream: SurfaceMipStream,
     device: GlMipTextureDevice,
     pending: VecDeque<MipUpload>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GlMipUploadStats {
+    pub uploads: usize,
+    pub bytes: usize,
+    pub queued: usize,
 }
 
 impl GlSurfaceMipStream {
@@ -45,22 +53,80 @@ impl GlSurfaceMipStream {
         self.stream.request(mesh, surface, pixels, priority)
     }
 
+    /// Register and request the materials of visible static batches. The
+    /// caller supplies a projection updated from the same batches. A failure
+    /// may leave earlier registrations queued for retry or cleanup.
+    pub fn prepare_projected(
+        &mut self,
+        scene: &Scene,
+        batches: &[RenderBatch],
+        projection: &TextureProjection,
+    ) -> Result<(), String> {
+        self.begin_frame();
+        let assets: std::collections::BTreeMap<_, _> = scene
+            .assets
+            .iter()
+            .map(|asset| (asset.id, &asset.mesh))
+            .collect();
+        for batch in batches {
+            let mesh = assets.get(&batch.mesh).ok_or("Missing projected mesh")?;
+            let pixels = projection
+                .pixels(batch.mesh)
+                .ok_or("Missing texture projection")?;
+            let priority = pixels[0] * pixels[1];
+            let slots: std::collections::BTreeSet<_> =
+                mesh.triangle_materials().iter().copied().collect();
+            for slot in slots {
+                let surface = crate::resolve_render_surface(mesh, Some(slot), batch.material);
+                self.register(mesh, surface)?;
+                self.request(mesh, surface, pixels, priority)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Install up to max_uploads in order. A failed upload remains at the
     /// front of the queue for a later retry.
     pub fn update(&mut self, max_uploads: usize) -> Result<usize, String> {
-        let mut count = 0;
-        while count < max_uploads {
+        Ok(self.update_budgeted(max_uploads, usize::MAX)?.uploads)
+    }
+
+    /// Bound upload count and payload per call. One oversized upload is
+    /// allowed when the byte budget is nonzero, preventing permanent stalls.
+    pub fn update_budgeted(
+        &mut self,
+        max_uploads: usize,
+        max_bytes: usize,
+    ) -> Result<GlMipUploadStats, String> {
+        let mut stats = GlMipUploadStats::default();
+        if max_bytes == 0 {
+            stats.queued = self.pending.len();
+            return Ok(stats);
+        }
+        while stats.uploads < max_uploads {
             if self.pending.is_empty() {
-                self.pending.extend(self.stream.update(max_uploads - count));
+                self.pending.extend(self.stream.update_budgeted(
+                    max_uploads - stats.uploads,
+                    max_bytes.saturating_sub(stats.bytes),
+                ));
                 if self.pending.is_empty() {
                     break;
                 }
             }
+            let size = self.pending.front().unwrap().image.pixels().len();
+            if stats.uploads != 0 && size > max_bytes.saturating_sub(stats.bytes) {
+                break;
+            }
             self.device.install(self.pending.front().unwrap())?;
             self.pending.pop_front();
-            count += 1;
+            stats.uploads += 1;
+            stats.bytes = stats.bytes.saturating_add(size);
+            if stats.bytes >= max_bytes {
+                break;
+            }
         }
-        Ok(count)
+        stats.queued = self.pending.len();
+        Ok(stats)
     }
 
     pub fn pending_uploads(&self) -> usize {
@@ -85,5 +151,44 @@ impl GlSurfaceMipStream {
             self.device.remove(mip);
         }
         Ok(())
+    }
+
+    /// Release images outside the complete set of live keys. Drain pending
+    /// uploads first. Shared consumers must supply the union of their keys.
+    pub fn retain(
+        &mut self,
+        live: impl IntoIterator<Item = SurfaceTextureKey>,
+    ) -> Result<usize, String> {
+        if self.pending_uploads() != 0 {
+            return Err("Drain pending mip uploads before retaining textures".into());
+        }
+        let live: std::collections::BTreeSet<_> = live.into_iter().collect();
+        let removed: Vec<_> = self
+            .stream
+            .registered_keys()
+            .filter(|key| !live.contains(key))
+            .collect();
+        for &key in &removed {
+            self.unregister(key)?;
+        }
+        Ok(removed.len())
+    }
+
+    /// Retain textures referenced by all scene assets, including offscreen ones.
+    pub fn retain_scene(&mut self, scene: &Scene) -> Result<usize, String> {
+        let mut live = std::collections::BTreeSet::new();
+        for asset in &scene.assets {
+            let mesh = &asset.mesh;
+            for slot in 0..mesh.materials().len() {
+                let surface = crate::resolve_render_surface(mesh, Some(slot as u32), None);
+                live.extend(
+                    crate::SurfaceTextureSet::resolve(mesh, surface)?
+                        .units()
+                        .into_iter()
+                        .flatten(),
+                );
+            }
+        }
+        self.retain(live)
     }
 }

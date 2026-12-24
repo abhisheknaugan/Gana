@@ -106,6 +106,7 @@ mod surface_mip_stream;
 mod surface_textures;
 mod terrain_collision;
 mod texture_mip_stream;
+mod texture_projection;
 mod timed_behavior_actions;
 mod timeline;
 mod tone_mapping;
@@ -187,7 +188,7 @@ pub use gl_scene_renderer::{
     GlCulledSceneFrame, GlSceneFrame, GlSceneMemory, GlSceneRenderer, GlSceneView,
     GlStreamedSurfaceBindings,
 };
-pub use gl_surface_mip_stream::GlSurfaceMipStream;
+pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};
 pub use gl_texture_device::{GlMipTextureDevice, GlTextureApi, GlTextureDevice};
 pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
 pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};
@@ -286,6 +287,7 @@ pub use surface_mip_stream::SurfaceMipStream;
 pub use surface_textures::{SurfaceTextureKey, SurfaceTextureSet};
 pub use terrain_collision::TerrainCollision;
 pub use texture_mip_stream::{MipUpload, TextureMip, TextureMipStream};
+pub use texture_projection::TextureProjection;
 pub use timed_behavior_actions::TimedBehaviorActions;
 pub use timeline::{cinematic_marker_id, CinematicTimeline, TimelineEvent, TimelinePlayer};
 pub use tone_mapping::ToneMapper;

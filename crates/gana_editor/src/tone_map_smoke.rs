@@ -5,9 +5,9 @@ use gana_core::{
 };
 use gana_runtime::{
     GlDrawApi, GlHdrTarget, GlHdrTargetApi, GlInstanceApi, GlMaterialApi, GlMaterialProgram,
-    GlMipTextureDevice, GlSceneRenderer, GlSceneView, GlStreamedSurfaceBindings, GlTextureApi,
-    GlTextureDevice, GlToneMapApi, GlToneMapper, MaterialFrame, RenderBatcher, SurfaceMipStream,
-    ToneMapper, ViewFrustum,
+    GlMipTextureDevice, GlSceneRenderer, GlSceneView, GlStreamedSurfaceBindings,
+    GlSurfaceMipStream, GlTextureApi, GlTextureDevice, GlToneMapApi, GlToneMapper, MaterialFrame,
+    RenderBatcher, SurfaceMipStream, TextureProjection, ToneMapper, ViewFrustum,
 };
 use std::ffi::c_void;
 
@@ -673,6 +673,63 @@ unsafe fn mesh_to_hdr_smoke(
         streamed_gpu.bytes()
     );
     drop(streamed_gpu);
+    let mut projection = TextureProjection::default();
+    projection.update(
+        &scene,
+        &batches,
+        frame.view_projection,
+        [width as u32, height as u32],
+    )?;
+    let mut coordinated = unsafe { GlSurfaceMipStream::new(texture_api, 136) };
+    coordinated.prepare_projected(&scene, &batches, &projection)?;
+    if coordinated.update(4)? != 4 || coordinated.gpu_bytes() != 136 {
+        return Err("Projected mip stream did not upload the expected levels".into());
+    }
+    target.begin()?;
+    unsafe {
+        let clear = [0.0_f32; 4];
+        let clear_buffer: unsafe extern "system" fn(u32, i32, *const f32) =
+            load(b"glClearBufferfv\0")?;
+        clear_buffer(0x1800, 0, clear.as_ptr());
+    }
+    let projected = renderer.render_projected(
+        &scene,
+        &batches,
+        &coordinated,
+        &projection,
+        &material_program,
+        &frame,
+    )?;
+    target.end([width as u32, height as u32])?;
+    mapper.composite(target, tone, true)?;
+    unsafe { glFinish() };
+    let mut projected_left = [0_u8; 4];
+    let mut projected_right = [0_u8; 4];
+    unsafe {
+        glReadPixels(
+            width * 3 / 10,
+            height / 2,
+            1,
+            1,
+            0x1908,
+            0x1401,
+            projected_left.as_mut_ptr().cast(),
+        );
+        glReadPixels(
+            width * 7 / 10,
+            height / 2,
+            1,
+            1,
+            0x1908,
+            0x1401,
+            projected_right.as_mut_ptr().cast(),
+        );
+    }
+    if projected.draws != stats || projected_left != left_pixel || projected_right != right_pixel {
+        return Err("Projected mip rendering differs from full textures".into());
+    }
+    println!("Runtime projected mip smoke passed");
+    drop(coordinated);
     renderer.release()?;
     if renderer.memory().mesh_bytes != 0
         || renderer.memory().instance_bytes != 0

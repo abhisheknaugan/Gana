@@ -3,7 +3,7 @@ use crate::{
     FrustumCullStats, GlDrawApi, GlDrawStats, GlInstanceApi, GlInstanceDevice, GlInstancedDraw,
     GlMeshDevice, GlMipTextureDevice, GlTextureDevice, InstancePresentation, MaterialFrame,
     MeshSyncStats, RenderBatch, RenderBatcher, RenderSurface, SceneMeshCache, SurfaceMipStream,
-    SurfaceTextureSet, ViewFrustum,
+    SurfaceTextureSet, TextureProjection, ViewFrustum,
 };
 use gana_core::{Mesh, Scene};
 
@@ -108,7 +108,7 @@ impl GlSceneRenderer {
         program: &crate::GlMaterialProgram,
         frame: &crate::MaterialFrame,
     ) -> Result<GlSceneFrame, String> {
-        let result = self.render_with(scene, batches, program, frame, |mesh, surface| {
+        let result = self.render_with(scene, batches, program, frame, |_, mesh, surface| {
             textures.bind_surface(mesh, surface)
         });
         let cleanup = textures.unbind_surface();
@@ -128,7 +128,7 @@ impl GlSceneRenderer {
         program: &crate::GlMaterialProgram,
         frame: &MaterialFrame,
     ) -> Result<GlSceneFrame, String> {
-        let result = self.render_with(scene, batches, program, frame, |mesh, surface| {
+        let result = self.render_with(scene, batches, program, frame, |_, mesh, surface| {
             let levels = SurfaceMipStream::projected_levels(
                 mesh,
                 surface,
@@ -146,13 +146,37 @@ impl GlSceneRenderer {
         }
     }
 
+    /// Render using the same per-mesh projection used to request streamed mips.
+    pub fn render_projected(
+        &mut self,
+        scene: &Scene,
+        batches: &[RenderBatch],
+        textures: &crate::GlSurfaceMipStream,
+        projection: &TextureProjection,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+    ) -> Result<GlSceneFrame, String> {
+        let (device, stream) = textures.bindings();
+        let result = self.render_with(scene, batches, program, frame, |id, mesh, surface| {
+            let pixels = projection.pixels(id).ok_or("Missing texture projection")?;
+            let levels = SurfaceMipStream::projected_levels(mesh, surface, pixels)?;
+            device.bind_surface(stream, mesh, surface, levels)
+        });
+        let cleanup = device.unbind_surface();
+        match (result, cleanup) {
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+            (Ok(frame), Ok(())) => Ok(frame),
+        }
+    }
+
     fn render_with(
         &mut self,
         scene: &Scene,
         batches: &[RenderBatch],
         program: &crate::GlMaterialProgram,
         frame: &MaterialFrame,
-        mut bind: impl FnMut(&Mesh, RenderSurface) -> Result<SurfaceTextureSet, String>,
+        mut bind: impl FnMut(u64, &Mesh, RenderSurface) -> Result<SurfaceTextureSet, String>,
     ) -> Result<GlSceneFrame, String> {
         let result = (|| {
             self.meshes
@@ -173,7 +197,7 @@ impl GlSceneRenderer {
                         .ok_or("Missing scene mesh source")?;
                     let surface =
                         crate::resolve_render_surface(mesh, range.material, override_material);
-                    let maps = bind(mesh, surface)?;
+                    let maps = bind(key.mesh, mesh, surface)?;
                     program.bind_surface(surface, maps)
                 },
             )?;

@@ -411,6 +411,7 @@ mod tests {
         let mut stream = unsafe { crate::GlSurfaceMipStream::new(api, 80) };
         stream.register(&mesh, surface).unwrap();
         assert_eq!(stream.pending_uploads(), 1);
+        assert_eq!(stream.update_budgeted(1, 0).unwrap().uploads, 0);
         assert!(stream.unregister(key).is_err());
         GL.with(|s| s.borrow_mut().fail = true);
         assert!(stream.update(1).is_err());
@@ -419,11 +420,54 @@ mod tests {
         assert_eq!(stream.update(1).unwrap(), 1);
         stream.begin_frame();
         stream.request(&mesh, surface, [4., 4.], 1.).unwrap();
-        assert_eq!(stream.update(1).unwrap(), 1);
+        let stats = stream.update_budgeted(1, 4).unwrap();
+        assert_eq!((stats.uploads, stats.bytes), (1, 64));
         assert_eq!(stream.gpu_bytes(), 68);
         stream.unregister(key).unwrap();
         assert_eq!(stream.gpu_bytes(), 0);
+        stream.register(&mesh, surface).unwrap();
+        stream.update(1).unwrap();
+        assert_eq!(stream.retain([key]).unwrap(), 0);
+        assert_eq!(stream.retain_scene(&Scene::default()).unwrap(), 1);
+        assert_eq!(stream.gpu_bytes(), 0);
         GL.with(|s| assert!(s.borrow().live.is_empty()));
+    }
+
+    #[test]
+    fn upload_byte_budget_preserves_queue_order() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Default::default()], vec![0])
+            .unwrap()
+            .with_textures(
+                vec![[0.; 2]; 3],
+                vec![Texture::new(2, 2, vec![255; 16]).unwrap()],
+                vec![Some(0)],
+            )
+            .unwrap()
+            .with_normal_textures(vec![Some(gana_core::NormalTexture {
+                texture: 0,
+                scale: 1.,
+            })])
+            .unwrap();
+        let surface = crate::resolve_render_surface(&mesh, Some(0), None);
+        let mut stream = unsafe { crate::GlSurfaceMipStream::new(api, 64) };
+        stream.register(&mesh, surface).unwrap();
+        let first = stream.update_budgeted(8, 4).unwrap();
+        assert_eq!((first.uploads, first.bytes, first.queued), (1, 4, 1));
+        let second = stream.update_budgeted(8, 4).unwrap();
+        assert_eq!((second.uploads, second.bytes, second.queued), (1, 4, 0));
+        assert_eq!(stream.gpu_bytes(), 8);
     }
 
     #[test]

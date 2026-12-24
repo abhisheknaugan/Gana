@@ -119,6 +119,10 @@ impl SurfaceMipStream {
         self.stream.update(max_uploads)
     }
 
+    pub fn update_budgeted(&mut self, max_uploads: usize, max_bytes: usize) -> Vec<MipUpload> {
+        self.stream.update_budgeted(max_uploads, max_bytes)
+    }
+
     pub fn resolve(
         &self,
         key: SurfaceTextureKey,
@@ -132,6 +136,10 @@ impl SurfaceMipStream {
 
     pub fn resident_bytes(&self) -> usize {
         self.stream.resident_bytes()
+    }
+
+    pub fn registered_keys(&self) -> impl Iterator<Item = SurfaceTextureKey> + '_ {
+        self.ids.keys().copied()
     }
 
     /// Release a texture after its last material reference is removed.

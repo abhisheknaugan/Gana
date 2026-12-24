@@ -497,3 +497,5 @@ Terrain normal and roughness layers now bake into material bindings for full and
 The content catalog now indexes models, textures and audio and can validate individual sources. Runtime material mip requests have a decoded-memory budget and pinned fallbacks. GPU upload integration remains open.
 
 The runtime can now upload budgeted material mips to OpenGL and render with coarser fallbacks. The optional streamed path is covered by a Windows GPU pixel comparison. Projected texture sizes and scheduling remain caller supplied.
+
+Projected texture requests can now be prepared from visible static batches. The runtime supports bounded upload payloads and releases unused scene textures. Projection estimates use global UV spans and need validation on complex production meshes.

@@ -182,6 +182,15 @@ impl TextureMipStream {
     /// Generate at most max_uploads requested mips in priority order.
     /// Pinned roots and mips requested this frame are never evicted.
     pub fn update(&mut self, max_uploads: usize) -> Vec<MipUpload> {
+        self.update_budgeted(max_uploads, usize::MAX)
+    }
+
+    /// Also bound generated payload bytes. One oversized mip may be generated
+    /// when the byte budget is nonzero so a large request can make progress.
+    pub fn update_budgeted(&mut self, max_uploads: usize, max_bytes: usize) -> Vec<MipUpload> {
+        if max_bytes == 0 {
+            return Vec::new();
+        }
         let mut pending: Vec<_> = self
             .requests
             .iter()
@@ -190,6 +199,7 @@ impl TextureMipStream {
             .collect();
         pending.sort_by(|(a, pa), (b, pb)| pb.total_cmp(pa).then(a.cmp(b)));
         let mut uploads = Vec::new();
+        let mut uploaded_bytes = 0usize;
         for (key, _) in pending {
             if uploads.len() >= max_uploads {
                 break;
@@ -203,6 +213,9 @@ impl TextureMipStream {
             let size = w as usize * h as usize * 4;
             if size > self.budget {
                 continue;
+            }
+            if !uploads.is_empty() && size > max_bytes.saturating_sub(uploaded_bytes) {
+                break;
             }
             let mut victims: Vec<_> = self
                 .resident
@@ -250,6 +263,10 @@ impl TextureMipStream {
                 image,
                 evicted,
             });
+            uploaded_bytes = uploaded_bytes.saturating_add(size);
+            if uploaded_bytes >= max_bytes {
+                break;
+            }
         }
         uploads
     }
@@ -362,5 +379,22 @@ mod tests {
         assert_eq!(stream.update(1)[0].key.level, 1);
         assert_eq!(stream.resolve(key).unwrap().0.level, 1);
         assert!(stream.request_best_fit(key, f32::NAN).is_none());
+    }
+
+    #[test]
+    fn generation_byte_budget_leaves_lower_priority_requests_pending() {
+        let mut stream = TextureMipStream::new(160);
+        stream.register(1, image(), TextureUsage::Data).unwrap();
+        stream.register(2, image(), TextureUsage::Data).unwrap();
+        stream.begin_frame();
+        for (texture, priority) in [(1, 1.), (2, 2.)] {
+            stream.request(TextureMip { texture, level: 0 }, priority);
+        }
+        assert!(stream.update_budgeted(2, 0).is_empty());
+        let first = stream.update_budgeted(2, 64);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].key.texture, 2);
+        let second = stream.update_budgeted(2, 4);
+        assert_eq!(second[0].key.texture, 1);
     }
 }

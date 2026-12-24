@@ -3293,6 +3293,31 @@
             "evidence": "crates/gana_editor/src/tone_map_smoke.rs#Runtime streamed mip smoke passed"
           },
           {
+            "name": "Estimate projected texture sizes from static scene batches",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/texture_projection.rs#projection_accounts_for_uv_repeats_and_largest_instance"
+          },
+          {
+            "name": "Compare projected streaming against full GPU textures",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#Runtime projected mip smoke passed"
+          },
+          {
+            "name": "Release unused streamed scene textures",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_texture_device.rs#coordinated_stream_retries_in_order_and_releases_after_drain"
+          },
+          {
+            "name": "Bound GPU upload payload per update",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_texture_device.rs#upload_byte_budget_preserves_queue_order"
+          },
+          {
+            "name": "Bound CPU mip generation payload",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/texture_mip_stream.rs#generation_byte_budget_leaves_lower_priority_requests_pending"
+          },
+          {
             "name": "Implement, test and document Texture streaming",
             "status": "todo"
           }
