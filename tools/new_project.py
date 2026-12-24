@@ -4,6 +4,19 @@ import json
 from pathlib import Path
 import re
 
+RUST_KEYWORDS = set("""
+as async await break const continue crate dyn else enum extern false fn for if impl in
+let loop match mod move mut pub ref return self Self static struct super trait true
+type unsafe use where while abstract become box do final gen macro override priv
+try typeof unsized virtual yield
+""".split())
+
+
+def valid_package_name(name):
+    return (isinstance(name, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name) is not None
+            and name not in RUST_KEYWORDS and name != "self")
+
+
 TEMPLATES = {
     "simulation": """use gana_runtime::FixedClock;
 
@@ -64,8 +77,8 @@ fn main() -> Result<(), String> {
 
 
 def create_project(destination: Path, name: str, engine: Path, template: str) -> None:
-    if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name):
-        raise ValueError("Use a lowercase Rust package name")
+    if not valid_package_name(name):
+        raise ValueError("Use a lowercase Rust package name that is not a keyword")
     if template not in TEMPLATES:
         raise ValueError("Unknown project template")
     engine = engine.resolve()

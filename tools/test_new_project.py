@@ -1,10 +1,15 @@
 import tempfile
 import unittest
 from pathlib import Path
-from new_project import create_project
+from new_project import create_project, valid_package_name
 
 
 class ProjectTests(unittest.TestCase):
+    def test_package_names_reject_rust_keywords(self):
+        for name in ("fn", "async", "self", "type", "gen", "a-b", "", "../bad"):
+            self.assertFalse(valid_package_name(name), name)
+        self.assertTrue(valid_package_name("my_game_2"))
+
     def test_localized_ui_template_connects_scene_graph_and_catalog(self):
         engine = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as root:
