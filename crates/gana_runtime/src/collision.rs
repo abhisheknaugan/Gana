@@ -48,6 +48,88 @@ fn add_scaled(a: V, b: V, t: f32) -> V {
     std::array::from_fn(|i| a[i] + b[i] * t)
 }
 
+/// Sweep a world-axis-aligned box against a triangle using separating axes.
+/// Contacts at the start are reported only when motion points into the surface.
+pub(crate) fn sweep_box_triangle(
+    center: V,
+    half: V,
+    direction: V,
+    triangle: [V; 3],
+    max: f32,
+) -> Option<(f32, V)> {
+    let basis = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    let edges = std::array::from_fn::<_, 3, _>(|i| sub(triangle[(i + 1) % 3], triangle[i]));
+    let face = cross(edges[0], edges[1]);
+    if dot(face, face) < 1e-20 {
+        return None;
+    }
+    // A box moving along a touching plane cannot enter this triangle.
+    // Reject grazing edge hits so sliding across triangle seams stays smooth.
+    let face_normal = unit(face)?;
+    let plane_speed = dot(direction, face_normal);
+    let plane_offset = dot(sub(center, triangle[0]), face_normal).abs();
+    let plane_radius: f32 = (0..3).map(|i| half[i] * face_normal[i].abs()).sum();
+    if plane_speed.abs() < 1e-7 && plane_offset >= plane_radius - 1e-6 {
+        return None;
+    }
+    let axes = basis
+        .into_iter()
+        .chain([face])
+        .chain(basis.into_iter().flat_map(|a| edges.map(|b| cross(a, b))));
+    let (mut enter, mut exit) = (0f32, max);
+    let mut normal = direction.map(|v| -v);
+    let mut overlap_normal = normal;
+    let mut shallowest = f32::INFINITY;
+    for axis in axes {
+        let length = dot(axis, axis).sqrt();
+        if length < 1e-8 {
+            continue;
+        }
+        let axis = axis.map(|v| v / length);
+        let radius: f32 = (0..3).map(|i| half[i] * axis[i].abs()).sum();
+        let projections = triangle.map(|p| dot(p, axis));
+        let low = projections.into_iter().fold(f32::INFINITY, f32::min) - radius;
+        let high = projections.into_iter().fold(f32::NEG_INFINITY, f32::max) + radius;
+        let offset = dot(center, axis);
+        let speed = dot(direction, axis);
+        let to_low = offset - low;
+        let to_high = high - offset;
+        let depth = to_low.min(to_high);
+        if depth < shallowest {
+            shallowest = depth;
+            overlap_normal = if to_low < to_high {
+                axis.map(|v| -v)
+            } else {
+                axis
+            };
+        }
+        if speed.abs() < 1e-8 {
+            if offset < low || offset > high {
+                return None;
+            }
+            continue;
+        }
+        let a = (low - offset) / speed;
+        let b = (high - offset) / speed;
+        let near = a.min(b);
+        if near > enter {
+            enter = near;
+            normal = if speed > 0. { axis.map(|v| -v) } else { axis };
+        }
+        exit = exit.min(a.max(b));
+        if enter > exit {
+            return None;
+        }
+    }
+    if enter == 0. {
+        if dot(direction, overlap_normal) >= -1e-6 {
+            return None;
+        }
+        normal = overlap_normal;
+    }
+    Some((enter, normal))
+}
+
 pub(crate) fn unit(v: V) -> Option<V> {
     let length = dot(v, v).sqrt();
     (length.is_finite() && length > 1e-10).then(|| v.map(|x| x / length))

@@ -1,6 +1,6 @@
 //! Static triangle mesh ray queries with shared local-space bounds hierarchies.
-use crate::collision::{closest_triangle, sweep_triangle, unit};
-use crate::{ColliderHit, SphereCastHit};
+use crate::collision::{closest_triangle, sweep_box_triangle, sweep_triangle, unit};
+use crate::{BoxCastHit, ColliderHit, SphereCastHit};
 use gana_core::{Affine, Scene};
 use std::{collections::HashMap, sync::Arc};
 
@@ -69,6 +69,58 @@ struct SphereQuery {
 }
 
 impl Tree {
+    fn box_sweep(
+        &self,
+        instance: &Instance,
+        origin: V,
+        half: V,
+        direction: V,
+        max: f32,
+    ) -> Option<(f32, V)> {
+        let local_origin = instance.inverse.point(origin);
+        let local_direction = instance.inverse.vector(direction);
+        let axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(|v| instance.inverse.vector(v));
+        let expansion: V =
+            std::array::from_fn(|i| (0..3).map(|k| axes[k][i].abs() * half[k]).sum());
+        let mut best: Option<(f32, V)> = None;
+        let mut stack = vec![0];
+        while let Some(i) = stack.pop() {
+            let node = &self.nodes[i];
+            let bounds = [
+                sub(node.bounds[0], expansion),
+                std::array::from_fn(|i| node.bounds[1][i] + expansion[i]),
+            ];
+            if !ray_box(
+                bounds,
+                local_origin,
+                local_direction,
+                best.map_or(max, |h| h.0),
+            ) {
+                continue;
+            }
+            if let Some([left, right]) = node.children {
+                stack.push(right);
+                stack.push(left);
+            } else {
+                for triangle in &self.triangles[node.range.clone()] {
+                    let points = triangle.points.map(|p| instance.world.point(p));
+                    if let Some(hit) = sweep_box_triangle(
+                        origin,
+                        half,
+                        direction,
+                        points,
+                        best.map_or(max, |h| h.0),
+                    ) {
+                        if best.is_none_or(|h| hit.0 < h.0) {
+                            best = Some(hit);
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+
     fn sphere(&self, instance: &Instance, query: &SphereQuery) -> Option<(f32, V, V)> {
         let SphereQuery {
             origin,
@@ -267,6 +319,52 @@ impl MeshCollision {
             });
         }
         Ok(Self { instances })
+    }
+
+    /// Sweep a world-axis-aligned box against explicitly registered mesh surfaces.
+    pub fn cast_box(
+        &self,
+        origin: V,
+        half: V,
+        direction: V,
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Option<BoxCastHit>, String> {
+        let length = dot(direction, direction).sqrt();
+        if !origin.iter().chain(&direction).all(|v| v.is_finite())
+            || !length.is_finite()
+            || length < 1e-8
+            || half.iter().any(|v| !(0.001..=1000.).contains(v))
+            || !max.is_finite()
+            || max < 0.
+        {
+            return Err("Invalid mesh box cast".into());
+        }
+        let direction = direction.map(|v| v / length);
+        let mut best: Option<BoxCastHit> = None;
+        for instance in &self.instances {
+            if exclude == Some(instance.object) {
+                continue;
+            }
+            let Some((distance, normal)) = instance.tree.box_sweep(
+                instance,
+                origin,
+                half,
+                direction,
+                best.map_or(max, |h| h.distance),
+            ) else {
+                continue;
+            };
+            if best.is_none_or(|h| (distance, instance.object) < (h.distance, h.object)) {
+                best = Some(BoxCastHit {
+                    object: instance.object,
+                    distance,
+                    normal,
+                    center: std::array::from_fn(|i| origin[i] + direction[i] * distance),
+                });
+            }
+        }
+        Ok(best)
     }
 
     /// Sweep against two-sided mesh surfaces. Initial surface penetration returns distance zero.

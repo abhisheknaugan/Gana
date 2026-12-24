@@ -1,4 +1,4 @@
-use crate::collision::{closest_triangle, sweep_triangle, unit};
+use crate::collision::{closest_triangle, sweep_box_triangle, sweep_triangle, unit};
 use crate::SphereCastHit;
 use gana_core::{Affine, HeightField, Scene};
 
@@ -18,6 +18,133 @@ pub struct TerrainCollision {
 }
 
 impl TerrainCollision {
+    /// Sweep a world-axis-aligned box against the actual transformed terrain triangles.
+    /// Initial overlap is reported only for motion into the shallowest contact axis.
+    pub fn cast_box(
+        &self,
+        center: [f32; 3],
+        half: [f32; 3],
+        direction: [f32; 3],
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Option<crate::BoxCastHit>, String> {
+        let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if !center.iter().chain(&direction).all(|v| v.is_finite())
+            || !length.is_finite()
+            || length < 1e-8
+            || half.iter().any(|v| !(0.001..=1000.).contains(v))
+            || !max.is_finite()
+            || max < 0.
+        {
+            return Err("Invalid terrain box cast".into());
+        }
+        let direction = direction.map(|v| v / length);
+        let end: [f32; 3] = std::array::from_fn(|i| center[i] + direction[i] * max);
+        if !end.iter().all(|v| v.is_finite()) {
+            return Err("Terrain box cast bounds overflow".into());
+        }
+        let mut best: Option<crate::BoxCastHit> = None;
+        for t in &self.terrain {
+            if exclude == Some(t.object)
+                || (0..3).any(|i| {
+                    center[i].min(end[i]) - half[i] > t.bounds[1][i]
+                        || center[i].max(end[i]) + half[i] < t.bounds[0][i]
+                })
+            {
+                continue;
+            }
+            let a = t.inverse.point(center);
+            let b = t.inverse.point(end);
+            let axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(|v| t.inverse.vector(v));
+            // Project the world-aligned box into the terrain's local axes.
+            let expansion: [f32; 3] =
+                std::array::from_fn(|i| (0..3).map(|k| axes[k][i].abs() * half[k]).sum());
+            if !a.iter().chain(&b).chain(&expansion).all(|v| v.is_finite()) {
+                return Err("Terrain box cast transform overflow".into());
+            }
+            let (width, depth, spacing) = t.field.dimensions();
+            let range = |from: f32, to: f32, pad: f32, count: usize| {
+                let offset = (count - 1) as f32 * 0.5;
+                let low = (from.min(to) - pad) / spacing + offset;
+                let high = (from.max(to) + pad) / spacing + offset;
+                let first = (low.floor() as isize)
+                    .saturating_sub(1)
+                    .clamp(0, count as isize - 2) as usize;
+                let last = (high.floor() as isize).clamp(0, count as isize - 2) as usize;
+                first..=last
+            };
+            let vertex = |x: usize, z: usize| {
+                t.world.point([
+                    (x as f32 - (width - 1) as f32 * 0.5) * spacing,
+                    t.field.heights()[z * width + x],
+                    (z as f32 - (depth - 1) as f32 * 0.5) * spacing,
+                ])
+            };
+            for z in range(a[2], b[2], expansion[2], depth) {
+                let row_min = (z as f32 - (depth - 1) as f32 * 0.5) * spacing - expansion[2];
+                let row_max = row_min + spacing + 2. * expansion[2];
+                let dz = b[2] - a[2];
+                let (enter, exit) = if dz.abs() < 1e-8 {
+                    if a[2] < row_min || a[2] > row_max {
+                        continue;
+                    }
+                    (0., 1.)
+                } else {
+                    let u = (row_min - a[2]) / dz;
+                    let v = (row_max - a[2]) / dz;
+                    (u.min(v).max(0.), u.max(v).min(1.))
+                };
+                if enter > exit {
+                    continue;
+                }
+                let x0 = a[0] + (b[0] - a[0]) * enter;
+                let x1 = a[0] + (b[0] - a[0]) * exit;
+                for x in range(x0, x1, expansion[0], width) {
+                    let indices = [
+                        z * width + x,
+                        (z + 1) * width + x,
+                        z * width + x + 1,
+                        (z + 1) * width + x + 1,
+                    ];
+                    let low = a[1].min(b[1]) - expansion[1];
+                    let high = a[1].max(b[1]) + expansion[1];
+                    if indices.iter().all(|&i| t.field.heights()[i] < low)
+                        || indices.iter().all(|&i| t.field.heights()[i] > high)
+                    {
+                        continue;
+                    }
+                    let [p, q, r, s] = [
+                        vertex(x, z),
+                        vertex(x, z + 1),
+                        vertex(x + 1, z),
+                        vertex(x + 1, z + 1),
+                    ];
+                    for triangle in [[p, q, r], [r, q, s]] {
+                        if let Some((distance, normal)) = sweep_box_triangle(
+                            center,
+                            half,
+                            direction,
+                            triangle,
+                            best.map_or(max, |h| h.distance),
+                        ) {
+                            if best.is_none_or(|h| (distance, t.object) < (h.distance, h.object)) {
+                                best = Some(crate::BoxCastHit {
+                                    object: t.object,
+                                    distance,
+                                    normal,
+                                    center: std::array::from_fn(|i| {
+                                        center[i] + direction[i] * distance
+                                    }),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(best)
+    }
+
     /// Sweep a world-space sphere against heightfield triangle surfaces.
     /// Initial surface penetration returns distance zero.
     pub fn cast_sphere(
@@ -353,6 +480,90 @@ mod tests {
     use super::*;
     use gana_core::{MeshAsset, SceneObject, TerrainAsset, Transform};
 
+    fn collision_scene(field: HeightField, transform: Transform) -> Scene {
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Ground".into(),
+            transform,
+        });
+        scene
+    }
+
+    #[test]
+    fn box_cast_terrain_faces_edges_and_initial_motion() {
+        let scene = collision_scene(
+            HeightField::flat(5, 5, 1., 0.).unwrap(),
+            Transform::default(),
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let cast = |p, d| terrain.cast_box(p, [0.5; 3], d, 10., None).unwrap();
+        let hit = cast([0., 3., 0.], [0., -2., 0.]).unwrap();
+        assert!((hit.distance - 2.5).abs() < 1e-5);
+        assert!(hit.normal[1] > 0.999);
+        assert!(cast([2.4, 3., 0.], [0., -1., 0.]).is_some());
+        assert!(cast([2.6, 3., 0.], [0., -1., 0.]).is_none());
+        assert_eq!(cast([0., 0.5, 0.], [0., -1., 0.]).unwrap().distance, 0.);
+        assert!(cast([0., 0.5, 0.], [0., 1., 0.]).is_none());
+        assert!(cast([-2., 0.5, 0.], [1., 0., 0.]).is_none());
+        assert!(cast([-3., 0.5, 0.], [1., 0., 0.]).is_none());
+        assert!(terrain
+            .cast_box([0., 3., 0.], [0.5; 3], [0., -1., 0.], 10., Some(1))
+            .unwrap()
+            .is_none());
+        assert!(terrain
+            .cast_box([0.; 3], [0.; 3], [0., -1., 0.], 1., None)
+            .is_err());
+        assert!(terrain
+            .cast_box([0.; 3], [0.5; 3], [f32::NAN; 3], 1., None)
+            .is_err());
+    }
+
+    #[test]
+    fn box_cast_terrain_matches_transformed_mesh_sweeps() {
+        let heights = (0..17 * 17)
+            .map(|i| ((i % 17) as f32 * 0.4).sin() * ((i / 17) as f32 * 0.3).cos())
+            .collect();
+        let scene = collision_scene(
+            HeightField::new(17, 17, 0.75, heights).unwrap(),
+            Transform {
+                rotation: [12., 25., 0.],
+                scale: [1.5, 0.8, 1.],
+                ..Default::default()
+            },
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let mesh = crate::MeshCollision::from_scene(&scene, &[1]).unwrap();
+        for i in 0..300 {
+            let origin = [
+                ((i * 37 % 101) as f32 - 50.) * 0.25,
+                5.,
+                ((i * 61 % 103) as f32 - 51.) * 0.25,
+            ];
+            let direction = [
+                ((i * 13 % 21) as f32 - 10.) * 0.1,
+                -1.,
+                ((i * 7 % 19) as f32 - 9.) * 0.1,
+            ];
+            let half = [0.2, 0.35, 0.3];
+            let a = terrain
+                .cast_box(origin, half, direction, 20., None)
+                .unwrap();
+            let b = mesh.cast_box(origin, half, direction, 20., None).unwrap();
+            assert_eq!(a.is_some(), b.is_some(), "query {i}");
+            if let (Some(a), Some(b)) = (a, b) {
+                assert!((a.distance - b.distance).abs() < 0.001, "query {i}");
+            }
+        }
+    }
+
     #[test]
     fn sphere_cast_terrain_faces_edges_and_transforms() {
         let field = HeightField::flat(5, 5, 1., 0.).unwrap();
@@ -455,6 +666,35 @@ mod tests {
                     b.distance
                 );
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "manual release benchmark"]
+    fn terrain_box_cast_benchmark() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        let scene = collision_scene(
+            HeightField::flat(257, 257, 1., 0.).unwrap(),
+            Transform::default(),
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        for (label, origin, direction, distance, iterations) in [
+            ("vertical", [0., 5., 0.], [0., -1., 0.], 10., 1000),
+            ("diagonal", [-100., 1., -100.], [1., -0.01, 1.], 300., 20),
+        ] {
+            let start = Instant::now();
+            for _ in 0..iterations {
+                black_box(
+                    terrain
+                        .cast_box(black_box(origin), [0.25; 3], direction, distance, None)
+                        .unwrap(),
+                );
+            }
+            eprintln!(
+                "{label}: {:.3} ms/query ({iterations} queries)",
+                start.elapsed().as_secs_f64() * 1000. / iterations as f64
+            );
         }
     }
 
