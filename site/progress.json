@@ -3338,6 +3338,16 @@
             "evidence": "crates/gana_runtime/tests/file_backed_mips.rs#file_backed_mips_stream_and_preserve_fallback_on_corruption"
           },
           {
+            "name": "Reuse and rebuild content-addressed texture mip caches",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/mip_cache.rs#cache_separates_usage_and_rebuilds_corruption"
+          },
+          {
+            "name": "Validate material mip providers before registration",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/surface_mip_stream.rs#source_registration_validates_all_roots_before_mutating"
+          },
+          {
             "name": "Implement, test and document Texture streaming",
             "status": "todo"
           }

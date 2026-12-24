@@ -503,3 +503,5 @@ Projected texture requests can now be prepared from visible static batches. The 
 Detailed texture projection can estimate local UV gradients within a triangle budget. Runtime texture budgets can be resized after pending uploads drain, retaining the pinned fallbacks.
 
 Indexed texture mip archives support checked, on-demand reads through a runtime source interface. Scene imports still retain their embedded decoded textures, and automatic archive caching remains open.
+
+The optional mip cache verifies and rebuilds corrupt products. Surface streaming accepts validated source resolvers, including file-backed archives.

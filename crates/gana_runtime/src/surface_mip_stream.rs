@@ -2,8 +2,8 @@
 use crate::{
     MipUpload, RenderSurface, SurfaceTextureKey, SurfaceTextureSet, TextureMip, TextureMipStream,
 };
-use gana_core::Mesh;
-use std::collections::BTreeMap;
+use gana_core::{Mesh, Texture, TextureMipSource, TextureUsage};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// Tracks usage-specific material images. The caller owns GPU uploads and eviction.
 pub struct SurfaceMipStream {
@@ -27,42 +27,61 @@ impl SurfaceMipStream {
         mesh: &Mesh,
         surface: RenderSurface,
     ) -> Result<Vec<MipUpload>, String> {
-        let images = SurfaceTextureSet::images(mesh, surface)?;
-        let missing: std::collections::BTreeSet<_> = images
-            .iter()
-            .map(|(key, _)| *key)
-            .filter(|key| !self.ids.contains_key(key))
+        self.register_with_sources(mesh, surface, |_, image| Ok(Arc::new(image.clone())))
+    }
+
+    /// Resolve missing material images to validated providers, such as file-backed
+    /// mip archives. All fallbacks are read before changing residency.
+    pub fn register_with_sources(
+        &mut self,
+        mesh: &Mesh,
+        surface: RenderSurface,
+        mut resolve: impl FnMut(
+            SurfaceTextureKey,
+            &Texture,
+        ) -> Result<Arc<dyn TextureMipSource>, String>,
+    ) -> Result<Vec<MipUpload>, String> {
+        let images: BTreeMap<_, _> = SurfaceTextureSet::images(mesh, surface)?
+            .into_iter()
+            .collect();
+        let missing: Vec<_> = images
+            .into_iter()
+            .filter(|(key, _)| !self.ids.contains_key(key))
             .collect();
         if !self.stream.can_register(missing.len())
             || self.next.checked_add(missing.len() as u64).is_none()
         {
             return Err("Insufficient pinned texture budget or ID space".into());
         }
-        let mut added = Vec::new();
-        let mut uploads = Vec::new();
-        for (key, image) in images {
-            if self.ids.contains_key(&key) {
-                continue;
+        let mut prepared = Vec::with_capacity(missing.len());
+        for (key, image) in missing {
+            let provider = resolve(key, image)?;
+            let dimensions = (image.width(), image.height());
+            if provider.content_id() != key.content || provider.dimensions() != dimensions {
+                return Err("Texture provider does not match the material image".into());
             }
+            let root = dimensions.0.max(dimensions.1).ilog2() as u8;
+            let fallback = provider.read_mip(key.usage, root)?;
+            if (fallback.width(), fallback.height()) != (1, 1) {
+                return Err("Invalid texture provider fallback".into());
+            }
+            prepared.push((
+                key,
+                Arc::new(PreparedSource {
+                    provider,
+                    dimensions,
+                    root,
+                    fallback,
+                }),
+            ));
+        }
+        let mut uploads = Vec::with_capacity(prepared.len());
+        for (key, provider) in prepared {
             let id = self.next;
-            self.next = self
-                .next
-                .checked_add(1)
-                .ok_or("Texture ID space exhausted")?;
-            match self.stream.register(id, image.clone(), key.usage) {
-                Ok(upload) => {
-                    self.ids.insert(key, id);
-                    added.push(key);
-                    uploads.push(upload);
-                }
-                Err(error) => {
-                    for key in added {
-                        let id = self.ids.remove(&key).unwrap();
-                        self.stream.unregister(id);
-                    }
-                    return Err(error);
-                }
-            }
+            self.next += 1;
+            let upload = self.stream.register_source(id, provider, key.usage)?;
+            self.ids.insert(key, id);
+            uploads.push(upload);
         }
         Ok(uploads)
     }
@@ -144,6 +163,10 @@ impl SurfaceMipStream {
         })
     }
 
+    pub fn take_errors(&mut self) -> BTreeMap<TextureMip, String> {
+        self.stream.take_errors()
+    }
+
     pub fn resident_bytes(&self) -> usize {
         self.stream.resident_bytes()
     }
@@ -161,6 +184,31 @@ impl SurfaceMipStream {
         self.ids
             .remove(&key)
             .map_or_else(Vec::new, |id| self.stream.unregister(id))
+    }
+}
+
+struct PreparedSource {
+    provider: Arc<dyn TextureMipSource>,
+    dimensions: (u32, u32),
+    root: u8,
+    fallback: Texture,
+}
+
+impl TextureMipSource for PreparedSource {
+    fn content_id(&self) -> u64 {
+        self.provider.content_id()
+    }
+
+    fn dimensions(&self) -> (u32, u32) {
+        self.dimensions
+    }
+
+    fn read_mip(&self, usage: TextureUsage, level: u8) -> Result<Texture, String> {
+        if level == self.root {
+            Ok(self.fallback.clone())
+        } else {
+            self.provider.read_mip(usage, level)
+        }
     }
 }
 
@@ -204,5 +252,43 @@ mod tests {
             .unwrap();
         assert_eq!(stream.resolve(key, 0).unwrap().1.width(), 3);
         assert_eq!(stream.unregister(key).len(), 2);
+    }
+
+    #[test]
+    fn source_registration_validates_all_roots_before_mutating() {
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Material::default()], vec![0])
+            .unwrap()
+            .with_textures(
+                vec![[0.; 2]; 3],
+                vec![Texture::new(4, 4, [128, 128, 255, 255].repeat(16)).unwrap()],
+                vec![Some(0)],
+            )
+            .unwrap()
+            .with_normal_textures(vec![Some(NormalTexture {
+                texture: 0,
+                scale: 1.,
+            })])
+            .unwrap();
+        let surface = resolve_render_surface(&mesh, Some(0), None);
+        let mut stream = SurfaceMipStream::new(100);
+        let mut calls = 0;
+        let result = stream.register_with_sources(&mesh, surface, |_, image| {
+            calls += 1;
+            if calls == 2 {
+                return Err("missing archive".into());
+            }
+            Ok(Arc::new(image.clone()))
+        });
+        assert!(result.is_err());
+        assert_eq!(stream.resident_bytes(), 0);
+        assert_eq!(stream.registered_keys().count(), 0);
+        assert!(stream
+            .register_with_sources(&mesh, surface, |_, _| {
+                Ok(Arc::new(Texture::new(1, 1, vec![0; 4]).unwrap()))
+            })
+            .is_err());
+        assert_eq!(stream.register(&mesh, surface).unwrap().len(), 2);
     }
 }

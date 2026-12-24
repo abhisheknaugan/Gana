@@ -163,11 +163,16 @@ impl Texture {
 /// A source of validated texture mip levels. Implementations may read from disk.
 /// Calls can fail, so consumers must retain their existing fallback on error.
 pub trait TextureMipSource: Send + Sync {
+    fn content_id(&self) -> u64;
     fn dimensions(&self) -> (u32, u32);
     fn read_mip(&self, usage: TextureUsage, level: u8) -> Result<Texture, String>;
 }
 
 impl TextureMipSource for Texture {
+    fn content_id(&self) -> u64 {
+        Texture::content_id(self)
+    }
+
     fn dimensions(&self) -> (u32, u32) {
         (self.width(), self.height())
     }

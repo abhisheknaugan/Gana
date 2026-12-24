@@ -178,6 +178,10 @@ impl<R: Read + Seek> ArchiveMipSource<R> {
 }
 
 impl<R: Read + Seek + Send> gana_core::TextureMipSource for ArchiveMipSource<R> {
+    fn content_id(&self) -> u64 {
+        self.info.source_id
+    }
+
     fn dimensions(&self) -> (u32, u32) {
         (self.info.width, self.info.height)
     }

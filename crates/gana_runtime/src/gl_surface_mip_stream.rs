@@ -3,8 +3,8 @@ use crate::{
     GlMipTextureDevice, GlTextureApi, MipUpload, RenderBatch, RenderSurface, SurfaceMipStream,
     SurfaceTextureKey, TextureProjection,
 };
-use gana_core::{Mesh, Scene};
-use std::collections::VecDeque;
+use gana_core::{Mesh, Scene, Texture, TextureMipSource};
+use std::{collections::VecDeque, sync::Arc};
 
 /// Owns a matching CPU stream and GPU device. Keep the GL context current
 /// until this object is dropped.
@@ -39,6 +39,23 @@ impl GlSurfaceMipStream {
         Ok(())
     }
 
+    /// Register material textures through a caller-owned provider resolver.
+    pub fn register_with_sources(
+        &mut self,
+        mesh: &Mesh,
+        surface: RenderSurface,
+        resolve: impl FnMut(SurfaceTextureKey, &Texture) -> Result<Arc<dyn TextureMipSource>, String>,
+    ) -> Result<(), String> {
+        self.pending
+            .extend(self.stream.register_with_sources(mesh, surface, resolve)?);
+        Ok(())
+    }
+
+    /// Drain errors from failed source reads. Existing GPU fallbacks remain valid.
+    pub fn take_source_errors(&mut self) -> std::collections::BTreeMap<crate::TextureMip, String> {
+        self.stream.take_errors()
+    }
+
     pub fn begin_frame(&mut self) {
         self.stream.begin_frame();
     }
@@ -62,6 +79,22 @@ impl GlSurfaceMipStream {
         batches: &[RenderBatch],
         projection: &TextureProjection,
     ) -> Result<(), String> {
+        self.prepare_projected_with_sources(scene, batches, projection, |_, image| {
+            Ok(Arc::new(image.clone()))
+        })
+    }
+
+    /// Like prepare_projected, using a resolver for newly encountered textures.
+    pub fn prepare_projected_with_sources(
+        &mut self,
+        scene: &Scene,
+        batches: &[RenderBatch],
+        projection: &TextureProjection,
+        mut resolve: impl FnMut(
+            SurfaceTextureKey,
+            &Texture,
+        ) -> Result<Arc<dyn TextureMipSource>, String>,
+    ) -> Result<(), String> {
         self.begin_frame();
         let assets: std::collections::BTreeMap<_, _> = scene
             .assets
@@ -78,7 +111,7 @@ impl GlSurfaceMipStream {
                 mesh.triangle_materials().iter().copied().collect();
             for slot in slots {
                 let surface = crate::resolve_render_surface(mesh, Some(slot), batch.material);
-                self.register(mesh, surface)?;
+                self.register_with_sources(mesh, surface, &mut resolve)?;
                 self.request(mesh, surface, pixels, priority)?;
             }
         }

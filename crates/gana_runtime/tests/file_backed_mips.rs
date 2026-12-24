@@ -41,3 +41,42 @@ fn file_backed_mips_stream_and_preserve_fallback_on_corruption() {
     drop(provider);
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn material_sources_use_cached_archives_by_usage() {
+    use gana_assets::{open_cached_texture_mips, CacheState};
+    use gana_core::{Material, Mesh, NormalTexture, TextureMipSource};
+    use gana_runtime::{resolve_render_surface, SurfaceMipStream};
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("surface-mip-cache-test-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let image = Texture::new(4, 4, [128, 128, 255, 255].repeat(16)).unwrap();
+    let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+        .unwrap()
+        .with_materials(vec![Material::default()], vec![0])
+        .unwrap()
+        .with_textures(vec![[0.; 2]; 3], vec![image], vec![Some(0)])
+        .unwrap()
+        .with_normal_textures(vec![Some(NormalTexture {
+            texture: 0,
+            scale: 1.,
+        })])
+        .unwrap();
+    let surface = resolve_render_surface(&mesh, Some(0), None);
+    let mut stream = SurfaceMipStream::new(1024);
+    let uploads = stream
+        .register_with_sources(&mesh, surface, |key, image| {
+            let (source, state) = open_cached_texture_mips(image, key.usage, &dir)?;
+            assert_eq!(state, CacheState::Built);
+            Ok(Arc::new(source) as Arc<dyn TextureMipSource>)
+        })
+        .unwrap();
+    assert_eq!(uploads.len(), 2);
+    stream.begin_frame();
+    stream.request(&mesh, surface, [4., 4.], 1.).unwrap();
+    assert_eq!(stream.update(2).len(), 2);
+    assert!(stream.take_errors().is_empty());
+    drop(stream);
+    fs::remove_dir_all(dir).unwrap();
+}
