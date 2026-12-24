@@ -779,6 +779,11 @@
             "evidence": "crates/gana_core/src/scene_io.rs#terrain_size_reports_record_and_generated_mesh_separately"
           },
           {
+            "name": "Measure texture records within embedded meshes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#mesh_size_reports_exact_texture_record_bytes"
+          },
+          {
             "name": "Inspect saved scene sizes without modifying files",
             "status": "done",
             "evidence": "crates/gana_runtime/tests/scene_inspect_cli.rs#scene_inspection_reports_terrain_and_mesh_without_modifying_file"

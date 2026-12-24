@@ -46,6 +46,8 @@ fn run() -> Result<(), String> {
         scene_io::MAX_SCENE_BYTES
     );
     println!("Embedded mesh bytes: {mesh_bytes}");
+    let texture_bytes: usize = meshes.iter().map(|mesh| mesh.texture_bytes).sum();
+    println!("Mesh texture record bytes: {texture_bytes}");
     println!("Terrain record bytes: {terrain_bytes}");
     println!("Other bytes: {other_bytes}");
     let unreferenced: std::collections::HashMap<_, _> = usage
@@ -70,7 +72,10 @@ fn run() -> Result<(), String> {
     }
     meshes.sort_unstable_by(|a, b| b.bytes.cmp(&a.bytes).then(a.id.cmp(&b.id)));
     for mesh in meshes.into_iter().take(top.unwrap_or(usize::MAX)) {
-        println!("Mesh {} {:?}: {} bytes", mesh.id, mesh.name, mesh.bytes);
+        println!(
+            "Mesh {} {:?}: {} bytes ({} texture bytes)",
+            mesh.id, mesh.name, mesh.bytes, mesh.texture_bytes
+        );
         if let Some(source) = unreferenced.get(&mesh.id) {
             println!(
                 "Scene-unreferenced mesh {} (source registered: {source})",

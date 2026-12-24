@@ -1897,3 +1897,6 @@ before committing the change.
 The scene inspector sorts meshes by encoded size. Use `--top N` to limit the
 listing or `--unreferenced-only` to show scene-unreferenced meshes. Totals still
 cover the full scene.
+
+Mesh size reports include the exact texture-record bytes within each mesh.
+Terrain layer textures remain part of the terrain record total.

@@ -20,6 +20,8 @@ pub struct EmbeddedMeshSize {
     pub id: u64,
     pub name: String,
     pub bytes: usize,
+    /// Texture records are included in `bytes`.
+    pub texture_bytes: usize,
 }
 
 /// Exact serialized bytes for a terrain record, separate from its generated mesh.
@@ -58,11 +60,12 @@ pub fn embedded_mesh_sizes(scene: &Scene) -> Result<Vec<EmbeddedMeshSize>, Strin
     let mut sizes = Vec::with_capacity(scene.assets.len());
     for asset in &scene.assets {
         scratch.clear();
-        mesh_io::encode(asset, &mut scratch)?;
+        let texture_bytes = mesh_io::encode_with_texture_bytes(asset, &mut scratch)?;
         sizes.push(EmbeddedMeshSize {
             id: asset.id,
             name: asset.name.clone(),
             bytes: scratch.len(),
+            texture_bytes,
         });
     }
     Ok(sizes)
@@ -1253,6 +1256,32 @@ mod tests {
         let mesh_sizes = embedded_mesh_sizes(&scene).unwrap();
         assert_eq!(mesh_sizes[0].id, id);
         assert!(mesh_sizes[0].bytes > sizes[0].bytes);
+    }
+
+    #[test]
+    fn mesh_size_reports_exact_texture_record_bytes() {
+        let mesh = crate::Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap()
+        .with_materials(vec![crate::Material::default()], vec![0])
+        .unwrap()
+        .with_textures(
+            vec![[0., 0.], [1., 0.], [0., 1.]],
+            vec![crate::Texture::new(1, 1, vec![255, 0, 0, 255]).unwrap()],
+            vec![Some(0)],
+        )
+        .unwrap();
+        let mut scene = Scene::default();
+        scene
+            .add_asset(crate::MeshAsset::new("Textured".into(), mesh).unwrap())
+            .unwrap();
+        let sizes = embedded_mesh_sizes(&scene).unwrap();
+        let texture_record = "x 1 1 ff0000ff\n";
+        assert_eq!(sizes[0].texture_bytes, texture_record.len());
+        assert!(encode(&scene).unwrap().contains(texture_record));
+        assert!(sizes[0].bytes > sizes[0].texture_bytes);
     }
 
     #[test]

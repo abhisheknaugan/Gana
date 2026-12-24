@@ -45,6 +45,14 @@ pub fn read_material(parts: &[&str]) -> Result<Material, String> {
     Ok(material)
 }
 pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
+    encode_with_texture_bytes(asset, out).map(|_| ())
+}
+
+/// Encode a mesh and return the exact bytes contributed by texture records.
+pub(crate) fn encode_with_texture_bytes(
+    asset: &MeshAsset,
+    out: &mut String,
+) -> Result<usize, String> {
     write!(out, "mesh {} ", asset.id).map_err(|e| e.to_string())?;
     for b in asset.name.as_bytes() {
         write!(out, "{b:02x}").map_err(|e| e.to_string())?;
@@ -109,6 +117,7 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
         write_emissive(out, material)?;
         out.push('\n');
     }
+    let texture_start = out.len();
     for texture in asset.mesh.textures() {
         write!(out, "x {} {} ", texture.width(), texture.height()).map_err(|e| e.to_string())?;
         const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -118,6 +127,7 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
         }
         out.push('\n');
     }
+    let texture_bytes = out.len() - texture_start;
     for (i, v) in asset.mesh.vertices().iter().enumerate() {
         write!(
             out,
@@ -150,7 +160,7 @@ pub fn encode(asset: &MeshAsset, out: &mut String) -> Result<(), String> {
         }
         out.push('\n');
     }
-    Ok(())
+    Ok(texture_bytes)
 }
 
 pub fn decode<'a>(
