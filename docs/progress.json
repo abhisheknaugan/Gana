@@ -169,7 +169,18 @@
           },
           {
             "name": "Runtime input mapping and device abstraction",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/input.rs#device_buttons_queue_action_edges_across_multiple_controllers"
+          },
+          {
+            "name": "Queue gameplay action edges until the next fixed tick",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/input.rs#input_queues_edges_and_normalizes_diagonals"
+          },
+          {
+            "name": "Release a disconnected device without clearing other devices",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/input.rs#removing_device_releases_its_buttons_and_stick_only"
           }
         ]
       },

@@ -1,6 +1,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Control {
+    Key(u32),
+    Button { device: u32, button: u32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     Left,
     Right,
@@ -21,8 +27,8 @@ pub struct InputFrame {
 /// Platform adapters supply key IDs. Multiple keys may bind to the same action.
 #[derive(Clone, Default)]
 pub struct InputMap {
-    bindings: HashMap<u32, Action>,
-    held: HashSet<u32>,
+    bindings: HashMap<Control, Action>,
+    held: HashSet<Control>,
     jump_pending: bool,
     interact_pending: bool,
     sticks: BTreeMap<u32, [f32; 2]>,
@@ -30,14 +36,29 @@ pub struct InputMap {
 
 impl InputMap {
     pub fn bind(&mut self, key: u32, action: Action) {
-        self.bindings.insert(key, action);
+        self.bindings.insert(Control::Key(key), action);
+    }
+
+    /// Bind one digital control from a platform-assigned device ID.
+    pub fn bind_button(&mut self, device: u32, button: u32, action: Action) {
+        self.bindings
+            .insert(Control::Button { device, button }, action);
     }
 
     pub fn set_key(&mut self, key: u32, pressed: bool) {
+        self.set_control(Control::Key(key), pressed);
+    }
+
+    /// Update a device button. Press edges are queued until the next simulation tick.
+    pub fn set_button(&mut self, device: u32, button: u32, pressed: bool) {
+        self.set_control(Control::Button { device, button }, pressed);
+    }
+
+    fn set_control(&mut self, control: Control, pressed: bool) {
         if pressed {
             let jump_was_down = self.action_down(Action::Jump);
             let interact_was_down = self.action_down(Action::Interact);
-            self.held.insert(key);
+            self.held.insert(control);
             if !jump_was_down && self.action_down(Action::Jump) {
                 self.jump_pending = true;
             }
@@ -45,7 +66,7 @@ impl InputMap {
                 self.interact_pending = true;
             }
         } else {
-            self.held.remove(&key);
+            self.held.remove(&control);
         }
     }
 
@@ -79,10 +100,18 @@ impl InputMap {
         self.sticks.remove(&device);
     }
 
+    /// Release every held digital control and movement stick owned by a removed device.
+    pub fn remove_device(&mut self, device: u32) {
+        self.held.retain(
+            |control| !matches!(control, Control::Button { device: owner, .. } if *owner == device),
+        );
+        self.remove_stick(device);
+    }
+
     fn action_down(&self, action: Action) -> bool {
         self.held
             .iter()
-            .any(|key| self.bindings.get(key) == Some(&action))
+            .any(|control| self.bindings.get(control) == Some(&action))
     }
 
     /// Call once per simulation tick. A press between ticks remains queued.
@@ -143,5 +172,37 @@ mod tests {
         assert!(!input.tick().jump_pressed);
         input.clear();
         assert_eq!(input.tick(), InputFrame::default());
+    }
+
+    #[test]
+    fn device_buttons_queue_action_edges_across_multiple_controllers() {
+        let mut input = InputMap::default();
+        input.bind_button(7, 1, Action::Jump);
+        input.bind_button(8, 1, Action::Jump);
+        input.set_button(7, 1, true);
+        input.set_button(8, 1, true);
+        assert!(input.tick().jump_pressed);
+        input.set_button(7, 1, false);
+        assert!(!input.tick().jump_pressed);
+        input.set_button(8, 1, false);
+        input.set_button(8, 1, true);
+        assert!(input.tick().jump_pressed);
+    }
+
+    #[test]
+    fn removing_device_releases_its_buttons_and_stick_only() {
+        let mut input = InputMap::default();
+        input.bind_button(4, 2, Action::Forward);
+        input.bind_button(9, 2, Action::Back);
+        input.set_button(4, 2, true);
+        input.set_button(9, 2, true);
+        input.set_stick(4, [0.5, 0.], 0.2).unwrap();
+        input.set_stick(9, [0.5, 0.], 0.2).unwrap();
+        input.remove_device(4);
+        let frame = input.tick();
+        assert!(frame.movement[0] > 0.);
+        assert!(frame.movement[1] > 0.);
+        input.remove_device(9);
+        assert_eq!(input.tick().movement, [0.; 2]);
     }
 }
