@@ -82,6 +82,52 @@ fn segment_witnesses(a: V, b: V, c: V, d: V) -> (V, V) {
     )
 }
 
+// Closest points between a segment and an axis-aligned box. The squared
+// distance is quadratic between crossings of the six box planes.
+fn segment_box_witness(start: [f64; 3], end: [f64; 3], half: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let dir: [f64; 3] = std::array::from_fn(|i| end[i] - start[i]);
+    let mut cuts = [0.; 8];
+    cuts[1] = 1.;
+    let mut n = 2;
+    for i in 0..3 {
+        if dir[i] != 0. {
+            for face in [-half[i], half[i]] {
+                let t = (face - start[i]) / dir[i];
+                if t > 0. && t < 1. {
+                    cuts[n] = t;
+                    n += 1;
+                }
+            }
+        }
+    }
+    cuts[..n].sort_by(f64::total_cmp);
+    let mut best = (f64::INFINITY, [0.; 3], [0.; 3]);
+    for pair in cuts[..n].windows(2) {
+        let mid = (pair[0] + pair[1]) * 0.5;
+        let (mut a, mut b) = (0., 0.);
+        for i in 0..3 {
+            let q = start[i] + dir[i] * mid;
+            let face = q.clamp(-half[i], half[i]);
+            if q != face {
+                a += dir[i] * dir[i];
+                b += (start[i] - face) * dir[i];
+            }
+        }
+        let t = if a > 0. {
+            (-b / a).clamp(pair[0], pair[1])
+        } else {
+            mid
+        };
+        let segment: [f64; 3] = std::array::from_fn(|i| start[i] + dir[i] * t);
+        let point: [f64; 3] = std::array::from_fn(|i| segment[i].clamp(-half[i], half[i]));
+        let distance = (0..3).map(|i| (segment[i] - point[i]).powi(2)).sum();
+        if distance < best.0 {
+            best = (distance, segment, point);
+        }
+    }
+    (best.1, best.2)
+}
+
 /// Separating-axis contact. The normal points from the second box toward the first.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxContact {
@@ -244,6 +290,20 @@ pub struct WorldBoxSweepHit {
 pub struct WorldSphereSweepHit {
     pub body: u64,
     pub hit: BoxSphereSweepHit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldCapsuleSweepHit {
+    pub body: u64,
+    pub hit: BoxCapsuleSweepHit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxCapsuleSweepHit {
+    pub time: f32,
+    pub point: [f32; 3],
+    /// Normal from the box toward the capsule axis.
+    pub normal: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -563,6 +623,129 @@ impl RigidBox {
             point: add(self.position, self.rotation.rotate_vector(point)),
             normal: self.rotation.rotate_vector(normal),
             penetration,
+        }))
+    }
+
+    /// Sweep a capsule with world-space segment endpoints and a fixed radius.
+    /// The box translates with its velocity and keeps its orientation fixed.
+    /// Initial penetration is excluded, as in the sphere sweep.
+    pub fn sweep_capsule_translation(
+        &self,
+        start: V,
+        end: V,
+        velocity: V,
+        radius: f32,
+        duration: f32,
+    ) -> Result<Option<BoxCapsuleSweepHit>, String> {
+        if !bounded(start, 1e6)
+            || !bounded(end, 1e6)
+            || !bounded(velocity, 1e4)
+            || !(0.001..=1000.).contains(&radius)
+            || !(0. ..=1.).contains(&duration)
+        {
+            return Err("Invalid capsule sweep".into());
+        }
+        if duration == 0. {
+            return Ok(None);
+        }
+        if start == end {
+            return Ok(self
+                .sweep_sphere_translation(start, velocity, radius, duration)?
+                .map(|hit| BoxCapsuleSweepHit {
+                    time: hit.time,
+                    point: hit.point,
+                    normal: hit.normal,
+                }));
+        }
+        let inverse = self.rotation.inverse();
+        let a = inverse
+            .rotate_vector(sub(start, self.position))
+            .map(f64::from);
+        let b = inverse
+            .rotate_vector(sub(end, self.position))
+            .map(f64::from);
+        let v = inverse
+            .rotate_vector(sub(velocity, self.velocity))
+            .map(f64::from);
+        let half = self.half_extents.map(f64::from);
+        let radius_sq = f64::from(radius).powi(2);
+        // Reject disjoint swept bounds before the closest-point search.
+        for i in 0..3 {
+            let travel = v[i] * f64::from(duration);
+            let low = a[i].min(b[i]) + travel.min(0.);
+            let high = a[i].max(b[i]) + travel.max(0.);
+            let extent = half[i] + f64::from(radius);
+            if low > extent || high < -extent {
+                return Ok(None);
+            }
+        }
+        let sample = |t: f64| {
+            let (segment, point) = segment_box_witness(
+                std::array::from_fn(|i| a[i] + v[i] * t),
+                std::array::from_fn(|i| b[i] + v[i] * t),
+                half,
+            );
+            let delta: [f64; 3] = std::array::from_fn(|i| segment[i] - point[i]);
+            let distance: f64 = delta.iter().map(|x| x * x).sum();
+            let slope: f64 = (0..3).map(|i| delta[i] * v[i]).sum();
+            (distance, slope, delta, point)
+        };
+        let initial = sample(0.);
+        if initial.0 < radius_sq || initial.1 >= 0. {
+            return Ok(None);
+        }
+        if initial.0 == radius_sq {
+            let normal = self
+                .rotation
+                .rotate_vector(unit(initial.2.map(|x| x as f32))?);
+            return Ok(Some(BoxCapsuleSweepHit {
+                time: 0.,
+                point: add(
+                    self.position,
+                    self.rotation.rotate_vector(initial.3.map(|x| x as f32)),
+                ),
+                normal,
+            }));
+        }
+        // Squared distance between convex sets is convex under translation.
+        // Find its minimum, then bisect the descending interval for first entry.
+        let mut lo = 0.;
+        let mut hi = f64::from(duration);
+        if sample(hi).1 > 0. {
+            for _ in 0..60 {
+                let mid = (lo + hi) * 0.5;
+                if sample(mid).1 < 0. {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+        }
+        if sample(hi).0 > radius_sq {
+            return Ok(None);
+        }
+        lo = 0.;
+        for _ in 0..60 {
+            let mid = (lo + hi) * 0.5;
+            if sample(mid).0 > radius_sq {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let (_, slope, delta, point) = sample(hi);
+        if slope >= 0. {
+            return Ok(None);
+        }
+        let normal = self.rotation.rotate_vector(unit(delta.map(|x| x as f32))?);
+        let time = hi as f32;
+        Ok(Some(BoxCapsuleSweepHit {
+            time,
+            point: add(
+                add(self.position, scale(self.velocity, time)),
+                self.rotation.rotate_vector(point.map(|x| x as f32)),
+            ),
+            normal,
         }))
     }
 
@@ -1648,6 +1831,74 @@ impl RigidBoxWorld {
             body: hit.body,
             contact,
         }))
+    }
+
+    /// Sweep a capsule against boxes, excluding initial penetrations.
+    /// Equal-time hits use the lowest body ID.
+    pub fn sweep_capsule_translation(
+        &self,
+        start: V,
+        end: V,
+        velocity: V,
+        radius: f32,
+        duration: f32,
+        exclude: Option<u64>,
+    ) -> Result<Option<WorldCapsuleSweepHit>, String> {
+        self.sweep_capsule_with_mask(start, end, velocity, radius, duration, exclude, None)
+    }
+
+    /// Sweep against bodies whose membership intersects the query mask.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sweep_capsule_filtered(
+        &self,
+        start: V,
+        end: V,
+        velocity: V,
+        radius: f32,
+        duration: f32,
+        exclude: Option<u64>,
+        mask: u32,
+    ) -> Result<Option<WorldCapsuleSweepHit>, String> {
+        self.sweep_capsule_with_mask(start, end, velocity, radius, duration, exclude, Some(mask))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sweep_capsule_with_mask(
+        &self,
+        start: V,
+        end: V,
+        velocity: V,
+        radius: f32,
+        duration: f32,
+        exclude: Option<u64>,
+        mask: Option<u32>,
+    ) -> Result<Option<WorldCapsuleSweepHit>, String> {
+        if !bounded(start, 1e6)
+            || !bounded(end, 1e6)
+            || !bounded(velocity, 1e4)
+            || !(0.001..=1000.).contains(&radius)
+            || !(0. ..=1.).contains(&duration)
+        {
+            return Err("Invalid world capsule sweep".into());
+        }
+        let mut best: Option<WorldCapsuleSweepHit> = None;
+        for entry in &self.bodies {
+            if Some(entry.id) == exclude || mask.is_some_and(|m| entry.filter.membership & m == 0) {
+                continue;
+            }
+            if let Some(hit) = entry
+                .body
+                .sweep_capsule_translation(start, end, velocity, radius, duration)?
+            {
+                if best.is_none_or(|previous| hit.time < previous.hit.time) {
+                    best = Some(WorldCapsuleSweepHit {
+                        body: entry.id,
+                        hit,
+                    });
+                }
+            }
+        }
+        Ok(best)
     }
 
     /// Sweep a sphere against the boxes, ignoring initial penetrations.
@@ -2993,6 +3244,159 @@ mod tests {
             "10,000 rotating rod kinematic sweeps: {:?}",
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn capsule_sweep_hits_segment_middle_and_handles_initial_contact() {
+        let b = body([0.; 3], [1.; 3]);
+        let hit = b
+            .sweep_capsule_translation([5., -3., 0.], [5., 3., 0.], [-10., 0., 0.], 0.5, 1.)
+            .unwrap()
+            .unwrap();
+        assert!((hit.time - 0.35).abs() < 1e-5);
+        close(hit.normal, [1., 0., 0.], 1e-5);
+        assert_eq!(
+            b.sweep_capsule_translation([1.5, -3., 0.], [1.5, 3., 0.], [-1., 0., 0.], 0.5, 1.)
+                .unwrap()
+                .unwrap()
+                .time,
+            0.
+        );
+        assert!(b
+            .sweep_capsule_translation([1.5, -3., 0.], [1.5, 3., 0.], [1., 0., 0.], 0.5, 1.)
+            .unwrap()
+            .is_none());
+        assert!(b
+            .sweep_capsule_translation([1.4, -3., 0.], [1.4, 3., 0.], [-1., 0., 0.], 0.5, 1.)
+            .unwrap()
+            .is_none());
+        assert!(b
+            .sweep_capsule_translation([5., -3., 1.6], [5., 3., 1.6], [-10., 0., 0.], 0.5, 1.)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn capsule_sweep_matches_sphere_and_respects_box_motion_rotation() {
+        let mut b = RigidBox::new(
+            [0.; 3],
+            [2., 0.5, 0.5],
+            3.,
+            Rotation::from_scaled_axis([0., 0., std::f32::consts::FRAC_PI_2]).unwrap(),
+        )
+        .unwrap();
+        b.set_velocity([2., 0., 0.]).unwrap();
+        for p in [[3., 0., 0.], [3., 1.9, 0.6], [3., 2.4, 0.9]] {
+            let sphere = b
+                .sweep_sphere_translation(p, [-3., 0., 0.], 0.5, 1.)
+                .unwrap();
+            let capsule = b
+                .sweep_capsule_translation(p, p, [-3., 0., 0.], 0.5, 1.)
+                .unwrap();
+            assert_eq!(sphere.is_some(), capsule.is_some());
+            if let (Some(s), Some(c)) = (sphere, capsule) {
+                assert!((s.time - c.time).abs() < 1e-5);
+                close(s.normal, c.normal, 1e-5);
+                close(s.point, c.point, 1e-5);
+            }
+        }
+        assert!(b
+            .sweep_capsule_translation([0.; 3], [0.; 3], [0.; 3], f32::NAN, 1.)
+            .is_err());
+    }
+
+    #[test]
+    fn world_capsule_sweep_respects_exclusion_and_membership() {
+        let mut world = RigidBoxWorld::default();
+        for (id, x) in [(3, 0.), (1, 0.), (2, 3.)] {
+            world
+                .insert(
+                    id,
+                    body([x, 0., 0.], [1.; 3]),
+                    true,
+                    RigidBoxMaterial::default(),
+                )
+                .unwrap();
+        }
+        world
+            .set_collision_filter(
+                2,
+                RigidCollisionFilter {
+                    membership: 2,
+                    mask: u32::MAX,
+                },
+            )
+            .unwrap();
+        let args = ([6., -2., 0.], [6., 2., 0.], [-10., 0., 0.]);
+        let hit = world
+            .sweep_capsule_translation(args.0, args.1, args.2, 0.5, 1., None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.body, 2);
+        let hit = world
+            .sweep_capsule_filtered(args.0, args.1, args.2, 0.5, 1., None, 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.body, 1);
+        let hit = world
+            .sweep_capsule_translation(args.0, args.1, args.2, 0.5, 1., Some(2))
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.body, 1);
+        assert!(RigidBoxWorld::default()
+            .sweep_capsule_filtered(args.0, args.1, args.2, f32::NAN, 1., None, 0)
+            .is_err());
+    }
+
+    #[test]
+    fn capsule_sweeps_agree_with_sampled_segment_distances() {
+        let b = body([0.; 3], [1.; 3]);
+        for i in 0..24 {
+            let y = i as f32 * 0.17 - 2.;
+            let start = [4., y, -0.7];
+            let end = [4.5, y + 1.3, 1.8];
+            let velocity = [-8., 0.3, 0.1];
+            let hit = b
+                .sweep_capsule_translation(start, end, velocity, 0.3, 1.)
+                .unwrap();
+            let mut sampled = None;
+            'times: for tick in 0..=500 {
+                let t = tick as f32 / 500.;
+                for step in 0..=100 {
+                    let u = step as f32 / 100.;
+                    let p: [f32; 3] = std::array::from_fn(|k| {
+                        start[k] + (end[k] - start[k]) * u + velocity[k] * t
+                    });
+                    let d: f32 = p.iter().map(|x| (x - x.clamp(-1., 1.)).powi(2)).sum();
+                    if d < 0.09 {
+                        sampled = Some(t);
+                        break 'times;
+                    }
+                }
+            }
+            if let Some(t) = sampled {
+                let hit = hit.expect("sampled collision must be found");
+                assert!(hit.time <= t + 1e-5 && t - hit.time < 0.006);
+            } else {
+                assert!(hit.is_none());
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "manual release-mode benchmark"]
+    fn capsule_sweep_benchmark() {
+        let b = body([0.; 3], [1.; 3]);
+        for (label, z) in [("rejected", 5.), ("contact", 0.)] {
+            let start = std::time::Instant::now();
+            for _ in 0..10_000 {
+                std::hint::black_box(
+                    b.sweep_capsule_translation([5., -2., z], [5., 2., z], [-10., 0., 0.], 0.5, 1.)
+                        .unwrap(),
+                );
+            }
+            eprintln!("10,000 capsule sweeps ({label}): {:?}", start.elapsed());
+        }
     }
 
     #[test]

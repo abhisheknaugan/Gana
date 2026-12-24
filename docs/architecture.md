@@ -1976,5 +1976,13 @@ Capture and placement remap collider IDs, and sync preserves local overrides.
 Version 50 links migrate with mesh ray colliders disabled in their baseline.
 The prefab API offers a dry-run sync preview that reports added, removed and
 reparented template IDs and preserved overrides. It validates against a scene copy.
+The experimental rigid-box query API sweeps a translating capsule against
+translating oriented boxes with fixed orientation. It uses segment-to-box
+distance and a bounded numerical search for first entry. Initial penetration
+and departing contacts are excluded. World queries support membership masks
+and body exclusion. The default play solver does not use capsule sweeps.
+The release-mode capsule benchmark runs 10,000 identical queries against one
+box. On the local Windows run, rejection took 0.42 ms and contact took 44.5 ms.
+These synthetic timings are observations, not hardware budgets.
 The asset library also provides a lossless RGBA PNG encoder using the vendored
 zlib implementation. It preserves alpha and writes checked PNG chunks.

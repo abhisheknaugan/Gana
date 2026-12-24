@@ -3345,6 +3345,21 @@
             "evidence": "crates/gana_runtime/src/collision.rs#sphere_cast_respects_transforms_and_triggers"
           },
           {
+            "name": "Sweep capsules against oriented translating rigid boxes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#capsule_sweep_hits_segment_middle_and_handles_initial_contact"
+          },
+          {
+            "name": "Validate capsule sweeps against sampled segment distances",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#capsule_sweeps_agree_with_sampled_segment_distances"
+          },
+          {
+            "name": "Filter world capsule sweeps by membership and exclusion",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#world_capsule_sweep_respects_exclusion_and_membership"
+          },
+          {
             "name": "Sweep spheres against scaled static mesh edges",
             "status": "done",
             "evidence": "crates/gana_runtime/src/mesh_collision.rs#sphere_cast_uses_world_radius_on_scaled_mesh_edges"
