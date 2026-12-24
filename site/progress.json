@@ -2933,6 +2933,21 @@
             "evidence": "crates/gana_runtime/src/rigid_box.rs#dynamic_friction_dissipates_energy_and_preserves_momentum"
           },
           {
+            "name": "Generate bounded oriented box contact patches",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#rotated_manifold_is_bounded_and_lies_on_contact_plane"
+          },
+          {
+            "name": "Step fixed and dynamic oriented boxes in a discrete world",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#rigid_world_drops_and_settles_a_box_on_a_fixed_floor"
+          },
+          {
+            "name": "Validate dynamic rigid world contacts and invalid steps",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#rigid_world_handles_dynamic_contacts_and_rejects_invalid_steps"
+          },
+          {
             "name": "Add angular motion and general rigid body shapes",
             "status": "todo"
           }

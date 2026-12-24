@@ -47,6 +47,13 @@ pub struct BoxContact {
     pub penetration: f32,
 }
 
+/// A bounded contact patch for two overlapping oriented boxes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoxManifold {
+    pub contact: BoxContact,
+    pub points: Vec<[f32; 3]>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxRayHit {
     pub distance: f32,
@@ -326,6 +333,116 @@ impl RigidBox {
         Some(best)
     }
 
+    fn corners(&self) -> [V; 8] {
+        std::array::from_fn(|bits| {
+            let local = std::array::from_fn(|i| {
+                if bits & (1 << i) == 0 {
+                    -self.half_extents[i]
+                } else {
+                    self.half_extents[i]
+                }
+            });
+            add(self.position, self.rotation.rotate_vector(local))
+        })
+    }
+
+    // Clip a segment to the solid box, returning its endpoints in world space.
+    fn clip_segment(&self, start: V, end: V) -> Option<(V, V)> {
+        let inverse = self.rotation.inverse();
+        let p = inverse.rotate_vector(sub(start, self.position));
+        let d = inverse.rotate_vector(sub(end, start));
+        let (mut enter, mut exit) = (0f32, 1f32);
+        for i in 0..3 {
+            if d[i].abs() < 1e-8 {
+                if p[i].abs() > self.half_extents[i] + 1e-6 {
+                    return None;
+                }
+            } else {
+                let a = (-self.half_extents[i] - p[i]) / d[i];
+                let b = (self.half_extents[i] - p[i]) / d[i];
+                enter = enter.max(a.min(b));
+                exit = exit.min(a.max(b));
+                if enter > exit + 1e-6 {
+                    return None;
+                }
+            }
+        }
+        let delta = sub(end, start);
+        Some((
+            add(start, scale(delta, enter.clamp(0., 1.))),
+            add(start, scale(delta, exit.clamp(0., 1.))),
+        ))
+    }
+
+    /// Build up to four points on the separating plane from the intersection
+    /// polytope. Deep overlaps may require position correction by the caller.
+    pub fn manifold(&self, other: &Self) -> Option<BoxManifold> {
+        let contact = self.overlap(other)?;
+        let n = contact.normal;
+        let plane = (dot(self.position, n) - self.radius_on(n, self.axes())
+            + dot(other.position, n)
+            + other.radius_on(n, other.axes()))
+            * 0.5;
+        let mut points: Vec<V> = Vec::new();
+        for (shape, clip) in [(self, other), (other, self)] {
+            let corners = shape.corners();
+            for i in 0..8 {
+                for axis in 0..3 {
+                    if i & (1 << axis) != 0 {
+                        continue;
+                    }
+                    if let Some((a, b)) = clip.clip_segment(corners[i], corners[i | (1 << axis)]) {
+                        for point in [a, b] {
+                            let projected = add(point, scale(n, plane - dot(point, n)));
+                            if !points
+                                .iter()
+                                .any(|&p| dot(sub(p, projected), sub(p, projected)) < 1e-8)
+                            {
+                                points.push(projected);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if points.is_empty() {
+            // A tolerance-only touch may have no clipped intersection.
+            let mid = scale(add(self.position, other.position), 0.5);
+            points.push(add(mid, scale(n, plane - dot(mid, n))));
+        }
+        if points.len() > 4 {
+            let center = scale(
+                points.iter().copied().fold([0.; 3], add),
+                1. / points.len() as f32,
+            );
+            let mut chosen: Vec<V> = Vec::with_capacity(4);
+            for _ in 0..4 {
+                let score = |p: V| {
+                    if chosen.is_empty() {
+                        dot(sub(p, center), sub(p, center))
+                    } else if chosen.len() == 2 {
+                        let area = cross(sub(chosen[1], chosen[0]), sub(p, chosen[0]));
+                        dot(area, area)
+                    } else {
+                        chosen
+                            .iter()
+                            .map(|&q| dot(sub(p, q), sub(p, q)))
+                            .fold(f32::INFINITY, f32::min)
+                    }
+                };
+                let best = points
+                    .iter()
+                    .enumerate()
+                    .max_by(|(_, a), (_, b)| score(**a).total_cmp(&score(**b)))
+                    .map(|(i, _)| i)
+                    .unwrap();
+                chosen.push(points.swap_remove(best));
+            }
+            points = chosen;
+        }
+        Some(BoxManifold { contact, points })
+    }
+
     /// Cast a ray in world space. An origin inside the box returns distance zero.
     pub fn raycast(
         &self,
@@ -479,6 +596,221 @@ impl RigidBox {
         }
         *self = next;
         Ok(true)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigidBoxMaterial {
+    pub restitution: f32,
+    pub friction: f32,
+}
+
+impl Default for RigidBoxMaterial {
+    fn default() -> Self {
+        Self {
+            restitution: 0.,
+            friction: 0.5,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct WorldBody {
+    id: u64,
+    body: RigidBox,
+    material: RigidBoxMaterial,
+    fixed: bool,
+}
+
+/// Experimental discrete rigid-box world. It is not yet a scene physics backend.
+#[derive(Clone, Debug)]
+pub struct RigidBoxWorld {
+    bodies: Vec<WorldBody>,
+    gravity: V,
+}
+
+impl Default for RigidBoxWorld {
+    fn default() -> Self {
+        Self {
+            bodies: Vec::new(),
+            gravity: [0., -9.81, 0.],
+        }
+    }
+}
+
+impl RigidBoxWorld {
+    pub fn set_gravity(&mut self, gravity: V) -> Result<(), String> {
+        if !bounded(gravity, 1000.) {
+            return Err("Invalid rigid world gravity".into());
+        }
+        self.gravity = gravity;
+        Ok(())
+    }
+
+    /// Insert a box under a unique nonzero ID. Fixed boxes must be at rest.
+    pub fn insert(
+        &mut self,
+        id: u64,
+        body: RigidBox,
+        fixed: bool,
+        material: RigidBoxMaterial,
+    ) -> Result<(), String> {
+        if id == 0
+            || self.bodies.len() >= 256
+            || !(0. ..=1.).contains(&material.restitution)
+            || !(0. ..=2.).contains(&material.friction)
+            || (fixed && (body.velocity != [0.; 3] || body.angular_momentum != [0.; 3]))
+        {
+            return Err("Invalid rigid world body".into());
+        }
+        match self.bodies.binary_search_by_key(&id, |b| b.id) {
+            Ok(_) => Err("Duplicate rigid world body".into()),
+            Err(index) => {
+                self.bodies.insert(
+                    index,
+                    WorldBody {
+                        id,
+                        body,
+                        fixed,
+                        material,
+                    },
+                );
+                Ok(())
+            }
+        }
+    }
+
+    pub fn body(&self, id: u64) -> Option<&RigidBox> {
+        self.bodies
+            .binary_search_by_key(&id, |b| b.id)
+            .ok()
+            .map(|i| &self.bodies[i].body)
+    }
+
+    pub fn remove(&mut self, id: u64) -> Option<RigidBox> {
+        let index = self.bodies.binary_search_by_key(&id, |b| b.id).ok()?;
+        Some(self.bodies.remove(index).body)
+    }
+
+    /// Apply an impulse to a dynamic body without changing the world on failure.
+    pub fn apply_impulse_at(&mut self, id: u64, point: V, impulse: V) -> Result<(), String> {
+        let index = self
+            .bodies
+            .binary_search_by_key(&id, |b| b.id)
+            .map_err(|_| "Missing rigid world body")?;
+        if self.bodies[index].fixed {
+            return Err("Cannot impulse a fixed body".into());
+        }
+        self.bodies[index].body.apply_impulse_at(point, impulse)
+    }
+
+    // Sweep world AABBs on X before performing the oriented narrow phase.
+    fn candidates(&self) -> Vec<(usize, usize)> {
+        let bounds: Vec<_> = self.bodies.iter().map(|b| b.body.bounds()).collect();
+        let mut order: Vec<_> = (0..bounds.len()).collect();
+        order.sort_unstable_by(|&a, &b| bounds[a].0[0].total_cmp(&bounds[b].0[0]).then(a.cmp(&b)));
+        let mut pairs = Vec::new();
+        for (offset, &a) in order.iter().enumerate() {
+            for &b in &order[offset + 1..] {
+                if bounds[b].0[0] > bounds[a].1[0] {
+                    break;
+                }
+                if !(self.bodies[a].fixed && self.bodies[b].fixed)
+                    && (1..3).all(|i| {
+                        bounds[a].0[i] <= bounds[b].1[i] && bounds[b].0[i] <= bounds[a].1[i]
+                    })
+                {
+                    pairs.push((a.min(b), a.max(b)));
+                }
+            }
+        }
+        pairs.sort_unstable();
+        pairs
+    }
+
+    fn substep(&mut self, dt: f32) -> Result<(), String> {
+        for entry in &mut self.bodies {
+            if !entry.fixed {
+                entry
+                    .body
+                    .set_velocity(add(entry.body.velocity, scale(self.gravity, dt)))?;
+                entry.body.advance(dt)?;
+            }
+        }
+        let pairs = self.candidates();
+        for _ in 0..4 {
+            for &(i, j) in &pairs {
+                let (left, right) = self.bodies.split_at_mut(j);
+                let a = &mut left[i];
+                let b = &mut right[0];
+                let Some(manifold) = a.body.manifold(&b.body) else {
+                    continue;
+                };
+                let restitution = a.material.restitution.min(b.material.restitution);
+                let friction = a.material.friction.min(b.material.friction);
+                for point in manifold.points {
+                    if a.fixed {
+                        b.body.resolve_static_contact(
+                            point,
+                            scale(manifold.contact.normal, -1.),
+                            restitution,
+                            friction,
+                        )?;
+                    } else if b.fixed {
+                        a.body.resolve_static_contact(
+                            point,
+                            manifold.contact.normal,
+                            restitution,
+                            friction,
+                        )?;
+                    } else {
+                        a.body.resolve_contact_with_friction(
+                            &mut b.body,
+                            point,
+                            manifold.contact.normal,
+                            restitution,
+                            friction,
+                        )?;
+                    }
+                }
+            }
+        }
+        // Correct a fraction of the penetration after impulses, with a small slop.
+        for (i, j) in pairs {
+            let (left, right) = self.bodies.split_at_mut(j);
+            let a = &mut left[i];
+            let b = &mut right[0];
+            let Some(contact) = a.body.overlap(&b.body) else {
+                continue;
+            };
+            let ia = if a.fixed { 0. } else { 1. / a.body.mass };
+            let ib = if b.fixed { 0. } else { 1. / b.body.mass };
+            let correction = 0.5 * (contact.penetration - 0.001).max(0.) / (ia + ib);
+            a.body.position = add(a.body.position, scale(contact.normal, correction * ia));
+            b.body.position = sub(b.body.position, scale(contact.normal, correction * ib));
+            if !bounded(a.body.position, 1e6) || !bounded(b.body.position, 1e6) {
+                return Err("Rigid world correction exceeds limits".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Advance up to 0.1 seconds using bounded substeps. Discrete contacts can
+    /// tunnel at high speed. On failure the original world is unchanged.
+    pub fn step(&mut self, dt: f32) -> Result<(), String> {
+        if !(0. ..=0.1).contains(&dt) {
+            return Err("Invalid rigid world timestep".into());
+        }
+        if dt == 0. {
+            return Ok(());
+        }
+        let steps = (dt * 120.).ceil().max(1.) as usize;
+        let mut next = self.clone();
+        for _ in 0..steps {
+            next.substep(dt / steps as f32)?;
+        }
+        *self = next;
+        Ok(())
     }
 }
 
@@ -673,5 +1005,137 @@ mod tests {
             .resolve_contact_with_friction(&mut b, [0.; 3], [1., 0., 0.], 0., f32::NAN)
             .is_err());
         assert_eq!((a, b), original);
+    }
+
+    #[test]
+    fn manifold_retains_face_corners_and_rejects_separation() {
+        let a = body([0., 1.5, 0.], [1.; 3]);
+        let b = body([0.; 3], [1.; 3]);
+        let manifold = a.manifold(&b).unwrap();
+        close(manifold.contact.normal, [0., 1., 0.], 1e-5);
+        assert!((manifold.contact.penetration - 0.5).abs() < 1e-5);
+        assert_eq!(manifold.points.len(), 4);
+        for p in manifold.points {
+            assert!((p[1] - 0.75).abs() < 1e-5);
+            assert!((p[0].abs() - 1.).abs() < 1e-5);
+            assert!((p[2].abs() - 1.).abs() < 1e-5);
+        }
+        assert!(a.manifold(&body([0., -3., 0.], [1.; 3])).is_none());
+    }
+
+    #[test]
+    fn rotated_manifold_is_bounded_and_lies_on_contact_plane() {
+        let a = body([0., 1.8, 0.], [1.; 3]);
+        let b = RigidBox::new(
+            [0.; 3],
+            [1.; 3],
+            3.,
+            Rotation::from_scaled_axis([0., 0.4, 0.]).unwrap(),
+        )
+        .unwrap();
+        let m = a.manifold(&b).unwrap();
+        assert!(!m.points.is_empty() && m.points.len() <= 4);
+        for p in m.points {
+            assert!((dot(p, m.contact.normal) - 0.9).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn rigid_world_drops_and_settles_a_box_on_a_fixed_floor() {
+        let mut world = RigidBoxWorld::default();
+        let material = RigidBoxMaterial::default();
+        world
+            .insert(1, body([0., -0.5, 0.], [5., 0.5, 5.]), true, material)
+            .unwrap();
+        world
+            .insert(2, body([0., 2., 0.], [0.5; 3]), false, material)
+            .unwrap();
+        for _ in 0..240 {
+            world.step(1. / 120.).unwrap();
+        }
+        let falling = world.body(2).unwrap();
+        assert!((falling.position()[1] - 0.5).abs() < 0.02, "{falling:?}");
+        assert!(falling.velocity()[1].abs() < 0.05, "{falling:?}");
+        close(world.body(1).unwrap().position(), [0., -0.5, 0.], 0.);
+    }
+
+    #[test]
+    fn rigid_world_handles_dynamic_contacts_and_rejects_invalid_steps() {
+        let mut world = RigidBoxWorld::default();
+        world.set_gravity([0.; 3]).unwrap();
+        let material = RigidBoxMaterial {
+            restitution: 1.,
+            friction: 0.,
+        };
+        let mut a = body([-0.99, 0., 0.], [1.; 3]);
+        let mut b = body([0.99, 0., 0.], [1.; 3]);
+        a.set_velocity([1., 0., 0.]).unwrap();
+        b.set_velocity([-1., 0., 0.]).unwrap();
+        world.insert(2, b, false, material).unwrap();
+        world.insert(1, a, false, material).unwrap();
+        assert!(world
+            .insert(1, body([0.; 3], [1.; 3]), false, material)
+            .is_err());
+        let before = world.body(1).unwrap().clone();
+        assert!(world.step(f32::NAN).is_err());
+        assert_eq!(world.body(1).unwrap(), &before);
+        world.step(1. / 120.).unwrap();
+        assert!(world.body(1).unwrap().velocity()[0] < 0.);
+        assert!(world.body(2).unwrap().velocity()[0] > 0.);
+        close(
+            add(
+                world.body(1).unwrap().velocity(),
+                world.body(2).unwrap().velocity(),
+            ),
+            [0.; 3],
+            1e-5,
+        );
+    }
+
+    #[test]
+    #[ignore = "manual release-mode benchmark"]
+    fn rigid_world_benchmark() {
+        let mut world = RigidBoxWorld::default();
+        world.set_gravity([0.; 3]).unwrap();
+        for id in 1..=128 {
+            world
+                .insert(
+                    id,
+                    body([id as f32 * 3., 0., 0.], [1.; 3]),
+                    false,
+                    RigidBoxMaterial::default(),
+                )
+                .unwrap();
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..1000 {
+            world.step(1. / 120.).unwrap();
+        }
+        eprintln!(
+            "128 separated rigid boxes, 1000 steps: {:?}",
+            start.elapsed()
+        );
+        let mut contacts = RigidBoxWorld::default();
+        contacts.set_gravity([0.; 3]).unwrap();
+        for pair in 0..32 {
+            for side in 0..2 {
+                contacts
+                    .insert(
+                        pair * 2 + side + 1,
+                        body([pair as f32 * 5. + side as f32 * 1.99, 0., 0.], [1.; 3]),
+                        false,
+                        RigidBoxMaterial::default(),
+                    )
+                    .unwrap();
+            }
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..200 {
+            contacts.step(1. / 120.).unwrap();
+        }
+        eprintln!(
+            "64 rigid boxes in 32 touching pairs, 200 steps: {:?}",
+            start.elapsed()
+        );
     }
 }

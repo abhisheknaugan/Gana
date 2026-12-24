@@ -1787,6 +1787,17 @@ The runtime also provides experimental oriented rigid boxes. They store world
 angular momentum and use midpoint angular velocity for free rotation. Uniform
 box inertia supports offset impulses, single-point contacts and Coulomb friction.
 Queries include oriented bounds, raycasts, box separating axes and sphere
-contacts. These are explicit primitives. The scene and play-session solver
-still use translating boxes, and do not yet generate contact manifolds or
-continuous rotational collisions.
+contacts. A clipped intersection produces a bounded four-point contact patch.
+An experimental discrete world steps fixed and dynamic boxes with bounded
+substeps, a sweep-and-prune broad phase and iterative contact impulses. It
+uses positional correction with slop and leaves the original world unchanged
+on failure. The scene and play-session solver still use translating boxes.
+Rotational continuous collision detection, general convex shapes and scene
+integration remain open. The discrete world can tunnel at high speed.
+
+One Windows release run of `rigid_world_benchmark` measured 12.29 ms for
+1,000 steps of 128 separated boxes and 27.20 ms for 200 steps of 64 boxes
+in 32 touching pairs. Both use zero gravity and 1/120-second steps. These
+synthetic CPU measurements exclude scene integration and do not establish a
+production physics budget. Run
+`cargo test -p gana_runtime --release --lib rigid_world_benchmark -- --ignored --nocapture`.

@@ -536,6 +536,7 @@ references must be protected by the caller. Editor cleanup controls, external
 asset storage and scalable terrain persistence remain open.
 
 Experimental runtime rigid boxes now support free angular motion, off-center
-impulses, oriented queries and single-point frictional contacts. These primitives
-are not yet connected to scene bodies or the play-session solver. Contact
-manifolds, rotational CCD and general convex shapes remain open.
+impulses, oriented queries and frictional contacts. A discrete test world
+generates bounded contact patches and steps fixed and dynamic boxes. It is
+not yet connected to scene bodies or the play-session solver. Rotational CCD
+and general convex shapes remain open.
