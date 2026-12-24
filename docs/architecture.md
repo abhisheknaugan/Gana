@@ -2172,3 +2172,8 @@ after a failure or cancellation. Residents can be inspected in mesh-ID order.
 Decoded heap use can exceed the serialized budget. The world loader still
 installs complete scenes, and frame-thread callers must schedule blocking reads
 on an IO worker.
+
+Open a residency session through `WorldCellStore::terrain_residency` for a
+bundled cell. Inline cells return no session. Refreshing with a new bundle
+snapshot reuses unchanged selected revisions and queues replacements. Invalid
+selections leave the previous session intact.

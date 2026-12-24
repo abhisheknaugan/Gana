@@ -711,6 +711,8 @@ Bundled cell saves now replace the manifest after writing new immutable terrain
 documents. Old documents remain for existing readers. Concurrent writers require
 external coordination. Streaming individual terrain documents within a cell
 remains open.
+World cell stores can open residency sessions. Snapshot refresh preserves
+unchanged selected revisions and queues changed documents for loading.
 
 Bundle inventory now reports retained terrain revisions without deleting files.
 The lit vegetation path culls transformed bounds before GPU submission. GPU
