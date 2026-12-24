@@ -1301,6 +1301,11 @@
             "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#run"
           },
           {
+            "name": "Separate mixed mesh material ranges between render passes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_order.rs#mixed_material_mesh_participates_in_both_passes"
+          },
+          {
             "name": "Share local light selection policy",
             "status": "done",
             "evidence": "crates/gana_runtime/src/local_light_selection.rs#selection_respects_visibility_focus_and_retention"

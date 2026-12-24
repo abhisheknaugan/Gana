@@ -727,3 +727,5 @@ defer new requests for retry and report the deferral in streaming diagnostics.
 Nonresident cells can refresh cached budget information after external edits.
 The runtime can prepare opaque and depth-sorted transparent draw plans. Graphics
 state and intersecting transparent surfaces remain separate concerns.
+Ordered OpenGL submission now filters mixed-material meshes by range so opaque
+and transparent slots use their respective passes.

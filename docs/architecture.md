@@ -2152,8 +2152,9 @@ loading cells are rejected so the active scene is not silently replaced.
 
 `plan_render_passes` retains opaque instancing and orders transparent instances by
 transformed mesh-bound centers. Callers own blend and depth state for each pass.
-Mixed-alpha meshes use the transparent pass as a whole. Intersecting transparent
-faces and texture-only alpha need additional handling.
+Mixed-alpha meshes retain opaque ranges in the opaque pass and sort their
+transparent ranges by instance. Intersecting transparent faces and texture-only
+alpha need additional handling.
 `GlSceneRenderer::render_ordered` submits both passes and requests state changes
 through a caller callback. It requests restoration even when submission fails.
 
