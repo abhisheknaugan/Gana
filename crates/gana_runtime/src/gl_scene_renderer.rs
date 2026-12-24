@@ -97,6 +97,31 @@ impl GlSceneRenderer {
         Ok(GlCulledSceneFrame { culling, scene })
     }
 
+    /// Render static geometry and streamed terrain through the same material
+    /// program and GPU caches. The caller owns the framebuffer and clearing.
+    pub fn render_world(
+        &mut self,
+        scene: &Scene,
+        terrain: &mut crate::SceneTerrain,
+        view: crate::WorldTerrainView,
+        textures: &mut GlTextureDevice,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+    ) -> Result<(GlSceneFrame, crate::WorldTerrainStats), String> {
+        if view.view_projection != frame.view_projection || view.camera != frame.eye {
+            return Err("World terrain and material cameras must match".into());
+        }
+        let prepared = terrain.prepare_world(&mut self.batcher, scene, view)?;
+        let stats = crate::WorldTerrainStats {
+            loaded_chunks: prepared.loaded_chunks,
+            rebuilt_chunks: prepared.rebuilt_chunks,
+            removed_chunks: prepared.removed_chunks,
+            visible_terrain_instances: prepared.visible_terrain_instances,
+        };
+        let rendered = self.render(&prepared.scene, &prepared.batches, textures, program, frame)?;
+        Ok((rendered, stats))
+    }
+
     /// Upload visible mesh assets, submit their instances and bind each source
     /// material and texture before drawing. The caller owns and binds the HDR
     /// or display target and clears it before invoking this method.

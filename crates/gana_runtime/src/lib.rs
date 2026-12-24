@@ -96,6 +96,7 @@ mod scene_behavior_runtime;
 mod scene_mesh_cache;
 mod scene_particles;
 mod scene_simulation;
+mod scene_terrain;
 mod scene_vegetation;
 mod server_peers;
 mod session;
@@ -276,6 +277,9 @@ pub use scene_behavior_runtime::SceneBehaviorRuntime;
 pub use scene_mesh_cache::{MeshBufferDevice, MeshSyncStats, SceneMeshCache};
 pub use scene_particles::{ParticleBatch, SceneParticles};
 pub use scene_simulation::SceneSimulationLod;
+pub use scene_terrain::{
+    SceneTerrain, TerrainFrame, WorldTerrainFrame, WorldTerrainStats, WorldTerrainView,
+};
 pub use scene_vegetation::{
     SceneVegetation, SceneVegetationBatches, SceneVegetationConfig, SceneVegetationFrame,
 };

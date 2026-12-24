@@ -1,0 +1,443 @@
+//! Prepare transformed, streamed terrain for the shared runtime renderer.
+use crate::{RenderBatch, RenderBatcher, RenderInstance, ViewFrustum};
+use gana_core::{Affine, HeightField, Material, Scene, TerrainLodView, TerrainRenderCache};
+use std::collections::{BTreeMap, BTreeSet};
+
+struct TerrainInstance {
+    mesh: u64,
+    field: HeightField,
+    cache: TerrainRenderCache,
+}
+
+/// The prepared scene contains render assets only. Submit its batches through
+/// the same renderer used for ordinary static scene geometry.
+pub struct TerrainFrame {
+    pub scene: Scene,
+    pub batches: Vec<RenderBatch>,
+    pub loaded_chunks: usize,
+    pub rebuilt_chunks: usize,
+    pub removed_chunks: usize,
+}
+
+/// Camera and work limits for preparing an integrated world frame.
+#[derive(Clone, Copy, Debug)]
+pub struct WorldTerrainView {
+    pub camera: [f32; 3],
+    pub view_projection: [f32; 16],
+    pub radius: f32,
+    pub lod: TerrainLodView,
+    pub max_new_chunks: usize,
+    pub max_instances: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorldTerrainStats {
+    pub loaded_chunks: usize,
+    pub rebuilt_chunks: usize,
+    pub removed_chunks: usize,
+    pub visible_terrain_instances: usize,
+}
+
+pub struct WorldTerrainFrame {
+    pub scene: Scene,
+    pub batches: Vec<RenderBatch>,
+    pub loaded_chunks: usize,
+    pub rebuilt_chunks: usize,
+    pub removed_chunks: usize,
+    pub visible_terrain_instances: usize,
+}
+
+/// Owns per-object terrain caches. Terrain edits are detected by comparing the
+/// saved heightfield, and rebuild that object's cache.
+pub struct SceneTerrain {
+    cells: usize,
+    instances: BTreeMap<u64, TerrainInstance>,
+}
+
+fn norm_bound(transform: Affine) -> f32 {
+    // sqrt of the matrix 1-norm times infinity-norm bounds the spectral norm.
+    let columns = transform
+        .basis
+        .map(|c| c.iter().map(|v| v.abs()).sum::<f32>());
+    let rows: [f32; 3] = std::array::from_fn(|r| transform.basis.iter().map(|c| c[r].abs()).sum());
+    (columns.into_iter().fold(0., f32::max) * rows.into_iter().fold(0., f32::max)).sqrt()
+}
+
+fn mirrored(a: Affine) -> bool {
+    let [x, y, z] = a.basis;
+    x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0])
+        + x[2] * (y[0] * z[1] - y[1] * z[0])
+        < 0.
+}
+
+impl SceneTerrain {
+    pub fn new(cells: usize) -> Result<Self, String> {
+        if !(4..=128).contains(&cells) || !cells.is_power_of_two() {
+            return Err("Invalid terrain chunk size".into());
+        }
+        Ok(Self {
+            cells,
+            instances: BTreeMap::new(),
+        })
+    }
+
+    /// Combine ordinary static meshes and frustum-filtered terrain in one
+    /// submission. The source scene remains unchanged.
+    pub fn prepare_world(
+        &mut self,
+        batcher: &mut RenderBatcher,
+        scene: &Scene,
+        view: WorldTerrainView,
+    ) -> Result<WorldTerrainFrame, String> {
+        if view.max_instances == 0 {
+            return Err("Invalid world instance limit".into());
+        }
+        let frustum = ViewFrustum::from_view_projection(view.view_projection)?;
+        let mut batches =
+            batcher.build_in_frustum(scene, view.camera, &frustum, view.max_instances)?;
+        let terrain = self.prepare(
+            scene,
+            view.camera,
+            view.radius,
+            view.lod,
+            view.max_new_chunks,
+        )?;
+        let assets: BTreeMap<_, _> = terrain.scene.assets.iter().map(|a| (a.id, a)).collect();
+        let mut visible_terrain_instances = 0;
+        for batch in terrain.batches {
+            let asset = assets
+                .get(&batch.mesh)
+                .ok_or("Missing prepared terrain mesh")?;
+            let instances: Vec<_> = batch
+                .instances
+                .into_iter()
+                .filter(|instance| frustum.intersects_bounds(asset.mesh.bounds(), instance.world))
+                .collect();
+            visible_terrain_instances += instances.len();
+            for chunk in instances.chunks(view.max_instances) {
+                batches.push(RenderBatch {
+                    mesh: batch.mesh,
+                    material: batch.material,
+                    mirrored: batch.mirrored,
+                    instances: chunk.to_vec(),
+                });
+            }
+        }
+        let mut output = scene.clone();
+        let mut ids: BTreeSet<_> = output.assets.iter().map(|a| a.id).collect();
+        for asset in terrain.scene.assets {
+            if ids.insert(asset.id) {
+                output.assets.push(asset);
+            } else if output
+                .asset(asset.id)
+                .is_none_or(|old| old.mesh != asset.mesh)
+            {
+                return Err("Terrain mesh ID collision".into());
+            }
+        }
+        Ok(WorldTerrainFrame {
+            scene: output,
+            batches,
+            loaded_chunks: terrain.loaded_chunks,
+            rebuilt_chunks: terrain.rebuilt_chunks,
+            removed_chunks: terrain.removed_chunks,
+            visible_terrain_instances,
+        })
+    }
+
+    /// The load budget is shared across terrain objects, ordered by distance
+    /// to their origins. Existing chunks may rebuild regardless of the budget.
+    pub fn prepare(
+        &mut self,
+        scene: &Scene,
+        camera: [f32; 3],
+        radius: f32,
+        view: TerrainLodView,
+        max_new_chunks: usize,
+    ) -> Result<TerrainFrame, String> {
+        if !camera.iter().all(|v| v.is_finite())
+            || !radius.is_finite()
+            || radius <= 0.
+            || !view.vertical_fov.is_finite()
+            || !(0.001..std::f32::consts::PI).contains(&view.vertical_fov)
+            || view.viewport_height == 0
+            || !view.max_pixels.is_finite()
+            || view.max_pixels <= 0.
+        {
+            return Err("Invalid terrain view".into());
+        }
+        let transforms = scene.world_transforms()?;
+        let mut objects = Vec::new();
+        for (object, world) in scene.objects.iter().zip(transforms) {
+            let Some(mesh) = object.mesh else { continue };
+            let Some(field) = scene.terrain(mesh) else {
+                continue;
+            };
+            if let Some(material) = object.material {
+                material.validate()?;
+            }
+            let inverse = world.inverse().ok_or("Invalid terrain transform")?;
+            let local = inverse.point(camera);
+            let local_radius = radius * norm_bound(inverse);
+            let vertical_scale = world.basis[1].iter().map(|v| v * v).sum::<f32>().sqrt();
+            let error_scale = vertical_scale * norm_bound(inverse);
+            if !local.iter().all(|v| v.is_finite())
+                || !local_radius.is_finite()
+                || !error_scale.is_finite()
+                || error_scale <= 0.
+            {
+                return Err("Terrain transform exceeds render range".into());
+            }
+            let distance = (0..3)
+                .map(|i| (world.translation[i] - camera[i]).powi(2))
+                .sum::<f32>();
+            objects.push((
+                distance,
+                object.id,
+                mesh,
+                field,
+                world,
+                local,
+                local_radius,
+                error_scale,
+                object.material,
+            ));
+        }
+        objects.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let live: BTreeSet<_> = objects.iter().map(|o| o.1).collect();
+        let mut removed = 0;
+        self.instances.retain(|id, instance| {
+            if live.contains(id) {
+                true
+            } else {
+                removed += instance.cache.assets().count();
+                false
+            }
+        });
+        let mut output = Scene::default();
+        let mut output_ids = BTreeSet::new();
+        let mut groups = BTreeMap::<(u64, Option<[u32; 9]>, bool), RenderBatch>::new();
+        let mut frame = TerrainFrame {
+            scene: Scene::default(),
+            batches: Vec::new(),
+            loaded_chunks: 0,
+            rebuilt_chunks: 0,
+            removed_chunks: removed,
+        };
+        for (_, id, mesh, field, world, local, local_radius, error_scale, material) in objects {
+            if self
+                .instances
+                .get(&id)
+                .is_none_or(|old| old.mesh != mesh || !old.field.shares_storage(field))
+            {
+                let cache = TerrainRenderCache::new(field, self.cells)?;
+                if let Some(old) = self.instances.get(&id) {
+                    frame.removed_chunks += old.cache.assets().count();
+                }
+                self.instances.insert(
+                    id,
+                    TerrainInstance {
+                        mesh,
+                        field: field.clone(),
+                        cache,
+                    },
+                );
+            }
+            let cache = &mut self.instances.get_mut(&id).unwrap().cache;
+            let before = cache.assets().count();
+            let local_view = TerrainLodView {
+                max_pixels: view.max_pixels / error_scale,
+                ..view
+            };
+            let update = cache.update_screen_budgeted(
+                field,
+                None,
+                false,
+                gana_core::TerrainStreamView {
+                    camera: local,
+                    radius: local_radius,
+                    lod: local_view,
+                    max_new_chunks: max_new_chunks.saturating_sub(frame.loaded_chunks),
+                },
+            )?;
+            let after = cache.assets().count();
+            frame.loaded_chunks += after - (before - update.removed);
+            frame.rebuilt_chunks += update.built;
+            frame.removed_chunks += update.removed;
+            for (_, asset) in cache.assets() {
+                if output_ids.insert(asset.id) {
+                    output.assets.push(asset.clone());
+                }
+                let key = (
+                    asset.id,
+                    material.map(|m: Material| m.all_factors().map(f32::to_bits)),
+                    mirrored(world),
+                );
+                let batch = groups.entry(key).or_insert_with(|| RenderBatch {
+                    mesh: asset.id,
+                    material,
+                    mirrored: key.2,
+                    instances: Vec::new(),
+                });
+                batch.instances.push(RenderInstance { object: id, world });
+            }
+        }
+        frame.scene = output;
+        frame.batches = groups.into_values().collect();
+        Ok(frame)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::{MeshAsset, SceneObject, Transform};
+
+    fn scene() -> Scene {
+        let field = HeightField::flat(17, 17, 1., 0.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(gana_core::TerrainAsset { mesh, field });
+        for (id, x, scale) in [(1, 0., 1.), (2, 40., -2.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name: format!("Terrain {id}"),
+                transform: Transform {
+                    position: [x, 3., 0.],
+                    scale: [scale, 1., 1.],
+                    ..Transform::default()
+                },
+            });
+        }
+        scene
+    }
+
+    fn view() -> TerrainLodView {
+        TerrainLodView {
+            vertical_fov: 1.,
+            viewport_height: 1080,
+            max_pixels: 2.,
+        }
+    }
+
+    #[test]
+    fn world_preparation_combines_static_and_culled_terrain_batches() {
+        let mut scene = scene();
+        scene.objects[0].transform.position = [0.; 3];
+        scene.objects[1].transform.position = [1000., 0., 0.];
+        let mesh = gana_core::Mesh::new(
+            vec![[-0.5, -0.5, 0.], [0.5, -0.5, 0.], [0., 0.5, 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let id = scene
+            .add_asset(MeshAsset::new("Static".into(), mesh).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 3,
+            parent: None,
+            mesh: Some(id),
+            material: None,
+            name: "Static".into(),
+            transform: Transform::default(),
+        });
+        let matrix = [
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ];
+        let view = WorldTerrainView {
+            camera: [0.; 3],
+            view_projection: matrix,
+            radius: 30.,
+            lod: view(),
+            max_new_chunks: 16,
+            max_instances: 1,
+        };
+        let mut terrain = SceneTerrain::new(8).unwrap();
+        let mut batcher = RenderBatcher::default();
+        let frame = terrain.prepare_world(&mut batcher, &scene, view).unwrap();
+        assert!(frame.batches.iter().any(|b| b.mesh == id));
+        assert!(frame.visible_terrain_instances > 0);
+        assert!(frame.batches.iter().all(|b| b.instances.len() <= 1));
+        assert!(frame
+            .batches
+            .iter()
+            .flat_map(|b| &b.instances)
+            .all(|i| i.object != 2));
+        assert_eq!(scene.assets.len(), 2);
+        assert!(terrain
+            .prepare_world(
+                &mut batcher,
+                &scene,
+                WorldTerrainView {
+                    max_instances: 0,
+                    ..view
+                }
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn shared_budget_prepares_transformed_and_mirrored_terrain() {
+        let scene = scene();
+        let mut terrain = SceneTerrain::new(8).unwrap();
+        let first = terrain
+            .prepare(&scene, [0., 10., 0.], 100., view(), 1)
+            .unwrap();
+        assert_eq!(first.loaded_chunks, 1);
+        assert!(first.batches.iter().all(|b| !b.mirrored));
+        let mut total = 1;
+        for _ in 0..7 {
+            let frame = terrain
+                .prepare(&scene, [0., 10., 0.], 100., view(), 1)
+                .unwrap();
+            assert!(frame.loaded_chunks <= 1);
+            total += frame.loaded_chunks;
+        }
+        assert_eq!(total, 8);
+        let frame = terrain
+            .prepare(&scene, [0., 10., 0.], 100., view(), 0)
+            .unwrap();
+        assert_eq!(frame.rebuilt_chunks, 0);
+        assert!(frame
+            .batches
+            .iter()
+            .any(|b| b.mirrored && b.instances[0].world.translation[0] == 40.));
+        assert!(frame
+            .batches
+            .iter()
+            .all(|b| frame.scene.asset(b.mesh).is_some()));
+    }
+
+    #[test]
+    fn edits_and_removed_objects_release_cached_terrain() {
+        let mut scene = scene();
+        let mut terrain = SceneTerrain::new(8).unwrap();
+        terrain.prepare(&scene, [0.; 3], 100., view(), 8).unwrap();
+        scene.objects.pop();
+        let mut heights = vec![0.; 17 * 17];
+        heights[8 * 17 + 7] = 2.;
+        scene.terrains[0].field = HeightField::new(17, 17, 1., heights).unwrap();
+        let frame = terrain.prepare(&scene, [0.; 3], 100., view(), 4).unwrap();
+        assert_eq!(frame.loaded_chunks, 4);
+        assert_eq!(frame.removed_chunks, 8);
+        assert_eq!(terrain.instances.len(), 1);
+        assert!(frame.batches.iter().all(|b| !b.mirrored));
+        assert!(terrain
+            .prepare(
+                &scene,
+                [0.; 3],
+                100.,
+                TerrainLodView {
+                    max_pixels: f32::NAN,
+                    ..view()
+                },
+                1
+            )
+            .is_err());
+    }
+}
