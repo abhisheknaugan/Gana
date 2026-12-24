@@ -3368,6 +3368,11 @@
             "evidence": "crates/gana_runtime/src/texture_prefetch.rs#stream_uses_fallback_while_prefetching"
           },
           {
+            "name": "Release texture workers safely from a worker thread",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/texture_prefetch.rs#pool_can_be_released_from_its_worker"
+          },
+          {
             "name": "Implement, test and document Texture streaming",
             "status": "todo"
           }

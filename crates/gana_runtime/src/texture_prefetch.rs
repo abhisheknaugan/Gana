@@ -74,8 +74,12 @@ impl TextureMipWorkers {
 impl Drop for TextureMipWorkers {
     fn drop(&mut self) {
         self.jobs.take();
+        let current = thread::current().id();
         for worker in self.workers.drain(..) {
-            let _ = worker.join();
+            // A provider may own the last pool reference on a worker thread.
+            if worker.thread().id() != current {
+                let _ = worker.join();
+            }
         }
     }
 }
@@ -247,6 +251,59 @@ mod tests {
 
     fn image() -> Texture {
         Texture::new(8, 8, [20, 40, 80, 255].repeat(64)).unwrap()
+    }
+
+    #[test]
+    fn pool_can_be_released_from_its_worker() {
+        struct HeldSource {
+            _pool: Arc<TextureMipWorkers>,
+            started: mpsc::Sender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+        impl TextureMipSource for HeldSource {
+            fn content_id(&self) -> u64 {
+                1
+            }
+            fn dimensions(&self) -> (u32, u32) {
+                (8, 8)
+            }
+            fn read_mip(&self, usage: TextureUsage, level: u8) -> Result<Texture, String> {
+                self.started.send(()).unwrap();
+                self.release.lock().unwrap().recv().unwrap();
+                image().read_mip(usage, level)
+            }
+        }
+        let pool = Arc::new(TextureMipWorkers::new(2, 4).unwrap());
+        let weak = Arc::downgrade(&pool);
+        let (started, wait_started) = mpsc::channel();
+        let (release, wait_release) = mpsc::channel();
+        let source = Arc::new(HeldSource {
+            _pool: pool.clone(),
+            started,
+            release: Mutex::new(wait_release),
+        });
+        let prefetch = AsyncTextureMipSource::with_workers(
+            source.clone(),
+            TextureUsage::Data,
+            1,
+            256,
+            pool.clone(),
+        )
+        .unwrap();
+        assert!(prefetch
+            .try_read_mip(TextureUsage::Data, 1)
+            .unwrap()
+            .is_none());
+        wait_started.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(prefetch);
+        drop(source);
+        drop(pool);
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while weak.upgrade().is_some() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     #[test]
