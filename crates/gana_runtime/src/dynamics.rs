@@ -443,6 +443,21 @@ impl Default for BoxDynamics {
 }
 
 impl BoxDynamics {
+    /// Shift body centers together. Velocities, joints and buoyancy settings
+    /// are frame-independent and remain unchanged.
+    pub fn shift_origin(&mut self, delta: V) -> Result<(), String> {
+        if !delta.iter().all(|v| v.is_finite()) {
+            return Err("Invalid dynamic origin shift".into());
+        }
+        let mut bodies = self.bodies.clone();
+        for body in bodies.values_mut() {
+            body.position = crate::spatial_origin::shifted_position(body.position, delta)?;
+            body.validate()?;
+        }
+        self.bodies = bodies;
+        Ok(())
+    }
+
     /// Whether continuous impacts between translating boxes are enabled.
     pub fn continuous_pairs_enabled(&self) -> bool {
         self.continuous_pairs

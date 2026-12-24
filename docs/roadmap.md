@@ -98,6 +98,8 @@ IDs and pending tickets remain stable across changes to that frame. Coordinated
 rebasing of all runtime systems remains open.
 Box, mesh and terrain collision caches can now shift together with an exact
 origin frame. Character, scene and rendering state still require coordination.
+The physics-state helper also shifts dynamic boxes and the character. Full
+play-session rebasing remains open.
 
 Streaming exposes per-cell budget exclusions with known required bytes and
 remaining serialized or decoded budgets. Unknown decoded sizes require a load.

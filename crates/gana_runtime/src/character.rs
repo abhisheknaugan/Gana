@@ -67,6 +67,12 @@ fn ground(scene: &Scene, x: f32, z: f32) -> Result<Option<TerrainHit>, String> {
 }
 
 impl Character {
+    /// Shift the feet position without changing velocity or grounded state.
+    pub fn shift_origin(&mut self, delta: [f32; 3]) -> Result<(), String> {
+        self.position = crate::spatial_origin::shifted_position(self.position, delta)?;
+        Ok(())
+    }
+
     pub fn new(position: [f32; 3]) -> Result<Self, String> {
         if !position.iter().all(|v| v.is_finite()) {
             return Err("Invalid character position".into());

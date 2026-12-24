@@ -305,7 +305,7 @@ pub use session::{PlaySession, PLAYER_TRIGGER_ID};
 pub use simulation_lod::{SimulationLod, SimulationLodConfig, SimulationStep, SimulationTier};
 pub use skinning::{skin_vertices, SkinnedVertices};
 pub use snapshot_channel::{SnapshotReceiver, SnapshotSender};
-pub use spatial_origin::rebase_collision_caches;
+pub use spatial_origin::{rebase_collision_caches, rebase_physics_state};
 pub use surface_mip_stream::SurfaceMipStream;
 pub use surface_textures::{SurfaceTextureKey, SurfaceTextureSet};
 pub use terrain_collision::TerrainCollision;
