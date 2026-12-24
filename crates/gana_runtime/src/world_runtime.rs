@@ -270,9 +270,9 @@ impl StreamedWorld {
         {
             return Err("Invalid world observers".into());
         }
-        self.budget_excluded.clear();
-        self.budget_details.clear();
         if self.byte_budget.is_none() && self.memory_budget.is_none() {
+            self.budget_excluded.clear();
+            self.budget_details.clear();
             return Ok(());
         }
         let mut candidates = Vec::new();
@@ -280,6 +280,9 @@ impl StreamedWorld {
         for &observer in observers {
             nearby.extend(self.catalog.near(observer, self.config.unload_distance)?);
         }
+        // Preserve the last successful diagnostics if a catalog query fails.
+        self.budget_excluded.clear();
+        self.budget_details.clear();
         for cell in nearby {
             let Some(bounds) = self.catalog.coverage(cell) else {
                 continue;
@@ -541,6 +544,9 @@ mod tests {
             assert_eq!(detail.estimated_available, Some(1));
             assert_eq!(detail.serialized_available, None);
         }
+        let previous = tiny.budget_exclusion_details().clone();
+        assert!(tiny.update([f64::MAX, 0.]).is_err());
+        assert_eq!(tiny.budget_exclusion_details(), &previous);
         assert_eq!(tiny.stream_metrics().budget_rejected, 3);
         tiny.shutdown().unwrap();
         let bundle = WorldBundle::open(&root).unwrap();

@@ -697,6 +697,8 @@ Visual graphs can set visibility on a UI node using a boolean input. Hiding a pa
 
 ## Decoded world memory budget
 
+An invalid observer query preserves the previous budget exclusion details.
+
 `failed_cells` retains load and validation errors for inspection. After repairing
 a cell, `retry_failed_cell` clears its error and cached sizes for the next update.
 `retry_failed` clears all failed cells and size caches.
