@@ -36,6 +36,7 @@ pub struct SceneVegetationFrame {
 pub struct SceneVegetationBatches {
     pub streaming: VegetationUpdate,
     pub batches: Vec<crate::RenderBatch>,
+    pub culling: Option<crate::VegetationCullStats>,
 }
 
 /// Owns vegetation CPU state independently of the graphics device.
@@ -125,7 +126,37 @@ impl SceneVegetation {
     ) -> Result<SceneVegetationBatches, String> {
         let streaming = self.update_stream(scene, terrain, observers, density)?;
         let batches = self.build_batches(scene, observers)?;
-        Ok(SceneVegetationBatches { streaming, batches })
+        Ok(SceneVegetationBatches {
+            streaming,
+            batches,
+            culling: None,
+        })
+    }
+
+    /// Prepare a single local-space view without changing device upload history.
+    pub fn update_batches_in_frustum(
+        &mut self,
+        scene: &Scene,
+        terrain: &TerrainCollision,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+        frustum: &crate::ViewFrustum,
+    ) -> Result<SceneVegetationBatches, String> {
+        let streaming = self.update_stream(scene, terrain, observers, density)?;
+        let world = self.world_observers(observers)?;
+        let (batches, culling) = self.render.build_scene_in_frame_culled(
+            &self.stream,
+            scene,
+            &world,
+            self.origin,
+            self.config.instances_per_batch,
+            frustum,
+        )?;
+        Ok(SceneVegetationBatches {
+            streaming,
+            batches,
+            culling: Some(culling),
+        })
     }
 
     fn build_batches(

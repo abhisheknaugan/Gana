@@ -16,6 +16,7 @@ pub struct GlVegetationMemory {
 #[derive(Debug)]
 pub struct GlVegetationFrame {
     pub streaming: VegetationUpdate,
+    pub culling: Option<crate::VegetationCullStats>,
     pub meshes: MeshSyncStats,
     pub draws: GlDrawStats,
     pub memory: GlVegetationMemory,
@@ -108,13 +109,29 @@ impl GlVegetationRenderer {
         frame: &crate::MaterialFrame,
     ) -> Result<Option<GlVegetationFrame>, String> {
         let result = (|| {
+            let frustum = crate::ViewFrustum::from_view_projection(frame.view_projection)?;
             program.bind_frame(frame)?;
-            self.render_textured(session, observers, density, textures, |_, surface, keys| {
+            let Some(batches) =
+                session.prepare_vegetation_in_frustum(observers, density, &frustum)?
+            else {
+                self.release()?;
+                return Ok(None);
+            };
+            self.draw_frame(session.scene(), batches, |_, mesh, surface| {
+                let keys = textures.bind_surface(mesh, surface)?;
                 program.bind_surface(surface, keys)
             })
+            .map(Some)
         })();
+        let cleanup = textures.unbind_surface();
         program.unbind();
-        result
+        match result {
+            Err(error) => Err(error),
+            Ok(frame) => {
+                cleanup?;
+                Ok(frame)
+            }
+        }
     }
 
     fn draw_frame(
@@ -148,6 +165,7 @@ impl GlVegetationRenderer {
         )?;
         Ok(GlVegetationFrame {
             streaming: frame.streaming,
+            culling: frame.culling,
             meshes,
             draws,
             memory: self.memory(),

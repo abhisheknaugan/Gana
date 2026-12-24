@@ -21,6 +21,38 @@ pub struct VegetationRenderCache {
 }
 
 impl VegetationRenderCache {
+    pub(crate) fn build_scene_in_frame_culled(
+        &mut self,
+        stream: &VegetationStream,
+        scene: &Scene,
+        world_observers: &[[f64; 2]],
+        origin: [f64; 3],
+        max_instances: usize,
+        frustum: &crate::ViewFrustum,
+    ) -> Result<(Vec<RenderBatch>, crate::VegetationCullStats), String> {
+        scene.validate_vegetation_bindings()?;
+        let bindings: Vec<_> = scene
+            .vegetation_mesh_bindings
+            .iter()
+            .map(|binding| VegetationRenderBinding {
+                species: binding.species,
+                mesh: binding.mesh,
+                material: None,
+            })
+            .collect();
+        let mut instances = stream.visible(world_observers)?;
+        for instance in &mut instances {
+            instance.position = std::array::from_fn(|i| instance.position[i] - origin[i]);
+        }
+        self.batcher.build_vegetation_in_frustum(
+            scene,
+            &instances,
+            &bindings,
+            max_instances,
+            frustum,
+        )
+    }
+
     /// Build local render transforms from globally stable vegetation sites.
     pub(crate) fn build_scene_in_frame(
         &mut self,

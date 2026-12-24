@@ -484,6 +484,21 @@ impl PlaySession {
             .transpose()
     }
 
+    /// Prepare vegetation for a local-space camera frustum.
+    pub fn prepare_vegetation_in_frustum(
+        &mut self,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+        frustum: &crate::ViewFrustum,
+    ) -> Result<Option<crate::SceneVegetationBatches>, String> {
+        self.vegetation
+            .as_mut()
+            .map(|v| {
+                v.update_batches_in_frustum(&self.scene, &self.terrain, observers, density, frustum)
+            })
+            .transpose()
+    }
+
     /// Prepare and submit vegetation to the supplied device. Simulation
     /// remains independent of presentation and device errors.
     pub fn submit_vegetation(

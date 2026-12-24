@@ -43,6 +43,15 @@ pub struct VegetationRenderBinding {
     pub material: Option<Material>,
 }
 
+/// CPU bounds-test workload for a vegetation view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VegetationCullStats {
+    pub tested: usize,
+    pub culled: usize,
+    pub visible: usize,
+    pub batches: usize,
+}
+
 /// Identifies a batch buffer across frames. Chunk distinguishes batches split by the instance limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct InstanceBufferKey {
@@ -185,7 +194,32 @@ impl RenderBatcher {
         bindings: &[VegetationRenderBinding],
         max_instances: usize,
     ) -> Result<Vec<RenderBatch>, String> {
+        self.build_vegetation_filtered(scene, instances, bindings, max_instances, None)
+            .map(|(batches, _)| batches)
+    }
+
+    /// Cull placements against transformed mesh bounds before grouping and uploading.
+    pub fn build_vegetation_in_frustum(
+        &mut self,
+        scene: &Scene,
+        instances: &[VegetationInstance],
+        bindings: &[VegetationRenderBinding],
+        max_instances: usize,
+        frustum: &crate::ViewFrustum,
+    ) -> Result<(Vec<RenderBatch>, VegetationCullStats), String> {
+        self.build_vegetation_filtered(scene, instances, bindings, max_instances, Some(frustum))
+    }
+
+    fn build_vegetation_filtered(
+        &mut self,
+        scene: &Scene,
+        instances: &[VegetationInstance],
+        bindings: &[VegetationRenderBinding],
+        max_instances: usize,
+        frustum: Option<&crate::ViewFrustum>,
+    ) -> Result<(Vec<RenderBatch>, VegetationCullStats), String> {
         use std::collections::BTreeSet;
+        let mut stats = VegetationCullStats::default();
         if max_instances == 0 || bindings.len() > 64 || instances.len() > 4_000_000 {
             return Err("Invalid vegetation batch limits".into());
         }
@@ -230,6 +264,19 @@ impl RenderBatcher {
             {
                 return Err("Vegetation transform exceeds render range".into());
             }
+            let world = Affine::from_transform(&transform);
+            if let Some(frustum) = frustum {
+                stats.tested += 1;
+                let mesh = &scene
+                    .asset(binding.mesh)
+                    .ok_or("Missing vegetation mesh")?
+                    .mesh;
+                if !frustum.intersects_bounds(mesh.bounds(), world) {
+                    stats.culled += 1;
+                    continue;
+                }
+            }
+            stats.visible += 1;
             let key = (
                 binding.mesh,
                 binding.material.map(|m| m.all_factors().map(f32::to_bits)),
@@ -242,10 +289,7 @@ impl RenderBatcher {
             });
             let object =
                 (u64::from(instance.site[0] as u32) << 32) | u64::from(instance.site[1] as u32);
-            batch.instances.push(RenderInstance {
-                object,
-                world: Affine::from_transform(&transform),
-            });
+            batch.instances.push(RenderInstance { object, world });
         }
         let mut result = Vec::new();
         for mut batch in groups.into_values() {
@@ -259,7 +303,8 @@ impl RenderBatcher {
                 });
             }
         }
-        Ok(result)
+        stats.batches = result.len();
+        Ok((result, stats))
     }
 
     /// Build deterministic static mesh batches. Terrain and built-in cubes use separate paths.
@@ -459,6 +504,71 @@ mod tests {
             .is_err());
         assert!(batcher
             .build_vegetation(&scene, &items, &[binding, binding], 2)
+            .is_err());
+    }
+
+    #[test]
+    fn vegetation_frustum_uses_transformed_bounds_and_validates_hidden_sites() {
+        let mut scene = Scene::default();
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("mesh".into(), mesh).unwrap())
+            .unwrap();
+        let binding = VegetationRenderBinding {
+            species: 1,
+            mesh,
+            material: None,
+        };
+        let instance = |site, x| VegetationInstance {
+            site: [site, 0],
+            species: 1,
+            position: [x, 0., 0.],
+            yaw_degrees: 0.,
+            scale: 1.,
+        };
+        let frustum = crate::ViewFrustum::from_view_projection([
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ])
+        .unwrap();
+        let mut batcher = RenderBatcher::default();
+        let (batches, stats) = batcher
+            .build_vegetation_in_frustum(
+                &scene,
+                &[instance(1, 0.), instance(2, 5.), instance(3, -1.5)],
+                &[binding],
+                8,
+                &frustum,
+            )
+            .unwrap();
+        assert_eq!(
+            stats,
+            VegetationCullStats {
+                tested: 3,
+                culled: 1,
+                visible: 2,
+                batches: 1
+            }
+        );
+        assert_eq!(
+            batches[0]
+                .instances
+                .iter()
+                .map(|i| i.object >> 32)
+                .collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+        assert!(batcher
+            .build_vegetation_in_frustum(
+                &scene,
+                &[instance(2, 5.), instance(2, 6.)],
+                &[binding],
+                8,
+                &frustum,
+            )
             .is_err());
     }
 

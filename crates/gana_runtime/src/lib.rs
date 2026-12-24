@@ -258,7 +258,7 @@ pub use remote_players::{
 };
 pub use render_batches::{
     FrustumCullStats, InstanceBufferKey, InstanceBufferUpdate, InstanceUploadTracker, RenderBatch,
-    RenderBatcher, RenderInstance, VegetationRenderBinding,
+    RenderBatcher, RenderInstance, VegetationCullStats, VegetationRenderBinding,
 };
 pub use render_order::{is_transparent_object, transparent_sort_depth};
 pub use render_surface::{resolve_render_surface, RenderSurface};
