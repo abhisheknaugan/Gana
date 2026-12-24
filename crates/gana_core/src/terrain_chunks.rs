@@ -74,6 +74,54 @@ impl TerrainRenderCache {
         dirty: Option<[[usize; 2]; 2]>,
         surface_changed: bool,
     ) -> Result<TerrainChunkUpdate, String> {
+        self.update_with_view(field, (camera, radius), dirty, surface_changed, None, None)
+    }
+
+    pub fn update_screen(
+        &mut self,
+        field: &HeightField,
+        camera: [f32; 3],
+        radius: f32,
+        dirty: Option<[[usize; 2]; 2]>,
+        surface_changed: bool,
+        view: TerrainLodView,
+    ) -> Result<TerrainChunkUpdate, String> {
+        self.update_with_view(
+            field,
+            (camera, radius),
+            dirty,
+            surface_changed,
+            Some(view),
+            None,
+        )
+    }
+
+    pub fn update_screen_budgeted(
+        &mut self,
+        field: &HeightField,
+        dirty: Option<[[usize; 2]; 2]>,
+        surface_changed: bool,
+        view: TerrainStreamView,
+    ) -> Result<TerrainChunkUpdate, String> {
+        self.update_with_view(
+            field,
+            (view.camera, view.radius),
+            dirty,
+            surface_changed,
+            Some(view.lod),
+            Some(view.max_new_chunks),
+        )
+    }
+
+    fn update_with_view(
+        &mut self,
+        field: &HeightField,
+        (camera, radius): ([f32; 3], f32),
+        dirty: Option<[[usize; 2]; 2]>,
+        surface_changed: bool,
+        view: Option<TerrainLodView>,
+        max_new_chunks: Option<usize>,
+    ) -> Result<TerrainChunkUpdate, String> {
         let dirty = if surface_changed {
             let (width, depth, _) = field.dimensions();
             Some([[0, 0], [width - 1, depth - 1]])
@@ -89,7 +137,22 @@ impl TerrainRenderCache {
         } else {
             None
         };
-        self.chunks.update(field, camera, radius, dirty)?;
+        match (view, max_new_chunks) {
+            (Some(view), Some(limit)) => self.chunks.update_screen_budgeted(
+                field,
+                dirty,
+                TerrainStreamView {
+                    camera,
+                    radius,
+                    lod: view,
+                    max_new_chunks: limit,
+                },
+            )?,
+            (Some(view), None) => self
+                .chunks
+                .update_screen(field, camera, radius, dirty, view)?,
+            (None, _) => self.chunks.update(field, camera, radius, dirty)?,
+        };
         let surface = next_surface.as_ref().unwrap_or(&self.surface);
         let mut rebuilt = Vec::new();
         for chunk in self.chunks.chunks() {
@@ -144,6 +207,29 @@ impl TerrainSurface {
 pub struct TerrainChunkCache {
     grid: TerrainChunkGrid,
     chunks: HashMap<[usize; 2], TerrainChunk>,
+    errors: HashMap<[usize; 2], TerrainLodError>,
+}
+
+/// Projection settings for terrain screen-error selection.
+#[derive(Clone, Copy, Debug)]
+pub struct TerrainLodView {
+    pub vertical_fov: f32,
+    pub viewport_height: u32,
+    pub max_pixels: f32,
+}
+
+/// Camera, projection and new-chunk budget for a terrain update.
+#[derive(Clone, Copy, Debug)]
+pub struct TerrainStreamView {
+    pub camera: [f32; 3],
+    pub radius: f32,
+    pub lod: TerrainLodView,
+    pub max_new_chunks: usize,
+}
+
+struct TerrainLodError {
+    errors: Vec<f32>,
+    height_range: [f32; 2],
 }
 
 impl TerrainChunkCache {
@@ -151,6 +237,7 @@ impl TerrainChunkCache {
         Ok(Self {
             grid: TerrainChunkGrid::new(field, cells)?,
             chunks: HashMap::new(),
+            errors: HashMap::new(),
         })
     }
 
@@ -170,6 +257,48 @@ impl TerrainChunkCache {
         radius: f32,
         dirty: Option<[[usize; 2]; 2]>,
     ) -> Result<TerrainChunkUpdate, String> {
+        self.update_with_view(field, (camera, radius), dirty, None, None)
+    }
+
+    /// Select LOD from cached height errors and a conservative distance to the
+    /// chunk bounds. Dirty sample bounds invalidate both geometry and errors.
+    pub fn update_screen(
+        &mut self,
+        field: &HeightField,
+        camera: [f32; 3],
+        radius: f32,
+        dirty: Option<[[usize; 2]; 2]>,
+        view: TerrainLodView,
+    ) -> Result<TerrainChunkUpdate, String> {
+        self.update_with_view(field, (camera, radius), dirty, Some(view), None)
+    }
+
+    /// Limit newly loaded chunks per update, nearest first. Existing dirty
+    /// chunks and LOD changes are rebuilt immediately to keep edits coherent.
+    /// A zero limit updates existing chunks without loading new ones.
+    pub fn update_screen_budgeted(
+        &mut self,
+        field: &HeightField,
+        dirty: Option<[[usize; 2]; 2]>,
+        view: TerrainStreamView,
+    ) -> Result<TerrainChunkUpdate, String> {
+        self.update_with_view(
+            field,
+            (view.camera, view.radius),
+            dirty,
+            Some(view.lod),
+            Some(view.max_new_chunks),
+        )
+    }
+
+    fn update_with_view(
+        &mut self,
+        field: &HeightField,
+        (camera, radius): ([f32; 3], f32),
+        dirty: Option<[[usize; 2]; 2]>,
+        view: Option<TerrainLodView>,
+        max_new_chunks: Option<usize>,
+    ) -> Result<TerrainChunkUpdate, String> {
         let (width, depth, spacing) = field.dimensions();
         if (width, depth, spacing) != (self.grid.width, self.grid.depth, self.grid.spacing)
             || !camera.iter().all(|v| v.is_finite())
@@ -182,18 +311,41 @@ impl TerrainChunkCache {
             .into_iter()
             .flat_map(|b| self.grid.affected(b))
             .collect();
+        if let Some(view) = view {
+            self.grid.screen_lod(
+                &vec![0.; self.grid.max_lod() as usize + 1],
+                1.,
+                view.vertical_fov,
+                view.viewport_height,
+                view.max_pixels,
+                0,
+            )?;
+        }
         let mut keep = HashSet::new();
         let mut rebuilt = Vec::new();
-        for coord in self.grid.coordinates() {
-            let [a, b] = self.grid.range(coord).unwrap();
-            let mut distance_sq = 0.;
-            for (axis, size) in [(0, width), (1, depth)] {
-                let min = (a[axis] as f32 - (size - 1) as f32 * 0.5) * spacing;
-                let max = (b[axis] as f32 - (size - 1) as f32 * 0.5) * spacing;
-                let value = camera[axis * 2];
-                distance_sq += (value - value.clamp(min, max)).powi(2);
-            }
-            let distance = distance_sq.sqrt();
+        let mut new_errors = HashMap::new();
+        // Include the retention band so previously resident chunks can survive
+        // outside the load radius without scanning the entire heightfield.
+        let mut nearby: Vec<_> = self
+            .grid
+            .coordinates_near(camera, radius * 1.1)
+            .map(|coord| {
+                let [a, b] = self.grid.range(coord).unwrap();
+                let mut distance_sq = 0.;
+                for (axis, size) in [(0, width), (1, depth)] {
+                    let min = (a[axis] as f32 - (size - 1) as f32 * 0.5) * spacing;
+                    let max = (b[axis] as f32 - (size - 1) as f32 * 0.5) * spacing;
+                    let value = camera[axis * 2];
+                    distance_sq += (value - value.clamp(min, max)).powi(2);
+                }
+                (coord, distance_sq.sqrt())
+            })
+            .collect();
+        if max_new_chunks.is_some() {
+            nearby.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        }
+        let mut loaded = 0;
+        for (coord, distance) in nearby {
             let previous = self.chunks.get(&coord);
             let limit = if previous.is_some() {
                 radius * 1.1
@@ -203,16 +355,59 @@ impl TerrainChunkCache {
             if distance > limit {
                 continue;
             }
+            if previous.is_none() {
+                if max_new_chunks.is_some_and(|limit| loaded >= limit) {
+                    continue;
+                }
+                loaded += 1;
+            }
             keep.insert(coord);
-            let lod = self
-                .grid
-                .distance_lod(distance, spacing, previous.map_or(0, |c| c.lod));
+            let previous_lod = previous.map_or(0, |c| c.lod);
+            let lod = if let Some(view) = view {
+                let error = if !dirty.contains(&coord) {
+                    self.errors.get(&coord)
+                } else {
+                    None
+                };
+                let error = match error {
+                    Some(error) => error,
+                    None => {
+                        let [a, b] = self.grid.range(coord).unwrap();
+                        let mut height_range = [f32::INFINITY, f32::NEG_INFINITY];
+                        for z in a[1]..=b[1] {
+                            for x in a[0]..=b[0] {
+                                let h = field.heights()[z * width + x];
+                                height_range[0] = height_range[0].min(h);
+                                height_range[1] = height_range[1].max(h);
+                            }
+                        }
+                        new_errors.entry(coord).or_insert(TerrainLodError {
+                            errors: self.grid.lod_errors(field, coord)?,
+                            height_range,
+                        })
+                    }
+                };
+                let dy = camera[1] - camera[1].clamp(error.height_range[0], error.height_range[1]);
+                self.grid.screen_lod(
+                    &error.errors,
+                    distance.hypot(dy),
+                    view.vertical_fov,
+                    view.viewport_height,
+                    view.max_pixels,
+                    previous_lod,
+                )?
+            } else {
+                self.grid.distance_lod(distance, spacing, previous_lod)
+            };
             if previous.is_none_or(|c| c.lod != lod) || dirty.contains(&coord) {
                 rebuilt.push((coord, self.grid.build(field, coord, lod)?));
             }
         }
         let old_count = self.chunks.len();
         self.chunks.retain(|coord, _| keep.contains(coord));
+        self.errors
+            .retain(|coord, _| keep.contains(coord) && !dirty.contains(coord));
+        self.errors.extend(new_errors);
         let removed = old_count - self.chunks.len();
         let built = rebuilt.len();
         let retained = keep.len() - built;
@@ -281,6 +476,27 @@ impl TerrainChunkGrid {
     pub fn coordinates(&self) -> impl Iterator<Item = [usize; 2]> {
         let [nx, nz] = self.dimensions();
         (0..nz).flat_map(move |z| (0..nx).map(move |x| [x, z]))
+    }
+
+    /// Enumerate only tiles whose horizontal bounds can intersect the view.
+    fn coordinates_near(&self, camera: [f32; 3], radius: f32) -> impl Iterator<Item = [usize; 2]> {
+        let [nx, nz] = self.dimensions();
+        let axis = |position: f32, samples: usize, count: usize| {
+            let half = (samples - 1) as f64 * 0.5;
+            let step = self.cells as f64;
+            let center = f64::from(position) / f64::from(self.spacing) + half;
+            let radius = f64::from(radius) / f64::from(self.spacing);
+            // Include the tile on both sides of an exact grid boundary.
+            let lo =
+                (((center - radius) / step).ceil() - 1.).clamp(0., (count - 1) as f64) as usize;
+            let hi = ((center + radius) / step)
+                .floor()
+                .clamp(0., (count - 1) as f64) as usize;
+            lo..=hi
+        };
+        let xs = axis(camera[0], self.width, nx);
+        let zs = axis(camera[2], self.depth, nz);
+        zs.flat_map(move |z| xs.clone().map(move |x| [x, z]))
     }
 
     fn range(&self, [x, z]: [usize; 2]) -> Option<[[usize; 2]; 2]> {
@@ -427,6 +643,46 @@ impl TerrainChunkGrid {
         lod
     }
 
+    // Bound the vertical gap between any pair of neighboring edge LODs.
+    // All chunks share the same grid anchors along their common edge.
+    fn skirt_depth(
+        &self,
+        field: &HeightField,
+        start: [usize; 2],
+        end: [usize; 2],
+        lod: u32,
+    ) -> f32 {
+        let mut gap = 0f32;
+        let height = |x: usize, z: usize| field.heights()[z * self.width + x];
+        for axis in 0..2 {
+            let fixed = 1 - axis;
+            for side in [start[fixed], end[fixed]] {
+                let sample = |v| {
+                    if axis == 0 {
+                        height(v, side)
+                    } else {
+                        height(side, v)
+                    }
+                };
+                for level in 1..=self.max_lod() {
+                    let step = 1usize << level;
+                    for v in start[axis]..=end[axis] {
+                        let lo = start[axis] + (v - start[axis]) / step * step;
+                        let hi = (lo + step).min(end[axis]);
+                        if hi == lo {
+                            continue;
+                        }
+                        let t = (v - lo) as f32 / (hi - lo) as f32;
+                        let interpolated = sample(lo) * (1. - t) + sample(hi) * t;
+                        gap = gap.max((sample(v) - interpolated).abs());
+                    }
+                }
+            }
+        }
+        // Two independently simplified edges can deviate in opposite directions.
+        2. * gap + self.spacing * (1u32 << lod) as f32 * 2.
+    }
+
     pub fn build(
         &self,
         field: &HeightField,
@@ -496,9 +752,10 @@ impl TerrainChunkGrid {
             .chain((1..nz - 1).rev().map(|z| z * nx))
             .collect();
         let skirt = chunk.vertices.len() as u32;
+        let skirt_depth = self.skirt_depth(field, start, end, lod);
         for &i in &edge {
             let mut p = chunk.vertices[i];
-            p[1] -= spacing * (1u32 << lod) as f32 * 2.;
+            p[1] -= skirt_depth;
             chunk.vertices.push(p);
             chunk.normals.push(chunk.normals[i]);
             chunk.uv.push(chunk.uv[i]);
@@ -520,6 +777,181 @@ impl TerrainChunkGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skirts_cover_steep_mixed_lod_edges() {
+        let mut heights = vec![0.; 17 * 9];
+        heights[4 * 17 + 8] = -100.;
+        let field = HeightField::new(17, 9, 1., heights).unwrap();
+        let grid = TerrainChunkGrid::new(&field, 8).unwrap();
+        let coarse = grid.build(&field, [0, 0], 3).unwrap();
+        assert!(coarse.vertices[4..].iter().all(|p| p[1] < -100.));
+        let fine = grid.build(&field, [1, 0], 0).unwrap();
+        assert!(fine.vertices.iter().any(|p| p[1] < -200.));
+    }
+
+    #[test]
+    fn shared_terrain_storage_detects_copy_on_write_edits() {
+        let field = HeightField::flat(17, 17, 1., 0.).unwrap();
+        let mut copy = field.clone();
+        assert!(field.shares_storage(&copy));
+        copy.sculpt(
+            [0., 0.],
+            crate::Brush {
+                mode: crate::BrushMode::Raise,
+                radius: 2.,
+                strength: 1.,
+            },
+        )
+        .unwrap();
+        assert!(!field.shares_storage(&copy));
+    }
+
+    #[test]
+    fn budgeted_render_cache_loads_nearest_tiles_and_converges() {
+        let field = HeightField::flat(65, 65, 1., 0.).unwrap();
+        let view = TerrainLodView {
+            vertical_fov: 1.,
+            viewport_height: 1080,
+            max_pixels: 2.,
+        };
+        let mut cache = TerrainRenderCache::new(&field, 16).unwrap();
+        assert_eq!(
+            cache
+                .update_screen_budgeted(
+                    &field,
+                    None,
+                    false,
+                    TerrainStreamView {
+                        camera: [0.; 3],
+                        radius: 100.,
+                        lod: view,
+                        max_new_chunks: 0
+                    }
+                )
+                .unwrap()
+                .built,
+            0
+        );
+        let first = cache
+            .update_screen_budgeted(
+                &field,
+                None,
+                false,
+                TerrainStreamView {
+                    camera: [0.; 3],
+                    radius: 100.,
+                    lod: view,
+                    max_new_chunks: 1,
+                },
+            )
+            .unwrap();
+        assert_eq!(first.built, 1);
+        let coord = cache.assets().next().unwrap().0;
+        assert!([[1, 1], [1, 2], [2, 1], [2, 2]].contains(&coord));
+        for _ in 0..15 {
+            assert!(
+                cache
+                    .update_screen_budgeted(
+                        &field,
+                        None,
+                        false,
+                        TerrainStreamView {
+                            camera: [0.; 3],
+                            radius: 100.,
+                            lod: view,
+                            max_new_chunks: 1
+                        }
+                    )
+                    .unwrap()
+                    .built
+                    <= 1
+            );
+        }
+        assert_eq!(cache.assets().count(), 16);
+        assert_eq!(
+            cache
+                .update_screen_budgeted(
+                    &field,
+                    None,
+                    false,
+                    TerrainStreamView {
+                        camera: [0.; 3],
+                        radius: 100.,
+                        lod: view,
+                        max_new_chunks: 1
+                    }
+                )
+                .unwrap()
+                .built,
+            0
+        );
+    }
+
+    #[test]
+    fn screen_cache_reuses_errors_and_invalidates_height_edits() {
+        let flat = HeightField::flat(9, 9, 1., 0.).unwrap();
+        let mut heights = vec![0.; 81];
+        heights[4 * 9 + 3] = 2.;
+        let rough = HeightField::new(9, 9, 1., heights).unwrap();
+        let view = TerrainLodView {
+            vertical_fov: 1.,
+            viewport_height: 1080,
+            max_pixels: 1.,
+        };
+        let mut cache = TerrainChunkCache::new(&flat, 8).unwrap();
+        cache
+            .update_screen(&flat, [0., 10., 0.], 20., None, view)
+            .unwrap();
+        assert_eq!(cache.chunks().next().unwrap().lod, 3);
+        assert_eq!(cache.errors.len(), 1);
+        let same = cache
+            .update_screen(&flat, [0., 10., 0.], 20., None, view)
+            .unwrap();
+        assert_eq!(same.built, 0);
+        cache
+            .update_screen(&rough, [0., 10., 0.], 20., Some([[3, 4], [3, 4]]), view)
+            .unwrap();
+        assert_eq!(cache.chunks().next().unwrap().lod, 0);
+        assert!(cache.errors[&[0, 0]].errors[1] > 0.);
+        assert!(cache
+            .update_screen(
+                &rough,
+                [0.; 3],
+                20.,
+                None,
+                TerrainLodView {
+                    max_pixels: f32::NAN,
+                    ..view
+                }
+            )
+            .is_err());
+        assert_eq!(cache.chunks().next().unwrap().lod, 0);
+    }
+
+    #[test]
+    fn nearby_coordinates_cover_all_intersecting_tiles() {
+        let field = HeightField::flat(70, 35, 2., 0.).unwrap();
+        let grid = TerrainChunkGrid::new(&field, 8).unwrap();
+        for camera in [[0.; 3], [-69., 0., -34.], [300., 0., 300.], [16., 0., 0.]] {
+            for radius in [0., 1., 16., 100.] {
+                let near: HashSet<_> = grid.coordinates_near(camera, radius).collect();
+                for coord in grid.coordinates() {
+                    let [a, b] = grid.range(coord).unwrap();
+                    let mut distance = 0f32;
+                    for (axis, size) in [(0, 70), (1, 35)] {
+                        let min = (a[axis] as f32 - (size - 1) as f32 * 0.5) * 2.;
+                        let max = (b[axis] as f32 - (size - 1) as f32 * 0.5) * 2.;
+                        let v = camera[axis * 2];
+                        distance += (v - v.clamp(min, max)).powi(2);
+                    }
+                    if distance.sqrt() <= radius {
+                        assert!(near.contains(&coord), "{coord:?}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn screen_error_lod_preserves_terrain_detail_until_distant() {

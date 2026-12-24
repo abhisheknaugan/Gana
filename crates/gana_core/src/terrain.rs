@@ -13,8 +13,8 @@ mod maps;
 #[path = "terrain_paths.rs"]
 mod paths;
 pub use chunks::{
-    TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate, TerrainRenderCache,
-    TerrainSurface,
+    TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate, TerrainLodView,
+    TerrainRenderCache, TerrainStreamView, TerrainSurface,
 };
 pub use generation::TerrainNoise;
 
@@ -48,6 +48,39 @@ pub struct TerrainAsset {
 }
 
 impl HeightField {
+    /// Fast identity check for immutable shared backing storage. A false result
+    /// may still describe equal values, but indicates a cache should refresh.
+    pub fn shares_storage(&self, other: &Self) -> bool {
+        fn same<T: ?Sized>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+            match (a, b) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+        self.width == other.width
+            && self.depth == other.depth
+            && self.spacing == other.spacing
+            && self.layer_tiles == other.layer_tiles
+            && Arc::ptr_eq(&self.heights, &other.heights)
+            && same(&self.paint, &other.paint)
+            && self
+                .layers
+                .iter()
+                .zip(&other.layers)
+                .all(|(a, b)| same(a, b))
+            && self
+                .normal_layers
+                .iter()
+                .zip(&other.normal_layers)
+                .all(|(a, b)| same(a, b))
+            && self
+                .roughness_layers
+                .iter()
+                .zip(&other.roughness_layers)
+                .all(|(a, b)| same(a, b))
+    }
+
     pub(crate) fn account_heap(&self, heap: &mut crate::memory::HeapEstimate) {
         heap.shared(
             self.heights.as_ptr() as usize,
