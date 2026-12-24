@@ -127,7 +127,13 @@ pub fn is_transparent_object(object: &SceneObject, asset: Option<&MeshAsset>) ->
     if object.mesh == Some(gana_core::water_mesh_id()) {
         return true;
     }
-    asset.is_some_and(|a| a.mesh.materials().iter().any(|m| m.base_color[3] < 1.))
+    asset.is_some_and(|a| {
+        a.mesh.materials().iter().any(|m| m.base_color[3] < 1.)
+            && a.mesh
+                .triangle_materials()
+                .iter()
+                .any(|&slot| transparent_range(a.id, &a.mesh, Some(slot), None))
+    })
 }
 
 /// Camera-space depth of the transformed bounds center for back-to-front sorting.
@@ -150,6 +156,33 @@ pub fn transparent_sort_depth(
 mod tests {
     use super::*;
     use gana_core::{Material, Mesh, Transform};
+
+    #[test]
+    fn unused_transparent_material_does_not_classify_object_as_transparent() {
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+        .unwrap()
+        .with_materials(
+            vec![
+                Material::default(),
+                Material {
+                    base_color: [1., 1., 1., 0.5],
+                    ..Default::default()
+                },
+            ],
+            vec![0],
+        )
+        .unwrap();
+        let asset = MeshAsset::new("Opaque".into(), mesh).unwrap();
+        let object = SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(asset.id),
+            material: None,
+            name: "Opaque".into(),
+            transform: Transform::default(),
+        };
+        assert!(!is_transparent_object(&object, Some(&asset)));
+    }
 
     #[test]
     fn mixed_material_mesh_participates_in_both_passes() {
