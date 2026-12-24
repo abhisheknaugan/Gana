@@ -660,3 +660,5 @@ Prefab sync can be previewed without changing the scene, including conflict chec
 Prefab audio emitters and reverb zones now survive capture, placement and linked
 sync. Audio component overrides are preserved or reverted independently, and
 conflicting clip IDs reject the operation atomically.
+Mesh ray colliders are captured and remapped with prefabs. Linked sync preserves
+their local overrides and validates mesh and box collider compatibility.

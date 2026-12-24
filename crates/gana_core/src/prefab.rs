@@ -13,7 +13,7 @@ pub struct PrefabMember {
     pub template: u64,
     pub object: u64,
     pub parent: Option<u64>,
-    pub baseline: [u64; 8],
+    pub baseline: [u64; 9],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,7 +188,11 @@ fn property_hashes(
     ]
 }
 
-fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 8] {
+pub(crate) fn mesh_ray_hash(enabled: bool) -> u64 {
+    hash([u8::from(enabled)])
+}
+
+fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 9] {
     let [name, transform, mesh, material, collider, particle] = property_hashes(
         object,
         scene.box_colliders.iter().find(|c| c.object == object.id),
@@ -206,6 +210,7 @@ fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 8] {
         particle,
         audio_emitter_hash(scene.audio_emitters.iter().find(|e| e.object == object.id)),
         audio_zone_hash(scene.audio_zones.iter().find(|z| z.object == object.id)),
+        mesh_ray_hash(scene.mesh_ray_colliders.contains(&object.id)),
     ]
 }
 
@@ -275,7 +280,7 @@ impl Scene {
                 objects.get(&member.object).ok_or("Missing prefab object")?,
                 self,
             );
-            count += (0..8)
+            count += (0..9)
                 .filter(|&i| !(member.object == root && i == 1) && hashes[i] != member.baseline[i])
                 .count();
         }
@@ -298,6 +303,7 @@ impl Prefab {
         self.scene.validate_box_colliders()?;
         self.scene.validate_particles()?;
         self.scene.validate_audio()?;
+        self.scene.validate_mesh_ray_colliders()?;
         if self
             .scene
             .objects
@@ -334,6 +340,9 @@ impl Prefab {
             }
             if let Some(zone) = scene.audio_zones.iter().find(|z| z.object == object.id) {
                 result.audio_zones.push(*zone);
+            }
+            if scene.mesh_ray_colliders.contains(&object.id) {
+                result.mesh_ray_colliders.push(object.id);
             }
             if object.id == root {
                 object.parent = None;
@@ -452,6 +461,8 @@ impl Prefab {
                 ..*zone
             });
         }
+        next.mesh_ray_colliders
+            .extend(self.scene.mesh_ray_colliders.iter().map(|id| remap[id]));
         let mut root_id = None;
         for object in &self.scene.objects {
             let mut copy = object.clone();
@@ -468,6 +479,7 @@ impl Prefab {
         next.validate_box_colliders()?;
         next.validate_particles()?;
         next.validate_audio()?;
+        next.validate_mesh_ray_colliders()?;
         *scene = next;
         root_id.ok_or_else(|| "Missing prefab root".into())
     }
@@ -575,10 +587,6 @@ impl Prefab {
             if scene.visual_graph.is_some()
                 || scene.visual_ui.is_some()
                 || scene.cinematic_timeline.is_some()
-                || scene
-                    .mesh_ray_colliders
-                    .iter()
-                    .any(|id| removed_ids.contains(id))
             {
                 return Err("Removed prefab members may have external references -- resolve them before syncing".into());
             }
@@ -627,6 +635,8 @@ impl Prefab {
             .retain(|e| !removed_ids.contains(&e.object));
         next.audio_zones
             .retain(|z| !removed_ids.contains(&z.object));
+        next.mesh_ray_colliders
+            .retain(|id| !removed_ids.contains(id));
         next.prefab_links[link_index]
             .members
             .retain(|m| !removed_ids.contains(&m.object));
@@ -764,6 +774,14 @@ impl Prefab {
                     });
                 }
             }
+            if keep(8) {
+                preserved += 1;
+            } else {
+                next.mesh_ray_colliders.retain(|id| *id != member.object);
+                if self.scene.mesh_ray_colliders.contains(&member.template) {
+                    next.mesh_ray_colliders.push(member.object);
+                }
+            }
             next.prefab_links[link_index].members[member_index].baseline =
                 scene_hashes(template, &self.scene);
         }
@@ -843,6 +861,9 @@ impl Prefab {
                         ..*zone
                     });
                 }
+                if self.scene.mesh_ray_colliders.contains(&template.id) {
+                    next.mesh_ray_colliders.push(id);
+                }
                 next.prefab_links[link_index].members.push(PrefabMember {
                     template: template.id,
                     object: id,
@@ -885,6 +906,7 @@ impl Prefab {
         next.validate_box_colliders()?;
         next.validate_particles()?;
         next.validate_audio()?;
+        next.validate_mesh_ray_colliders()?;
         *scene = next;
         Ok(preserved)
     }
@@ -921,6 +943,7 @@ impl Prefab {
         captured.particle_emitters.clear();
         captured.audio_emitters.clear();
         captured.audio_zones.clear();
+        captured.mesh_ray_colliders.clear();
         for member in &link.members {
             let mut object = (*objects.get(&member.object).ok_or("Missing prefab object")?).clone();
             if member
@@ -969,6 +992,9 @@ impl Prefab {
                     object: member.template,
                     ..*zone
                 });
+            }
+            if scene.mesh_ray_colliders.contains(&member.object) {
+                captured.mesh_ray_colliders.push(member.template);
             }
             object.parent = member.parent;
             if member.object == root {
@@ -1075,10 +1101,10 @@ mod tests {
         let legacy = encoded
             .lines()
             .map(|line| {
-                if line == "gana-scene 50" {
+                if line == "gana-scene 51" {
                     "gana-scene 34"
                 } else if line.starts_with("prefab-member ") {
-                    line.rsplitn(4, ' ').last().unwrap()
+                    line.rsplitn(5, ' ').last().unwrap()
                 } else {
                     line
                 }
@@ -1198,10 +1224,10 @@ mod tests {
         let legacy = encoded
             .lines()
             .map(|line| {
-                if line == "gana-scene 50" {
+                if line == "gana-scene 51" {
                     "gana-scene 49"
                 } else if line.starts_with("prefab-member ") {
-                    line.rsplitn(3, ' ').last().unwrap()
+                    line.rsplitn(4, ' ').last().unwrap()
                 } else {
                     line
                 }
@@ -1210,6 +1236,85 @@ mod tests {
             .join("\n");
         let migrated = scene_io::decode(&legacy).unwrap();
         assert_eq!(migrated.prefab_override_count(root).unwrap(), 0);
+    }
+
+    #[test]
+    fn mesh_ray_prefabs_sync_and_preserve_overrides() {
+        let mut source = Scene {
+            objects: vec![object(1, None, 0.)],
+            ..Default::default()
+        };
+        let mesh = crate::Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let mesh_id = source
+            .add_asset(crate::MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        source.objects[0].mesh = Some(mesh_id);
+        source.mesh_ray_colliders.push(1);
+        let prefab =
+            Prefab::decode(&Prefab::from_scene(&source, 1).unwrap().encode().unwrap()).unwrap();
+        let mut scene = Scene::default();
+        let first = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "ray.prefab".into())
+            .unwrap();
+        let second = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "ray.prefab".into())
+            .unwrap();
+        assert_eq!(scene.mesh_ray_colliders.len(), 2);
+        scene.mesh_ray_colliders.retain(|id| *id != first);
+        assert_eq!(scene.prefab_override_count(first).unwrap(), 1);
+        let updated = prefab.apply_linked(&scene, first).unwrap();
+        updated.sync_linked(&mut scene, second, false).unwrap();
+        assert!(!scene.mesh_ray_colliders.contains(&second));
+        scene.mesh_ray_colliders.push(second);
+        assert_eq!(updated.sync_linked(&mut scene, second, false).unwrap(), 1);
+        assert!(scene.mesh_ray_colliders.contains(&second));
+        updated.sync_linked(&mut scene, second, true).unwrap();
+        assert!(!scene.mesh_ray_colliders.contains(&second));
+        assert_eq!(
+            scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
+    }
+
+    #[test]
+    fn version_50_prefab_members_migrate_without_ray_overrides() {
+        let prefab = Prefab::from_scene(
+            &Scene {
+                objects: vec![object(1, None, 0.)],
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        let mut scene = Scene::default();
+        let root = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "old.prefab".into())
+            .unwrap();
+        let encoded = scene_io::encode(&scene).unwrap();
+        let legacy = encoded
+            .lines()
+            .map(|line| {
+                if line == "gana-scene 51" {
+                    "gana-scene 50"
+                } else if line.starts_with("prefab-member ") {
+                    line.rsplit_once(' ').unwrap().0
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            scene_io::decode(&legacy)
+                .unwrap()
+                .prefab_override_count(root)
+                .unwrap(),
+            0
+        );
     }
 
     #[test]

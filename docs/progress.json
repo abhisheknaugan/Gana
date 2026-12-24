@@ -1060,6 +1060,16 @@
             "evidence": "crates/gana_core/src/prefab.rs#version_49_prefab_members_migrate_with_no_audio_overrides"
           },
           {
+            "name": "Synchronize prefab mesh ray collider overrides",
+            "status": "done",
+            "evidence": "crates/gana_core/src/prefab.rs#mesh_ray_prefabs_sync_and_preserve_overrides"
+          },
+          {
+            "name": "Migrate prefab links without mesh ray collider baselines",
+            "status": "done",
+            "evidence": "crates/gana_core/src/prefab.rs#version_50_prefab_members_migrate_without_ray_overrides"
+          },
+          {
             "name": "File changes refresh linked instances",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#file_changes_sync_linked_instances_and_keep_overrides"
