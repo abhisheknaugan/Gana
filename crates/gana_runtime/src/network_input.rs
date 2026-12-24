@@ -91,6 +91,39 @@ impl PlayerCommand {
     }
 }
 
+/// A command scoped to the input generation assigned by the server.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GeneratedPlayerCommand {
+    pub generation: u64,
+    pub command: PlayerCommand,
+}
+
+impl GeneratedPlayerCommand {
+    pub fn encode(self) -> Result<Vec<u8>, String> {
+        if self.generation == 0 {
+            return Err("Invalid input generation".into());
+        }
+        let mut bytes = b"GPC2".to_vec();
+        bytes.extend(self.generation.to_le_bytes());
+        bytes.extend(self.command.encode()?);
+        Ok(bytes)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() != 37 || &bytes[..4] != b"GPC2" {
+            return Err("Invalid generated player command".into());
+        }
+        let command = Self {
+            generation: u64::from_le_bytes(bytes[4..12].try_into().unwrap()),
+            command: PlayerCommand::decode(&bytes[12..])?,
+        };
+        if command.generation == 0 {
+            return Err("Invalid input generation".into());
+        }
+        Ok(command)
+    }
+}
+
 /// Keeps the newest input per client. Edges survive until the next server tick.
 #[derive(Clone)]
 pub struct InputInbox {
@@ -156,6 +189,32 @@ impl InputInbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn generated_commands_validate_generation_and_payload() {
+        let command = GeneratedPlayerCommand {
+            generation: 3,
+            command: PlayerCommand {
+                input: NetworkInput {
+                    sequence: 7,
+                    frame: InputFrame::default(),
+                },
+                yaw: 0.,
+                pitch: 0.,
+            },
+        };
+        let bytes = command.encode().unwrap();
+        assert_eq!(GeneratedPlayerCommand::decode(&bytes).unwrap(), command);
+        assert!(GeneratedPlayerCommand {
+            generation: 0,
+            ..command
+        }
+        .encode()
+        .is_err());
+        let mut invalid = bytes;
+        invalid[4..12].fill(0);
+        assert!(GeneratedPlayerCommand::decode(&invalid).is_err());
+        assert!(GeneratedPlayerCommand::decode(&invalid[..36]).is_err());
+    }
     #[test]
     fn input_codec_and_inbox_bound_replay_and_held_movement() {
         let input = NetworkInput {

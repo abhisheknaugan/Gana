@@ -1,7 +1,7 @@
 use crate::{
-    Character, DatagramPeer, DatagramSocket, Delivery, InputFrame, NetworkInput, NetworkStats,
-    PlayerCommand, PlayerPrediction, PlayerRespawnEvent, PlayerSnapshot, RemotePlayerBatch,
-    RemotePlayerSample, RemoteRoster, RemoteRosterEvent,
+    Character, DatagramPeer, DatagramSocket, Delivery, GeneratedPlayerCommand, InputFrame,
+    NetworkInput, NetworkStats, PlayerCommand, PlayerPrediction, PlayerRespawnEvent,
+    PlayerSnapshot, RemotePlayerBatch, RemotePlayerSample, RemoteRoster, RemoteRosterEvent,
 };
 use std::net::SocketAddr;
 
@@ -26,6 +26,7 @@ pub struct MultiplayerClient {
     last_snapshot_tick: u64,
     keepalive_interval: f64,
     last_send: Option<f64>,
+    input_generation: u64,
 }
 
 impl MultiplayerClient {
@@ -44,6 +45,7 @@ impl MultiplayerClient {
             last_snapshot_tick: 0,
             keepalive_interval: 1.,
             last_send: None,
+            input_generation: 0,
         })
     }
 
@@ -70,7 +72,16 @@ impl MultiplayerClient {
 
     /// Queue a best-effort command. Sequence numbers are assigned by the caller.
     pub fn send_command(&mut self, command: PlayerCommand) -> Result<(), String> {
-        self.transport.queue_unreliable(&command.encode()?)
+        let bytes = if self.input_generation == 0 {
+            command.encode()?
+        } else {
+            GeneratedPlayerCommand {
+                generation: self.input_generation,
+                command,
+            }
+            .encode()?
+        };
+        self.transport.queue_unreliable(&bytes)
     }
 
     /// Predict a quantized input and queue its matching command atomically.
@@ -121,6 +132,12 @@ impl MultiplayerClient {
                 let accepted = match delivery {
                     Delivery::Reliable(data) if data.starts_with(b"GPE1") => {
                         PlayerRespawnEvent::decode(&data).and_then(|event| {
+                            if event.owner {
+                                if event.input_generation < self.input_generation {
+                                    return Ok(0);
+                                }
+                                self.input_generation = event.input_generation;
+                            }
                             let updated = self.roster.snap(
                                 event.snapshot.tick,
                                 RemotePlayerSample::from_snapshot(event.player, event.snapshot),
@@ -179,6 +196,76 @@ mod tests {
     use crate::{InputFrame, MultiplayerServer, NetworkInput, PlayerId, SessionSettings};
     use gana_core::Scene;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn respawn_fences_queued_old_commands_and_accepts_new_generation() {
+        let mut server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &Scene::default(),
+            &[],
+            SessionSettings::default(),
+            3,
+        )
+        .unwrap();
+        let mut client = MultiplayerClient::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            server.local_addr().unwrap(),
+            51,
+            4,
+            0.1,
+        )
+        .unwrap();
+        let player = match server
+            .admit_authenticated(1, client.local_addr().unwrap(), 51, [0.; 3], 0.)
+            .unwrap()
+        {
+            crate::SessionEvent::Joined(key) => key.player,
+            _ => panic!("expected new player"),
+        };
+        let command = |sequence| PlayerCommand {
+            input: NetworkInput {
+                sequence,
+                frame: InputFrame::default(),
+            },
+            yaw: 0.,
+            pitch: 0.,
+        };
+        client.send_command(command(1)).unwrap();
+        server.respawn_player(player, [20., 0., 0.]).unwrap();
+        server.tick().unwrap();
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(5);
+        let mut rejected = 0;
+        let mut notified = false;
+        while rejected == 0 || !notified {
+            assert!(Instant::now() < deadline);
+            let now = start.elapsed().as_secs_f64();
+            let poll = client.poll(now).unwrap();
+            notified |= poll
+                .respawns
+                .iter()
+                .any(|event| event.owner && event.input_generation == 1);
+            rejected += server.poll(now).unwrap().rejected_commands;
+            std::thread::yield_now();
+        }
+        client.send_command(command(2)).unwrap();
+        loop {
+            assert!(Instant::now() < deadline);
+            let now = start.elapsed().as_secs_f64();
+            client.poll(now).unwrap();
+            assert_eq!(server.poll(now).unwrap().rejected_commands, 0);
+            let tick = server.tick().unwrap();
+            if tick
+                .world
+                .players
+                .iter()
+                .any(|(id, snapshot)| *id == player && snapshot.processed_input == 2)
+            {
+                break;
+            }
+            std::thread::yield_now();
+        }
+    }
 
     #[test]
     fn respawn_notice_reaches_owner_and_interested_remote_client() {
@@ -254,10 +341,13 @@ mod tests {
         }
         let owner_event = owner_event.unwrap();
         assert_eq!(owner_event.player, player);
+        assert!(owner_event.owner);
         let mut prediction = PlayerPrediction::new(Character::new([0.; 3]).unwrap(), 4).unwrap();
         prediction.snap(owner_event.snapshot).unwrap();
         assert_eq!(prediction.character().position[0], 50.);
-        assert_eq!(remote_event.unwrap().snapshot.position[0], 50.);
+        let remote_event = remote_event.unwrap();
+        assert!(!remote_event.owner);
+        assert_eq!(remote_event.snapshot.position[0], 50.);
         assert_eq!(
             observer
                 .roster()

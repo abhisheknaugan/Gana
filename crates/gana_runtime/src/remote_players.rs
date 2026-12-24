@@ -8,26 +8,32 @@ pub const MAX_REMOTE_SAMPLES: usize = 40;
 pub struct PlayerRespawnEvent {
     pub player: PlayerId,
     pub snapshot: PlayerSnapshot,
+    pub input_generation: u64,
+    pub owner: bool,
 }
 
 impl PlayerRespawnEvent {
     pub fn encode(self) -> Result<Vec<u8>, String> {
-        if self.player.0 == 0 {
+        if self.player.0 == 0 || self.input_generation == 0 {
             return Err("Invalid respawn player".into());
         }
         let mut bytes = b"GPE1".to_vec();
         bytes.extend(self.player.0.to_le_bytes());
+        bytes.extend(self.input_generation.to_le_bytes());
+        bytes.push(u8::from(self.owner));
         bytes.extend(self.snapshot.encode()?);
         Ok(bytes)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() != 49 || &bytes[..4] != b"GPE1" {
+        if bytes.len() != 58 || &bytes[..4] != b"GPE1" || bytes[20] > 1 {
             return Err("Invalid respawn packet".into());
         }
         let event = Self {
             player: PlayerId(u64::from_le_bytes(bytes[4..12].try_into().unwrap())),
-            snapshot: PlayerSnapshot::decode(&bytes[12..])?,
+            input_generation: u64::from_le_bytes(bytes[12..20].try_into().unwrap()),
+            owner: bytes[20] != 0,
+            snapshot: PlayerSnapshot::decode(&bytes[21..])?,
         };
         event.encode()?;
         Ok(event)
@@ -394,6 +400,8 @@ mod tests {
     fn respawn_event_round_trips_and_rejects_invalid_packets() {
         let event = PlayerRespawnEvent {
             player: PlayerId(7),
+            input_generation: 1,
+            owner: true,
             snapshot: PlayerSnapshot {
                 tick: 12,
                 processed_input: 4,
@@ -404,7 +412,7 @@ mod tests {
         };
         let bytes = event.encode().unwrap();
         assert_eq!(PlayerRespawnEvent::decode(&bytes).unwrap(), event);
-        assert!(PlayerRespawnEvent::decode(&bytes[..48]).is_err());
+        assert!(PlayerRespawnEvent::decode(&bytes[..57]).is_err());
         assert!(PlayerRespawnEvent {
             player: PlayerId(0),
             ..event

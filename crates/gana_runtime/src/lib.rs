@@ -241,7 +241,7 @@ pub use navigation::{
 };
 pub use navigation_behavior_host::NavigationBehaviorHost;
 pub use network_debug::NetworkStats;
-pub use network_input::{InputInbox, NetworkInput, PlayerCommand};
+pub use network_input::{GeneratedPlayerCommand, InputInbox, NetworkInput, PlayerCommand};
 pub use network_session::{ConnectionKey, PlayerId, SessionEvent, SessionHost, SessionSettings};
 pub use particles::{EmitterSettings, ParticleEmitter, ParticleInstance, ParticleStep};
 pub use perception::{

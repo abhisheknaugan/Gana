@@ -1,7 +1,7 @@
 use crate::{
-    BoxCollider, ConnectionKey, Delivery, MultiplayerWorld, PlayerCommand, PlayerId,
-    PlayerRespawnEvent, PlayerSnapshot, RemotePlayerBatch, RemotePlayerSample, RemoteRosterEvent,
-    ServerPeers, SessionEvent, SessionSettings, WorldStep, MAX_REMOTE_SAMPLES,
+    BoxCollider, ConnectionKey, Delivery, GeneratedPlayerCommand, MultiplayerWorld, PlayerCommand,
+    PlayerId, PlayerRespawnEvent, PlayerSnapshot, RemotePlayerBatch, RemotePlayerSample,
+    RemoteRosterEvent, ServerPeers, SessionEvent, SessionSettings, WorldStep, MAX_REMOTE_SAMPLES,
 };
 use gana_core::Scene;
 use std::{
@@ -73,6 +73,8 @@ pub struct MultiplayerServer {
     rosters: BTreeMap<PlayerId, BTreeSet<PlayerId>>,
     respawns: BTreeSet<PlayerId>,
     respawn_notices: BTreeMap<(PlayerId, PlayerId), PlayerRespawnEvent>,
+    input_generations: BTreeMap<PlayerId, u64>,
+    sync_generations: BTreeSet<PlayerId>,
 }
 impl MultiplayerServer {
     pub fn bind(
@@ -90,6 +92,8 @@ impl MultiplayerServer {
             rosters: BTreeMap::new(),
             respawns: BTreeSet::new(),
             respawn_notices: BTreeMap::new(),
+            input_generations: BTreeMap::new(),
+            sync_generations: BTreeSet::new(),
         })
     }
     pub fn local_addr(&self) -> Result<SocketAddr, String> {
@@ -122,6 +126,8 @@ impl MultiplayerServer {
 
     fn forget_respawn(&mut self, player: PlayerId) {
         self.respawns.remove(&player);
+        self.input_generations.remove(&player);
+        self.sync_generations.remove(&player);
         self.respawn_notices
             .retain(|(recipient, target), _| *recipient != player && *target != player);
     }
@@ -134,7 +140,14 @@ impl MultiplayerServer {
     /// Respawn in the authoritative world. Reliable notices are queued after
     /// the next tick for the player and currently interested peers.
     pub fn respawn_player(&mut self, player: PlayerId, position: [f32; 3]) -> Result<(), String> {
+        let generation = self
+            .input_generations
+            .get(&player)
+            .ok_or("Unknown world player")?
+            .checked_add(1)
+            .ok_or("Input generation exhausted")?;
         self.world.respawn(player, position)?;
+        self.input_generations.insert(player, generation);
         self.latest.remove(&player);
         self.respawns.insert(player);
         Ok(())
@@ -152,6 +165,10 @@ impl MultiplayerServer {
             let Some(key) = key.filter(|_| interested) else {
                 delivered.push((recipient, player));
                 continue;
+            };
+            let event = PlayerRespawnEvent {
+                owner: recipient == player,
+                ..*event
             };
             if self.peers.queue_reliable(key, &event.encode()?).is_ok() {
                 delivered.push((recipient, player));
@@ -179,9 +196,19 @@ impl MultiplayerServer {
         let key = match event {
             SessionEvent::Joined(key) => {
                 self.world.join(key.player, spawn)?;
+                self.input_generations.insert(key.player, 0);
                 key
             }
-            SessionEvent::Reconnected(key) => key,
+            SessionEvent::Reconnected(key) => {
+                if self
+                    .input_generations
+                    .get(&key.player)
+                    .is_some_and(|&generation| generation > 0)
+                {
+                    self.sync_generations.insert(key.player);
+                }
+                key
+            }
             _ => unreachable!(),
         };
         self.connections.insert(key.player, key);
@@ -219,8 +246,19 @@ impl MultiplayerServer {
             let data = match delivery {
                 Delivery::Reliable(data) | Delivery::Unreliable(data) => data,
             };
-            if PlayerCommand::decode(&data)
-                .and_then(|command| self.world.receive_command(key.player, command))
+            let command = if data.starts_with(b"GPC2") {
+                GeneratedPlayerCommand::decode(&data)
+                    .map(|command| (command.generation, command.command))
+            } else {
+                PlayerCommand::decode(&data).map(|command| (0, command))
+            };
+            if command
+                .and_then(|(generation, command)| {
+                    if self.input_generations.get(&key.player) != Some(&generation) {
+                        return Err("Stale input generation".into());
+                    }
+                    self.world.receive_command(key.player, command)
+                })
                 .is_err()
             {
                 rejected_commands += 1;
@@ -239,7 +277,12 @@ impl MultiplayerServer {
         self.latest = world.players.iter().copied().collect();
         for player in std::mem::take(&mut self.respawns) {
             if let Some(&snapshot) = self.latest.get(&player) {
-                let event = PlayerRespawnEvent { player, snapshot };
+                let event = PlayerRespawnEvent {
+                    player,
+                    snapshot,
+                    input_generation: self.input_generations[&player],
+                    owner: false,
+                };
                 if self.connections.contains_key(&player) {
                     self.respawn_notices.insert((player, player), event);
                 }
@@ -248,6 +291,19 @@ impl MultiplayerServer {
                         self.respawn_notices.insert((recipient, player), event);
                     }
                 }
+            }
+        }
+        for player in std::mem::take(&mut self.sync_generations) {
+            if let Some(&snapshot) = self.latest.get(&player) {
+                self.respawn_notices.insert(
+                    (player, player),
+                    PlayerRespawnEvent {
+                        player,
+                        snapshot,
+                        input_generation: self.input_generations[&player],
+                        owner: true,
+                    },
+                );
             }
         }
         self.flush_respawn_notices()?;
@@ -356,6 +412,93 @@ mod tests {
     use super::*;
     use crate::{DatagramPeer, DatagramSocket, InputFrame, NetworkInput, PlayerSnapshot};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn reconnect_resynchronizes_input_generation() {
+        let mut server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &Scene::default(),
+            &[],
+            SessionSettings {
+                capacity: 2,
+                timeout: 1.,
+                reconnect_grace: 5.,
+            },
+            3,
+        )
+        .unwrap();
+        let socket = DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = socket.local_addr().unwrap();
+        let SessionEvent::Joined(key) = server
+            .admit_authenticated(1, address, 11, [0.; 3], 0.)
+            .unwrap()
+        else {
+            panic!()
+        };
+        server.respawn_player(key.player, [20., 0., 0.]).unwrap();
+        server.tick().unwrap();
+        assert_eq!(
+            server.poll(1.1).unwrap().events,
+            [SessionEvent::Disconnected(key.player)]
+        );
+        assert!(matches!(
+            server
+                .admit_authenticated(1, address, 12, [0.; 3], 1.2)
+                .unwrap(),
+            SessionEvent::Reconnected(_)
+        ));
+        server.tick().unwrap();
+        let mut peer = DatagramPeer::new(12).unwrap();
+        let mut buffer = [0u8; 2048];
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut notice = None;
+        while notice.is_none() {
+            assert!(Instant::now() < deadline);
+            server.poll(1.2).unwrap();
+            while let Some((size, _)) = socket.receive(&mut buffer).unwrap() {
+                for delivery in peer.receive(&buffer[..size], 1.2).unwrap() {
+                    if let Delivery::Reliable(data) = delivery {
+                        if data.starts_with(b"GPE1") {
+                            notice = Some(PlayerRespawnEvent::decode(&data).unwrap());
+                        }
+                    }
+                }
+            }
+            while let Some(packet) = peer.poll_send(1.2).unwrap() {
+                socket.send(&packet, server.local_addr().unwrap()).unwrap();
+            }
+            std::thread::yield_now();
+        }
+        let notice = notice.unwrap();
+        assert!(notice.owner);
+        assert_eq!(notice.input_generation, 1);
+        let command = GeneratedPlayerCommand {
+            generation: 1,
+            command: PlayerCommand {
+                input: NetworkInput {
+                    sequence: 1,
+                    frame: InputFrame::default(),
+                },
+                yaw: 0.,
+                pitch: 0.,
+            },
+        };
+        peer.queue_unreliable(&command.encode().unwrap()).unwrap();
+        socket
+            .send(
+                &peer.poll_send(1.2).unwrap().unwrap(),
+                server.local_addr().unwrap(),
+            )
+            .unwrap();
+        loop {
+            assert!(Instant::now() < deadline);
+            assert_eq!(server.poll(1.2).unwrap().rejected_commands, 0);
+            if server.tick().unwrap().world.players[0].1.processed_input == 1 {
+                break;
+            }
+            std::thread::yield_now();
+        }
+    }
 
     #[test]
     fn respawn_notice_retries_when_reliable_queue_is_full() {
