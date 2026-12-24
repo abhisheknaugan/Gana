@@ -241,6 +241,8 @@ extern "system" {
     pub fn glEnable(cap: u32);
     pub fn glDisable(cap: u32);
     pub fn glIsEnabled(cap: u32) -> u8;
+    pub fn glGetBooleanv(name: u32, value: *mut u8);
+    pub fn glColorMask(r: u8, g: u8, b: u8, a: u8);
     pub fn glMatrixMode(mode: u32);
     pub fn glLoadIdentity();
     pub fn glMultMatrixf(matrix: *const f32);

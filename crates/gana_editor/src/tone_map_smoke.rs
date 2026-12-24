@@ -106,6 +106,52 @@ unsafe fn sentinel_program() -> Result<u32, String> {
     Ok(program)
 }
 
+unsafe fn srgb_output() -> Result<(u32, u32), String> {
+    type Gen = unsafe extern "system" fn(i32, *mut u32);
+    type Bind = unsafe extern "system" fn(u32, u32);
+    type Attach = unsafe extern "system" fn(u32, u32, u32, u32, i32);
+    type Check = unsafe extern "system" fn(u32) -> u32;
+    let gen_framebuffers = unsafe { load::<Gen>(b"glGenFramebuffers\0")? };
+    let bind_framebuffer = unsafe { load::<Bind>(b"glBindFramebuffer\0")? };
+    let attach_texture = unsafe { load::<Attach>(b"glFramebufferTexture2D\0")? };
+    let check = unsafe { load::<Check>(b"glCheckFramebufferStatus\0")? };
+    let mut framebuffer = 0;
+    let mut texture = 0;
+    let (mut previous_framebuffer, mut previous_texture) = (0, 0);
+    unsafe {
+        crate::native::glGetIntegerv(0x8ca6, &mut previous_framebuffer);
+        crate::native::glGetIntegerv(0x8069, &mut previous_texture);
+        gen_framebuffers(1, &mut framebuffer);
+        crate::native::glGenTextures(1, &mut texture);
+        crate::native::glBindTexture(0x0de1, texture);
+        crate::native::glTexImage2D(0x0de1, 0, 0x8c43, 8, 8, 0, 0x1908, 0x1401, std::ptr::null());
+        crate::native::glTexParameteri(0x0de1, 0x2801, 0x2601);
+        crate::native::glTexParameteri(0x0de1, 0x2800, 0x2601);
+        bind_framebuffer(0x8d40, framebuffer);
+        attach_texture(0x8d40, 0x8ce0, 0x0de1, texture, 0);
+    }
+    let status = unsafe { check(0x8d40) };
+    let error = unsafe { crate::native::glGetError() };
+    unsafe {
+        bind_framebuffer(0x8d40, previous_framebuffer as u32);
+        crate::native::glBindTexture(0x0de1, previous_texture as u32);
+    }
+    if framebuffer == 0 || texture == 0 || status != 0x8cd5 || error != 0 {
+        unsafe {
+            let delete: unsafe extern "system" fn(i32, *const u32) =
+                load::<unsafe extern "system" fn(i32, *const u32)>(b"glDeleteFramebuffers\0")?;
+            if framebuffer != 0 {
+                delete(1, &framebuffer);
+            }
+            crate::native::glDeleteTextures(1, &texture);
+        }
+        return Err(format!(
+            "sRGB output framebuffer incomplete (status 0x{status:04x}, GL error 0x{error:04x})"
+        ));
+    }
+    Ok((framebuffer, texture))
+}
+
 unsafe fn apis() -> Result<(GlHdrTargetApi, GlToneMapApi), String> {
     type Gen = unsafe extern "system" fn(i32, *mut u32);
     type Delete = unsafe extern "system" fn(i32, *const u32);
@@ -187,6 +233,8 @@ unsafe fn apis() -> Result<(GlHdrTargetApi, GlToneMapApi), String> {
         enable: crate::native::glEnable,
         disable: crate::native::glDisable,
         get_integer_v: crate::native::glGetIntegerv,
+        get_boolean_v: crate::native::glGetBooleanv,
+        color_mask: crate::native::glColorMask,
     };
     Ok((target, mapper))
 }
@@ -205,6 +253,9 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     let mut target = unsafe { GlHdrTarget::new(target_api, 1024 * 1024) };
     target.resize(8, 8)?;
     let mapper = unsafe { GlToneMapper::new(mapper_api)? };
+    let (srgb_framebuffer, srgb_texture) = unsafe { srgb_output()? };
+    type BindFramebuffer = unsafe extern "system" fn(u32, u32);
+    let bind_framebuffer = unsafe { load::<BindFramebuffer>(b"glBindFramebuffer\0")? };
     type GenNames = unsafe extern "system" fn(i32, *mut u32);
     type BindName = unsafe extern "system" fn(u32);
     type DeleteNames = unsafe extern "system" fn(i32, *const u32);
@@ -220,10 +271,13 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     let mut sentinel_texture = 0;
     let (mut original_active_texture, mut original_vao, mut original_texture, mut original_program) =
         (0, 0, 0, 0);
+    let mut original_color_mask = [0; 4];
+    let original_srgb_enabled = unsafe { crate::native::glIsEnabled(0x8db9) };
     unsafe {
         crate::native::glGetIntegerv(0x84e0, &mut original_active_texture);
         crate::native::glGetIntegerv(0x85b5, &mut original_vao);
         crate::native::glGetIntegerv(0x8b8d, &mut original_program);
+        crate::native::glGetBooleanv(0x0c23, original_color_mask.as_mut_ptr());
         active_texture(0x84c0);
         crate::native::glGetIntegerv(0x8069, &mut original_texture);
         gen_vaos(1, &mut sentinel_vao);
@@ -242,10 +296,10 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     let pixel_x = width / 2;
     let pixel_y = height / 2;
     let cases = [
-        ([4.0_f32, 1.5, 0.4], 0.0, true),
-        ([0.15_f32, 0.35, 0.7], 0.0, true),
-        ([0.15_f32, 0.35, 0.7], 1.0, true),
-        ([0.15_f32, 0.35, 0.7], 1.0, false),
+        ([4.0_f32, 1.5, 0.4], 0.0, true, false),
+        ([0.15_f32, 0.35, 0.7], 0.0, true, false),
+        ([0.15_f32, 0.35, 0.7], 1.0, true, false),
+        ([0.15_f32, 0.35, 0.7], 1.0, false, true),
     ];
     let mut results = Vec::new();
     let sample_points = [
@@ -261,8 +315,11 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
         [0.02_f32, 0.03, 0.15],
         [1.4_f32, 0.65, 0.2],
     ];
-    for (case_index, (hdr, exposure, encode_srgb)) in cases.into_iter().enumerate() {
+    for (case_index, (hdr, exposure, encode_srgb, use_srgb_framebuffer)) in
+        cases.into_iter().enumerate()
+    {
         target.begin()?;
+        unsafe { crate::native::glColorMask(1, 1, 1, 1) };
         if case_index == 0 {
             unsafe { crate::native::glEnable(0x0c11) };
             for (index, rgb) in quadrants.into_iter().enumerate() {
@@ -278,17 +335,49 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
             unsafe { clear_buffer(0x1800, 0, clear.as_ptr()) };
         }
         target.end([width as u32, height as u32])?;
+        let output_size = if use_srgb_framebuffer {
+            unsafe {
+                bind_framebuffer(0x8d40, srgb_framebuffer);
+                crate::native::glViewport(0, 0, 8, 8);
+                crate::native::glEnable(0x8db9);
+            }
+            [8, 8]
+        } else {
+            unsafe {
+                bind_framebuffer(0x8d40, 0);
+                crate::native::glViewport(0, 0, width, height);
+                crate::native::glDisable(0x8db9);
+            }
+            [width, height]
+        };
+        let points = [
+            (1, 1),
+            (output_size[0] - 2, 1),
+            (1, output_size[1] - 2),
+            (output_size[0] - 2, output_size[1] - 2),
+            (output_size[0] / 2, output_size[1] / 2),
+        ];
         let tone = ToneMapper::new(exposure)?;
         unsafe {
             crate::native::glEnable(0x0b71);
             crate::native::glEnable(0x0be2);
             crate::native::glEnable(0x0c11);
+            crate::native::glEnable(0x0b90);
+            crate::native::glEnable(0x0b44);
+            crate::native::glEnable(0x8c89);
+            crate::native::glColorMask(0, 1, 0, 1);
         }
         mapper.composite(&target, tone, encode_srgb)?;
+        let mut mask_after = [0; 4];
         let restored = unsafe {
+            crate::native::glGetBooleanv(0x0c23, mask_after.as_mut_ptr());
             crate::native::glIsEnabled(0x0b71) != 0
                 && crate::native::glIsEnabled(0x0be2) != 0
                 && crate::native::glIsEnabled(0x0c11) != 0
+                && crate::native::glIsEnabled(0x0b90) != 0
+                && crate::native::glIsEnabled(0x0b44) != 0
+                && crate::native::glIsEnabled(0x8c89) != 0
+                && mask_after == [0, 1, 0, 1]
         };
         let mut active_after = 0;
         let mut vao_after = 0;
@@ -311,6 +400,10 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
             crate::native::glDisable(0x0b71);
             crate::native::glDisable(0x0be2);
             crate::native::glDisable(0x0c11);
+            crate::native::glDisable(0x0b90);
+            crate::native::glDisable(0x0b44);
+            crate::native::glDisable(0x8c89);
+            crate::native::glColorMask(1, 1, 1, 1);
         }
         unsafe { glFinish() };
         let point_count = if case_index == 0 {
@@ -319,7 +412,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
             sample_points.len()
         };
         let mut pixels = Vec::with_capacity(point_count);
-        for &(x, y) in sample_points.iter().take(point_count) {
+        for &(x, y) in points.iter().take(point_count) {
             let mut pixel = [0_u8; 4];
             unsafe {
                 glReadPixels(x, y, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
@@ -331,10 +424,11 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
         } else {
             vec![hdr; point_count]
         };
+        let output_srgb = encode_srgb || use_srgb_framebuffer;
         let expected: Vec<[f32; 3]> = colors
             .into_iter()
             .map(|color| {
-                if encode_srgb {
+                if output_srgb {
                     tone.map_srgb(color)
                 } else {
                     tone.map_linear(color)
@@ -356,7 +450,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
         let matches = matched == point_count;
         let pixel = pixels.last().copied().unwrap_or_default();
         println!(
-            "Runtime GPU tone-map -- exposure {exposure:+.1} EV, sRGB encoding {encode_srgb}, {matched}/{point_count} spatial pixels, sample {pixel:?}, GL error 0x{error:04x}"
+            "Runtime GPU tone-map -- exposure {exposure:+.1} EV, shader sRGB {encode_srgb}, sRGB framebuffer {use_srgb_framebuffer}, {matched}/{point_count} spatial pixels, sample {pixel:?}, GL error 0x{error:04x}"
         );
         if error != 0 || !matches || !restored {
             return Err("Runtime GPU tone-map output or GL state differs from reference".into());
@@ -366,10 +460,26 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     if results[1] == results[2] {
         return Err("Runtime GPU tone-map exposure did not change the display pixel".into());
     }
-    if results[2][..3] == results[3][..3] {
-        return Err("Runtime GPU tone-map sRGB and linear outputs were indistinguishable".into());
+    if results[2][..3] != results[3][..3] {
+        return Err("Runtime GPU and framebuffer sRGB outputs did not match".into());
     }
     unsafe {
+        bind_framebuffer(0x8d40, 0);
+        if original_srgb_enabled != 0 {
+            crate::native::glEnable(0x8db9);
+        } else {
+            crate::native::glDisable(0x8db9);
+        }
+        crate::native::glColorMask(
+            original_color_mask[0],
+            original_color_mask[1],
+            original_color_mask[2],
+            original_color_mask[3],
+        );
+        crate::native::glDeleteTextures(1, &srgb_texture);
+        let delete_framebuffer: unsafe extern "system" fn(i32, *const u32) =
+            load::<unsafe extern "system" fn(i32, *const u32)>(b"glDeleteFramebuffers\0")?;
+        delete_framebuffer(1, &srgb_framebuffer);
         active_texture(0x84c0);
         crate::native::glBindTexture(0x0de1, original_texture as u32);
         active_texture(original_active_texture as u32);

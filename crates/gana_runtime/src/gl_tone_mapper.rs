@@ -15,6 +15,8 @@ pub struct GlToneMapApi {
     pub enable: unsafe extern "system" fn(u32),
     pub disable: unsafe extern "system" fn(u32),
     pub get_integer_v: unsafe extern "system" fn(u32, *mut i32),
+    pub get_boolean_v: unsafe extern "system" fn(u32, *mut u8),
+    pub color_mask: unsafe extern "system" fn(u8, u8, u8, u8),
 }
 
 pub struct GlToneMapper {
@@ -78,7 +80,8 @@ impl GlToneMapper {
     /// Composite into the currently bound output framebuffer and viewport.
     /// Call GlHdrTarget::end first. Set encode_srgb false when framebuffer
     /// sRGB conversion is enabled. Restores the prior program, VAO, active
-    /// texture, unit-zero texture binding and depth, blend and scissor enables.
+    /// texture, unit-zero texture binding, color mask and depth, blend,
+    /// scissor, stencil, cull and rasterizer-discard enables.
     pub fn composite(
         &self,
         target: &GlHdrTarget,
@@ -92,8 +95,9 @@ impl GlToneMapper {
         if error != 0 {
             return Err(format!("Pending OpenGL error 0x{error:04x}"));
         }
-        let states = [0x0b71, 0x0be2, 0x0c11];
-        let mut enabled = [0; 3];
+        let states = [0x0b71, 0x0be2, 0x0c11, 0x0b90, 0x0b44, 0x8c89];
+        let mut enabled = [0; 6];
+        let mut color_mask = [0; 4];
         let mut active_texture = 0;
         let mut texture_zero_binding = 0;
         let mut previous_program = 0;
@@ -104,6 +108,8 @@ impl GlToneMapper {
             (self.api.get_integer_v)(0x85b5, &mut previous_vao);
             (self.api.active_texture)(0x84c0);
             (self.api.get_integer_v)(0x8069, &mut texture_zero_binding);
+            (self.api.get_boolean_v)(0x0c23, color_mask.as_mut_ptr());
+            (self.api.color_mask)(1, 1, 1, 1);
             for (i, state) in states.into_iter().enumerate() {
                 enabled[i] = (self.api.is_enabled)(state);
                 (self.api.disable)(state);
@@ -119,6 +125,7 @@ impl GlToneMapper {
             (self.api.bind_texture)(0x0de1, texture_zero_binding as u32);
             (self.api.program.use_program)(previous_program as u32);
             (self.api.active_texture)(active_texture as u32);
+            (self.api.color_mask)(color_mask[0], color_mask[1], color_mask[2], color_mask[3]);
             for (i, state) in states.into_iter().enumerate() {
                 if enabled[i] != 0 {
                     (self.api.enable)(state);
