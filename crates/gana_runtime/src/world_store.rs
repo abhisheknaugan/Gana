@@ -169,7 +169,9 @@ impl WorldCellStore {
         if cancelled() {
             return Err("World cell load cancelled".into());
         }
-        if let Some(mut load) = self.bundle_load(cell)? {
+        if self.is_bundle(cell)? {
+            let mut load =
+                scene_io::BundleSceneLoad::open_cancellable(&self.bundle_path(cell), cancelled)?;
             loop {
                 if cancelled() {
                     return Err("World cell load cancelled".into());
@@ -205,7 +207,10 @@ impl WorldCellStore {
     }
 
     pub fn loader(self, capacity: usize) -> Result<WorldLoader<Scene>, String> {
-        WorldLoader::new(capacity, move |request| self.load(request.cell))
+        WorldLoader::new_cancellable(capacity, move |request, cancelled| {
+            self.load_with_size_cancellable(request.cell, cancelled)
+                .map(|(scene, _)| scene)
+        })
     }
 }
 

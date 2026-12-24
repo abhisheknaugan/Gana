@@ -39,6 +39,11 @@ impl<T: Send + 'static> WorldLoader<T> {
         self.pending.len()
     }
 
+    /// Cancelled work occupies a slot until its result has been polled.
+    pub fn has_capacity(&self) -> bool {
+        self.pending.len() < self.capacity
+    }
+
     pub fn new(
         capacity: usize,
         mut load: impl FnMut(StreamRequest) -> Result<T, String> + Send + 'static,

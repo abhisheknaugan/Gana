@@ -13,6 +13,8 @@ pub struct WorldStreamMetrics {
     pub failed: u64,
     /// Decoded load results rejected before installation by a budget.
     pub budget_rejected: u64,
+    /// Requests postponed until cancelled or completed work releases a slot.
+    pub deferred_loads: u64,
     pub latency_samples: usize,
     pub latency_p50: Duration,
     pub latency_p95: Duration,
@@ -51,6 +53,10 @@ impl StreamMetrics {
             .totals
             .budget_rejected
             .saturating_add(update.budget_rejected.len() as u64);
+        self.totals.deferred_loads = self
+            .totals
+            .deferred_loads
+            .saturating_add(update.deferred_loads.len() as u64);
         for &(_, latency) in &update.load_latencies {
             if self.latencies.len() == LATENCY_SAMPLES {
                 self.latencies.pop_front();

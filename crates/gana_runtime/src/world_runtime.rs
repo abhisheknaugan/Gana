@@ -15,6 +15,8 @@ pub struct WorldUpdate {
     pub loaded: Vec<CellCoord>,
     pub unloaded: Vec<CellCoord>,
     pub failed: Vec<(CellCoord, String)>,
+    /// Loads postponed while the worker still owns all request slots.
+    pub deferred_loads: Vec<CellCoord>,
     /// Decoded cells that could not be installed within the current budgets.
     pub budget_rejected: Vec<CellCoord>,
     /// Time from submission through installation for each loaded cell.
@@ -457,6 +459,11 @@ impl StreamedWorld {
         for request in plan.requests {
             match request.action {
                 StreamAction::Load => {
+                    if !self.loader.has_capacity() {
+                        self.streamer.complete(request, false);
+                        update.deferred_loads.push(request.cell);
+                        continue;
+                    }
                     let submitted = Instant::now();
                     if let Err(error) = self.loader.submit(request) {
                         self.streamer.complete(request, false);
@@ -495,6 +502,80 @@ mod tests {
     use super::*;
     use gana_core::{SceneObject, Transform};
     use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn cancelled_worker_slot_defers_new_cell_without_reporting_failure() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-deferred-world-{nonce}"));
+        let scene = Scene {
+            objects: [1., 11.]
+                .into_iter()
+                .enumerate()
+                .map(|(i, x)| SceneObject {
+                    id: i as u64 + 1,
+                    parent: None,
+                    mesh: None,
+                    material: None,
+                    name: "Cell".into(),
+                    transform: Transform {
+                        position: [x, 0., 1.],
+                        ..Default::default()
+                    },
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let bundle = WorldBundle::export_new(&root, &scene, 10.).unwrap();
+        let store = bundle.store.clone();
+        let mut world = StreamedWorld::new(
+            bundle,
+            StreamConfig {
+                load_distance: 1.,
+                unload_distance: 2.,
+                max_resident: 1,
+                max_in_flight: 1,
+            },
+        )
+        .unwrap();
+        let (started, wait_start) = std::sync::mpsc::channel();
+        let (release, wait_release) = std::sync::mpsc::channel();
+        let mut first = true;
+        world.loader = WorldLoader::new_cancellable(1, move |request, cancelled| {
+            if first {
+                first = false;
+                started.send(()).unwrap();
+                wait_release.recv().unwrap();
+                if cancelled() {
+                    return Err("cancelled".into());
+                }
+            }
+            store.load_with_size_cancellable(request.cell, cancelled)
+        })
+        .unwrap();
+        world.update([1., 1.]).unwrap();
+        wait_start.recv_timeout(Duration::from_secs(2)).unwrap();
+        let moved = world.update([11., 1.]).unwrap();
+        assert!(moved.failed.is_empty());
+        assert_eq!(moved.deferred_loads, vec![CellCoord { x: 1, z: 0 }]);
+        assert_eq!(world.stream_metrics().deferred_loads, 1);
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let update = world.update([11., 1.]).unwrap();
+            assert!(update.failed.is_empty());
+            if world.cells.contains_key(&CellCoord { x: 1, z: 0 }) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(!world.cells.contains_key(&CellCoord { x: 0, z: 0 }));
+        world.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn decoded_memory_budget_evicts_far_cells_and_rejects_oversized_cells() {
