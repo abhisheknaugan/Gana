@@ -312,8 +312,22 @@ fn read_bundle_manifest(directory: &Path) -> Result<String, String> {
 /// Loading verifies actual bytes and fingerprints separately.
 pub fn bundle_serialized_size(directory: &Path) -> Result<u64, String> {
     let manifest = read_bundle_manifest(directory)?;
+    bundle_reference_sizes(directory, &manifest)?
+        .values()
+        .try_fold(manifest.len() as u64, |total, bytes| {
+            total
+                .checked_add(*bytes)
+                .ok_or_else(|| "Terrain bundle exceeds its budget".into())
+        })
+}
+
+fn bundle_reference_sizes(
+    directory: &Path,
+    manifest: &str,
+) -> Result<std::collections::HashMap<String, u64>, String> {
     let mut total = manifest.len() as u64;
     let mut ids = std::collections::HashSet::new();
+    let mut sizes = std::collections::HashMap::new();
     for line in manifest
         .lines()
         .filter(|line| line.starts_with("terrain-external "))
@@ -331,9 +345,9 @@ pub fn bundle_serialized_size(directory: &Path) -> Result<u64, String> {
         if !ids.insert(id) || ids.len() > 256 {
             return Err("Duplicate or excessive external terrain".into());
         }
+        let name = terrain_document_name(id, fingerprint);
         let metadata =
-            std::fs::symlink_metadata(directory.join(terrain_document_name(id, fingerprint)))
-                .map_err(|e| e.to_string())?;
+            std::fs::symlink_metadata(directory.join(&name)).map_err(|e| e.to_string())?;
         if !metadata.file_type().is_file()
             || metadata.len() > crate::TerrainAsset::MAX_DOCUMENT_BYTES as u64
         {
@@ -345,8 +359,71 @@ pub fn bundle_serialized_size(directory: &Path) -> Result<u64, String> {
         if total > (MAX_SCENE_BYTES + MAX_BUNDLE_TERRAIN_BYTES) as u64 {
             return Err("Terrain bundle exceeds its budget".into());
         }
+        sizes.insert(name, metadata.len());
     }
-    Ok(total)
+    Ok(sizes)
+}
+
+/// Disk usage of the current bundle and retained terrain revisions.
+/// Unrelated entries are never opened or removed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BundleInventory {
+    pub manifest_bytes: u64,
+    pub referenced_documents: usize,
+    pub referenced_bytes: u64,
+    pub retained_documents: usize,
+    pub retained_bytes: u64,
+    pub other_entries: usize,
+}
+
+/// Inspect directory entries against the current manifest without modifying them.
+/// This is a size report, not a substitute for `load_bundle` validation.
+pub fn bundle_inventory(directory: &Path) -> Result<BundleInventory, String> {
+    let manifest = read_bundle_manifest(directory)?;
+    let references = bundle_reference_sizes(directory, &manifest)?;
+    let mut inventory = BundleInventory {
+        manifest_bytes: manifest.len() as u64,
+        ..BundleInventory::default()
+    };
+    for entry in std::fs::read_dir(directory).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            inventory.other_entries += 1;
+            continue;
+        };
+        if name == "scene.gana-scene" {
+            continue;
+        }
+        let metadata = std::fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+        let canonical = name
+            .strip_prefix("terrain-")
+            .and_then(|s| s.strip_suffix(".gana-terrain"))
+            .and_then(|s| s.split_once('-'))
+            .and_then(|(id, fingerprint)| {
+                Some((id.parse::<u64>().ok()?, fingerprint.parse::<u64>().ok()?))
+            })
+            .is_some_and(|(id, fingerprint)| terrain_document_name(id, fingerprint) == name);
+        if !metadata.file_type().is_file() || !canonical {
+            inventory.other_entries += 1;
+        } else if references.contains_key(name) {
+            inventory.referenced_documents += 1;
+            inventory.referenced_bytes = inventory
+                .referenced_bytes
+                .checked_add(metadata.len())
+                .ok_or("Bundle inventory exceeds its budget")?;
+        } else {
+            inventory.retained_documents += 1;
+            inventory.retained_bytes = inventory
+                .retained_bytes
+                .checked_add(metadata.len())
+                .ok_or("Bundle inventory exceeds its budget")?;
+        }
+    }
+    if inventory.referenced_documents != references.len() {
+        return Err("Missing external terrain file".into());
+    }
+    Ok(inventory)
 }
 
 pub fn save_text(path: &Path, data: &str) -> Result<(), String> {
@@ -1631,6 +1708,9 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("gana-update-bundle-{}-{nonce}", std::process::id()));
         save_bundle(&directory, &first).unwrap();
+        let initial = bundle_inventory(&directory).unwrap();
+        assert_eq!(initial.referenced_documents, 1);
+        assert_eq!(initial.retained_documents, 0);
         let old_manifest = read_bundle_manifest(&directory).unwrap();
         update_bundle(&directory, &second).unwrap();
         assert_eq!(load_bundle(&directory).unwrap(), second);
@@ -1642,6 +1722,17 @@ mod tests {
         );
         let (_, actual) = load_bundle_with_size(&directory).unwrap();
         assert_eq!(bundle_serialized_size(&directory).unwrap(), actual);
+        std::fs::write(directory.join("notes.txt"), "notes").unwrap();
+        let inventory = bundle_inventory(&directory).unwrap();
+        assert_eq!(inventory.referenced_documents, 1);
+        assert_eq!(inventory.retained_documents, 1);
+        assert_eq!(inventory.retained_bytes, initial.referenced_bytes);
+        assert_eq!(inventory.other_entries, 1);
+        assert_eq!(
+            inventory.manifest_bytes + inventory.referenced_bytes,
+            actual
+        );
+        std::fs::remove_file(directory.join("notes.txt")).unwrap();
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 3);
         let manifest = read_bundle_manifest(&directory).unwrap();
         let mut invalid = second.clone();

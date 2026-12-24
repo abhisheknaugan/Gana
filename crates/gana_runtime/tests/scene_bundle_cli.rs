@@ -39,6 +39,11 @@ fn scene_bundle_cli_validates_and_preserves_inputs() {
         .unwrap()
         .status
         .success());
+    let inventory = command().arg("inventory").arg(&bundle).output().unwrap();
+    assert!(inventory.status.success());
+    let report = String::from_utf8(inventory.stdout).unwrap();
+    assert!(report.contains("Referenced terrain: 1 documents"));
+    assert!(report.contains("Retained terrain: 0 documents"));
     let headless = |path: &std::path::Path| {
         Command::new(env!("CARGO_BIN_EXE_gana_headless"))
             .arg(path)
