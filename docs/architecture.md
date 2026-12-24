@@ -1967,6 +1967,10 @@ Removed members are deleted only when local overrides and external references
 permit it. Explicit revert may discard local property overrides. Scenes with
 opaque graph, UI or cinematic documents require manual resolution. Nested linked
 prefabs remain unsupported.
+Prefab capture, placement, sync and apply also preserve audio emitters and
+reverb zones. Clips are shared by ID and conflicting clip content is rejected
+before modifying the scene. Scene format 50 stores audio component baselines.
+Version 49 links migrate with no audio component overrides.
 The prefab API offers a dry-run sync preview that reports added, removed and
 reparented template IDs and preserved overrides. It validates against a scene copy.
 The asset library also provides a lossless RGBA PNG encoder using the vendored

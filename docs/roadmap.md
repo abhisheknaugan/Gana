@@ -657,3 +657,6 @@ Conflicting local transforms require explicit resolution. Unreferenced members
 can be removed when local overrides permit it. External references block removal.
 Nested prefab links remain open.
 Prefab sync can be previewed without changing the scene, including conflict checks.
+Prefab audio emitters and reverb zones now survive capture, placement and linked
+sync. Audio component overrides are preserved or reverted independently, and
+conflicting clip IDs reject the operation atomically.

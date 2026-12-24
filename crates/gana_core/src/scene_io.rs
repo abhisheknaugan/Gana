@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 49";
+const HEADER: &str = "gana-scene 50";
 pub const MAX_SCENE_LOCALIZATION_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_SCENE_CINEMATIC_BYTES: usize = 1024 * 1024;
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
@@ -390,10 +390,11 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         }
         out.push('\n');
         for member in &link.members {
-            let [name, transform, mesh, material, collider, particle] = member.baseline;
+            let [name, transform, mesh, material, collider, particle, audio, zone] =
+                member.baseline;
             writeln!(
                 &mut out,
-                "prefab-member {} {} {} {} {name} {transform} {mesh} {material} {collider} {particle}",
+                "prefab-member {} {} {} {} {name} {transform} {mesh} {material} {collider} {particle} {audio} {zone}",
                 link.root,
                 member.template,
                 member.object,
@@ -446,7 +447,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 49,
+        Some(HEADER) => 50,
+        Some("gana-scene 49") => 49,
         Some("gana-scene 48") => 48,
         Some("gana-scene 47") => 47,
         Some("gana-scene 46") => 46,
@@ -1058,7 +1060,9 @@ pub fn decode(text: &str) -> Result<Scene, String> {
         if version >= 12 && line.starts_with("prefab-member ") {
             let parts: Vec<_> = line.split_whitespace().collect();
             if parts.len()
-                != if version >= 35 {
+                != if version >= 50 {
+                    13
+                } else if version >= 35 {
                     11
                 } else if version >= 20 {
                     10
@@ -1096,6 +1100,16 @@ pub fn decode(text: &str) -> Result<Scene, String> {
                         number(10)?
                     } else {
                         crate::prefab::particle_hash(None)
+                    },
+                    if version >= 50 {
+                        number(11)?
+                    } else {
+                        crate::prefab::audio_emitter_hash(None)
+                    },
+                    if version >= 50 {
+                        number(12)?
+                    } else {
+                        crate::prefab::audio_zone_hash(None)
                     },
                 ],
             });
@@ -1329,13 +1343,13 @@ mod tests {
             ..Default::default()
         };
         let text = encode(&scene).unwrap();
-        assert!(text.starts_with("gana-scene 49\n"));
+        assert!(text.starts_with("gana-scene 50\n"));
         assert_eq!(decode(&text).unwrap(), scene);
         let record = "scene-continuous-boxes 1";
         assert!(decode(&text.replace(record, "scene-continuous-boxes 2")).is_err());
         assert!(decode(&text.replace(record, &format!("{record}\n{record}"))).is_err());
         let legacy = text
-            .replace("gana-scene 49", "gana-scene 48")
+            .replace("gana-scene 50", "gana-scene 48")
             .replace(record, "");
         assert!(!decode(&legacy).unwrap().continuous_box_collisions);
     }
@@ -1362,7 +1376,7 @@ mod tests {
                 !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
             })
             .map(|line| {
-                if line == "gana-scene 49" {
+                if line == "gana-scene 50" {
                     "gana-scene 28"
                 } else if line.starts_with("object ") {
                     line.split_once(" e ").map_or(line, |(prefix, _)| prefix)
@@ -1432,7 +1446,7 @@ mod tests {
         .is_err());
         let legacy = encode(&Scene::default())
             .unwrap()
-            .replace("gana-scene 49", "gana-scene 44");
+            .replace("gana-scene 50", "gana-scene 44");
         assert!(decode(&legacy).unwrap().localization_catalog.is_none());
     }
 
@@ -1466,7 +1480,7 @@ mod tests {
         assert!(encode(&oversized).is_err());
         let legacy = encode(&Scene::default())
             .unwrap()
-            .replace("gana-scene 49", "gana-scene 43");
+            .replace("gana-scene 50", "gana-scene 43");
         assert!(decode(&legacy).unwrap().cinematic_timeline.is_none());
     }
 
@@ -1493,7 +1507,7 @@ mod tests {
             .filter(|line| !line.starts_with("scene-camera "))
             .collect::<Vec<_>>()
             .join("\n")
-            .replace("gana-scene 49", "gana-scene 42");
+            .replace("gana-scene 50", "gana-scene 42");
         assert!(decode(&legacy).unwrap().scene_camera.is_none());
     }
 
@@ -1655,7 +1669,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 unknown 1")).is_err());
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 fxaa-high NaN")).is_err());
         let v32 = encoded
-            .replace("gana-scene 49", "gana-scene 32")
+            .replace("gana-scene 50", "gana-scene 32")
             .replace(line, "post-processing 0 2.5 1.2");
         let legacy_post = decode(&v32).unwrap().post_processing;
         assert!(!legacy_post.bloom);
@@ -1665,7 +1679,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "")).is_err());
         assert!(decode(&format!("{encoded}\n{line}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 49", "gana-scene 31")
+            .replace("gana-scene 50", "gana-scene 31")
             .replace(line, "");
         assert_eq!(decode(&legacy).unwrap().post_processing, Default::default());
         scene.post_processing.strength = -1.;
@@ -1688,7 +1702,7 @@ mod tests {
         assert!(decode(&encoded.replace(env, "")).is_err());
         assert!(decode(&format!("{encoded}\n{env}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 49", "gana-scene 30")
+            .replace("gana-scene 50", "gana-scene 30")
             .replace(env, "")
             .lines()
             .filter(|line| !line.starts_with("post-processing "))
@@ -1764,7 +1778,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "water-waves 1 1 0 NaN 1 1 0")).is_err());
         assert!(decode(&encoded.replace(line, "water-waves 17")).is_err());
         let legacy = encoded
-            .replace("gana-scene 49", "gana-scene 41")
+            .replace("gana-scene 50", "gana-scene 41")
             .replace(line, "");
         assert_eq!(
             decode(&legacy).unwrap().water_waves,
@@ -1914,7 +1928,7 @@ mod vegetation_scene_tests {
             ..Scene::default()
         };
         let text = encode(&scene).unwrap();
-        assert!(text.starts_with("gana-scene 49"));
+        assert!(text.starts_with("gana-scene 50"));
         assert_eq!(decode(&text).unwrap().vegetation_profile, Some(profile));
         let record = text
             .lines()
@@ -1923,7 +1937,7 @@ mod vegetation_scene_tests {
         assert!(decode(&text.replace(record, "scene-vegetation zz")).is_err());
         assert!(decode(&text.replace(record, &format!("{record}\n{record}"))).is_err());
         let legacy = text
-            .replace("gana-scene 49", "gana-scene 45")
+            .replace("gana-scene 50", "gana-scene 45")
             .replace(record, "");
         assert!(decode(&legacy).unwrap().vegetation_profile.is_none());
     }

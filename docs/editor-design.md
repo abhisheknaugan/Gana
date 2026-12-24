@@ -1,5 +1,9 @@
 # Editor design
 
+Linked prefabs preserve audio emitters and reverb zones. Sync keeps local
+component overrides, while Revert prefab overrides restores the source settings.
+Shared clips are reused when their IDs and content match.
+
 Toggle automatic scene reimport in Ctrl+P to opt into importing changes from
 the indexed asset watch. Start the project asset watch separately. The setting
 lasts for the session. Play mode defers reimport, and completed batches can be

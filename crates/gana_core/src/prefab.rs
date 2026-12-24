@@ -13,7 +13,7 @@ pub struct PrefabMember {
     pub template: u64,
     pub object: u64,
     pub parent: Option<u64>,
-    pub baseline: [u64; 6],
+    pub baseline: [u64; 8],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +110,40 @@ pub(crate) fn particle_hash(emitter: Option<&crate::SceneParticleEmitter>) -> u6
     )
 }
 
+pub(crate) fn audio_emitter_hash(emitter: Option<&crate::AudioEmitter>) -> u64 {
+    let Some(e) = emitter else {
+        return hash([0]);
+    };
+    hash(
+        std::iter::once(1)
+            .chain(e.clip.to_le_bytes())
+            .chain([
+                e.bus as u8,
+                e.start as u8,
+                u8::from(e.looping),
+                u8::from(e.spatial),
+            ])
+            .chain(
+                [e.gain, e.pitch, e.min_distance, e.max_distance]
+                    .into_iter()
+                    .flat_map(|v| v.to_bits().to_le_bytes()),
+            ),
+    )
+}
+
+pub(crate) fn audio_zone_hash(zone: Option<&crate::SceneAudioZone>) -> u64 {
+    let Some(z) = zone else {
+        return hash([0]);
+    };
+    hash(
+        std::iter::once(1).chain(
+            [z.inner_radius, z.outer_radius, z.wet, z.feedback]
+                .into_iter()
+                .flat_map(|v| v.to_bits().to_le_bytes()),
+        ),
+    )
+}
+
 fn property_hashes(
     object: &crate::SceneObject,
     collider: Option<&crate::BoxCollider>,
@@ -154,15 +188,36 @@ fn property_hashes(
     ]
 }
 
-fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 6] {
-    property_hashes(
+fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 8] {
+    let [name, transform, mesh, material, collider, particle] = property_hashes(
         object,
         scene.box_colliders.iter().find(|c| c.object == object.id),
         scene
             .particle_emitters
             .iter()
             .find(|e| e.object == object.id),
-    )
+    );
+    [
+        name,
+        transform,
+        mesh,
+        material,
+        collider,
+        particle,
+        audio_emitter_hash(scene.audio_emitters.iter().find(|e| e.object == object.id)),
+        audio_zone_hash(scene.audio_zones.iter().find(|z| z.object == object.id)),
+    ]
+}
+
+fn merge_audio_clip(scene: &mut Scene, clip: &crate::SceneAudioClip) -> Result<(), String> {
+    if let Some(existing) = scene.audio_clips.iter().find(|c| c.id == clip.id) {
+        if existing != clip {
+            return Err("Prefab audio clip ID conflicts with an existing clip".into());
+        }
+    } else {
+        scene.audio_clips.push(clip.clone());
+    }
+    Ok(())
 }
 
 impl Scene {
@@ -220,7 +275,7 @@ impl Scene {
                 objects.get(&member.object).ok_or("Missing prefab object")?,
                 self,
             );
-            count += (0..6)
+            count += (0..8)
                 .filter(|&i| !(member.object == root && i == 1) && hashes[i] != member.baseline[i])
                 .count();
         }
@@ -242,6 +297,7 @@ impl Prefab {
         self.scene.validate_assets()?;
         self.scene.validate_box_colliders()?;
         self.scene.validate_particles()?;
+        self.scene.validate_audio()?;
         if self
             .scene
             .objects
@@ -259,6 +315,7 @@ impl Prefab {
         let indices = scene.subtree(root)?;
         let mut result = Scene::default();
         let mut meshes = HashSet::new();
+        let mut clips = HashSet::new();
         for i in indices {
             let mut object = scene.objects[i].clone();
             if let Some(collider) = scene.box_colliders.iter().find(|c| c.object == object.id) {
@@ -270,6 +327,13 @@ impl Prefab {
                 .find(|e| e.object == object.id)
             {
                 result.particle_emitters.push(emitter.clone());
+            }
+            if let Some(emitter) = scene.audio_emitters.iter().find(|e| e.object == object.id) {
+                clips.insert(emitter.clip);
+                result.audio_emitters.push(emitter.clone());
+            }
+            if let Some(zone) = scene.audio_zones.iter().find(|z| z.object == object.id) {
+                result.audio_zones.push(*zone);
             }
             if object.id == root {
                 object.parent = None;
@@ -300,6 +364,17 @@ impl Prefab {
         for chain in chains {
             result.add_lod_chain(chain)?;
         }
+        for id in clips {
+            merge_audio_clip(
+                &mut result,
+                scene
+                    .audio_clips
+                    .iter()
+                    .find(|c| c.id == id)
+                    .ok_or("Missing prefab audio clip")?,
+            )?;
+        }
+        result.audio_clips.sort_by_key(|c| c.id);
         let prefab = Self { scene: result };
         prefab.validate()?;
         Ok(prefab)
@@ -362,6 +437,21 @@ impl Prefab {
                 ..emitter.clone()
             });
         }
+        for clip in &self.scene.audio_clips {
+            merge_audio_clip(&mut next, clip)?;
+        }
+        for emitter in &self.scene.audio_emitters {
+            next.audio_emitters.push(crate::AudioEmitter {
+                object: remap[&emitter.object],
+                ..emitter.clone()
+            });
+        }
+        for zone in &self.scene.audio_zones {
+            next.audio_zones.push(crate::SceneAudioZone {
+                object: remap[&zone.object],
+                ..*zone
+            });
+        }
         let mut root_id = None;
         for object in &self.scene.objects {
             let mut copy = object.clone();
@@ -377,6 +467,7 @@ impl Prefab {
         next.validate_assets()?;
         next.validate_box_colliders()?;
         next.validate_particles()?;
+        next.validate_audio()?;
         *scene = next;
         root_id.ok_or_else(|| "Missing prefab root".into())
     }
@@ -485,14 +576,6 @@ impl Prefab {
                 || scene.visual_ui.is_some()
                 || scene.cinematic_timeline.is_some()
                 || scene
-                    .audio_emitters
-                    .iter()
-                    .any(|a| removed_ids.contains(&a.object))
-                || scene
-                    .audio_zones
-                    .iter()
-                    .any(|a| removed_ids.contains(&a.object))
-                || scene
                     .mesh_ray_colliders
                     .iter()
                     .any(|id| removed_ids.contains(id))
@@ -540,6 +623,10 @@ impl Prefab {
             .retain(|c| !removed_ids.contains(&c.object));
         next.particle_emitters
             .retain(|e| !removed_ids.contains(&e.object));
+        next.audio_emitters
+            .retain(|e| !removed_ids.contains(&e.object));
+        next.audio_zones
+            .retain(|z| !removed_ids.contains(&z.object));
         next.prefab_links[link_index]
             .members
             .retain(|m| !removed_ids.contains(&m.object));
@@ -581,21 +668,15 @@ impl Prefab {
         for source in &self.scene.asset_sources {
             next.register_source(source.mesh, source.path.clone())?;
         }
+        for clip in &self.scene.audio_clips {
+            merge_audio_clip(&mut next, clip)?;
+        }
         let mut preserved = 0;
-        for member in &mut next.prefab_links[link_index].members {
+        for member_index in 0..next.prefab_links[link_index].members.len() {
+            let member = next.prefab_links[link_index].members[member_index].clone();
             let template = templates[&member.template];
-            let collider = next
-                .box_colliders
-                .iter()
-                .find(|c| c.object == member.object)
-                .copied();
-            let emitter = next
-                .particle_emitters
-                .iter()
-                .find(|e| e.object == member.object)
-                .cloned();
+            let current = scene_hashes(&next.objects[indices[&member.object]], &next);
             let object = &mut next.objects[indices[&member.object]];
-            let current = property_hashes(object, collider.as_ref(), emitter.as_ref());
             let keep = |i: usize| !revert && current[i] != member.baseline[i];
             if keep(0) {
                 preserved += 1;
@@ -651,7 +732,40 @@ impl Prefab {
                     });
                 }
             }
-            member.baseline = scene_hashes(template, &self.scene);
+            if keep(6) {
+                preserved += 1;
+            } else {
+                next.audio_emitters.retain(|e| e.object != member.object);
+                if let Some(emitter) = self
+                    .scene
+                    .audio_emitters
+                    .iter()
+                    .find(|e| e.object == member.template)
+                {
+                    next.audio_emitters.push(crate::AudioEmitter {
+                        object: member.object,
+                        ..emitter.clone()
+                    });
+                }
+            }
+            if keep(7) {
+                preserved += 1;
+            } else {
+                next.audio_zones.retain(|z| z.object != member.object);
+                if let Some(zone) = self
+                    .scene
+                    .audio_zones
+                    .iter()
+                    .find(|z| z.object == member.template)
+                {
+                    next.audio_zones.push(crate::SceneAudioZone {
+                        object: member.object,
+                        ..*zone
+                    });
+                }
+            }
+            next.prefab_links[link_index].members[member_index].baseline =
+                scene_hashes(template, &self.scene);
         }
         // Add new members in parent-first order without changing existing IDs.
         let order = self.scene.hierarchy_order()?;
@@ -707,6 +821,28 @@ impl Prefab {
                         ..emitter.clone()
                     });
                 }
+                if let Some(emitter) = self
+                    .scene
+                    .audio_emitters
+                    .iter()
+                    .find(|e| e.object == template.id)
+                {
+                    next.audio_emitters.push(crate::AudioEmitter {
+                        object: id,
+                        ..emitter.clone()
+                    });
+                }
+                if let Some(zone) = self
+                    .scene
+                    .audio_zones
+                    .iter()
+                    .find(|z| z.object == template.id)
+                {
+                    next.audio_zones.push(crate::SceneAudioZone {
+                        object: id,
+                        ..*zone
+                    });
+                }
                 next.prefab_links[link_index].members.push(PrefabMember {
                     template: template.id,
                     object: id,
@@ -748,6 +884,7 @@ impl Prefab {
         next.validate_prefab_links()?;
         next.validate_box_colliders()?;
         next.validate_particles()?;
+        next.validate_audio()?;
         *scene = next;
         Ok(preserved)
     }
@@ -782,6 +919,8 @@ impl Prefab {
         captured.objects.clear();
         captured.box_colliders.clear();
         captured.particle_emitters.clear();
+        captured.audio_emitters.clear();
+        captured.audio_zones.clear();
         for member in &link.members {
             let mut object = (*objects.get(&member.object).ok_or("Missing prefab object")?).clone();
             if member
@@ -814,6 +953,22 @@ impl Prefab {
                         object: member.template,
                         ..emitter.clone()
                     });
+            }
+            if let Some(emitter) = scene
+                .audio_emitters
+                .iter()
+                .find(|e| e.object == member.object)
+            {
+                captured.audio_emitters.push(crate::AudioEmitter {
+                    object: member.template,
+                    ..emitter.clone()
+                });
+            }
+            if let Some(zone) = scene.audio_zones.iter().find(|z| z.object == member.object) {
+                captured.audio_zones.push(crate::SceneAudioZone {
+                    object: member.template,
+                    ..*zone
+                });
             }
             object.parent = member.parent;
             if member.object == root {
@@ -920,10 +1075,10 @@ mod tests {
         let legacy = encoded
             .lines()
             .map(|line| {
-                if line == "gana-scene 49" {
+                if line == "gana-scene 50" {
                     "gana-scene 34"
                 } else if line.starts_with("prefab-member ") {
-                    line.rsplit_once(' ').unwrap().0
+                    line.rsplitn(4, ' ').last().unwrap()
                 } else {
                     line
                 }
@@ -932,6 +1087,129 @@ mod tests {
             .join("\n");
         let migrated = scene_io::decode(&legacy).unwrap();
         assert_eq!(migrated.prefab_override_count(second).unwrap(), 1);
+    }
+
+    #[test]
+    fn audio_prefabs_share_clips_and_track_component_overrides() {
+        let mut source = Scene {
+            objects: vec![object(7, None, 0.), object(9, Some(7), 2.)],
+            ..Scene::default()
+        };
+        source.audio_clips.push(crate::SceneAudioClip {
+            id: 42,
+            clip: crate::AudioClip::new(8_000, 1, vec![0., 0.5]).unwrap(),
+        });
+        source.audio_emitters.push(crate::AudioEmitter {
+            object: 9,
+            clip: 42,
+            ..Default::default()
+        });
+        source.audio_zones.push(crate::SceneAudioZone {
+            object: 7,
+            inner_radius: 1.,
+            outer_radius: 5.,
+            wet: 0.3,
+            feedback: 0.4,
+        });
+        let prefab = Prefab::from_scene(&source, 7).unwrap();
+        let prefab = Prefab::decode(&prefab.encode().unwrap()).unwrap();
+        let mut scene = Scene::default();
+        let first = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "audio.prefab".into())
+            .unwrap();
+        let second = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "audio.prefab".into())
+            .unwrap();
+        assert_eq!(scene.audio_clips.len(), 1);
+        assert_eq!(scene.audio_emitters.len(), 2);
+        assert_eq!(scene.audio_zones.len(), 2);
+        scene
+            .audio_emitters
+            .iter_mut()
+            .find(|e| e.object == first + 1)
+            .unwrap()
+            .gain = 0.5;
+        scene
+            .audio_zones
+            .iter_mut()
+            .find(|z| z.object == first)
+            .unwrap()
+            .wet = 0.8;
+        assert_eq!(scene.prefab_override_count(first).unwrap(), 2);
+        let updated = prefab.apply_linked(&scene, first).unwrap();
+        scene
+            .audio_emitters
+            .iter_mut()
+            .find(|e| e.object == second + 1)
+            .unwrap()
+            .gain = 0.25;
+        assert_eq!(updated.sync_linked(&mut scene, second, false).unwrap(), 1);
+        assert_eq!(
+            scene
+                .audio_zones
+                .iter()
+                .find(|z| z.object == second)
+                .unwrap()
+                .wet,
+            0.8
+        );
+        updated.sync_linked(&mut scene, second, true).unwrap();
+        assert_eq!(
+            scene
+                .audio_emitters
+                .iter()
+                .find(|e| e.object == second + 1)
+                .unwrap()
+                .gain,
+            0.5
+        );
+        assert_eq!(
+            scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
+
+        let mut conflicting = Scene::default();
+        conflicting.audio_clips.push(crate::SceneAudioClip {
+            id: 42,
+            clip: crate::AudioClip::new(8_000, 1, vec![1.]).unwrap(),
+        });
+        let before = conflicting.clone();
+        assert!(prefab
+            .instantiate(&mut conflicting, Transform::default())
+            .is_err());
+        assert_eq!(conflicting, before);
+    }
+
+    #[test]
+    fn version_49_prefab_members_migrate_with_no_audio_overrides() {
+        let prefab = Prefab::from_scene(
+            &Scene {
+                objects: vec![object(1, None, 0.)],
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        let mut scene = Scene::default();
+        let root = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "old.prefab".into())
+            .unwrap();
+        let encoded = scene_io::encode(&scene).unwrap();
+        let legacy = encoded
+            .lines()
+            .map(|line| {
+                if line == "gana-scene 50" {
+                    "gana-scene 49"
+                } else if line.starts_with("prefab-member ") {
+                    line.rsplitn(3, ' ').last().unwrap()
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let migrated = scene_io::decode(&legacy).unwrap();
+        assert_eq!(migrated.prefab_override_count(root).unwrap(), 0);
     }
 
     #[test]

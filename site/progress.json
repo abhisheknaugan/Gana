@@ -1050,6 +1050,16 @@
             "evidence": "crates/gana_core/src/prefab.rs#prefab_removal_preserves_references_and_local_overrides"
           },
           {
+            "name": "Capture and synchronize prefab audio components with shared clips",
+            "status": "done",
+            "evidence": "crates/gana_core/src/prefab.rs#audio_prefabs_share_clips_and_track_component_overrides"
+          },
+          {
+            "name": "Migrate legacy prefab links without audio overrides",
+            "status": "done",
+            "evidence": "crates/gana_core/src/prefab.rs#version_49_prefab_members_migrate_with_no_audio_overrides"
+          },
+          {
             "name": "File changes refresh linked instances",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#file_changes_sync_linked_instances_and_keep_overrides"
