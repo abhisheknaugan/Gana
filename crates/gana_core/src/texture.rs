@@ -67,6 +67,27 @@ impl Texture {
 
     /// Build a complete mip chain. Color is averaged in linear light.
     pub fn mipmaps(&self, usage: TextureUsage) -> Vec<Self> {
+        let mut levels = vec![self.clone()];
+        while levels.last().unwrap().width > 1 || levels.last().unwrap().height > 1 {
+            levels.push(levels.last().unwrap().next_mip(usage));
+        }
+        levels
+    }
+
+    /// Return one mip without retaining the rest of the chain.
+    pub fn mip_level(&self, usage: TextureUsage, level: u8) -> Option<Self> {
+        let root = self.width.max(self.height).ilog2() as u8;
+        if level > root {
+            return None;
+        }
+        let mut image = self.clone();
+        for _ in 0..level {
+            image = image.next_mip(usage);
+        }
+        Some(image)
+    }
+
+    fn next_mip(&self, usage: TextureUsage) -> Self {
         fn linear(v: f32) -> f32 {
             if v <= 0.04045 {
                 v / 12.92
@@ -82,72 +103,82 @@ impl Texture {
             }
         }
         let linear_values: [f32; 256] = std::array::from_fn(|i| linear(i as f32 / 255.));
-        let mut levels = vec![self.clone()];
-        while levels.last().unwrap().width > 1 || levels.last().unwrap().height > 1 {
-            let source = levels.last().unwrap();
-            let (sw, sh) = (source.width as usize, source.height as usize);
-            let (w, h) = ((sw / 2).max(1), (sh / 2).max(1));
-            let mut pixels = Vec::with_capacity(w * h * 4);
-            for y in 0..h {
-                for x in 0..w {
-                    let (x0, x1) = (
-                        x as f32 * sw as f32 / w as f32,
-                        (x + 1) as f32 * sw as f32 / w as f32,
-                    );
-                    let (y0, y1) = (
-                        y as f32 * sh as f32 / h as f32,
-                        (y + 1) as f32 * sh as f32 / h as f32,
-                    );
-                    let mut sum = [0.; 4];
-                    let mut weight = 0.;
-                    for sy in y0.floor() as usize..(y1.ceil() as usize).min(sh) {
-                        for sx in x0.floor() as usize..(x1.ceil() as usize).min(sw) {
-                            let area = (x1.min((sx + 1) as f32) - x0.max(sx as f32))
-                                * (y1.min((sy + 1) as f32) - y0.max(sy as f32));
-                            let p = &source.pixels[(sy * sw + sx) * 4..][..4];
-                            for channel in 0..4 {
-                                let mut value = f32::from(p[channel]) / 255.;
-                                if channel < 3 {
-                                    value = match usage {
-                                        TextureUsage::Color => linear_values[p[channel] as usize],
-                                        TextureUsage::Data => value,
-                                        TextureUsage::Normal => value * 2. - 1.,
-                                    };
-                                }
-                                sum[channel] += value * area;
+        let (sw, sh) = (self.width as usize, self.height as usize);
+        let (w, h) = ((sw / 2).max(1), (sh / 2).max(1));
+        let mut pixels = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let (x0, x1) = (
+                    x as f32 * sw as f32 / w as f32,
+                    (x + 1) as f32 * sw as f32 / w as f32,
+                );
+                let (y0, y1) = (
+                    y as f32 * sh as f32 / h as f32,
+                    (y + 1) as f32 * sh as f32 / h as f32,
+                );
+                let mut sum = [0.; 4];
+                let mut weight = 0.;
+                for sy in y0.floor() as usize..(y1.ceil() as usize).min(sh) {
+                    for sx in x0.floor() as usize..(x1.ceil() as usize).min(sw) {
+                        let area = (x1.min((sx + 1) as f32) - x0.max(sx as f32))
+                            * (y1.min((sy + 1) as f32) - y0.max(sy as f32));
+                        let p = &self.pixels[(sy * sw + sx) * 4..][..4];
+                        for channel in 0..4 {
+                            let mut value = f32::from(p[channel]) / 255.;
+                            if channel < 3 {
+                                value = match usage {
+                                    TextureUsage::Color => linear_values[p[channel] as usize],
+                                    TextureUsage::Data => value,
+                                    TextureUsage::Normal => value * 2. - 1.,
+                                };
                             }
-                            weight += area;
+                            sum[channel] += value * area;
                         }
+                        weight += area;
                     }
-                    let mut value = sum.map(|v| v / weight);
-                    if usage == TextureUsage::Normal {
-                        let length =
-                            (value[0].powi(2) + value[1].powi(2) + value[2].powi(2)).sqrt();
-                        let normal = if length > 1e-6 {
-                            [value[0] / length, value[1] / length, value[2] / length]
-                        } else {
-                            [0., 0., 1.]
-                        };
-                        for i in 0..3 {
-                            value[i] = normal[i] * 0.5 + 0.5;
-                        }
-                    } else if usage == TextureUsage::Color {
-                        for channel in &mut value[..3] {
-                            *channel = srgb(*channel);
-                        }
-                    }
-                    pixels.extend(value.map(|v| (v.clamp(0., 1.) * 255.).round() as u8));
                 }
+                let mut value = sum.map(|v| v / weight);
+                if usage == TextureUsage::Normal {
+                    let length = (value[0].powi(2) + value[1].powi(2) + value[2].powi(2)).sqrt();
+                    let normal = if length > 1e-6 {
+                        [value[0] / length, value[1] / length, value[2] / length]
+                    } else {
+                        [0., 0., 1.]
+                    };
+                    for i in 0..3 {
+                        value[i] = normal[i] * 0.5 + 0.5;
+                    }
+                } else if usage == TextureUsage::Color {
+                    for channel in &mut value[..3] {
+                        *channel = srgb(*channel);
+                    }
+                }
+                pixels.extend(value.map(|v| (v.clamp(0., 1.) * 255.).round() as u8));
             }
-            levels.push(Self::new(w as u32, h as u32, pixels).expect("valid mip dimensions"));
         }
-        levels
+        Self::new(w as u32, h as u32, pixels).expect("valid mip dimensions")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn individual_mips_match_chains_for_all_usages() {
+        let image = Texture::new(5, 3, (0..60).map(|i| (i * 13) as u8).collect()).unwrap();
+        for usage in [
+            TextureUsage::Color,
+            TextureUsage::Data,
+            TextureUsage::Normal,
+        ] {
+            let chain = image.mipmaps(usage);
+            for (level, expected) in chain.iter().enumerate() {
+                assert_eq!(image.mip_level(usage, level as u8).as_ref(), Some(expected));
+            }
+            assert!(image.mip_level(usage, chain.len() as u8).is_none());
+        }
+    }
 
     #[test]
     fn mipmaps_average_color_in_linear_light_and_include_odd_edges() {

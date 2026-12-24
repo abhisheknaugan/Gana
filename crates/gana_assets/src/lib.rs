@@ -56,6 +56,7 @@ mod project;
 mod registry;
 mod rig;
 mod tga;
+mod validation;
 mod wav;
 pub use asset_watch::AssetWatch;
 pub use cache::{
@@ -65,9 +66,13 @@ pub use cache::{
 pub use character::{import_first_gltf_character, import_gltf_character, ImportedCharacter};
 pub use compatibility::{inspect_gltf_compatibility, ImportNotice};
 pub use obj::{import_obj, inspect_obj_compatibility, inspect_obj_dependencies};
-pub use project::{scan_asset_folder, ProjectAsset, ProjectCatalog};
+pub use project::{
+    scan_asset_folder, scan_content_folder, ContentAsset, ContentCatalog, ContentKind,
+    ProjectAsset, ProjectCatalog,
+};
 pub use registry::{AssetId, AssetRegistry, RegistryAsset, RegistryInspection};
 pub use rig::{import_gltf_rig, ImportedRig};
+pub use validation::{validate_content, ContentDetails, ContentValidation};
 pub use wav::{decode_wav, import_wav};
 #[cfg(test)]
 mod tests;

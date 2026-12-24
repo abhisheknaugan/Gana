@@ -1,0 +1,325 @@
+//! Budgeted CPU mip residency. Source images and GPU uploads remain caller-owned.
+use gana_core::{Texture, TextureUsage};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TextureMip {
+    pub texture: u64,
+    pub level: u8,
+}
+
+#[derive(Clone, Debug)]
+pub struct MipUpload {
+    pub key: TextureMip,
+    pub image: Texture,
+    pub evicted: Vec<TextureMip>,
+}
+
+struct Source {
+    image: Texture,
+    usage: TextureUsage,
+    root: u8,
+}
+
+struct Resident {
+    image: Texture,
+    used: u64,
+}
+
+/// Retains the coarsest mip for every registered texture. The byte budget covers
+/// resident decoded mips, excluding source images and temporary generation buffers.
+pub struct TextureMipStream {
+    sources: BTreeMap<u64, Source>,
+    resident: BTreeMap<TextureMip, Resident>,
+    requests: BTreeMap<TextureMip, f32>,
+    budget: usize,
+    bytes: usize,
+    frame: u64,
+}
+
+impl TextureMipStream {
+    pub fn new(budget: usize) -> Self {
+        Self {
+            sources: BTreeMap::new(),
+            resident: BTreeMap::new(),
+            requests: BTreeMap::new(),
+            budget,
+            bytes: 0,
+            frame: 0,
+        }
+    }
+
+    pub fn resident_bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Registers an image and pins its 1 by 1 fallback. Returns the initial upload.
+    pub fn register(
+        &mut self,
+        id: u64,
+        image: Texture,
+        usage: TextureUsage,
+    ) -> Result<MipUpload, String> {
+        if id == 0 || self.sources.contains_key(&id) || self.budget.saturating_sub(self.bytes) < 4 {
+            return Err("Invalid texture ID or insufficient mip budget".into());
+        }
+        let root = image.width().max(image.height()).ilog2() as u8;
+        let coarse = image.mip_level(usage, root).expect("valid root mip");
+        let key = TextureMip {
+            texture: id,
+            level: root,
+        };
+        self.bytes += coarse.pixels().len();
+        self.resident.insert(
+            key,
+            Resident {
+                image: coarse.clone(),
+                used: self.frame,
+            },
+        );
+        self.sources.insert(id, Source { image, usage, root });
+        Ok(MipUpload {
+            key,
+            image: coarse,
+            evicted: Vec::new(),
+        })
+    }
+
+    /// Start a frame and discard requests from the previous one.
+    pub fn begin_frame(&mut self) {
+        self.frame = self.frame.saturating_add(1);
+        self.requests.clear();
+    }
+
+    /// Replace a source after an asset reload. Evict the returned keys before
+    /// uploading the new root, even if the root key appears in both lists.
+    pub fn replace(
+        &mut self,
+        id: u64,
+        image: Texture,
+        usage: TextureUsage,
+    ) -> Result<MipUpload, String> {
+        if !self.sources.contains_key(&id) {
+            return Err("Unknown texture ID".into());
+        }
+        let root = image.width().max(image.height()).ilog2() as u8;
+        let coarse = image.mip_level(usage, root).expect("valid root mip");
+        let evicted = self.unregister(id);
+        let key = TextureMip {
+            texture: id,
+            level: root,
+        };
+        self.bytes += coarse.pixels().len();
+        self.resident.insert(
+            key,
+            Resident {
+                image: coarse.clone(),
+                used: self.frame,
+            },
+        );
+        self.sources.insert(id, Source { image, usage, root });
+        Ok(MipUpload {
+            key,
+            image: coarse,
+            evicted,
+        })
+    }
+
+    pub fn request(&mut self, key: TextureMip, priority: f32) -> bool {
+        if !priority.is_finite()
+            || priority < 0.
+            || self
+                .sources
+                .get(&key.texture)
+                .is_none_or(|s| key.level > s.root)
+        {
+            return false;
+        }
+        if let Some(r) = self.resident.get_mut(&key) {
+            r.used = self.frame;
+        }
+        self.requests
+            .entry(key)
+            .and_modify(|p| *p = p.max(priority))
+            .or_insert(priority);
+        true
+    }
+
+    /// Resolve to the nearest available coarser mip while a request is pending.
+    pub fn resolve(&self, key: TextureMip) -> Option<(TextureMip, &Texture)> {
+        let root = self.sources.get(&key.texture)?.root;
+        (key.level..=root).find_map(|level| {
+            let candidate = TextureMip { level, ..key };
+            self.resident.get(&candidate).map(|r| (candidate, &r.image))
+        })
+    }
+
+    /// Generate at most max_uploads requested mips in priority order.
+    /// Pinned roots and mips requested this frame are never evicted.
+    pub fn update(&mut self, max_uploads: usize) -> Vec<MipUpload> {
+        let mut pending: Vec<_> = self
+            .requests
+            .iter()
+            .filter(|(key, _)| !self.resident.contains_key(key))
+            .map(|(&key, &priority)| (key, priority))
+            .collect();
+        pending.sort_by(|(a, pa), (b, pb)| pb.total_cmp(pa).then(a.cmp(b)));
+        let mut uploads = Vec::new();
+        for (key, _) in pending {
+            if uploads.len() >= max_uploads {
+                break;
+            }
+            let source = &self.sources[&key.texture];
+            let (mut w, mut h) = (source.image.width(), source.image.height());
+            for _ in 0..key.level {
+                w = (w / 2).max(1);
+                h = (h / 2).max(1);
+            }
+            let size = w as usize * h as usize * 4;
+            if size > self.budget {
+                continue;
+            }
+            let mut victims: Vec<_> = self
+                .resident
+                .iter()
+                .filter(|(k, _)| {
+                    k.level != self.sources[&k.texture].root && !self.requests.contains_key(k)
+                })
+                .map(|(&k, r)| (r.used, k))
+                .collect();
+            victims.sort();
+            let mut available = self.budget - self.bytes;
+            let mut evicted = Vec::new();
+            for (_, victim) in victims {
+                if available >= size {
+                    break;
+                }
+                available += self.resident[&victim].image.pixels().len();
+                evicted.push(victim);
+            }
+            if available < size {
+                continue;
+            }
+            let image = if key.level == 0 {
+                source.image.clone()
+            } else {
+                source
+                    .image
+                    .mip_level(source.usage, key.level)
+                    .expect("validated mip level")
+            };
+            for victim in &evicted {
+                self.bytes -= self.resident.remove(victim).unwrap().image.pixels().len();
+            }
+            self.bytes += size;
+            self.resident.insert(
+                key,
+                Resident {
+                    image: image.clone(),
+                    used: self.frame,
+                },
+            );
+            uploads.push(MipUpload {
+                key,
+                image,
+                evicted,
+            });
+        }
+        uploads
+    }
+
+    /// Remove a source and return all resident mip keys for GPU cleanup.
+    pub fn unregister(&mut self, id: u64) -> Vec<TextureMip> {
+        self.sources.remove(&id);
+        self.requests.retain(|k, _| k.texture != id);
+        let keys: Vec<_> = self
+            .resident
+            .keys()
+            .filter(|k| k.texture == id)
+            .copied()
+            .collect();
+        for key in &keys {
+            self.bytes -= self.resident.remove(key).unwrap().image.pixels().len();
+        }
+        keys
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image() -> Texture {
+        Texture::new(4, 4, [40, 80, 120, 255].repeat(16)).unwrap()
+    }
+
+    #[test]
+    fn streaming_prioritizes_requests_and_keeps_fallbacks_under_budget() {
+        let mut stream = TextureMipStream::new(24);
+        let a = stream.register(1, image(), TextureUsage::Color).unwrap();
+        let b = stream.register(2, image(), TextureUsage::Data).unwrap();
+        assert_eq!(a.key.level, 2);
+        assert_eq!(stream.resident_bytes(), 8);
+        assert!(stream.register(2, image(), TextureUsage::Data).is_err());
+        let fine_a = TextureMip {
+            texture: 1,
+            level: 1,
+        };
+        let fine_b = TextureMip {
+            texture: 2,
+            level: 1,
+        };
+        stream.begin_frame();
+        assert!(stream.request(fine_a, 1.));
+        assert!(stream.request(fine_b, 2.));
+        assert_eq!(stream.resolve(fine_a).unwrap().0, a.key);
+        let uploads = stream.update(1);
+        assert_eq!(uploads[0].key, fine_b);
+        assert_eq!(stream.resident_bytes(), 24);
+        assert!(stream.update(1).is_empty());
+        stream.begin_frame();
+        stream.request(fine_a, 1.);
+        let uploads = stream.update(1);
+        assert_eq!(uploads[0].evicted, vec![fine_b]);
+        assert_eq!(stream.resolve(fine_b).unwrap().0, b.key);
+        assert_eq!(stream.unregister(1).len(), 2);
+        assert_eq!(stream.resident_bytes(), 4);
+        assert!(stream.resolve(fine_a).is_none());
+    }
+
+    #[test]
+    fn rejects_invalid_requests_and_oversized_mips_without_evicting() {
+        let mut stream = TextureMipStream::new(20);
+        stream.register(1, image(), TextureUsage::Normal).unwrap();
+        let key = TextureMip {
+            texture: 1,
+            level: 0,
+        };
+        assert!(!stream.request(key, f32::NAN));
+        assert!(!stream.request(TextureMip { level: 3, ..key }, 1.));
+        assert!(stream.request(key, 1.));
+        assert!(stream.update(1).is_empty());
+        assert_eq!(stream.resident_bytes(), 4);
+        assert!(stream.resolve(TextureMip { level: 3, ..key }).is_none());
+    }
+
+    #[test]
+    fn reload_discards_old_mips_and_keeps_new_fallback() {
+        let mut stream = TextureMipStream::new(80);
+        stream.register(1, image(), TextureUsage::Color).unwrap();
+        stream.begin_frame();
+        let fine = TextureMip {
+            texture: 1,
+            level: 0,
+        };
+        stream.request(fine, 1.);
+        stream.update(1);
+        let replacement = Texture::new(2, 2, [255, 0, 0, 255].repeat(4)).unwrap();
+        let upload = stream.replace(1, replacement, TextureUsage::Data).unwrap();
+        assert_eq!(upload.evicted.len(), 2);
+        assert_eq!(upload.key.level, 1);
+        assert_eq!(stream.resolve(fine).unwrap().1.pixels(), &[255, 0, 0, 255]);
+        assert_eq!(stream.resident_bytes(), 4);
+        assert!(stream.replace(2, image(), TextureUsage::Data).is_err());
+    }
+}

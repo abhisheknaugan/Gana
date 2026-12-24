@@ -1,8 +1,58 @@
-//! A read-only index of source models in a selected project folder.
+//! Read-only indexes of source content in a selected project folder.
 use std::path::{Path, PathBuf};
 
 const MAX_ENTRIES: usize = 50_000;
 const MAX_MODELS: usize = 20_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ContentKind {
+    Model,
+    Texture,
+    Audio,
+}
+
+impl ContentKind {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        match extension.as_str() {
+            "gltf" | "glb" | "obj" => Some(Self::Model),
+            "png" | "jpg" | "jpeg" | "tga" | "bmp" => Some(Self::Texture),
+            "wav" => Some(Self::Audio),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContentAsset {
+    pub relative_path: PathBuf,
+    pub bytes: u64,
+    pub kind: ContentKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContentCatalog {
+    pub root: PathBuf,
+    pub assets: Vec<ContentAsset>,
+}
+
+impl ContentCatalog {
+    /// Search source paths without decoding assets. Results follow the catalog's stable order.
+    pub fn matching(&self, query: &str, kind: Option<ContentKind>) -> Vec<&ContentAsset> {
+        let query = query.to_lowercase();
+        self.assets
+            .iter()
+            .filter(|asset| {
+                kind.is_none_or(|kind| asset.kind == kind)
+                    && asset
+                        .relative_path
+                        .to_string_lossy()
+                        .to_lowercase()
+                        .contains(&query)
+            })
+            .collect()
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectAsset {
@@ -38,6 +88,27 @@ impl ProjectCatalog {
 
 /// Scan without importing models. Symlinks and inaccessible entries are handled explicitly.
 pub fn scan_asset_folder(root: &Path) -> Result<ProjectCatalog, String> {
+    let catalog = scan_content_folder(root)?;
+    let assets: Vec<_> = catalog
+        .assets
+        .into_iter()
+        .filter(|a| a.kind == ContentKind::Model)
+        .map(|a| ProjectAsset {
+            relative_path: a.relative_path,
+            bytes: a.bytes,
+        })
+        .collect();
+    if assets.len() > MAX_MODELS {
+        return Err("Asset folder exceeds 20000 models".into());
+    }
+    Ok(ProjectCatalog {
+        root: catalog.root,
+        assets,
+    })
+}
+
+/// Index supported models, textures and audio without decoding their contents.
+pub fn scan_content_folder(root: &Path) -> Result<ContentCatalog, String> {
     let root = root
         .canonicalize()
         .map_err(|e| format!("{}: {e}", root.display()))?;
@@ -63,36 +134,57 @@ pub fn scan_asset_folder(root: &Path) -> Result<ProjectCatalog, String> {
                 pending.push(path);
                 continue;
             }
-            if !kind.is_file()
-                || !path.extension().is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("gltf")
-                        || ext.eq_ignore_ascii_case("glb")
-                        || ext.eq_ignore_ascii_case("obj")
-                })
-            {
+            if !kind.is_file() {
                 continue;
             }
-            if assets.len() >= MAX_MODELS {
-                return Err("Asset folder exceeds 20000 models".into());
-            }
+            let Some(content_kind) = ContentKind::from_path(&path) else {
+                continue;
+            };
             let bytes = entry.metadata().map_err(|e| e.to_string())?.len();
             let relative_path = path
                 .strip_prefix(&root)
                 .map_err(|_| "Asset outside project folder")?
                 .to_owned();
-            assets.push(ProjectAsset {
+            assets.push(ContentAsset {
                 relative_path,
                 bytes,
+                kind: content_kind,
             });
         }
     }
     assets.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    Ok(ProjectCatalog { root, assets })
+    Ok(ContentCatalog { root, assets })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn content_catalog_classifies_and_filters_supported_files() {
+        let root =
+            std::env::temp_dir().join(format!("gana-content-catalog-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Textures")).unwrap();
+        for path in [
+            "rock.obj",
+            "Textures/rock.JPEG",
+            "Textures/mud.tga",
+            "wind.WAV",
+            "ignored.txt",
+        ] {
+            std::fs::write(root.join(path), b"test").unwrap();
+        }
+        let catalog = scan_content_folder(&root).unwrap();
+        assert_eq!(catalog.assets.len(), 4);
+        assert_eq!(catalog.matching("ROCK", None).len(), 2);
+        assert_eq!(catalog.matching("", Some(ContentKind::Texture)).len(), 2);
+        assert_eq!(
+            catalog.matching("", Some(ContentKind::Audio))[0].relative_path,
+            PathBuf::from("wind.WAV")
+        );
+        assert_eq!(scan_asset_folder(&root).unwrap().assets.len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn scans_nested_models_and_filters_without_importing() {
         let root =

@@ -691,6 +691,16 @@
             "evidence": "crates/gana_editor/src/editor.rs#import_place_and_undo_mesh_instances"
           },
           {
+            "name": "Index supported models, textures and audio by type",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/project.rs#content_catalog_classifies_and_filters_supported_files"
+          },
+          {
+            "name": "Validate content sources without writing cache files",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/validation.rs#validates_real_sources_and_rejects_paths_outside_the_project"
+          },
+          {
             "name": "External asset library and dependency browsing",
             "status": "todo"
           },
@@ -3236,6 +3246,26 @@
             "name": "Generate usage-aware texture mipmaps",
             "status": "done",
             "evidence": "crates/gana_core/src/texture.rs#mipmaps_average_color_in_linear_light_and_include_odd_edges"
+          },
+          {
+            "name": "Budget decoded texture mips with pinned fallback levels",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/texture_mip_stream.rs#streaming_prioritizes_requests_and_keeps_fallbacks_under_budget"
+          },
+          {
+            "name": "Request material mips from projected texture size",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/surface_mip_stream.rs#material_requests_share_usage_keys_and_roll_back_failed_registration"
+          },
+          {
+            "name": "Generate individual usage-aware texture mips",
+            "status": "done",
+            "evidence": "crates/gana_core/src/texture.rs#individual_mips_match_chains_for_all_usages"
+          },
+          {
+            "name": "Replace reloaded textures without retaining stale mips",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/texture_mip_stream.rs#reload_discards_old_mips_and_keeps_new_fallback"
           },
           {
             "name": "Implement, test and document Texture streaming",
