@@ -130,17 +130,62 @@ impl WorldCellStore {
         if self.is_bundle(cell)? {
             return scene_io::load_bundle_with_size(&self.bundle_path(cell));
         }
-        let file = std::fs::File::open(self.path(cell)).map_err(|e| e.to_string())?;
+        self.load_inline_with_size(cell, &|| false)
+    }
+
+    fn load_inline_with_size(
+        &self,
+        cell: CellCoord,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(Scene, u64), String> {
+        let mut file = std::fs::File::open(self.path(cell)).map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
-        file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() > scene_io::MAX_SCENE_BYTES {
-            return Err("World cell exceeds scene size limit".into());
+        let mut chunk = [0u8; 64 * 1024];
+        loop {
+            if cancelled() {
+                return Err("World cell load cancelled".into());
+            }
+            let count = file.read(&mut chunk).map_err(|e| e.to_string())?;
+            if count == 0 {
+                break;
+            }
+            if count > scene_io::MAX_SCENE_BYTES - bytes.len() {
+                return Err("World cell exceeds scene size limit".into());
+            }
+            bytes.extend_from_slice(&chunk[..count]);
         }
         let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
         let scene = scene_io::decode(text)?;
         Ok((scene, bytes.len() as u64))
+    }
+
+    /// Check cancellation between terrain documents. An in-progress file read
+    /// or final scene validation cannot be interrupted.
+    pub(crate) fn load_with_size_cancellable(
+        &self,
+        cell: CellCoord,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(Scene, u64), String> {
+        if cancelled() {
+            return Err("World cell load cancelled".into());
+        }
+        if let Some(mut load) = self.bundle_load(cell)? {
+            loop {
+                if cancelled() {
+                    return Err("World cell load cancelled".into());
+                }
+                let step = load.step_cancellable(1, u64::MAX, cancelled)?;
+                if step.remaining == 0 {
+                    break;
+                }
+            }
+            if cancelled() {
+                return Err("World cell load cancelled".into());
+            }
+            load.finish_with_size()
+        } else {
+            self.load_inline_with_size(cell, cancelled)
+        }
     }
 
     /// Replace the cell file atomically after validating the scene.
@@ -296,6 +341,25 @@ mod tests {
             .is_err());
         let (loaded, actual) = bundle.store.load_with_size(cell).unwrap();
         assert_eq!(size, actual);
+        assert_eq!(
+            bundle
+                .store
+                .load_with_size_cancellable(cell, &|| false)
+                .unwrap(),
+            (loaded.clone(), actual)
+        );
+        assert!(bundle
+            .store
+            .load_with_size_cancellable(cell, &|| true)
+            .is_err());
+        let checks = std::cell::Cell::new(0);
+        assert!(bundle
+            .store
+            .load_with_size_cancellable(cell, &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= 3
+            })
+            .is_err());
         assert_eq!(loaded.objects, scene.objects);
         assert_eq!(loaded.terrains, scene.terrains);
         bundle.store.save(cell, &loaded).unwrap();
@@ -469,6 +533,17 @@ mod tests {
         };
         store.save(cell, &scene).unwrap();
         assert_eq!(store.load(cell).unwrap(), scene);
+        assert_eq!(
+            store.load_with_size_cancellable(cell, &|| false).unwrap().0,
+            scene
+        );
+        let checks = std::cell::Cell::new(0);
+        assert!(store
+            .load_with_size_cancellable(cell, &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= 3
+            })
+            .is_err());
         assert!(store.load(CellCoord { x: 1, z: 1 }).is_err());
         let mut partition = WorldPartition::new(10.).unwrap();
         partition

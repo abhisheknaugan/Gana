@@ -167,8 +167,8 @@ impl StreamedWorld {
     ) -> Result<WorldLoader<(Scene, u64)>, String> {
         let store = store.clone();
         let catalog = changes.as_ref().map(|_| catalog.clone());
-        WorldLoader::new(capacity, move |request| {
-            let (mut scene, size) = store.load_with_size(request.cell)?;
+        WorldLoader::new_cancellable(capacity, move |request, cancelled| {
+            let (mut scene, size) = store.load_with_size_cancellable(request.cell, cancelled)?;
             if let (Some(changes), Some(catalog)) = (&changes, &catalog) {
                 changes.apply_to_cell(catalog, request.cell, &mut scene)?;
             }

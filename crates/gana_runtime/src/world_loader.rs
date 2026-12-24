@@ -43,6 +43,15 @@ impl<T: Send + 'static> WorldLoader<T> {
         capacity: usize,
         mut load: impl FnMut(StreamRequest) -> Result<T, String> + Send + 'static,
     ) -> Result<Self, String> {
+        Self::new_cancellable(capacity, move |request, _| load(request))
+    }
+
+    /// The loader may check cancellation between blocking operations. A single
+    /// operation already in progress is allowed to finish before cancellation.
+    pub fn new_cancellable(
+        capacity: usize,
+        mut load: impl FnMut(StreamRequest, &dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
+    ) -> Result<Self, String> {
         if !(1..=4096).contains(&capacity) {
             return Err("Invalid world loader capacity".into());
         }
@@ -59,7 +68,8 @@ impl<T: Send + 'static> WorldLoader<T> {
                     let outcome = if cancelled() {
                         LoadOutcome::Cancelled
                     } else {
-                        let result = catch_unwind(AssertUnwindSafe(|| load(job.request)));
+                        let result =
+                            catch_unwind(AssertUnwindSafe(|| load(job.request, &cancelled)));
                         if cancelled() {
                             LoadOutcome::Cancelled
                         } else {
@@ -212,6 +222,38 @@ mod tests {
         loop {
             if let Some(result) = loader.poll() {
                 assert_eq!(result.outcome, LoadOutcome::Failed("missing 2".into()));
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        loader.shutdown().unwrap();
+    }
+
+    #[test]
+    fn cancellable_work_can_stop_between_operations() {
+        let (started, wait_start) = mpsc::channel();
+        let (release, wait_release) = mpsc::channel();
+        let (stopped, wait_stop) = mpsc::channel();
+        let mut loader = WorldLoader::new_cancellable(1, move |_, cancelled| {
+            started.send(()).unwrap();
+            wait_release.recv().unwrap();
+            if cancelled() {
+                stopped.send(()).unwrap();
+                return Err("Cancelled between operations".into());
+            }
+            Ok(1u64)
+        })
+        .unwrap();
+        loader.submit(request(1)).unwrap();
+        wait_start.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(loader.cancel(1));
+        release.send(()).unwrap();
+        wait_stop.recv_timeout(Duration::from_secs(2)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(result) = loader.poll() {
+                assert_eq!(result.outcome, LoadOutcome::Cancelled);
                 break;
             }
             assert!(Instant::now() < deadline);

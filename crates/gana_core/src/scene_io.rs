@@ -172,6 +172,15 @@ fn read_external_terrain(
     id: u64,
     fingerprint: u64,
 ) -> Result<(crate::TerrainAsset, usize), String> {
+    read_external_terrain_cancellable(directory, id, fingerprint, &|| false)
+}
+
+fn read_external_terrain_cancellable(
+    directory: &Path,
+    id: u64,
+    fingerprint: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(crate::TerrainAsset, usize), String> {
     let path = directory.join(terrain_document_name(id, fingerprint));
     let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
     if !metadata.file_type().is_file()
@@ -179,12 +188,22 @@ fn read_external_terrain(
     {
         return Err("Invalid external terrain file".into());
     }
-    let mut document = String::new();
-    std::fs::File::open(path)
+    let mut file = std::fs::File::open(path)
         .map_err(|e| e.to_string())?
-        .take(crate::TerrainAsset::MAX_DOCUMENT_BYTES as u64 + 1)
-        .read_to_string(&mut document)
-        .map_err(|e| e.to_string())?;
+        .take(crate::TerrainAsset::MAX_DOCUMENT_BYTES as u64 + 1);
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        if cancelled() {
+            return Err("Terrain document read cancelled".into());
+        }
+        let count = file.read(&mut chunk).map_err(|e| e.to_string())?;
+        if count == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..count]);
+    }
+    let document = String::from_utf8(bytes).map_err(|e| e.to_string())?;
     if document.len() > crate::TerrainAsset::MAX_DOCUMENT_BYTES
         || terrain_document_fingerprint(&document) != fingerprint
     {
@@ -259,8 +278,17 @@ impl BundleTerrainReader {
 
     /// Return actual bytes read so callers can reconcile a preflight budget.
     pub fn load_with_size(&self, id: u64) -> Result<(crate::TerrainAsset, usize), String> {
+        self.load_with_size_cancellable(id, &|| false)
+    }
+
+    /// Cancellation is checked between bounded reads. Decoding is not interruptible.
+    pub fn load_with_size_cancellable(
+        &self,
+        id: u64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(crate::TerrainAsset, usize), String> {
         let &(fingerprint, _) = self.references.get(&id).ok_or("Terrain mesh not found")?;
-        read_external_terrain(&self.directory, id, fingerprint)
+        read_external_terrain_cancellable(&self.directory, id, fingerprint, cancelled)
     }
 }
 
@@ -297,22 +325,40 @@ impl BundleSceneLoad {
 
     /// Read up to both limits. Failed steps leave the staging state unchanged.
     pub fn step(&mut self, max_documents: usize, max_bytes: u64) -> Result<BundleLoadStep, String> {
+        self.step_cancellable(max_documents, max_bytes, &|| false)
+    }
+
+    /// A cancelled step discards all documents staged by that step.
+    pub fn step_cancellable(
+        &mut self,
+        max_documents: usize,
+        max_bytes: u64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<BundleLoadStep, String> {
         if max_documents == 0 || max_bytes == 0 {
             return Err("Invalid bundle load budget".into());
         }
         let mut staged = Vec::new();
         let mut bytes = 0u64;
         for entry in self.pending.iter().take(max_documents) {
+            if cancelled() {
+                return Err("Bundle terrain loading cancelled".into());
+            }
             if entry.serialized_bytes > max_bytes - bytes {
                 break;
             }
-            let (terrain, actual) = self.reader.load_with_size(entry.mesh)?;
+            let (terrain, actual) = self
+                .reader
+                .load_with_size_cancellable(entry.mesh, cancelled)?;
             let actual = actual as u64;
             if actual > max_bytes - bytes {
                 return Err("Terrain document changed size during staging".into());
             }
             bytes += actual;
             staged.push((entry.mesh, terrain, actual as usize));
+        }
+        if cancelled() {
+            return Err("Bundle terrain loading cancelled".into());
         }
         let count = staged.len();
         for (id, terrain, actual) in staged {
@@ -332,11 +378,25 @@ impl BundleSceneLoad {
     }
 
     /// Assemble and validate the scene once all terrain documents are staged.
-    pub fn finish(mut self) -> Result<Scene, String> {
+    pub fn finish(self) -> Result<Scene, String> {
+        self.finish_with_size().map(|(scene, _)| scene)
+    }
+
+    /// Include the captured manifest and actual verified document bytes.
+    pub fn finish_with_size(mut self) -> Result<(Scene, u64), String> {
         if !self.pending.is_empty() {
             return Err("Bundle terrain loading is incomplete".into());
         }
-        decode_with_terrains(&self.manifest, None, Some(&mut self.loaded)).map(|(scene, _)| scene)
+        let size =
+            self.loaded
+                .values()
+                .try_fold(self.manifest.len() as u64, |total, (_, bytes)| {
+                    total
+                        .checked_add(*bytes as u64)
+                        .ok_or("Terrain bundle exceeds its budget")
+                })?;
+        decode_with_terrains(&self.manifest, None, Some(&mut self.loaded))
+            .map(|(scene, _)| (scene, size))
     }
 }
 
@@ -1877,6 +1937,14 @@ mod tests {
         let entries: Vec<_> = reader.entries().collect();
         let mut load = BundleSceneLoad::open(&directory).unwrap();
         assert!(load.step(0, 1).is_err());
+        let checks = std::cell::Cell::new(0);
+        assert!(load
+            .step_cancellable(2, u64::MAX, &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= 3
+            })
+            .is_err());
+        assert_eq!(checks.get(), 3);
         let blocked = load.step(2, 1).unwrap();
         assert_eq!(blocked.documents_read, 0);
         assert_eq!(
