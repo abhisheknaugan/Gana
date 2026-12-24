@@ -716,11 +716,25 @@ fn material(doc: &JsonValue, primitive: &JsonValue) -> Result<Material, String> 
         return Err("Missing material".into());
     }
     let pbr = &value["pbrMetallicRoughness"];
-    let base_color = if pbr["baseColorFactor"].is_null() {
+    let mut base_color = if pbr["baseColorFactor"].is_null() {
         [1.; 4]
     } else {
         floats(&pbr["baseColorFactor"], "base color")?
     };
+    if !base_color
+        .iter()
+        .all(|v: &f32| v.is_finite() && (0. ..=1.).contains(v))
+    {
+        return Err("Invalid glTF base color".into());
+    }
+    if !value["alphaMode"].is_null() && value["alphaMode"].as_str().is_none() {
+        return Err("Invalid glTF alpha mode".into());
+    }
+    match value["alphaMode"].as_str().unwrap_or("OPAQUE") {
+        "OPAQUE" | "MASK" => base_color[3] = 1.,
+        "BLEND" => {}
+        _ => return Err("Invalid glTF alpha mode".into()),
+    }
     let factor = |key: &str| -> Result<f32, String> {
         if pbr[key].is_null() {
             Ok(1.)

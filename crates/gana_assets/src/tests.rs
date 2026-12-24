@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn gltf_material_alpha_respects_alpha_mode() {
+    let primitive = json::parse(r#"{"material":0}"#).unwrap();
+    let material_for = |mode: &str, alpha: f32| {
+        let doc = json::parse(&format!(
+            r#"{{"materials":[{{{mode}"pbrMetallicRoughness":{{"baseColorFactor":[0.2,0.3,0.4,{alpha}]}}}}]}}"#
+        )).unwrap();
+        material(&doc, &primitive)
+    };
+    assert_eq!(material_for("", 0.2).unwrap().base_color[3], 1.);
+    assert_eq!(
+        material_for(r#""alphaMode":"OPAQUE","#, 0.2)
+            .unwrap()
+            .base_color[3],
+        1.
+    );
+    assert_eq!(
+        material_for(r#""alphaMode":"MASK","#, 0.2)
+            .unwrap()
+            .base_color[3],
+        1.
+    );
+    assert_eq!(
+        material_for(r#""alphaMode":"BLEND","#, 0.2)
+            .unwrap()
+            .base_color[3],
+        0.2
+    );
+    assert!(material_for(r#""alphaMode":"UNKNOWN","#, 0.2).is_err());
+    assert!(material_for("", 2.).is_err());
+}
+
+#[test]
 fn gltf_jpeg_sources_and_mime_validation() {
     let jpeg = include_bytes!("../../../examples/assets/texture-test.jpg");
     let mut doc =

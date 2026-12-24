@@ -95,14 +95,20 @@ fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
                 );
             }
         }
-        if material["alphaMode"]
-            .as_str()
-            .is_some_and(|mode| mode != "OPAQUE")
-        {
-            add(
+        match material["alphaMode"].as_str().unwrap_or("OPAQUE") {
+            "OPAQUE" => {}
+            "MASK" => add(
                 location.clone(),
-                "Alpha mode is not supported by the preview".into(),
-            );
+                "Alpha masking is imported as opaque".into(),
+            ),
+            "BLEND" if !material["pbrMetallicRoughness"]["baseColorTexture"].is_null() => {
+                add(
+                    location.clone(),
+                    "Texture alpha blending is not supported by the preview".into(),
+                );
+            }
+            "BLEND" => {}
+            _ => add(location.clone(), "Invalid glTF alpha mode".into()),
         }
         if material["doubleSided"].as_bool() == Some(true) {
             add(location, "Double-sided lighting is not supported".into());
@@ -114,6 +120,15 @@ fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alpha_notices_distinguish_factor_blending_from_texture_and_mask() {
+        let doc = json::parse(r#"{"asset":{"version":"2.0"},"materials":[{"alphaMode":"BLEND"},{"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},{"alphaMode":"MASK"},{}]}"#).unwrap();
+        let notices = inspect(&doc).unwrap();
+        assert_eq!(notices.len(), 2);
+        assert_eq!(notices[0].location, "Material 1");
+        assert_eq!(notices[1].location, "Material 2");
+    }
 
     #[test]
     fn reports_material_losses_and_required_extensions() {
