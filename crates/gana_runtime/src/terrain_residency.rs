@@ -20,6 +20,16 @@ pub struct TerrainResidencyRefresh {
     pub excluded: Vec<u64>,
 }
 
+/// Serialized-byte accounting for the current selection, excluding rejected IDs.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TerrainResidencyStatus {
+    pub resident_documents: usize,
+    pub resident_bytes: u64,
+    pub pending_documents: usize,
+    pub pending_bytes: u64,
+    pub budget_bytes: u64,
+}
+
 /// Owns decoded terrain from one immutable bundle snapshot. The budget counts
 /// serialized document bytes, not decoded heap allocations. Call step on an IO
 /// worker when blocking file reads are inappropriate on the frame thread.
@@ -91,8 +101,8 @@ impl BundleTerrainResidency {
         self.step_cancellable(max_documents, max_bytes, &|| false)
     }
 
-    /// Check cancellation between document reads. A read or decode already in
-    /// progress cannot be interrupted. Cancelled steps install no new documents.
+    /// Check cancellation between documents and bounded read chunks. Decoding
+    /// cannot be interrupted. Cancelled steps install no new documents.
     pub fn step_cancellable(
         &mut self,
         max_documents: usize,
@@ -115,7 +125,7 @@ impl BundleTerrainResidency {
             if size > max_bytes - bytes {
                 break;
             }
-            let (terrain, actual) = self.reader.load_with_size(id)?;
+            let (terrain, actual) = self.reader.load_with_size_cancellable(id, cancelled)?;
             if cancelled() {
                 return Err("Terrain residency step cancelled".into());
             }
@@ -154,6 +164,17 @@ impl BundleTerrainResidency {
 
     pub fn resident_bytes(&self) -> u64 {
         self.resident_bytes
+    }
+
+    /// Report selected work without reading any terrain documents.
+    pub fn status(&self) -> TerrainResidencyStatus {
+        TerrainResidencyStatus {
+            resident_documents: self.resident.len(),
+            resident_bytes: self.resident_bytes,
+            pending_documents: self.pending.len(),
+            pending_bytes: self.pending.iter().map(|id| self.sizes[id]).sum(),
+            budget_bytes: self.budget,
+        }
     }
 
     /// Switch to a newer bundle snapshot. Unchanged selected revisions stay
@@ -284,12 +305,60 @@ mod tests {
         let checks = std::cell::Cell::new(0);
         let result = residency.step_cancellable(2, u64::MAX, &|| {
             checks.set(checks.get() + 1);
-            checks.get() >= 4
+            checks.get() >= 6
         });
         assert!(result.is_err());
         assert_eq!(residency.residents().len(), 0);
         assert_eq!(residency.step(2, u64::MAX).unwrap().loaded_documents, 2);
         assert_eq!(residency.residents().len(), 2);
+    }
+
+    #[test]
+    fn cancellation_reaches_document_reads() {
+        let (_directory, reader, ids) = fixture();
+        let mut residency = BundleTerrainResidency::new(reader, u64::MAX).unwrap();
+        residency.request(&ids).unwrap();
+        let checks = std::cell::Cell::new(0);
+        let error = residency
+            .step_cancellable(2, u64::MAX, &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= 3
+            })
+            .unwrap_err();
+        assert_eq!(error, "Terrain document read cancelled");
+        assert_eq!(residency.resident_bytes(), 0);
+        assert_eq!(residency.step(2, u64::MAX).unwrap().loaded_documents, 2);
+    }
+
+    #[test]
+    fn status_accounts_for_admitted_and_loaded_documents() {
+        let (_directory, reader, ids) = fixture();
+        let sizes: BTreeMap<_, _> = reader
+            .entries()
+            .map(|entry| (entry.mesh, entry.serialized_bytes))
+            .collect();
+        let budget = sizes[&ids[0]] + sizes[&ids[1]];
+        let mut residency = BundleTerrainResidency::new(reader, budget).unwrap();
+        residency.request(&ids).unwrap();
+        assert_eq!(
+            residency.status(),
+            TerrainResidencyStatus {
+                resident_documents: 0,
+                resident_bytes: 0,
+                pending_documents: 2,
+                pending_bytes: budget,
+                budget_bytes: budget,
+            }
+        );
+        residency.step(1, u64::MAX).unwrap();
+        let status = residency.status();
+        assert_eq!(status.resident_documents, 1);
+        assert_eq!(status.resident_bytes, sizes[&ids[0]]);
+        assert_eq!(status.pending_documents, 1);
+        assert_eq!(status.pending_bytes, sizes[&ids[1]]);
+        residency.request(&[]).unwrap();
+        let status = residency.status();
+        assert_eq!(status.resident_bytes + status.pending_bytes, 0);
     }
 
     #[test]

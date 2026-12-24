@@ -313,7 +313,7 @@ pub use surface_mip_stream::SurfaceMipStream;
 pub use surface_textures::{SurfaceTextureKey, SurfaceTextureSet};
 pub use terrain_collision::TerrainCollision;
 pub use terrain_residency::{
-    BundleTerrainResidency, TerrainResidencyRefresh, TerrainResidencyStep,
+    BundleTerrainResidency, TerrainResidencyRefresh, TerrainResidencyStatus, TerrainResidencyStep,
 };
 pub use texture_mip_stream::{MipUpload, TextureMip, TextureMipStream};
 pub use texture_prefetch::{AsyncTextureMipSource, TextureMipWorkers};
