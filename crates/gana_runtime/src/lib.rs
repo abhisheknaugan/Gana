@@ -83,6 +83,7 @@ mod retarget;
 mod retarget_map;
 mod root_motion;
 mod route_navigation;
+mod runtime_visibility;
 mod save_game;
 mod scene_audio;
 mod scene_behavior;

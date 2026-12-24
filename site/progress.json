@@ -1567,6 +1567,11 @@
             "evidence": "crates/gana_runtime/examples/frustum_cull_bench.rs#run"
           },
           {
+            "name": "Cache and refit the runtime static mesh bounds hierarchy",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/runtime_visibility.rs#cached_tree_refits_sparse_moves_and_reuses_stationary_candidates"
+          },
+          {
             "name": "Cache and refit a viewport bounds hierarchy",
             "status": "done",
             "evidence": "crates/gana_editor/src/visibility.rs#hierarchy_keeps_all_visible_objects_and_invalidates_on_move"

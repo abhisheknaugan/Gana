@@ -197,8 +197,10 @@ mod tests {
         assert_eq!(
             stats,
             crate::FrustumCullStats {
-                tested_objects: 2,
-                culled_objects: 1,
+                broadphase_candidates: 1,
+                broadphase_rejected: 1,
+                tested_objects: 1,
+                culled_objects: 0,
                 visible_instances: 1,
                 draw_batches: 1,
             }

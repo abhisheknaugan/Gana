@@ -50,9 +50,16 @@ fn build_scene(side: u32) -> Result<Scene, String> {
     Ok(scene)
 }
 
+fn view_at(x: f32) -> Result<ViewFrustum, String> {
+    ViewFrustum::from_view_projection([
+        1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., -x, 0., 0., 1.,
+    ])
+}
+
 fn run() -> Result<(), String> {
     let mut side = 100_u32;
     let mut samples = 31_usize;
+    let mut view_mode = String::from("stationary");
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args
@@ -61,45 +68,73 @@ fn run() -> Result<(), String> {
         match flag.as_str() {
             "--side" => side = value.parse().map_err(|_| "Invalid side")?,
             "--samples" => samples = value.parse().map_err(|_| "Invalid sample count")?,
+            "--view" => view_mode = value,
             _ => return Err(format!("Unknown option {flag}")),
         }
     }
-    if !(10..=512).contains(&side) || !(5..=101).contains(&samples) {
-        return Err("Use --side in 10..=512 and --samples in 5..=101".into());
+    if !(10..=512).contains(&side)
+        || !(5..=101).contains(&samples)
+        || !matches!(view_mode.as_str(), "stationary" | "moving")
+    {
+        return Err(
+            "Use --side in 10..=512, --samples in 5..=101 and --view stationary or moving".into(),
+        );
     }
     let scene = build_scene(side)?;
     let object_count = scene.objects.len();
-    let frustum = ViewFrustum::from_view_projection([
-        1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
-    ])?;
-    let camera = [0.; 3];
+    let offsets: &[f32] = if view_mode == "moving" {
+        &[0., -0.25, 0.25]
+    } else {
+        &[0.]
+    };
+    let views: Vec<_> = offsets
+        .iter()
+        .map(|&x| Ok((x, view_at(x)?)))
+        .collect::<Result<_, String>>()?;
     let mut plain_batcher = RenderBatcher::default();
     let mut culled_batcher = RenderBatcher::default();
-    let plain = plain_batcher.build(&scene, camera, |_| true, 1024)?;
-    let (visible, stats) =
-        culled_batcher.build_in_frustum_with_stats(&scene, camera, &frustum, 1024)?;
-    if stats.tested_objects != object_count
-        || stats.culled_objects + stats.visible_instances != object_count
-        || stats.draw_batches != visible.len()
-        || plain
-            .iter()
-            .map(|batch| batch.instances.len())
-            .sum::<usize>()
-            != object_count
-    {
-        return Err(format!(
-            "Benchmark workload counts disagree: objects={object_count}, culling={stats:?}"
-        ));
+    let mut expected = Vec::with_capacity(views.len());
+    let mut cold_indexed = Duration::ZERO;
+    for &(x, frustum) in &views {
+        let camera = [x, 0., 0.];
+        let plain = plain_batcher.build(&scene, camera, |_| true, 1024)?;
+        let start = Instant::now();
+        let (visible, stats) =
+            culled_batcher.build_in_frustum_with_stats(&scene, camera, &frustum, 1024)?;
+        if expected.is_empty() {
+            cold_indexed = start.elapsed();
+        }
+        if stats.tested_objects != stats.broadphase_candidates
+            || stats.broadphase_candidates + stats.broadphase_rejected != object_count
+            || stats.culled_objects + stats.visible_instances != stats.broadphase_candidates
+            || stats.draw_batches != visible.len()
+            || plain
+                .iter()
+                .map(|batch| batch.instances.len())
+                .sum::<usize>()
+                != object_count
+        {
+            return Err(format!(
+                "Benchmark workload counts disagree: objects={object_count}, culling={stats:?}"
+            ));
+        }
+        expected.push(stats);
     }
 
     // Warm both paths before recording independent CPU build durations.
-    for _ in 0..3 {
+    for index in 0..(3 * views.len()) {
+        let (x, frustum) = views[index % views.len()];
+        let camera = [x, 0., 0.];
         plain_batcher.build(&scene, camera, |_| true, 1024)?;
         culled_batcher.build_in_frustum_with_stats(&scene, camera, &frustum, 1024)?;
     }
     let mut plain_samples = Vec::with_capacity(samples);
     let mut culled_samples = Vec::with_capacity(samples);
-    for _ in 0..samples {
+    for index in 0..samples {
+        let view_index = index % views.len();
+        let (x, frustum) = views[view_index];
+        let camera = [x, 0., 0.];
+        let stats = expected[view_index];
         let start = Instant::now();
         let batches = plain_batcher.build(&scene, camera, |_| true, 1024)?;
         plain_samples.push(start.elapsed());
@@ -130,23 +165,40 @@ fn run() -> Result<(), String> {
     let plain_p95 = percentile(&mut plain_samples, 95);
     let culled_p50 = median(&mut culled_samples);
     let culled_p95 = percentile(&mut culled_samples, 95);
-    let culled_ratio = stats.culled_objects as f64 / object_count as f64;
+    let stats = expected[0];
+    let rejected_objects = stats.broadphase_rejected + stats.culled_objects;
+    let culled_ratio = rejected_objects as f64 / object_count as f64;
+    let visible_min = expected
+        .iter()
+        .map(|stats| stats.visible_instances)
+        .min()
+        .unwrap();
+    let visible_max = expected
+        .iter()
+        .map(|stats| stats.visible_instances)
+        .max()
+        .unwrap();
     println!(
-        "Runtime frustum batching -- {object_count} objects, {} visible, {} culled, {} batches; unculled CPU p50 {:.3} ms p95 {:.3} ms; culled CPU p50 {:.3} ms p95 {:.3} ms",
+        "Runtime frustum batching ({view_mode}) -- {object_count} objects, first view {} visible, {rejected_objects} rejected ({} broadphase, {} bounds), {} batches; cold indexed {:.3} ms; unculled CPU p50 {:.3} ms p95 {:.3} ms; indexed CPU p50 {:.3} ms p95 {:.3} ms",
         stats.visible_instances,
+        stats.broadphase_rejected,
         stats.culled_objects,
         stats.draw_batches,
+        cold_indexed.as_secs_f64() * 1000.,
         plain_p50.as_secs_f64() * 1000.,
         plain_p95.as_secs_f64() * 1000.,
         culled_p50.as_secs_f64() * 1000.,
         culled_p95.as_secs_f64() * 1000.,
     );
     println!(
-        "GANA_FRUSTUM_PROFILE {{\"version\":1,\"side\":{side},\"objects\":{object_count},\"tested\":{},\"visible\":{},\"culled\":{},\"culled_ratio\":{culled_ratio:.6},\"batches\":{},\"samples\":{samples},\"unculled_cpu_p50_ms\":{:.6},\"unculled_cpu_p95_ms\":{:.6},\"culled_cpu_p50_ms\":{:.6},\"culled_cpu_p95_ms\":{:.6},\"gpu\":null}}",
+        "GANA_FRUSTUM_PROFILE {{\"version\":3,\"view\":\"{view_mode}\",\"side\":{side},\"objects\":{object_count},\"tested\":{},\"candidates\":{},\"visible\":{},\"visible_min\":{visible_min},\"visible_max\":{visible_max},\"culled\":{rejected_objects},\"broadphase_rejected\":{},\"bounds_rejected\":{},\"culled_ratio\":{culled_ratio:.6},\"batches\":{},\"samples\":{samples},\"cold_indexed_ms\":{:.6},\"unculled_cpu_p50_ms\":{:.6},\"unculled_cpu_p95_ms\":{:.6},\"indexed_cpu_p50_ms\":{:.6},\"indexed_cpu_p95_ms\":{:.6},\"gpu\":null}}",
         stats.tested_objects,
+        stats.broadphase_candidates,
         stats.visible_instances,
+        stats.broadphase_rejected,
         stats.culled_objects,
         stats.draw_batches,
+        cold_indexed.as_secs_f64() * 1000.,
         plain_p50.as_secs_f64() * 1000.,
         plain_p95.as_secs_f64() * 1000.,
         culled_p50.as_secs_f64() * 1000.,

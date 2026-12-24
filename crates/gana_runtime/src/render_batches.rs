@@ -21,6 +21,10 @@ pub struct RenderBatch {
 /// Work reported by a CPU-frustum-filtered static scene build.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrustumCullStats {
+    /// Static mesh objects whose conservative union bounds overlap the frustum.
+    pub broadphase_candidates: usize,
+    /// Indexed static mesh objects rejected by the hierarchy.
+    pub broadphase_rejected: usize,
     /// Non-terrain objects with a selected, valid mesh that reached the frustum test.
     pub tested_objects: usize,
     /// Tested objects whose selected mesh bounds fell completely outside the frustum.
@@ -163,11 +167,13 @@ impl InstanceUploadTracker {
 #[derive(Default)]
 pub struct RenderBatcher {
     lod: MeshLodSelector,
+    visibility: crate::runtime_visibility::RuntimeVisibility,
 }
 
 impl RenderBatcher {
     pub fn clear(&mut self) {
         self.lod.clear();
+        self.visibility = crate::runtime_visibility::RuntimeVisibility::default();
     }
 
     /// Build instanced batches for visible vegetation. Site IDs are render-only
@@ -289,9 +295,17 @@ impl RenderBatcher {
         max_instances: usize,
     ) -> Result<(Vec<RenderBatch>, FrustumCullStats), String> {
         let mut stats = FrustumCullStats::default();
-        let batches = self.build_filtered(
+        if max_instances == 0 || !camera.iter().all(|value| value.is_finite()) {
+            return Err("Invalid render batch settings".into());
+        }
+        let world = scene.world_transforms()?;
+        let (candidates, indexed_objects) = self.visibility.candidates(scene, &world, frustum);
+        stats.broadphase_candidates = candidates.len();
+        stats.broadphase_rejected = indexed_objects.saturating_sub(candidates.len());
+        let batches = self.build_filtered_with_world(
             scene,
             camera,
+            candidates.iter().map(|&index| (index, world[index])),
             |_| true,
             max_instances,
             |mesh, world| {
@@ -314,16 +328,41 @@ impl RenderBatcher {
         camera: [f32; 3],
         visible: impl Fn(u64) -> bool,
         max_instances: usize,
-        mut bounds_visible: impl FnMut(&Mesh, Affine) -> bool,
+        bounds_visible: impl FnMut(&Mesh, Affine) -> bool,
     ) -> Result<Vec<RenderBatch>, String> {
         if max_instances == 0 || !camera.iter().all(|v| v.is_finite()) {
             return Err("Invalid render batch settings".into());
         }
         let world = scene.world_transforms()?;
+        self.build_filtered_with_world(
+            scene,
+            camera,
+            (0..scene.objects.len()).map(|index| (index, world[index])),
+            visible,
+            max_instances,
+            bounds_visible,
+        )
+    }
+
+    fn build_filtered_with_world(
+        &mut self,
+        scene: &Scene,
+        camera: [f32; 3],
+        objects: impl IntoIterator<Item = (usize, Affine)>,
+        visible: impl Fn(u64) -> bool,
+        max_instances: usize,
+        mut bounds_visible: impl FnMut(&Mesh, Affine) -> bool,
+    ) -> Result<Vec<RenderBatch>, String> {
         self.lod.begin_frame();
         let mut groups = BTreeMap::<(u64, Option<[u32; 9]>, bool), RenderBatch>::new();
-        for (object, world) in scene.objects.iter().zip(world) {
-            if !visible(object.id) || scene.terrains.iter().any(|t| Some(t.mesh) == object.mesh) {
+        for (index, world) in objects {
+            let object = &scene.objects[index];
+            if !visible(object.id)
+                || scene
+                    .terrains
+                    .iter()
+                    .any(|terrain| Some(terrain.mesh) == object.mesh)
+            {
                 continue;
             }
             let Some(mesh) = self.lod.select(scene, object, world, camera) else {

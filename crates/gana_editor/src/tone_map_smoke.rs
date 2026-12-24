@@ -463,8 +463,10 @@ unsafe fn mesh_to_hdr_smoke(
         },
     )?;
     let culling = rendered.culling;
-    if culling.tested_objects != 4
-        || culling.culled_objects != 1
+    if culling.broadphase_candidates != 3
+        || culling.broadphase_rejected != 1
+        || culling.tested_objects != 3
+        || culling.culled_objects != 0
         || culling.visible_instances != 3
         || culling.draw_batches != 1
     {

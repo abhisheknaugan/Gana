@@ -149,6 +149,7 @@ impl GlSceneRenderer {
     pub fn release(&mut self) -> Result<(), String> {
         self.instances.release()?;
         self.meshes.clear();
+        self.batcher.clear();
         Ok(())
     }
 }
