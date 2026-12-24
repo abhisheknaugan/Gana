@@ -160,18 +160,18 @@ mod tests {
     #[test]
     fn unused_transparent_material_does_not_classify_object_as_transparent() {
         let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
-        .unwrap()
-        .with_materials(
-            vec![
-                Material::default(),
-                Material {
-                    base_color: [1., 1., 1., 0.5],
-                    ..Default::default()
-                },
-            ],
-            vec![0],
-        )
-        .unwrap();
+            .unwrap()
+            .with_materials(
+                vec![
+                    Material::default(),
+                    Material {
+                        base_color: [1., 1., 1., 0.5],
+                        ..Default::default()
+                    },
+                ],
+                vec![0],
+            )
+            .unwrap();
         let asset = MeshAsset::new("Opaque".into(), mesh).unwrap();
         let object = SceneObject {
             id: 1,
