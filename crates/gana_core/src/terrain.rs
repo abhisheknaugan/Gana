@@ -115,12 +115,20 @@ pub struct TerrainHit {
 
 impl TerrainAsset {
     pub(crate) fn encode(&self, out: &mut String) -> Result<(), String> {
+        self.encode_measured(out).map(|_| ())
+    }
+
+    /// Return the encoded height, paint and layer bytes, including their tags.
+    pub(crate) fn encode_measured(&self, out: &mut String) -> Result<[usize; 3], String> {
         let (width, depth, spacing) = self.field.dimensions();
         write!(out, "terrain {} {width} {depth} {spacing} ", self.mesh)
             .map_err(|e| e.to_string())?;
+        let start = out.len();
         for height in self.field.heights() {
             write!(out, "{:08x}", height.to_bits()).map_err(|e| e.to_string())?;
         }
+        let heights = out.len() - start;
+        let start = out.len();
         if let Some(weights) = &self.field.paint {
             out.push_str(" paint ");
             for pixel in weights.iter() {
@@ -129,14 +137,17 @@ impl TerrainAsset {
                 }
             }
         }
+        let paint = out.len() - start;
+        let start = out.len();
         if self.field.layer_tiles != 4 {
             write!(out, " tiling {}", self.field.layer_tiles).map_err(|e| e.to_string())?;
         }
         layers::encode(&self.field.layers, "layers", out)?;
         layers::encode(&self.field.normal_layers, "normal-layers", out)?;
         layers::encode(&self.field.roughness_layers, "roughness-layers", out)?;
+        let layers = out.len() - start;
         out.push('\n');
-        Ok(())
+        Ok([heights, paint, layers])
     }
 
     pub(crate) fn decode(line: &str) -> Result<Self, String> {

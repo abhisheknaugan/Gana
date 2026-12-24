@@ -49,6 +49,10 @@ fn run() -> Result<(), String> {
     let texture_bytes: usize = meshes.iter().map(|mesh| mesh.texture_bytes).sum();
     println!("Mesh texture record bytes: {texture_bytes}");
     println!("Terrain record bytes: {terrain_bytes}");
+    println!(
+        "Terrain layer and tiling bytes: {}",
+        terrains.iter().map(|t| t.layer_bytes).sum::<usize>()
+    );
     println!("Other bytes: {other_bytes}");
     let unreferenced: std::collections::HashMap<_, _> = usage
         .iter()
@@ -63,8 +67,14 @@ fn run() -> Result<(), String> {
     println!("Scene-unreferenced mesh bytes: {unreferenced_bytes}");
     for terrain in terrains {
         println!(
-            "Terrain mesh {}: {}x{}, {} record bytes",
-            terrain.mesh, terrain.width, terrain.depth, terrain.bytes
+            "Terrain mesh {}: {}x{}, {} record bytes ({} height, {} paint, {} layers and tiling)",
+            terrain.mesh,
+            terrain.width,
+            terrain.depth,
+            terrain.bytes,
+            terrain.height_bytes,
+            terrain.paint_bytes,
+            terrain.layer_bytes
         );
     }
     if unreferenced_only {

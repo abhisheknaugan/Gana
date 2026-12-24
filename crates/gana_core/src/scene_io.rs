@@ -31,6 +31,12 @@ pub struct EmbeddedTerrainSize {
     pub width: usize,
     pub depth: usize,
     pub bytes: usize,
+    /// Encoded height values, excluding the record header.
+    pub height_bytes: usize,
+    /// Paint tag and encoded weights.
+    pub paint_bytes: usize,
+    /// Layer tags, tiling and encoded texture data.
+    pub layer_bytes: usize,
 }
 
 /// Measure terrain records even when the complete scene exceeds the save cap.
@@ -40,13 +46,16 @@ pub fn embedded_terrain_sizes(scene: &Scene) -> Result<Vec<EmbeddedTerrainSize>,
     let mut sizes = Vec::with_capacity(scene.terrains.len());
     for terrain in &scene.terrains {
         scratch.clear();
-        terrain.encode(&mut scratch)?;
+        let [height_bytes, paint_bytes, layer_bytes] = terrain.encode_measured(&mut scratch)?;
         let (width, depth, _) = terrain.field.dimensions();
         sizes.push(EmbeddedTerrainSize {
             mesh: terrain.mesh,
             width,
             depth,
             bytes: scratch.len(),
+            height_bytes,
+            paint_bytes,
+            layer_bytes,
         });
     }
     Ok(sizes)
@@ -1249,6 +1258,9 @@ mod tests {
                 width: 4,
                 depth: 3,
                 bytes: record.len(),
+                height_bytes: 4 * 3 * 8,
+                paint_bytes: 0,
+                layer_bytes: 0,
             }]
         );
         let text = encode(&scene).unwrap();
@@ -1256,6 +1268,32 @@ mod tests {
         let mesh_sizes = embedded_mesh_sizes(&scene).unwrap();
         assert_eq!(mesh_sizes[0].id, id);
         assert!(mesh_sizes[0].bytes > sizes[0].bytes);
+    }
+
+    #[test]
+    fn terrain_size_breakdown_matches_encoded_components() {
+        let mut field = crate::HeightField::flat(4, 3, 1., 0.).unwrap();
+        field.paint([1., 1.], 2., 1., 1).unwrap();
+        field
+            .set_layer_texture(
+                1,
+                Some(crate::Texture::new(1, 1, vec![1, 2, 3, 255]).unwrap()),
+            )
+            .unwrap();
+        field.set_layer_tiles(2).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(crate::MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(crate::TerrainAsset { mesh, field });
+        let size = &embedded_terrain_sizes(&scene).unwrap()[0];
+        let mut record = String::new();
+        scene.terrains[0].encode(&mut record).unwrap();
+        assert_eq!(size.bytes, record.len());
+        assert_eq!(size.height_bytes, 4 * 3 * 8);
+        assert_eq!(size.paint_bytes, " paint ".len() + 4 * 3 * 8);
+        assert_eq!(size.layer_bytes, " tiling 2 layers 1 1 1 1 010203ff".len());
+        assert!(size.height_bytes + size.paint_bytes + size.layer_bytes < size.bytes);
     }
 
     #[test]

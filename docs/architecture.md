@@ -1884,6 +1884,8 @@ their generated mesh records. The core measurement API also works on scenes
 that exceed the save cap. The read-only `gana_scene_inspect` command accepts a
 saved scene and reports its current-format re-encoding sizes. Older input files
 may differ in size from that encoding.
+Terrain records report height, paint and layer/tiling bytes measured during the
+same encoding pass. The generated mesh remains a separate record.
 Run `cargo run -p gana_runtime --bin gana_scene_inspect -- PATH` on a saved
 scene. The command does not modify the scene.
 It also lists meshes without scene-local references. A source registration

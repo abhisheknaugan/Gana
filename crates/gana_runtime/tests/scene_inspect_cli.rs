@@ -13,7 +13,14 @@ fn scene_inspection_reports_terrain_and_mesh_without_modifying_file() {
     let root = std::env::temp_dir().join(format!("gana-inspect-{}-{nonce}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     let path = root.join("terrain.gana-scene");
-    let field = HeightField::flat(4, 3, 1., 0.).unwrap();
+    let mut field = HeightField::flat(4, 3, 1., 0.).unwrap();
+    field.paint([1., 1.], 2., 1., 1).unwrap();
+    field
+        .set_layer_texture(
+            1,
+            Some(gana_core::Texture::new(1, 1, vec![1, 2, 3, 255]).unwrap()),
+        )
+        .unwrap();
     let mut scene = Scene::default();
     let mesh = scene
         .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
@@ -46,6 +53,8 @@ fn scene_inspection_reports_terrain_and_mesh_without_modifying_file() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("Terrain record bytes:"));
+    assert!(stdout.contains("Terrain layer and tiling bytes:"));
+    assert!(stdout.contains("96 height, 103 paint"));
     assert!(stdout.contains("4x3"));
     assert!(stdout.contains(&format!("Mesh {mesh}")));
     assert!(stdout.contains(&format!(

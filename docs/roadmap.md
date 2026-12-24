@@ -599,6 +599,9 @@ already fit.
 The fitting command can preview source and output dimensions without writing a
 file. Preview still decodes and validates the source image.
 
+Scene inspection separates encoded terrain heights, paint and layer data within
+each terrain record. Generated meshes remain separate.
+
 Source reimport now rebinds vegetation references and rejects replacement of
 generated terrain meshes. Terrain edits still use the heightfield workflow.
 
