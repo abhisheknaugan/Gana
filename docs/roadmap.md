@@ -649,6 +649,8 @@ Affected scene reimports stream up to 1024 sources in batches of 32. Each batch
 can be undone separately. Cancelling retains completed batches.
 Reimport rejects models whose source or dependency fingerprints change during
 conversion. Conversion uses the exact bytes fingerprinted in the background worker.
+Automatic scene reimport can be enabled for changes detected by the indexed watch.
+It waits for play and other reimports to finish and preserves per-batch undo.
 
 Linked prefab sync adds children and reparents members without replacing IDs.
 Conflicting local transforms require explicit resolution. Unreferenced members

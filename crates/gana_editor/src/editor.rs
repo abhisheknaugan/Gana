@@ -348,6 +348,7 @@ pub enum Command {
     DismissProjectChanges,
     ReviewAffectedSceneSources,
     ReimportAffectedSceneSources,
+    ToggleAutomaticSceneReimport,
     CancelSceneReimport,
     SavePrefab,
     PlacePrefab,
@@ -380,7 +381,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 412] = [
+pub static COMMANDS: [(Command, &str, &str); 413] = [
     (
         Command::GraphAddNamedCinematicMarker,
         "Add graph selected cinematic marker event",
@@ -1320,6 +1321,11 @@ pub static COMMANDS: [(Command, &str, &str); 412] = [
         "",
     ),
     (Command::CancelSceneReimport, "Cancel scene reimport", ""),
+    (
+        Command::ToggleAutomaticSceneReimport,
+        "Toggle automatic scene reimport",
+        "",
+    ),
     (Command::SavePrefab, "Save selection as prefab", ""),
     (Command::PlacePrefab, "Place prefab", ""),
     (Command::SyncPrefab, "Sync prefab", ""),
@@ -1577,6 +1583,8 @@ pub struct Editor {
     pub project_catalog: Option<gana_assets::ProjectCatalog>,
     pub project_registry: crate::project_registry::ProjectRegistry,
     pub scene_reimport: Option<crate::scene_reimport::ReimportJob>,
+    pub automatic_scene_reimport: bool,
+    pub scene_reimport_automatic: bool,
     pub prefab_auto_sync: bool,
     pub particle_page: Option<usize>,
     pub audio_view: bool,
@@ -1697,6 +1705,8 @@ impl Default for Editor {
             project_catalog: None,
             project_registry: Default::default(),
             scene_reimport: None,
+            automatic_scene_reimport: false,
+            scene_reimport_automatic: false,
             prefab_auto_sync: true,
             particle_page: None,
             audio_view: false,
@@ -5532,6 +5542,8 @@ impl Editor {
     pub fn replace_scene(&mut self, scene: Scene, path: Option<PathBuf>) {
         self.hlod_bake_job = None;
         self.scene_reimport = None;
+        self.scene_reimport_automatic = false;
+        self.project_registry.clear_pending_changes();
         self.hlod_groups.clear();
         self.hlod_preview = false;
         self.hlod_dirty = false;

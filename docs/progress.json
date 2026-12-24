@@ -651,6 +651,16 @@
             "evidence": "crates/gana_editor/src/scene_reimport.rs#large_reimport_streams_bounded_batches_in_source_order"
           },
           {
+            "name": "Queue repeated indexed changes for automatic reimport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/project_registry.rs#watched_dependency_changes_report_affected_models"
+          },
+          {
+            "name": "Apply opt-in watched scene reimports",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#automatic_reimport_waits_for_opt_in_and_applies_watched_source"
+          },
+          {
             "name": "Reject models changed during reimport",
             "status": "done",
             "evidence": "crates/gana_editor/src/scene_reimport.rs#reimport_rejects_files_changed_during_conversion"

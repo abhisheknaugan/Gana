@@ -1954,6 +1954,12 @@ The reimport worker converts immutable source and dependency snapshots and check
 their fingerprint against the files after conversion. A detected change skips
 that result for a later retry. Dependencies must be readable for this check.
 
+Automatic scene reimport is opt-in for the editor session. The indexed watcher
+queues new changes separately from review notices. Reimport waits until play and
+other reimports stop, and later changes remain queued for another pass. Existing
+source conflict checks and per-batch undo still apply. Automatic runs mark HLOD
+proxies stale without opening a rebuild prompt.
+
 Linked prefab sync can insert new template children in parent-first order,
 including their box colliders and particle emitters. Template reparenting keeps
 scene IDs and rejects conflicting local transform overrides unless reverted.

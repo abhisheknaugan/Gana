@@ -1409,10 +1409,70 @@ fn poll_project_watch(hwnd: Handle, e: &mut Editor) {
                 KillTimer(hwnd, 9);
             }
             e.status = error;
+            return;
         }
-        WatchUpdate::Stopped => unsafe {
-            KillTimer(hwnd, 9);
-        },
+        WatchUpdate::Stopped => {
+            unsafe {
+                KillTimer(hwnd, 9);
+            }
+            return;
+        }
+    }
+    start_automatic_scene_reimport(hwnd, e);
+}
+
+fn start_automatic_scene_reimport(hwnd: Handle, e: &mut Editor) {
+    if prepare_automatic_scene_reimport(e) {
+        unsafe {
+            SetTimer(hwnd, 10, 100, 0);
+        }
+    }
+}
+
+fn prepare_automatic_scene_reimport(e: &mut Editor) -> bool {
+    if !e.automatic_scene_reimport
+        || !e.project_registry.has_pending_changes()
+        || e.scene_reimport.is_some()
+        || e.play.is_some()
+    {
+        return false;
+    }
+    let Some(root) = e.project_catalog.as_ref().map(|c| c.root.clone()) else {
+        return false;
+    };
+    let paths = match e.project_registry.pending_affected_paths() {
+        Ok(paths) => paths,
+        Err(error) => {
+            e.project_registry.clear_pending_changes();
+            e.status = error;
+            return false;
+        }
+    };
+    if paths.is_empty() {
+        e.project_registry.clear_pending_changes();
+        return false;
+    }
+    let sources = crate::scene_reimport::plan(&root, &paths, &e.scene);
+    e.project_registry.clear_pending_changes();
+    let sources = match sources {
+        Ok(sources) if sources.is_empty() => return false,
+        Ok(sources) => sources,
+        Err(error) => {
+            e.status = error;
+            return false;
+        }
+    };
+    match crate::scene_reimport::ReimportJob::start(&root, sources) {
+        Ok(job) => {
+            e.scene_reimport = Some(job);
+            e.scene_reimport_automatic = true;
+            e.status = "Automatically reimporting changed scene sources".into();
+            true
+        }
+        Err(error) => {
+            e.status = error;
+            false
+        }
     }
 }
 
@@ -1475,6 +1535,7 @@ fn reimport_affected_sources(hwnd: Handle, e: &mut Editor, review: bool) {
     match crate::scene_reimport::ReimportJob::start(&root, sources) {
         Ok(job) => {
             e.scene_reimport = Some(job);
+            e.scene_reimport_automatic = false;
             e.status = "Reimporting affected sources in background".into();
             unsafe {
                 SetTimer(hwnd, 10, 100, 0);
@@ -1504,6 +1565,7 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
         Ok(Some(batch)) => batch,
         Err(error) => {
             e.scene_reimport = None;
+            e.scene_reimport_automatic = false;
             unsafe {
                 KillTimer(hwnd, 10);
             }
@@ -1527,6 +1589,8 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
         return;
     }
     let summary = job.take_summary();
+    let automatic = e.scene_reimport_automatic;
+    e.scene_reimport_automatic = false;
     e.scene_reimport = None;
     unsafe {
         KillTimer(hwnd, 10);
@@ -1543,7 +1607,7 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
             ""
         }
     );
-    if !summary.skipped.is_empty() {
+    if !automatic && !summary.skipped.is_empty() {
         let details = summary
             .skipped
             .iter()
@@ -1553,7 +1617,13 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
             .join("\n");
         alert(hwnd, &format!("{}\n\n{details}", e.status));
     }
-    if !summary.stale_hlod.is_empty() && summary.stale_hlod.len() <= 64 {
+    if automatic && !summary.skipped.is_empty() {
+        e.status.push_str(&format!(
+            " - {}",
+            summary.skipped[0].chars().take(160).collect::<String>()
+        ));
+    }
+    if !automatic && !summary.stale_hlod.is_empty() && summary.stale_hlod.len() <= 64 {
         let answer = unsafe {
             MessageBoxW(
                             hwnd,
@@ -3071,6 +3141,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::StartProjectWatch => start_project_watch(hwnd, e),
         Command::StopProjectWatch => {
             e.project_registry.stop_watch();
+            e.project_registry.clear_pending_changes();
             unsafe {
                 KillTimer(hwnd, 9);
             }
@@ -3096,8 +3167,26 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::ReviewAffectedSceneSources => reimport_affected_sources(hwnd, e, true),
         Command::ReimportAffectedSceneSources => reimport_affected_sources(hwnd, e, false),
+        Command::ToggleAutomaticSceneReimport => {
+            e.automatic_scene_reimport = !e.automatic_scene_reimport;
+            e.project_registry.clear_pending_changes();
+            if !e.automatic_scene_reimport && e.scene_reimport_automatic {
+                e.scene_reimport = None;
+                e.scene_reimport_automatic = false;
+                unsafe {
+                    KillTimer(hwnd, 10);
+                }
+            }
+            e.status = if e.automatic_scene_reimport {
+                "Automatic scene reimport enabled while indexed asset watch runs"
+            } else {
+                "Automatic scene reimport disabled; applied batches retained"
+            }
+            .into();
+        }
         Command::CancelSceneReimport => {
             if e.scene_reimport.take().is_some() {
+                e.scene_reimport_automatic = false;
                 unsafe {
                     KillTimer(hwnd, 10);
                 }
@@ -8475,6 +8564,69 @@ mod prefab_watch_tests {
     use super::*;
     use gana_core::prefab::Prefab;
     use std::time::Duration;
+
+    #[test]
+    fn automatic_reimport_waits_for_opt_in_and_applies_watched_source() {
+        let dir = std::env::temp_dir().join(format!("gana-auto-reimport-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("model.gltf");
+        let source = include_str!("../../../examples/assets/pyramid.gltf");
+        std::fs::write(&path, source).unwrap();
+        let catalog = gana_assets::scan_asset_folder(&dir).unwrap();
+        let mut editor = Editor::default();
+        editor.scene = Scene::default();
+        let mesh = editor
+            .scene
+            .add_asset(gana_assets::import_model(&path).unwrap())
+            .unwrap();
+        editor
+            .scene
+            .register_source(mesh, path.to_str().unwrap().into())
+            .unwrap();
+        editor.project_registry.focus(&catalog, 0).unwrap();
+        editor.project_registry.index(&dir).unwrap();
+        editor
+            .project_registry
+            .start_watch_with_interval(&dir, Duration::from_millis(50))
+            .unwrap();
+        editor.project_catalog = Some(catalog);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match editor.project_registry.poll_watch() {
+                crate::project_registry::WatchUpdate::Ready => break,
+                crate::project_registry::WatchUpdate::Unchanged => {}
+                _ => panic!("Unexpected watch state"),
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let changed = source.replace("\"mesh\": 0", "\"mesh\": 0, \"scale\": [2, 2, 2]");
+        assert_ne!(source, changed);
+        std::fs::write(&path, changed).unwrap();
+        while !editor.project_registry.has_pending_changes() {
+            editor.project_registry.poll_watch();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!prepare_automatic_scene_reimport(&mut editor));
+        editor.automatic_scene_reimport = true;
+        assert!(prepare_automatic_scene_reimport(&mut editor));
+        assert!(editor.scene_reimport_automatic);
+        let results = loop {
+            if let Some(batch) = editor.scene_reimport.as_ref().unwrap().poll().unwrap() {
+                assert!(batch.last);
+                break batch.results;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let (next, summary) = crate::scene_reimport::apply(&editor.scene, &[], results);
+        assert_eq!(summary.applied, 1);
+        assert_ne!(next.asset_sources[0].mesh, mesh);
+        editor.scene_reimport = None;
+        editor.project_registry.stop_watch();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn file_changes_sync_linked_instances_and_keep_overrides() {

@@ -67,9 +67,29 @@ pub struct ProjectRegistry {
     watch_ready: bool,
     watch_error: Option<String>,
     changes: BTreeSet<AssetId>,
+    pending_changes: BTreeSet<AssetId>,
 }
 
 impl ProjectRegistry {
+    /// Resolve only changes observed since the last automatic reimport attempt.
+    pub fn pending_affected_paths(&self) -> Result<Vec<String>, String> {
+        let affected = self
+            .registry
+            .affected_by_many(self.pending_changes.iter().copied())?;
+        Ok(affected
+            .iter()
+            .map(|id| self.registry.assets()[id].source().to_owned())
+            .collect())
+    }
+
+    pub fn clear_pending_changes(&mut self) {
+        self.pending_changes.clear();
+    }
+
+    pub fn has_pending_changes(&self) -> bool {
+        !self.pending_changes.is_empty()
+    }
+
     pub fn affected_paths(&self) -> Result<Vec<String>, String> {
         let affected = self
             .registry
@@ -81,7 +101,15 @@ impl ProjectRegistry {
     }
 
     pub fn start_watch(&mut self, root: &Path) -> Result<(), String> {
-        let watch = AssetWatch::start(root, &self.registry, Duration::from_secs(3))?;
+        self.start_watch_with_interval(root, Duration::from_secs(3))
+    }
+
+    pub fn start_watch_with_interval(
+        &mut self,
+        root: &Path,
+        interval: Duration,
+    ) -> Result<(), String> {
+        let watch = AssetWatch::start(root, &self.registry, interval)?;
         self.stop_watch();
         self.watch = Some(watch);
         self.watch_root = Some(root.to_owned());
@@ -92,7 +120,9 @@ impl ProjectRegistry {
 
     pub fn stop_watch(&mut self) {
         if let Some(watch) = self.watch.take() {
-            self.changes.extend(watch.drain());
+            let observed = watch.drain();
+            self.pending_changes.extend(observed.iter().copied());
+            self.changes.extend(observed);
         }
         self.watch_root = None;
         self.watch_ready = false;
@@ -121,6 +151,7 @@ impl ProjectRegistry {
         }
         let observed = watch.drain();
         if !observed.is_empty() {
+            self.pending_changes.extend(observed.iter().copied());
             self.changes.extend(observed);
             return WatchUpdate::Changed(self.changes.len());
         }
@@ -133,6 +164,7 @@ impl ProjectRegistry {
 
     pub fn dismiss_changes(&mut self) {
         self.changes.clear();
+        self.pending_changes.clear();
     }
 
     pub fn change_report(&self) -> Result<String, String> {
@@ -369,6 +401,7 @@ impl ProjectRegistry {
         let watch_root = self.watch_root.clone();
         self.stop_watch();
         self.changes.clear();
+        self.pending_changes.clear();
         self.saved = Some(registry.clone());
         self.registry = registry;
         self.file = Some(path.to_owned());
@@ -464,6 +497,13 @@ mod tests {
         }
         let report = editor.change_report().unwrap();
         assert!(report.contains("data.bin") && report.contains("model.gltf"));
+        assert!(editor
+            .pending_affected_paths()
+            .unwrap()
+            .iter()
+            .any(|p| p == "model.gltf"));
+        editor.clear_pending_changes();
+        assert!(!editor.has_pending_changes());
         std::fs::write(root.join("data.bin"), b"changed again, longer data").unwrap();
         loop {
             match editor.poll_watch() {
@@ -474,6 +514,12 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
+        assert!(editor.has_pending_changes());
+        assert!(editor
+            .pending_affected_paths()
+            .unwrap()
+            .iter()
+            .any(|p| p == "model.gltf"));
         editor.dismiss_changes();
         assert!(editor.change_report().unwrap().contains("No indexed"));
         editor.stop_watch();

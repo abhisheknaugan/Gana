@@ -1,5 +1,11 @@
 # Editor design
 
+Toggle automatic scene reimport in Ctrl+P to opt into importing changes from
+the indexed asset watch. Start the project asset watch separately. The setting
+lasts for the session. Play mode defers reimport, and completed batches can be
+undone separately. Rebuild stale HLOD proxies explicitly after automatic imports.
+Disabling automatic reimport cancels its current job and retains applied batches.
+
 The material inspector exposes linear RGB emission alongside base color, roughness and metallic factors. Editing a field creates an undoable object override across all material slots.
 
 Imported emissive and occlusion textures remain attached to their source material slots when an object factor override is applied.
