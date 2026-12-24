@@ -6,10 +6,28 @@ import tomllib
 import unittest
 from unittest.mock import patch
 from pathlib import Path
-from new_project import create_project, project_files, valid_package_name
+from new_project import TEMPLATES, create_project, project_files, valid_package_name
 
 
 class ProjectTests(unittest.TestCase):
+    def test_all_templates_write_matching_project_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            engine = root / "engine space"
+            for crate in ("gana_core", "gana_runtime"):
+                manifest = engine / "crates" / crate / "Cargo.toml"
+                manifest.parent.mkdir(parents=True)
+                manifest.write_text("[package]", encoding="utf-8")
+            for template in TEMPLATES:
+                destination = root / template
+                expected = project_files("demo", engine, template)
+                create_project(destination, "demo", engine, template)
+                for relative, content in expected.items():
+                    self.assertEqual((destination / relative).read_text(encoding="utf-8"), content)
+                cargo = tomllib.loads(expected["Cargo.toml"])
+                self.assertEqual(Path(cargo["dependencies"]["gana_runtime"]["path"]),
+                                 engine / "crates/gana_runtime")
+
     def test_failed_write_cleans_only_new_project(self):
         engine = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as root:
