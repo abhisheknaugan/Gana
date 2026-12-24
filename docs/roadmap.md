@@ -20,6 +20,10 @@ Level 3 also supports static OBJ polygons, explicit normals and a subset of MTL 
 
 Texture imports support bounded PNG, JPEG, TGA and BMP images. glTF supports PNG and JPEG images in external files, data URIs and buffer views. Terrain image imports use the same decoders with a 256 pixel per side limit.
 
+Static glTF imports ignore alpha for opaque materials and preserve the base
+factor for blend materials. Alpha masking and texture-only blending still need
+renderer support and produce compatibility notices.
+
 Level 3 includes static glTF/GLB triangle import, an in-scene asset browser, material factors and PNG base-color, normal and packed metallic-roughness previews, and smooth vertex shading. The glTF importer fingerprints declared local dependencies and caches validated binary products. Scenes retain source links for manual reimport and relinking with undo. The editor can browse a model folder, inspect dependencies and place linked prefabs with property overrides and automatic or manual sync. A bounded project registry now supports stable IDs, source moves, glTF dependency indexing and transitive impact queries through the asset API. Explicit editor indexing, background batch indexing with cancellation, registry persistence and dependency inspection are available. Opt-in metadata watching, impact reporting and explicit background reimport of affected scene sources are available. Automatic model reimport, other texture maps, nested prefabs and structural prefab sync remain open. The editor can generate and save static mesh LOD chains. The Windows player and editor select them through the runtime selector.
 
 Level 4 has an editable world-space directional light, ambient brightness and cached directional shadow maps with an on/off switch and three quality levels in the Windows preview. The preview supports three shadow cascades. The Windows preview also supports unshadowed point and spot lights and physically based material shading. Production runtime lighting, local shadows and detailed GPU profiling remain open.

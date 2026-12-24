@@ -2206,6 +2206,11 @@ an input generation on respawn. Owner notices update the client's generation,
 and the server rejects commands from older generations. Reconnecting owners
 receive a generation sync. Generation zero uses the original command format.
 The generation fence does not provide authentication or encryption.
+
+Static glTF conversion forces opaque material alpha to one and preserves the
+base color alpha factor for blend materials. Masked materials are imported as
+opaque with a compatibility notice. Texture-only alpha blending also produces
+a notice. The glTF conversion cache version changes with these semantics.
 `PlayerPrediction::snap` validates the snapshot and rejects duplicate snaps.
 `RemoteRoster::snap` requires current membership and rejects pre-admission snaps.
 Player admission and respawn validate positions against the snapshot wire limits

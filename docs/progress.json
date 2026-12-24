@@ -636,6 +636,16 @@
         "name": "Static glTF and GLB",
         "checks": [
           {
+            "name": "Respect glTF opaque and blend material alpha factors",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#gltf_material_alpha_respects_alpha_mode"
+          },
+          {
+            "name": "Report unsupported glTF alpha masking and texture blending",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/compatibility.rs#alpha_notices_distinguish_factor_blending_from_texture_and_mask"
+          },
+          {
             "name": "Dependency-directed scene reimport with source conflict protection",
             "status": "done",
             "evidence": "crates/gana_editor/src/scene_reimport.rs#apply_preserves_changed_sources_and_protects_proxies"
