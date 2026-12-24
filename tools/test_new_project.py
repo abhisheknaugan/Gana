@@ -28,6 +28,9 @@ class ProjectTests(unittest.TestCase):
         script = Path(__file__).with_name("new_project.py")
         result = subprocess.check_output([sys.executable, str(script), "--list-templates"], text=True)
         self.assertIn("localized_ui", result.splitlines())
+        description = subprocess.check_output(
+            [sys.executable, str(script), "--describe-template", "localized_ui"], text=True)
+        self.assertIn("locale", description)
         with tempfile.TemporaryDirectory() as root:
             destination = Path(root) / "demo"
             command = [sys.executable, str(script), str(destination), "--name", "demo",

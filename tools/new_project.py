@@ -140,8 +140,12 @@ def main() -> None:
     parser.add_argument("--engine", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--template", choices=TEMPLATES, default="simulation")
     parser.add_argument("--list-templates", action="store_true")
+    parser.add_argument("--describe-template", choices=TEMPLATES)
     parser.add_argument("--dry-run", action="store_true", help="Show files without writing them")
     args = parser.parse_args()
+    if args.describe_template:
+        print(TEMPLATE_DESCRIPTIONS[args.describe_template])
+        return
     if args.list_templates:
         print("\n".join(TEMPLATES))
         return
