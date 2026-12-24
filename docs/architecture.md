@@ -1683,3 +1683,10 @@ TextureProjection::update_detailed estimates local UV gradients per projected tr
 A synthetic Windows release run of 10,000 instances at 1920 by 1080 measured 0.660 ms cold and 0.661 ms warm mean for bounds projection, and 0.724 ms warm mean for detailed projection of 10,000 triangles. The native pixel smoke also exercises the detailed projected rendering path.
 
 Registering a new texture can reclaim older fine mips to make room for its pinned fallback. Registration checks total pinned capacity before changing a surface's residency. Evictions travel with the root upload so the GPU device can release the corresponding entries.
+## Indexed texture mip products
+
+The asset API can write a versioned, uncompressed RGBA8 mip archive and open a seekable reader using only its bounded header and checksum table. Individual levels are read and checked on demand. The stored source ID identifies the decoded base image, and the usage distinguishes color, data and normal filtering. Callers should compare both with the expected asset before reusing a cache product. Checksums detect corruption and do not authenticate files.
+
+The runtime accepts a `TextureMipSource` and can use an `ArchiveMipSource<File>` without retaining the decoded base image. Failed reads preserve the current fallback and are available through `take_errors`. The caller owns archive creation, atomic replacement and cache invalidation. Existing scene import still embeds decoded textures and does not automatically create or select these archives. The byte budget covers resident mip pixels, not file buffers, source storage or temporary allocations.
+
+Run `cargo run --release -p gana_assets --example mip_archive_bench` for a synthetic memory-backed checksum and generation comparison. Disk latency is excluded.

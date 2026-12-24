@@ -1,6 +1,6 @@
 //! Budgeted CPU mip residency. Source images and GPU uploads remain caller-owned.
-use gana_core::{Texture, TextureUsage};
-use std::collections::BTreeMap;
+use gana_core::{Texture, TextureMipSource, TextureUsage, MAX_TEXTURE_SIDE};
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TextureMip {
@@ -17,7 +17,8 @@ pub struct MipUpload {
 }
 
 struct Source {
-    image: Texture,
+    provider: Arc<dyn TextureMipSource>,
+    dimensions: (u32, u32),
     usage: TextureUsage,
     root: u8,
 }
@@ -36,6 +37,7 @@ pub struct TextureMipStream {
     budget: usize,
     bytes: usize,
     frame: u64,
+    errors: BTreeMap<TextureMip, String>,
 }
 
 impl TextureMipStream {
@@ -47,6 +49,7 @@ impl TextureMipStream {
             budget,
             bytes: 0,
             frame: 0,
+            errors: BTreeMap::new(),
         }
     }
 
@@ -103,11 +106,23 @@ impl TextureMipStream {
         image: Texture,
         usage: TextureUsage,
     ) -> Result<MipUpload, String> {
+        self.register_source(id, Arc::new(image), usage)
+    }
+
+    /// Register a potentially file-backed provider. A failed root read leaves
+    /// the stream unchanged.
+    pub fn register_source(
+        &mut self,
+        id: u64,
+        provider: Arc<dyn TextureMipSource>,
+        usage: TextureUsage,
+    ) -> Result<MipUpload, String> {
         if id == 0 || self.sources.contains_key(&id) || !self.can_register(1) {
             return Err("Invalid texture ID or insufficient mip budget".into());
         }
-        let root = image.width().max(image.height()).ilog2() as u8;
-        let coarse = image.mip_level(usage, root).expect("valid root mip");
+        let dimensions = provider.dimensions();
+        let root = source_root(dimensions)?;
+        let coarse = read_source(&*provider, dimensions, usage, root)?;
         let mut evicted = Vec::new();
         while self.budget.saturating_sub(self.bytes) < coarse.pixels().len() {
             let key = self
@@ -132,7 +147,15 @@ impl TextureMipStream {
                 used: self.frame,
             },
         );
-        self.sources.insert(id, Source { image, usage, root });
+        self.sources.insert(
+            id,
+            Source {
+                provider,
+                dimensions,
+                usage,
+                root,
+            },
+        );
         Ok(MipUpload {
             key,
             usage,
@@ -155,11 +178,22 @@ impl TextureMipStream {
         image: Texture,
         usage: TextureUsage,
     ) -> Result<MipUpload, String> {
+        self.replace_source(id, Arc::new(image), usage)
+    }
+
+    /// Replace a provider only after its fallback has been read successfully.
+    pub fn replace_source(
+        &mut self,
+        id: u64,
+        provider: Arc<dyn TextureMipSource>,
+        usage: TextureUsage,
+    ) -> Result<MipUpload, String> {
         if !self.sources.contains_key(&id) {
             return Err("Unknown texture ID".into());
         }
-        let root = image.width().max(image.height()).ilog2() as u8;
-        let coarse = image.mip_level(usage, root).expect("valid root mip");
+        let dimensions = provider.dimensions();
+        let root = source_root(dimensions)?;
+        let coarse = read_source(&*provider, dimensions, usage, root)?;
         let evicted = self.unregister(id);
         let key = TextureMip {
             texture: id,
@@ -173,7 +207,15 @@ impl TextureMipStream {
                 used: self.frame,
             },
         );
-        self.sources.insert(id, Source { image, usage, root });
+        self.sources.insert(
+            id,
+            Source {
+                provider,
+                dimensions,
+                usage,
+                root,
+            },
+        );
         Ok(MipUpload {
             key,
             usage,
@@ -211,7 +253,7 @@ impl TextureMipStream {
         }
         let pinned = self.sources.len().checked_mul(4)?;
         let available = self.budget.saturating_sub(pinned);
-        let (mut width, mut height) = (source.image.width(), source.image.height());
+        let (mut width, mut height) = source.dimensions;
         for _ in 0..key.level {
             width = (width / 2).max(1);
             height = (height / 2).max(1);
@@ -259,7 +301,7 @@ impl TextureMipStream {
                 break;
             }
             let source = &self.sources[&key.texture];
-            let (mut w, mut h) = (source.image.width(), source.image.height());
+            let (mut w, mut h) = source.dimensions;
             for _ in 0..key.level {
                 w = (w / 2).max(1);
                 h = (h / 2).max(1);
@@ -292,14 +334,19 @@ impl TextureMipStream {
             if available < size {
                 continue;
             }
-            let image = if key.level == 0 {
-                source.image.clone()
-            } else {
-                source
-                    .image
-                    .mip_level(source.usage, key.level)
-                    .expect("validated mip level")
+            let image = match read_source(
+                &*source.provider,
+                source.dimensions,
+                source.usage,
+                key.level,
+            ) {
+                Ok(image) => image,
+                Err(error) => {
+                    self.errors.insert(key, error);
+                    continue;
+                }
             };
+            self.errors.remove(&key);
             for victim in &evicted {
                 self.bytes -= self.resident.remove(victim).unwrap().image.pixels().len();
             }
@@ -325,9 +372,16 @@ impl TextureMipStream {
         uploads
     }
 
+    /// Drain the most recent read errors. Failed requests retain their coarser
+    /// fallback and may be retried on a later frame.
+    pub fn take_errors(&mut self) -> BTreeMap<TextureMip, String> {
+        std::mem::take(&mut self.errors)
+    }
+
     /// Remove a source and return all resident mip keys for GPU cleanup.
     pub fn unregister(&mut self, id: u64) -> Vec<TextureMip> {
         self.sources.remove(&id);
+        self.errors.retain(|k, _| k.texture != id);
         self.requests.retain(|k, _| k.texture != id);
         let keys: Vec<_> = self
             .resident
@@ -340,6 +394,30 @@ impl TextureMipStream {
         }
         keys
     }
+}
+
+fn source_root((width, height): (u32, u32)) -> Result<u8, String> {
+    if width == 0 || height == 0 || width > MAX_TEXTURE_SIDE || height > MAX_TEXTURE_SIDE {
+        return Err("Invalid texture source dimensions".into());
+    }
+    Ok(width.max(height).ilog2() as u8)
+}
+
+fn read_source(
+    source: &dyn TextureMipSource,
+    (mut width, mut height): (u32, u32),
+    usage: TextureUsage,
+    level: u8,
+) -> Result<Texture, String> {
+    for _ in 0..level {
+        width = (width / 2).max(1);
+        height = (height / 2).max(1);
+    }
+    let image = source.read_mip(usage, level)?;
+    if (image.width(), image.height()) != (width, height) {
+        return Err("Texture source returned incorrect mip dimensions".into());
+    }
+    Ok(image)
 }
 
 #[cfg(test)]

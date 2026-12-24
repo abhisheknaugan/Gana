@@ -3333,6 +3333,11 @@
             "evidence": "crates/gana_runtime/src/gl_texture_device.rs#new_texture_reclaims_old_gpu_mips_before_root_install"
           },
           {
+            "name": "Read checked texture mips from seekable archives",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/file_backed_mips.rs#file_backed_mips_stream_and_preserve_fallback_on_corruption"
+          },
+          {
             "name": "Implement, test and document Texture streaming",
             "status": "todo"
           }

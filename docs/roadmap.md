@@ -501,3 +501,5 @@ The runtime can now upload budgeted material mips to OpenGL and render with coar
 Projected texture requests can now be prepared from visible static batches. The runtime supports bounded upload payloads and releases unused scene textures. Projection estimates use global UV spans and need validation on complex production meshes.
 
 Detailed texture projection can estimate local UV gradients within a triangle budget. Runtime texture budgets can be resized after pending uploads drain, retaining the pinned fallbacks.
+
+Indexed texture mip archives support checked, on-demand reads through a runtime source interface. Scene imports still retain their embedded decoded textures, and automatic archive caching remains open.

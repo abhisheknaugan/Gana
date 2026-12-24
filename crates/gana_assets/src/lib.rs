@@ -8,6 +8,7 @@ mod character;
 mod compatibility;
 mod digest;
 mod jpeg;
+mod mip_archive;
 mod obj;
 mod png;
 /// Import a bounded PNG as an RGBA texture.
@@ -65,6 +66,9 @@ pub use cache::{
 };
 pub use character::{import_first_gltf_character, import_gltf_character, ImportedCharacter};
 pub use compatibility::{inspect_gltf_compatibility, ImportNotice};
+pub use mip_archive::{
+    write_texture_mip_archive, ArchiveMipSource, MipArchiveInfo, TextureMipArchive,
+};
 pub use obj::{import_obj, inspect_obj_compatibility, inspect_obj_dependencies};
 pub use project::{
     scan_asset_folder, scan_content_folder, ContentAsset, ContentCatalog, ContentKind,

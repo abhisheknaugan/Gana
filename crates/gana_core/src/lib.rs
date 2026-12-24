@@ -84,7 +84,7 @@ pub use terrain::{
     TERRAIN_LAYER_COLORS,
 };
 pub use terrain_sampling::TerrainSurfaceIndex;
-pub use texture::{Texture, TextureUsage, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
+pub use texture::{Texture, TextureMipSource, TextureUsage, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};
 pub use vegetation::{
     scatter_vegetation, VegetationInstance, VegetationLod, VegetationRegion, VegetationSettings,
     VegetationSpecies, VegetationSurface,
