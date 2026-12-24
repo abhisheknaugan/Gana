@@ -578,3 +578,7 @@ future response. The discrete world still does not use continuous response.
 
 World sweep contacts can now return a point for the earliest hit. A thin-wall
 test exercises manual impulse response at that contact.
+
+The read-only scene inspector reports terrain and generated mesh sizes
+separately. The 32 MiB scene save limit and external terrain storage remain
+unchanged.

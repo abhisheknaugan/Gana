@@ -1,0 +1,47 @@
+use gana_core::{scene_io, HeightField, MeshAsset, Scene, TerrainAsset};
+use std::{
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[test]
+fn scene_inspection_reports_terrain_and_mesh_without_modifying_file() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("gana-inspect-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("terrain.gana-scene");
+    let field = HeightField::flat(4, 3, 1., 0.).unwrap();
+    let mut scene = Scene::default();
+    let mesh = scene
+        .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+        .unwrap();
+    scene.terrains.push(TerrainAsset { mesh, field });
+    let original = scene_io::encode(&scene).unwrap();
+    std::fs::write(&path, &original).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gana_scene_inspect"))
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Terrain record bytes:"));
+    assert!(stdout.contains("4x3"));
+    assert!(stdout.contains(&format!("Mesh {mesh}")));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    std::fs::write(&path, "invalid scene").unwrap();
+    assert!(!Command::new(env!("CARGO_BIN_EXE_gana_scene_inspect"))
+        .arg(&path)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}

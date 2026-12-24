@@ -1878,3 +1878,11 @@ witnesses as a fallback. These estimates do not apply impulses.
 World contact queries select the earliest hit and return its representative
 point. A test harness uses this point to resolve a fast box against a thin wall.
 The world step remains discrete and does not automatically use this response.
+
+Scene size inspection reports the encoded terrain records separately from
+their generated mesh records. The core measurement API also works on scenes
+that exceed the save cap. The read-only `gana_scene_inspect` command accepts a
+saved scene and reports its current-format re-encoding sizes. Older input files
+may differ in size from that encoding.
+Run `cargo run -p gana_runtime --bin gana_scene_inspect -- PATH` on a saved
+scene. The command does not modify the scene.

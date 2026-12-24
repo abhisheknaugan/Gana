@@ -22,6 +22,34 @@ pub struct EmbeddedMeshSize {
     pub bytes: usize,
 }
 
+/// Exact serialized bytes for a terrain record, separate from its generated mesh.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmbeddedTerrainSize {
+    pub mesh: u64,
+    pub width: usize,
+    pub depth: usize,
+    pub bytes: usize,
+}
+
+/// Measure terrain records even when the complete scene exceeds the save cap.
+/// The associated generated meshes are reported by `embedded_mesh_sizes`.
+pub fn embedded_terrain_sizes(scene: &Scene) -> Result<Vec<EmbeddedTerrainSize>, String> {
+    let mut scratch = String::new();
+    let mut sizes = Vec::with_capacity(scene.terrains.len());
+    for terrain in &scene.terrains {
+        scratch.clear();
+        terrain.encode(&mut scratch)?;
+        let (width, depth, _) = terrain.field.dimensions();
+        sizes.push(EmbeddedTerrainSize {
+            mesh: terrain.mesh,
+            width,
+            depth,
+            bytes: scratch.len(),
+        });
+    }
+    Ok(sizes)
+}
+
 /// Measure each embedded mesh using the same encoder as a scene save.
 /// This can be used even when the complete scene exceeds the save limit.
 /// It allocates a temporary buffer as large as the largest encoded mesh.
@@ -1196,6 +1224,35 @@ mod tests {
             assert_eq!(size.bytes, record.len());
             assert!(text.contains(&record));
         }
+    }
+
+    #[test]
+    fn terrain_size_reports_record_and_generated_mesh_separately() {
+        let mut scene = Scene::default();
+        assert!(embedded_terrain_sizes(&scene).unwrap().is_empty());
+        let field = crate::HeightField::flat(4, 3, 2., 1.).unwrap();
+        let mesh = field.to_mesh().unwrap();
+        let id = scene
+            .add_asset(crate::MeshAsset::new("Terrain".into(), mesh).unwrap())
+            .unwrap();
+        scene.terrains.push(crate::TerrainAsset { mesh: id, field });
+        let sizes = embedded_terrain_sizes(&scene).unwrap();
+        let mut record = String::new();
+        scene.terrains[0].encode(&mut record).unwrap();
+        assert_eq!(
+            sizes,
+            vec![EmbeddedTerrainSize {
+                mesh: id,
+                width: 4,
+                depth: 3,
+                bytes: record.len(),
+            }]
+        );
+        let text = encode(&scene).unwrap();
+        assert!(text.contains(&record));
+        let mesh_sizes = embedded_mesh_sizes(&scene).unwrap();
+        assert_eq!(mesh_sizes[0].id, id);
+        assert!(mesh_sizes[0].bytes > sizes[0].bytes);
     }
 
     #[test]

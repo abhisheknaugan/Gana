@@ -774,6 +774,16 @@
             "evidence": "crates/gana_core/src/scene_io.rs#embedded_mesh_sizes_match_serialized_records"
           },
           {
+            "name": "Measure terrain records separately from generated meshes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#terrain_size_reports_record_and_generated_mesh_separately"
+          },
+          {
+            "name": "Inspect saved scene sizes without modifying files",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/scene_inspect_cli.rs#scene_inspection_reports_terrain_and_mesh_without_modifying_file"
+          },
+          {
             "name": "Invalid source replacements leave the scene unchanged",
             "status": "done",
             "evidence": "crates/gana_core/src/sources.rs#invalid_reimport_is_atomic_and_sources_are_unique"
