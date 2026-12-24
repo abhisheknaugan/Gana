@@ -127,12 +127,27 @@ def create_project(destination: Path, name: str, engine: Path, template: str) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path)
-    parser.add_argument("--name", required=True)
+    parser.add_argument("destination", type=Path, nargs="?")
+    parser.add_argument("--name")
     parser.add_argument("--engine", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--template", choices=TEMPLATES, default="simulation")
+    parser.add_argument("--list-templates", action="store_true")
+    parser.add_argument("--dry-run", action="store_true", help="Show files without writing them")
     args = parser.parse_args()
+    if args.list_templates:
+        print("\n".join(TEMPLATES))
+        return
+    if args.destination is None or args.name is None:
+        parser.error("destination and --name are required")
     try:
+        if args.dry_run:
+            files = project_files(args.name, args.engine, args.template)
+            if args.destination.exists():
+                raise FileExistsError(f"Destination already exists: {args.destination}")
+            print(json.dumps({"destination": str(args.destination), "template": args.template,
+                              "files": {name: len(content.encode("utf-8")) for name, content in files.items()}},
+                             indent=2))
+            return
         create_project(args.destination, args.name, args.engine, args.template)
     except (ValueError, OSError) as error:
         parser.exit(1, f"{error}\n")

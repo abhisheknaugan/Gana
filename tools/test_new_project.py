@@ -1,3 +1,6 @@
+import json
+import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -6,6 +9,20 @@ from new_project import create_project, project_files, valid_package_name
 
 
 class ProjectTests(unittest.TestCase):
+    def test_cli_lists_templates_and_dry_run_writes_nothing(self):
+        script = Path(__file__).with_name("new_project.py")
+        result = subprocess.check_output([sys.executable, str(script), "--list-templates"], text=True)
+        self.assertIn("localized_ui", result.splitlines())
+        with tempfile.TemporaryDirectory() as root:
+            destination = Path(root) / "demo"
+            command = [sys.executable, str(script), str(destination), "--name", "demo",
+                       "--template", "scene", "--dry-run"]
+            report = json.loads(subprocess.check_output(command, text=True))
+            self.assertIn("src/main.rs", report["files"])
+            self.assertFalse(destination.exists())
+            destination.mkdir()
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+
     def test_project_files_are_valid_without_writing(self):
         engine = Path(__file__).resolve().parents[1]
         files = project_files("demo", engine, "scene")
