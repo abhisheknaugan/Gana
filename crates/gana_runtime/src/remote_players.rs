@@ -91,6 +91,23 @@ impl RemoteRoster {
     pub fn tracks(&self) -> &RemotePlayerTracks {
         &self.tracks
     }
+
+    /// Apply a discontinuity only for a currently admitted remote player.
+    pub fn snap(&mut self, tick: u64, player: RemotePlayerSample) -> Result<bool, String> {
+        RemotePlayerBatch {
+            tick,
+            players: vec![player],
+        }
+        .validate()?;
+        if !self
+            .members
+            .get(&player.player)
+            .is_some_and(|&joined| tick >= joined)
+        {
+            return Ok(false);
+        }
+        self.tracks.snap(tick, player)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -348,6 +365,36 @@ mod tests {
             tracks.sample(PlayerId(1), 3.).unwrap().unwrap().position[0],
             100.
         );
+    }
+
+    #[test]
+    fn roster_snap_cannot_revive_departed_or_pre_admission_players() {
+        let mut roster = RemoteRoster::new(4, 0.1).unwrap();
+        let player = RemotePlayerSample {
+            player: PlayerId(1),
+            position: [10., 0., 0.],
+            vertical_velocity: 0.,
+            grounded: true,
+        };
+        assert!(!roster.snap(10, player).unwrap());
+        roster
+            .apply_event(RemoteRosterEvent {
+                tick: 20,
+                player: player.player,
+                present: true,
+            })
+            .unwrap();
+        assert!(!roster.snap(19, player).unwrap());
+        assert!(roster.snap(20, player).unwrap());
+        roster
+            .apply_event(RemoteRosterEvent {
+                tick: 30,
+                player: player.player,
+                present: false,
+            })
+            .unwrap();
+        assert!(!roster.snap(31, player).unwrap());
+        assert!(roster.tracks().sample(player.player, 1.).unwrap().is_none());
     }
 
     #[test]

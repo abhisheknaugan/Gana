@@ -90,12 +90,14 @@ impl PlayerSnapshot {
 pub struct PlayerPrediction {
     buffer: PredictionBuffer<Character, InputFrame>,
     last_tick: u64,
+    last_snap_tick: u64,
 }
 impl PlayerPrediction {
     pub fn new(character: Character, capacity: usize) -> Result<Self, String> {
         Ok(Self {
             buffer: PredictionBuffer::new(character, capacity)?,
             last_tick: 0,
+            last_snap_tick: 0,
         })
     }
     pub fn character(&self) -> &Character {
@@ -103,6 +105,20 @@ impl PlayerPrediction {
     }
     pub fn pending(&self) -> usize {
         self.buffer.pending()
+    }
+
+    /// Apply an explicit authoritative discontinuity without replaying pending
+    /// movement. The caller must coordinate in-flight inputs with the server.
+    pub fn snap(&mut self, snapshot: PlayerSnapshot) -> Result<(), String> {
+        if snapshot.tick < self.last_tick || snapshot.tick <= self.last_snap_tick {
+            return Err("Stale player snapshot".into());
+        }
+        let mut character = self.buffer.state().clone();
+        snapshot.apply_to(&mut character)?;
+        self.buffer.reset(snapshot.processed_input, character)?;
+        self.last_tick = snapshot.tick;
+        self.last_snap_tick = snapshot.tick;
+        Ok(())
     }
 
     /// Predict the exact quantized frame sent over the wire.
@@ -182,6 +198,43 @@ impl PlayerAuthority {
 mod tests {
     use super::*;
     use crate::InputFrame;
+
+    #[test]
+    fn player_snap_preserves_config_and_rejects_stale_snapshots() {
+        let mut character = Character::new([0.; 3]).unwrap();
+        character.config.speed = 9.;
+        let mut prediction = PlayerPrediction::new(character, 4).unwrap();
+        let step = |character: &Character, _: &InputFrame| Ok(character.clone());
+        prediction.predict(InputFrame::default(), step).unwrap();
+        prediction.predict(InputFrame::default(), step).unwrap();
+        let snapshot = PlayerSnapshot {
+            tick: 10,
+            processed_input: 1,
+            position: [20., 1., 0.],
+            vertical_velocity: 0.,
+            grounded: false,
+        };
+        prediction.snap(snapshot).unwrap();
+        assert_eq!(prediction.character().position, snapshot.position);
+        assert_eq!(prediction.character().config.speed, 9.);
+        assert_eq!(prediction.pending(), 0);
+        assert_eq!(
+            prediction
+                .predict(InputFrame::default(), step)
+                .unwrap()
+                .sequence,
+            3
+        );
+        assert!(prediction.snap(snapshot).is_err());
+        assert_eq!(prediction.pending(), 1);
+        assert!(prediction
+            .snap(PlayerSnapshot {
+                tick: 9,
+                ..snapshot
+            })
+            .is_err());
+        assert_eq!(prediction.character().position, snapshot.position);
+    }
 
     #[test]
     fn prediction_replays_quantized_inputs_and_rejects_stale_snapshots() {
