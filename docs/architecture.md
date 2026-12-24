@@ -2138,10 +2138,13 @@ this path. A budget smaller than the next document reports the required size.
 still owns all decoded terrain; this does not yet provide partial residency.
 
 The world worker uses staged bundle loading and checks cancellation between
-64 KiB terrain reads. A read already in progress, document decoding and final
+64 KiB manifest, terrain and inline scene reads. A read already in progress, document decoding and final
 scene validation can still finish before cancellation takes effect. Cancelled
 steps discard their newly staged documents. Inline scene file reads use the same
 bounded cancellation checks before decoding.
+When a cancelled request still occupies the worker slot, the world defers the
+next load and retries on a later update. Deferred requests are reported in
+`WorldUpdate` and cumulative streaming metrics. They are not load failures.
 
 Use `cargo run -p gana_runtime --bin gana_world_export -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE --terrain-bundles`
 to export a world with bundled terrain cells. Omit the flag to use inline cells.

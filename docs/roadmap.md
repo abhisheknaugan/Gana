@@ -722,3 +722,5 @@ of individual terrain documents remain open.
 The world worker now checks cancellation between bounded terrain reads and
 discards cancelled results. Scene decoding and installation still occur as a
 complete scene.
+Inline scene and manifest reads also check cancellation. Saturated worker slots
+defer new requests for retry and report the deferral in streaming diagnostics.

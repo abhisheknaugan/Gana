@@ -4479,6 +4479,11 @@
             "evidence": "crates/gana_runtime/src/world_loader.rs#cancellable_work_can_stop_between_operations"
           },
           {
+            "name": "Defer loads when cancelled work still occupies the worker",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_runtime.rs#cancelled_worker_slot_defers_new_cell_without_reporting_failure"
+          },
+          {
             "name": "Export terrain-cell bundles from scene bundles",
             "status": "done",
             "evidence": "crates/gana_runtime/tests/world_export_cli.rs#world_export_accepts_scene_bundles_and_terrain_cell_storage"
