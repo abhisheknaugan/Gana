@@ -724,3 +724,6 @@ discards cancelled results. Scene decoding and installation still occur as a
 complete scene.
 Inline scene and manifest reads also check cancellation. Saturated worker slots
 defer new requests for retry and report the deferral in streaming diagnostics.
+Nonresident cells can refresh cached budget information after external edits.
+The runtime can prepare opaque and depth-sorted transparent draw plans. Graphics
+state and intersecting transparent surfaces remain separate concerns.

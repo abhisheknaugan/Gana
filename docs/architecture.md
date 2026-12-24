@@ -2146,6 +2146,17 @@ When a cancelled request still occupies the worker slot, the world defers the
 next load and retries on a later update. Deferred requests are reported in
 `WorldUpdate` and cumulative streaming metrics. They are not load failures.
 
+`refresh_unloaded_cell` invalidates cached size and failure information after an
+external edit to a nonresident cell. The catalog must remain valid. Resident and
+loading cells are rejected so the active scene is not silently replaced.
+
+`plan_render_passes` retains opaque instancing and orders transparent instances by
+transformed mesh-bound centers. Callers own blend and depth state for each pass.
+Mixed-alpha meshes use the transparent pass as a whole. Intersecting transparent
+faces and texture-only alpha need additional handling.
+`GlSceneRenderer::render_ordered` submits both passes and requests state changes
+through a caller callback. It requests restoration even when submission fails.
+
 Use `cargo run -p gana_runtime --bin gana_world_export -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE --terrain-bundles`
 to export a world with bundled terrain cells. Omit the flag to use inline cells.
 The exporter requires a new output directory.
