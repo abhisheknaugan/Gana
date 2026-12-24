@@ -61,7 +61,7 @@ pub struct PlaySession {
 
 impl PlaySession {
     /// Rebase a supported play snapshot and its interpolation history together.
-    /// Spatial graphs, water, vegetation, particles, audio and cinematics need
+    /// Spatial graphs, vegetation, particles, audio and cinematics need
     /// their own frame handling and are rejected without changing the session.
     /// The caller supplies the session's current frame and a world-space observer.
     /// Rebasing is never automatic.
@@ -97,13 +97,6 @@ impl PlaySession {
             (
                 !self.scene.audio_emitters.is_empty() || !self.scene.audio_zones.is_empty(),
                 "audio",
-            ),
-            (
-                self.scene
-                    .objects
-                    .iter()
-                    .any(|o| o.mesh == Some(gana_core::water_mesh_id())),
-                "water",
             ),
         ];
         if let Some((_, system)) = unsupported.into_iter().find(|(present, _)| *present) {
@@ -148,7 +141,12 @@ impl PlaySession {
         if let Some(bodies) = &mut dynamics {
             bodies.shift_origin(delta)?;
         }
-        let water_index = Some(gana_core::WaterSurfaceIndex::new(&scene)?);
+        // Moving water uses live scene transforms instead of a cached index.
+        let water_index = self
+            .water_index
+            .as_ref()
+            .map(|_| gana_core::WaterSurfaceIndex::new(&scene))
+            .transpose()?;
         self.terrain.shift_origin(delta)?;
         self.scene = scene;
         self.character = character;
@@ -2067,6 +2065,65 @@ mod tests {
             );
         }
         assert_eq!(origin.position(), [0.; 3]);
+    }
+
+    #[test]
+    fn play_rebase_preserves_static_and_moving_water_queries() {
+        use gana_core::{BoxBody, MeshAsset, SceneObject, Transform, WorldOrigin};
+        for moving in [false, true] {
+            let mut scene = Scene::default();
+            let mesh = scene
+                .add_asset(
+                    MeshAsset::new("Water".into(), gana_core::water_mesh().unwrap()).unwrap(),
+                )
+                .unwrap();
+            scene.objects.push(SceneObject {
+                id: 1,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name: "Water".into(),
+                transform: Transform {
+                    position: [5000., 3., 0.],
+                    ..Default::default()
+                },
+            });
+            let boxes = if moving {
+                vec![BoxCollider {
+                    object: 1,
+                    half_extents: [0.5; 3],
+                    trigger: false,
+                    body: Some(BoxBody::default()),
+                }]
+            } else {
+                vec![]
+            };
+            let mut reference =
+                PlaySession::new_with_colliders(&scene, [5000., 5., 0.], &boxes).unwrap();
+            let mut shifted =
+                PlaySession::new_with_colliders(&scene, [5000., 5., 0.], &boxes).unwrap();
+            reference.set_water_waves(gana_core::WaterWaves::new(vec![]).unwrap());
+            shifted.set_water_waves(gana_core::WaterWaves::new(vec![]).unwrap());
+            let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+            shifted.rebase_origin(&mut origin, [5000., 0., 0.]).unwrap();
+            assert_eq!(shifted.water_index.is_none(), moving);
+            for _ in 0..3 {
+                reference.advance(1. / 60.).unwrap();
+                shifted.advance(1. / 60.).unwrap();
+                let a = reference.water_at([5000., 2.5, 0.]).unwrap().unwrap();
+                let b = shifted
+                    .water_at(origin.to_local([5000., 2.5, 0.]).unwrap())
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(a.object, b.object);
+                assert_eq!(a.normal, b.normal);
+                assert_eq!(a.depth, b.depth);
+                assert_eq!(
+                    origin.to_world(b.surface).unwrap(),
+                    a.surface.map(f64::from)
+                );
+            }
+        }
     }
 
     #[test]

@@ -3760,6 +3760,11 @@
             "evidence": "crates/gana_runtime/src/session.rs#play_rebase_preserves_static_rays_cameras_and_lights_across_shifts"
           },
           {
+            "name": "Preserve static and moving water queries during play rebasing",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_rebase_preserves_static_and_moving_water_queries"
+          },
+          {
             "name": "Update streamed world budgets from local observers",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_runtime.rs#decoded_memory_budget_evicts_far_cells_and_rejects_oversized_cells"

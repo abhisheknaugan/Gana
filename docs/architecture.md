@@ -1991,8 +1991,10 @@ history, authored scene transforms, audio and rendering remain caller-owned.
 An opt-in play-session rebase also shifts root transforms, player and camera
 positions, local lights, collision caches and interpolation history together.
 Child transforms remain local to their parents. Sessions with spatial graphs,
-UI, vegetation, water, particles, audio or cinematics reject the operation
+UI, vegetation, particles, audio or cinematics reject the operation
 until those systems can participate. The editor scene is unchanged.
+Water queries use surface-local wave coordinates. Rebasing rebuilds static water
+indices and preserves live transform queries for moving water bodies.
 Standalone particle and audio systems now expose origin shifts for live particles,
 emitter histories, spatial voices, listener samples and reverb zones. They retain
 motion, playback cursors and effect clocks. Their caller must shift the scene and
