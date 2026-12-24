@@ -2983,6 +2983,36 @@
             "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#failed_frame_preserves_clock_and_preview"
           },
           {
+            "name": "Sweep oriented boxes with relative linear motion",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#translation_sweep_uses_oriented_axes_and_relative_velocity"
+          },
+          {
+            "name": "Handle touching and overlapping box sweeps",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#translation_sweep_handles_touch_overlap_and_sliding"
+          },
+          {
+            "name": "Select earliest rigid world box sweep",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#world_sweep_selects_earliest_other_body"
+          },
+          {
+            "name": "Sweep spheres against rounded box edges and corners",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#sphere_sweep_hits_faces_and_rounded_corners_without_false_positives"
+          },
+          {
+            "name": "Validate sphere sweeps against sampled distances",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#sphere_sweeps_agree_with_dense_distance_samples"
+          },
+          {
+            "name": "Select filtered earliest world sphere sweeps",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#world_sphere_sweep_selects_first_hit_and_excludes_bodies"
+          },
+          {
             "name": "Add angular motion and general rigid body shapes",
             "status": "todo"
           }

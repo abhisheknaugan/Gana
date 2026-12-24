@@ -545,3 +545,5 @@ An opt-in scene adapter previews box colliders and returns dynamic poses
 without changing the authoring scene. It excludes mesh and terrain collisions,
 triggers and buoyancy. The default play session still uses the translational solver.
 The adapter supports fixed-clock stepping and interpolated preview poses.
+Frozen-orientation box and sphere sweeps are available as queries. Rotational
+CCD and automatic continuous response in the rigid world remain open.

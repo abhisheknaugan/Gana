@@ -1810,3 +1810,10 @@ default play session remains on the translational solver. The rigid world
 also exposes ordered ray and sphere queries with optional body exclusion.
 The adapter can advance against a fixed clock and interpolate positions and
 quaternions for preview. Failed frames preserve both the clock and the world.
+
+The rigid-box primitives also offer linear box and sphere sweeps. Box sweeps
+test separating axes over time. Sphere sweeps solve the distance to the
+oriented box across slab intervals, including rounded edges and corners.
+World queries return the earliest hit with stable ID ordering. Both sweeps
+freeze orientation and exclude initial penetration. They are query APIs and
+are not used by the discrete world step for continuous collision response.

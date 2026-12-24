@@ -47,6 +47,14 @@ pub struct BoxContact {
     pub penetration: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxSweepHit {
+    /// Seconds from the start of the sweep.
+    pub time: f32,
+    /// Normal from the second box toward the first.
+    pub normal: [f32; 3],
+}
+
 /// A bounded contact patch for two overlapping oriented boxes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoxManifold {
@@ -66,12 +74,32 @@ pub struct WorldBoxRayHit {
     pub hit: BoxRayHit,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldBoxSweepHit {
+    pub body: u64,
+    pub hit: BoxSweepHit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldSphereSweepHit {
+    pub body: u64,
+    pub hit: BoxSphereSweepHit,
+}
+
 /// Contact with a sphere. The normal points outward from the box toward the sphere.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxSphereContact {
     pub point: [f32; 3],
     pub normal: [f32; 3],
     pub penetration: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxSphereSweepHit {
+    pub time: f32,
+    pub point: [f32; 3],
+    /// Normal from the box toward the sphere.
+    pub normal: [f32; 3],
 }
 
 /// A freely rotating uniform solid box. Angular momentum is stored in world space.
@@ -305,6 +333,104 @@ impl RigidBox {
         }))
     }
 
+    /// Sweep a sphere against this translating box with orientation frozen.
+    /// Initial penetration is excluded. Velocity is the sphere's world velocity.
+    pub fn sweep_sphere_translation(
+        &self,
+        center: V,
+        velocity: V,
+        radius: f32,
+        duration: f32,
+    ) -> Result<Option<BoxSphereSweepHit>, String> {
+        if !bounded(center, 1e6)
+            || !bounded(velocity, 1e4)
+            || !(0.001..=1000.).contains(&radius)
+            || !(0. ..=1.).contains(&duration)
+        {
+            return Err("Invalid sphere sweep".into());
+        }
+        let inverse = self.rotation.inverse();
+        let p = inverse
+            .rotate_vector(sub(center, self.position))
+            .map(f64::from);
+        let v = inverse
+            .rotate_vector(sub(velocity, self.velocity))
+            .map(f64::from);
+        let h = self.half_extents.map(f64::from);
+        let radius = f64::from(radius);
+        let distance_sq: f64 = (0..3)
+            .map(|i| (p[i] - p[i].clamp(-h[i], h[i])).powi(2))
+            .sum();
+        if distance_sq < radius * radius {
+            return Ok(None);
+        }
+        // Between slab crossings the squared distance to the box is quadratic.
+        let end = f64::from(duration);
+        let mut times = vec![0., end];
+        for i in 0..3 {
+            if v[i].abs() > 1e-12 {
+                for face in [-h[i], h[i]] {
+                    let t = (face - p[i]) / v[i];
+                    if t > 0. && t < end {
+                        times.push(t);
+                    }
+                }
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        times.dedup();
+        for interval in times.windows(2) {
+            let (lo, hi) = (interval[0], interval[1]);
+            let mid = (lo + hi) * 0.5;
+            let (mut a, mut b, mut c) = (0., 0., -radius * radius);
+            for i in 0..3 {
+                let q = p[i] + v[i] * mid;
+                let face = if q < -h[i] {
+                    -h[i]
+                } else if q > h[i] {
+                    h[i]
+                } else {
+                    continue;
+                };
+                let offset = p[i] - face;
+                a += v[i] * v[i];
+                b += offset * v[i];
+                c += offset * offset;
+            }
+            if a < 1e-20 {
+                continue;
+            }
+            let discriminant = b * b - a * c;
+            if discriminant < 0. {
+                continue;
+            }
+            let root = discriminant.sqrt();
+            let t = if b < 0. && -b + root > 0. {
+                c / (-b + root)
+            } else {
+                (-b - root) / a
+            };
+            if t < lo - 1e-9 || t > hi + 1e-9 || t < -1e-9 || t > end + 1e-9 || b + a * t >= 0. {
+                continue;
+            }
+            let t = t.clamp(0., end);
+            let local: [f64; 3] = std::array::from_fn(|i| p[i] + v[i] * t);
+            let nearest: [f64; 3] = std::array::from_fn(|i| local[i].clamp(-h[i], h[i]));
+            let normal = self.rotation.rotate_vector(unit(std::array::from_fn(|i| {
+                (local[i] - nearest[i]) as f32
+            }))?);
+            let nearest = nearest.map(|v| v as f32);
+            let t = t as f32;
+            let position = add(self.position, scale(self.velocity, t));
+            return Ok(Some(BoxSphereSweepHit {
+                time: t,
+                point: add(position, self.rotation.rotate_vector(nearest)),
+                normal,
+            }));
+        }
+        Ok(None)
+    }
+
     /// Test all face and edge separating axes. Touching boxes have zero penetration.
     pub fn overlap(&self, other: &Self) -> Option<BoxContact> {
         let a = self.axes();
@@ -337,6 +463,64 @@ impl RigidBox {
             }
         }
         Some(best)
+    }
+
+    /// Sweep both boxes using linear velocities and frozen orientations.
+    /// Initial penetration is handled by overlap queries. Angular motion is
+    /// excluded, so this is not rotational CCD.
+    pub fn sweep_translation(
+        &self,
+        other: &Self,
+        duration: f32,
+    ) -> Result<Option<BoxSweepHit>, String> {
+        if !(0. ..=1.).contains(&duration) {
+            return Err("Invalid box sweep duration".into());
+        }
+        let a = self.axes();
+        let b = other.axes();
+        let delta = sub(self.position, other.position);
+        let velocity = sub(self.velocity, other.velocity);
+        let (mut enter, mut exit) = (f32::NEG_INFINITY, f32::INFINITY);
+        let mut normal = [0.; 3];
+        for raw in a
+            .into_iter()
+            .chain(b)
+            .chain(a.into_iter().flat_map(|x| b.map(|y| cross(x, y))))
+        {
+            let length = dot(raw, raw).sqrt();
+            if length < 1e-6 {
+                continue;
+            }
+            let axis = scale(raw, 1. / length);
+            let offset = dot(delta, axis);
+            let speed = dot(velocity, axis);
+            let radius = self.radius_on(axis, a) + other.radius_on(axis, b);
+            if speed.abs() < 1e-8 {
+                // Sliding along a touching face cannot create a new impact.
+                if offset.abs() >= radius {
+                    return Ok(None);
+                }
+                continue;
+            }
+            let t0 = (-radius - offset) / speed;
+            let t1 = (radius - offset) / speed;
+            let near = t0.min(t1);
+            if near > enter {
+                enter = near;
+                normal = scale(axis, -speed.signum());
+            }
+            exit = exit.min(t0.max(t1));
+            if enter >= exit {
+                return Ok(None);
+            }
+        }
+        if enter < 0. || enter > duration || exit <= 0. {
+            return Ok(None);
+        }
+        Ok(Some(BoxSweepHit {
+            time: enter,
+            normal,
+        }))
     }
 
     fn corners(&self) -> [V; 8] {
@@ -723,6 +907,43 @@ impl RigidBoxWorld {
         Ok(best)
     }
 
+    /// Sweep a sphere against the boxes, ignoring initial penetrations.
+    /// Equal-time hits are resolved by the lowest body ID.
+    pub fn sweep_sphere_translation(
+        &self,
+        center: V,
+        velocity: V,
+        radius: f32,
+        duration: f32,
+        exclude: Option<u64>,
+    ) -> Result<Option<WorldSphereSweepHit>, String> {
+        if !bounded(center, 1e6)
+            || !bounded(velocity, 1e4)
+            || !(0.001..=1000.).contains(&radius)
+            || !(0. ..=1.).contains(&duration)
+        {
+            return Err("Invalid world sphere sweep".into());
+        }
+        let mut best: Option<WorldSphereSweepHit> = None;
+        for entry in &self.bodies {
+            if Some(entry.id) == exclude {
+                continue;
+            }
+            if let Some(hit) = entry
+                .body
+                .sweep_sphere_translation(center, velocity, radius, duration)?
+            {
+                if best.is_none_or(|previous| hit.time < previous.hit.time) {
+                    best = Some(WorldSphereSweepHit {
+                        body: entry.id,
+                        hit,
+                    });
+                }
+            }
+        }
+        Ok(best)
+    }
+
     /// Query solid boxes in ascending body ID order.
     pub fn sphere_contacts(
         &self,
@@ -742,6 +963,33 @@ impl RigidBoxWorld {
             }
         }
         Ok(hits)
+    }
+
+    /// Find the earliest frozen-orientation linear sweep against another body.
+    pub fn sweep_translation(
+        &self,
+        id: u64,
+        duration: f32,
+    ) -> Result<Option<WorldBoxSweepHit>, String> {
+        if !(0. ..=1.).contains(&duration) {
+            return Err("Invalid world sweep duration".into());
+        }
+        let body = self.body(id).ok_or("Missing rigid world body")?;
+        let mut best: Option<WorldBoxSweepHit> = None;
+        for entry in &self.bodies {
+            if entry.id == id {
+                continue;
+            }
+            if let Some(hit) = body.sweep_translation(&entry.body, duration)? {
+                if best.is_none_or(|previous| hit.time < previous.hit.time) {
+                    best = Some(WorldBoxSweepHit {
+                        body: entry.id,
+                        hit,
+                    });
+                }
+            }
+        }
+        Ok(best)
     }
 
     pub fn remove(&mut self, id: u64) -> Option<RigidBox> {
@@ -1147,6 +1395,194 @@ mod tests {
             [0.; 3],
             1e-5,
         );
+    }
+
+    #[test]
+    fn sphere_sweep_hits_faces_and_rounded_corners_without_false_positives() {
+        let b = body([0.; 3], [1.; 3]);
+        let face = b
+            .sweep_sphere_translation([5., 0., 0.], [-10., 0., 0.], 0.5, 1.)
+            .unwrap()
+            .unwrap();
+        assert!((face.time - 0.35).abs() < 1e-5);
+        close(face.point, [1., 0., 0.], 1e-5);
+        close(face.normal, [1., 0., 0.], 1e-5);
+        assert!(b
+            .sweep_sphere_translation([-3., 1.45, 1.45], [10., 0., 0.], 0.5, 1.)
+            .unwrap()
+            .is_none());
+        let corner = b
+            .sweep_sphere_translation([3., 1.3, 1.3], [-10., 0., 0.], 0.5, 1.)
+            .unwrap()
+            .unwrap();
+        assert!((corner.time - (2. - 0.07f32.sqrt()) / 10.).abs() < 1e-5);
+        close(corner.normal, [0.07f32.sqrt() / 0.5, 0.6, 0.6], 1e-5);
+    }
+
+    #[test]
+    fn sphere_sweep_handles_box_motion_rotation_and_initial_overlap() {
+        let mut b = RigidBox::new(
+            [0.; 3],
+            [2., 0.5, 0.5],
+            3.,
+            Rotation::from_scaled_axis([0., 0., std::f32::consts::FRAC_PI_2]).unwrap(),
+        )
+        .unwrap();
+        b.set_velocity([2., 0., 0.]).unwrap();
+        let hit = b
+            .sweep_sphere_translation([3., 0., 0.], [-3., 0., 0.], 0.5, 1.)
+            .unwrap()
+            .unwrap();
+        assert!((hit.time - 0.4).abs() < 1e-5);
+        close(hit.point, [1.3, 0., 0.], 1e-5);
+        assert!(b
+            .sweep_sphere_translation([0.; 3], [1., 0., 0.], 0.5, 1.)
+            .unwrap()
+            .is_none());
+        assert!(b
+            .sweep_sphere_translation([3., 0., 0.], [0.; 3], f32::NAN, 1.)
+            .is_err());
+    }
+
+    #[test]
+    fn sphere_sweeps_agree_with_dense_distance_samples() {
+        let b = RigidBox::new(
+            [0.; 3],
+            [1., 0.7, 1.3],
+            3.,
+            Rotation::from_scaled_axis([0.3, 0.5, 0.2]).unwrap(),
+        )
+        .unwrap();
+        for i in 0..64 {
+            let angle = i as f32 * std::f32::consts::TAU / 64.;
+            let (s, c) = angle.sin_cos();
+            let start = [4. * c, (i as f32 * 0.7).sin() * 2., 4. * s];
+            let velocity = scale(start, -8.);
+            let hit = b
+                .sweep_sphere_translation(start, velocity, 0.25, 0.25)
+                .unwrap();
+            let mut sampled = None;
+            for step in 0..=1000 {
+                let t = step as f32 * 0.00025;
+                let p = add(start, scale(velocity, t));
+                let nearest = b.closest_point(p).unwrap();
+                if dot(sub(p, nearest), sub(p, nearest)) < 0.25 * 0.25 {
+                    sampled = Some(t);
+                    break;
+                }
+            }
+            if let Some(t) = sampled {
+                let hit = hit.expect("sampled overlap must have an earlier sweep hit");
+                assert!(hit.time <= t + 1e-5);
+                let p = add(start, scale(velocity, hit.time));
+                assert!((dot(sub(p, hit.point), sub(p, hit.point)).sqrt() - 0.25).abs() < 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn sphere_sweep_distinguishes_inward_touch_from_departure() {
+        let b = body([0.; 3], [1.; 3]);
+        let hit = b
+            .sweep_sphere_translation([1.5, 0., 0.], [-1., 0., 0.], 0.5, 1.)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.time, 0.);
+        assert!(b
+            .sweep_sphere_translation([1.5, 0., 0.], [1., 0., 0.], 0.5, 1.)
+            .unwrap()
+            .is_none());
+        assert!(b
+            .sweep_sphere_translation([1.4, 0., 0.], [-1., 0., 0.], 0.5, 1.)
+            .unwrap()
+            .is_none());
+        assert!(b
+            .sweep_sphere_translation([2., 0., 0.], [-1., 0., 0.], 0.5, 0.)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn world_sphere_sweep_selects_first_hit_and_excludes_bodies() {
+        let mut world = RigidBoxWorld::default();
+        for (id, x) in [(3, 0.), (1, 0.), (2, 3.)] {
+            world
+                .insert(
+                    id,
+                    body([x, 0., 0.], [1.; 3]),
+                    true,
+                    RigidBoxMaterial::default(),
+                )
+                .unwrap();
+        }
+        let hit = world
+            .sweep_sphere_translation([6., 0., 0.], [-10., 0., 0.], 0.5, 1., None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.body, 2);
+        let hit = world
+            .sweep_sphere_translation([6., 0., 0.], [-10., 0., 0.], 0.5, 1., Some(2))
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.body, 1);
+        assert!(world
+            .sweep_sphere_translation([0.; 3], [0.; 3], f32::NAN, 1., None)
+            .is_err());
+    }
+
+    #[test]
+    fn translation_sweep_uses_oriented_axes_and_relative_velocity() {
+        let mut a = body([-5., 0., 0.], [0.5; 3]);
+        a.set_velocity([20., 0., 0.]).unwrap();
+        let mut b = RigidBox::new(
+            [0.; 3],
+            [2., 0.5, 0.5],
+            3.,
+            Rotation::from_scaled_axis([0., 0., std::f32::consts::FRAC_PI_2]).unwrap(),
+        )
+        .unwrap();
+        b.set_velocity([-5., 0., 0.]).unwrap();
+        let hit = a.sweep_translation(&b, 0.5).unwrap().unwrap();
+        assert!((hit.time - 0.16).abs() < 1e-5);
+        close(hit.normal, [-1., 0., 0.], 1e-5);
+        let reverse = b.sweep_translation(&a, 0.5).unwrap().unwrap();
+        close(reverse.normal, [1., 0., 0.], 1e-5);
+        assert!((hit.time - reverse.time).abs() < 1e-5);
+        assert!(a.sweep_translation(&b, 0.1).unwrap().is_none());
+        assert!(a.sweep_translation(&b, f32::NAN).is_err());
+    }
+
+    #[test]
+    fn translation_sweep_handles_touch_overlap_and_sliding() {
+        let mut a = body([-2., 0., 0.], [1.; 3]);
+        let b = body([0.; 3], [1.; 3]);
+        a.set_velocity([1., 0., 0.]).unwrap();
+        assert_eq!(a.sweep_translation(&b, 0.5).unwrap().unwrap().time, 0.);
+        a.set_velocity([-1., 0., 0.]).unwrap();
+        assert!(a.sweep_translation(&b, 0.5).unwrap().is_none());
+        a.set_velocity([0., 1., 0.]).unwrap();
+        assert!(a.sweep_translation(&b, 0.5).unwrap().is_none());
+        let overlapping = body([-1.5, 0., 0.], [1.; 3]);
+        assert!(overlapping.sweep_translation(&b, 0.5).unwrap().is_none());
+    }
+
+    #[test]
+    fn world_sweep_selects_earliest_other_body() {
+        let mut world = RigidBoxWorld::default();
+        let mut moving = body([-5., 0., 0.], [0.5; 3]);
+        moving.set_velocity([20., 0., 0.]).unwrap();
+        let material = RigidBoxMaterial::default();
+        world.insert(3, moving, false, material).unwrap();
+        world
+            .insert(2, body([3., 0., 0.], [0.5; 3]), true, material)
+            .unwrap();
+        world
+            .insert(1, body([0.; 3], [0.5; 3]), true, material)
+            .unwrap();
+        let hit = world.sweep_translation(3, 0.5).unwrap().unwrap();
+        assert_eq!(hit.body, 1);
+        assert!((hit.hit.time - 0.2).abs() < 1e-5);
+        assert!(world.sweep_translation(99, 0.5).is_err());
     }
 
     #[test]
