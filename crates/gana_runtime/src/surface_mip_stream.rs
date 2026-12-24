@@ -28,6 +28,16 @@ impl SurfaceMipStream {
         surface: RenderSurface,
     ) -> Result<Vec<MipUpload>, String> {
         let images = SurfaceTextureSet::images(mesh, surface)?;
+        let missing: std::collections::BTreeSet<_> = images
+            .iter()
+            .map(|(key, _)| *key)
+            .filter(|key| !self.ids.contains_key(key))
+            .collect();
+        if !self.stream.can_register(missing.len())
+            || self.next.checked_add(missing.len() as u64).is_none()
+        {
+            return Err("Insufficient pinned texture budget or ID space".into());
+        }
         let mut added = Vec::new();
         let mut uploads = Vec::new();
         for (key, image) in images {
@@ -140,6 +150,10 @@ impl SurfaceMipStream {
 
     pub fn registered_keys(&self) -> impl Iterator<Item = SurfaceTextureKey> + '_ {
         self.ids.keys().copied()
+    }
+
+    pub fn set_budget(&mut self, budget: usize) -> Result<Vec<TextureMip>, String> {
+        self.stream.set_budget(budget)
     }
 
     /// Release a texture after its last material reference is removed.

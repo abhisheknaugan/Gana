@@ -51,5 +51,20 @@ fn main() -> Result<(), String> {
         cold.as_secs_f64() * 1000.,
         start.elapsed().as_secs_f64() * 1000. / 30.
     );
+    let start = Instant::now();
+    for _ in 0..30 {
+        projection.update_detailed(
+            black_box(&scene),
+            black_box(&batches),
+            matrix,
+            [1920, 1080],
+            10_000,
+        )?;
+        black_box(projection.pixels(id));
+    }
+    println!(
+        "10,000 projected triangles, detailed mean {:.3} ms",
+        start.elapsed().as_secs_f64() * 1000. / 30.
+    );
     Ok(())
 }

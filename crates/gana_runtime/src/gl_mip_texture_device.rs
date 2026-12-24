@@ -45,6 +45,15 @@ impl GlMipTextureDevice {
         self.entries.get(&key).map(|e| e.name)
     }
 
+    /// Change the budget after releasing any excess entries.
+    pub fn set_budget(&mut self, budget: usize) -> Result<(), String> {
+        if self.bytes > budget {
+            return Err("GPU mip payload exceeds the new budget".into());
+        }
+        self.budget = budget;
+        Ok(())
+    }
+
     /// Install an upload in stream order. Failed GL uploads leave existing
     /// entries intact so the caller can retry. Allocation may temporarily
     /// exceed the steady-state budget by the size of one upload.

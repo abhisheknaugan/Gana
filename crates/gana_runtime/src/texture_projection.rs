@@ -63,6 +63,110 @@ impl TextureProjection {
     pub fn pixels(&self, mesh: u64) -> Option<[f32; 2]> {
         self.pixels.get(&mesh).copied()
     }
+
+    /// Estimate local UV gradients per triangle. When the triangle budget is
+    /// exhausted, request full detail for the remaining meshes.
+    pub fn update_detailed(
+        &mut self,
+        scene: &Scene,
+        batches: &[RenderBatch],
+        matrix: [f32; 16],
+        viewport: [u32; 2],
+        max_triangles: usize,
+    ) -> Result<(), String> {
+        if viewport.contains(&0) || !matrix.iter().all(|v| v.is_finite()) {
+            return Err("Invalid texture projection viewport or matrix".into());
+        }
+        let assets: BTreeMap<_, _> = scene.assets.iter().map(|a| (a.id, &a.mesh)).collect();
+        let mut pixels = BTreeMap::<u64, [f32; 2]>::new();
+        let mut remaining = max_triangles;
+        let full = full_detail(viewport);
+        for batch in batches {
+            let mesh = assets
+                .get(&batch.mesh)
+                .ok_or("Missing texture projection mesh")?;
+            let entry = pixels.entry(batch.mesh).or_insert([1.; 2]);
+            for instance in &batch.instances {
+                if *entry == full {
+                    break;
+                }
+                if mesh.triangles().len() > remaining || mesh.texcoords().is_empty() {
+                    *entry = full;
+                    break;
+                }
+                remaining -= mesh.triangles().len();
+                for triangle in mesh.triangles() {
+                    let points = triangle.map(|i| {
+                        screen_point(
+                            instance.world.point(mesh.vertices()[i as usize]),
+                            matrix,
+                            viewport,
+                        )
+                    });
+                    let [Some(a), Some(b), Some(c)] = points else {
+                        *entry = full;
+                        break;
+                    };
+                    let uv = triangle.map(|i| mesh.texcoords()[i as usize]);
+                    let estimate = triangle_tile_pixels([a, b, c], uv, full);
+                    for axis in 0..2 {
+                        entry[axis] = entry[axis].max(estimate[axis]);
+                    }
+                }
+            }
+        }
+        self.pixels = pixels;
+        Ok(())
+    }
+}
+
+fn full_detail(viewport: [u32; 2]) -> [f32; 2] {
+    [viewport[0]
+        .max(viewport[1])
+        .max(gana_core::MAX_TEXTURE_SIDE) as f32; 2]
+}
+
+// Screen XY and reciprocal clip W. Near-plane crossings use full detail.
+fn screen_point(point: [f32; 3], matrix: [f32; 16], viewport: [u32; 2]) -> Option<[f32; 3]> {
+    let clip: [f32; 4] = std::array::from_fn(|row| {
+        matrix[row] * point[0]
+            + matrix[4 + row] * point[1]
+            + matrix[8 + row] * point[2]
+            + matrix[12 + row]
+    });
+    if !clip.iter().all(|v| v.is_finite()) || clip[3] <= 1e-5 || clip[2] < -clip[3] {
+        return None;
+    }
+    let inv_w = 1. / clip[3];
+    Some([
+        (clip[0] * inv_w + 1.) * 0.5 * viewport[0] as f32,
+        (clip[1] * inv_w + 1.) * 0.5 * viewport[1] as f32,
+        inv_w,
+    ])
+}
+
+fn triangle_tile_pixels(points: [[f32; 3]; 3], uv: [[f32; 2]; 3], full: [f32; 2]) -> [f32; 2] {
+    let [a, b, c] = points;
+    let (dx1, dy1, dx2, dy2) = (b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]);
+    let det = dx1 * dy2 - dx2 * dy1;
+    if !det.is_finite() || det.abs() < 1e-5 {
+        return full;
+    }
+    // Perspective variation increases the estimate to favor finer mips.
+    let max_w = points.iter().map(|p| p[2]).fold(0., f32::max);
+    let min_w = points.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
+    let perspective = max_w / min_w;
+    std::array::from_fn(|axis| {
+        let (u1, u2) = (uv[1][axis] - uv[0][axis], uv[2][axis] - uv[0][axis]);
+        let dx = (u1 * dy2 - u2 * dy1) / det;
+        let dy = (dx1 * u2 - dx2 * u1) / det;
+        let gradient = dx.hypot(dy);
+        if !gradient.is_finite() || gradient < 1e-8 {
+            full[axis]
+        } else {
+            (perspective / gradient).clamp(1., full[axis])
+        }
+    })
 }
 
 fn uv_span(mesh: &Mesh) -> [f32; 2] {
@@ -184,5 +288,52 @@ mod tests {
             ),
             [800., 600.]
         );
+    }
+
+    #[test]
+    fn detailed_projection_uses_local_gradients_and_respects_budget() {
+        let points = [[0., 0., 1.], [100., 0., 1.], [0., 100., 1.]];
+        let uv = [[0., 0.], [1., 0.], [0., 1.]];
+        assert_eq!(triangle_tile_pixels(points, uv, [1024.; 2]), [100.; 2]);
+        let small_island = [[0., 0.], [0.1, 0.], [0., 0.1]];
+        let pixels = triangle_tile_pixels(points, small_island, [1024.; 2]);
+        assert!(pixels.iter().all(|v| (*v - 1000.).abs() < 0.01));
+        let mesh = Mesh::new(
+            vec![[-0.5, -0.5, 0.], [0.5, -0.5, 0.], [0., 0.5, 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap()
+        .with_materials(vec![Material::default()], vec![0])
+        .unwrap()
+        .with_textures(
+            uv.to_vec(),
+            vec![Texture::new(1, 1, vec![255; 4]).unwrap()],
+            vec![Some(0)],
+        )
+        .unwrap();
+        let mut scene = Scene::default();
+        let id = scene
+            .add_asset(MeshAsset::new("detail".into(), mesh).unwrap())
+            .unwrap();
+        let batches = [RenderBatch {
+            mesh: id,
+            material: None,
+            mirrored: false,
+            instances: vec![RenderInstance {
+                object: 1,
+                world: Affine::default(),
+            }],
+        }];
+        let mut projection = TextureProjection::default();
+        projection
+            .update_detailed(&scene, &batches, IDENTITY, [800, 600], 1)
+            .unwrap();
+        let estimate = projection.pixels(id).unwrap();
+        assert!((estimate[0] - 332.8201).abs() < 0.01);
+        assert!((estimate[1] - 300.).abs() < 0.01);
+        projection
+            .update_detailed(&scene, &batches, IDENTITY, [800, 600], 0)
+            .unwrap();
+        assert_eq!(projection.pixels(id), Some([1024.; 2]));
     }
 }

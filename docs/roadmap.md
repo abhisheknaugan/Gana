@@ -499,3 +499,5 @@ The content catalog now indexes models, textures and audio and can validate indi
 The runtime can now upload budgeted material mips to OpenGL and render with coarser fallbacks. The optional streamed path is covered by a Windows GPU pixel comparison. Projected texture sizes and scheduling remain caller supplied.
 
 Projected texture requests can now be prepared from visible static batches. The runtime supports bounded upload payloads and releases unused scene textures. Projection estimates use global UV spans and need validation on complex production meshes.
+
+Detailed texture projection can estimate local UV gradients within a triangle budget. Runtime texture budgets can be resized after pending uploads drain, retaining the pinned fallbacks.

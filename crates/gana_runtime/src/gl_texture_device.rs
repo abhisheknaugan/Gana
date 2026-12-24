@@ -413,6 +413,7 @@ mod tests {
         assert_eq!(stream.pending_uploads(), 1);
         assert_eq!(stream.update_budgeted(1, 0).unwrap().uploads, 0);
         assert!(stream.unregister(key).is_err());
+        assert!(stream.set_budget(4).is_err());
         GL.with(|s| s.borrow_mut().fail = true);
         assert!(stream.update(1).is_err());
         assert_eq!(stream.pending_uploads(), 1);
@@ -423,6 +424,10 @@ mod tests {
         let stats = stream.update_budgeted(1, 4).unwrap();
         assert_eq!((stats.uploads, stats.bytes), (1, 64));
         assert_eq!(stream.gpu_bytes(), 68);
+        assert!(stream.set_budget(3).is_err());
+        assert_eq!(stream.gpu_bytes(), 68);
+        assert_eq!(stream.set_budget(4).unwrap(), 1);
+        assert_eq!(stream.gpu_bytes(), 4);
         stream.unregister(key).unwrap();
         assert_eq!(stream.gpu_bytes(), 0);
         stream.register(&mesh, surface).unwrap();
@@ -468,6 +473,49 @@ mod tests {
         let second = stream.update_budgeted(8, 4).unwrap();
         assert_eq!((second.uploads, second.bytes, second.queued), (1, 4, 0));
         assert_eq!(stream.gpu_bytes(), 8);
+    }
+
+    #[test]
+    fn new_texture_reclaims_old_gpu_mips_before_root_install() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mesh = |value| {
+            Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+                .unwrap()
+                .with_materials(vec![Default::default()], vec![0])
+                .unwrap()
+                .with_textures(
+                    vec![[0.; 2]; 3],
+                    vec![Texture::new(4, 4, vec![value; 64]).unwrap()],
+                    vec![Some(0)],
+                )
+                .unwrap()
+        };
+        let a = mesh(255);
+        let b = mesh(128);
+        let sa = crate::resolve_render_surface(&a, Some(0), None);
+        let sb = crate::resolve_render_surface(&b, Some(0), None);
+        let mut stream = unsafe { crate::GlSurfaceMipStream::new(api, 68) };
+        stream.register(&a, sa).unwrap();
+        stream.update(1).unwrap();
+        stream.begin_frame();
+        stream.request(&a, sa, [4., 4.], 1.).unwrap();
+        stream.update(1).unwrap();
+        assert_eq!(stream.gpu_bytes(), 68);
+        stream.register(&b, sb).unwrap();
+        stream.update(1).unwrap();
+        assert_eq!(stream.gpu_bytes(), 8);
+        let (device, cpu) = stream.bindings();
+        device.bind_surface(cpu, &a, sa, [0; 5]).unwrap();
+        device.unbind_surface().unwrap();
     }
 
     #[test]

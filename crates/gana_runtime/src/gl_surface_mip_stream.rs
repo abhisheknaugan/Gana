@@ -136,6 +136,19 @@ impl GlSurfaceMipStream {
         self.device.bytes()
     }
 
+    /// Apply a new CPU and GPU residency budget after pending uploads drain.
+    pub fn set_budget(&mut self, budget: usize) -> Result<usize, String> {
+        if !self.pending.is_empty() || self.device.bytes() != self.stream.resident_bytes() {
+            return Err("Drain pending mip uploads before changing the budget".into());
+        }
+        let evicted = self.stream.set_budget(budget)?;
+        for &key in &evicted {
+            self.device.remove(key);
+        }
+        self.device.set_budget(budget)?;
+        Ok(evicted.len())
+    }
+
     /// Borrow the matching pair for GlSceneRenderer::render_streamed.
     pub fn bindings(&self) -> (&GlMipTextureDevice, &SurfaceMipStream) {
         (&self.device, &self.stream)

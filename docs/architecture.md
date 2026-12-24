@@ -1677,3 +1677,9 @@ The Windows runtime tone-map smoke test compares streamed and full-chain scene p
 TextureProjection estimates UV tile sizes from projected static bounds and global UV spans. It takes the largest estimate across instances sharing a mesh. Near-plane intersections use the full viewport. This is a heuristic and can miss locally dense UV islands. GlSurfaceMipStream can prepare visible batches from the projection and release textures no longer referenced by a scene. GlSceneRenderer::render_projected uses the same projection when binding mips.
 
 CPU generation and GPU uploads accept count and byte budgets. One oversized mip can make progress when the byte budget is nonzero. A synthetic Windows release benchmark of 10,000 instances at 1920 by 1080 measured 0.754 ms cold and 0.743 ms warm mean over 30 updates. Run cargo run -p gana_runtime --release --example texture_projection_bench to repeat it. Results depend on hardware and scene complexity.
+
+TextureProjection::update_detailed estimates local UV gradients per projected triangle. It uses full detail for near-plane crossings, degenerate projections and meshes exceeding the caller's triangle budget. Its perspective adjustment remains an estimate. GlSurfaceMipStream can resize the CPU and GPU residency budgets after pending uploads drain. Shrinking evicts least-recently-used fine mips and preserves pinned fallbacks.
+
+A synthetic Windows release run of 10,000 instances at 1920 by 1080 measured 0.660 ms cold and 0.661 ms warm mean for bounds projection, and 0.724 ms warm mean for detailed projection of 10,000 triangles. The native pixel smoke also exercises the detailed projected rendering path.
+
+Registering a new texture can reclaim older fine mips to make room for its pinned fallback. Registration checks total pinned capacity before changing a surface's residency. Evictions travel with the root upload so the GPU device can release the corresponding entries.

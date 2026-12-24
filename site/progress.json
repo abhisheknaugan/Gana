@@ -3318,6 +3318,21 @@
             "evidence": "crates/gana_runtime/src/texture_mip_stream.rs#generation_byte_budget_leaves_lower_priority_requests_pending"
           },
           {
+            "name": "Estimate local UV gradients within a triangle budget",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/texture_projection.rs#detailed_projection_uses_local_gradients_and_respects_budget"
+          },
+          {
+            "name": "Resize texture budgets while preserving pinned fallbacks",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/texture_mip_stream.rs#resizing_evicts_fine_mips_but_preserves_pinned_roots"
+          },
+          {
+            "name": "Reclaim fine mips when registering new texture roots",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_texture_device.rs#new_texture_reclaims_old_gpu_mips_before_root_install"
+          },
+          {
             "name": "Implement, test and document Texture streaming",
             "status": "todo"
           }

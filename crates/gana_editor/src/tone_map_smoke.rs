@@ -674,11 +674,12 @@ unsafe fn mesh_to_hdr_smoke(
     );
     drop(streamed_gpu);
     let mut projection = TextureProjection::default();
-    projection.update(
+    projection.update_detailed(
         &scene,
         &batches,
         frame.view_projection,
         [width as u32, height as u32],
+        32,
     )?;
     let mut coordinated = unsafe { GlSurfaceMipStream::new(texture_api, 136) };
     coordinated.prepare_projected(&scene, &batches, &projection)?;

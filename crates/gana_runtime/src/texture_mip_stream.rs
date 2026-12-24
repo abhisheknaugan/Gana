@@ -54,6 +54,48 @@ impl TextureMipStream {
         self.bytes
     }
 
+    pub fn can_register(&self, count: usize) -> bool {
+        self.sources
+            .len()
+            .checked_add(count)
+            .and_then(|n| n.checked_mul(4))
+            .is_some_and(|pinned| pinned <= self.budget)
+    }
+
+    /// Change the residency budget, evicting least-recently-used non-root
+    /// mips as needed. A budget below the pinned roots leaves state unchanged.
+    pub fn set_budget(&mut self, budget: usize) -> Result<Vec<TextureMip>, String> {
+        let pinned = self
+            .sources
+            .len()
+            .checked_mul(4)
+            .ok_or("Mip budget overflow")?;
+        if budget < pinned {
+            return Err("Mip budget cannot hold pinned fallbacks".into());
+        }
+        if self.bytes <= budget {
+            self.budget = budget;
+            return Ok(Vec::new());
+        }
+        let mut candidates: Vec<_> = self
+            .resident
+            .iter()
+            .filter(|(key, _)| key.level != self.sources[&key.texture].root)
+            .map(|(&key, entry)| (entry.used, key))
+            .collect();
+        candidates.sort();
+        let mut evicted = Vec::new();
+        for (_, key) in candidates {
+            if self.bytes <= budget {
+                break;
+            }
+            self.bytes -= self.resident.remove(&key).unwrap().image.pixels().len();
+            evicted.push(key);
+        }
+        self.budget = budget;
+        Ok(evicted)
+    }
+
     /// Registers an image and pins its 1 by 1 fallback. Returns the initial upload.
     pub fn register(
         &mut self,
@@ -61,11 +103,23 @@ impl TextureMipStream {
         image: Texture,
         usage: TextureUsage,
     ) -> Result<MipUpload, String> {
-        if id == 0 || self.sources.contains_key(&id) || self.budget.saturating_sub(self.bytes) < 4 {
+        if id == 0 || self.sources.contains_key(&id) || !self.can_register(1) {
             return Err("Invalid texture ID or insufficient mip budget".into());
         }
         let root = image.width().max(image.height()).ilog2() as u8;
         let coarse = image.mip_level(usage, root).expect("valid root mip");
+        let mut evicted = Vec::new();
+        while self.budget.saturating_sub(self.bytes) < coarse.pixels().len() {
+            let key = self
+                .resident
+                .iter()
+                .filter(|(key, _)| key.level != self.sources[&key.texture].root)
+                .min_by_key(|(key, entry)| (entry.used, **key))
+                .map(|(&key, _)| key)
+                .expect("pinned capacity was checked");
+            self.bytes -= self.resident.remove(&key).unwrap().image.pixels().len();
+            evicted.push(key);
+        }
         let key = TextureMip {
             texture: id,
             level: root,
@@ -83,7 +137,7 @@ impl TextureMipStream {
             key,
             usage,
             image: coarse,
-            evicted: Vec::new(),
+            evicted,
         })
     }
 
@@ -396,5 +450,43 @@ mod tests {
         assert_eq!(first[0].key.texture, 2);
         let second = stream.update_budgeted(2, 4);
         assert_eq!(second[0].key.texture, 1);
+    }
+
+    #[test]
+    fn resizing_evicts_fine_mips_but_preserves_pinned_roots() {
+        let mut stream = TextureMipStream::new(160);
+        let root = stream.register(1, image(), TextureUsage::Data).unwrap().key;
+        stream.register(2, image(), TextureUsage::Data).unwrap();
+        stream.begin_frame();
+        let fine = TextureMip {
+            texture: 1,
+            level: 0,
+        };
+        stream.request(fine, 1.);
+        stream.update(1);
+        assert!(stream.set_budget(7).is_err());
+        assert_eq!(stream.resident_bytes(), 72);
+        assert_eq!(stream.set_budget(8).unwrap(), vec![fine]);
+        assert_eq!(stream.resolve(fine).unwrap().0, root);
+        stream.set_budget(80).unwrap();
+        assert_eq!(stream.update(1)[0].key, fine);
+    }
+
+    #[test]
+    fn registering_a_new_root_reclaims_fine_mips_when_possible() {
+        let mut stream = TextureMipStream::new(68);
+        stream.register(1, image(), TextureUsage::Data).unwrap();
+        stream.begin_frame();
+        let fine = TextureMip {
+            texture: 1,
+            level: 0,
+        };
+        stream.request(fine, 1.);
+        stream.update(1);
+        let upload = stream.register(2, image(), TextureUsage::Data).unwrap();
+        assert_eq!(upload.evicted, vec![fine]);
+        assert_eq!(stream.resident_bytes(), 8);
+        assert_eq!(stream.resolve(fine).unwrap().0.level, 2);
+        assert!(!stream.can_register(16));
     }
 }
