@@ -226,11 +226,29 @@ impl StreamedWorld {
         capacity: usize,
     ) -> Result<WorldLoader<(Scene, u64)>, String> {
         let store = store.clone();
-        let catalog = changes.as_ref().map(|_| catalog.clone());
+        let catalog = catalog.clone();
         WorldLoader::new_cancellable(capacity, move |request, cancelled| {
             let (mut scene, size) = store.load_with_size_cancellable(request.cell, cancelled)?;
-            if let (Some(changes), Some(catalog)) = (&changes, &catalog) {
-                changes.apply_to_cell(catalog, request.cell, &mut scene)?;
+            if cancelled() {
+                return Err("World cell load cancelled".into());
+            }
+            let coverage = catalog.coverage(request.cell).ok_or("Unknown world cell")?;
+            if let Some(bounds) = gana_core::WorldSceneCells::coverage_in_cell(
+                &scene,
+                catalog.cell_size(),
+                request.cell,
+            )? {
+                if (0..2)
+                    .any(|i| bounds.min[i] < coverage.min[i] || bounds.max[i] > coverage.max[i])
+                {
+                    return Err("World cell exceeds catalog coverage".into());
+                }
+            }
+            if cancelled() {
+                return Err("World cell load cancelled".into());
+            }
+            if let Some(changes) = &changes {
+                changes.apply_to_cell(&catalog, request.cell, &mut scene)?;
             }
             Ok((scene, size))
         })
@@ -586,6 +604,65 @@ mod tests {
     use super::*;
     use gana_core::{SceneObject, Transform};
     use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn edited_cell_cannot_escape_catalog_coverage() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-cell-coverage-{nonce}"));
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Cell".into(),
+                transform: Transform {
+                    position: [1., 0., 1.],
+                    ..Default::default()
+                },
+            }],
+            ..Default::default()
+        };
+        let bundle = WorldBundle::export_new(&root, &scene, 10.).unwrap();
+        let cell = CellCoord { x: 0, z: 0 };
+        let original = bundle.store.load(cell).unwrap();
+        let mut edited = original.clone();
+        edited.objects[0].transform.position[0] = 8.;
+        bundle.store.save(cell, &edited).unwrap();
+        let mut world = StreamedWorld::new(
+            bundle,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 5.,
+                max_resident: 1,
+                max_in_flight: 1,
+            },
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !world.failed_cells().contains_key(&cell) {
+            world.update([1., 1.]).unwrap();
+            assert!(world.cells().is_empty());
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            world.failed_cells()[&cell],
+            "World cell exceeds catalog coverage"
+        );
+        world.store.save(cell, &original).unwrap();
+        assert!(world.retry_failed_cell(cell));
+        while !world.cells().contains_key(&cell) {
+            assert!(world.update([1., 1.]).unwrap().failed.is_empty());
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        world.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn conflicting_shared_assets_are_rejected_before_installation() {
