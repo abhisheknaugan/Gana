@@ -596,6 +596,9 @@ The terrain fitting command accepts a smaller explicit size bound and rounds
 scaled dimensions to the nearest pixel. Existing dimensions are kept when they
 already fit.
 
+The fitting command can preview source and output dimensions without writing a
+file. Preview still decodes and validates the source image.
+
 Source reimport now rebinds vegetation references and rejects replacement of
 generated terrain meshes. Terrain edits still use the heightfield workflow.
 

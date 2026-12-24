@@ -33,6 +33,22 @@ fn terrain_fit_cli_creates_png_without_overwriting() {
     assert_eq!((fitted.width(), fitted.height()), (256, 128));
     assert_eq!(&fitted.pixels()[..4], &[20, 80, 160, 128]);
     let small = root.join("small.png");
+    let preview = Command::new(binary)
+        .arg(&input)
+        .arg(&small)
+        .args(["normal", "--dry-run", "--max-side", "64"])
+        .output()
+        .unwrap();
+    assert!(preview.status.success());
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("300x150 -> 64x32"));
+    assert!(!small.exists());
+    assert!(!Command::new(binary)
+        .arg(&input)
+        .arg(&small)
+        .args(["normal", "--dry-run", "--dry-run"])
+        .status()
+        .unwrap()
+        .success());
     assert!(Command::new(binary)
         .arg(&input)
         .arg(&small)

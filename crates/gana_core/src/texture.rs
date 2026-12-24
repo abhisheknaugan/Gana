@@ -87,22 +87,29 @@ impl Texture {
         Some(image)
     }
 
-    /// Fit within a square bound without upscaling. The area filter respects
-    /// color, data and normal-map semantics and preserves aspect ratio.
-    pub fn fit_within(&self, max_side: u32, usage: TextureUsage) -> Result<Self, String> {
+    /// Dimensions produced by fitting within a square bound without upscaling.
+    pub fn fitted_dimensions(&self, max_side: u32) -> Result<(u32, u32), String> {
         if max_side == 0 || max_side > MAX_TEXTURE_SIDE {
             return Err("Invalid texture size bound".into());
         }
         let longest = self.width.max(self.height);
         if longest <= max_side {
-            return Ok(self.clone());
+            return Ok((self.width, self.height));
         }
         let scaled = |side: u32| {
             ((u64::from(side) * u64::from(max_side) + u64::from(longest / 2)) / u64::from(longest))
                 .max(1)
         };
-        let width = scaled(self.width);
-        let height = scaled(self.height);
+        Ok((scaled(self.width) as u32, scaled(self.height) as u32))
+    }
+
+    /// Fit within a square bound without upscaling. The area filter respects
+    /// color, data and normal-map semantics and preserves aspect ratio.
+    pub fn fit_within(&self, max_side: u32, usage: TextureUsage) -> Result<Self, String> {
+        let (width, height) = self.fitted_dimensions(max_side)?;
+        if (width, height) == (self.width, self.height) {
+            return Ok(self.clone());
+        }
         Ok(self.resample(width as usize, height as usize, usage))
     }
 
