@@ -5,21 +5,13 @@ import json
 from pathlib import Path
 from urllib.parse import quote
 import progress_graphics as graphics
+from strict_json import unique_keys
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "docs/progress.json"
 SITE = ROOT / "site"
 LABELS = {"done": "Verified", "todo": "Open"}
 REPO = "https://github.com/abhisheknaugan/Gana"
-
-
-def unique_keys(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate catalog key: {key}")
-        result[key] = value
-    return result
 
 
 def nonempty_text(value):

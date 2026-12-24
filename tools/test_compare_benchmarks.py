@@ -47,6 +47,14 @@ class BenchmarkComparisonTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read_metrics(path)
 
+    def test_readers_reject_duplicate_json_keys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "metrics.json"
+            path.write_text('{"workload":{"side":1,"side":2}}', encoding="utf-8")
+            for reader in (lambda: read_metrics(path), lambda: check_workload(path, path)):
+                with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+                    reader()
+
     def test_workload_must_match(self):
         with tempfile.TemporaryDirectory() as directory:
             first = Path(directory) / "first.json"

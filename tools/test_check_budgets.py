@@ -62,6 +62,16 @@ class BudgetTests(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / "benchmarks/windows-ryzen7900x-world.json"
         self.assertEqual(read_budget(path)["minimum_runs"], 3)
 
+    def test_rejects_duplicate_keys_in_profiles_and_samples(self):
+        profile = self.root / "profile.json"
+        profile.write_text('{"machine":"a","machine":"b"}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+            read_budget(profile)
+        paths = [self.sample(1) for _ in range(3)]
+        paths[0].write_text('{"workload":{},"workload":{}}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+            check_budget(self.profile, "test", paths)
+
 
 if __name__ == "__main__":
     unittest.main()

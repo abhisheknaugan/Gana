@@ -3,10 +3,11 @@ import argparse
 import json
 import math
 from pathlib import Path
+from strict_json import unique_keys
 
 
 def read_metrics(path):
-    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
     return parse_metrics(data)
 
 
@@ -40,7 +41,7 @@ def workload_signature(workload):
 
 def check_workload(baseline_path, candidate_path):
     def workload(path):
-        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
         if not isinstance(data, dict) or not isinstance(data.get("workload"), dict) or not data["workload"]:
             raise ValueError("Invalid benchmark workload")
         machine = data.get("machine")

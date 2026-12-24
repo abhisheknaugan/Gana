@@ -6,11 +6,12 @@ import statistics
 from pathlib import Path
 
 from compare_benchmarks import workload_signature
+from strict_json import unique_keys
 
 
 
 def read_budget(path):
-    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
     if (not isinstance(data, dict) or not isinstance(data.get("machine"), str)
             or not data["machine"] or not isinstance(data.get("workload"), dict)
             or not data["workload"] or type(data.get("minimum_runs")) is not int
@@ -40,7 +41,7 @@ def check_budget(profile, machine, samples):
         raise ValueError("Insufficient benchmark runs")
     values = {name: [] for name in profile["metrics"]}
     for sample in samples:
-        data = json.loads(Path(sample).read_text(encoding="utf-8-sig"))
+        data = json.loads(Path(sample).read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
         if not isinstance(data, dict):
             raise ValueError(f"Invalid benchmark sample: {sample}")
         if "machine" in data and data["machine"] != machine:
