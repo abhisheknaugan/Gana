@@ -23,6 +23,14 @@ pub fn plan_render_passes(
     let mut opaque = Vec::new();
     let mut transparent = Vec::<(f32, RenderBatch)>::new();
     let mut mesh_passes = std::collections::HashMap::new();
+    // Scene::asset searches a vector. Index once per plan rather than scanning
+    // the entire asset list for every batch in a large scene.
+    let mut assets = std::collections::HashMap::new();
+    if !batches.is_empty() {
+        for asset in &scene.assets {
+            assets.entry(asset.id).or_insert(asset);
+        }
+    }
     for batch in batches {
         if batch.instances.iter().any(|instance| {
             !instance
@@ -35,8 +43,9 @@ pub fn plan_render_passes(
         }) {
             return Err("Invalid render ordering instance transform".into());
         }
-        let asset = scene
-            .asset(batch.mesh)
+        let asset = assets
+            .get(&batch.mesh)
+            .copied()
             .ok_or("Missing render ordering mesh")?;
         let (has_opaque, has_transparent) = if let Some(material) = batch.material {
             material.validate()?;
@@ -168,6 +177,43 @@ pub fn transparent_sort_depth(
 mod tests {
     use super::*;
     use gana_core::{Material, Mesh, Transform};
+
+    #[test]
+    fn render_pass_plan_resolves_each_mesh_and_rejects_missing_assets() {
+        let mut scene = Scene::default();
+        let mut ids = Vec::new();
+        for x in [0., 2.] {
+            let mesh = Mesh::new(
+                vec![[x, 0., 0.], [x + 1., 0., 0.], [x, 1., 0.]],
+                vec![[0, 1, 2]],
+            )
+            .unwrap();
+            ids.push(
+                scene
+                    .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+                    .unwrap(),
+            );
+        }
+        let batch = |mesh| RenderBatch {
+            mesh,
+            material: None,
+            mirrored: false,
+            instances: vec![RenderInstance {
+                object: 1,
+                world: Affine::default(),
+            }],
+        };
+        let plan = plan_render_passes(
+            &scene,
+            ids.iter().copied().map(batch).collect(),
+            [0.; 3],
+            [0., 0., 1.],
+        )
+        .unwrap();
+        assert_eq!(plan.opaque.iter().map(|b| b.mesh).collect::<Vec<_>>(), ids);
+        scene.assets.clear();
+        assert!(plan_render_passes(&scene, vec![batch(ids[0])], [0.; 3], [0., 0., 1.]).is_err());
+    }
 
     #[test]
     fn render_pass_plan_rejects_invalid_instance_transforms() {
