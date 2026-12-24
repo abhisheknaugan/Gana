@@ -2,8 +2,10 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import stat
+import unicodedata
 import zipfile
 
 MAX_FILE = 512 * 1024 * 1024
@@ -22,14 +24,17 @@ def safe_name(name: str) -> str:
     if (not name or "\\" in name or path.is_absolute() or ":" in name
             or any(ord(c) < 32 or c in '<>"|?*' for c in name)
             or any(p in ("", ".", "..") or p.endswith((" ", "."))
-                   or p.split(".")[0].lower() in WINDOWS_NAMES for p in parts)):
+                   or p.split(".")[0].rstrip(" ").lower() in WINDOWS_NAMES for p in parts)):
         raise ValueError(f"Invalid package path: {name}")
     return path.as_posix()
 
 
 
 def validate_path_set(names: list[str]) -> None:
-    folded = {name.casefold() for name in names}
+    def portable_key(name):
+        return unicodedata.normalize("NFC", name).casefold()
+
+    folded = {portable_key(name) for name in names}
     if len(folded) != len(names):
         raise ValueError("Duplicate package path")
     spellings = {}
@@ -37,7 +42,7 @@ def validate_path_set(names: list[str]) -> None:
         parts = original.split("/")
         for i in range(1, len(parts) + 1):
             prefix = "/".join(parts[:i])
-            key = prefix.casefold()
+            key = portable_key(prefix)
             if key in spellings and spellings[key] != prefix:
                 raise ValueError("Inconsistent package path casing")
             spellings[key] = prefix
@@ -206,6 +211,10 @@ def unpack_package(path: Path, destination: Path) -> None:
                             record = manifest["files"][name]
                             if size != record["size"] or digest.hexdigest() != record["sha256"]:
                                 raise ValueError("Extracted file checksum mismatch")
+                    # Restore only the package's single binary as executable.
+                    # Never copy arbitrary archive permission or special bits.
+                    if os.name == "posix" and name.startswith("bin/"):
+                        target.chmod(0o755)
             except Exception:
                 for file in reversed(files):
                     file.unlink(missing_ok=True)

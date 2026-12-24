@@ -281,6 +281,8 @@ List templates with python tools/new_project.py --list-templates or describe one
 
 Run python tools/package_game.py verify PACKAGE.zip to verify the manifest and file hashes. Use inspect PACKAGE.zip for verified file metadata, compare OLD.zip NEW.zip for release changes, or unpack PACKAGE.zip NEW_DIRECTORY to extract into a new directory. These commands do not run the packaged game.
 
+Unpacking on POSIX systems restores executable permissions for the single binary in bin. Asset permissions are not copied from the archive. Package paths must be distinct after Unicode normalization and case folding.
+
 Set GANA_CRASH_REPORT_DIR to a local folder before starting the editor or exported player to record panics. Set GANA_CRASH_BACKTRACE to 1 to include a backtrace. Reports can contain paths and error messages.
 
 Call SessionHost::tick regularly to collect disconnect and leave events. A heartbeat at or after the timeout is rejected. Reconnect before the grace deadline.

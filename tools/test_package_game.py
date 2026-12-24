@@ -2,6 +2,7 @@ import subprocess
 import sys
 import tempfile
 import json
+import os
 import stat
 import unittest
 import zipfile
@@ -11,6 +12,15 @@ from package_game import compare_packages, inspect_package, package, safe_name, 
 
 
 class PackageTests(unittest.TestCase):
+    def test_portable_unicode_and_reserved_names(self):
+        for name in ("assets/CON .txt", "assets/LPT².txt"):
+            with self.assertRaises(ValueError):
+                safe_name(name)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            validate_path_set(["assets/café", "assets/café"])
+        with self.assertRaisesRegex(ValueError, "casing"):
+            validate_path_set(["assets/café/a", "assets/café/b"])
+
     def test_rejects_ambiguous_layout_and_directory_casing(self):
         with self.assertRaisesRegex(ValueError, "casing"):
             validate_path_set(["assets/Tree/a", "assets/tree/b"])
@@ -76,6 +86,21 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 unpack_package(broken, root / "bad")
             self.assertFalse((root / "bad").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX executable permissions")
+    def test_unpack_restores_only_binary_execute_permissions(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            executable = root / "game"
+            executable.write_bytes(b"game")
+            assets = root / "assets"
+            assets.mkdir()
+            (assets / "data").write_bytes(b"data")
+            output, target = root / "game.zip", root / "unpacked"
+            package(executable, assets, output, "linux")
+            unpack_package(output, target)
+            self.assertEqual(stat.S_IMODE((target / "bin/game").stat().st_mode), 0o755)
+            self.assertFalse((target / "assets/data").stat().st_mode & 0o111)
 
     def test_inspect_verifies_and_reports_contents(self):
         with tempfile.TemporaryDirectory() as root:
