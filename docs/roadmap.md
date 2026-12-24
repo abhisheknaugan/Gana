@@ -559,3 +559,7 @@ A seeded comparison checks rejection against the unfiltered sweep.
 Serialized-scene acceptance tests now compare physics, trigger events, graph
 signals and audio across frame schedules. A 1,800-tick run checks sustained
 repeatability. Broader runtime integration and production stability remain open.
+
+The Windows player-package smoke test now exports and reloads a nonempty
+physics and graph scene before launching the copied player. Clean-machine
+validation and full visual parity remain open.

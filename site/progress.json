@@ -6157,6 +6157,11 @@
             "evidence": "crates/gana_editor/src/player_export.rs#export"
           },
           {
+            "name": "Run authored gameplay from an exported player scene",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/player_export.rs#exported_smoke_fixture_runs_authored_gameplay"
+          },
+          {
             "name": "Build and verify Windows editor packages in CI",
             "status": "done",
             "evidence": ".github/workflows/release.yml#actions/upload-artifact"

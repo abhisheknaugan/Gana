@@ -1850,3 +1850,9 @@ across different frame schedules. A sustained run repeats 1,800 fixed ticks
 and checks stable contacts and repeatable output. This fixture uses the default
 translational solver and software audio rendering. It does not validate GPU
 output, operating-system audio devices or a complete exported game.
+
+The Windows player-package smoke test exports an authored scene with a falling
+box and visual graph. It reloads the exported scene and checks simulation
+results before launching the copied player against that scene. The graphics
+smoke check verifies context initialization and a rendered frame. Clean-machine
+validation and full visual parity remain open.

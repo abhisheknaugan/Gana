@@ -2,6 +2,84 @@
 use gana_core::{scene_io, Scene};
 use std::path::{Path, PathBuf};
 
+fn package_smoke_scene() -> Result<Scene, String> {
+    use gana_core::{BoxBody, BoxCollider, SceneObject, Transform};
+    use gana_runtime::{ExecLink, ExecPort, Graph, GraphNode, NodeKind};
+
+    let graph = Graph {
+        nodes: vec![
+            GraphNode {
+                id: 1,
+                kind: NodeKind::Tick,
+            },
+            GraphNode {
+                id: 2,
+                kind: NodeKind::Emit(42),
+            },
+        ],
+        exec: vec![ExecLink {
+            from: 1,
+            port: ExecPort::Next,
+            to: 2,
+        }],
+        data: vec![],
+    };
+    let mut scene = Scene {
+        visual_graph: Some(graph.encode()?),
+        ..Scene::default()
+    };
+    for (id, y) in [(1, -0.5), (2, 2.)] {
+        scene.objects.push(SceneObject {
+            id,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: format!("Package smoke {id}"),
+            transform: Transform {
+                position: [0., y, 0.],
+                ..Default::default()
+            },
+        });
+    }
+    scene.box_colliders = vec![
+        BoxCollider {
+            object: 1,
+            half_extents: [5., 0.5, 5.],
+            trigger: false,
+            body: None,
+        },
+        BoxCollider {
+            object: 2,
+            half_extents: [0.25; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        },
+    ];
+    Ok(scene)
+}
+
+fn verify_package_smoke_scene(game: &Path) -> Result<(), String> {
+    let path = game.join("assets/main.gana-scene");
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let scene = scene_io::decode(&text)?;
+    let mut play =
+        gana_runtime::PlaySession::new_with_colliders(&scene, [4., 0., 4.], &scene.box_colliders)?;
+    for _ in 0..120 {
+        play.advance(1. / 60.)?;
+    }
+    let signals = play.drain_graph_signals();
+    let body = play
+        .scene()
+        .objects
+        .iter()
+        .find(|object| object.id == 2)
+        .ok_or("Exported smoke body is missing")?;
+    if signals != vec![42; 120] || (body.transform.position[1] - 0.25).abs() > 0.01 {
+        return Err("Exported smoke scene did not run as expected".into());
+    }
+    Ok(())
+}
+
 /// Export and launch the copied player against its packaged scene, then
 /// validate that the player window rendered and exited successfully.
 pub fn smoke_launch(executable: &Path) -> Result<(), String> {
@@ -21,7 +99,8 @@ pub fn smoke_launch(executable: &Path) -> Result<(), String> {
     ));
     std::fs::create_dir(&scratch).map_err(|error| error.to_string())?;
     let result = (|| -> Result<(), String> {
-        let game = export(&scratch, executable, &Scene::default(), &[])?;
+        let game = export(&scratch, executable, &package_smoke_scene()?, &[])?;
+        verify_package_smoke_scene(&game)?;
         let player = game.join("bin").join("gana_player.exe");
         let mut child = Command::new(&player)
             .arg("--smoke-test")
@@ -152,6 +231,26 @@ pub fn export_with_behaviors(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exported_smoke_fixture_runs_authored_gameplay() {
+        let root =
+            std::env::temp_dir().join(format!("gana-export-gameplay-test-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let exe = root.join("editor.exe");
+        std::fs::write(&exe, b"test executable").unwrap();
+        let game = export(&root, &exe, &package_smoke_scene().unwrap(), &[]).unwrap();
+        verify_package_smoke_scene(&game).unwrap();
+        let level = game.join("assets/main.gana-scene");
+        std::fs::write(&level, b"invalid scene").unwrap();
+        assert!(verify_package_smoke_scene(&game).is_err());
+        for path in [&level, &game.join("bin/gana_player.exe"), &exe] {
+            std::fs::remove_file(path).unwrap();
+        }
+        for path in [game.join("assets"), game.join("bin"), game, root] {
+            std::fs::remove_dir(path).unwrap();
+        }
+    }
 
     #[test]
     fn creates_player_and_scene_without_overwriting() {
