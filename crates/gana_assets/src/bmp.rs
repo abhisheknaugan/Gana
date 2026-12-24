@@ -203,7 +203,10 @@ mod tests {
         let pixels = [0u8, 0, 255].repeat(300 * 150);
         let bytes = image(300, 150, 24, 0, &[], &pixels);
         std::fs::write(&path, &bytes).unwrap();
-        assert!(crate::import_terrain_texture(&path).is_err());
+        let error = crate::import_terrain_texture(&path).unwrap_err();
+        assert!(error.contains("300x150"));
+        assert!(error.contains("256"));
+        assert!(error.contains("gana_terrain_fit"));
         let fitted =
             crate::import_terrain_texture_fitted(&path, gana_core::TextureUsage::Color).unwrap();
         assert_eq!((fitted.width(), fitted.height()), (256, 128));

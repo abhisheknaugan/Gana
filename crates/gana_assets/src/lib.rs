@@ -58,8 +58,9 @@ pub fn import_terrain_texture(path: &Path) -> Result<Texture, String> {
         || texture.height() > gana_core::MAX_TERRAIN_LAYER_SIDE
     {
         return Err(format!(
-            "Terrain layer images must be at most {} by {} pixels",
-            gana_core::MAX_TERRAIN_LAYER_SIDE,
+            "Terrain layer image is {}x{} pixels; each side must be at most {} pixels. Use gana_terrain_fit to create a smaller copy.",
+            texture.width(),
+            texture.height(),
             gana_core::MAX_TERRAIN_LAYER_SIDE
         ));
     }

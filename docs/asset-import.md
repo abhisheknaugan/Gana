@@ -16,6 +16,7 @@ cargo run -p gana_assets --bin gana_terrain_fit -- input.png output.png color
 
 Choose `color`, `data` or `normal` for the map type. The output must be a new
 PNG path. The command never overwrites the source or an existing output.
+Oversized terrain imports report the actual dimensions and point to this command.
 Add `--max-side 64` to fit within a smaller bound. Bounds from 1 to 256 are
 accepted. Images already within the bound keep their dimensions.
 Add `--dry-run` to report the decoded source and fitted dimensions without
