@@ -152,6 +152,61 @@ unsafe fn srgb_output() -> Result<(u32, u32), String> {
     Ok((framebuffer, texture))
 }
 
+unsafe fn time_composites(
+    mapper: &GlToneMapper,
+    target: &GlHdrTarget,
+    width: i32,
+    height: i32,
+) -> Result<(u64, u64), String> {
+    type Gen = unsafe extern "system" fn(i32, *mut u32);
+    type Delete = unsafe extern "system" fn(i32, *const u32);
+    type Begin = unsafe extern "system" fn(u32, u32);
+    type End = unsafe extern "system" fn(u32);
+    type Result64 = unsafe extern "system" fn(u32, u32, *mut u64);
+    const COUNT: usize = 24;
+    let bind_framebuffer =
+        unsafe { load::<unsafe extern "system" fn(u32, u32)>(b"glBindFramebuffer\0")? };
+    let gen = unsafe { load::<Gen>(b"glGenQueries\0")? };
+    let delete = unsafe { load::<Delete>(b"glDeleteQueries\0")? };
+    let begin = unsafe { load::<Begin>(b"glBeginQuery\0")? };
+    let end = unsafe { load::<End>(b"glEndQuery\0")? };
+    let get_result = unsafe { load::<Result64>(b"glGetQueryObjectui64v\0")? };
+    let mut queries = [0; COUNT];
+    unsafe {
+        gen(COUNT as i32, queries.as_mut_ptr());
+        bind_framebuffer(0x8d40, 0);
+        crate::native::glViewport(0, 0, width, height);
+        crate::native::glDisable(0x8db9);
+        crate::native::glColorMask(1, 1, 1, 1);
+        for state in [0x0b71, 0x0be2, 0x0c11, 0x0b90, 0x0b44, 0x8c89] {
+            crate::native::glDisable(state);
+        }
+    }
+    if queries.contains(&0) {
+        unsafe { delete(COUNT as i32, queries.as_ptr()) };
+        return Err("Could not allocate GPU timer queries".into());
+    }
+    let tone = ToneMapper::default();
+    for query in queries {
+        unsafe { begin(0x88bf, query) };
+        mapper.composite(target, tone, false)?;
+        unsafe { end(0x88bf) };
+    }
+    unsafe { glFinish() };
+    let mut times = Vec::with_capacity(COUNT);
+    for query in queries {
+        let mut nanos = 0;
+        unsafe { get_result(query, 0x8866, &mut nanos) };
+        times.push(nanos);
+    }
+    unsafe { delete(COUNT as i32, queries.as_ptr()) };
+    if unsafe { crate::native::glGetError() } != 0 || times.contains(&0) {
+        return Err("GPU tone-map timer query returned no usable samples".into());
+    }
+    times.sort_unstable();
+    Ok((times[0], (times[COUNT / 2 - 1] + times[COUNT / 2]) / 2))
+}
+
 unsafe fn apis() -> Result<(GlHdrTargetApi, GlToneMapApi), String> {
     type Gen = unsafe extern "system" fn(i32, *mut u32);
     type Delete = unsafe extern "system" fn(i32, *const u32);
@@ -475,6 +530,12 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     if results[2][..3] != results[3][..3] {
         return Err("Runtime GPU and framebuffer sRGB outputs did not match".into());
     }
+    let (minimum_ns, median_ns) = unsafe { time_composites(&mapper, &target, width, height)? };
+    println!(
+        "Runtime GPU tone-map timing -- 24 draws, minimum {:.1} us, median {:.1} us",
+        minimum_ns as f64 / 1000.0,
+        median_ns as f64 / 1000.0
+    );
     unsafe {
         bind_framebuffer(0x8d40, 0);
         if original_srgb_enabled != 0 {
