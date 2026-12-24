@@ -3,7 +3,7 @@
 
 use crate::{mesh_io, AssetSource, Scene, SceneLighting, SceneObject, ShadowQuality, Transform};
 use std::fmt::Write;
-use std::io::Write as IoWrite;
+use std::io::{Read, Write as IoWrite};
 use std::path::Path;
 
 const HEADER: &str = "gana-scene 53";
@@ -13,6 +13,8 @@ const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_BUNDLE_TERRAIN_BYTES: usize = 512 * 1024 * 1024;
+pub const MAX_BUNDLE_TERRAIN_SAMPLES: usize = 4 * 1024 * 1024;
 
 /// The exact text bytes contributed by one mesh record or terrain mesh reference.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,6 +143,95 @@ pub fn save(path: &Path, scene: &Scene) -> Result<(), String> {
     save_text(path, &data)
 }
 
+fn terrain_document_fingerprint(document: &str) -> u64 {
+    document.bytes().fold(0xcbf29ce484222325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
+fn terrain_document_name(id: u64, fingerprint: u64) -> String {
+    format!("terrain-{id}-{fingerprint}.gana-terrain")
+}
+
+fn account_bundle_terrain(
+    totals: &mut (usize, usize),
+    bytes: usize,
+    terrain: &crate::TerrainAsset,
+) -> Result<(), String> {
+    let (width, depth, _) = terrain.field.dimensions();
+    let next_bytes = totals
+        .0
+        .checked_add(bytes)
+        .ok_or("Terrain bundle exceeds its budget")?;
+    let next_samples = totals
+        .1
+        .checked_add(width * depth)
+        .ok_or("Terrain bundle exceeds its budget")?;
+    if next_bytes > MAX_BUNDLE_TERRAIN_BYTES || next_samples > MAX_BUNDLE_TERRAIN_SAMPLES {
+        return Err("Terrain bundle exceeds its budget".into());
+    }
+    *totals = (next_bytes, next_samples);
+    Ok(())
+}
+
+/// Save a new directory containing a scene manifest and external terrain documents.
+/// The destination must not exist. The manifest is written after its dependencies.
+pub fn save_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
+    let mut references = std::collections::HashMap::new();
+    let mut totals = (0, 0);
+    for terrain in &scene.terrains {
+        let document = terrain.encode_document()?;
+        account_bundle_terrain(&mut totals, document.len(), terrain)?;
+        if references
+            .insert(terrain.mesh, terrain_document_fingerprint(&document))
+            .is_some()
+        {
+            return Err("Duplicate terrain asset".into());
+        }
+    }
+    let manifest = encode_with_terrain_refs(scene, Some(&references))?;
+    std::fs::create_dir(directory).map_err(|e| e.to_string())?;
+    let mut written = Vec::new();
+    let result = (|| {
+        for terrain in &scene.terrains {
+            let name = terrain_document_name(terrain.mesh, references[&terrain.mesh]);
+            let path = directory.join(name);
+            let document = terrain.encode_document()?;
+            save_text(&path, &document)?;
+            written.push(path);
+        }
+        let path = directory.join("scene.gana-scene");
+        save_text(&path, &manifest)?;
+        written.push(path);
+        Ok(())
+    })();
+    if result.is_err() {
+        for path in written {
+            let _ = std::fs::remove_file(path);
+        }
+        let _ = std::fs::remove_dir(directory);
+    }
+    result
+}
+
+/// Load a bundle using only the terrain filenames derived from its manifest.
+pub fn load_bundle(directory: &Path) -> Result<Scene, String> {
+    let path = directory.join("scene.gana-scene");
+    let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+    if !metadata.file_type().is_file() || metadata.len() > MAX_SCENE_BYTES as u64 {
+        return Err("Invalid scene bundle manifest".into());
+    }
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut text = String::new();
+    file.take(MAX_SCENE_BYTES as u64 + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| e.to_string())?;
+    if text.lines().next() != Some("gana-scene 54") {
+        return Err("Unsupported scene bundle".into());
+    }
+    decode_with_bundle(&text, Some(directory))
+}
+
 pub fn save_text(path: &Path, data: &str) -> Result<(), String> {
     let name = path.file_name().ok_or("Scene path has no file name")?;
     for attempt in 0..100 {
@@ -170,6 +261,13 @@ pub fn save_text(path: &Path, data: &str) -> Result<(), String> {
 }
 
 pub fn encode(scene: &Scene) -> Result<String, String> {
+    encode_with_terrain_refs(scene, None)
+}
+
+fn encode_with_terrain_refs(
+    scene: &Scene,
+    terrain_refs: Option<&std::collections::HashMap<u64, u64>>,
+) -> Result<String, String> {
     if scene.objects.len() > MAX_OBJECTS {
         return Err("Scene has too many objects".into());
     }
@@ -196,7 +294,11 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
     for light in &scene.spot_lights {
         light.validate()?;
     }
-    let mut out = format!("{HEADER}\n");
+    let mut out = if terrain_refs.is_some() {
+        String::from("gana-scene 54\n")
+    } else {
+        format!("{HEADER}\n")
+    };
     if scene.continuous_box_collisions {
         out.push_str("scene-continuous-boxes 1\n");
     }
@@ -344,7 +446,13 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         out.push('\n');
     }
     for terrain in &scene.terrains {
-        terrain.encode(&mut out)?;
+        if let Some(refs) = terrain_refs {
+            let fingerprint = refs.get(&terrain.mesh).ok_or("Missing terrain document")?;
+            writeln!(&mut out, "terrain-external {} {fingerprint}", terrain.mesh)
+                .map_err(|e| e.to_string())?;
+        } else {
+            terrain.encode(&mut out)?;
+        }
     }
     for id in &scene.mesh_ray_colliders {
         writeln!(&mut out, "mesh-ray-collider {id}").map_err(|e| e.to_string())?;
@@ -461,11 +569,16 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
 }
 
 pub fn decode(text: &str) -> Result<Scene, String> {
+    decode_with_bundle(text, None)
+}
+
+fn decode_with_bundle(text: &str, bundle: Option<&Path>) -> Result<Scene, String> {
     if text.len() > MAX_SCENE_BYTES {
         return Err("Scene exceeds the 32 MB limit".into());
     }
     let mut lines = text.lines();
     let version = match lines.next() {
+        Some("gana-scene 54") => 54,
         Some(HEADER) => 53,
         Some("gana-scene 52") => 52,
         Some("gana-scene 51") => 51,
@@ -522,6 +635,7 @@ pub fn decode(text: &str) -> Result<Scene, String> {
         _ => return Err("Unsupported scene format".into()),
     };
     let mut scene = Scene::default();
+    let mut bundle_terrain_totals = (0, 0);
     let mut has_water_waves = false;
     let mut has_continuous_boxes = false;
     let mut has_lighting = false;
@@ -988,6 +1102,44 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             body.buoyancy = Some(water);
             continue;
         }
+        if version >= 54 && line.starts_with("terrain-external ") {
+            let root = bundle.ok_or("External terrain requires loading the scene bundle")?;
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let [_, id, fingerprint] = fields.as_slice() else {
+                return Err("Invalid external terrain reference".into());
+            };
+            let id: u64 = id
+                .parse()
+                .map_err(|_| "Invalid external terrain reference")?;
+            let fingerprint: u64 = fingerprint
+                .parse()
+                .map_err(|_| "Invalid external terrain reference")?;
+            if scene.terrains.len() >= 256 || scene.terrains.iter().any(|t| t.mesh == id) {
+                return Err("Duplicate or excessive external terrain".into());
+            }
+            let path = root.join(terrain_document_name(id, fingerprint));
+            let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            if !metadata.file_type().is_file()
+                || metadata.len() > crate::TerrainAsset::MAX_DOCUMENT_BYTES as u64
+            {
+                return Err("Invalid external terrain file".into());
+            }
+            let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+            let mut document = String::new();
+            file.take(crate::TerrainAsset::MAX_DOCUMENT_BYTES as u64 + 1)
+                .read_to_string(&mut document)
+                .map_err(|e| e.to_string())?;
+            if terrain_document_fingerprint(&document) != fingerprint {
+                return Err("External terrain document fingerprint mismatch".into());
+            }
+            let terrain = crate::TerrainAsset::decode_document(&document)?;
+            if terrain.mesh != id {
+                return Err("External terrain mesh identity mismatch".into());
+            }
+            account_bundle_terrain(&mut bundle_terrain_totals, document.len(), &terrain)?;
+            scene.terrains.push(terrain);
+            continue;
+        }
         if version >= 17 && line.starts_with("terrain ") {
             if scene.terrains.len() >= 256 {
                 return Err("Too many terrain assets".into());
@@ -1287,6 +1439,60 @@ fn validate_transform(transform: &Transform) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_bundles_round_trip_and_reject_missing_or_changed_documents() {
+        let mut scene = Scene::default();
+        for height in [1., 2.] {
+            let field = crate::HeightField::flat(17, 17, 1., height).unwrap();
+            let mesh = field.to_mesh().unwrap().content_id();
+            scene
+                .add_terrain_asset("Ground".into(), crate::TerrainAsset { mesh, field })
+                .unwrap();
+        }
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("gana-bundle-{}-{nonce}", std::process::id()));
+        save_bundle(&directory, &scene).unwrap();
+        let manifest = std::fs::read_to_string(directory.join("scene.gana-scene")).unwrap();
+        assert!(manifest.contains("terrain-external "));
+        assert!(!manifest.lines().any(|line| line.starts_with("terrain ")));
+        assert!(decode(&manifest).is_err());
+        assert_eq!(load_bundle(&directory).unwrap(), scene);
+        assert!(save_bundle(&directory, &scene).is_err());
+        let document = std::fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "gana-terrain"))
+            .unwrap();
+        let original = std::fs::read_to_string(&document).unwrap();
+        std::fs::write(&document, format!("{original}\n")).unwrap();
+        assert!(load_bundle(&directory).unwrap_err().contains("fingerprint"));
+        std::fs::remove_file(&document).unwrap();
+        assert!(load_bundle(&directory).is_err());
+        std::fs::write(document, original).unwrap();
+        assert_eq!(load_bundle(&directory).unwrap(), scene);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn terrain_bundle_budget_rejects_overflow_without_changing_totals() {
+        let field = crate::HeightField::flat(2, 2, 1., 0.).unwrap();
+        let terrain = crate::TerrainAsset { mesh: 1, field };
+        let mut totals = (
+            MAX_BUNDLE_TERRAIN_BYTES - 10,
+            MAX_BUNDLE_TERRAIN_SAMPLES - 4,
+        );
+        account_bundle_terrain(&mut totals, 10, &terrain).unwrap();
+        let full = totals;
+        assert!(account_bundle_terrain(&mut totals, 1, &terrain).is_err());
+        assert_eq!(totals, full);
+        assert!(account_bundle_terrain(&mut totals, usize::MAX, &terrain).is_err());
+        assert_eq!(totals, full);
+    }
 
     #[test]
     fn terrain_mesh_references_preserve_assets_and_read_legacy_scenes() {
