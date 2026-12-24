@@ -1889,3 +1889,7 @@ scene. The command does not modify the scene.
 It also lists meshes without scene-local references. A source registration
 does not count as a placement. External documents such as HLOD can still
 reference those meshes, so the list is not a deletion recommendation.
+
+Source reimport updates vegetation mesh bindings alongside object references.
+It rejects replacement of a generated terrain mesh and validates the scene
+before committing the change.

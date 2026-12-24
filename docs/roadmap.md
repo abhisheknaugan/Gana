@@ -585,3 +585,6 @@ unchanged.
 
 The inspector also identifies scene-unreferenced meshes and distinguishes
 source registrations. External document references require separate review.
+
+Source reimport now rebinds vegetation references and rejects replacement of
+generated terrain meshes. Terrain edits still use the heightfield workflow.

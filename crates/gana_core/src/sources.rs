@@ -221,6 +221,9 @@ impl Scene {
             .position(|s| s.id == source_id)
             .ok_or("Missing asset source")?;
         let old = next.asset_sources[index].mesh;
+        if asset.id != old && next.terrains.iter().any(|terrain| terrain.mesh == old) {
+            return Err("Cannot replace a generated terrain mesh through source reimport".into());
+        }
         if next
             .asset_sources
             .iter()
@@ -234,6 +237,11 @@ impl Scene {
                 object.mesh = Some(new);
             }
         }
+        for binding in &mut next.vegetation_mesh_bindings {
+            if binding.mesh == old {
+                binding.mesh = new;
+            }
+        }
         next.asset_sources[index].mesh = new;
         next.asset_sources[index].path = path;
         if old != new {
@@ -242,6 +250,8 @@ impl Scene {
             next.assets.retain(|a| a.id != old);
         }
         next.validate_assets()?;
+        next.validate_vegetation_bindings()?;
+        next.validate_terrains()?;
         *self = next;
         Ok(())
     }
@@ -453,6 +463,61 @@ mod tests {
             scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
             scene
         );
+    }
+
+    #[test]
+    fn reimport_rebinds_vegetation_and_rejects_generated_terrain() {
+        let mut scene = Scene::default();
+        let old = scene.add_asset(triangle(1.)).unwrap();
+        let source = scene.register_source(old, "plant.glb".into()).unwrap();
+        scene.vegetation_profile = Some(
+            crate::VegetationProfile::new(
+                crate::VegetationSettings {
+                    spacing: 2.,
+                    density: 0.8,
+                    max_slope_degrees: 35.,
+                    seed: 42,
+                },
+                vec![crate::VegetationSpecies {
+                    id: 1,
+                    weight: 1.,
+                    scale: [0.8, 1.2],
+                }],
+                crate::VegetationLod::new(10., 30., 60., 0.3, 9).unwrap(),
+            )
+            .unwrap(),
+        );
+        scene
+            .vegetation_mesh_bindings
+            .push(crate::VegetationMeshBinding {
+                species: 1,
+                mesh: old,
+            });
+        let replacement = triangle(2.);
+        let new = replacement.id;
+        scene
+            .reimport_source(source, replacement, "plant.glb".into())
+            .unwrap();
+        assert_eq!(scene.vegetation_mesh_bindings[0].mesh, new);
+        assert!(scene.asset(old).is_none());
+        scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap();
+
+        let field = crate::HeightField::flat(3, 3, 1., 0.).unwrap();
+        let terrain = scene
+            .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(crate::TerrainAsset {
+            mesh: terrain,
+            field,
+        });
+        let terrain_source = scene
+            .register_source(terrain, "terrain.obj".into())
+            .unwrap();
+        let before = scene.clone();
+        assert!(scene
+            .reimport_source(terrain_source, triangle(3.), "terrain.obj".into())
+            .is_err());
+        assert_eq!(scene, before);
     }
 
     #[test]

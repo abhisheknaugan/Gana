@@ -789,6 +789,11 @@
             "evidence": "crates/gana_core/src/sources.rs#mesh_usage_distinguishes_scene_references_from_sources"
           },
           {
+            "name": "Rebind vegetation and protect generated terrain during source reimport",
+            "status": "done",
+            "evidence": "crates/gana_core/src/sources.rs#reimport_rebinds_vegetation_and_rejects_generated_terrain"
+          },
+          {
             "name": "Invalid source replacements leave the scene unchanged",
             "status": "done",
             "evidence": "crates/gana_core/src/sources.rs#invalid_reimport_is_atomic_and_sources_are_unique"
