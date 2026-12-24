@@ -29,6 +29,18 @@ pub struct CameraSequence {
     interpolation: CameraInterpolation,
 }
 impl CameraSequence {
+    /// Return a sequence in the shifted local frame, preserving key times and rotations.
+    pub fn shifted_origin(&self, delta: [f32; 3]) -> Result<Self, String> {
+        if !delta.iter().all(|v| v.is_finite()) {
+            return Err("Invalid camera origin shift".into());
+        }
+        let mut keys = self.keys.clone();
+        for key in &mut keys {
+            key.position = crate::spatial_origin::shifted_bounded_position(key.position, delta)?;
+        }
+        Self::new(keys, self.interpolation)
+    }
+
     pub fn keys(&self) -> &[CameraKey] {
         &self.keys
     }

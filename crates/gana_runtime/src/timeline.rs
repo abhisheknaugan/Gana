@@ -24,6 +24,15 @@ pub struct CinematicTimeline {
     duration: f64,
 }
 impl CinematicTimeline {
+    /// Shift camera keys while preserving duration and marker names and times.
+    pub fn shifted_origin(&self, delta: [f32; 3]) -> Result<Self, String> {
+        Self::new(
+            self.camera.shifted_origin(delta)?,
+            self.events.clone(),
+            self.duration,
+        )
+    }
+
     pub fn new(
         camera: CameraSequence,
         mut events: Vec<TimelineEvent>,

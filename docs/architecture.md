@@ -2003,8 +2003,9 @@ rejects these systems because it does not receive their external instances.
 The explicit `rebase_origin_with_effects` operation accepts scene particle and
 audio instances and listener motion history. It validates their shifts before
 changing the session. The caller must supply matching instances, hold any audio
-device lock and use the new frame for subsequent external samples. Graphs, UI,
-vegetation and cinematics remain unsupported by this operation.
+device lock and use the new frame for subsequent external samples. Cinematic
+camera keys shift with the scene and active timeline, retaining playback time and
+queued markers. Graphs, UI and vegetation remain unsupported by this operation.
 The caller supplies the current frame and a world-space observer. Rejection
 identifies the unsupported system, and rebasing is never automatic.
 WorldOrigin also offers an exact local-shift check and accepts local observers.

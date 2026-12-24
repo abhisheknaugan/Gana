@@ -3770,6 +3770,11 @@
             "evidence": "crates/gana_runtime/src/session.rs#coordinated_effect_rebase_is_atomic_and_preserves_motion_history"
           },
           {
+            "name": "Shift cinematic camera keys without resetting playback or markers",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_rebase_preserves_cinematic_keys_time_and_queued_markers"
+          },
+          {
             "name": "Update streamed world budgets from local observers",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_runtime.rs#decoded_memory_budget_evicts_far_cells_and_rejects_oversized_cells"

@@ -61,7 +61,7 @@ pub struct PlaySession {
 
 impl PlaySession {
     /// Rebase a supported play snapshot and its interpolation history together.
-    /// Spatial graphs, vegetation, particles, audio and cinematics need
+    /// Spatial graphs, vegetation, particles and audio need
     /// their own frame handling and are rejected without changing the session.
     /// The caller supplies the session's current frame and a world-space observer.
     /// Rebasing is never automatic.
@@ -130,10 +130,6 @@ impl PlaySession {
                 "visual graph or behaviors",
             ),
             (
-                self.cinematic.is_some() || self.scene_cinematic.is_some(),
-                "cinematics",
-            ),
-            (
                 self.ui.is_some() || self.scene.visual_ui.is_some(),
                 "visual UI",
             ),
@@ -159,6 +155,29 @@ impl PlaySession {
         }
         let shift = |p| crate::spatial_origin::shifted_position(p, delta);
         let mut scene = self.scene.clone();
+        let scene_cinematic = self
+            .scene_cinematic
+            .as_ref()
+            .map(|timeline| timeline.shifted_origin(delta).map(Arc::new))
+            .transpose()?;
+        if let Some(timeline) = &scene_cinematic {
+            scene.cinematic_timeline = Some(timeline.encode()?);
+        }
+        let cinematic = self
+            .cinematic
+            .as_ref()
+            .map(|active| {
+                let timeline = match (&self.scene_cinematic, &scene_cinematic) {
+                    (Some(old), Some(new)) if Arc::ptr_eq(old, &active.timeline) => new.clone(),
+                    _ => Arc::new(active.timeline.shifted_origin(delta)?),
+                };
+                Ok::<_, String>(SessionCinematic {
+                    timeline,
+                    player: active.player.clone(),
+                    events: active.events.clone(),
+                })
+            })
+            .transpose()?;
         for object in &mut scene.objects {
             if object.parent.is_none() {
                 object.transform.position = shift(object.transform.position)?;
@@ -208,6 +227,8 @@ impl PlaySession {
         self.mesh_collision = meshes;
         self.dynamics = dynamics;
         self.water_index = water_index;
+        self.scene_cinematic = scene_cinematic;
+        self.cinematic = cinematic;
         *origin = next_origin;
         Ok(Some(delta))
     }
@@ -2275,6 +2296,72 @@ mod tests {
         let mut output = [0.; 8];
         audio.render(&mut output).unwrap();
         assert!(output.iter().any(|sample| *sample > 0.));
+    }
+
+    #[test]
+    fn play_rebase_preserves_cinematic_keys_time_and_queued_markers() {
+        use crate::{
+            CameraInterpolation, CameraKey, CameraSequence, CinematicTimeline, TimelineEvent,
+        };
+        let timeline = |x: f32| {
+            CinematicTimeline::new(
+                CameraSequence::new(
+                    vec![
+                        CameraKey {
+                            time: 0.,
+                            position: [x, 0., 0.],
+                            rotation: Default::default(),
+                            vertical_fov: 60.,
+                        },
+                        CameraKey {
+                            time: 2.,
+                            position: [x + 4., 0., 0.],
+                            rotation: Default::default(),
+                            vertical_fov: 70.,
+                        },
+                    ],
+                    CameraInterpolation::Cubic,
+                )
+                .unwrap(),
+                vec![TimelineEvent {
+                    time: 0.,
+                    name: "start".into(),
+                }],
+                2.,
+            )
+            .unwrap()
+        };
+        let scene = Scene {
+            cinematic_timeline: Some(timeline(5000.).encode().unwrap()),
+            ..Default::default()
+        };
+        for override_timeline in [false, true] {
+            let mut play = PlaySession::new(&scene, [5000., 0., 0.]).unwrap();
+            if override_timeline {
+                play.start_cinematic(timeline(5010.), false);
+            } else {
+                play.start_scene_cinematic(false).unwrap();
+            }
+            play.advance(1. / 60.).unwrap();
+            let before = play.cinematic_pose().unwrap().unwrap();
+            let mut origin = gana_core::WorldOrigin::new(1024., 2048.).unwrap();
+            play.rebase_origin(&mut origin, [5000., 0., 0.]).unwrap();
+            let after = play.cinematic_pose().unwrap().unwrap();
+            assert!(
+                (origin.to_world(after.position).unwrap()[0] - f64::from(before.position[0])).abs()
+                    < 0.001
+            );
+            assert_eq!(after.rotation, before.rotation);
+            assert_eq!(after.vertical_fov, before.vertical_fov);
+            assert_eq!(play.drain_cinematic_events()[0].name, "start");
+            play.start_scene_cinematic(false).unwrap();
+            assert_eq!(
+                origin
+                    .to_world(play.cinematic_pose().unwrap().unwrap().position)
+                    .unwrap(),
+                [5000., 0., 0.]
+            );
+        }
     }
 
     #[test]

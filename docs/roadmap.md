@@ -654,6 +654,8 @@ runtime rebasing can be enabled.
 Particle and audio instances now support explicit shifts of their live state.
 An opt-in session operation coordinates supplied particle, audio and listener
 histories. Automatic integration and other spatial systems remain open.
+Cinematic camera keys can shift with the session while retaining playback and
+marker history. Graphs, UI and vegetation still need coordinated handling.
 Filtered sweeps and a fixed-tick replay test cover rebased force inputs.
 Rigid preview queries include oriented box overlaps and ordered multi-hit rays.
 
