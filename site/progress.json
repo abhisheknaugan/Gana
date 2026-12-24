@@ -246,7 +246,8 @@
           },
           {
             "name": "CPU and GPU timing benchmarks",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_editor/src/viewport_profile.rs#run"
           }
         ]
       },

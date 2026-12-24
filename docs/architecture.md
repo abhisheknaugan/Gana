@@ -772,6 +772,8 @@ Run the Windows release editor with `--viewport-profile` from the repository roo
 
 CPU submission includes editor drawing with diagnostics enabled. Synchronized frame time also includes the `glFinish` wait. GPU world and post timings come from delayed timestamp queries on warmed frames and exclude editor UI. The output includes one `GANA_PROFILE` JSON record per view with the window dimensions and encoded OpenGL vendor, renderer and version. GPU fields are null when unavailable.
 
+A Windows release capture on 2026-12-24 at 1184x741 on an NVIDIA GeForce RTX 4070 measured CPU submission p50 of 0.180/0.395/0.155 ms and synchronized frame p50 of 0.774/0.988/0.681 ms for overview/detail/overview without shadows. Corresponding GPU world/post p50 values were 0.087/0.054, 0.104/0.053 and 0.067/0.054 ms. In two consecutive captures, GPU medians stayed within about 2%, while CPU submission medians varied 13-27% and synchronized frame medians 10-21%. This synthetic, single-machine sample is a workflow baseline, not a hardware target or production performance claim.
+
 Capture two runs with PowerShell and compare them from the repository root.
 
 ```powershell
