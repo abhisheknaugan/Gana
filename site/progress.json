@@ -4827,7 +4827,8 @@
           },
           {
             "name": "Implement, test and document Spatial audio",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/audio.rs#spatial_pan_bus_and_stale_handles"
           }
         ]
       },
@@ -4846,7 +4847,8 @@
           },
           {
             "name": "Implement, test and document Audio mixing",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/audio.rs#voice_gain_ramps_without_restarting_on_position_updates"
           }
         ]
       },
@@ -4890,7 +4892,8 @@
           },
           {
             "name": "Implement, test and document Audio zones",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/audio.rs#listener_zone_controls_reverb_tail"
           }
         ]
       },
