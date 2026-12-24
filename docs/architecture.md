@@ -16,6 +16,7 @@ Experimental rigid bodies also have symmetric collision masks. Explicit filtered
 ray and sphere queries select membership groups independently of pair masks.
 Box overlap queries return oriented contacts and multi-hit rays return distance-
 ordered results with deterministic ID tie breaking.
+Sphere and linear box sweeps also accept explicit membership masks.
 Rigid previews can shift their local origin atomically, including interpolation
 history. Other runtime systems still require separate coordination.
 The preview can update a `WorldOrigin` together with its bodies, rejecting shifts

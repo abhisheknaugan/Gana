@@ -3078,6 +3078,16 @@
             "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#rebasing_preview_keeps_world_positions_and_frame_atomic"
           },
           {
+            "name": "Filter sphere and box sweeps by membership",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#filtered_sweeps_skip_nonmatching_nearer_bodies"
+          },
+          {
+            "name": "Replay rebased forces across fixed tick schedules",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#rebased_force_replay_matches_fixed_tick_schedules"
+          },
+          {
             "name": "Preserve preview and clock on failed frames",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#failed_frame_preserves_clock_and_preview"

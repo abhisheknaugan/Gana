@@ -402,6 +402,40 @@ mod tests {
     }
 
     #[test]
+    fn rebased_force_replay_matches_fixed_tick_schedules() {
+        let mut a = SceneRigidBoxes::from_scene_boxes(&scene()).unwrap();
+        let mut b = a.clone();
+        let mut ca = FixedClock::new(60., 4).unwrap();
+        let mut cb = FixedClock::new(60., 4).unwrap();
+        let mut oa = WorldOrigin::new(1024., 2048.).unwrap();
+        let mut ob = oa;
+        for _ in 0..60 {
+            a.advance_frame(&mut ca, 1. / 60.).unwrap();
+        }
+        for _ in 0..30 {
+            b.advance_frame(&mut cb, 1. / 30.).unwrap();
+        }
+        for (preview, origin) in [(&mut a, &mut oa), (&mut b, &mut ob)] {
+            preview.rebase_origin(origin, [5000., 0., 0.]).unwrap();
+            let point = preview.world().body(1).unwrap().position();
+            preview
+                .apply_force_at(1, [point[0], point[1] + 0.5, point[2]], [3., 0., 0.])
+                .unwrap();
+        }
+        for _ in 0..60 {
+            a.advance_frame(&mut ca, 1. / 60.).unwrap();
+        }
+        for _ in 0..30 {
+            b.advance_frame(&mut cb, 1. / 30.).unwrap();
+        }
+        assert_eq!(ca.tick(), 120);
+        assert_eq!(ca.tick(), cb.tick());
+        assert_eq!(oa, ob);
+        assert_eq!(a.world().state_fingerprint(), b.world().state_fingerprint());
+        assert_eq!(a.pose(1).unwrap(), b.pose(1).unwrap());
+    }
+
+    #[test]
     fn scene_boxes_preview_preserves_authoring_and_scale() {
         let scene = scene();
         let original = scene.clone();

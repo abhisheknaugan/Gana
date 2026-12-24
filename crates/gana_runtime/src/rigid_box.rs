@@ -1660,6 +1660,31 @@ impl RigidBoxWorld {
         duration: f32,
         exclude: Option<u64>,
     ) -> Result<Option<WorldSphereSweepHit>, String> {
+        self.sweep_sphere_with_mask(center, velocity, radius, duration, exclude, None)
+    }
+
+    /// Sweep against bodies whose membership intersects the query mask.
+    pub fn sweep_sphere_filtered(
+        &self,
+        center: V,
+        velocity: V,
+        radius: f32,
+        duration: f32,
+        exclude: Option<u64>,
+        mask: u32,
+    ) -> Result<Option<WorldSphereSweepHit>, String> {
+        self.sweep_sphere_with_mask(center, velocity, radius, duration, exclude, Some(mask))
+    }
+
+    fn sweep_sphere_with_mask(
+        &self,
+        center: V,
+        velocity: V,
+        radius: f32,
+        duration: f32,
+        exclude: Option<u64>,
+        mask: Option<u32>,
+    ) -> Result<Option<WorldSphereSweepHit>, String> {
         if !bounded(center, 1e6)
             || !bounded(velocity, 1e4)
             || !(0.001..=1000.).contains(&radius)
@@ -1669,7 +1694,7 @@ impl RigidBoxWorld {
         }
         let mut best: Option<WorldSphereSweepHit> = None;
         for entry in &self.bodies {
-            if Some(entry.id) == exclude {
+            if Some(entry.id) == exclude || mask.is_some_and(|m| entry.filter.membership & m == 0) {
                 continue;
             }
             if let Some(hit) = entry
@@ -1735,13 +1760,32 @@ impl RigidBoxWorld {
         id: u64,
         duration: f32,
     ) -> Result<Option<WorldBoxSweepHit>, String> {
+        self.sweep_translation_with_mask(id, duration, None)
+    }
+
+    /// Sweep a body against a query membership mask, independent of pair masks.
+    pub fn sweep_translation_filtered(
+        &self,
+        id: u64,
+        duration: f32,
+        mask: u32,
+    ) -> Result<Option<WorldBoxSweepHit>, String> {
+        self.sweep_translation_with_mask(id, duration, Some(mask))
+    }
+
+    fn sweep_translation_with_mask(
+        &self,
+        id: u64,
+        duration: f32,
+        mask: Option<u32>,
+    ) -> Result<Option<WorldBoxSweepHit>, String> {
         if !(0. ..=1.).contains(&duration) {
             return Err("Invalid world sweep duration".into());
         }
         let body = self.body(id).ok_or("Missing rigid world body")?;
         let mut best: Option<WorldBoxSweepHit> = None;
         for entry in &self.bodies {
-            if entry.id == id {
+            if entry.id == id || mask.is_some_and(|m| entry.filter.membership & m == 0) {
                 continue;
             }
             if let Some(hit) = body.sweep_translation(&entry.body, duration)? {
@@ -1969,6 +2013,51 @@ impl RigidBoxWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filtered_sweeps_skip_nonmatching_nearer_bodies() {
+        let mut world = RigidBoxWorld::default();
+        for (id, x, membership) in [(1, -5., 1), (2, 0., 2), (3, 3., 4)] {
+            let body = RigidBox::new([x, 0., 0.], [0.5; 3], 1., Rotation::default()).unwrap();
+            world
+                .insert(id, body, id != 1, RigidBoxMaterial::default())
+                .unwrap();
+            world
+                .set_collision_filter(
+                    id,
+                    RigidCollisionFilter {
+                        membership,
+                        mask: 0,
+                    },
+                )
+                .unwrap();
+        }
+        world.set_body_velocity(1, [10., 0., 0.]).unwrap();
+        assert_eq!(world.sweep_translation(1, 1.).unwrap().unwrap().body, 2);
+        assert_eq!(
+            world
+                .sweep_translation_filtered(1, 1., 4)
+                .unwrap()
+                .unwrap()
+                .body,
+            3
+        );
+        assert!(world
+            .sweep_translation_filtered(1, 1., 0)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            world
+                .sweep_sphere_filtered([-5., 0., 0.], [10., 0., 0.], 0.25, 1., Some(1), 4)
+                .unwrap()
+                .unwrap()
+                .body,
+            3
+        );
+        assert!(world
+            .sweep_sphere_filtered([-5., 0., 0.], [f32::NAN, 0., 0.], 0.25, 1., None, 0)
+            .is_err());
+    }
 
     #[test]
     fn multi_hit_queries_order_and_filter_oriented_boxes() {
