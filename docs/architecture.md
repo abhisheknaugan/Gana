@@ -704,6 +704,7 @@ are rejected without changing the current budgets.
 `budget_exclusion_details` reports remaining serialized and estimated budgets
 and known required bytes for each excluded cell. An unknown estimate is `None`
 until the cell has been decoded. Values reflect candidate selection order.
+Candidates beyond the resident cell limit are not reported as budget exclusions.
 Updates also report decoded loads rejected before installation. Stream metrics
 count these events separately from IO failures and planned exclusions.
 

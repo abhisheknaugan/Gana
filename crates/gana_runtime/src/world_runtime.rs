@@ -282,7 +282,11 @@ impl StreamedWorld {
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let mut available = self.byte_budget.unwrap_or(u64::MAX);
         let mut memory_available = self.memory_budget.unwrap_or(u64::MAX);
+        let mut selected = 0usize;
         for (_, cell) in candidates {
+            if selected == self.config.max_resident {
+                break;
+            }
             let size = self.byte_budget.and_then(|_| {
                 self.resident_sizes.get(&cell).copied().or_else(|| {
                     self.file_sizes.get(&cell).copied().or_else(|| {
@@ -312,6 +316,7 @@ impl StreamedWorld {
                     },
                 );
             } else {
+                selected += 1;
                 available = available.saturating_sub(size.unwrap_or(0));
                 memory_available = memory_available.saturating_sub(memory.unwrap_or(0));
             }
@@ -528,6 +533,20 @@ mod tests {
             assert_eq!(detail.serialized_available, Some(1));
         }
         serialized.shutdown().unwrap();
+        let bundle = WorldBundle::open(&root).unwrap();
+        let first_size = bundle.store.serialized_size(cells[0]).unwrap();
+        let mut capped = StreamedWorld::with_byte_budget(
+            bundle,
+            StreamConfig {
+                max_resident: 1,
+                ..config
+            },
+            first_size,
+        )
+        .unwrap();
+        capped.update([1., 1.]).unwrap();
+        assert!(capped.budget_excluded().is_empty());
+        capped.shutdown().unwrap();
         let bundle = WorldBundle::open(&root).unwrap();
         let mut shared = StreamedWorld::new(
             bundle,
