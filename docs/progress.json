@@ -824,6 +824,11 @@
             "evidence": "crates/gana_core/src/prefab.rs#conflicting_terrain_prefab_placement_is_atomic"
           },
           {
+            "name": "Load and validate standalone terrain documents",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#standalone_terrain_documents_round_trip_and_validate_identity"
+          },
+          {
             "name": "Measure texture records within embedded meshes",
             "status": "done",
             "evidence": "crates/gana_core/src/scene_io.rs#mesh_size_reports_exact_texture_record_bytes"

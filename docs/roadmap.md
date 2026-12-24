@@ -695,3 +695,7 @@ Mesh ray colliders are captured and remapped with prefabs. Linked sync preserves
 their local overrides and validates mesh and box collider compatibility.
 Prefab capture, placement and sync now retain editable terrain fields. Conflicting
 fields with the same mesh ID are rejected without changing the destination.
+
+Standalone terrain documents can be saved, loaded and added to a scene with
+mesh identity validation. Scene references to external terrain and direct
+streaming of these documents remain open.

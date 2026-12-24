@@ -169,6 +169,56 @@ fn decode_runs(data: &str, count: usize) -> Result<Vec<u32>, String> {
 }
 
 impl TerrainAsset {
+    /// Standalone terrain documents are bounded independently of scene files.
+    pub const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+
+    /// Encode a reusable terrain field with its generated mesh identity.
+    pub fn encode_document(&self) -> Result<String, String> {
+        if self.field.to_mesh()?.content_id() != self.mesh {
+            return Err("Terrain heightfield does not match its mesh".into());
+        }
+        let mut text = String::from("gana-terrain 1\n");
+        self.encode(&mut text)?;
+        if text.len() > Self::MAX_DOCUMENT_BYTES {
+            return Err("Terrain document exceeds the 8 MiB limit".into());
+        }
+        Ok(text)
+    }
+
+    /// Decode one bounded terrain document and verify its mesh identity.
+    pub fn decode_document(text: &str) -> Result<Self, String> {
+        if text.len() > Self::MAX_DOCUMENT_BYTES {
+            return Err("Terrain document exceeds the 8 MiB limit".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-terrain 1") {
+            return Err("Unsupported terrain document".into());
+        }
+        let line = lines.next().ok_or("Missing terrain record")?;
+        if !line.starts_with("terrain ") || lines.next().is_some() {
+            return Err("Invalid terrain document".into());
+        }
+        let terrain = Self::decode(line)?;
+        if terrain.field.to_mesh()?.content_id() != terrain.mesh {
+            return Err("Terrain heightfield does not match its mesh".into());
+        }
+        Ok(terrain)
+    }
+
+    pub fn save_document(&self, path: &std::path::Path) -> Result<(), String> {
+        crate::scene_io::save_text(path, &self.encode_document()?)
+    }
+
+    pub fn load_document(path: &std::path::Path) -> Result<Self, String> {
+        use std::io::Read;
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut text = String::new();
+        file.take(Self::MAX_DOCUMENT_BYTES as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        Self::decode_document(&text)
+    }
+
     pub(crate) fn encode(&self, out: &mut String) -> Result<(), String> {
         self.encode_measured(out).map(|_| ())
     }
@@ -320,6 +370,32 @@ impl TerrainAsset {
 }
 
 impl Scene {
+    /// Add a loaded terrain document and its generated mesh to the scene.
+    /// Existing identical fields are shared. Conflicting fields are rejected.
+    pub fn add_terrain_asset(
+        &mut self,
+        name: String,
+        terrain: TerrainAsset,
+    ) -> Result<u64, String> {
+        let mesh = terrain.field.to_mesh()?;
+        if mesh.content_id() != terrain.mesh {
+            return Err("Terrain heightfield does not match its mesh".into());
+        }
+        let exists = self.terrains.iter().find(|t| t.mesh == terrain.mesh);
+        if exists.is_some_and(|t| t != &terrain) {
+            return Err("Terrain conflicts with an existing terrain".into());
+        }
+        if exists.is_none() && self.terrains.len() >= MAX_TERRAINS {
+            return Err("Too many terrain assets".into());
+        }
+        let is_new = exists.is_none();
+        let id = self.add_asset(crate::MeshAsset::new(name, mesh)?)?;
+        if is_new {
+            self.terrains.push(terrain);
+        }
+        Ok(id)
+    }
+
     /// Find the nearest terrain hit along a world-space ray. Distance is in world units.
     pub fn terrain_raycast(
         &self,
@@ -1101,6 +1177,58 @@ impl HeightField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_terrain_documents_round_trip_and_validate_identity() {
+        let mut field = HeightField::flat(17, 17, 1., 3.).unwrap();
+        field.paint([0., 0.], 3., 0.5, 1).unwrap();
+        let terrain = TerrainAsset {
+            mesh: field.to_mesh().unwrap().content_id(),
+            field,
+        };
+        let text = terrain.encode_document().unwrap();
+        assert_eq!(TerrainAsset::decode_document(&text).unwrap(), terrain);
+        assert!(TerrainAsset::decode_document(
+            &text.replace(&format!("terrain {} ", terrain.mesh), "terrain 0 ")
+        )
+        .is_err());
+        assert!(TerrainAsset::decode_document(&(text.clone() + "extra\n")).is_err());
+        assert!(TerrainAsset::decode_document("gana-terrain 2\n").is_err());
+        let invalid = TerrainAsset {
+            mesh: 0,
+            ..terrain.clone()
+        };
+        assert!(invalid.encode_document().is_err());
+        assert!(
+            TerrainAsset::decode_document(&"x".repeat(TerrainAsset::MAX_DOCUMENT_BYTES + 1))
+                .is_err()
+        );
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "gana-terrain-{}-{nonce}.gana-terrain",
+            std::process::id()
+        ));
+        terrain.save_document(&path).unwrap();
+        assert_eq!(TerrainAsset::load_document(&path).unwrap(), terrain);
+        let mut scene = Scene::default();
+        let id = scene
+            .add_terrain_asset("Ground".into(), terrain.clone())
+            .unwrap();
+        assert_eq!(id, terrain.mesh);
+        assert_eq!(scene.terrain(id), Some(&terrain.field));
+        scene
+            .add_terrain_asset("Ground".into(), terrain.clone())
+            .unwrap();
+        assert_eq!(scene.terrains.len(), 1);
+        let original = scene.clone();
+        assert!(scene.add_terrain_asset("Invalid".into(), invalid).is_err());
+        assert_eq!(scene, original);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn terrain_runs_are_lossless_bounded_and_only_used_when_smaller() {
