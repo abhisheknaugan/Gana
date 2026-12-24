@@ -7,6 +7,7 @@
 <p>Gana is a Rust-first, open-source game engine for realistic open worlds. The editor should be usable by beginners and support complete game creation through visual tools. The runtime must also run independently as a packaged game or dedicated server.</p>
 <p>This document describes the intended architecture. The current implementation is tracked in the README and roadmap. Planned systems are not claims of completed features.</p>
 <h2 id="system-boundaries">System boundaries</h2>
+<p>The experimental <code>SceneRigidBoxes</code> adapter exposes dynamic velocity and angular impulse controls through the rigid-box world. Fixed bodies reject modifications.</p>
 <div class="table-wrap"><table><thead><tr><th>Area</th><th>Responsibilities</th></tr></thead><tbody>
 <tr><td>Editor</td><td>Viewport, scene editing, hierarchy, inspector, asset browser, terrain, material, animation, visual scripting, UI and cinematic editors, profiler</td></tr>
 <tr><td>Runtime</td><td>Scene lifecycle, rendering, physics, animation, audio, navigation, AI, visual graphs, effects, UI and optional networking</td></tr>

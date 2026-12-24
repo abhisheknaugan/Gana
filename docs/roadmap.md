@@ -615,3 +615,6 @@ Source reimport now rebinds vegetation references and rejects replacement of
 generated terrain meshes. Terrain edits still use the heightfield workflow.
 
 Scene inspection supports size-ranked and scene-unreferenced mesh listings.
+
+The opt-in rigid-box scene adapter exposes linear and angular velocity and
+angular impulses for dynamic bodies. It remains separate from the play solver.

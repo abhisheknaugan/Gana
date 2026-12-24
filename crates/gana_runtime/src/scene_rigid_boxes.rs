@@ -123,6 +123,19 @@ impl SceneRigidBoxes {
         self.world.apply_impulse_at(id, point, impulse)
     }
 
+    /// Set world-space velocity on a dynamic preview body.
+    pub fn set_velocity(&mut self, id: u64, velocity: [f32; 3]) -> Result<(), String> {
+        self.world.set_body_velocity(id, velocity)
+    }
+
+    pub fn set_angular_velocity(&mut self, id: u64, velocity: [f32; 3]) -> Result<(), String> {
+        self.world.set_body_angular_velocity(id, velocity)
+    }
+
+    pub fn apply_angular_impulse(&mut self, id: u64, impulse: [f32; 3]) -> Result<(), String> {
+        self.world.apply_body_angular_impulse(id, impulse)
+    }
+
     /// Return a dynamic root's simulated transform with its authored scale.
     /// This is a preview pose and is not written back into the scene.
     pub fn pose(&self, id: u64) -> Result<Option<Transform>, String> {
@@ -221,6 +234,22 @@ mod tests {
             body: None,
         });
         scene
+    }
+
+    #[test]
+    fn dynamic_motion_controls_reject_fixed_and_invalid_inputs() {
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&scene()).unwrap();
+        preview.set_velocity(1, [2., 0., 0.]).unwrap();
+        preview.set_angular_velocity(1, [0., 1., 0.]).unwrap();
+        preview.apply_angular_impulse(1, [0., 0.1, 0.]).unwrap();
+        let before = preview.world().body(1).unwrap().clone();
+        assert!(preview.set_velocity(1, [f32::NAN, 0., 0.]).is_err());
+        assert!(preview.set_angular_velocity(2, [0.; 3]).is_err());
+        assert!(preview.apply_angular_impulse(99, [0.; 3]).is_err());
+        assert_eq!(preview.world().body(1).unwrap(), &before);
+        preview.step(1. / 60.).unwrap();
+        assert!(preview.pose(1).unwrap().unwrap().position[0] > 0.);
+        assert!(preview.world().body(1).unwrap().angular_velocity()[1] > 0.);
     }
 
     #[test]

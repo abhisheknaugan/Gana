@@ -6,6 +6,9 @@ This document describes the intended architecture. The current implementation is
 
 ## System boundaries
 
+The experimental `SceneRigidBoxes` adapter exposes dynamic velocity and angular
+impulse controls through the rigid-box world. Fixed bodies reject modifications.
+
 | Area | Responsibilities |
 | --- | --- |
 | Editor | Viewport, scene editing, hierarchy, inspector, asset browser, terrain, material, animation, visual scripting, UI and cinematic editors, profiler |

@@ -1443,16 +1443,32 @@ impl RigidBoxWorld {
         Some(self.bodies.remove(index).body)
     }
 
-    /// Apply an impulse to a dynamic body without changing the world on failure.
-    pub fn apply_impulse_at(&mut self, id: u64, point: V, impulse: V) -> Result<(), String> {
+    fn dynamic_body_mut(&mut self, id: u64) -> Result<&mut RigidBox, String> {
         let index = self
             .bodies
             .binary_search_by_key(&id, |b| b.id)
             .map_err(|_| "Missing rigid world body")?;
         if self.bodies[index].fixed {
-            return Err("Cannot impulse a fixed body".into());
+            return Err("Cannot modify a fixed body".into());
         }
-        self.bodies[index].body.apply_impulse_at(point, impulse)
+        Ok(&mut self.bodies[index].body)
+    }
+
+    pub fn set_body_velocity(&mut self, id: u64, velocity: V) -> Result<(), String> {
+        self.dynamic_body_mut(id)?.set_velocity(velocity)
+    }
+
+    pub fn set_body_angular_velocity(&mut self, id: u64, velocity: V) -> Result<(), String> {
+        self.dynamic_body_mut(id)?.set_angular_velocity(velocity)
+    }
+
+    pub fn apply_body_angular_impulse(&mut self, id: u64, impulse: V) -> Result<(), String> {
+        self.dynamic_body_mut(id)?.apply_angular_impulse(impulse)
+    }
+
+    /// Apply an impulse to a dynamic body without changing the world on failure.
+    pub fn apply_impulse_at(&mut self, id: u64, point: V, impulse: V) -> Result<(), String> {
+        self.dynamic_body_mut(id)?.apply_impulse_at(point, impulse)
     }
 
     // Sweep world AABBs on X before performing the oriented narrow phase.
