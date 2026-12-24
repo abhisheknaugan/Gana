@@ -4,7 +4,7 @@ use crate::{
     FixedClock, RigidBox, RigidBoxMaterial, RigidBoxWorld, RigidCollisionFilter, RigidStepStats,
     StepPlan,
 };
-use gana_core::{Affine, JointPose, Rotation, Scene, Transform};
+use gana_core::{Affine, JointPose, Rotation, Scene, Transform, WorldOrigin};
 use std::collections::{BTreeMap, HashMap};
 
 /// A snapshot of scene box colliders. Changes never modify the authoring scene.
@@ -73,6 +73,44 @@ impl SceneRigidBoxes {
 
     pub fn world(&self) -> &RigidBoxWorld {
         &self.world
+    }
+
+    /// Shift the preview and its interpolation history into a new origin frame.
+    /// The authoring scene is unchanged.
+    pub fn shift_origin(&mut self, delta: [f32; 3]) -> Result<(), String> {
+        let mut next = self.clone();
+        next.world.shift_origin(delta)?;
+        for (position, _) in next.previous.values_mut() {
+            *position = std::array::from_fn(|i| position[i] - delta[i]);
+            if position.iter().any(|v| !v.is_finite() || v.abs() > 1e6) {
+                return Err("Rigid preview history exceeds origin limits".into());
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// Rebase the origin frame and this preview together. Other systems using
+    /// the frame must be shifted by the caller before the frame is published.
+    /// Reject shifts that cannot be represented exactly by local f32 values.
+    pub fn rebase_origin(
+        &mut self,
+        origin: &mut WorldOrigin,
+        observer: [f64; 3],
+    ) -> Result<Option<[f64; 3]>, String> {
+        let mut next_origin = *origin;
+        let Some(delta) = next_origin.rebase(observer)? else {
+            return Ok(None);
+        };
+        let local_delta = delta.map(|v| v as f32);
+        if (0..3).any(|i| f64::from(local_delta[i]) != delta[i]) {
+            return Err(
+                "Rigid preview origin shift is not representable in local coordinates".into(),
+            );
+        }
+        self.shift_origin(local_delta)?;
+        *origin = next_origin;
+        Ok(Some(delta))
     }
 
     pub fn step(&mut self, dt: f32) -> Result<(), String> {
@@ -312,6 +350,55 @@ mod tests {
         let velocity = body.velocity()[0];
         preview.advance_frame(&mut clock, 1. / 60.).unwrap();
         assert!((preview.world().body(1).unwrap().velocity()[0] - velocity).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shifting_preview_preserves_interpolated_history() {
+        let source = scene();
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&source).unwrap();
+        preview.set_velocity(1, [2., 0., 0.]).unwrap();
+        preview.step(1. / 60.).unwrap();
+        let before = preview.interpolated_pose(1, 0.5).unwrap().unwrap();
+        preview.shift_origin([10., 2., 0.]).unwrap();
+        let after = preview.interpolated_pose(1, 0.5).unwrap().unwrap();
+        for i in 0..3 {
+            assert!((after.position[i] - (before.position[i] - [10., 2., 0.][i])).abs() < 1e-5);
+        }
+        assert_eq!(before.rotation, after.rotation);
+        let fingerprint = preview.world().state_fingerprint();
+        assert!(preview.shift_origin([f32::INFINITY, 0., 0.]).is_err());
+        assert_eq!(preview.world().state_fingerprint(), fingerprint);
+        assert_eq!(preview.interpolated_pose(1, 0.5).unwrap().unwrap(), after);
+        assert_eq!(source, scene());
+    }
+
+    #[test]
+    fn rebasing_preview_keeps_world_positions_and_frame_atomic() {
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&scene()).unwrap();
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        let local = preview.world().body(1).unwrap().position();
+        let world_position = origin.to_world(local).unwrap();
+        assert_eq!(
+            preview.rebase_origin(&mut origin, [100., 0., 0.]).unwrap(),
+            None
+        );
+        assert_eq!(
+            preview.rebase_origin(&mut origin, [5000., 0., 0.]).unwrap(),
+            Some([5120., 0., 0.])
+        );
+        assert_eq!(
+            origin
+                .to_world(preview.world().body(1).unwrap().position())
+                .unwrap(),
+            world_position
+        );
+        let mut fractional = WorldOrigin::new(0.1, 1.).unwrap();
+        let before = preview.world().state_fingerprint();
+        assert!(preview
+            .rebase_origin(&mut fractional, [2.1, 0., 0.])
+            .is_err());
+        assert_eq!(fractional.position(), [0.; 3]);
+        assert_eq!(preview.world().state_fingerprint(), before);
     }
 
     #[test]

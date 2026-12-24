@@ -14,6 +14,12 @@ them queued. Continuous forces must be submitted again for each tick.
 Optional step counters report broad-phase candidates and repeated contact solves.
 Experimental rigid bodies also have symmetric collision masks. Explicit filtered
 ray and sphere queries select membership groups independently of pair masks.
+Box overlap queries return oriented contacts and multi-hit rays return distance-
+ordered results with deterministic ID tie breaking.
+Rigid previews can shift their local origin atomically, including interpolation
+history. Other runtime systems still require separate coordination.
+The preview can update a `WorldOrigin` together with its bodies, rejecting shifts
+that cannot be represented exactly in local coordinates.
 
 | Area | Responsibilities |
 | --- | --- |

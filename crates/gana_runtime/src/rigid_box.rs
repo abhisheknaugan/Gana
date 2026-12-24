@@ -1356,6 +1356,24 @@ impl RigidBoxWorld {
         Ok(())
     }
 
+    /// Subtract a world-space origin delta from all body positions atomically.
+    /// Velocities, forces and torques are vectors and remain unchanged. Callers
+    /// must shift other world-space systems separately.
+    pub fn shift_origin(&mut self, delta: V) -> Result<(), String> {
+        if !bounded(delta, 1e6)
+            || self
+                .bodies
+                .iter()
+                .any(|entry| !bounded(sub(entry.body.position, delta), 1e6))
+        {
+            return Err("Invalid rigid world origin shift".into());
+        }
+        for entry in &mut self.bodies {
+            entry.body.position = sub(entry.body.position, delta);
+        }
+        Ok(())
+    }
+
     /// Insert a box under a unique nonzero ID. Fixed boxes must be at rest.
     pub fn insert(
         &mut self,
@@ -1500,6 +1518,61 @@ impl RigidBoxWorld {
             }
         }
         Ok(best)
+    }
+
+    /// Return all matching ray hits by distance, breaking ties by body ID.
+    pub fn raycast_all(
+        &self,
+        origin: V,
+        direction: V,
+        max_distance: f32,
+        exclude: Option<u64>,
+        mask: u32,
+    ) -> Result<Vec<WorldBoxRayHit>, String> {
+        if !bounded(origin, 1e6) || !(0. ..=1e6).contains(&max_distance) {
+            return Err("Invalid world ray".into());
+        }
+        let direction = unit(direction)?;
+        let mut hits = Vec::new();
+        for entry in &self.bodies {
+            if Some(entry.id) == exclude || entry.filter.membership & mask == 0 {
+                continue;
+            }
+            if let Some(hit) = entry.body.raycast(origin, direction, max_distance)? {
+                hits.push(WorldBoxRayHit {
+                    body: entry.id,
+                    hit,
+                });
+            }
+        }
+        hits.sort_by(|a, b| {
+            a.hit
+                .distance
+                .total_cmp(&b.hit.distance)
+                .then(a.body.cmp(&b.body))
+        });
+        Ok(hits)
+    }
+
+    /// Query an oriented box against matching bodies in ascending ID order.
+    /// Contact normals point from the body toward the query box.
+    pub fn box_overlaps(
+        &self,
+        query: &RigidBox,
+        exclude: Option<u64>,
+        mask: u32,
+    ) -> Vec<(u64, BoxContact)> {
+        self.bodies
+            .iter()
+            .filter_map(|entry| {
+                if Some(entry.id) == exclude || entry.filter.membership & mask == 0 {
+                    return None;
+                }
+                query
+                    .overlap(&entry.body)
+                    .map(|contact| (entry.id, contact))
+            })
+            .collect()
     }
 
     /// Find the earliest constant-angular-velocity sweep against another box.
@@ -1896,6 +1969,90 @@ impl RigidBoxWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multi_hit_queries_order_and_filter_oriented_boxes() {
+        let mut world = RigidBoxWorld::default();
+        let rotation = Rotation::from_scaled_axis([0., 0., std::f32::consts::FRAC_PI_2]).unwrap();
+        for (id, x) in [(9, 4.), (4, 2.), (2, 2.)] {
+            let body = RigidBox::new([x, 0., 0.], [1., 0.25, 0.5], 1., rotation).unwrap();
+            world
+                .insert(id, body, true, RigidBoxMaterial::default())
+                .unwrap();
+        }
+        for id in [2, 4] {
+            world
+                .set_collision_filter(
+                    id,
+                    RigidCollisionFilter {
+                        membership: 1,
+                        mask: u32::MAX,
+                    },
+                )
+                .unwrap();
+        }
+        world
+            .set_collision_filter(
+                9,
+                RigidCollisionFilter {
+                    membership: 2,
+                    mask: 0,
+                },
+            )
+            .unwrap();
+        let hits = world
+            .raycast_all([0.; 3], [1., 0., 0.], 10., None, u32::MAX)
+            .unwrap();
+        assert_eq!(
+            hits.iter().map(|hit| hit.body).collect::<Vec<_>>(),
+            vec![2, 4, 9]
+        );
+        let filtered = world
+            .raycast_all([0.; 3], [1., 0., 0.], 10., Some(2), 2)
+            .unwrap();
+        assert_eq!(
+            filtered.iter().map(|hit| hit.body).collect::<Vec<_>>(),
+            vec![9]
+        );
+        assert!(world.raycast_all([0.; 3], [0.; 3], 10., None, 1).is_err());
+        let query = RigidBox::new([2., 0.8, 0.], [0.1; 3], 1., Rotation::default()).unwrap();
+        assert_eq!(
+            world
+                .box_overlaps(&query, Some(2), 1)
+                .iter()
+                .map(|h| h.0)
+                .collect::<Vec<_>>(),
+            vec![4]
+        );
+        let outside = RigidBox::new([2.8, 0., 0.], [0.1; 3], 1., Rotation::default()).unwrap();
+        assert!(world.box_overlaps(&outside, None, u32::MAX).is_empty());
+    }
+
+    #[test]
+    fn origin_shift_preserves_motion_and_pending_forces() {
+        let mut world = RigidBoxWorld::default();
+        world.set_gravity([0.; 3]).unwrap();
+        let body = RigidBox::new([120., 4., 0.], [1.; 3], 3., Rotation::default()).unwrap();
+        world
+            .insert(1, body, false, RigidBoxMaterial::default())
+            .unwrap();
+        world
+            .apply_force_at(1, [120., 5., 0.], [6., 0., 0.])
+            .unwrap();
+        let mut shifted = world.clone();
+        shifted.shift_origin([100., 0., 0.]).unwrap();
+        world.step(0.05).unwrap();
+        shifted.step(0.05).unwrap();
+        let a = world.body(1).unwrap();
+        let b = shifted.body(1).unwrap();
+        close(sub(a.position(), [100., 0., 0.]), b.position(), 2e-4);
+        close(a.velocity(), b.velocity(), 1e-6);
+        close(a.angular_momentum(), b.angular_momentum(), 1e-6);
+        let before = shifted.state_fingerprint();
+        assert!(shifted.shift_origin([f32::NAN, 0., 0.]).is_err());
+        assert!(shifted.shift_origin([-1e6, 0., 0.]).is_err());
+        assert_eq!(shifted.state_fingerprint(), before);
+    }
 
     #[test]
     fn collision_filters_require_both_masks_and_leave_queries_available() {

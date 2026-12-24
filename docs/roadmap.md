@@ -636,3 +636,8 @@ work. Neither capability changes the default play solver.
 
 Experimental rigid collision masks filter solver pairs and contact snapshots.
 Filtered ray and sphere queries select body membership independently of pair masks.
+
+Rigid previews can shift origin while preserving motion, queued forces and pose
+history. Runtime-wide coordinated rebasing remains open.
+The rigid preview can atomically update its `WorldOrigin` frame as well.
+Rigid preview queries include oriented box overlaps and ordered multi-hit rays.

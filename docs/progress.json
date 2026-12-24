@@ -3063,6 +3063,21 @@
             "evidence": "crates/gana_runtime/src/rigid_box.rs#collision_filters_require_both_masks_and_leave_queries_available"
           },
           {
+            "name": "Shift rigid preview origins and interpolation history",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#shifting_preview_preserves_interpolated_history"
+          },
+          {
+            "name": "Query oriented overlaps and ordered ray hits",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#multi_hit_queries_order_and_filter_oriented_boxes"
+          },
+          {
+            "name": "Rebase rigid preview with its world origin frame",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#rebasing_preview_keeps_world_positions_and_frame_atomic"
+          },
+          {
             "name": "Preserve preview and clock on failed frames",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#failed_frame_preserves_clock_and_preview"
