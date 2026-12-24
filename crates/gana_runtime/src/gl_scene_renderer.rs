@@ -30,6 +30,15 @@ pub struct GlCulledSceneFrame {
     pub scene: GlSceneFrame,
 }
 
+/// State transitions requested by the ordered renderer. Restore must reinstate
+/// the caller's saved blend and depth state, including after an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlScenePass {
+    Opaque,
+    Transparent,
+    Restore,
+}
+
 /// Shared camera frame used to cull and draw one runtime scene view.
 #[derive(Clone, Copy, Debug)]
 pub struct GlSceneView {
@@ -55,6 +64,32 @@ pub struct GlSceneRenderer {
 }
 
 impl GlSceneRenderer {
+    /// Draw a prepared plan with caller-owned blend and depth state. The state
+    /// callback must restore its saved state when passed `Restore`.
+    pub fn render_ordered(
+        &mut self,
+        scene: &Scene,
+        plan: &crate::RenderPassPlan,
+        textures: &mut GlTextureDevice,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+        mut state: impl FnMut(GlScenePass) -> Result<(), String>,
+    ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
+        let result = (|| {
+            state(GlScenePass::Opaque)?;
+            let opaque = self.render(scene, &plan.opaque, textures, program, frame)?;
+            state(GlScenePass::Transparent)?;
+            let transparent = self.render(scene, &plan.transparent, textures, program, frame)?;
+            Ok((opaque, transparent))
+        })();
+        let restore = state(GlScenePass::Restore);
+        match (result, restore) {
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+            (Ok(frames), Ok(())) => Ok(frames),
+        }
+    }
+
     /// # Safety
     /// Both APIs must belong to the same context, kept current on this thread
     /// during all operations and destruction.

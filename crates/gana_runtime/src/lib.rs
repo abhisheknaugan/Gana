@@ -191,7 +191,7 @@ pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
 pub use gl_material_program::{GlMaterialApi, GlMaterialProgram, MaterialFrame};
 pub use gl_mesh_device::GlMeshDevice;
 pub use gl_scene_renderer::{
-    GlCulledSceneFrame, GlSceneFrame, GlSceneMemory, GlSceneRenderer, GlSceneView,
+    GlCulledSceneFrame, GlSceneFrame, GlSceneMemory, GlScenePass, GlSceneRenderer, GlSceneView,
     GlStreamedSurfaceBindings,
 };
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};
@@ -260,7 +260,9 @@ pub use render_batches::{
     FrustumCullStats, InstanceBufferKey, InstanceBufferUpdate, InstanceUploadTracker, RenderBatch,
     RenderBatcher, RenderInstance, VegetationCullStats, VegetationRenderBinding,
 };
-pub use render_order::{is_transparent_object, transparent_sort_depth};
+pub use render_order::{
+    is_transparent_object, plan_render_passes, transparent_sort_depth, RenderPassPlan,
+};
 pub use render_surface::{resolve_render_surface, RenderSurface};
 pub use replication::{
     ComponentChange, ComponentId, EntityId, ReplicaStore, ReplicationDelta, ReplicationSender,

@@ -76,6 +76,10 @@ mod windows {
         fn wglDeleteContext(context: Handle) -> i32;
         fn wglGetProcAddress(name: *const u8) -> *const c_void;
         fn glGetError() -> u32;
+        fn glEnable(cap: u32);
+        fn glDisable(cap: u32);
+        fn glDepthMask(enabled: u8);
+        fn glBlendFunc(source: u32, destination: u32);
         fn glGenTextures(n: i32, names: *mut u32);
         fn glDeleteTextures(n: i32, names: *const u32);
         fn glBindTexture(target: u32, name: u32);
@@ -831,6 +835,103 @@ mod windows {
         {
             return Err("No lit vegetation pixels".into());
         }
+        let mut ordered =
+            unsafe { gana_runtime::GlSceneRenderer::new(api, draw_api, 1_000_000, 1_000_000)? };
+        let plan = gana_runtime::plan_render_passes(
+            &scene,
+            vec![
+                RenderBatch {
+                    mesh: tree,
+                    material: None,
+                    mirrored: false,
+                    instances: vec![RenderInstance {
+                        object: 1,
+                        world: Affine::default(),
+                    }],
+                },
+                RenderBatch {
+                    mesh: tree,
+                    material: Some(Material {
+                        base_color: [1., 1., 1., 0.5],
+                        ..Default::default()
+                    }),
+                    mirrored: false,
+                    instances: vec![RenderInstance {
+                        object: 2,
+                        world: Affine::default(),
+                    }],
+                },
+            ],
+            frame.eye,
+            [0., 0., -1.],
+        )?;
+        let mut passes = Vec::new();
+        unsafe {
+            glDisable(0x0BE2);
+            glDepthMask(1);
+        }
+        let (opaque, transparent) = ordered.render_ordered(
+            &scene,
+            &plan,
+            &mut textures,
+            &material_program,
+            &frame,
+            |pass| {
+                passes.push(pass);
+                unsafe {
+                    match pass {
+                        gana_runtime::GlScenePass::Opaque => {
+                            glDisable(0x0BE2);
+                            glDepthMask(1);
+                        }
+                        gana_runtime::GlScenePass::Transparent => {
+                            glEnable(0x0BE2);
+                            glBlendFunc(0x0302, 0x0303);
+                            glDepthMask(0);
+                        }
+                        gana_runtime::GlScenePass::Restore => {
+                            glDisable(0x0BE2);
+                            glBlendFunc(1, 0);
+                            glDepthMask(1);
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        if opaque.draws.draw_calls == 0
+            || transparent.draws.draw_calls == 0
+            || passes
+                != [
+                    gana_runtime::GlScenePass::Opaque,
+                    gana_runtime::GlScenePass::Transparent,
+                    gana_runtime::GlScenePass::Restore,
+                ]
+        {
+            return Err("Ordered scene passes failed".into());
+        }
+        let mut restored = false;
+        let failed = ordered.render_ordered(
+            &scene,
+            &plan,
+            &mut textures,
+            &material_program,
+            &frame,
+            |pass| {
+                if pass == gana_runtime::GlScenePass::Opaque {
+                    return Err("Test state failure".into());
+                }
+                if pass == gana_runtime::GlScenePass::Restore {
+                    restored = true;
+                }
+                Ok(())
+            },
+        );
+        if failed.is_ok() || !restored {
+            return Err("Ordered scene state was not restored".into());
+        }
+        ordered.release()?;
+        drop(ordered);
         vegetation.release()?;
         drop(vegetation);
         material_program.unbind();
