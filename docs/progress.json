@@ -191,6 +191,11 @@
             "name": "PlaySession consumes analog movement and clears it on disconnect",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#play_session_consumes_analog_stick_and_clears_it_on_disconnect"
+          },
+          {
+            "name": "Disconnecting one controller preserves other held gameplay input",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_session_keeps_other_controller_input_after_disconnect"
           }
         ]
       },

@@ -2793,6 +2793,24 @@ mod tests {
     }
 
     #[test]
+    fn play_session_keeps_other_controller_input_after_disconnect() {
+        let mut play = PlaySession::new(&Scene::default(), [0., 1., 0.]).unwrap();
+        play.input().bind_button(4, 1, Action::Right);
+        play.input().bind_button(9, 1, Action::Right);
+        play.input().set_button(4, 1, true);
+        play.input().set_button(9, 1, true);
+        play.advance(1. / 60.).unwrap();
+        let first_x = play.character().position[0];
+        play.input().remove_device(4);
+        play.advance(1. / 60.).unwrap();
+        let second_x = play.character().position[0];
+        assert!(second_x > first_x);
+        play.input().remove_device(9);
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.character().position[0], second_x);
+    }
+
+    #[test]
     fn view_relative_input_follows_camera_heading() {
         let mut play = PlaySession::new(&Scene::default(), [0.; 3]).unwrap();
         play.input().bind(1, Action::Forward);
