@@ -1552,6 +1552,11 @@
             "evidence": "crates/gana_runtime/src/view_frustum.rs#render_batcher_culls_selected_static_mesh_bounds"
           },
           {
+            "name": "Report runtime frustum culling workload",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/view_frustum.rs#render_batcher_culls_selected_static_mesh_bounds"
+          },
+          {
             "name": "Cache and refit a viewport bounds hierarchy",
             "status": "done",
             "evidence": "crates/gana_editor/src/visibility.rs#hierarchy_keeps_all_visible_objects_and_invalidates_on_move"

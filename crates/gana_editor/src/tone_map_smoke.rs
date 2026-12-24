@@ -433,8 +433,21 @@ unsafe fn mesh_to_hdr_smoke(
     let frustum = ViewFrustum::from_view_projection([
         1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
     ])?;
-    let batches =
-        RenderBatcher::default().build_in_frustum(&scene, [0.0, 0.0, 2.0], &frustum, 128)?;
+    let (batches, culling) = RenderBatcher::default().build_in_frustum_with_stats(
+        &scene,
+        [0.0, 0.0, 2.0],
+        &frustum,
+        128,
+    )?;
+    if culling.tested_objects != 4
+        || culling.culled_objects != 1
+        || culling.visible_instances != 3
+        || culling.draw_batches != 1
+    {
+        return Err(format!(
+            "Runtime frustum culling statistics were unexpected: {culling:?}"
+        ));
+    }
     let frame = MaterialFrame {
         view_projection: [
             1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
@@ -591,7 +604,7 @@ unsafe fn mesh_to_hdr_smoke(
         ));
     }
     println!(
-        "Runtime indexed scene batch -> HDR -> tone-map -- left {left_pixel:?}, right {right_pixel:?}, retained {retained_textures} live textures, repeated cache frame {cached:?}, released {removed_textures} unused textures"
+        "Runtime indexed scene batch -> HDR -> tone-map -- culling {culling:?}, left {left_pixel:?}, right {right_pixel:?}, retained {retained_textures} live textures, repeated cache frame {cached:?}, released {removed_textures} unused textures"
     );
     Ok((left_pixel, right_pixel))
 }

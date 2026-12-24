@@ -18,6 +18,19 @@ pub struct RenderBatch {
     pub instances: Vec<RenderInstance>,
 }
 
+/// Work reported by a CPU-frustum-filtered static scene build.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrustumCullStats {
+    /// Non-terrain objects with a selected, valid mesh that reached the frustum test.
+    pub tested_objects: usize,
+    /// Tested objects whose selected mesh bounds fell completely outside the frustum.
+    pub culled_objects: usize,
+    /// Instances retained in the output batches.
+    pub visible_instances: usize,
+    /// Batches after material grouping and instance-limit chunking.
+    pub draw_batches: usize,
+}
+
 /// Maps a vegetation species to an existing renderable mesh.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VegetationRenderBinding {
@@ -263,13 +276,36 @@ impl RenderBatcher {
         frustum: &crate::ViewFrustum,
         max_instances: usize,
     ) -> Result<Vec<RenderBatch>, String> {
-        self.build_filtered(
+        self.build_in_frustum_with_stats(scene, camera, frustum, max_instances)
+            .map(|(batches, _)| batches)
+    }
+
+    /// Build visible static batches and report the CPU frustum workload.
+    pub fn build_in_frustum_with_stats(
+        &mut self,
+        scene: &Scene,
+        camera: [f32; 3],
+        frustum: &crate::ViewFrustum,
+        max_instances: usize,
+    ) -> Result<(Vec<RenderBatch>, FrustumCullStats), String> {
+        let mut stats = FrustumCullStats::default();
+        let batches = self.build_filtered(
             scene,
             camera,
             |_| true,
             max_instances,
-            |mesh, world| frustum.intersects_bounds(mesh.bounds(), world),
-        )
+            |mesh, world| {
+                stats.tested_objects += 1;
+                let visible = frustum.intersects_bounds(mesh.bounds(), world);
+                if !visible {
+                    stats.culled_objects += 1;
+                }
+                visible
+            },
+        )?;
+        stats.visible_instances = batches.iter().map(|batch| batch.instances.len()).sum();
+        stats.draw_batches = batches.len();
+        Ok((batches, stats))
     }
 
     fn build_filtered(

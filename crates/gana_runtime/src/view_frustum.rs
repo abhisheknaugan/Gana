@@ -188,12 +188,21 @@ mod tests {
                 },
             });
         }
-        let batches = RenderBatcher::default()
-            .build_in_frustum(&scene, [0.; 3], &identity_frustum(), 16)
+        let (batches, stats) = RenderBatcher::default()
+            .build_in_frustum_with_stats(&scene, [0.; 3], &identity_frustum(), 16)
             .unwrap();
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].instances.len(), 1);
         assert_eq!(batches[0].instances[0].object, 1);
+        assert_eq!(
+            stats,
+            crate::FrustumCullStats {
+                tested_objects: 2,
+                culled_objects: 1,
+                visible_instances: 1,
+                draw_batches: 1,
+            }
+        );
     }
 
     #[test]
