@@ -1782,3 +1782,11 @@ and removes the associated scene-local source registration. Callers must protect
 references held by external documents such as HLOD. Instance deletion leaves
 assets available for placement. Automatic cleanup and external asset storage
 remain open.
+
+The runtime also provides experimental oriented rigid boxes. They store world
+angular momentum and use midpoint angular velocity for free rotation. Uniform
+box inertia supports offset impulses, single-point contacts and Coulomb friction.
+Queries include oriented bounds, raycasts, box separating axes and sphere
+contacts. These are explicit primitives. The scene and play-session solver
+still use translating boxes, and do not yet generate contact manifolds or
+continuous rotational collisions.

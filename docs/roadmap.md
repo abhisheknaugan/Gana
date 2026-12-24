@@ -534,3 +534,8 @@ Core scene tools can measure the exact encoded size of each embedded mesh and
 explicitly remove unreferenced meshes with reference checks. External document
 references must be protected by the caller. Editor cleanup controls, external
 asset storage and scalable terrain persistence remain open.
+
+Experimental runtime rigid boxes now support free angular motion, off-center
+impulses, oriented queries and single-point frictional contacts. These primitives
+are not yet connected to scene bodies or the play-session solver. Contact
+manifolds, rotational CCD and general convex shapes remain open.

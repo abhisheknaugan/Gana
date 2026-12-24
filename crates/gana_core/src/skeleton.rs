@@ -12,6 +12,37 @@ impl Default for Rotation {
 }
 
 impl Rotation {
+    /// Construct a rotation from an axis scaled by its angle in radians.
+    pub fn from_scaled_axis(axis: [f32; 3]) -> Result<Self, String> {
+        let angle = axis
+            .iter()
+            .map(|&x| f64::from(x).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        if !angle.is_finite() || angle > 1e6 {
+            return Err("Invalid rotation vector".into());
+        }
+        if angle == 0. {
+            return Ok(Self::default());
+        }
+        let (sin, cos) = (angle * 0.5).sin_cos();
+        Self::from_xyzw([
+            (f64::from(axis[0]) * sin / angle) as f32,
+            (f64::from(axis[1]) * sin / angle) as f32,
+            (f64::from(axis[2]) * sin / angle) as f32,
+            cos as f32,
+        ])
+    }
+
+    /// Advance a world-space angular velocity over a time interval in seconds.
+    pub fn advance_world(self, angular_velocity: [f32; 3], dt: f32) -> Result<Self, String> {
+        if !dt.is_finite() || dt < 0. {
+            return Err("Invalid rotation timestep".into());
+        }
+        let delta = Self::from_scaled_axis(angular_velocity.map(|v| v * dt))?;
+        Ok(delta.compose(self))
+    }
+
     /// Shortest rotation between two nonzero directions.
     pub fn between(a: [f32; 3], b: [f32; 3]) -> Result<Self, String> {
         let unit = |v: [f32; 3]| -> Result<[f32; 3], String> {
@@ -396,6 +427,18 @@ impl SkinWeights {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn world_rotation_uses_world_axes_and_validates_inputs() {
+        let x = Rotation::from_scaled_axis([std::f32::consts::FRAC_PI_2, 0., 0.]).unwrap();
+        let pose = x
+            .advance_world([0., 0., 1.], std::f32::consts::FRAC_PI_2)
+            .unwrap();
+        let v = pose.rotate_vector([0., 1., 0.]);
+        assert!((v[2] - 1.).abs() < 1e-5);
+        assert!(Rotation::from_scaled_axis([f32::NAN, 0., 0.]).is_err());
+        assert!(x.advance_world([0.; 3], -1.).is_err());
+    }
     #[test]
     fn decomposes_rotated_and_reflected_joint_matrices() {
         for q in [

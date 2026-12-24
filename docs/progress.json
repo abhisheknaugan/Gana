@@ -2898,6 +2898,41 @@
             "evidence": "crates/gana_runtime/src/dynamics.rs#continuous_motion_trace_preserves_pair_bounces"
           },
           {
+            "name": "Advance world-space quaternion rotations",
+            "status": "done",
+            "evidence": "crates/gana_core/src/skeleton.rs#world_rotation_uses_world_axes_and_validates_inputs"
+          },
+          {
+            "name": "Integrate rigid box angular momentum",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#free_rotation_preserves_world_momentum_and_normalizes_pose"
+          },
+          {
+            "name": "Apply orientation-aware off-center impulses",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#inertia_and_offset_impulses_respect_orientation"
+          },
+          {
+            "name": "Query oriented box bounds and rays",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#rotated_bounds_overlap_and_rays_follow_box_axes"
+          },
+          {
+            "name": "Test edge separating axes for oriented boxes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#edge_axes_reject_boxes_that_overlap_on_all_face_axes"
+          },
+          {
+            "name": "Query sphere contacts against oriented boxes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#sphere_contacts_cover_faces_corners_and_interior"
+          },
+          {
+            "name": "Resolve single-point static and dynamic friction contacts",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#dynamic_friction_dissipates_energy_and_preserves_momentum"
+          },
+          {
             "name": "Add angular motion and general rigid body shapes",
             "status": "todo"
           }

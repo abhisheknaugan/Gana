@@ -82,6 +82,7 @@ mod render_surface;
 mod replication;
 mod retarget;
 mod retarget_map;
+mod rigid_box;
 mod root_motion;
 mod route_navigation;
 mod runtime_visibility;
@@ -265,6 +266,7 @@ pub use replication::{
 };
 pub use retarget::Retargeter;
 pub use retarget_map::RetargetMap;
+pub use rigid_box::{BoxContact, BoxRayHit, BoxSphereContact, RigidBox};
 pub use root_motion::{root_motion, RootMotion};
 pub use route_navigation::RouteNavigator;
 pub use save_game::{migrate_save, SaveStore};

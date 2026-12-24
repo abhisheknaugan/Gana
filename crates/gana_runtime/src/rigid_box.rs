@@ -1,0 +1,677 @@
+//! Oriented rigid-box primitives. These are independent of the translational box solver.
+
+use gana_core::Rotation;
+
+type V = [f32; 3];
+
+fn add(a: V, b: V) -> V {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
+fn sub(a: V, b: V) -> V {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+
+fn scale(a: V, s: f32) -> V {
+    a.map(|v| v * s)
+}
+
+fn dot(a: V, b: V) -> f32 {
+    (0..3).map(|i| a[i] * b[i]).sum()
+}
+
+fn cross(a: V, b: V) -> V {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn bounded(v: V, limit: f32) -> bool {
+    v.iter().all(|x| x.is_finite() && x.abs() <= limit)
+}
+
+fn unit(v: V) -> Result<V, String> {
+    let length = dot(v, v).sqrt();
+    if !length.is_finite() || length < 1e-8 {
+        return Err("Invalid direction".into());
+    }
+    Ok(scale(v, 1. / length))
+}
+
+/// Separating-axis contact. The normal points from the second box toward the first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxContact {
+    pub normal: [f32; 3],
+    pub penetration: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxRayHit {
+    pub distance: f32,
+    pub normal: [f32; 3],
+}
+
+/// Contact with a sphere. The normal points outward from the box toward the sphere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxSphereContact {
+    pub point: [f32; 3],
+    pub normal: [f32; 3],
+    pub penetration: f32,
+}
+
+/// A freely rotating uniform solid box. Angular momentum is stored in world space.
+/// Collision detection and contact impulses are explicit operations.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigidBox {
+    position: V,
+    velocity: V,
+    rotation: Rotation,
+    angular_momentum: V,
+    half_extents: V,
+    mass: f32,
+}
+
+impl RigidBox {
+    pub fn new(
+        position: V,
+        half_extents: V,
+        mass: f32,
+        rotation: Rotation,
+    ) -> Result<Self, String> {
+        if !bounded(position, 1e6)
+            || half_extents.iter().any(|v| !(0.001..=1000.).contains(v))
+            || !(0.001..=1e6).contains(&mass)
+        {
+            return Err("Invalid rigid box".into());
+        }
+        Ok(Self {
+            position,
+            velocity: [0.; 3],
+            rotation,
+            angular_momentum: [0.; 3],
+            half_extents,
+            mass,
+        })
+    }
+
+    pub fn position(&self) -> V {
+        self.position
+    }
+
+    pub fn rotation(&self) -> Rotation {
+        self.rotation
+    }
+
+    pub fn velocity(&self) -> V {
+        self.velocity
+    }
+
+    pub fn angular_momentum(&self) -> V {
+        self.angular_momentum
+    }
+
+    fn inertia(&self) -> V {
+        let [x, y, z] = self.half_extents;
+        scale(
+            [y * y + z * z, x * x + z * z, x * x + y * y],
+            self.mass / 3.,
+        )
+    }
+
+    fn inertia_world(&self, v: V, inverse: bool, rotation: Rotation) -> V {
+        let local = rotation.inverse().rotate_vector(v);
+        let inertia = self.inertia();
+        let result = std::array::from_fn(|i| {
+            if inverse {
+                local[i] / inertia[i]
+            } else {
+                local[i] * inertia[i]
+            }
+        });
+        rotation.rotate_vector(result)
+    }
+
+    pub fn angular_velocity(&self) -> V {
+        self.inertia_world(self.angular_momentum, true, self.rotation)
+    }
+
+    pub fn set_velocity(&mut self, velocity: V) -> Result<(), String> {
+        if !bounded(velocity, 1e4) {
+            return Err("Invalid rigid box velocity".into());
+        }
+        self.velocity = velocity;
+        Ok(())
+    }
+
+    pub fn set_angular_velocity(&mut self, velocity: V) -> Result<(), String> {
+        if !bounded(velocity, 1000.) {
+            return Err("Invalid angular velocity".into());
+        }
+        let momentum = self.inertia_world(velocity, false, self.rotation);
+        if !bounded(momentum, 1e16) {
+            return Err("Invalid angular momentum".into());
+        }
+        self.angular_momentum = momentum;
+        Ok(())
+    }
+
+    /// Apply a world-space impulse at a world-space point.
+    pub fn apply_impulse_at(&mut self, point: V, impulse: V) -> Result<(), String> {
+        if !bounded(point, 1e6) || !bounded(impulse, 1e10) {
+            return Err("Invalid rigid box impulse".into());
+        }
+        let velocity = add(self.velocity, scale(impulse, 1. / self.mass));
+        let momentum = add(
+            self.angular_momentum,
+            cross(sub(point, self.position), impulse),
+        );
+        let angular = self.inertia_world(momentum, true, self.rotation);
+        if !bounded(velocity, 1e4) || !bounded(momentum, 1e16) || !bounded(angular, 1000.) {
+            return Err("Rigid box impulse exceeds limits".into());
+        }
+        self.velocity = velocity;
+        self.angular_momentum = momentum;
+        Ok(())
+    }
+
+    /// Apply a world-space angular impulse about the center of mass.
+    pub fn apply_angular_impulse(&mut self, impulse: V) -> Result<(), String> {
+        if !bounded(impulse, 1e16) {
+            return Err("Invalid angular impulse".into());
+        }
+        let momentum = add(self.angular_momentum, impulse);
+        let omega = self.inertia_world(momentum, true, self.rotation);
+        if !bounded(momentum, 1e16) || !bounded(omega, 1000.) {
+            return Err("Angular impulse exceeds limits".into());
+        }
+        self.angular_momentum = momentum;
+        Ok(())
+    }
+
+    /// Advance free motion with a midpoint angular velocity and conserved world momentum.
+    pub fn advance(&mut self, dt: f32) -> Result<(), String> {
+        if !(0. ..=1.).contains(&dt) {
+            return Err("Invalid rigid box timestep".into());
+        }
+        let position = add(self.position, scale(self.velocity, dt));
+        let omega = self.angular_velocity();
+        if !bounded(position, 1e6) || !bounded(omega, 1000.) {
+            return Err("Rigid box motion exceeds limits".into());
+        }
+        let mid = self.rotation.advance_world(omega, dt * 0.5)?;
+        let mid_omega = self.inertia_world(self.angular_momentum, true, mid);
+        if !bounded(mid_omega, 1000.) {
+            return Err("Rigid box motion exceeds limits".into());
+        }
+        let rotation = self.rotation.advance_world(mid_omega, dt)?;
+        self.position = position;
+        self.rotation = rotation;
+        Ok(())
+    }
+
+    fn axes(&self) -> [V; 3] {
+        [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(|axis| self.rotation.rotate_vector(axis))
+    }
+
+    fn radius_on(&self, axis: V, axes: [V; 3]) -> f32 {
+        (0..3)
+            .map(|i| self.half_extents[i] * dot(axis, axes[i]).abs())
+            .sum()
+    }
+
+    /// World-aligned bounds enclosing the rotated box.
+    pub fn bounds(&self) -> (V, V) {
+        let axes = self.axes();
+        let extent: V = std::array::from_fn(|row| {
+            (0..3)
+                .map(|i| self.half_extents[i] * axes[i][row].abs())
+                .sum()
+        });
+        (sub(self.position, extent), add(self.position, extent))
+    }
+
+    /// Closest point in the solid box. Interior points are returned unchanged.
+    pub fn closest_point(&self, point: V) -> Result<V, String> {
+        if !bounded(point, 1e6) {
+            return Err("Invalid point".into());
+        }
+        let local = self
+            .rotation
+            .inverse()
+            .rotate_vector(sub(point, self.position));
+        let clamped =
+            std::array::from_fn(|i| local[i].clamp(-self.half_extents[i], self.half_extents[i]));
+        Ok(add(self.position, self.rotation.rotate_vector(clamped)))
+    }
+
+    /// Test a sphere against the oriented box, including centers inside the box.
+    pub fn sphere_contact(
+        &self,
+        center: V,
+        radius: f32,
+    ) -> Result<Option<BoxSphereContact>, String> {
+        if !bounded(center, 1e6) || !(0.001..=1000.).contains(&radius) {
+            return Err("Invalid sphere".into());
+        }
+        let local = self
+            .rotation
+            .inverse()
+            .rotate_vector(sub(center, self.position));
+        let nearest: V =
+            std::array::from_fn(|i| local[i].clamp(-self.half_extents[i], self.half_extents[i]));
+        let delta = sub(local, nearest);
+        let distance = dot(delta, delta).sqrt();
+        if distance > radius {
+            return Ok(None);
+        }
+        let (point, normal, penetration) = if distance > 1e-6 {
+            (nearest, scale(delta, 1. / distance), radius - distance)
+        } else {
+            let axis = (0..3)
+                .min_by(|&a, &b| {
+                    (self.half_extents[a] - local[a].abs())
+                        .total_cmp(&(self.half_extents[b] - local[b].abs()))
+                })
+                .unwrap();
+            let mut point = nearest;
+            let mut normal = [0.; 3];
+            normal[axis] = if local[axis] < 0. { -1. } else { 1. };
+            point[axis] = normal[axis] * self.half_extents[axis];
+            (
+                point,
+                normal,
+                radius + self.half_extents[axis] - local[axis].abs(),
+            )
+        };
+        Ok(Some(BoxSphereContact {
+            point: add(self.position, self.rotation.rotate_vector(point)),
+            normal: self.rotation.rotate_vector(normal),
+            penetration,
+        }))
+    }
+
+    /// Test all face and edge separating axes. Touching boxes have zero penetration.
+    pub fn overlap(&self, other: &Self) -> Option<BoxContact> {
+        let a = self.axes();
+        let b = other.axes();
+        let delta = sub(self.position, other.position);
+        let mut best = BoxContact {
+            normal: [0.; 3],
+            penetration: f32::INFINITY,
+        };
+        for raw in a
+            .into_iter()
+            .chain(b)
+            .chain(a.into_iter().flat_map(|x| b.map(|y| cross(x, y))))
+        {
+            let length = dot(raw, raw).sqrt();
+            if length < 1e-6 {
+                continue;
+            }
+            let axis = scale(raw, 1. / length);
+            let separation = dot(delta, axis);
+            let depth = self.radius_on(axis, a) + other.radius_on(axis, b) - separation.abs();
+            if depth < -1e-6 {
+                return None;
+            }
+            if depth < best.penetration {
+                best = BoxContact {
+                    normal: scale(axis, if separation < 0. { -1. } else { 1. }),
+                    penetration: depth.max(0.),
+                };
+            }
+        }
+        Some(best)
+    }
+
+    /// Cast a ray in world space. An origin inside the box returns distance zero.
+    pub fn raycast(
+        &self,
+        origin: V,
+        direction: V,
+        max_distance: f32,
+    ) -> Result<Option<BoxRayHit>, String> {
+        if !bounded(origin, 1e6) || !(0. ..=1e6).contains(&max_distance) {
+            return Err("Invalid box ray".into());
+        }
+        let direction = unit(direction)?;
+        let inverse = self.rotation.inverse();
+        let origin = inverse.rotate_vector(sub(origin, self.position));
+        let local = inverse.rotate_vector(direction);
+        let mut near: f32 = 0.;
+        let mut far = max_distance;
+        let mut normal = scale(direction, -1.);
+        for i in 0..3 {
+            if local[i].abs() < 1e-8 {
+                if origin[i].abs() > self.half_extents[i] {
+                    return Ok(None);
+                }
+                continue;
+            }
+            let a = (-self.half_extents[i] - origin[i]) / local[i];
+            let b = (self.half_extents[i] - origin[i]) / local[i];
+            if a.min(b) > near {
+                near = a.min(b);
+                let mut n = [0.; 3];
+                n[i] = -local[i].signum();
+                normal = self.rotation.rotate_vector(n);
+            }
+            far = far.min(a.max(b));
+            if near > far {
+                return Ok(None);
+            }
+        }
+        Ok(Some(BoxRayHit {
+            distance: near,
+            normal,
+        }))
+    }
+
+    /// Resolve a frictionless impulse at a caller-supplied contact point.
+    /// Returns false when the bodies are already separating. No position correction is applied.
+    pub fn resolve_contact(
+        &mut self,
+        other: &mut Self,
+        point: V,
+        normal: V,
+        restitution: f32,
+    ) -> Result<bool, String> {
+        self.resolve_contact_with_friction(other, point, normal, restitution, 0.)
+    }
+
+    /// Resolve a single contact with Coulomb friction. The normal points toward self.
+    pub fn resolve_contact_with_friction(
+        &mut self,
+        other: &mut Self,
+        point: V,
+        normal: V,
+        restitution: f32,
+        friction: f32,
+    ) -> Result<bool, String> {
+        if !bounded(point, 1e6)
+            || !(0. ..=1.).contains(&restitution)
+            || !(0. ..=2.).contains(&friction)
+        {
+            return Err("Invalid rigid contact".into());
+        }
+        let n = unit(normal)?;
+        let ra = sub(point, self.position);
+        let rb = sub(point, other.position);
+        let va = add(self.velocity, cross(self.angular_velocity(), ra));
+        let vb = add(other.velocity, cross(other.angular_velocity(), rb));
+        let inward = dot(sub(va, vb), n);
+        if inward >= 0. {
+            return Ok(false);
+        }
+        let ca = cross(ra, n);
+        let cb = cross(rb, n);
+        let effective = 1. / self.mass
+            + 1. / other.mass
+            + dot(ca, self.inertia_world(ca, true, self.rotation))
+            + dot(cb, other.inertia_world(cb, true, other.rotation));
+        let impulse = scale(n, -(1. + restitution) * inward / effective);
+        let mut a = self.clone();
+        let mut b = other.clone();
+        a.apply_impulse_at(point, impulse)?;
+        b.apply_impulse_at(point, scale(impulse, -1.))?;
+        let relative = sub(
+            add(a.velocity, cross(a.angular_velocity(), ra)),
+            add(b.velocity, cross(b.angular_velocity(), rb)),
+        );
+        let tangent = sub(relative, scale(n, dot(relative, n)));
+        let speed = dot(tangent, tangent).sqrt();
+        if friction > 0. && speed > 1e-6 {
+            let t = scale(tangent, 1. / speed);
+            let ta = cross(ra, t);
+            let tb = cross(rb, t);
+            let effective_t = 1. / a.mass
+                + 1. / b.mass
+                + dot(ta, a.inertia_world(ta, true, a.rotation))
+                + dot(tb, b.inertia_world(tb, true, b.rotation));
+            let magnitude = (speed / effective_t).min(friction * dot(impulse, n));
+            let friction_impulse = scale(t, -magnitude);
+            a.apply_impulse_at(point, friction_impulse)?;
+            b.apply_impulse_at(point, scale(friction_impulse, -1.))?;
+        }
+        *self = a;
+        *other = b;
+        Ok(true)
+    }
+
+    /// Resolve a contact against an immovable surface with Coulomb friction.
+    /// The normal points from the surface toward this box.
+    pub fn resolve_static_contact(
+        &mut self,
+        point: V,
+        normal: V,
+        restitution: f32,
+        friction: f32,
+    ) -> Result<bool, String> {
+        if !bounded(point, 1e6)
+            || !(0. ..=1.).contains(&restitution)
+            || !(0. ..=2.).contains(&friction)
+        {
+            return Err("Invalid static contact".into());
+        }
+        let n = unit(normal)?;
+        let r = sub(point, self.position);
+        let contact_velocity = |body: &Self| add(body.velocity, cross(body.angular_velocity(), r));
+        let effective_mass = |body: &Self, axis: V| {
+            let angular = cross(r, axis);
+            1. / body.mass + dot(angular, body.inertia_world(angular, true, body.rotation))
+        };
+        let inward = dot(contact_velocity(self), n);
+        if inward >= 0. {
+            return Ok(false);
+        }
+        let normal_impulse = -(1. + restitution) * inward / effective_mass(self, n);
+        let mut next = self.clone();
+        next.apply_impulse_at(point, scale(n, normal_impulse))?;
+        let v = contact_velocity(&next);
+        let tangent = sub(v, scale(n, dot(v, n)));
+        let speed = dot(tangent, tangent).sqrt();
+        if speed > 1e-6 {
+            let t = scale(tangent, 1. / speed);
+            let impulse = (speed / effective_mass(&next, t)).min(friction * normal_impulse);
+            next.apply_impulse_at(point, scale(t, -impulse))?;
+        }
+        *self = next;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: V, b: V, tolerance: f32) {
+        assert!(bounded(sub(a, b), tolerance), "{a:?} != {b:?}");
+    }
+
+    fn body(position: V, extents: V) -> RigidBox {
+        RigidBox::new(position, extents, 3., Rotation::default()).unwrap()
+    }
+
+    #[test]
+    fn inertia_and_offset_impulses_respect_orientation() {
+        let rotation = Rotation::from_scaled_axis([0., 0., std::f32::consts::FRAC_PI_2]).unwrap();
+        let mut b = RigidBox::new([0.; 3], [1., 2., 3.], 3., rotation).unwrap();
+        b.set_angular_velocity([1., 2., 3.]).unwrap();
+        close(b.angular_velocity(), [1., 2., 3.], 1e-5);
+        b.set_angular_velocity([0.; 3]).unwrap();
+        b.apply_impulse_at([0., 1., 0.], [3., 0., 0.]).unwrap();
+        close(b.velocity(), [1., 0., 0.], 1e-5);
+        close(b.angular_momentum(), [0., 0., -3.], 1e-5);
+        close(b.angular_velocity(), [0., 0., -0.6], 1e-5);
+    }
+
+    #[test]
+    fn free_rotation_preserves_world_momentum_and_normalizes_pose() {
+        let mut b = body([0.; 3], [1., 2., 3.]);
+        b.set_velocity([1., 0., 0.]).unwrap();
+        b.set_angular_velocity([1., 2., 3.]).unwrap();
+        let momentum = b.angular_momentum();
+        let energy = dot(momentum, b.angular_velocity()) * 0.5;
+        for _ in 0..1000 {
+            b.advance(0.001).unwrap();
+        }
+        close(b.position(), [1., 0., 0.], 2e-5);
+        close(b.angular_momentum(), momentum, 0.);
+        assert!((dot(momentum, b.angular_velocity()) * 0.5 - energy).abs() < 0.002);
+        let q = b.rotation().xyzw();
+        assert!((q.iter().map(|v| v * v).sum::<f32>() - 1.).abs() < 1e-5);
+    }
+
+    #[test]
+    fn rotated_bounds_overlap_and_rays_follow_box_axes() {
+        let rotation = Rotation::from_scaled_axis([0., 0., std::f32::consts::FRAC_PI_2]).unwrap();
+        let a = RigidBox::new([0.; 3], [2., 0.5, 0.5], 1., rotation).unwrap();
+        let (min, max) = a.bounds();
+        close(min, [-0.5, -2., -0.5], 1e-5);
+        close(max, [0.5, 2., 0.5], 1e-5);
+        let b = body([0., 2.25, 0.], [0.5; 3]);
+        let hit = a.overlap(&b).unwrap();
+        close(hit.normal, [0., -1., 0.], 1e-5);
+        assert!((hit.penetration - 0.25).abs() < 1e-5);
+        assert!(a.overlap(&body([2., 0., 0.], [0.5; 3])).is_none());
+        let ray = a.raycast([3., 0., 0.], [-2., 0., 0.], 5.).unwrap().unwrap();
+        assert!((ray.distance - 2.5).abs() < 1e-5);
+        close(ray.normal, [1., 0., 0.], 1e-5);
+        assert!(a.raycast([3., 0., 0.], [1., 0., 0.], 5.).unwrap().is_none());
+        assert_eq!(
+            a.raycast([0.; 3], [1., 0., 0.], 5.)
+                .unwrap()
+                .unwrap()
+                .distance,
+            0.
+        );
+    }
+
+    #[test]
+    fn edge_axes_reject_boxes_that_overlap_on_all_face_axes() {
+        let rotation = Rotation::from_scaled_axis([0.7, 0.9, 0.4]).unwrap();
+        let a = body([0.; 3], [2., 0.25, 0.25]);
+        let mut found = false;
+        for y in 1..20 {
+            for z in 1..20 {
+                let b = RigidBox::new(
+                    [0., y as f32 * 0.1, z as f32 * 0.1],
+                    [2., 0.25, 0.25],
+                    3.,
+                    rotation,
+                )
+                .unwrap();
+                let delta = sub(a.position, b.position);
+                let face_overlap = a.axes().into_iter().chain(b.axes()).all(|axis| {
+                    dot(delta, axis).abs()
+                        <= a.radius_on(axis, a.axes()) + b.radius_on(axis, b.axes())
+                });
+                if face_overlap && a.overlap(&b).is_none() {
+                    assert!(b.overlap(&a).is_none());
+                    found = true;
+                }
+            }
+        }
+        assert!(found, "fixture must exercise an edge separating axis");
+    }
+
+    #[test]
+    fn contact_impulses_conserve_linear_and_angular_momentum() {
+        let mut a = body([-1., 0., 0.], [1.; 3]);
+        let mut b = body([1., 0., 0.], [1.; 3]);
+        a.set_velocity([2., 0., 0.]).unwrap();
+        b.set_velocity([-1., 0., 0.]).unwrap();
+        let point = [0., 0.5, 0.];
+        let total = |a: &RigidBox, b: &RigidBox| {
+            add(
+                add(
+                    a.angular_momentum(),
+                    cross(a.position(), scale(a.velocity(), a.mass)),
+                ),
+                add(
+                    b.angular_momentum(),
+                    cross(b.position(), scale(b.velocity(), b.mass)),
+                ),
+            )
+        };
+        let before = total(&a, &b);
+        assert!(a.resolve_contact(&mut b, point, [-1., 0., 0.], 1.).unwrap());
+        close(total(&a, &b), before, 1e-5);
+        close(add(a.velocity(), b.velocity()), [1., 0., 0.], 1e-5);
+        assert!(a.angular_velocity()[2].abs() > 0.);
+        assert!(!a.resolve_contact(&mut b, point, [-1., 0., 0.], 1.).unwrap());
+    }
+
+    #[test]
+    fn invalid_updates_leave_body_unchanged() {
+        let mut a = body([0.; 3], [1.; 3]);
+        let before = a.clone();
+        assert!(a.set_velocity([f32::NAN, 0., 0.]).is_err());
+        assert!(a.set_angular_velocity([1001., 0., 0.]).is_err());
+        assert!(a
+            .apply_impulse_at([0.; 3], [f32::INFINITY, 0., 0.])
+            .is_err());
+        assert!(a.advance(-1.).is_err());
+        assert!(a.raycast([0.; 3], [0.; 3], 1.).is_err());
+        assert_eq!(a, before);
+        assert!(RigidBox::new([0.; 3], [0.; 3], 1., Rotation::default()).is_err());
+    }
+
+    #[test]
+    fn sphere_contacts_cover_faces_corners_and_interior() {
+        let rotation = Rotation::from_scaled_axis([0., 0., std::f32::consts::FRAC_PI_2]).unwrap();
+        let b = RigidBox::new([1., 0., 0.], [2., 0.5, 0.5], 1., rotation).unwrap();
+        close(b.closest_point([3., 0., 0.]).unwrap(), [1.5, 0., 0.], 1e-5);
+        let face = b.sphere_contact([2., 0., 0.], 0.75).unwrap().unwrap();
+        close(face.normal, [1., 0., 0.], 1e-5);
+        assert!((face.penetration - 0.25).abs() < 1e-5);
+        let inside = b.sphere_contact([1., 0., 0.], 0.25).unwrap().unwrap();
+        assert!((inside.penetration - 0.75).abs() < 1e-5);
+        assert!(b.sphere_contact([5., 5., 0.], 1.).unwrap().is_none());
+        assert!(b.sphere_contact([2., 3., 0.], 1.2).unwrap().is_some());
+        assert!(b.sphere_contact([0.; 3], f32::NAN).is_err());
+    }
+
+    #[test]
+    fn static_contact_applies_friction_and_angular_impulse() {
+        let mut b = body([0., 1., 0.], [1.; 3]);
+        b.set_velocity([2., -3., 0.]).unwrap();
+        assert!(b
+            .resolve_static_contact([0., 0., 0.], [0., 1., 0.], 0., 0.5)
+            .unwrap());
+        assert!(b.velocity()[0] < 2.);
+        assert!(b.angular_velocity()[2].abs() > 0.);
+        let before = b.angular_momentum();
+        b.apply_angular_impulse([1., 0., 0.]).unwrap();
+        close(b.angular_momentum(), add(before, [1., 0., 0.]), 1e-5);
+        let before = b.clone();
+        assert!(b.resolve_static_contact([0.; 3], [0.; 3], 0., 0.).is_err());
+        assert_eq!(b, before);
+    }
+
+    #[test]
+    fn dynamic_friction_dissipates_energy_and_preserves_momentum() {
+        let mut a = body([-1., 0., 0.], [1.; 3]);
+        let mut b = body([1., 0., 0.], [1.; 3]);
+        a.set_velocity([1., 2., 0.]).unwrap();
+        b.set_velocity([-1., -2., 0.]).unwrap();
+        let energy = |b: &RigidBox| {
+            0.5 * (b.mass * dot(b.velocity(), b.velocity())
+                + dot(b.angular_momentum(), b.angular_velocity()))
+        };
+        let before = energy(&a) + energy(&b);
+        assert!(a
+            .resolve_contact_with_friction(&mut b, [0.; 3], [-1., 0., 0.], 1., 0.5)
+            .unwrap());
+        close(add(a.velocity(), b.velocity()), [0.; 3], 1e-5);
+        assert!(energy(&a) + energy(&b) < before);
+        assert!(a.angular_momentum()[2].abs() > 0.);
+        let original = (a.clone(), b.clone());
+        assert!(a
+            .resolve_contact_with_friction(&mut b, [0.; 3], [1., 0., 0.], 0., f32::NAN)
+            .is_err());
+        assert_eq!((a, b), original);
+    }
+}
