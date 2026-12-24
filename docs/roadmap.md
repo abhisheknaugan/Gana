@@ -697,5 +697,8 @@ Prefab capture, placement and sync now retain editable terrain fields. Conflicti
 fields with the same mesh ID are rejected without changing the destination.
 
 Standalone terrain documents can be saved, loaded and added to a scene with
-mesh identity validation. Scene references to external terrain and direct
-streaming of these documents remain open.
+mesh identity validation. Opt-in scene bundles store terrain documents beside
+a version 54 manifest, with bounded loading and fingerprint checks. The bundle
+CLI packs, checks and unpacks scenes without overwriting outputs. Headless runs
+accept bundle directories and match inline scene results in the integration test.
+Direct editor support and streaming terrain documents remain open.

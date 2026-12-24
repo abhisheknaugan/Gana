@@ -2058,12 +2058,28 @@ terrain editable after placement and after saving or applying prefab overrides.
 Standalone `gana-terrain 1` documents store a heightfield and its mesh identity.
 The reader limits input to 8 MiB and verifies the regenerated mesh. The scene
 API can add a loaded terrain asset, sharing identical fields and rejecting
-conflicts. Scene saves still embed terrain records. External references and
-streaming these documents directly remain future work.
+conflicts. Normal scene saves still embed terrain records. Direct streaming of
+these documents remains future work.
 
 Use `gana_terrain_extract SCENE MESH_ID OUTPUT` to extract a terrain from a
 saved scene. The command creates a new document only and leaves the scene
 unchanged. The scene inspector lists terrain mesh IDs.
+
+Opt-in scene bundles use a version 54 manifest with external terrain documents.
+Normal scene saves still use version 53. `save_bundle` creates a new directory
+and writes the manifest after its terrain files. `load_bundle` derives filenames
+from numeric IDs and document fingerprints, rejects non-regular files and checks
+the fingerprints and regenerated mesh IDs. Fingerprints detect accidental changes
+and do not provide cryptographic authentication.
+The manifest remains limited to 32 MiB. External terrain documents have an
+8 MiB per-file limit, a 512 MiB combined limit and a 4,194,304-sample budget.
+The headless runtime accepts a bundle directory in place of a scene file.
+The editor does not yet open bundles directly.
+
+Use `cargo run -p gana_runtime --bin gana_scene_bundle -- pack SCENE NEW_DIRECTORY`
+to create a bundle. Use `check DIRECTORY` to validate it or
+`unpack DIRECTORY NEW_SCENE` to write an ordinary scene if it fits the scene cap.
+The commands never overwrite existing output.
 
 Run `cargo run --release -p gana_core --example terrain_scene_save_bench` for
 synthetic save and load timings. One Windows release run with a 257 by 257 field
