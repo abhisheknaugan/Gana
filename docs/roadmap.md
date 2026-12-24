@@ -575,3 +575,6 @@ edge-to-edge features. Continuous response remains open.
 
 Free-motion sweep queries can also return a representative contact point for
 future response. The discrete world still does not use continuous response.
+
+World sweep contacts can now return a point for the earliest hit. A thin-wall
+test exercises manual impulse response at that contact.

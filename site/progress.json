@@ -3063,6 +3063,16 @@
             "evidence": "crates/gana_runtime/src/rigid_box.rs#rotating_sweep_contact_uses_the_midpoint_trajectory"
           },
           {
+            "name": "Return the earliest world sweep contact point",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#world_free_motion_sweep_uses_stable_body_order"
+          },
+          {
+            "name": "Resolve a swept fast box against a thin wall in a test harness",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#sweep_contact_can_resolve_a_fast_box_against_a_thin_wall"
+          },
+          {
             "name": "Handle parallel and degenerate segment witnesses",
             "status": "done",
             "evidence": "crates/gana_runtime/src/rigid_box.rs#segment_witnesses_handle_parallel_crossing_and_degenerate_edges"

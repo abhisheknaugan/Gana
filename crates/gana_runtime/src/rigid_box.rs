@@ -157,6 +157,12 @@ pub struct WorldBoxMotionHit {
     pub hit: BoxMotionHit,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldBoxMotionContact {
+    pub body: u64,
+    pub contact: BoxMotionContact,
+}
+
 /// Contact with a sphere. The normal points outward from the box toward the sphere.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxSphereContact {
@@ -1326,6 +1332,27 @@ impl RigidBoxWorld {
         Ok(best)
     }
 
+    /// Return the earliest free-motion hit and its representative point.
+    /// Equal-time results are ordered by body ID.
+    pub fn sweep_free_motion_contact(
+        &self,
+        id: u64,
+        duration: f32,
+    ) -> Result<Option<WorldBoxMotionContact>, String> {
+        let Some(hit) = self.sweep_free_motion(id, duration)? else {
+            return Ok(None);
+        };
+        let body = self.body(id).ok_or("Missing rigid world body")?;
+        let other = self.body(hit.body).ok_or("Missing rigid world body")?;
+        let contact = body
+            .sweep_free_motion_contact(other, duration)?
+            .ok_or("Missing rigid world contact")?;
+        Ok(Some(WorldBoxMotionContact {
+            body: hit.body,
+            contact,
+        }))
+    }
+
     /// Sweep a sphere against the boxes, ignoring initial penetrations.
     /// Equal-time hits are resolved by the lowest body ID.
     pub fn sweep_sphere_translation(
@@ -1979,6 +2006,26 @@ mod tests {
     }
 
     #[test]
+    fn sweep_contact_can_resolve_a_fast_box_against_a_thin_wall() {
+        let mut moving = body([-5., 0., 0.], [0.25; 3]);
+        let wall = body([0.; 3], [0.05, 4., 4.]);
+        moving.set_velocity([100., 0., 0.]).unwrap();
+        let contact = moving
+            .sweep_free_motion_contact(&wall, 0.1)
+            .unwrap()
+            .unwrap();
+        assert!(contact.hit.time > 0. && contact.hit.time < 0.1);
+        moving.advance(contact.hit.time).unwrap();
+        assert!(moving
+            .resolve_static_contact(contact.point, contact.hit.normal, 1., 0.)
+            .unwrap());
+        moving.advance(0.1 - contact.hit.time).unwrap();
+        assert!(moving.position()[0] < -5.);
+        assert!(moving.velocity()[0] < -99.);
+        close(moving.angular_velocity(), [0.; 3], 0.001);
+    }
+
+    #[test]
     fn world_free_motion_sweep_uses_stable_body_order() {
         let mut world = RigidBoxWorld::default();
         let mut moving = RigidBox::new([0.; 3], [0.5; 3], 1., Rotation::default()).unwrap();
@@ -1991,7 +2038,12 @@ mod tests {
         let hit = world.sweep_free_motion(5, 1.).unwrap().unwrap();
         assert_eq!(hit.body, 2);
         assert!((hit.hit.time - 0.5).abs() < 1e-4);
+        let contact = world.sweep_free_motion_contact(5, 1.).unwrap().unwrap();
+        assert_eq!(contact.body, 2);
+        assert_eq!(contact.contact.hit, hit.hit);
+        close(contact.contact.point, [2.5, 0., 0.], 0.001);
         assert!(world.sweep_free_motion(99, 1.).is_err());
+        assert!(world.sweep_free_motion_contact(99, 1.).is_err());
         assert!(world.sweep_free_motion(5, f32::INFINITY).is_err());
     }
 

@@ -1874,3 +1874,7 @@ queries and do not change the discrete solver.
 Free-motion sweep contacts can include a representative world-space point.
 Face contacts use a clipped patch centroid when available, with closest
 witnesses as a fallback. These estimates do not apply impulses.
+
+World contact queries select the earliest hit and return its representative
+point. A test harness uses this point to resolve a fast box against a thin wall.
+The world step remains discrete and does not automatically use this response.
