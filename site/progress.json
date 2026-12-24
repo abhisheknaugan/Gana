@@ -3360,6 +3360,11 @@
             "evidence": "crates/gana_runtime/src/rigid_box.rs#world_capsule_sweep_respects_exclusion_and_membership"
           },
           {
+            "name": "Return ordered filtered sphere and capsule sweep hits",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#capsule_all_orders_hits_and_filters_membership"
+          },
+          {
             "name": "Sweep spheres against scaled static mesh edges",
             "status": "done",
             "evidence": "crates/gana_runtime/src/mesh_collision.rs#sphere_cast_uses_world_radius_on_scaled_mesh_edges"

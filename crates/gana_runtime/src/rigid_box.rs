@@ -1862,6 +1862,46 @@ impl RigidBoxWorld {
         self.sweep_capsule_with_mask(start, end, velocity, radius, duration, exclude, Some(mask))
     }
 
+    /// Return all capsule hits ordered by time, then body ID.
+    /// A missing mask includes all body memberships.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sweep_capsule_all(
+        &self,
+        start: V,
+        end: V,
+        velocity: V,
+        radius: f32,
+        duration: f32,
+        exclude: Option<u64>,
+        mask: Option<u32>,
+    ) -> Result<Vec<WorldCapsuleSweepHit>, String> {
+        if !bounded(start, 1e6)
+            || !bounded(end, 1e6)
+            || !bounded(velocity, 1e4)
+            || !(0.001..=1000.).contains(&radius)
+            || !(0. ..=1.).contains(&duration)
+        {
+            return Err("Invalid world capsule sweep".into());
+        }
+        let mut hits = Vec::new();
+        for entry in &self.bodies {
+            if Some(entry.id) == exclude || mask.is_some_and(|m| entry.filter.membership & m == 0) {
+                continue;
+            }
+            if let Some(hit) = entry
+                .body
+                .sweep_capsule_translation(start, end, velocity, radius, duration)?
+            {
+                hits.push(WorldCapsuleSweepHit {
+                    body: entry.id,
+                    hit,
+                });
+            }
+        }
+        hits.sort_by(|a, b| a.hit.time.total_cmp(&b.hit.time).then(a.body.cmp(&b.body)));
+        Ok(hits)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn sweep_capsule_with_mask(
         &self,
@@ -1925,6 +1965,42 @@ impl RigidBoxWorld {
         mask: u32,
     ) -> Result<Option<WorldSphereSweepHit>, String> {
         self.sweep_sphere_with_mask(center, velocity, radius, duration, exclude, Some(mask))
+    }
+
+    /// Return all sphere hits ordered by time, then body ID.
+    pub fn sweep_sphere_all(
+        &self,
+        center: V,
+        velocity: V,
+        radius: f32,
+        duration: f32,
+        exclude: Option<u64>,
+        mask: Option<u32>,
+    ) -> Result<Vec<WorldSphereSweepHit>, String> {
+        if !bounded(center, 1e6)
+            || !bounded(velocity, 1e4)
+            || !(0.001..=1000.).contains(&radius)
+            || !(0. ..=1.).contains(&duration)
+        {
+            return Err("Invalid world sphere sweep".into());
+        }
+        let mut hits = Vec::new();
+        for entry in &self.bodies {
+            if Some(entry.id) == exclude || mask.is_some_and(|m| entry.filter.membership & m == 0) {
+                continue;
+            }
+            if let Some(hit) = entry
+                .body
+                .sweep_sphere_translation(center, velocity, radius, duration)?
+            {
+                hits.push(WorldSphereSweepHit {
+                    body: entry.id,
+                    hit,
+                });
+            }
+        }
+        hits.sort_by(|a, b| a.hit.time.total_cmp(&b.hit.time).then(a.body.cmp(&b.body)));
+        Ok(hits)
     }
 
     fn sweep_sphere_with_mask(
@@ -3345,6 +3421,65 @@ mod tests {
         assert_eq!(hit.body, 1);
         assert!(RigidBoxWorld::default()
             .sweep_capsule_filtered(args.0, args.1, args.2, f32::NAN, 1., None, 0)
+            .is_err());
+    }
+
+    #[test]
+    fn capsule_all_orders_hits_and_filters_membership() {
+        let mut world = RigidBoxWorld::default();
+        for (id, x) in [(4, 0.), (2, 3.), (1, 0.), (3, -3.)] {
+            world
+                .insert(
+                    id,
+                    body([x, 0., 0.], [1.; 3]),
+                    true,
+                    RigidBoxMaterial::default(),
+                )
+                .unwrap();
+        }
+        world
+            .set_collision_filter(
+                2,
+                RigidCollisionFilter {
+                    membership: 2,
+                    mask: u32::MAX,
+                },
+            )
+            .unwrap();
+        let query = |exclude, mask| {
+            world
+                .sweep_capsule_all(
+                    [7., -2., 0.],
+                    [7., 2., 0.],
+                    [-15., 0., 0.],
+                    0.5,
+                    1.,
+                    exclude,
+                    mask,
+                )
+                .unwrap()
+                .into_iter()
+                .map(|h| h.body)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(query(None, None), vec![2, 1, 4, 3]);
+        assert_eq!(query(Some(1), Some(1)), vec![4, 3]);
+        let spheres = world
+            .sweep_sphere_all([7., 0., 0.], [-15., 0., 0.], 0.5, 1., None, None)
+            .unwrap();
+        assert_eq!(
+            spheres.iter().map(|h| h.body).collect::<Vec<_>>(),
+            vec![2, 1, 4, 3]
+        );
+        let filtered = world
+            .sweep_sphere_all([7., 0., 0.], [-15., 0., 0.], 0.5, 1., Some(1), Some(1))
+            .unwrap();
+        assert_eq!(
+            filtered.iter().map(|h| h.body).collect::<Vec<_>>(),
+            vec![4, 3]
+        );
+        assert!(world
+            .sweep_capsule_all([0.; 3], [0.; 3], [0.; 3], 0.5, f32::NAN, None, None)
             .is_err());
     }
 
