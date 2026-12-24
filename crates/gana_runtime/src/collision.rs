@@ -301,6 +301,14 @@ pub struct TriggerEvent {
     pub entered: bool,
 }
 
+/// The interval during which a swept box intersects a trigger, in fractions of its displacement.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TriggerSweepHit {
+    pub trigger: u64,
+    pub enter: f32,
+    pub exit: f32,
+}
+
 #[derive(Clone)]
 struct Shape {
     spec: BoxCollider,
@@ -443,6 +451,87 @@ impl CollisionWorld {
         }
     }
     /// Trigger volumes overlapping a world-aligned box.
+    pub(crate) fn has_triggers(&self) -> bool {
+        self.shapes.iter().any(|shape| shape.spec.trigger)
+    }
+
+    /// Return trigger intersection intervals along a straight world-space box movement.
+    pub fn sweep_triggers(
+        &self,
+        center: V,
+        half: V,
+        displacement: V,
+        exclude: Option<u64>,
+    ) -> Result<Vec<TriggerSweepHit>, String> {
+        if !center.iter().chain(&displacement).all(|v| v.is_finite())
+            || half.iter().any(|v| !(0.001..=1000.).contains(v))
+        {
+            return Err("Invalid trigger sweep".into());
+        }
+        let end = std::array::from_fn::<_, 3, _>(|i| center[i] + displacement[i]);
+        let bounds = [
+            std::array::from_fn(|i| center[i].min(end[i]) - half[i]),
+            std::array::from_fn(|i| center[i].max(end[i]) + half[i]),
+        ];
+        if !bounds.iter().flatten().all(|v| v.is_finite()) {
+            return Err("Trigger sweep bounds overflow".into());
+        }
+        let basis = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        let mut hits = Vec::new();
+        for shape in self.candidates(bounds) {
+            if !shape.spec.trigger || exclude == Some(shape.spec.object) {
+                continue;
+            }
+            let e = shape.edges;
+            let faces = [cross(e[1], e[2]), cross(e[2], e[0]), cross(e[0], e[1])];
+            let axes = basis
+                .into_iter()
+                .chain(faces)
+                .chain(basis.into_iter().flat_map(|a| e.map(|b| cross(a, b))));
+            let delta = sub(center, shape.world.translation);
+            let (mut enter, mut exit) = (0f32, 1f32);
+            let mut valid = true;
+            for axis in axes {
+                let length = dot(axis, axis).sqrt();
+                if length < 1e-8 {
+                    continue;
+                }
+                let axis = axis.map(|v| v / length);
+                let radius: f32 = (0..3).map(|i| half[i] * axis[i].abs()).sum::<f32>()
+                    + e.into_iter().map(|v| dot(v, axis).abs()).sum::<f32>();
+                let offset = dot(delta, axis);
+                let speed = dot(displacement, axis);
+                if speed.abs() < 1e-8 {
+                    if offset.abs() > radius {
+                        valid = false;
+                        break;
+                    }
+                } else {
+                    let a = (-radius - offset) / speed;
+                    let b = (radius - offset) / speed;
+                    enter = enter.max(a.min(b));
+                    exit = exit.min(a.max(b));
+                    if enter > exit {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            if valid {
+                hits.push(TriggerSweepHit {
+                    trigger: shape.spec.object,
+                    enter,
+                    exit,
+                });
+                if hits.len() > 65_536 {
+                    return Err("Too many swept triggers".into());
+                }
+            }
+        }
+        hits.sort_by(|a, b| a.enter.total_cmp(&b.enter).then(a.trigger.cmp(&b.trigger)));
+        Ok(hits)
+    }
+
     pub(crate) fn trigger_overlaps_box(
         &self,
         center: V,
@@ -1094,6 +1183,104 @@ mod tests {
         );
         assert!(world.sync(&scene, &[specs[0], specs[0]]).is_err());
         assert!(world.raycast([0.; 3], [0.; 3], 1., true, None).is_err());
+    }
+
+    #[test]
+    #[ignore = "manual release benchmark"]
+    fn trigger_sweep_benchmark() {
+        use std::hint::black_box;
+        let mut scene = Scene::default();
+        let mut specs = Vec::new();
+        for i in 0..1024 {
+            let id = i + 1;
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Zone {id}"),
+                transform: Transform {
+                    position: [(i % 32) as f32 * 3., 0., (i / 32) as f32 * 3.],
+                    ..Default::default()
+                },
+            });
+            specs.push(BoxCollider {
+                object: id,
+                half_extents: [0.5; 3],
+                trigger: true,
+                body: None,
+            });
+        }
+        let mut world = CollisionWorld::default();
+        world.sync(&scene, &specs).unwrap();
+        for (label, delta) in [("short", [2., 0., 0.]), ("diagonal", [90., 0., 90.])] {
+            let start = std::time::Instant::now();
+            for _ in 0..1000 {
+                black_box(
+                    world
+                        .sweep_triggers(black_box([-1., 0., -1.]), [0.25; 3], delta, None)
+                        .unwrap(),
+                );
+            }
+            println!(
+                "{label}: {:.3} ms/query for 1024 triggers",
+                start.elapsed().as_secs_f64()
+            );
+        }
+    }
+
+    #[test]
+    fn trigger_sweeps_report_ordered_intervals_for_transformed_volumes() {
+        let mut scene = scene();
+        scene.objects[0].transform.rotation[1] = 45.;
+        let mut world = CollisionWorld::default();
+        world
+            .sync(
+                &scene,
+                &[
+                    BoxCollider {
+                        object: 1,
+                        half_extents: [1., 1., 0.25],
+                        trigger: true,
+                        body: None,
+                    },
+                    BoxCollider {
+                        object: 2,
+                        half_extents: [0.25; 3],
+                        trigger: true,
+                        body: None,
+                    },
+                    BoxCollider {
+                        object: 3,
+                        half_extents: [0.5; 3],
+                        trigger: false,
+                        body: None,
+                    },
+                ],
+            )
+            .unwrap();
+        let hits = world
+            .sweep_triggers([-3., 0., 0.], [0.1; 3], [6., 0., 0.], None)
+            .unwrap();
+        assert_eq!(
+            hits.iter().map(|h| h.trigger).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert!(hits[0].enter < 0.5 && hits[0].exit > 0.5);
+        assert!(hits[1].enter > 0.6 && hits[1].exit < 1.);
+        assert_eq!(
+            world
+                .sweep_triggers([-3., 0., 0.], [0.1; 3], [6., 0., 0.], Some(1))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(world
+            .sweep_triggers([0.; 3], [0.; 3], [1.; 3], None)
+            .is_err());
+        assert!(world
+            .sweep_triggers([0.; 3], [0.1; 3], [f32::NAN; 3], None)
+            .is_err());
     }
 
     #[test]

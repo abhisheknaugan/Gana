@@ -164,6 +164,7 @@ pub use cinematic::{CameraInterpolation, CameraKey, CameraSequence, CinematicPos
 pub use clock::{FixedClock, StepPlan};
 pub use collision::{
     BoxCastHit, BoxCollider, BoxOverlap, ColliderHit, CollisionWorld, SphereCastHit, TriggerEvent,
+    TriggerSweepHit,
 };
 pub use crash_report::{install_crash_report_hook, write_crash_report};
 pub use diagnostics::{Diagnostic, DiagnosticLog, Severity};
