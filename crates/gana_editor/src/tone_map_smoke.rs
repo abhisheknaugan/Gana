@@ -255,10 +255,28 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
         (width - 2, height - 2),
         (pixel_x, pixel_y),
     ];
-    for (hdr, exposure, encode_srgb) in cases {
+    let quadrants = [
+        [0.15_f32, 0.03, 0.02],
+        [0.03_f32, 0.15, 0.02],
+        [0.02_f32, 0.03, 0.15],
+        [1.4_f32, 0.65, 0.2],
+    ];
+    for (case_index, (hdr, exposure, encode_srgb)) in cases.into_iter().enumerate() {
         target.begin()?;
-        let clear = [hdr[0], hdr[1], hdr[2], 1.0];
-        unsafe { clear_buffer(0x1800, 0, clear.as_ptr()) };
+        if case_index == 0 {
+            unsafe { crate::native::glEnable(0x0c11) };
+            for (index, rgb) in quadrants.into_iter().enumerate() {
+                let color = [rgb[0], rgb[1], rgb[2], 1.0];
+                unsafe {
+                    crate::native::glScissor((index % 2) as i32 * 4, (index / 2) as i32 * 4, 4, 4);
+                    clear_buffer(0x1800, 0, color.as_ptr());
+                }
+            }
+            unsafe { crate::native::glDisable(0x0c11) };
+        } else {
+            let clear = [hdr[0], hdr[1], hdr[2], 1.0];
+            unsafe { clear_buffer(0x1800, 0, clear.as_ptr()) };
+        }
         target.end([width as u32, height as u32])?;
         let tone = ToneMapper::new(exposure)?;
         unsafe {
@@ -295,31 +313,50 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
             crate::native::glDisable(0x0c11);
         }
         unsafe { glFinish() };
-        let mut pixels = Vec::with_capacity(sample_points.len());
-        for (x, y) in sample_points {
+        let point_count = if case_index == 0 {
+            4
+        } else {
+            sample_points.len()
+        };
+        let mut pixels = Vec::with_capacity(point_count);
+        for &(x, y) in sample_points.iter().take(point_count) {
             let mut pixel = [0_u8; 4];
             unsafe {
                 glReadPixels(x, y, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
             }
             pixels.push(pixel);
         }
-        let expected = if encode_srgb {
-            tone.map_srgb(hdr)?
+        let colors = if case_index == 0 {
+            quadrants.to_vec()
         } else {
-            tone.map_linear(hdr)?
+            vec![hdr; point_count]
         };
+        let expected: Vec<[f32; 3]> = colors
+            .into_iter()
+            .map(|color| {
+                if encode_srgb {
+                    tone.map_srgb(color)
+                } else {
+                    tone.map_linear(color)
+                }
+            })
+            .collect::<Result<_, _>>()?;
         let error = unsafe { glGetError() };
-        let matches = pixels.iter().all(|pixel| {
-            pixel[..3]
-                .iter()
-                .zip(expected)
-                .all(|(actual, reference)| actual.abs_diff(expected_byte(reference)) <= 3)
-                && pixel[3] == 255
-        });
-        let pixel = pixels[4];
+        let matched = pixels
+            .iter()
+            .zip(&expected)
+            .filter(|(pixel, expected)| {
+                pixel[..3]
+                    .iter()
+                    .zip(*expected)
+                    .all(|(actual, reference)| actual.abs_diff(expected_byte(*reference)) <= 3)
+                    && pixel[3] == 255
+            })
+            .count();
+        let matches = matched == point_count;
+        let pixel = pixels.last().copied().unwrap_or_default();
         println!(
-            "Runtime GPU tone-map -- exposure {exposure:+.1} EV, sRGB encoding {encode_srgb}, 5/5 coverage pixels, center {pixel:?}, expected {:?}, GL error 0x{error:04x}",
-            [expected[0], expected[1], expected[2], 1.0].map(expected_byte)
+            "Runtime GPU tone-map -- exposure {exposure:+.1} EV, sRGB encoding {encode_srgb}, {matched}/{point_count} spatial pixels, sample {pixel:?}, GL error 0x{error:04x}"
         );
         if error != 0 || !matches || !restored {
             return Err("Runtime GPU tone-map output or GL state differs from reference".into());
