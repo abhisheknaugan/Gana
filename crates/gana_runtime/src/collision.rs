@@ -392,13 +392,58 @@ impl Shape {
 }
 
 /// Static boxes and trigger overlap tracking. Call sync after scene transforms change.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CollisionWorld {
     shapes: Vec<Shape>,
     overlaps: HashSet<(u64, u64)>,
 }
 
 impl CollisionWorld {
+    /// Shift cached collider geometry into a new local origin frame. Trigger
+    /// overlap history is retained, so a shift does not synthesize events.
+    pub fn shift_origin(&mut self, delta: V) -> Result<(), String> {
+        if !delta.iter().all(|v| v.is_finite()) {
+            return Err("Invalid collision origin shift".into());
+        }
+        let mut shapes = self.shapes.clone();
+        for shape in &mut shapes {
+            (shape.world, shape.inverse) =
+                crate::spatial_origin::shifted_transform(shape.world, delta)?;
+            shape.bounds = crate::spatial_origin::shifted_bounds(shape.bounds, delta)?;
+            if !shape
+                .bounds
+                .iter()
+                .flatten()
+                .chain(&shape.world.translation)
+                .all(|v| v.is_finite())
+            {
+                return Err("Collision origin shift overflowed".into());
+            }
+        }
+        shapes.sort_by(|a, b| {
+            a.bounds[0][0]
+                .total_cmp(&b.bounds[0][0])
+                .then(a.spec.object.cmp(&b.spec.object))
+        });
+        self.shapes = shapes;
+        Ok(())
+    }
+
+    /// Shift this collision cache and its origin frame together.
+    pub fn rebase_origin(
+        &mut self,
+        origin: &mut gana_core::WorldOrigin,
+        observer: [f64; 3],
+    ) -> Result<Option<V>, String> {
+        let mut next = *origin;
+        let Some(delta) = next.rebase_exact(observer)? else {
+            return Ok(None);
+        };
+        self.shift_origin(delta)?;
+        *origin = next;
+        Ok(Some(delta))
+    }
+
     /// Build a shared start-of-tick broad phase for character boxes.
     pub(crate) fn player_queries<'a>(
         players: impl Iterator<Item = (u64, &'a crate::Character)>,
@@ -1116,6 +1161,62 @@ mod tests {
             });
         }
         scene
+    }
+
+    #[test]
+    fn collision_rebase_preserves_queries_and_trigger_history() {
+        let mut scene = scene();
+        scene.objects[0].transform.scale = [2., 1., 0.75];
+        scene.objects[0].transform.rotation[1] = 30.;
+        let specs = [
+            BoxCollider {
+                object: 1,
+                half_extents: [1.; 3],
+                trigger: true,
+                body: None,
+            },
+            BoxCollider {
+                object: 2,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: None,
+            },
+            BoxCollider {
+                object: 3,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: None,
+            },
+        ];
+        let mut world = CollisionWorld::default();
+        world.sync(&scene, &specs).unwrap();
+        let history = world.overlaps.clone();
+        let ray = world
+            .raycast([8., 0., -4.], [0., 0., 1.], 10., false, None)
+            .unwrap()
+            .unwrap();
+        let mut origin = gana_core::WorldOrigin::new(1024., 2048.).unwrap();
+        let shift = world
+            .rebase_origin(&mut origin, [5000., 0., 0.])
+            .unwrap()
+            .unwrap();
+        let moved = world
+            .raycast(sub([8., 0., -4.], shift), [0., 0., 1.], 10., false, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ray.object, moved.object);
+        assert!((ray.distance - moved.distance).abs() < 1e-4);
+        assert_eq!(ray.normal, moved.normal);
+        assert_eq!(world.overlaps, history);
+        let before = origin;
+        assert!(world.shift_origin([f32::NAN, 0., 0.]).is_err());
+        assert_eq!(origin, before);
+        assert_eq!(
+            world
+                .raycast(sub([8., 0., -4.], shift), [0., 0., 1.], 10., false, None)
+                .unwrap(),
+            Some(moved)
+        );
     }
 
     #[test]

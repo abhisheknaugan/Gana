@@ -20,6 +20,29 @@ pub struct TerrainCollision {
 }
 
 impl TerrainCollision {
+    /// Shift terrain transforms and bounds while retaining heightfield storage.
+    pub fn shift_origin(&mut self, delta: [f32; 3]) -> Result<(), String> {
+        if !delta.iter().all(|v| v.is_finite()) {
+            return Err("Invalid terrain origin shift".into());
+        }
+        let shifted = self
+            .terrain
+            .iter()
+            .map(|terrain| {
+                let (world, inverse) =
+                    crate::spatial_origin::shifted_transform(terrain.world, delta)?;
+                let bounds = crate::spatial_origin::shifted_bounds(terrain.bounds, delta)?;
+                Ok((world, inverse, bounds))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        for (terrain, (world, inverse, bounds)) in self.terrain.iter_mut().zip(shifted) {
+            terrain.world = world;
+            terrain.inverse = inverse;
+            terrain.bounds = bounds;
+        }
+        Ok(())
+    }
+
     /// Sweep a world-axis-aligned box against the actual transformed terrain triangles.
     /// Initial overlap is reported only for motion into the shallowest contact axis.
     pub fn cast_box(
@@ -519,6 +542,84 @@ impl TerrainCollision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collision_caches_rebase_together_without_rebuilding_geometry() {
+        let scene = collision_scene(
+            HeightField::flat(5, 5, 1., 0.).unwrap(),
+            Transform {
+                position: [1., 2., 3.],
+                scale: [2., 1., 1.],
+                ..Default::default()
+            },
+        );
+        let mut boxes = crate::CollisionWorld::default();
+        boxes
+            .sync(
+                &scene,
+                &[gana_core::BoxCollider {
+                    object: 1,
+                    half_extents: [0.5; 3],
+                    trigger: true,
+                    body: None,
+                }],
+            )
+            .unwrap();
+        let mut meshes = crate::MeshCollision::from_scene(&scene, &[1]).unwrap();
+        let mut terrain = TerrainCollision::new(&scene).unwrap();
+        let ray = [1.2, 6., 3.1];
+        let direction = [0., -1., 0.];
+        let before_box = boxes
+            .raycast(ray, direction, 10., true, None)
+            .unwrap()
+            .unwrap();
+        let before_mesh = meshes.raycast(ray, direction, 10., None).unwrap().unwrap();
+        let before_terrain = terrain.raycast(ray, direction, 10., None).unwrap().unwrap();
+        let mut invalid = gana_core::WorldOrigin::new(0.1, 1.).unwrap();
+        assert!(crate::rebase_collision_caches(
+            &mut invalid,
+            [2.1, 0., 0.],
+            &mut boxes,
+            &mut meshes,
+            &mut terrain
+        )
+        .is_err());
+        assert_eq!(invalid.position(), [0.; 3]);
+        let mut origin = gana_core::WorldOrigin::new(1024., 2048.).unwrap();
+        let shift = crate::rebase_collision_caches(
+            &mut origin,
+            [5000., 0., 0.],
+            &mut boxes,
+            &mut meshes,
+            &mut terrain,
+        )
+        .unwrap()
+        .unwrap();
+        let local = std::array::from_fn(|i| ray[i] - shift[i]);
+        let after_box = boxes
+            .raycast(local, direction, 10., true, None)
+            .unwrap()
+            .unwrap();
+        let after_mesh = meshes
+            .raycast(local, direction, 10., None)
+            .unwrap()
+            .unwrap();
+        let after_terrain = terrain
+            .raycast(local, direction, 10., None)
+            .unwrap()
+            .unwrap();
+        for (a, b) in [
+            (before_box, after_box),
+            (before_mesh, after_mesh),
+            (before_terrain, after_terrain),
+        ] {
+            assert_eq!(a.object, b.object);
+            assert!((a.distance - b.distance).abs() < 0.001);
+            for i in 0..3 {
+                assert!((a.position[i] - (b.position[i] + shift[i])).abs() < 0.001);
+            }
+        }
+    }
     use gana_core::{MeshAsset, SceneObject, TerrainAsset, Transform};
 
     fn collision_scene(field: HeightField, transform: Transform) -> Scene {

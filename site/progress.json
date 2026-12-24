@@ -3730,6 +3730,16 @@
             "evidence": "crates/gana_core/src/world_origin.rs#local_bounds_round_outward_after_rebasing"
           },
           {
+            "name": "Rebase box, mesh and terrain collision caches together",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#collision_caches_rebase_together_without_rebuilding_geometry"
+          },
+          {
+            "name": "Preserve collision trigger history across origin shifts",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/collision.rs#collision_rebase_preserves_queries_and_trigger_history"
+          },
+          {
             "name": "Update streamed world budgets from local observers",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_runtime.rs#decoded_memory_budget_evicts_far_cells_and_rejects_oversized_cells"

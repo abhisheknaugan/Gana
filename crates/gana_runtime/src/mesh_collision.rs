@@ -270,6 +270,7 @@ impl Tree {
     }
 }
 
+#[derive(Clone)]
 struct Instance {
     object: u64,
     world: Affine,
@@ -278,12 +279,26 @@ struct Instance {
     tree: Arc<Tree>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct MeshCollision {
     instances: Vec<Instance>,
 }
 
 impl MeshCollision {
+    /// Shift instance transforms without rebuilding shared local triangle trees.
+    pub fn shift_origin(&mut self, delta: V) -> Result<(), String> {
+        if !delta.iter().all(|v| v.is_finite()) {
+            return Err("Invalid mesh origin shift".into());
+        }
+        let mut instances = self.instances.clone();
+        for instance in &mut instances {
+            (instance.world, instance.inverse) =
+                crate::spatial_origin::shifted_transform(instance.world, delta)?;
+        }
+        self.instances = instances;
+        Ok(())
+    }
+
     /// Build collision only for explicitly selected static mesh objects.
     pub fn from_scene(scene: &Scene, objects: &[u64]) -> Result<Self, String> {
         let transforms = scene.world_transforms()?;

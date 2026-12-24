@@ -1980,6 +1980,10 @@ The streaming planner and streamed world accept local observers paired with a
 single `WorldOrigin` frame. They convert to global XZ before budget selection
 and cell planning. Rebasing does not change global cell IDs or pending tickets.
 This adapter does not rebase scene, physics or rendering state.
+The collision-cache rebase API shifts box, mesh and terrain query transforms
+together with an exact origin frame. It preserves trigger history, shares mesh
+trees and retains terrain heightfields. The caller must shift other session
+state separately before using the new frame.
 WorldOrigin also offers an exact local-shift check and accepts local observers.
 The rigid preview uses the same check before changing its bodies and history.
 Local cell bounds round outward when converting to f32, preserving conservative

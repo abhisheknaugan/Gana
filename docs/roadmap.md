@@ -96,6 +96,8 @@ selection and unloading on subsequent updates.
 Streaming accepts local observers in a supplied world-origin frame. Global cell
 IDs and pending tickets remain stable across changes to that frame. Coordinated
 rebasing of all runtime systems remains open.
+Box, mesh and terrain collision caches can now shift together with an exact
+origin frame. Character, scene and rendering state still require coordination.
 
 Streaming exposes per-cell budget exclusions with known required bytes and
 remaining serialized or decoded budgets. Unknown decoded sizes require a load.
