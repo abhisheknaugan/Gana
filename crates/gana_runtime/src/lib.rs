@@ -276,7 +276,8 @@ pub use rigid_box::{
     WorldSphereSweepHit,
 };
 pub use rigid_box::{
-    RigidContactTracker, RigidContactTransition, RigidKineticEnergy, RigidStepStats,
+    RigidCollisionFilter, RigidContactTracker, RigidContactTransition, RigidKineticEnergy,
+    RigidStepStats,
 };
 pub use root_motion::{root_motion, RootMotion};
 pub use route_navigation::RouteNavigator;

@@ -633,3 +633,6 @@ An acceptance test reloads a serialized scene and compares rigid previews after
 The experimental rigid preview queues world-space forces and torques until the
 next successful simulation tick. Step counters expose candidate pairs and solver
 work. Neither capability changes the default play solver.
+
+Experimental rigid collision masks filter solver pairs and contact snapshots.
+Filtered ray and sphere queries select body membership independently of pair masks.

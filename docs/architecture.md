@@ -12,6 +12,8 @@ modifications. Forces accumulate until the next successful nonzero simulation
 step and are applied across its substeps. A frame without a fixed tick leaves
 them queued. Continuous forces must be submitted again for each tick.
 Optional step counters report broad-phase candidates and repeated contact solves.
+Experimental rigid bodies also have symmetric collision masks. Explicit filtered
+ray and sphere queries select membership groups independently of pair masks.
 
 | Area | Responsibilities |
 | --- | --- |

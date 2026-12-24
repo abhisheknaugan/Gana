@@ -145,6 +145,29 @@ pub struct RigidStepStats {
     pub contact_point_solves: usize,
 }
 
+/// Collision groups for solid rigid-body pairs. Both masks must accept the
+/// other body's membership for the solver and contact snapshots to include it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RigidCollisionFilter {
+    pub membership: u32,
+    pub mask: u32,
+}
+
+impl Default for RigidCollisionFilter {
+    fn default() -> Self {
+        Self {
+            membership: u32::MAX,
+            mask: u32::MAX,
+        }
+    }
+}
+
+impl RigidCollisionFilter {
+    fn allows(self, other: Self) -> bool {
+        self.membership & other.mask != 0 && other.membership & self.mask != 0
+    }
+}
+
 impl RigidKineticEnergy {
     pub fn total(self) -> f64 {
         self.linear + self.angular
@@ -1261,6 +1284,7 @@ struct WorldBody {
     body: RigidBox,
     material: RigidBoxMaterial,
     fixed: bool,
+    filter: RigidCollisionFilter,
     force: V,
     torque: V,
 }
@@ -1302,6 +1326,8 @@ impl RigidBoxWorld {
         for entry in &self.bodies {
             bytes(&mut hash, &entry.id.to_le_bytes());
             bytes(&mut hash, &[u8::from(entry.fixed)]);
+            bytes(&mut hash, &entry.filter.membership.to_le_bytes());
+            bytes(&mut hash, &entry.filter.mask.to_le_bytes());
             floats(&mut hash, entry.force);
             floats(&mut hash, entry.torque);
             let body = &entry.body;
@@ -1356,6 +1382,7 @@ impl RigidBoxWorld {
                         body,
                         fixed,
                         material,
+                        filter: RigidCollisionFilter::default(),
                         force: [0.; 3],
                         torque: [0.; 3],
                     },
@@ -1370,6 +1397,21 @@ impl RigidBoxWorld {
             .binary_search_by_key(&id, |b| b.id)
             .ok()
             .map(|i| &self.bodies[i].body)
+    }
+
+    /// Set pair filtering for fixed or dynamic bodies. Explicit spatial queries
+    /// remain unfiltered and use their existing exclusion argument.
+    pub fn set_collision_filter(
+        &mut self,
+        id: u64,
+        filter: RigidCollisionFilter,
+    ) -> Result<(), String> {
+        let index = self
+            .bodies
+            .binary_search_by_key(&id, |b| b.id)
+            .map_err(|_| "Missing rigid world body")?;
+        self.bodies[index].filter = filter;
+        Ok(())
     }
 
     /// Sum kinetic energy of dynamic bodies only.
@@ -1415,13 +1457,37 @@ impl RigidBoxWorld {
         max_distance: f32,
         exclude: Option<u64>,
     ) -> Result<Option<WorldBoxRayHit>, String> {
+        self.raycast_with_mask(origin, direction, max_distance, exclude, None)
+    }
+
+    /// Query bodies whose membership intersects the mask. Pair collision masks
+    /// do not affect spatial queries.
+    pub fn raycast_filtered(
+        &self,
+        origin: V,
+        direction: V,
+        max_distance: f32,
+        exclude: Option<u64>,
+        mask: u32,
+    ) -> Result<Option<WorldBoxRayHit>, String> {
+        self.raycast_with_mask(origin, direction, max_distance, exclude, Some(mask))
+    }
+
+    fn raycast_with_mask(
+        &self,
+        origin: V,
+        direction: V,
+        max_distance: f32,
+        exclude: Option<u64>,
+        mask: Option<u32>,
+    ) -> Result<Option<WorldBoxRayHit>, String> {
         if !bounded(origin, 1e6) || !(0. ..=1e6).contains(&max_distance) {
             return Err("Invalid world ray".into());
         }
         let direction = unit(direction)?;
         let mut best: Option<WorldBoxRayHit> = None;
         for entry in &self.bodies {
-            if Some(entry.id) == exclude {
+            if Some(entry.id) == exclude || mask.is_some_and(|m| entry.filter.membership & m == 0) {
                 continue;
             }
             if let Some(hit) = entry.body.raycast(origin, direction, max_distance)? {
@@ -1555,12 +1621,33 @@ impl RigidBoxWorld {
         radius: f32,
         exclude: Option<u64>,
     ) -> Result<Vec<(u64, BoxSphereContact)>, String> {
+        self.sphere_contacts_with_mask(center, radius, exclude, None)
+    }
+
+    /// Query sphere overlaps against bodies with matching membership.
+    pub fn sphere_contacts_filtered(
+        &self,
+        center: V,
+        radius: f32,
+        exclude: Option<u64>,
+        mask: u32,
+    ) -> Result<Vec<(u64, BoxSphereContact)>, String> {
+        self.sphere_contacts_with_mask(center, radius, exclude, Some(mask))
+    }
+
+    fn sphere_contacts_with_mask(
+        &self,
+        center: V,
+        radius: f32,
+        exclude: Option<u64>,
+        mask: Option<u32>,
+    ) -> Result<Vec<(u64, BoxSphereContact)>, String> {
         if !bounded(center, 1e6) || !(0.001..=1000.).contains(&radius) {
             return Err("Invalid world sphere".into());
         }
         let mut hits = Vec::new();
         for entry in &self.bodies {
-            if Some(entry.id) != exclude {
+            if Some(entry.id) != exclude && mask.is_none_or(|m| entry.filter.membership & m != 0) {
                 if let Some(contact) = entry.body.sphere_contact(center, radius)? {
                     hits.push((entry.id, contact));
                 }
@@ -1691,6 +1778,7 @@ impl RigidBoxWorld {
                     break;
                 }
                 if !(self.bodies[a].fixed && self.bodies[b].fixed)
+                    && self.bodies[a].filter.allows(self.bodies[b].filter)
                     && (1..3).all(|i| {
                         bounds[a].0[i] <= bounds[b].1[i] && bounds[b].0[i] <= bounds[a].1[i]
                     })
@@ -1808,6 +1896,88 @@ impl RigidBoxWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collision_filters_require_both_masks_and_leave_queries_available() {
+        let mut world = RigidBoxWorld::default();
+        world.set_gravity([0.; 3]).unwrap();
+        let body = RigidBox::new([0.; 3], [1.; 3], 3., Rotation::default()).unwrap();
+        world
+            .insert(1, body.clone(), false, RigidBoxMaterial::default())
+            .unwrap();
+        world
+            .insert(2, body, true, RigidBoxMaterial::default())
+            .unwrap();
+        let mut tracker = RigidContactTracker::default();
+        assert_eq!(
+            tracker.sample(&world),
+            vec![RigidContactTransition::Began(1, 2)]
+        );
+        world
+            .set_collision_filter(
+                1,
+                RigidCollisionFilter {
+                    membership: 1,
+                    mask: 2,
+                },
+            )
+            .unwrap();
+        world
+            .set_collision_filter(
+                2,
+                RigidCollisionFilter {
+                    membership: 2,
+                    mask: 4,
+                },
+            )
+            .unwrap();
+        assert!(world.contacts().is_empty());
+        assert_eq!(
+            tracker.sample(&world),
+            vec![RigidContactTransition::Ended(1, 2)]
+        );
+        assert_eq!(world.step_with_stats(0.001).unwrap().candidate_pairs, 0);
+        assert_eq!(
+            world
+                .raycast([-3., 0., 0.], [1., 0., 0.], 10., None)
+                .unwrap()
+                .unwrap()
+                .body,
+            1
+        );
+        assert_eq!(
+            world
+                .raycast_filtered([-3., 0., 0.], [1., 0., 0.], 10., None, 2)
+                .unwrap()
+                .unwrap()
+                .body,
+            2
+        );
+        assert!(world
+            .raycast_filtered([-3., 0., 0.], [1., 0., 0.], 10., None, 0)
+            .unwrap()
+            .is_none());
+        let hits = world
+            .sphere_contacts_filtered([0.; 3], 0.5, None, 2)
+            .unwrap();
+        assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), vec![2]);
+        world
+            .set_collision_filter(
+                2,
+                RigidCollisionFilter {
+                    membership: 2,
+                    mask: 1,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            tracker.sample(&world),
+            vec![RigidContactTransition::Began(1, 2)]
+        );
+        assert!(world
+            .set_collision_filter(99, RigidCollisionFilter::default())
+            .is_err());
+    }
 
     #[test]
     fn step_stats_count_candidates_and_solver_work() {

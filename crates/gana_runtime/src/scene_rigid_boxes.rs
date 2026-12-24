@@ -1,6 +1,9 @@
 //! Opt-in adapter for testing the discrete rigid-box world with scene colliders.
 
-use crate::{FixedClock, RigidBox, RigidBoxMaterial, RigidBoxWorld, RigidStepStats, StepPlan};
+use crate::{
+    FixedClock, RigidBox, RigidBoxMaterial, RigidBoxWorld, RigidCollisionFilter, RigidStepStats,
+    StepPlan,
+};
 use gana_core::{Affine, JointPose, Rotation, Scene, Transform};
 use std::collections::{BTreeMap, HashMap};
 
@@ -161,6 +164,15 @@ impl SceneRigidBoxes {
 
     pub fn clear_forces(&mut self, id: u64) -> Result<(), String> {
         self.world.clear_forces(id)
+    }
+
+    /// Change solid pair filtering for a preview collider, including fixed ones.
+    pub fn set_collision_filter(
+        &mut self,
+        id: u64,
+        filter: RigidCollisionFilter,
+    ) -> Result<(), String> {
+        self.world.set_collision_filter(id, filter)
     }
 
     /// Return a dynamic root's simulated transform with its authored scale.
