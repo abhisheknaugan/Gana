@@ -78,6 +78,11 @@ class ProjectTests(unittest.TestCase):
             self.assertFalse(valid_package_name(name), name)
         self.assertTrue(valid_package_name("my_game_2"))
 
+    def test_package_names_reject_windows_device_names(self):
+        for name in ("con", "prn", "aux", "nul", "com1", "lpt9"):
+            self.assertFalse(valid_package_name(name), name)
+        self.assertTrue(valid_package_name("com10_game"))
+
     def test_localized_ui_template_connects_scene_graph_and_catalog(self):
         engine = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as root:

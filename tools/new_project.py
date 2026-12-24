@@ -14,7 +14,8 @@ try typeof unsized virtual yield
 
 def valid_package_name(name):
     return (isinstance(name, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name) is not None
-            and name not in RUST_KEYWORDS and name != "self")
+            and name not in RUST_KEYWORDS
+            and re.fullmatch(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])", name) is None)
 
 
 TEMPLATES = {
@@ -86,7 +87,7 @@ TEMPLATE_DESCRIPTIONS = {
 def project_files(name: str, engine: Path, template: str) -> dict[str, str]:
     """Render project files without modifying the destination."""
     if not valid_package_name(name):
-        raise ValueError("Use a lowercase Rust package name that is not a keyword")
+        raise ValueError("Use a lowercase Rust package name without keywords or Windows device names")
     if template not in TEMPLATES:
         raise ValueError("Unknown project template")
     engine = engine.resolve()
