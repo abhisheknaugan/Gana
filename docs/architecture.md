@@ -1905,3 +1905,5 @@ Texture fitting uses the same area filtering as mip generation, with
 linear-light color, linear data or normalized normal-map handling. An opt-in
 terrain import API fits images to the existing layer limit. Strict import
 continues to reject oversized layers.
+The asset library also provides a lossless RGBA PNG encoder using the vendored
+zlib implementation. It preserves alpha and writes checked PNG chunks.

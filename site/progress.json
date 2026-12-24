@@ -888,6 +888,11 @@
             "evidence": "crates/gana_assets/src/bmp.rs#fitted_terrain_import_is_explicit_and_preserves_source"
           },
           {
+            "name": "Encode lossless RGBA PNG textures with verified checksums",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/png.rs#encoded_rgba_png_round_trips_and_checks_crc"
+          },
+          {
             "name": "Import mixed texture formats through OBJ materials and cache",
             "status": "done",
             "evidence": "crates/gana_assets/src/obj.rs#mixed_texture_formats_round_trip_and_invalidate_obj_cache"

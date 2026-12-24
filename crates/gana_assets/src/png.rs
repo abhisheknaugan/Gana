@@ -18,6 +18,34 @@ fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
+/// Encode a validated RGBA8 texture as a non-interlaced PNG.
+pub(super) fn encode(texture: &Texture) -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(tag);
+        out.extend_from_slice(data);
+        let checksum = crc32(&out[start..]);
+        out.extend_from_slice(&checksum.to_be_bytes());
+    }
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut header = Vec::with_capacity(13);
+    header.extend_from_slice(&texture.width().to_be_bytes());
+    header.extend_from_slice(&texture.height().to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &header);
+    let row = texture.width() as usize * 4;
+    let mut scanlines = Vec::with_capacity(texture.pixels().len() + texture.height() as usize);
+    for pixels in texture.pixels().chunks_exact(row) {
+        scanlines.push(0);
+        scanlines.extend_from_slice(pixels);
+    }
+    let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&scanlines, 6);
+    chunk(&mut out, b"IDAT", &compressed);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let (a, b, c) = (i32::from(a), i32::from(b), i32::from(c));
     let p = a + b - c;
@@ -371,6 +399,17 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
 mod tests {
     use super::*;
     use miniz_oxide::deflate::compress_to_vec_zlib;
+
+    #[test]
+    fn encoded_rgba_png_round_trips_and_checks_crc() {
+        let texture = Texture::new(3, 2, (0..24).map(|i| (i * 11) as u8).collect()).unwrap();
+        let bytes = encode(&texture);
+        assert_eq!(decode(&bytes).unwrap(), texture);
+        assert_eq!(crate::encode_png_texture(&texture), bytes);
+        let mut corrupt = bytes;
+        corrupt[20] ^= 1;
+        assert!(decode(&corrupt).is_err());
+    }
 
     fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
         out.extend((data.len() as u32).to_be_bytes());

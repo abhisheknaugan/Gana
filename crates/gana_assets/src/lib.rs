@@ -46,6 +46,11 @@ pub fn import_texture(path: &Path) -> Result<Texture, String> {
     decode_texture(path, &read_file(path, 8 * 1024 * 1024)?)
 }
 
+/// Encode an RGBA8 texture as a lossless PNG in memory.
+pub fn encode_png_texture(texture: &Texture) -> Vec<u8> {
+    png::encode(texture)
+}
+
 /// Import a bounded image for use as a terrain layer.
 pub fn import_terrain_texture(path: &Path) -> Result<Texture, String> {
     let texture = import_texture(path)?;

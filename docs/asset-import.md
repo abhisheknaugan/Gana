@@ -6,6 +6,8 @@ Terrain layer images currently have a 256 by 256 pixel limit. The strict
 aspect ratio to integer pixel dimensions. Callers select color, data or normal
 filtering through `TextureUsage`. The source file is unchanged. General image
 decoder limits still apply. The editor's existing import behavior is unchanged.
+The asset library can encode a decoded texture as a lossless RGBA PNG with
+`encode_png_texture`.
 
 Click Import in the Scene panel or press Ctrl+I. Choose a glTF, GLB or OBJ file. The editor adds a static mesh instance and opens the Assets list. Click an asset to place another instance. Use F to focus the selection.
 
