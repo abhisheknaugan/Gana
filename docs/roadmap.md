@@ -715,3 +715,7 @@ remains open.
 Bundle inventory now reports retained terrain revisions without deleting files.
 The lit vegetation path culls transformed bounds before GPU submission. GPU
 vegetation culling and per-document terrain streaming remain open.
+Bundle terrain references can now be snapshotted and individual documents read
+and validated on demand. Budgeted staging can assemble a complete scene without
+rereading its terrain documents. Incremental runtime installation and eviction
+of individual terrain documents remain open.

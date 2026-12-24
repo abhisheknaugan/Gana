@@ -2120,6 +2120,23 @@ the same CPU frustum preparation API.
 Vegetation LOD selection first rejects resident chunks beyond all observers.
 `visible_with_stats` reports rejected chunks and remaining instance tests.
 
+`BundleTerrainReader` snapshots the current terrain references and their serialized
+sizes. It validates and decodes individual documents on demand, returning actual
+read sizes for budget reconciliation. Readers keep using the captured revisions
+after a bundle update. `WorldCellStore::terrain_reader` exposes this access for
+bundled cells. The terrain extraction CLI accepts bundle directories. The normal
+world loader still installs complete scenes, so incremental terrain residency
+and scheduling remain open.
+
+`BundleSceneLoad` stages verified terrain documents under per-step document and
+byte limits. A failed step leaves its staging state unchanged. Once complete,
+`finish` assembles and validates the captured manifest using the staged assets.
+The steps perform synchronous IO and belong on a worker when used during play.
+`gana_scene_bundle check-staged DIRECTORY MAX_DOCUMENTS MAX_BYTES` exercises
+this path. A budget smaller than the next document reports the required size.
+`WorldCellStore::bundle_load` exposes staging for bundled cells. The final scene
+still owns all decoded terrain; this does not yet provide partial residency.
+
 Use `cargo run -p gana_runtime --bin gana_world_export -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE --terrain-bundles`
 to export a world with bundled terrain cells. Omit the flag to use inline cells.
 The exporter requires a new output directory.
