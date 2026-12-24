@@ -1,7 +1,7 @@
 use crate::{
     BoxCollider, ConnectionKey, Delivery, MultiplayerWorld, PlayerCommand, PlayerId,
-    PlayerSnapshot, RemotePlayerBatch, RemotePlayerSample, RemoteRosterEvent, ServerPeers,
-    SessionEvent, SessionSettings, WorldStep, MAX_REMOTE_SAMPLES,
+    PlayerRespawnEvent, PlayerSnapshot, RemotePlayerBatch, RemotePlayerSample, RemoteRosterEvent,
+    ServerPeers, SessionEvent, SessionSettings, WorldStep, MAX_REMOTE_SAMPLES,
 };
 use gana_core::Scene;
 use std::{
@@ -19,6 +19,7 @@ pub struct MultiplayerPoll {
 pub struct MultiplayerTick {
     pub world: WorldStep,
     pub dropped_snapshots: usize,
+    pub pending_respawn_notices: usize,
 }
 
 pub struct ServerAdvance {
@@ -70,6 +71,8 @@ pub struct MultiplayerServer {
     connections: BTreeMap<PlayerId, ConnectionKey>,
     latest: BTreeMap<PlayerId, PlayerSnapshot>,
     rosters: BTreeMap<PlayerId, BTreeSet<PlayerId>>,
+    respawns: BTreeSet<PlayerId>,
+    respawn_notices: BTreeMap<(PlayerId, PlayerId), PlayerRespawnEvent>,
 }
 impl MultiplayerServer {
     pub fn bind(
@@ -85,6 +88,8 @@ impl MultiplayerServer {
             connections: BTreeMap::new(),
             latest: BTreeMap::new(),
             rosters: BTreeMap::new(),
+            respawns: BTreeSet::new(),
+            respawn_notices: BTreeMap::new(),
         })
     }
     pub fn local_addr(&self) -> Result<SocketAddr, String> {
@@ -111,12 +116,51 @@ impl MultiplayerServer {
         self.latest.remove(&player);
         self.rosters.remove(&player);
         self.world.leave(player);
+        self.forget_respawn(player);
         Ok(event)
+    }
+
+    fn forget_respawn(&mut self, player: PlayerId) {
+        self.respawns.remove(&player);
+        self.respawn_notices
+            .retain(|(recipient, target), _| *recipient != player && *target != player);
     }
 
     /// Enable start-of-tick character collision boxes in the shared world.
     pub fn set_player_collisions(&mut self, enabled: bool) {
         self.world.set_player_collisions(enabled);
+    }
+
+    /// Respawn in the authoritative world. Reliable notices are queued after
+    /// the next tick for the player and currently interested peers.
+    pub fn respawn_player(&mut self, player: PlayerId, position: [f32; 3]) -> Result<(), String> {
+        self.world.respawn(player, position)?;
+        self.latest.remove(&player);
+        self.respawns.insert(player);
+        Ok(())
+    }
+
+    fn flush_respawn_notices(&mut self) -> Result<(), String> {
+        let mut delivered = Vec::new();
+        for (&(recipient, player), event) in &self.respawn_notices {
+            let key = self.connections.get(&recipient).copied();
+            let interested = recipient == player
+                || self
+                    .rosters
+                    .get(&recipient)
+                    .is_some_and(|r| r.contains(&player));
+            let Some(key) = key.filter(|_| interested) else {
+                delivered.push((recipient, player));
+                continue;
+            };
+            if self.peers.queue_reliable(key, &event.encode()?).is_ok() {
+                delivered.push((recipient, player));
+            }
+        }
+        for key in delivered {
+            self.respawn_notices.remove(&key);
+        }
+        Ok(())
     }
 
     /// Call after authenticating the identity and verifying the address.
@@ -162,6 +206,7 @@ impl MultiplayerServer {
                     self.rosters.remove(&id);
                     self.latest.remove(&id);
                     self.world.leave(id);
+                    self.forget_respawn(id);
                 }
                 _ => {}
             }
@@ -192,6 +237,20 @@ impl MultiplayerServer {
     pub fn tick(&mut self) -> Result<MultiplayerTick, String> {
         let world = self.world.tick()?;
         self.latest = world.players.iter().copied().collect();
+        for player in std::mem::take(&mut self.respawns) {
+            if let Some(&snapshot) = self.latest.get(&player) {
+                let event = PlayerRespawnEvent { player, snapshot };
+                if self.connections.contains_key(&player) {
+                    self.respawn_notices.insert((player, player), event);
+                }
+                for (&recipient, roster) in &self.rosters {
+                    if recipient != player && roster.contains(&player) {
+                        self.respawn_notices.insert((recipient, player), event);
+                    }
+                }
+            }
+        }
+        self.flush_respawn_notices()?;
         let mut dropped_snapshots = 0;
         for (id, snapshot) in &world.players {
             if let Some(&key) = self.connections.get(id) {
@@ -207,6 +266,7 @@ impl MultiplayerServer {
         Ok(MultiplayerTick {
             world,
             dropped_snapshots,
+            pending_respawn_notices: self.respawn_notices.len(),
         })
     }
 
@@ -296,6 +356,59 @@ mod tests {
     use super::*;
     use crate::{DatagramPeer, DatagramSocket, InputFrame, NetworkInput, PlayerSnapshot};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn respawn_notice_retries_when_reliable_queue_is_full() {
+        let mut server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &Scene::default(),
+            &[],
+            SessionSettings::default(),
+            3,
+        )
+        .unwrap();
+        let socket = DatagramSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let key = match server
+            .admit_authenticated(1, socket.local_addr().unwrap(), 10, [0.; 3], 0.)
+            .unwrap()
+        {
+            SessionEvent::Joined(key) => key,
+            _ => panic!("expected new player"),
+        };
+        let mut filled = 0;
+        while server.peers.queue_reliable(key, b"test").is_ok() {
+            filled += 1;
+            assert!(filled < 4096);
+        }
+        assert!(filled > 0);
+        server.respawn_player(key.player, [20., 0., 0.]).unwrap();
+        assert_eq!(server.tick().unwrap().pending_respawn_notices, 1);
+        let mut peer = DatagramPeer::new(10).unwrap();
+        let mut buffer = [0u8; 2048];
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(5);
+        let mut notice = None;
+        while notice.is_none() {
+            assert!(Instant::now() < deadline);
+            let now = start.elapsed().as_secs_f64();
+            server.poll(now).unwrap();
+            while let Some((size, _)) = socket.receive(&mut buffer).unwrap() {
+                for delivery in peer.receive(&buffer[..size], now).unwrap() {
+                    if let Delivery::Reliable(data) = delivery {
+                        if data.starts_with(b"GPE1") {
+                            notice = Some(PlayerRespawnEvent::decode(&data).unwrap());
+                        }
+                    }
+                }
+            }
+            while let Some(packet) = peer.poll_send(now).unwrap() {
+                socket.send(&packet, server.local_addr().unwrap()).unwrap();
+            }
+            server.tick().unwrap();
+            std::thread::yield_now();
+        }
+        assert_eq!(notice.unwrap().snapshot.position[0], 20.);
+    }
 
     #[test]
     fn invalid_spawn_does_not_reserve_a_peer() {

@@ -3,6 +3,37 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_REMOTE_SAMPLES: usize = 40;
 
+/// Reliable notification that a player's movement history has a discontinuity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerRespawnEvent {
+    pub player: PlayerId,
+    pub snapshot: PlayerSnapshot,
+}
+
+impl PlayerRespawnEvent {
+    pub fn encode(self) -> Result<Vec<u8>, String> {
+        if self.player.0 == 0 {
+            return Err("Invalid respawn player".into());
+        }
+        let mut bytes = b"GPE1".to_vec();
+        bytes.extend(self.player.0.to_le_bytes());
+        bytes.extend(self.snapshot.encode()?);
+        Ok(bytes)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() != 49 || &bytes[..4] != b"GPE1" {
+            return Err("Invalid respawn packet".into());
+        }
+        let event = Self {
+            player: PlayerId(u64::from_le_bytes(bytes[4..12].try_into().unwrap())),
+            snapshot: PlayerSnapshot::decode(&bytes[12..])?,
+        };
+        event.encode()?;
+        Ok(event)
+    }
+}
+
 /// Reliable interest membership change for a remote player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RemoteRosterEvent {
@@ -206,6 +237,8 @@ impl RemotePlayerBatch {
 struct Track {
     tick: u64,
     position: [f32; 3],
+    vertical_velocity: f32,
+    last_snap_tick: u64,
     grounded: bool,
     poses: PoseInterpolator,
 }
@@ -263,6 +296,8 @@ impl RemotePlayerTracks {
                 entry.insert(Track {
                     tick: batch.tick,
                     position: player.position,
+                    vertical_velocity: player.vertical_velocity,
+                    last_snap_tick: 0,
                     grounded: player.grounded,
                     poses: PoseInterpolator::new(self.capacity, self.extrapolation)?,
                 });
@@ -276,6 +311,7 @@ impl RemotePlayerTracks {
             })?;
             track.tick = batch.tick;
             track.position = player.position;
+            track.vertical_velocity = player.vertical_velocity;
             track.grounded = player.grounded;
             updated += 1;
         }
@@ -292,7 +328,7 @@ impl RemotePlayerTracks {
     }
 
     /// Snap a remote player to an authoritative discontinuity such as a
-    /// respawn. Older samples remain rejected after the history is replaced.
+    /// respawn. If newer samples arrived first, snap to the latest sample.
     pub fn snap(&mut self, tick: u64, player: RemotePlayerSample) -> Result<bool, String> {
         RemotePlayerBatch {
             tick,
@@ -302,26 +338,43 @@ impl RemotePlayerTracks {
         if self
             .tracks
             .get(&player.player)
-            .is_some_and(|track| track.tick > tick)
+            .is_some_and(|track| track.last_snap_tick >= tick)
         {
             return Ok(false);
         }
         if !self.tracks.contains_key(&player.player) && self.tracks.len() >= 1024 {
             return Err("Remote player limit exceeded".into());
         }
+        let (sample_tick, sample) = self
+            .tracks
+            .get(&player.player)
+            .filter(|track| track.tick > tick)
+            .map_or((tick, player), |track| {
+                (
+                    track.tick,
+                    RemotePlayerSample {
+                        player: player.player,
+                        position: track.position,
+                        vertical_velocity: track.vertical_velocity,
+                        grounded: track.grounded,
+                    },
+                )
+            });
         let mut poses = PoseInterpolator::new(self.capacity, self.extrapolation)?;
         poses.push(RemotePose {
-            time: tick as f64 / 60.,
-            position: player.position,
-            velocity: [0., player.vertical_velocity, 0.],
+            time: sample_tick as f64 / 60.,
+            position: sample.position,
+            velocity: [0., sample.vertical_velocity, 0.],
             rotation: Default::default(),
         })?;
         self.tracks.insert(
             player.player,
             Track {
-                tick,
-                position: player.position,
-                grounded: player.grounded,
+                tick: sample_tick,
+                position: sample.position,
+                vertical_velocity: sample.vertical_velocity,
+                last_snap_tick: tick,
+                grounded: sample.grounded,
                 poses,
             },
         );
@@ -336,6 +389,63 @@ impl RemotePlayerTracks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn respawn_event_round_trips_and_rejects_invalid_packets() {
+        let event = PlayerRespawnEvent {
+            player: PlayerId(7),
+            snapshot: PlayerSnapshot {
+                tick: 12,
+                processed_input: 4,
+                position: [3., 2., 1.],
+                vertical_velocity: 0.,
+                grounded: true,
+            },
+        };
+        let bytes = event.encode().unwrap();
+        assert_eq!(PlayerRespawnEvent::decode(&bytes).unwrap(), event);
+        assert!(PlayerRespawnEvent::decode(&bytes[..48]).is_err());
+        assert!(PlayerRespawnEvent {
+            player: PlayerId(0),
+            ..event
+        }
+        .encode()
+        .is_err());
+    }
+
+    #[test]
+    fn late_respawn_snaps_to_latest_sample_without_rewinding() {
+        let mut tracks = RemotePlayerTracks::new(4, 0.1).unwrap();
+        let sample = |x| RemotePlayerSample {
+            player: PlayerId(1),
+            position: [x, 0., 0.],
+            vertical_velocity: 0.,
+            grounded: true,
+        };
+        for (tick, x) in [(60, 0.), (120, 100.), (150, 101.)] {
+            tracks
+                .apply(&RemotePlayerBatch {
+                    tick,
+                    players: vec![sample(x)],
+                })
+                .unwrap();
+        }
+        assert!(tracks.snap(120, sample(100.)).unwrap());
+        assert_eq!(
+            tracks.sample(PlayerId(1), 2.).unwrap().unwrap().position[0],
+            101.
+        );
+        assert!(!tracks.snap(120, sample(100.)).unwrap());
+        assert_eq!(
+            tracks
+                .apply(&RemotePlayerBatch {
+                    tick: 140,
+                    players: vec![sample(9.)]
+                })
+                .unwrap(),
+            0
+        );
+    }
 
     #[test]
     fn snap_replaces_history_and_rejects_older_samples() {

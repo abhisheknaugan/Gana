@@ -95,6 +95,7 @@ pub struct PlayerPrediction {
     buffer: PredictionBuffer<Character, InputFrame>,
     last_tick: u64,
     last_snap_tick: u64,
+    last_snapshot: Option<PlayerSnapshot>,
 }
 impl PlayerPrediction {
     pub fn new(character: Character, capacity: usize) -> Result<Self, String> {
@@ -102,6 +103,7 @@ impl PlayerPrediction {
             buffer: PredictionBuffer::new(character, capacity)?,
             last_tick: 0,
             last_snap_tick: 0,
+            last_snapshot: None,
         })
     }
     pub fn character(&self) -> &Character {
@@ -114,14 +116,21 @@ impl PlayerPrediction {
     /// Apply an explicit authoritative discontinuity without replaying pending
     /// movement. The caller must coordinate in-flight inputs with the server.
     pub fn snap(&mut self, snapshot: PlayerSnapshot) -> Result<(), String> {
-        if snapshot.tick < self.last_tick || snapshot.tick <= self.last_snap_tick {
+        snapshot.validate()?;
+        if snapshot.tick <= self.last_snap_tick {
             return Err("Stale player snapshot".into());
         }
+        let event_tick = snapshot.tick;
+        let snapshot = self
+            .last_snapshot
+            .filter(|last| last.tick > snapshot.tick)
+            .unwrap_or(snapshot);
         let mut character = self.buffer.state().clone();
         snapshot.apply_to(&mut character)?;
         self.buffer.reset(snapshot.processed_input, character)?;
         self.last_tick = snapshot.tick;
-        self.last_snap_tick = snapshot.tick;
+        self.last_snap_tick = event_tick;
+        self.last_snapshot = Some(snapshot);
         Ok(())
     }
 
@@ -154,6 +163,7 @@ impl PlayerPrediction {
             .buffer
             .reconcile(snapshot.processed_input, character, step)?;
         self.last_tick = snapshot.tick;
+        self.last_snapshot = Some(snapshot);
         Ok(replayed)
     }
 }
@@ -238,6 +248,31 @@ mod tests {
             })
             .is_err());
         assert_eq!(prediction.character().position, snapshot.position);
+    }
+
+    #[test]
+    fn late_snap_uses_latest_authority_without_rewinding() {
+        let mut prediction = PlayerPrediction::new(Character::new([0.; 3]).unwrap(), 4).unwrap();
+        let latest = PlayerSnapshot {
+            tick: 20,
+            processed_input: 0,
+            position: [30., 0., 0.],
+            vertical_velocity: 0.,
+            grounded: true,
+        };
+        prediction.reconcile(latest, |c, _| Ok(c.clone())).unwrap();
+        prediction
+            .snap(PlayerSnapshot {
+                tick: 15,
+                position: [10., 0., 0.],
+                ..latest
+            })
+            .unwrap();
+        assert_eq!(prediction.character().position, latest.position);
+        assert!(prediction
+            .snap(PlayerSnapshot { tick: 15, ..latest })
+            .is_err());
+        assert!(prediction.reconcile(latest, |c, _| Ok(c.clone())).is_err());
     }
 
     #[test]

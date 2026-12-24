@@ -1,7 +1,7 @@
 use crate::{
     Character, DatagramPeer, DatagramSocket, Delivery, InputFrame, NetworkInput, NetworkStats,
-    PlayerCommand, PlayerPrediction, PlayerSnapshot, RemotePlayerBatch, RemoteRoster,
-    RemoteRosterEvent,
+    PlayerCommand, PlayerPrediction, PlayerRespawnEvent, PlayerSnapshot, RemotePlayerBatch,
+    RemotePlayerSample, RemoteRoster, RemoteRosterEvent,
 };
 use std::net::SocketAddr;
 
@@ -10,6 +10,9 @@ pub struct ClientPoll {
     /// Most recent newly received local authoritative snapshot.
     pub snapshot: Option<PlayerSnapshot>,
     pub remote_updates: usize,
+    /// Authoritative discontinuities. The caller can snap local prediction for
+    /// its own player using the event snapshot.
+    pub respawns: Vec<PlayerRespawnEvent>,
     pub rejected_packets: usize,
 }
 
@@ -116,6 +119,16 @@ impl MultiplayerClient {
             };
             for delivery in deliveries {
                 let accepted = match delivery {
+                    Delivery::Reliable(data) if data.starts_with(b"GPE1") => {
+                        PlayerRespawnEvent::decode(&data).and_then(|event| {
+                            let updated = self.roster.snap(
+                                event.snapshot.tick,
+                                RemotePlayerSample::from_snapshot(event.player, event.snapshot),
+                            )?;
+                            result.respawns.push(event);
+                            Ok(usize::from(updated))
+                        })
+                    }
                     Delivery::Reliable(data) => RemoteRosterEvent::decode(&data)
                         .and_then(|event| self.roster.apply_event(event))
                         .map(|()| 0),
@@ -166,6 +179,96 @@ mod tests {
     use crate::{InputFrame, MultiplayerServer, NetworkInput, PlayerId, SessionSettings};
     use gana_core::Scene;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn respawn_notice_reaches_owner_and_interested_remote_client() {
+        let mut server = MultiplayerServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            &Scene::default(),
+            &[],
+            SessionSettings::default(),
+            3,
+        )
+        .unwrap();
+        let mut owner = MultiplayerClient::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            server.local_addr().unwrap(),
+            41,
+            4,
+            0.1,
+        )
+        .unwrap();
+        let mut observer = MultiplayerClient::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            server.local_addr().unwrap(),
+            42,
+            4,
+            0.1,
+        )
+        .unwrap();
+        let joined = |event| match event {
+            crate::SessionEvent::Joined(key) => key.player,
+            _ => panic!("expected new player"),
+        };
+        let player = joined(
+            server
+                .admit_authenticated(1, owner.local_addr().unwrap(), 41, [0.; 3], 0.)
+                .unwrap(),
+        );
+        let viewer = joined(
+            server
+                .admit_authenticated(2, observer.local_addr().unwrap(), 42, [1., 0., 0.], 0.)
+                .unwrap(),
+        );
+        server.tick().unwrap();
+        server.send_remote_players(viewer, &[player]).unwrap();
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(5);
+        while observer
+            .roster()
+            .tracks()
+            .sample(player, 1.)
+            .unwrap()
+            .is_none()
+        {
+            assert!(Instant::now() < deadline);
+            let now = start.elapsed().as_secs_f64();
+            server.poll(now).unwrap();
+            owner.poll(now).unwrap();
+            observer.poll(now).unwrap();
+            std::thread::yield_now();
+        }
+        server.respawn_player(player, [50., 0., 0.]).unwrap();
+        server.tick().unwrap();
+        let mut owner_event = None;
+        let mut remote_event = None;
+        while owner_event.is_none() || remote_event.is_none() {
+            assert!(Instant::now() < deadline);
+            let now = start.elapsed().as_secs_f64();
+            server.poll(now).unwrap();
+            owner_event =
+                owner_event.or_else(|| owner.poll(now).unwrap().respawns.into_iter().next());
+            remote_event =
+                remote_event.or_else(|| observer.poll(now).unwrap().respawns.into_iter().next());
+            std::thread::yield_now();
+        }
+        let owner_event = owner_event.unwrap();
+        assert_eq!(owner_event.player, player);
+        let mut prediction = PlayerPrediction::new(Character::new([0.; 3]).unwrap(), 4).unwrap();
+        prediction.snap(owner_event.snapshot).unwrap();
+        assert_eq!(prediction.character().position[0], 50.);
+        assert_eq!(remote_event.unwrap().snapshot.position[0], 50.);
+        assert_eq!(
+            observer
+                .roster()
+                .tracks()
+                .sample(player, 1.)
+                .unwrap()
+                .unwrap()
+                .position[0],
+            50.
+        );
+    }
 
     #[test]
     fn predicted_input_reconciles_against_loopback_authority() {
