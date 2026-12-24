@@ -26,6 +26,19 @@ class CompareProgressTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare_catalogs(catalog([("a", "unknown")]), catalog([("a", "done")]))
 
+    def test_reports_evidence_changes_without_status_changes(self):
+        before = catalog([("a", "done")])
+        after = catalog([("a", "done")])
+        before[0]["features"][0]["checks"][0]["evidence"] = "old.rs#test_a"
+        after[0]["features"][0]["checks"][0]["evidence"] = "new.rs#test_a"
+        result = compare_catalogs(before, after)
+        self.assertEqual(result["status_changed"], [])
+        self.assertEqual(result["evidence_changed"][0]["before"], "old.rs#test_a")
+        self.assertEqual(result["evidence_changed"][0]["after"], "new.rs#test_a")
+        after[0]["features"][0]["checks"][0]["evidence"] = ""
+        with self.assertRaises(ValueError):
+            compare_catalogs(before, after)
+
 
 if __name__ == "__main__":
     unittest.main()

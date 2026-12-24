@@ -34,7 +34,10 @@ def index_catalog(groups):
                 identity = (key, feature["name"], check["name"])
                 if identity in checks:
                     raise ValueError("Duplicate check")
-                checks[identity] = check["status"]
+                evidence = check.get("evidence")
+                if evidence is not None and not nonempty_text(evidence):
+                    raise ValueError("Invalid evidence")
+                checks[identity] = {"status": check["status"], "evidence": evidence}
     return checks
 
 
@@ -43,13 +46,16 @@ def compare_catalogs(before, after):
     def record(key, **values):
         return {"group": key[0], "feature": key[1], "check": key[2], **values}
     def totals(index):
-        return {"verified": sum(status == "done" for status in index.values()), "total": len(index)}
+        return {"verified": sum(item["status"] == "done" for item in index.values()), "total": len(index)}
+    common = sorted(old.keys() & new.keys())
     return {
         "before": totals(old), "after": totals(new),
-        "added": [record(key, status=new[key]) for key in sorted(new.keys() - old.keys())],
-        "removed": [record(key, status=old[key]) for key in sorted(old.keys() - new.keys())],
-        "status_changed": [record(key, before=old[key], after=new[key])
-                           for key in sorted(old.keys() & new.keys()) if old[key] != new[key]],
+        "added": [record(key, status=new[key]["status"]) for key in sorted(new.keys() - old.keys())],
+        "removed": [record(key, status=old[key]["status"]) for key in sorted(old.keys() - new.keys())],
+        "status_changed": [record(key, before=old[key]["status"], after=new[key]["status"])
+                           for key in common if old[key]["status"] != new[key]["status"]],
+        "evidence_changed": [record(key, before=old[key]["evidence"], after=new[key]["evidence"])
+                             for key in common if old[key]["evidence"] != new[key]["evidence"]],
     }
 
 
