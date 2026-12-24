@@ -650,5 +650,6 @@ can be undone separately. Cancelling retains completed batches.
 Reimport rejects models whose source or dependency fingerprints change during
 conversion. This check runs in the background worker.
 
-Linked prefab sync adds new child hierarchies without replacing existing IDs.
-Removal, reparenting and nested prefab links remain open.
+Linked prefab sync adds children and reparents members without replacing IDs.
+Conflicting local transforms and removed members require explicit resolution.
+Nested prefab links remain open.

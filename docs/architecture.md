@@ -1956,8 +1956,9 @@ Fingerprinting requires readable dependencies and cannot detect an edit reverted
 to identical bytes during conversion.
 
 Linked prefab sync can insert new template children in parent-first order,
-including their box colliders and particle emitters. Existing scene IDs and
-overrides are preserved. Removing or reparenting template members is still
-rejected to protect scene references. Nested linked prefabs remain unsupported.
+including their box colliders and particle emitters. Template reparenting keeps
+scene IDs and rejects conflicting local transform overrides unless reverted.
+Removing members remains unsupported to protect scene references. Nested linked
+prefabs remain unsupported.
 The asset library also provides a lossless RGBA PNG encoder using the vendored
 zlib implementation. It preserves alpha and writes checked PNG chunks.
