@@ -145,6 +145,28 @@ impl TextureMipStream {
         true
     }
 
+    /// Request the finest mip that can fit alongside every pinned fallback.
+    /// Other requested mips can still prevent installation during this frame.
+    pub fn request_best_fit(&mut self, mut key: TextureMip, priority: f32) -> Option<TextureMip> {
+        let source = self.sources.get(&key.texture)?;
+        if key.level > source.root || !priority.is_finite() || priority < 0. {
+            return None;
+        }
+        let pinned = self.sources.len().checked_mul(4)?;
+        let available = self.budget.saturating_sub(pinned);
+        let (mut width, mut height) = (source.image.width(), source.image.height());
+        for _ in 0..key.level {
+            width = (width / 2).max(1);
+            height = (height / 2).max(1);
+        }
+        while key.level < source.root && width as usize * height as usize * 4 > available {
+            key.level += 1;
+            width = (width / 2).max(1);
+            height = (height / 2).max(1);
+        }
+        self.request(key, priority).then_some(key)
+    }
+
     /// Resolve to the nearest available coarser mip while a request is pending.
     pub fn resolve(&self, key: TextureMip) -> Option<(TextureMip, &Texture)> {
         let root = self.sources.get(&key.texture)?.root;
@@ -321,5 +343,20 @@ mod tests {
         assert_eq!(stream.resolve(fine).unwrap().1.pixels(), &[255, 0, 0, 255]);
         assert_eq!(stream.resident_bytes(), 4);
         assert!(stream.replace(2, image(), TextureUsage::Data).is_err());
+    }
+
+    #[test]
+    fn best_fit_requests_a_coarser_mip_when_full_resolution_cannot_fit() {
+        let mut stream = TextureMipStream::new(20);
+        stream.register(1, image(), TextureUsage::Data).unwrap();
+        let key = TextureMip {
+            texture: 1,
+            level: 0,
+        };
+        stream.begin_frame();
+        assert_eq!(stream.request_best_fit(key, 1.).unwrap().level, 1);
+        assert_eq!(stream.update(1)[0].key.level, 1);
+        assert_eq!(stream.resolve(key).unwrap().0.level, 1);
+        assert!(stream.request_best_fit(key, f32::NAN).is_none());
     }
 }

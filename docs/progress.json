@@ -701,6 +701,11 @@
             "evidence": "crates/gana_assets/src/validation.rs#validates_real_sources_and_rejects_paths_outside_the_project"
           },
           {
+            "name": "Audit content incrementally and retain failures",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/validation.rs#audit_resumes_and_preserves_failures"
+          },
+          {
             "name": "External asset library and dependency browsing",
             "status": "todo"
           },
@@ -3266,6 +3271,11 @@
             "name": "Replace reloaded textures without retaining stale mips",
             "status": "done",
             "evidence": "crates/gana_runtime/src/texture_mip_stream.rs#reload_discards_old_mips_and_keeps_new_fallback"
+          },
+          {
+            "name": "Select a mip that fits alongside pinned fallbacks",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/texture_mip_stream.rs#best_fit_requests_a_coarser_mip_when_full_resolution_cannot_fit"
           },
           {
             "name": "Implement, test and document Texture streaming",

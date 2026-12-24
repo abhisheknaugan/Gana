@@ -92,7 +92,7 @@ impl SurfaceMipStream {
             });
         }
         for key in requests {
-            self.stream.request(key, priority);
+            self.stream.request_best_fit(key, priority);
         }
         Ok(())
     }

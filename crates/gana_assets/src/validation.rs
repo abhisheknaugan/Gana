@@ -1,6 +1,6 @@
 //! Read-only validation of individual project content sources.
-use crate::{ContentKind, ImportNotice};
-use std::path::Path;
+use crate::{ContentAsset, ContentCatalog, ContentKind, ImportNotice};
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ContentDetails {
@@ -24,6 +24,58 @@ pub struct ContentValidation {
     pub details: ContentDetails,
     pub notices: Vec<ImportNotice>,
     pub missing_dependencies: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContentAuditEntry {
+    pub source: PathBuf,
+    pub result: Result<ContentValidation, String>,
+}
+
+/// Incremental, read-only validation of a catalog snapshot.
+pub struct ContentAudit {
+    root: PathBuf,
+    assets: Vec<ContentAsset>,
+    cursor: usize,
+    results: Vec<ContentAuditEntry>,
+}
+
+impl ContentAudit {
+    pub fn new(catalog: &ContentCatalog) -> Self {
+        Self {
+            root: catalog.root.clone(),
+            assets: catalog.assets.clone(),
+            cursor: 0,
+            results: Vec::new(),
+        }
+    }
+
+    /// Validate at most 128 sources per call. A zero budget makes no changes.
+    pub fn step(&mut self, budget: usize) -> usize {
+        let end = self
+            .cursor
+            .saturating_add(budget.min(128))
+            .min(self.assets.len());
+        let start = self.cursor;
+        for asset in &self.assets[start..end] {
+            self.results.push(ContentAuditEntry {
+                source: asset.relative_path.clone(),
+                result: validate_content(&self.root, &asset.relative_path),
+            });
+        }
+        self.cursor = end;
+        end - start
+    }
+
+    pub fn progress(&self) -> (usize, usize) {
+        (self.cursor, self.assets.len())
+    }
+    pub fn is_complete(&self) -> bool {
+        self.cursor == self.assets.len()
+    }
+    pub fn results(&self) -> &[ContentAuditEntry] {
+        &self.results
+    }
 }
 
 /// Decode one source without writing a cache or modifying the project.
@@ -105,5 +157,26 @@ mod tests {
         assert!(model.missing_dependencies.is_empty());
         assert!(validate_content(&root, Path::new("../assets/texture-test.jpg")).is_err());
         assert!(validate_content(&root, Path::new("missing.png")).is_err());
+    }
+
+    #[test]
+    fn audit_resumes_and_preserves_failures() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+        let mut catalog = crate::scan_content_folder(&root).unwrap();
+        catalog.assets.truncate(1);
+        catalog.assets.push(ContentAsset {
+            relative_path: "missing.png".into(),
+            bytes: 0,
+            kind: ContentKind::Texture,
+        });
+        let mut audit = ContentAudit::new(&catalog);
+        assert_eq!(audit.step(0), 0);
+        assert_eq!(audit.step(1), 1);
+        assert_eq!(audit.progress(), (1, 2));
+        assert!(!audit.is_complete());
+        assert_eq!(audit.step(128), 1);
+        assert!(audit.is_complete());
+        assert!(audit.results()[1].result.is_err());
+        assert_eq!(audit.step(1), 0);
     }
 }

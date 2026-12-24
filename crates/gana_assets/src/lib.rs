@@ -72,7 +72,9 @@ pub use project::{
 };
 pub use registry::{AssetId, AssetRegistry, RegistryAsset, RegistryInspection};
 pub use rig::{import_gltf_rig, ImportedRig};
-pub use validation::{validate_content, ContentDetails, ContentValidation};
+pub use validation::{
+    validate_content, ContentAudit, ContentAuditEntry, ContentDetails, ContentValidation,
+};
 pub use wav::{decode_wav, import_wav};
 #[cfg(test)]
 mod tests;

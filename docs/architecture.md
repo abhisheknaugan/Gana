@@ -1667,3 +1667,5 @@ Terrain material layers can include linear tangent-space normals and roughness m
 ContentCatalog indexes supported model, texture and WAV sources without decoding them. validate_content decodes one project-relative source and reports its dimensions or geometry or audio metadata, along with model compatibility notices. The existing model-only catalog remains available to the editor.
 
 TextureMipStream retains a pinned 1 by 1 fallback and budgets decoded mip residency. Requests are prioritized per frame and evictions are reported to the upload owner. Source images and temporary generation buffers are outside the resident-byte budget. SurfaceMipStream connects material texture usage keys to projected-size requests. GPU upload and eviction remain caller-owned.
+
+ContentAudit validates a catalog snapshot in bounded steps and retains per-source failures. TextureMipStream can select the finest level that fits alongside pinned fallbacks. Other requested textures can still compete for the remaining budget.
