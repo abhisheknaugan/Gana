@@ -701,4 +701,5 @@ mesh identity validation. Opt-in scene bundles store terrain documents beside
 a version 54 manifest, with bounded loading and fingerprint checks. The bundle
 CLI packs, checks and unpacks scenes without overwriting outputs. Headless runs
 accept bundle directories and match inline scene results in the integration test.
+An opt-in release stress test round-trips a bundle larger than the inline cap.
 Direct editor support and streaming terrain documents remain open.

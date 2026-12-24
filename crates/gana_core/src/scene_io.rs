@@ -1495,6 +1495,41 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "large terrain bundle stress test"]
+    fn terrain_bundle_exceeds_inline_scene_cap() {
+        let mut scene = Scene::default();
+        for height in 0..17 {
+            let mut field = crate::HeightField::flat(9, 9, 1., height as f32).unwrap();
+            for layer in 0..4 {
+                let pixels = [20 + layer as u8, 80, 30, 255].repeat(256 * 256);
+                field
+                    .set_layer_texture(layer, Some(crate::Texture::new(256, 256, pixels).unwrap()))
+                    .unwrap();
+            }
+            let mesh = field.to_mesh().unwrap().content_id();
+            scene
+                .add_terrain_asset("Ground".into(), crate::TerrainAsset { mesh, field })
+                .unwrap();
+        }
+        assert_eq!(encode(&scene).unwrap_err(), "Scene exceeds the 32 MB limit");
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("gana-large-bundle-{}-{nonce}", std::process::id()));
+        save_bundle(&directory, &scene).unwrap();
+        let bytes: u64 = std::fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().metadata().unwrap().len())
+            .sum();
+        assert!(bytes > MAX_SCENE_BYTES as u64);
+        println!("Bundle bytes: {bytes}");
+        assert_eq!(load_bundle(&directory).unwrap(), scene);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn terrain_mesh_references_preserve_assets_and_read_legacy_scenes() {
         let field = crate::HeightField::flat(33, 33, 1., 4.).unwrap();
         let asset = crate::MeshAsset::new("Terrain 🌱".into(), field.to_mesh().unwrap()).unwrap();

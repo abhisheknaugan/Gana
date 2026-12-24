@@ -2081,6 +2081,13 @@ to create a bundle. Use `check DIRECTORY` to validate it or
 `unpack DIRECTORY NEW_SCENE` to write an ordinary scene if it fits the scene cap.
 The commands never overwrite existing output.
 
+The ignored release stress test `terrain_bundle_exceeds_inline_scene_cap`
+round-trips 17 terrain fields with four 256 by 256 layers each. The local run
+produced 35,655,594 bundle bytes and confirmed ordinary scene encoding exceeded
+the 32 MiB cap. This synthetic case does not measure production streaming.
+Run `cargo test --release -p gana_core terrain_bundle_exceeds_inline_scene_cap -- --ignored --nocapture`
+to repeat it.
+
 Run `cargo run --release -p gana_core --example terrain_scene_save_bench` for
 synthetic save and load timings. One Windows release run with a 257 by 257 field
 and no scene objects produced 241 bytes for flat terrain, 70,129 bytes for stepped
