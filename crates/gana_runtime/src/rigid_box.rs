@@ -557,6 +557,44 @@ impl RigidBox {
         (gap, normal)
     }
 
+    // A sphere encloses the box at every orientation. Test the closest
+    // approach of the two linearly moving centers before running SAT sweeps.
+    fn may_touch_during_motion(&self, other: &Self, duration: f32) -> bool {
+        let delta: [f64; 3] =
+            std::array::from_fn(|i| f64::from(self.position[i]) - f64::from(other.position[i]));
+        let velocity: [f64; 3] =
+            std::array::from_fn(|i| f64::from(self.velocity[i]) - f64::from(other.velocity[i]));
+        let speed2: f64 = velocity.iter().map(|v| v * v).sum();
+        let time = if speed2 > 0. {
+            let dot: f64 = (0..3).map(|i| delta[i] * velocity[i]).sum();
+            (-dot / speed2).clamp(0., f64::from(duration))
+        } else {
+            0.
+        };
+        let distance2: f64 = (0..3)
+            .map(|i| (delta[i] + velocity[i] * time).powi(2))
+            .sum();
+        let radius = |b: &Self| {
+            b.half_extents
+                .iter()
+                .map(|&v| f64::from(v).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
+        // Account for contact tolerance and rounding in the f32 pose updates.
+        let scale = self
+            .position
+            .iter()
+            .chain(other.position.iter())
+            .chain(self.velocity.iter())
+            .chain(other.velocity.iter())
+            .map(|v| f64::from(v.abs()))
+            .sum::<f64>();
+        let reach =
+            radius(self) + radius(other) + 1e-4 + 8. * f64::from(f32::EPSILON) * (scale + 1.);
+        distance2 <= reach * reach
+    }
+
     /// Conservative advancement with constant world angular velocities.
     /// This predicts kinematic motion, not torque-free rigid-body integration.
     /// Returns an error if the iteration budget cannot resolve a near-grazing case.
@@ -565,6 +603,12 @@ impl RigidBox {
         other: &Self,
         duration: f32,
     ) -> Result<Option<BoxMotionHit>, String> {
+        if !(0. ..=1.).contains(&duration) {
+            return Err("Invalid kinematic sweep duration".into());
+        }
+        if !self.may_touch_during_motion(other, duration) {
+            return Ok(None);
+        }
         self.sweep_with_angular_velocities(
             other,
             duration,
@@ -649,6 +693,9 @@ impl RigidBox {
     ) -> Result<Option<BoxMotionHit>, String> {
         if !(0. ..=1.).contains(&duration) {
             return Err("Invalid free-motion sweep duration".into());
+        }
+        if !self.may_touch_during_motion(other, duration) {
+            return Ok(None);
         }
         // The largest inverse principal inertia bounds angular speed for any pose.
         let speed = self.angular_speed_bound().max(other.angular_speed_bound());
@@ -1707,6 +1754,82 @@ mod tests {
         assert!((hit.hit.time - 0.5).abs() < 1e-4);
         assert!(world.sweep_free_motion(99, 1.).is_err());
         assert!(world.sweep_free_motion(5, f32::INFINITY).is_err());
+    }
+
+    #[test]
+    fn swept_sphere_rejection_preserves_rotating_box_hits() {
+        let mut seed = 12345u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / 16_777_216.
+        };
+        let mut rejected = 0;
+        let mut hits = 0;
+        for _ in 0..500 {
+            let mut make = || {
+                let position = std::array::from_fn(|_| (random() - 0.5) * 12.);
+                let extents = std::array::from_fn(|_| 0.1 + random() * 1.5);
+                let rotation =
+                    Rotation::from_scaled_axis(std::array::from_fn(|_| random() * 3.)).unwrap();
+                let mut body = RigidBox::new(position, extents, 1., rotation).unwrap();
+                body.set_velocity(std::array::from_fn(|_| (random() - 0.5) * 12.))
+                    .unwrap();
+                body.set_angular_velocity(std::array::from_fn(|_| (random() - 0.5) * 4.))
+                    .unwrap();
+                body
+            };
+            let a = make();
+            let b = make();
+            let possible = a.may_touch_during_motion(&b, 0.5);
+            if !possible {
+                rejected += 1;
+                let exact_test = a.sweep_with_angular_velocities(
+                    &b,
+                    0.5,
+                    a.angular_velocity(),
+                    b.angular_velocity(),
+                );
+                assert!(matches!(exact_test, Ok(None)));
+            } else if matches!(a.sweep_kinematic(&b, 0.5), Ok(Some(_))) {
+                hits += 1;
+            }
+        }
+        assert!(rejected > 100 && hits > 10);
+    }
+
+    #[test]
+    #[ignore = "manual release-mode benchmark"]
+    fn swept_sphere_rejection_benchmark() {
+        let mut a = body([0.; 3], [1.; 3]);
+        a.set_angular_velocity([1., 2., 3.]).unwrap();
+        let targets: Vec<_> = (0..1_000)
+            .map(|i| body([20. + i as f32, 0., 0.], [1.; 3]))
+            .collect();
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            for b in &targets {
+                std::hint::black_box(a.sweep_kinematic(b, 0.1).unwrap());
+            }
+        }
+        let filtered = start.elapsed();
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            for b in &targets {
+                std::hint::black_box(
+                    a.sweep_with_angular_velocities(
+                        b,
+                        0.1,
+                        a.angular_velocity(),
+                        b.angular_velocity(),
+                    )
+                    .unwrap(),
+                );
+            }
+        }
+        eprintln!(
+            "10,000 separated sweeps: filtered {filtered:?}, SAT {0:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

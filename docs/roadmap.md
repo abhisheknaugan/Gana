@@ -553,6 +553,9 @@ Torque-free rotational CCD and automatic response remain open.
 Bounded midpoint free-motion sweeps now estimate contact along the numerical
 rigid-box trajectory. Exact rotational CCD and automatic response remain open.
 
+Rotating sweep queries reject separated pairs using swept enclosing spheres.
+A seeded comparison checks rejection against the unfiltered sweep.
+
 Serialized-scene acceptance tests now compare physics, trigger events, graph
 signals and audio across frame schedules. A 1,800-tick run checks sustained
 repeatability. Broader runtime integration and production stability remain open.

@@ -3043,6 +3043,11 @@
             "evidence": "crates/gana_runtime/src/rigid_box.rs#world_free_motion_sweep_uses_stable_body_order"
           },
           {
+            "name": "Verify swept-sphere rejection preserves rotating box hits",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#swept_sphere_rejection_preserves_rotating_box_hits"
+          },
+          {
             "name": "Add angular motion and general rigid body shapes",
             "status": "todo"
           }

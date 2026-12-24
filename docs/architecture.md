@@ -1835,6 +1835,15 @@ and returns a tolerance-based estimate along this numerical path. It is not
 exact rotational CCD and does not apply collision response. World queries
 choose the earliest hit with stable body ID ties.
 
+Rotating-box queries first reject pairs whose swept center paths cannot
+approach within their enclosing sphere radii. The calculation includes a
+floating-point margin. A seeded test compares rejected pairs against the
+unfiltered separating-axis sweep. One Windows release run measured 142 µs
+for 10,000 separated queries versus 2.24 ms for the unfiltered sweep. This
+synthetic case excludes world traversal and does not establish a full-scene
+budget. Run
+`cargo test -p gana_runtime --release --lib swept_sphere_rejection_benchmark -- --ignored --nocapture`.
+
 The runtime acceptance fixture serializes and reloads an authored scene, then
 compares physics poses, trigger transitions, graph signals and rendered audio
 across different frame schedules. A sustained run repeats 1,800 fixed ticks
