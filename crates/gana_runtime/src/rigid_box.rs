@@ -55,6 +55,14 @@ pub struct BoxSweepHit {
     pub normal: [f32; 3],
 }
 
+/// Conservative time-of-impact estimate for constant linear and angular velocity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxMotionHit {
+    pub time: f32,
+    pub normal: [f32; 3],
+    pub initial_overlap: bool,
+}
+
 /// A bounded contact patch for two overlapping oriented boxes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoxManifold {
@@ -84,6 +92,12 @@ pub struct WorldBoxSweepHit {
 pub struct WorldSphereSweepHit {
     pub body: u64,
     pub hit: BoxSphereSweepHit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldBoxMotionHit {
+    pub body: u64,
+    pub hit: BoxMotionHit,
 }
 
 /// Contact with a sphere. The normal points outward from the box toward the sphere.
@@ -523,6 +537,82 @@ impl RigidBox {
         }))
     }
 
+    fn separating_gap(&self, other: &Self) -> (f32, V) {
+        let a = self.axes();
+        let b = other.axes();
+        let delta = sub(self.position, other.position);
+        let (mut gap, mut normal) = (f32::NEG_INFINITY, [0.; 3]);
+        for raw in a
+            .into_iter()
+            .chain(b)
+            .chain(a.into_iter().flat_map(|x| b.map(|y| cross(x, y))))
+        {
+            let length = dot(raw, raw).sqrt();
+            if length < 1e-6 {
+                continue;
+            }
+            let axis = scale(raw, 1. / length);
+            let offset = dot(delta, axis);
+            let separation = offset.abs() - self.radius_on(axis, a) - other.radius_on(axis, b);
+            if separation > gap {
+                gap = separation;
+                normal = scale(axis, if offset < 0. { -1. } else { 1. });
+            }
+        }
+        (gap, normal)
+    }
+
+    /// Conservative advancement with constant world angular velocities.
+    /// This predicts kinematic motion, not torque-free rigid-body integration.
+    /// Returns an error if the iteration budget cannot resolve a near-grazing case.
+    pub fn sweep_kinematic(
+        &self,
+        other: &Self,
+        duration: f32,
+    ) -> Result<Option<BoxMotionHit>, String> {
+        if !(0. ..=1.).contains(&duration) {
+            return Err("Invalid kinematic sweep duration".into());
+        }
+        let wa = self.angular_velocity();
+        let wb = other.angular_velocity();
+        let length = |v: V| dot(v, v).sqrt();
+        let speed_bound = length(sub(self.velocity, other.velocity))
+            + length(wa) * length(self.half_extents)
+            + length(wb) * length(other.half_extents);
+        if !speed_bound.is_finite() {
+            return Err("Invalid kinematic speed".into());
+        }
+        let mut time = 0.;
+        for _ in 0..128 {
+            let mut a = self.clone();
+            let mut b = other.clone();
+            a.position = add(a.position, scale(a.velocity, time));
+            b.position = add(b.position, scale(b.velocity, time));
+            a.rotation = a.rotation.advance_world(wa, time)?;
+            b.rotation = b.rotation.advance_world(wb, time)?;
+            let (gap, normal) = a.separating_gap(&b);
+            if gap <= 1e-4 {
+                return Ok(Some(BoxMotionHit {
+                    time,
+                    normal,
+                    initial_overlap: time == 0. && gap < 0.,
+                }));
+            }
+            if speed_bound == 0. {
+                return Ok(None);
+            }
+            let next = time + gap / speed_bound;
+            if next > duration {
+                return Ok(None);
+            }
+            if next <= time {
+                return Err("Kinematic sweep precision exhausted".into());
+            }
+            time = next;
+        }
+        Err("Kinematic sweep iteration budget exhausted".into())
+    }
+
     fn corners(&self) -> [V; 8] {
         std::array::from_fn(|bits| {
             let local = std::array::from_fn(|i| {
@@ -898,6 +988,33 @@ impl RigidBoxWorld {
             if let Some(hit) = entry.body.raycast(origin, direction, max_distance)? {
                 if best.is_none_or(|previous| hit.distance < previous.hit.distance) {
                     best = Some(WorldBoxRayHit {
+                        body: entry.id,
+                        hit,
+                    });
+                }
+            }
+        }
+        Ok(best)
+    }
+
+    /// Find the earliest constant-angular-velocity sweep against another box.
+    pub fn sweep_kinematic(
+        &self,
+        id: u64,
+        duration: f32,
+    ) -> Result<Option<WorldBoxMotionHit>, String> {
+        if !(0. ..=1.).contains(&duration) {
+            return Err("Invalid world kinematic sweep duration".into());
+        }
+        let body = self.body(id).ok_or("Missing rigid world body")?;
+        let mut best: Option<WorldBoxMotionHit> = None;
+        for entry in &self.bodies {
+            if entry.id == id {
+                continue;
+            }
+            if let Some(hit) = body.sweep_kinematic(&entry.body, duration)? {
+                if best.is_none_or(|previous| hit.time < previous.hit.time) {
+                    best = Some(WorldBoxMotionHit {
                         body: entry.id,
                         hit,
                     });
@@ -1394,6 +1511,79 @@ mod tests {
             ),
             [0.; 3],
             1e-5,
+        );
+    }
+
+    #[test]
+    fn kinematic_sweep_detects_a_rotating_rod_before_its_endpoint() {
+        let mut rod = body([0.; 3], [2., 0.1, 0.1]);
+        rod.set_angular_velocity([0., 0., std::f32::consts::FRAC_PI_2])
+            .unwrap();
+        let target = body([0., 1.5, 0.], [0.2; 3]);
+        assert!(rod.sweep_translation(&target, 1.).unwrap().is_none());
+        let hit = rod.sweep_kinematic(&target, 1.).unwrap().unwrap();
+        assert!(!hit.initial_overlap && hit.time > 0. && hit.time < 1.);
+        let mut pose = rod.clone();
+        pose.rotation = pose
+            .rotation
+            .advance_world(rod.angular_velocity(), hit.time)
+            .unwrap();
+        assert!(pose.separating_gap(&target).0 <= 1.1e-4);
+        assert!(rod
+            .sweep_kinematic(&target, hit.time * 0.5)
+            .unwrap()
+            .is_none());
+        assert!(rod.sweep_kinematic(&target, f32::NAN).is_err());
+    }
+
+    #[test]
+    fn kinematic_sweep_matches_linear_time_and_reports_initial_overlap() {
+        let mut a = body([-5., 0., 0.], [1.; 3]);
+        let b = body([0.; 3], [1.; 3]);
+        a.set_velocity([10., 0., 0.]).unwrap();
+        let linear = a.sweep_translation(&b, 1.).unwrap().unwrap();
+        let motion = a.sweep_kinematic(&b, 1.).unwrap().unwrap();
+        assert!((linear.time - motion.time).abs() < 2e-5);
+        close(linear.normal, motion.normal, 1e-5);
+        let overlap = body([0.5, 0., 0.], [1.; 3])
+            .sweep_kinematic(&b, 0.)
+            .unwrap()
+            .unwrap();
+        assert!(overlap.initial_overlap);
+        assert_eq!(overlap.time, 0.);
+    }
+
+    #[test]
+    fn world_kinematic_sweep_orders_equal_time_hits_by_id() {
+        let mut world = RigidBoxWorld::default();
+        let material = RigidBoxMaterial::default();
+        let mut moving = body([-5., 0., 0.], [0.5; 3]);
+        moving.set_velocity([10., 0., 0.]).unwrap();
+        world.insert(4, moving, false, material).unwrap();
+        for id in [3, 1, 2] {
+            world
+                .insert(id, body([0.; 3], [0.5; 3]), true, material)
+                .unwrap();
+        }
+        let hit = world.sweep_kinematic(4, 1.).unwrap().unwrap();
+        assert_eq!(hit.body, 1);
+        assert!((hit.hit.time - 0.4).abs() < 2e-5);
+        assert!(world.sweep_kinematic(99, 1.).is_err());
+    }
+
+    #[test]
+    #[ignore = "manual release-mode benchmark"]
+    fn kinematic_sweep_benchmark() {
+        let mut rod = body([0.; 3], [2., 0.1, 0.1]);
+        rod.set_angular_velocity([0., 0., 1.5]).unwrap();
+        let target = body([0., 1.5, 0.], [0.2; 3]);
+        let start = std::time::Instant::now();
+        for _ in 0..10_000 {
+            std::hint::black_box(rod.sweep_kinematic(&target, 1.).unwrap().unwrap());
+        }
+        eprintln!(
+            "10,000 rotating rod kinematic sweeps: {:?}",
+            start.elapsed()
         );
     }
 

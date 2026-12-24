@@ -547,3 +547,5 @@ triggers and buoyancy. The default play session still uses the translational sol
 The adapter supports fixed-clock stepping and interpolated preview poses.
 Frozen-orientation box and sphere sweeps are available as queries. Rotational
 CCD and automatic continuous response in the rigid world remain open.
+Constant-angular-velocity kinematic sweeps can estimate rotational contact.
+Torque-free rotational CCD and automatic response remain open.

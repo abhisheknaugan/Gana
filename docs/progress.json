@@ -3013,6 +3013,21 @@
             "evidence": "crates/gana_runtime/src/rigid_box.rs#world_sphere_sweep_selects_first_hit_and_excludes_bodies"
           },
           {
+            "name": "Estimate contact for rotating boxes with kinematic advancement",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#kinematic_sweep_detects_a_rotating_rod_before_its_endpoint"
+          },
+          {
+            "name": "Compare kinematic and linear time of impact",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#kinematic_sweep_matches_linear_time_and_reports_initial_overlap"
+          },
+          {
+            "name": "Order kinematic world sweep results",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#world_kinematic_sweep_orders_equal_time_hits_by_id"
+          },
+          {
             "name": "Add angular motion and general rigid body shapes",
             "status": "todo"
           }

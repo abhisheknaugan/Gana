@@ -1817,3 +1817,12 @@ oriented box across slab intervals, including rounded edges and corners.
 World queries return the earliest hit with stable ID ordering. Both sweeps
 freeze orientation and exclude initial penetration. They are query APIs and
 are not used by the discrete world step for continuous collision response.
+
+A separate kinematic sweep uses conservative advancement with constant world
+angular velocity. It returns a tolerance-based contact estimate and reports
+iteration or precision exhaustion. This approximation does not follow the
+torque-free angular velocity of an asymmetric body. The world query selects
+the earliest result in stable ID order. One Windows release run measured
+25.18 ms for 10,000 rotating-rod queries. This synthetic CPU measurement
+excludes collision response and scene integration. Run
+`cargo test -p gana_runtime --release --lib kinematic_sweep_benchmark -- --ignored --nocapture`.
