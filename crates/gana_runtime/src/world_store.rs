@@ -84,6 +84,33 @@ impl WorldCellStore {
         self.load_with_size(cell).map(|(scene, _)| scene)
     }
 
+    /// Open a stable terrain-reference snapshot without decoding the cell scene.
+    /// Inline cells have no separately addressable terrain documents.
+    pub fn terrain_reader(
+        &self,
+        cell: CellCoord,
+    ) -> Result<Option<scene_io::BundleTerrainReader>, String> {
+        if self.is_bundle(cell)? {
+            scene_io::BundleTerrainReader::open(&self.bundle_path(cell)).map(Some)
+        } else {
+            std::fs::metadata(self.path(cell)).map_err(|e| e.to_string())?;
+            Ok(None)
+        }
+    }
+
+    /// Open a budgeted scene staging session for a bundled cell.
+    pub fn bundle_load(
+        &self,
+        cell: CellCoord,
+    ) -> Result<Option<scene_io::BundleSceneLoad>, String> {
+        if self.is_bundle(cell)? {
+            scene_io::BundleSceneLoad::open(&self.bundle_path(cell)).map(Some)
+        } else {
+            std::fs::metadata(self.path(cell)).map_err(|e| e.to_string())?;
+            Ok(None)
+        }
+    }
+
     /// The size of the serialized file, not the decoded scene's heap usage.
     pub fn serialized_size(&self, cell: CellCoord) -> Result<u64, String> {
         if self.is_bundle(cell)? {
@@ -261,6 +288,12 @@ mod tests {
         let bundle = WorldBundle::export_new_with_terrain_bundles(&root, &scene, 10.).unwrap();
         let cell = CellCoord { x: 0, z: 0 };
         let size = bundle.store.serialized_size(cell).unwrap();
+        let reader = bundle.store.terrain_reader(cell).unwrap().unwrap();
+        assert_eq!(reader.load(mesh).unwrap(), scene.terrains[0]);
+        assert!(bundle
+            .store
+            .terrain_reader(CellCoord { x: 100, z: 100 })
+            .is_err());
         let (loaded, actual) = bundle.store.load_with_size(cell).unwrap();
         assert_eq!(size, actual);
         assert_eq!(loaded.objects, scene.objects);

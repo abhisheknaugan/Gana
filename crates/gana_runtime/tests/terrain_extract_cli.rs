@@ -42,5 +42,20 @@ fn terrain_extraction_preserves_source_and_never_overwrites() {
     assert!(!run(mesh).status.success());
     assert_eq!(std::fs::read(&output).unwrap(), saved);
     assert_eq!(std::fs::read_to_string(&input).unwrap(), original);
+    let bundle = dir.join("bundle");
+    scene_io::save_bundle(&bundle, &scene).unwrap();
+    let extracted = dir.join("bundle-ground.gana-terrain");
+    let result = Command::new(env!("CARGO_BIN_EXE_gana_terrain_extract"))
+        .arg(&bundle)
+        .arg(mesh.to_string())
+        .arg(&extracted)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(TerrainAsset::load_document(&extracted).unwrap(), terrain);
     std::fs::remove_dir_all(dir).unwrap();
 }

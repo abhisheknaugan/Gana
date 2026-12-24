@@ -44,6 +44,26 @@ fn scene_bundle_cli_validates_and_preserves_inputs() {
     let report = String::from_utf8(inventory.stdout).unwrap();
     assert!(report.contains("Referenced terrain: 1 documents"));
     assert!(report.contains("Retained terrain: 0 documents"));
+    let staged = command()
+        .arg("check-staged")
+        .arg(&bundle)
+        .args(["1", "1000000"])
+        .output()
+        .unwrap();
+    assert!(
+        staged.status.success(),
+        "{}",
+        String::from_utf8_lossy(&staged.stderr)
+    );
+    assert!(String::from_utf8_lossy(&staged.stdout).contains("Staged bundle valid"));
+    assert!(!command()
+        .arg("check-staged")
+        .arg(&bundle)
+        .args(["1", "1"])
+        .output()
+        .unwrap()
+        .status
+        .success());
     let headless = |path: &std::path::Path| {
         Command::new(env!("CARGO_BIN_EXE_gana_headless"))
             .arg(path)

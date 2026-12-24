@@ -3,7 +3,7 @@ use gana_core::{scene_io, TerrainAsset};
 use std::io::{Read, Write};
 
 fn run() -> Result<(), String> {
-    const USAGE: &str = "Usage: gana_terrain_extract SCENE MESH_ID OUTPUT";
+    const USAGE: &str = "Usage: gana_terrain_extract SCENE_OR_BUNDLE MESH_ID OUTPUT";
     let mut args = std::env::args_os().skip(1);
     let scene_path = args.next().ok_or(USAGE)?;
     let id = args
@@ -17,17 +17,21 @@ fn run() -> Result<(), String> {
     if args.next().is_some() {
         return Err(USAGE.into());
     }
-    let file = std::fs::File::open(scene_path).map_err(|e| e.to_string())?;
-    let mut text = String::new();
-    file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
-    let scene = scene_io::decode(&text)?;
-    let terrain: &TerrainAsset = scene
-        .terrains
-        .iter()
-        .find(|terrain| terrain.mesh == id)
-        .ok_or("Terrain mesh not found")?;
+    let path = std::path::Path::new(&scene_path);
+    let terrain: TerrainAsset = if path.is_dir() {
+        scene_io::BundleTerrainReader::open(path)?.load(id)?
+    } else {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut text = String::new();
+        file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        scene_io::decode(&text)?
+            .terrains
+            .into_iter()
+            .find(|terrain| terrain.mesh == id)
+            .ok_or("Terrain mesh not found")?
+    };
     let document = terrain.encode_document()?;
     // Never overwrite a scene or an existing document.
     let path = std::path::Path::new(&output);
