@@ -74,6 +74,21 @@ impl MultiplayerWorld {
         player.view = None;
         Ok(())
     }
+
+    /// Move a player to a server-chosen spawn. Clear motion and queued inputs
+    /// while retaining sequence history and the character configuration.
+    pub fn respawn(&mut self, id: PlayerId, position: [f32; 3]) -> Result<(), String> {
+        if !position.iter().all(|value| value.is_finite()) {
+            return Err("Invalid character position".into());
+        }
+        let player = self.players.get_mut(&id).ok_or("Unknown world player")?;
+        player.character.position = position;
+        player.character.vertical_velocity = 0.;
+        player.character.grounded = false;
+        player.input.clear_pending();
+        player.view = None;
+        Ok(())
+    }
     /// Enable character boxes as start-of-tick collision blockers.
     pub fn set_player_collisions(&mut self, enabled: bool) {
         self.player_collisions = enabled;
@@ -178,6 +193,42 @@ impl MultiplayerWorld {
 mod tests {
     use super::*;
     use crate::{ExecLink, ExecPort, Graph, GraphNode, InputFrame, NodeKind};
+
+    #[test]
+    fn respawn_clears_pending_input_and_keeps_replay_protection() {
+        let mut world = MultiplayerWorld::new(&Scene::default(), &[], 3).unwrap();
+        let id = PlayerId(1);
+        world.join(id, [0.; 3]).unwrap();
+        let input = NetworkInput {
+            sequence: 1,
+            frame: InputFrame {
+                movement: [1., 0.],
+                interact_pressed: true,
+                ..Default::default()
+            },
+        };
+        assert!(world.receive(id, input).unwrap());
+        assert!(world.respawn(id, [f32::NAN, 0., 0.]).is_err());
+        assert_eq!(world.player(id).unwrap().position, [0.; 3]);
+        world.respawn(id, [10., 2., 0.]).unwrap();
+        assert!(!world.receive(id, input).unwrap());
+        let step = world.tick().unwrap();
+        assert!(step.interacting_players.is_empty());
+        assert_eq!(step.players[0].1.processed_input, 1);
+        assert_eq!(world.player(id).unwrap().position[0], 10.);
+        assert!(world
+            .receive(
+                id,
+                NetworkInput {
+                    sequence: 2,
+                    ..input
+                }
+            )
+            .unwrap());
+        world.tick().unwrap();
+        assert!(world.player(id).unwrap().position[0] > 10.);
+        assert!(world.respawn(PlayerId(2), [0.; 3]).is_err());
+    }
 
     #[test]
     fn shared_world_steps_once_for_multiple_players() {

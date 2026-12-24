@@ -144,6 +144,13 @@ impl InputInbox {
     pub fn processed_sequence(&self) -> u64 {
         self.processed
     }
+
+    /// Discard held movement and queued edges while retaining replay protection.
+    pub fn clear_pending(&mut self) {
+        self.frame = InputFrame::default();
+        self.processed = self.latest;
+        self.idle_ticks = 0;
+    }
 }
 
 #[cfg(test)]

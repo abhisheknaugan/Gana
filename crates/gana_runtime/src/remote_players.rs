@@ -273,6 +273,44 @@ impl RemotePlayerTracks {
     pub fn grounded(&self, player: PlayerId) -> Option<bool> {
         self.tracks.get(&player).map(|t| t.grounded)
     }
+
+    /// Snap a remote player to an authoritative discontinuity such as a
+    /// respawn. Older samples remain rejected after the history is replaced.
+    pub fn snap(&mut self, tick: u64, player: RemotePlayerSample) -> Result<bool, String> {
+        RemotePlayerBatch {
+            tick,
+            players: vec![player],
+        }
+        .validate()?;
+        if self
+            .tracks
+            .get(&player.player)
+            .is_some_and(|track| track.tick > tick)
+        {
+            return Ok(false);
+        }
+        if !self.tracks.contains_key(&player.player) && self.tracks.len() >= 1024 {
+            return Err("Remote player limit exceeded".into());
+        }
+        let mut poses = PoseInterpolator::new(self.capacity, self.extrapolation)?;
+        poses.push(RemotePose {
+            time: tick as f64 / 60.,
+            position: player.position,
+            velocity: [0., player.vertical_velocity, 0.],
+            rotation: Default::default(),
+        })?;
+        self.tracks.insert(
+            player.player,
+            Track {
+                tick,
+                position: player.position,
+                grounded: player.grounded,
+                poses,
+            },
+        );
+        Ok(true)
+    }
+
     pub fn remove(&mut self, player: PlayerId) -> bool {
         self.tracks.remove(&player).is_some()
     }
@@ -281,6 +319,37 @@ impl RemotePlayerTracks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snap_replaces_history_and_rejects_older_samples() {
+        let mut tracks = RemotePlayerTracks::new(4, 0.1).unwrap();
+        let sample = |x| RemotePlayerSample {
+            player: PlayerId(1),
+            position: [x, 0., 0.],
+            vertical_velocity: 0.,
+            grounded: true,
+        };
+        let batch = |tick, x| RemotePlayerBatch {
+            tick,
+            players: vec![sample(x)],
+        };
+        tracks.apply(&batch(60, 0.)).unwrap();
+        tracks.apply(&batch(120, 2.)).unwrap();
+        tracks.apply(&batch(180, 100.)).unwrap();
+        assert!(tracks.snap(180, sample(100.)).unwrap());
+        assert_eq!(
+            tracks.sample(PlayerId(1), 2.5).unwrap().unwrap().position[0],
+            100.
+        );
+        assert_eq!(tracks.apply(&batch(150, 3.)).unwrap(), 0);
+        assert!(!tracks.snap(170, sample(4.)).unwrap());
+        assert!(tracks.snap(190, sample(f32::NAN)).is_err());
+        assert_eq!(
+            tracks.sample(PlayerId(1), 3.).unwrap().unwrap().position[0],
+            100.
+        );
+    }
+
     #[test]
     fn remote_batches_are_bounded_and_reject_duplicate_players() {
         let sample = RemotePlayerSample {

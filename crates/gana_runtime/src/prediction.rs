@@ -33,6 +33,19 @@ impl<S: Clone, I> PredictionBuffer<S, I> {
     pub fn pending(&self) -> usize {
         self.pending.len()
     }
+
+    /// Replace prediction after an authoritative discontinuity. Pending local
+    /// inputs are discarded and sequence numbers are never reused. The caller
+    /// must coordinate discarded in-flight inputs with the authority.
+    pub fn reset(&mut self, acknowledged: u64, authoritative: S) -> Result<(), String> {
+        if acknowledged < self.acknowledged || acknowledged >= self.next {
+            return Err("Invalid input acknowledgement".into());
+        }
+        self.pending.clear();
+        self.acknowledged = acknowledged;
+        self.state = authoritative;
+        Ok(())
+    }
     /// The same deterministic simulation step must be used by the authority.
     pub fn predict(
         &mut self,
@@ -76,6 +89,22 @@ impl<S: Clone, I> PredictionBuffer<S, I> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_discards_prediction_without_reusing_sequences() {
+        let step = |s: &i32, i: &i32| Ok(s + i);
+        let mut prediction = PredictionBuffer::new(0, 4).unwrap();
+        prediction.predict(1, step).unwrap();
+        prediction.predict(2, step).unwrap();
+        assert!(prediction.reset(3, 100).is_err());
+        assert_eq!(*prediction.state(), 3);
+        prediction.reset(1, 100).unwrap();
+        assert_eq!(prediction.pending(), 0);
+        assert_eq!(prediction.predict(4, step).unwrap(), 3);
+        assert_eq!(*prediction.state(), 104);
+        assert!(prediction.reset(0, 0).is_err());
+    }
+
     #[test]
     fn reconciliation_replays_only_unacknowledged_inputs() {
         let step = |s: &i32, i: &i32| Ok(s + i);
