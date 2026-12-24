@@ -3300,7 +3300,7 @@
           {
             "name": "Compare projected streaming against full GPU textures",
             "status": "done",
-            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#Runtime projected mip smoke passed"
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#Runtime projected archive mip smoke passed"
           },
           {
             "name": "Release unused streamed scene textures",
@@ -3346,6 +3346,16 @@
             "name": "Validate material mip providers before registration",
             "status": "done",
             "evidence": "crates/gana_runtime/src/surface_mip_stream.rs#source_registration_validates_all_roots_before_mutating"
+          },
+          {
+            "name": "Quarantine failed texture reads until explicit retry",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/texture_mip_stream.rs#failed_source_is_quarantined_until_explicit_retry"
+          },
+          {
+            "name": "Compare archive-backed textures in the native OpenGL smoke test",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#Runtime projected archive mip smoke passed"
           },
           {
             "name": "Implement, test and document Texture streaming",

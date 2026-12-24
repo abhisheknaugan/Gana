@@ -163,6 +163,10 @@ impl SurfaceMipStream {
         })
     }
 
+    pub fn retry_failed(&mut self, key: TextureMip) -> bool {
+        self.stream.retry_failed(key)
+    }
+
     pub fn take_errors(&mut self) -> BTreeMap<TextureMip, String> {
         self.stream.take_errors()
     }

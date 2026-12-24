@@ -1,6 +1,9 @@
 //! Budgeted CPU mip residency. Source images and GPU uploads remain caller-owned.
 use gana_core::{Texture, TextureMipSource, TextureUsage, MAX_TEXTURE_SIDE};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TextureMip {
@@ -38,6 +41,7 @@ pub struct TextureMipStream {
     bytes: usize,
     frame: u64,
     errors: BTreeMap<TextureMip, String>,
+    failed: BTreeSet<TextureMip>,
 }
 
 impl TextureMipStream {
@@ -50,6 +54,7 @@ impl TextureMipStream {
             bytes: 0,
             frame: 0,
             errors: BTreeMap::new(),
+            failed: BTreeSet::new(),
         }
     }
 
@@ -281,8 +286,8 @@ impl TextureMipStream {
         self.update_budgeted(max_uploads, usize::MAX)
     }
 
-    /// Also bound generated payload bytes. One oversized mip may be generated
-    /// when the byte budget is nonzero so a large request can make progress.
+    /// Bound source read attempts and generated payload bytes. One oversized mip
+    /// may be generated when the byte budget is nonzero to ensure progress.
     pub fn update_budgeted(&mut self, max_uploads: usize, max_bytes: usize) -> Vec<MipUpload> {
         if max_bytes == 0 {
             return Vec::new();
@@ -290,14 +295,15 @@ impl TextureMipStream {
         let mut pending: Vec<_> = self
             .requests
             .iter()
-            .filter(|(key, _)| !self.resident.contains_key(key))
+            .filter(|(key, _)| !self.resident.contains_key(key) && !self.failed.contains(key))
             .map(|(&key, &priority)| (key, priority))
             .collect();
         pending.sort_by(|(a, pa), (b, pb)| pb.total_cmp(pa).then(a.cmp(b)));
         let mut uploads = Vec::new();
         let mut uploaded_bytes = 0usize;
+        let mut attempts = 0usize;
         for (key, _) in pending {
-            if uploads.len() >= max_uploads {
+            if attempts >= max_uploads {
                 break;
             }
             let source = &self.sources[&key.texture];
@@ -334,6 +340,7 @@ impl TextureMipStream {
             if available < size {
                 continue;
             }
+            attempts += 1;
             let image = match read_source(
                 &*source.provider,
                 source.dimensions,
@@ -343,6 +350,7 @@ impl TextureMipStream {
                 Ok(image) => image,
                 Err(error) => {
                     self.errors.insert(key, error);
+                    self.failed.insert(key);
                     continue;
                 }
             };
@@ -372,16 +380,23 @@ impl TextureMipStream {
         uploads
     }
 
-    /// Drain the most recent read errors. Failed requests retain their coarser
-    /// fallback and may be retried on a later frame.
+    /// Drain read errors. Failed levels retain their fallback and remain
+    /// quarantined until retry_failed is called or the source is replaced.
     pub fn take_errors(&mut self) -> BTreeMap<TextureMip, String> {
         std::mem::take(&mut self.errors)
+    }
+
+    /// Permit a failed level to be read again after the caller repairs its source.
+    pub fn retry_failed(&mut self, key: TextureMip) -> bool {
+        self.errors.remove(&key);
+        self.failed.remove(&key)
     }
 
     /// Remove a source and return all resident mip keys for GPU cleanup.
     pub fn unregister(&mut self, id: u64) -> Vec<TextureMip> {
         self.sources.remove(&id);
         self.errors.retain(|k, _| k.texture != id);
+        self.failed.retain(|k| k.texture != id);
         self.requests.retain(|k, _| k.texture != id);
         let keys: Vec<_> = self
             .resident
@@ -426,6 +441,62 @@ mod tests {
 
     fn image() -> Texture {
         Texture::new(4, 4, [40, 80, 120, 255].repeat(16)).unwrap()
+    }
+
+    #[test]
+    fn failed_source_is_quarantined_until_explicit_retry() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        struct Flaky {
+            image: Texture,
+            fail: AtomicBool,
+            reads: AtomicUsize,
+        }
+        impl TextureMipSource for Flaky {
+            fn content_id(&self) -> u64 {
+                self.image.content_id()
+            }
+            fn dimensions(&self) -> (u32, u32) {
+                (4, 4)
+            }
+            fn read_mip(&self, usage: TextureUsage, level: u8) -> Result<Texture, String> {
+                if level == 0 {
+                    self.reads.fetch_add(1, Ordering::SeqCst);
+                    if self.fail.load(Ordering::SeqCst) {
+                        return Err("unavailable".into());
+                    }
+                }
+                self.image.read_mip(usage, level)
+            }
+        }
+        let source = Arc::new(Flaky {
+            image: image(),
+            fail: AtomicBool::new(true),
+            reads: AtomicUsize::new(0),
+        });
+        let mut stream = TextureMipStream::new(128);
+        let root = stream
+            .register_source(1, source.clone(), TextureUsage::Data)
+            .unwrap()
+            .key;
+        let key = TextureMip {
+            texture: 1,
+            level: 0,
+        };
+        for _ in 0..3 {
+            stream.begin_frame();
+            assert!(stream.request(key, 1.));
+            assert!(stream.update(1).is_empty());
+        }
+        assert_eq!(source.reads.load(Ordering::SeqCst), 1);
+        assert!(stream.take_errors().contains_key(&key));
+        assert_eq!(stream.resolve(key).unwrap().0, root);
+        source.fail.store(false, Ordering::SeqCst);
+        assert!(stream.retry_failed(key));
+        assert!(!stream.retry_failed(key));
+        stream.begin_frame();
+        stream.request(key, 1.);
+        assert_eq!(stream.update(1)[0].key, key);
+        assert_eq!(source.reads.load(Ordering::SeqCst), 2);
     }
 
     #[test]

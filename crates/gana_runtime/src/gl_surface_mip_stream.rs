@@ -51,6 +51,11 @@ impl GlSurfaceMipStream {
         Ok(())
     }
 
+    /// Allow a quarantined source level to be read again.
+    pub fn retry_failed_source(&mut self, key: crate::TextureMip) -> bool {
+        self.stream.retry_failed(key)
+    }
+
     /// Drain errors from failed source reads. Existing GPU fallbacks remain valid.
     pub fn take_source_errors(&mut self) -> std::collections::BTreeMap<crate::TextureMip, String> {
         self.stream.take_errors()

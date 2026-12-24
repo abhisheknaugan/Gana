@@ -1692,3 +1692,5 @@ The runtime accepts a `TextureMipSource` and can use an `ArchiveMipSource<File>`
 Run `cargo run --release -p gana_assets --example mip_archive_bench` for a synthetic memory-backed checksum and generation comparison. Disk latency is excluded.
 
 The optional mip cache builds content-addressed files by source pixels, dimensions, usage and cache version. Cache hits verify every level before returning a file-backed source. Corrupt entries are rebuilt. The surface and OpenGL streaming APIs accept a source resolver for newly registered textures and validate source identity and dimensions before changing residency. Existing embedded scene textures are still retained by the scene. Automatic scene packaging of external textures remains open.
+
+Failed mip reads are quarantined per level until explicitly retried or replaced. Source read attempts are count-bounded even when they fail. The native OpenGL smoke test compares projected rendering from archive-backed sources against full textures.

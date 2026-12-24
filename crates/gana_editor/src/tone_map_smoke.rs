@@ -682,7 +682,19 @@ unsafe fn mesh_to_hdr_smoke(
         32,
     )?;
     let mut coordinated = unsafe { GlSurfaceMipStream::new(texture_api, 136) };
-    coordinated.prepare_projected(&scene, &batches, &projection)?;
+    let mut archive_sources = 0;
+    coordinated.prepare_projected_with_sources(&scene, &batches, &projection, |key, image| {
+        let mut bytes = Vec::new();
+        gana_assets::write_texture_mip_archive(&mut bytes, image, key.usage)?;
+        let archive = gana_assets::TextureMipArchive::open(std::io::Cursor::new(bytes))?;
+        archive_sources += 1;
+        Ok(std::sync::Arc::new(gana_assets::ArchiveMipSource::new(
+            archive,
+        )))
+    })?;
+    if archive_sources != 2 {
+        return Err("Projected mip stream did not resolve both archive sources".into());
+    }
     if coordinated.update(4)? != 4 || coordinated.gpu_bytes() != 136 {
         return Err("Projected mip stream did not upload the expected levels".into());
     }
@@ -729,7 +741,7 @@ unsafe fn mesh_to_hdr_smoke(
     if projected.draws != stats || projected_left != left_pixel || projected_right != right_pixel {
         return Err("Projected mip rendering differs from full textures".into());
     }
-    println!("Runtime projected mip smoke passed");
+    println!("Runtime projected archive mip smoke passed");
     drop(coordinated);
     renderer.release()?;
     if renderer.memory().mesh_bytes != 0
