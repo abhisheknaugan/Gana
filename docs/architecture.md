@@ -1950,5 +1950,9 @@ Scene reimport streams batches of up to 32 decoded sources through a bounded
 channel. A request can contain up to 1024 sources. Each applied batch has its own
 undo checkpoint. Cancellation retains batches already applied and discards the
 remaining work. Source-link conflicts are checked when each batch is applied.
+The reimport worker fingerprints each model and its declared dependencies before
+and after conversion. A detected change skips that result for a later retry.
+Fingerprinting requires readable dependencies and cannot detect an edit reverted
+to identical bytes during conversion.
 The asset library also provides a lossless RGBA PNG encoder using the vendored
 zlib implementation. It preserves alpha and writes checked PNG chunks.

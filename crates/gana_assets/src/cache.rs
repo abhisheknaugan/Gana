@@ -143,6 +143,29 @@ fn key(
     (digest::hex(&digest::digest(&manifest)), dependencies)
 }
 
+/// Fingerprint a model and its declared local dependencies without converting it.
+/// Missing or unsafe dependencies return an error rather than a partial identity.
+pub fn model_fingerprint(path: &Path) -> Result<String, String> {
+    let bytes = read_file(path, MAX_FILE)?;
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let (files, version) = if extension.eq_ignore_ascii_case("obj") {
+        (
+            super::obj::snapshot_obj(&bytes, base)?,
+            "gana-obj-conversion-5",
+        )
+    } else if extension.eq_ignore_ascii_case("gltf") || extension.eq_ignore_ascii_case("glb") {
+        let (doc, _) = source_document(&bytes, path)?;
+        (snapshot(&doc, base)?, VERSION)
+    } else {
+        return Err("Supported model formats are glTF, GLB and OBJ".into());
+    };
+    Ok(key(&bytes, path, &files, version).0)
+}
+
 fn read_product(path: &Path, key: &str, name: &str) -> Option<MeshAsset> {
     let bytes = read_file(path, super::cache_product::MAX_PRODUCT).ok()?;
     super::cache_product::decode(&bytes, key, name)
@@ -302,6 +325,40 @@ mod tests {
         assert!(inspected
             .iter()
             .any(|d| d.uri == "mesh.bin" && d.fingerprint.is_ok()));
+    }
+    #[test]
+    fn model_fingerprints_include_sources_and_external_dependencies() {
+        let dir = TestDir::new();
+        let source = external_fixture(&dir.0);
+        let first = model_fingerprint(&source).unwrap();
+        let original = fs::read(&source).unwrap();
+        let mut edited = original.clone();
+        edited.push(b' ');
+        fs::write(&source, edited).unwrap();
+        assert_ne!(model_fingerprint(&source).unwrap(), first);
+        fs::write(&source, original).unwrap();
+        assert_eq!(model_fingerprint(&source).unwrap(), first);
+        fs::write(dir.0.join("mesh.bin"), b"changed").unwrap();
+        assert_ne!(model_fingerprint(&source).unwrap(), first);
+        fs::remove_file(dir.0.join("mesh.bin")).unwrap();
+        assert!(model_fingerprint(&source).is_err());
+    }
+    #[test]
+    fn obj_fingerprints_include_material_libraries() {
+        let dir = TestDir::new();
+        let source = dir.0.join("model.obj");
+        fs::write(
+            &source,
+            "mtllib model.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+        )
+        .unwrap();
+        let material = dir.0.join("model.mtl");
+        fs::write(&material, "newmtl paint\nKd 1 0 0\n").unwrap();
+        let initial = model_fingerprint(&source).unwrap();
+        fs::write(&material, "newmtl paint\nKd 0 1 0\n").unwrap();
+        assert_ne!(model_fingerprint(&source).unwrap(), initial);
+        fs::remove_file(material).unwrap();
+        assert!(model_fingerprint(&source).is_err());
     }
     #[test]
     fn cache_tracks_external_dependencies_and_rebuilds_after_changes() {

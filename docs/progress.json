@@ -650,6 +650,11 @@
             "status": "done",
             "evidence": "crates/gana_editor/src/scene_reimport.rs#large_reimport_streams_bounded_batches_in_source_order"
           },
+          {
+            "name": "Reject models changed during reimport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/scene_reimport.rs#reimport_rejects_files_changed_during_conversion"
+          },
             {
               "name": "Debounced indexed asset change monitoring",
               "status": "done",

@@ -13,6 +13,18 @@ const MAX_BATCH: usize = 32;
 const MAX_SOURCES: usize = 1024;
 pub type ReimportResults = Vec<(AssetSource, Result<MeshAsset, String>)>;
 
+fn import_if_unchanged(
+    path: &Path,
+    import: impl FnOnce(&Path) -> Result<MeshAsset, String>,
+) -> Result<MeshAsset, String> {
+    let before = gana_assets::model_fingerprint(path)?;
+    let asset = import(path)?;
+    if gana_assets::model_fingerprint(path)? != before {
+        return Err("Model or dependency changed during import; retry reimport".into());
+    }
+    Ok(asset)
+}
+
 // Resolve existing ancestors as well as missing files, so deletions can be
 // reported without allowing paths through symlinks outside the project.
 fn project_path(root: &Path, path: &Path) -> Option<PathBuf> {
@@ -115,7 +127,9 @@ impl ReimportJob {
                             return;
                         }
                         let asset = match Path::new(&source.path).canonicalize() {
-                            Ok(path) if path.starts_with(&root) => gana_assets::import_model(&path),
+                            Ok(path) if path.starts_with(&root) => {
+                                import_if_unchanged(&path, gana_assets::import_model)
+                            }
                             _ => Err("Source is missing or outside the project folder".into()),
                         };
                         results.push((source.clone(), asset));
@@ -264,6 +278,24 @@ mod tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn reimport_rejects_files_changed_during_conversion() {
+        let root =
+            std::env::temp_dir().join(format!("gana-reimport-changing-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("model.gltf");
+        let source = include_str!("../../../examples/assets/pyramid.gltf");
+        std::fs::write(&path, source).unwrap();
+        assert!(import_if_unchanged(&path, gana_assets::import_model).is_ok());
+        let result = import_if_unchanged(&path, |path| {
+            let mesh = gana_assets::import_model(path)?;
+            std::fs::write(path, format!("{source} ")).unwrap();
+            Ok(mesh)
+        });
+        assert!(result.unwrap_err().contains("changed during import"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -647,3 +647,5 @@ Scene reimport now reports deleted model sources without removing embedded data.
 Repeated changes to an already pending indexed file trigger a fresh notification.
 Affected scene reimports stream up to 1024 sources in batches of 32. Each batch
 can be undone separately. Cancelling retains completed batches.
+Reimport rejects models whose source or dependency fingerprints change during
+conversion. This check runs in the background worker.
