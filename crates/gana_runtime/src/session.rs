@@ -63,6 +63,8 @@ impl PlaySession {
     /// Rebase a supported play snapshot and its interpolation history together.
     /// Spatial graphs, water, vegetation, particles, audio and cinematics need
     /// their own frame handling and are rejected without changing the session.
+    /// The caller supplies the session's current frame and a world-space observer.
+    /// Rebasing is never automatic.
     pub fn rebase_origin(
         &mut self,
         origin: &mut gana_core::WorldOrigin,
@@ -72,25 +74,42 @@ impl PlaySession {
         let Some(delta) = next_origin.rebase_exact(observer)? else {
             return Ok(None);
         };
-        if self.graph.is_some()
-            || self.behaviors.is_some()
-            || self.cinematic.is_some()
-            || self.scene_cinematic.is_some()
-            || self.scene.visual_graph.is_some()
-            || self.scene.visual_ui.is_some()
-            || self.scene.vegetation_profile.is_some()
-            || !self.scene.particle_emitters.is_empty()
-            || !self.scene.audio_emitters.is_empty()
-            || !self.scene.audio_zones.is_empty()
-            || self
-                .scene
-                .objects
-                .iter()
-                .any(|o| o.mesh == Some(gana_core::water_mesh_id()))
-        {
-            return Err(
-                "Session contains spatial systems without coordinated origin shifting".into(),
-            );
+        let unsupported = [
+            (
+                self.graph.is_some()
+                    || self.behaviors.is_some()
+                    || self.scene.visual_graph.is_some(),
+                "visual graph or behaviors",
+            ),
+            (
+                self.cinematic.is_some() || self.scene_cinematic.is_some(),
+                "cinematics",
+            ),
+            (
+                self.ui.is_some() || self.scene.visual_ui.is_some(),
+                "visual UI",
+            ),
+            (
+                self.vegetation.is_some() || self.scene.vegetation_profile.is_some(),
+                "vegetation",
+            ),
+            (!self.scene.particle_emitters.is_empty(), "particles"),
+            (
+                !self.scene.audio_emitters.is_empty() || !self.scene.audio_zones.is_empty(),
+                "audio",
+            ),
+            (
+                self.scene
+                    .objects
+                    .iter()
+                    .any(|o| o.mesh == Some(gana_core::water_mesh_id())),
+                "water",
+            ),
+        ];
+        if let Some((_, system)) = unsupported.into_iter().find(|(present, _)| *present) {
+            return Err(format!(
+                "Cannot rebase session with unsupported spatial system: {system}"
+            ));
         }
         let shift = |p| crate::spatial_origin::shifted_position(p, delta);
         let mut scene = self.scene.clone();
@@ -1958,6 +1977,99 @@ mod tests {
     }
 
     #[test]
+    fn play_rebase_preserves_static_rays_cameras_and_lights_across_shifts() {
+        use gana_core::{
+            PlayerStart, PointLight, SceneCamera, SceneObject, SpotLight, Transform, WorldOrigin,
+        };
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Wall".into(),
+            transform: Transform {
+                position: [5000., 0., 5.],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [1.; 3],
+            trigger: false,
+            body: None,
+        });
+        scene.player_start = Some(PlayerStart {
+            position: [5000., 1., 0.],
+            yaw: 0.,
+            pitch: 0.,
+        });
+        scene.scene_camera = Some(SceneCamera {
+            position: [5000., 3., -2.],
+            yaw: 0.,
+            pitch: 0.,
+        });
+        scene.point_lights.push(PointLight {
+            position: [5000., 4., 5.],
+            ..Default::default()
+        });
+        scene.spot_lights.push(SpotLight {
+            point: PointLight {
+                position: [5001., 4., 5.],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [5000., 1., 0.], &scene.box_colliders).unwrap();
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        let original_hit = play
+            .raycast_scene([5000., 0., 0.], [0., 0., 1.], 10., false, None)
+            .unwrap()
+            .unwrap();
+        for observer in [[5000., 0., 0.], [-5000., 0., 0.], [0., 0., 0.]] {
+            play.rebase_origin(&mut origin, observer).unwrap();
+            let ray = origin.to_local([5000., 0., 0.]).unwrap();
+            let hit = play
+                .raycast_scene(ray, [0., 0., 1.], 10., false, None)
+                .unwrap()
+                .unwrap();
+            assert_eq!(hit.object, original_hit.object);
+            assert_eq!(hit.distance, original_hit.distance);
+            assert_eq!(hit.normal, original_hit.normal);
+            assert_eq!(
+                origin.to_world(hit.position).unwrap(),
+                original_hit.position.map(f64::from)
+            );
+            assert_eq!(
+                origin
+                    .to_world(play.scene.player_start.unwrap().position)
+                    .unwrap(),
+                [5000., 1., 0.]
+            );
+            assert_eq!(
+                origin
+                    .to_world(play.scene.scene_camera.unwrap().position)
+                    .unwrap(),
+                [5000., 3., -2.]
+            );
+            assert_eq!(
+                origin
+                    .to_world(play.scene.point_lights[0].position)
+                    .unwrap(),
+                [5000., 4., 5.]
+            );
+            assert_eq!(
+                origin
+                    .to_world(play.scene.spot_lights[0].point.position)
+                    .unwrap(),
+                [5001., 4., 5.]
+            );
+        }
+        assert_eq!(origin.position(), [0.; 3]);
+    }
+
+    #[test]
     fn play_rebase_rejects_spatial_effects_without_mutation() {
         let mut scene = Scene::default();
         scene.objects.push(gana_core::SceneObject {
@@ -1980,7 +2092,10 @@ mod tests {
         let mut origin = gana_core::WorldOrigin::new(1024., 2048.).unwrap();
         let before_origin = origin;
         let before_character = play.character().clone();
-        assert!(play.rebase_origin(&mut origin, [5000., 0., 0.]).is_err());
+        assert!(play
+            .rebase_origin(&mut origin, [5000., 0., 0.])
+            .unwrap_err()
+            .contains("particles"));
         assert_eq!(origin, before_origin);
         assert_eq!(play.character(), &before_character);
         assert_eq!(play.scene().objects[0].transform.position, [0.; 3]);

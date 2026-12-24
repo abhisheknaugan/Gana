@@ -1993,6 +1993,8 @@ positions, local lights, collision caches and interpolation history together.
 Child transforms remain local to their parents. Sessions with spatial graphs,
 UI, vegetation, water, particles, audio or cinematics reject the operation
 until those systems can participate. The editor scene is unchanged.
+The caller supplies the current frame and a world-space observer. Rejection
+identifies the unsupported system, and rebasing is never automatic.
 WorldOrigin also offers an exact local-shift check and accepts local observers.
 The rigid preview uses the same check before changing its bodies and history.
 Local cell bounds round outward when converting to f32, preserving conservative
