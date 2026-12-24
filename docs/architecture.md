@@ -1719,7 +1719,7 @@ SceneTerrain::invalidate can merge edited sample bounds before the next preparat
 
 The runtime sweeps world-axis-aligned boxes against terrain and registered static mesh triangles using separating axes. Terrain queries clip candidate cells to swept rows and mesh queries traverse a shared bounds hierarchy. A parallel grazing test avoids false edge contacts when a box slides across a flat surface. The play session combines box, mesh and terrain hits, and translating dynamic boxes use the nearest hit during each movement step.
 
-These queries use two-sided surfaces. Initial overlap is reported only for motion into the shallowest contact axis. The solver does not yet support rotating rigid bodies or general convex shapes, and its dynamic pairs remain discrete. Terrain and mesh collision data are cached at registration time.
+These queries use two-sided surfaces. Initial overlap is reported only for motion into the shallowest contact axis. The solver does not yet support rotating rigid bodies or general convex shapes. Dynamic pairs use discrete contacts by default, with an optional continuous mode. Terrain and mesh collision data are cached at registration time.
 
 A local Windows release benchmark on a flat 257 by 257 heightfield measured about 0.001 ms per vertical box sweep over 1,000 queries and 0.093 ms per long diagonal sweep over 20 queries. These synthetic measurements cover the query only and do not establish a frame-time budget. Run `cargo test -p gana_runtime --release --lib terrain_box_cast_benchmark -- --ignored --nocapture` to repeat the measurement.
 
@@ -1757,5 +1757,20 @@ The event loop has a bounded impact budget and leaves the step uncommitted
 if it is exhausted. Boxes remain world-axis-aligned and translating. Joints
 and final overlap corrections run after the sweep and are not a continuous
 constraint solver. Deep or conflicting overlaps can remain unresolved.
-The setting is runtime-only and is not yet stored in scene files or exposed
-in the editor. Trigger tracing follows the resolved motion when enabled.
+Scene format 49 stores the optional scene-wide setting. Older scenes default
+to discrete contacts. World bundles retain the setting in global scene data,
+and play sessions apply it on startup. A caller can override it for a session.
+The editor does not yet expose a control for this setting. Trigger tracing
+follows the resolved motion when enabled.
+
+A synthetic Windows release benchmark measured 73.7 us per discrete step
+and 71.1 us per continuous step for 1,024 separated stationary boxes.
+For 64 boxes arranged in 32 colliding pairs, it measured 16.4 us and 65.0 us
+respectively. Each mean covers 50 steps, excluding state cloning and static
+geometry. These results do not establish a production physics budget. Run
+`cargo test -p gana_runtime --release --lib continuous_box_pairs_benchmark -- --ignored --nocapture`.
+
+`BoxDynamics::set_velocity` and `apply_impulse` validate the resulting body
+before updating it. Impulses are world-space linear impulses divided by mass.
+The play session exposes corresponding methods that affect simulation state
+without changing the authoring scene. Angular impulses remain unsupported.

@@ -525,3 +525,7 @@ The character controller recovers shallow overlaps with registered mesh walls an
 Play-session trigger events now include character enter and exit transitions even in scenes without dynamic boxes. Collision-resolved character and dynamic box paths now also detect crossings between fixed ticks. Spawn recovery does not sweep its correction path.
 
 Optional continuous collision detection now handles translating dynamic box pairs, including impacts after static collisions. Rotating bodies and continuous joint solving remain open.
+
+Scene format 49 persists the optional continuous box collision setting in global world data. Play sessions apply it on startup. Older scenes retain discrete contacts. The editor control remains open.
+
+Runtime callers can set box velocity or apply a mass-scaled linear impulse through the play session. Validation rejects invalid updates without changing the body. Continuous collision traces preserve bounce segments, and exhausted impact budgets leave the step unchanged.

@@ -2848,6 +2848,41 @@
             "evidence": "crates/gana_runtime/src/dynamics.rs#continuous_pairs_recover_initial_overlap_before_motion"
           },
           {
+            "name": "Persist continuous box settings with legacy defaults",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#continuous_box_setting_round_trips_and_validates_legacy_scenes"
+          },
+          {
+            "name": "Preserve continuous box settings across world cells",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_cells.rs#continuous_boxes_are_global_across_world_cells"
+          },
+          {
+            "name": "Apply saved continuous box settings in play sessions",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_respects_saved_continuous_box_setting"
+          },
+          {
+            "name": "Apply validated linear impulses and velocities to dynamic boxes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#velocity_and_impulse_updates_are_validated_atomically"
+          },
+          {
+            "name": "Drive continuous collisions from play-session impulses",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_impulses_use_continuous_collisions_without_changing_authoring_scene"
+          },
+          {
+            "name": "Keep bodies unchanged when continuous impact budgets are exhausted",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#continuous_impact_budget_failure_leaves_bodies_unchanged"
+          },
+          {
+            "name": "Preserve continuous bounce segments for trigger tracing",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#continuous_motion_trace_preserves_pair_bounces"
+          },
+          {
             "name": "Add angular motion and general rigid body shapes",
             "status": "todo"
           }
