@@ -52,6 +52,22 @@ fn scene_inspection_reports_terrain_and_mesh_without_modifying_file() {
         "Scene-unreferenced mesh {unused} (source registered: true)"
     )));
     assert!(!stdout.contains(&format!("Scene-unreferenced mesh {mesh}")));
+    let filtered = Command::new(env!("CARGO_BIN_EXE_gana_scene_inspect"))
+        .arg(&path)
+        .args(["--top", "1", "--unreferenced-only"])
+        .output()
+        .unwrap();
+    assert!(filtered.status.success());
+    let filtered = String::from_utf8(filtered.stdout).unwrap();
+    assert!(filtered.contains(&format!("Mesh {unused}")));
+    assert!(!filtered.contains(&format!("Mesh {mesh} ")));
+    assert!(!Command::new(env!("CARGO_BIN_EXE_gana_scene_inspect"))
+        .arg(&path)
+        .args(["--top", "0"])
+        .output()
+        .unwrap()
+        .status
+        .success());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     std::fs::write(&path, "invalid scene").unwrap();
     assert!(!Command::new(env!("CARGO_BIN_EXE_gana_scene_inspect"))

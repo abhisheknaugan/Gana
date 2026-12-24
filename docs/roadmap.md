@@ -588,3 +588,5 @@ source registrations. External document references require separate review.
 
 Source reimport now rebinds vegetation references and rejects replacement of
 generated terrain meshes. Terrain edits still use the heightfield workflow.
+
+Scene inspection supports size-ranked and scene-unreferenced mesh listings.

@@ -1893,3 +1893,7 @@ reference those meshes, so the list is not a deletion recommendation.
 Source reimport updates vegetation mesh bindings alongside object references.
 It rejects replacement of a generated terrain mesh and validates the scene
 before committing the change.
+
+The scene inspector sorts meshes by encoded size. Use `--top N` to limit the
+listing or `--unreferenced-only` to show scene-unreferenced meshes. Totals still
+cover the full scene.

@@ -4,9 +4,23 @@ use std::io::Read;
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
-    let path = args.next().ok_or("Usage: gana_scene_inspect SCENE")?;
-    if args.next().is_some() {
-        return Err("Usage: gana_scene_inspect SCENE".into());
+    const USAGE: &str = "Usage: gana_scene_inspect SCENE [--top N] [--unreferenced-only]";
+    let path = args.next().ok_or(USAGE)?;
+    let mut top = None;
+    let mut unreferenced_only = false;
+    while let Some(arg) = args.next() {
+        if arg == "--top" && top.is_none() {
+            let value = args.next().ok_or(USAGE)?;
+            let count: usize = value.to_str().ok_or(USAGE)?.parse().map_err(|_| USAGE)?;
+            if count == 0 {
+                return Err(USAGE.into());
+            }
+            top = Some(count);
+        } else if arg == "--unreferenced-only" && !unreferenced_only {
+            unreferenced_only = true;
+        } else {
+            return Err(USAGE.into());
+        }
     }
     let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
     let mut text = String::new();
@@ -14,7 +28,7 @@ fn run() -> Result<(), String> {
         .read_to_string(&mut text)
         .map_err(|error| error.to_string())?;
     let scene = scene_io::decode(&text)?;
-    let meshes = scene_io::embedded_mesh_sizes(&scene)?;
+    let mut meshes = scene_io::embedded_mesh_sizes(&scene)?;
     let terrains = scene_io::embedded_terrain_sizes(&scene)?;
     let usage = scene.mesh_usage()?;
     // Older scene versions can differ from the current encoder.
@@ -34,20 +48,35 @@ fn run() -> Result<(), String> {
     println!("Embedded mesh bytes: {mesh_bytes}");
     println!("Terrain record bytes: {terrain_bytes}");
     println!("Other bytes: {other_bytes}");
+    let unreferenced: std::collections::HashMap<_, _> = usage
+        .iter()
+        .filter(|entry| !entry.is_scene_referenced())
+        .map(|entry| (entry.mesh, entry.source))
+        .collect();
+    let unreferenced_bytes: usize = meshes
+        .iter()
+        .filter(|mesh| unreferenced.contains_key(&mesh.id))
+        .map(|mesh| mesh.bytes)
+        .sum();
+    println!("Scene-unreferenced mesh bytes: {unreferenced_bytes}");
     for terrain in terrains {
         println!(
             "Terrain mesh {}: {}x{}, {} record bytes",
             terrain.mesh, terrain.width, terrain.depth, terrain.bytes
         );
     }
-    for mesh in meshes {
-        println!("Mesh {} {:?}: {} bytes", mesh.id, mesh.name, mesh.bytes);
+    if unreferenced_only {
+        meshes.retain(|mesh| unreferenced.contains_key(&mesh.id));
     }
-    for entry in usage.iter().filter(|entry| !entry.is_scene_referenced()) {
-        println!(
-            "Scene-unreferenced mesh {} (source registered: {})",
-            entry.mesh, entry.source
-        );
+    meshes.sort_unstable_by(|a, b| b.bytes.cmp(&a.bytes).then(a.id.cmp(&b.id)));
+    for mesh in meshes.into_iter().take(top.unwrap_or(usize::MAX)) {
+        println!("Mesh {} {:?}: {} bytes", mesh.id, mesh.name, mesh.bytes);
+        if let Some(source) = unreferenced.get(&mesh.id) {
+            println!(
+                "Scene-unreferenced mesh {} (source registered: {source})",
+                mesh.id
+            );
+        }
     }
     println!("External documents such as HLOD are not included in reference checks.");
     Ok(())
