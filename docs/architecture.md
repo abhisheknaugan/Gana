@@ -2201,3 +2201,5 @@ same tick's ordinary sample arrived first. Local prediction can reset without
 reusing sequence numbers. The application must coordinate discontinuity notices
 and in-flight inputs. A snap older than the latest track sample is rejected.
 These primitives do not yet provide a network event.
+`PlayerPrediction::snap` validates the snapshot and rejects duplicate snaps.
+`RemoteRoster::snap` requires current membership and rejects pre-admission snaps.

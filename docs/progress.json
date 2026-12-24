@@ -6889,6 +6889,11 @@
         "name": "Prediction",
         "checks": [
           {
+            "name": "Apply authoritative player snaps without replaying pending movement",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/player_authority.rs#player_snap_preserves_config_and_rejects_stale_snapshots"
+          },
+          {
             "name": "Reset prediction without reusing input sequences",
             "status": "done",
             "evidence": "crates/gana_runtime/src/prediction.rs#reset_discards_prediction_without_reusing_sequences"
@@ -6921,6 +6926,11 @@
       {
         "name": "Interpolation",
         "checks": [
+          {
+            "name": "Gate remote snaps by current roster membership",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/remote_players.rs#roster_snap_cannot_revive_departed_or_pre_admission_players"
+          },
           {
             "name": "Ordered remote poses with limited extrapolation",
             "status": "done",
