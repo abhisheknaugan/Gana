@@ -1954,5 +1954,10 @@ The reimport worker fingerprints each model and its declared dependencies before
 and after conversion. A detected change skips that result for a later retry.
 Fingerprinting requires readable dependencies and cannot detect an edit reverted
 to identical bytes during conversion.
+
+Linked prefab sync can insert new template children in parent-first order,
+including their box colliders and particle emitters. Existing scene IDs and
+overrides are preserved. Removing or reparenting template members is still
+rejected to protect scene references. Nested linked prefabs remain unsupported.
 The asset library also provides a lossless RGBA PNG encoder using the vendored
 zlib implementation. It preserves alpha and writes checked PNG chunks.

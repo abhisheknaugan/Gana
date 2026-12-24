@@ -404,7 +404,8 @@ impl Prefab {
         Ok(root)
     }
     /// Update unchanged properties from the file. Revert also replaces local overrides.
-    /// Hierarchy changes require a new instance in this version.
+    /// New template children are inserted. Removed or reparented template
+    /// members require explicit resolution to protect scene references.
     pub fn sync_linked(&self, scene: &mut Scene, root: u64, revert: bool) -> Result<usize, String> {
         self.validate()?;
         let link_index = scene
@@ -414,19 +415,17 @@ impl Prefab {
             .ok_or("Missing prefab link")?;
         let link = &scene.prefab_links[link_index];
         let templates: HashMap<_, _> = self.scene.objects.iter().map(|o| (o.id, o)).collect();
-        let mapping: HashMap<_, _> = link
+        let mut mapping: HashMap<_, _> = link
             .members
             .iter()
             .map(|m| (m.template, m.object))
             .collect();
-        if templates.len() != mapping.len()
-            || link.members.iter().any(|m| {
-                templates
-                    .get(&m.template)
-                    .is_none_or(|o| o.parent != m.parent)
-            })
-        {
-            return Err("Prefab hierarchy changed -- place a new instance".into());
+        if link.members.iter().any(|m| {
+            templates
+                .get(&m.template)
+                .is_none_or(|o| o.parent != m.parent)
+        }) {
+            return Err("Prefab members were removed or reparented -- place a new instance".into());
         }
         let mut next = scene.clone();
         let indices: HashMap<_, _> = next
@@ -528,6 +527,69 @@ impl Prefab {
                 }
             }
             member.baseline = scene_hashes(template, &self.scene);
+        }
+        // Add new members in parent-first order without changing existing IDs.
+        let order = self.scene.hierarchy_order()?;
+        let added = templates.len() - mapping.len();
+        if next
+            .objects
+            .len()
+            .checked_add(added)
+            .is_none_or(|n| n > 100_000)
+        {
+            return Err("Scene object limit reached".into());
+        }
+        if added > 0 {
+            let first = next.next_id().ok_or("No object IDs available")?;
+            first
+                .checked_add(added as u64 - 1)
+                .ok_or("No object IDs available")?;
+            let mut offset = 0;
+            for (index, _) in order {
+                let template = &self.scene.objects[index];
+                if mapping.contains_key(&template.id) {
+                    continue;
+                }
+                let id = first + offset;
+                offset += 1;
+                let parent = template
+                    .parent
+                    .and_then(|parent| mapping.get(&parent).copied())
+                    .ok_or("Missing prefab parent")?;
+                let mut object = template.clone();
+                object.id = id;
+                object.parent = Some(parent);
+                next.objects.push(object);
+                if let Some(collider) = self
+                    .scene
+                    .box_colliders
+                    .iter()
+                    .find(|c| c.object == template.id)
+                {
+                    next.box_colliders.push(crate::BoxCollider {
+                        object: id,
+                        ..*collider
+                    });
+                }
+                if let Some(emitter) = self
+                    .scene
+                    .particle_emitters
+                    .iter()
+                    .find(|e| e.object == template.id)
+                {
+                    next.particle_emitters.push(crate::SceneParticleEmitter {
+                        object: id,
+                        ..emitter.clone()
+                    });
+                }
+                next.prefab_links[link_index].members.push(PrefabMember {
+                    template: template.id,
+                    object: id,
+                    parent: template.parent,
+                    baseline: scene_hashes(template, &self.scene),
+                });
+                mapping.insert(template.id, id);
+            }
         }
         next.world_transforms()?;
         next.validate_assets()?;
@@ -838,7 +900,7 @@ mod tests {
         );
     }
     #[test]
-    fn linked_prefab_rejects_changed_hierarchy_atomically() {
+    fn linked_prefab_adds_children_and_rejects_destructive_changes_atomically() {
         let source = Scene {
             objects: vec![object(1, None, 0.), object(2, Some(1), 1.)],
             ..Scene::default()
@@ -850,9 +912,47 @@ mod tests {
             .unwrap();
         let mut changed = source.clone();
         changed.objects.push(object(3, Some(1), 3.));
-        let changed = Prefab::from_scene(&changed, 1).unwrap();
+        changed.objects.push(object(4, Some(3), 4.));
+        changed.box_colliders.push(crate::BoxCollider {
+            object: 4,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: None,
+        });
+        let updated = Prefab::from_scene(&changed, 1).unwrap();
+        updated.sync_linked(&mut scene, root, false).unwrap();
+        let link = &scene.prefab_links[0];
+        let child = link
+            .members
+            .iter()
+            .find(|m| m.template == 3)
+            .unwrap()
+            .object;
+        let grandchild = link
+            .members
+            .iter()
+            .find(|m| m.template == 4)
+            .unwrap()
+            .object;
+        assert_eq!(
+            scene
+                .objects
+                .iter()
+                .find(|o| o.id == grandchild)
+                .unwrap()
+                .parent,
+            Some(child)
+        );
+        assert!(scene.box_colliders.iter().any(|c| c.object == grandchild));
+        let encoded = scene_io::encode(&scene).unwrap();
+        assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
+        updated.sync_linked(&mut scene, root, false).unwrap();
+        assert_eq!(scene.objects.len(), 4);
+        changed.objects[1].parent = Some(3);
+        let reparented = Prefab::from_scene(&changed, 1).unwrap();
         let before = scene.clone();
-        assert!(changed.sync_linked(&mut scene, root, false).is_err());
+        assert!(reparented.sync_linked(&mut scene, root, false).is_err());
+        assert!(prefab.sync_linked(&mut scene, root, false).is_err());
         assert_eq!(scene, before);
         scene.objects.pop();
         scene.prune_prefab_links();

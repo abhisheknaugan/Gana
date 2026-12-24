@@ -1025,9 +1025,9 @@
             "evidence": "crates/gana_core/src/prefab.rs#linked_prefabs_preserve_overrides_and_round_trip"
           },
           {
-            "name": "Hierarchy changes are rejected without partial sync",
+            "name": "Sync added prefab children and reject destructive hierarchy changes",
             "status": "done",
-            "evidence": "crates/gana_core/src/prefab.rs#linked_prefab_rejects_changed_hierarchy_atomically"
+            "evidence": "crates/gana_core/src/prefab.rs#linked_prefab_adds_children_and_rejects_destructive_changes_atomically"
           },
           {
             "name": "File changes refresh linked instances",
