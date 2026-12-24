@@ -711,3 +711,7 @@ Bundled cell saves now replace the manifest after writing new immutable terrain
 documents. Old documents remain for existing readers. Concurrent writers require
 external coordination. Streaming individual terrain documents within a cell
 remains open.
+
+Bundle inventory now reports retained terrain revisions without deleting files.
+The lit vegetation path culls transformed bounds before GPU submission. GPU
+vegetation culling and per-document terrain streaming remain open.

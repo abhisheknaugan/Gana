@@ -2107,6 +2107,17 @@ remain available to readers of the previous manifest. Writers must be serialized
 by the caller. Unreferenced documents remain on disk until explicitly cleaned
 up. Direct streaming of individual terrain documents remains open.
 
+The read-only `gana_scene_bundle inventory DIRECTORY` command reports manifest,
+referenced terrain and retained terrain sizes separately. It leaves unrelated
+entries untouched. Inventory checks file metadata and references. Use `check`
+to validate document contents and fingerprints before relying on a bundle.
+
+The lit OpenGL vegetation path tests transformed mesh bounds against the local
+camera frustum before batching and uploading instances. Streaming residency
+still follows the supplied observers. Cull statistics report tested, culled and
+visible placements and resulting batches. Other rendering paths can opt into
+the same CPU frustum preparation API.
+
 Use `cargo run -p gana_runtime --bin gana_world_export -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE --terrain-bundles`
 to export a world with bundled terrain cells. Omit the flag to use inline cells.
 The exporter requires a new output directory.

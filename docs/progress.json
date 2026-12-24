@@ -854,6 +854,11 @@
             "evidence": "crates/gana_runtime/tests/scene_bundle_cli.rs#scene_bundle_cli_validates_and_preserves_inputs"
           },
           {
+            "name": "Report active and retained terrain bundle sizes without modifying files",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#updating_bundle_preserves_old_readers_and_counts_only_current_documents"
+          },
+          {
             "name": "Measure texture records within embedded meshes",
             "status": "done",
             "evidence": "crates/gana_core/src/scene_io.rs#mesh_size_reports_exact_texture_record_bytes"
@@ -1886,6 +1891,11 @@
             "name": "Prepare vegetation batches without device history",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_vegetation.rs#independent_batches_do_not_advance_device_history"
+          },
+          {
+            "name": "Cull vegetation using transformed mesh bounds before batching",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_batches.rs#vegetation_frustum_uses_transformed_bounds_and_validates_hidden_sites"
           },
           {
             "name": "Cache scene mesh uploads by immutable source",
