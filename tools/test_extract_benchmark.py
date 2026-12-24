@@ -9,6 +9,32 @@ from extract_benchmark import extract
 
 
 class ExtractTests(unittest.TestCase):
+    def test_rejects_duplicate_keys_and_invalid_machine(self):
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+            extract('GANA_BENCH {"workload":{"size":1,"size":2}}')
+        data = {"workload": {"size": 1}, "metrics": {
+            "time": {"value": 1, "unit": "ms", "direction": "lower"}
+        }, "machine": " test "}
+        with self.assertRaisesRegex(ValueError, "machine"):
+            extract("GANA_BENCH " + json.dumps(data))
+
+    def test_output_requires_explicit_overwrite_and_cannot_replace_log(self):
+        with tempfile.TemporaryDirectory() as root:
+            log, output = Path(root) / "log", Path(root) / "output"
+            data = {"workload": {"size": 1}, "metrics": {
+                "time": {"value": 1, "unit": "ms", "direction": "lower"}
+            }}
+            log.write_text("GANA_BENCH " + json.dumps(data), encoding="utf-8")
+            output.write_text("keep", encoding="utf-8")
+            script = str(Path(__file__).with_name("extract_benchmark.py"))
+            command = [sys.executable, script, str(log), str(output)]
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            self.assertEqual(output.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(subprocess.run(command + ["--overwrite"], capture_output=True).returncode, 0)
+            self.assertNotEqual(subprocess.run(
+                [sys.executable, script, str(log), str(log), "--overwrite"],
+                capture_output=True).returncode, 0)
+
     def test_machine_label_and_invalid_workload(self):
         data = {"workload": {"size": 2}, "metrics": {
             "time": {"value": 1, "unit": "ms", "direction": "lower"}
