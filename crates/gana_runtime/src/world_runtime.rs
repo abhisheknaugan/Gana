@@ -265,6 +265,24 @@ impl StreamedWorld {
         true
     }
 
+    /// Forget cached size and failure information after an external cell edit.
+    /// The caller must keep the world catalog valid for the replacement file.
+    /// Resident or loading cells cannot be refreshed through this method.
+    pub fn refresh_unloaded_cell(&mut self, cell: CellCoord) -> Result<(), String> {
+        if self.catalog.coverage(cell).is_none() {
+            return Err("Unknown world cell".into());
+        }
+        if self.streamer.retains(cell) {
+            return Err("Cannot refresh a resident or loading world cell".into());
+        }
+        self.file_sizes.remove(&cell);
+        self.memory_sizes.remove(&cell);
+        self.failed.remove(&cell);
+        self.budget_excluded.remove(&cell);
+        self.budget_details.remove(&cell);
+        Ok(())
+    }
+
     fn select_budget(&mut self, observers: &[[f64; 2]]) -> Result<(), String> {
         if observers.is_empty()
             || observers.len() > 64
@@ -502,6 +520,70 @@ mod tests {
     use super::*;
     use gana_core::{SceneObject, Transform};
     use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn refresh_unloaded_cell_rechecks_cached_budget_after_disk_edit() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-refresh-world-{nonce}"));
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Long".repeat(100),
+                transform: Transform {
+                    position: [1., 0., 1.],
+                    ..Default::default()
+                },
+            }],
+            ..Default::default()
+        };
+        let bundle = WorldBundle::export_new(&root, &scene, 10.).unwrap();
+        let store = bundle.store.clone();
+        let cell = CellCoord { x: 0, z: 0 };
+        let mut smaller = store.load(cell).unwrap();
+        smaller.objects[0].name = "Short".into();
+        let budget = gana_core::scene_io::encode(&smaller).unwrap().len() as u64;
+        assert!(store.serialized_size(cell).unwrap() > budget);
+        let mut world = StreamedWorld::with_byte_budget(
+            bundle,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 4.,
+                max_resident: 1,
+                max_in_flight: 1,
+            },
+            budget,
+        )
+        .unwrap();
+        world.update([1., 1.]).unwrap();
+        assert!(world.budget_excluded().contains(&cell));
+        store.save(cell, &smaller).unwrap();
+        world.update([1., 1.]).unwrap();
+        assert!(world.budget_excluded().contains(&cell));
+        world.refresh_unloaded_cell(cell).unwrap();
+        assert!(world
+            .refresh_unloaded_cell(CellCoord { x: 99, z: 99 })
+            .is_err());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let update = world.update([1., 1.]).unwrap();
+            assert!(update.failed.is_empty());
+            if world.cells.contains_key(&cell) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(world.cells[&cell], smaller);
+        assert!(world.refresh_unloaded_cell(cell).is_err());
+        world.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn cancelled_worker_slot_defers_new_cell_without_reporting_failure() {
