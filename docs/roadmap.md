@@ -582,3 +582,6 @@ test exercises manual impulse response at that contact.
 The read-only scene inspector reports terrain and generated mesh sizes
 separately. The 32 MiB scene save limit and external terrain storage remain
 unchanged.
+
+The inspector also identifies scene-unreferenced meshes and distinguishes
+source registrations. External document references require separate review.

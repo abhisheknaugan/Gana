@@ -76,7 +76,7 @@ pub use particles::{
     MAX_SCENE_PARTICLE_EMITTERS,
 };
 pub use skeleton::{Joint, JointPose, Rotation, Skeleton, SkinWeights};
-pub use sources::{AssetSource, MeshDependents};
+pub use sources::{AssetSource, MeshDependents, MeshUsage};
 pub use surface_motion::{VegetationWind, WaterWave, WaterWaves};
 pub use terrain::{
     Brush, BrushMode, HeightField, TerrainAsset, TerrainChunk, TerrainChunkCache, TerrainChunkGrid,

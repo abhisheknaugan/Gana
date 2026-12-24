@@ -1,5 +1,5 @@
 use crate::{MeshAsset, Scene};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Scene-local source identity. The mesh ID changes when the source is rebuilt.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,7 +18,77 @@ pub struct MeshDependents {
     pub sources: Vec<u64>,
 }
 
+/// References known to the scene. Separate documents may also reference a mesh.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MeshUsage {
+    pub mesh: u64,
+    pub objects: usize,
+    pub terrain: bool,
+    pub vegetation: bool,
+    pub lod: bool,
+    pub source: bool,
+}
+
+impl MeshUsage {
+    /// Source registration alone does not place or otherwise use a mesh.
+    pub fn is_scene_referenced(&self) -> bool {
+        self.objects != 0 || self.terrain || self.vegetation || self.lod
+    }
+}
+
 impl Scene {
+    /// Summarize scene-local mesh references in stable ID order. External
+    /// documents such as HLOD are outside this query.
+    pub fn mesh_usage(&self) -> Result<Vec<MeshUsage>, String> {
+        let mut usage: HashMap<u64, MeshUsage> = self
+            .assets
+            .iter()
+            .map(|asset| {
+                (
+                    asset.id,
+                    MeshUsage {
+                        mesh: asset.id,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+        if usage.len() != self.assets.len() {
+            return Err("Duplicate mesh asset".into());
+        }
+        fn reference(
+            usage: &mut HashMap<u64, MeshUsage>,
+            id: u64,
+        ) -> Result<&mut MeshUsage, String> {
+            usage
+                .get_mut(&id)
+                .ok_or_else(|| "Missing referenced mesh".into())
+        }
+        for object in &self.objects {
+            if let Some(id) = object.mesh {
+                reference(&mut usage, id)?.objects += 1;
+            }
+        }
+        for terrain in &self.terrains {
+            reference(&mut usage, terrain.mesh)?.terrain = true;
+        }
+        for binding in &self.vegetation_mesh_bindings {
+            reference(&mut usage, binding.mesh)?.vegetation = true;
+        }
+        for chain in &self.lod_chains {
+            reference(&mut usage, chain.base)?.lod = true;
+            for level in &chain.levels {
+                reference(&mut usage, level.mesh)?.lod = true;
+            }
+        }
+        for source in &self.asset_sources {
+            reference(&mut usage, source.mesh)?.source = true;
+        }
+        let mut result: Vec<_> = usage.into_values().collect();
+        result.sort_unstable_by_key(|entry| entry.mesh);
+        Ok(result)
+    }
+
     /// Remove a mesh from this scene only when no scene content uses it.
     /// Its scene-local source registration is removed as well. The source file
     /// on disk is never modified. Callers must include references from separate
@@ -192,6 +262,53 @@ mod tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn mesh_usage_distinguishes_scene_references_from_sources() {
+        let mut scene = Scene::default();
+        let ids: Vec<_> = (1..=5)
+            .map(|n| scene.add_asset(triangle(n as f32)).unwrap())
+            .collect();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(ids[0]),
+            material: None,
+            name: "Object".into(),
+            transform: Transform::default(),
+        });
+        scene.lod_chains.push(crate::LodChain {
+            base: ids[0],
+            levels: vec![crate::LodLevel {
+                mesh: ids[1],
+                min_distance: 10.,
+            }],
+        });
+        scene.terrains.push(crate::TerrainAsset {
+            mesh: ids[2],
+            field: crate::HeightField::flat(2, 2, 1., 0.).unwrap(),
+        });
+        scene
+            .vegetation_mesh_bindings
+            .push(crate::VegetationMeshBinding {
+                species: 1,
+                mesh: ids[3],
+            });
+        scene.register_source(ids[4], "unused.glb".into()).unwrap();
+        let usage: HashMap<_, _> = scene
+            .mesh_usage()
+            .unwrap()
+            .into_iter()
+            .map(|u| (u.mesh, u))
+            .collect();
+        assert_eq!(usage[&ids[0]].objects, 1);
+        assert!(usage[&ids[0]].lod && usage[&ids[1]].lod);
+        assert!(usage[&ids[2]].terrain && usage[&ids[3]].vegetation);
+        assert!(usage[&ids[4]].source);
+        assert!(!usage[&ids[4]].is_scene_referenced());
+        scene.objects[0].mesh = Some(0);
+        assert!(scene.mesh_usage().is_err());
     }
 
     #[test]

@@ -16,6 +16,7 @@ fn run() -> Result<(), String> {
     let scene = scene_io::decode(&text)?;
     let meshes = scene_io::embedded_mesh_sizes(&scene)?;
     let terrains = scene_io::embedded_terrain_sizes(&scene)?;
+    let usage = scene.mesh_usage()?;
     // Older scene versions can differ from the current encoder.
     let canonical = scene_io::encode(&scene)?;
     let mesh_bytes: usize = meshes.iter().map(|record| record.bytes).sum();
@@ -42,6 +43,13 @@ fn run() -> Result<(), String> {
     for mesh in meshes {
         println!("Mesh {} {:?}: {} bytes", mesh.id, mesh.name, mesh.bytes);
     }
+    for entry in usage.iter().filter(|entry| !entry.is_scene_referenced()) {
+        println!(
+            "Scene-unreferenced mesh {} (source registered: {})",
+            entry.mesh, entry.source
+        );
+    }
+    println!("External documents such as HLOD are not included in reference checks.");
     Ok(())
 }
 

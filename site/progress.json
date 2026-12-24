@@ -784,6 +784,11 @@
             "evidence": "crates/gana_runtime/tests/scene_inspect_cli.rs#scene_inspection_reports_terrain_and_mesh_without_modifying_file"
           },
           {
+            "name": "Distinguish scene mesh references from source registrations",
+            "status": "done",
+            "evidence": "crates/gana_core/src/sources.rs#mesh_usage_distinguishes_scene_references_from_sources"
+          },
+          {
             "name": "Invalid source replacements leave the scene unchanged",
             "status": "done",
             "evidence": "crates/gana_core/src/sources.rs#invalid_reimport_is_atomic_and_sources_are_unique"

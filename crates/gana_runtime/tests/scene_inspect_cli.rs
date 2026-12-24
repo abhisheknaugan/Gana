@@ -19,6 +19,20 @@ fn scene_inspection_reports_terrain_and_mesh_without_modifying_file() {
         .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
         .unwrap();
     scene.terrains.push(TerrainAsset { mesh, field });
+    let unused = scene
+        .add_asset(
+            MeshAsset::new(
+                "Unused".into(),
+                gana_core::Mesh::new(
+                    vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                    vec![[0, 1, 2]],
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    scene.register_source(unused, "unused.obj".into()).unwrap();
     let original = scene_io::encode(&scene).unwrap();
     std::fs::write(&path, &original).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_gana_scene_inspect"))
@@ -34,6 +48,10 @@ fn scene_inspection_reports_terrain_and_mesh_without_modifying_file() {
     assert!(stdout.contains("Terrain record bytes:"));
     assert!(stdout.contains("4x3"));
     assert!(stdout.contains(&format!("Mesh {mesh}")));
+    assert!(stdout.contains(&format!(
+        "Scene-unreferenced mesh {unused} (source registered: true)"
+    )));
+    assert!(!stdout.contains(&format!("Scene-unreferenced mesh {mesh}")));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     std::fs::write(&path, "invalid scene").unwrap();
     assert!(!Command::new(env!("CARGO_BIN_EXE_gana_scene_inspect"))
