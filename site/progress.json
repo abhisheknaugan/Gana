@@ -7004,6 +7004,16 @@
         "name": "Multiplayer tests",
         "checks": [
           {
+            "name": "Reject queued pre-respawn commands across generations",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_client.rs#respawn_fences_queued_old_commands_and_accepts_new_generation"
+          },
+          {
+            "name": "Resynchronize input generations on reconnect",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_server.rs#reconnect_resynchronizes_input_generation"
+          },
+          {
             "name": "Deliver respawn notices to owners and interested peers",
             "status": "done",
             "evidence": "crates/gana_runtime/src/multiplayer_client.rs#respawn_notice_reaches_owner_and_interested_remote_client"

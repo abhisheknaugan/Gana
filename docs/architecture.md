@@ -2201,9 +2201,11 @@ for the owner and interested peers. A full reliable queue defers the notice
 until a later tick. `MultiplayerClient::poll` exposes notices in `respawns` and
 snaps admitted remote tracks. The application applies the owner's notice through
 `PlayerPrediction::snap`. Late notices use the latest received authoritative
-sample to avoid rewinding. Duplicate snaps are rejected. In-flight commands
-from before respawn can still arrive afterward. A command generation fence
-remains necessary to reject them reliably.
+sample to avoid rewinding. Duplicate snaps are rejected. The server advances
+an input generation on respawn. Owner notices update the client's generation,
+and the server rejects commands from older generations. Reconnecting owners
+receive a generation sync. Generation zero uses the original command format.
+The generation fence does not provide authentication or encryption.
 `PlayerPrediction::snap` validates the snapshot and rejects duplicate snaps.
 `RemoteRoster::snap` requires current membership and rejects pre-admission snaps.
 Player admission and respawn validate positions against the snapshot wire limits
