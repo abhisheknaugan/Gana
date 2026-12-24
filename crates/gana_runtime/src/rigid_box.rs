@@ -60,6 +60,12 @@ pub struct BoxRayHit {
     pub normal: [f32; 3],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldBoxRayHit {
+    pub body: u64,
+    pub hit: BoxRayHit,
+}
+
 /// Contact with a sphere. The normal points outward from the box toward the sphere.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxSphereContact {
@@ -687,6 +693,57 @@ impl RigidBoxWorld {
             .map(|i| &self.bodies[i].body)
     }
 
+    /// Find the nearest box hit, optionally excluding one body. Equal-distance
+    /// hits are resolved by the lowest body ID.
+    pub fn raycast(
+        &self,
+        origin: V,
+        direction: V,
+        max_distance: f32,
+        exclude: Option<u64>,
+    ) -> Result<Option<WorldBoxRayHit>, String> {
+        if !bounded(origin, 1e6) || !(0. ..=1e6).contains(&max_distance) {
+            return Err("Invalid world ray".into());
+        }
+        let direction = unit(direction)?;
+        let mut best: Option<WorldBoxRayHit> = None;
+        for entry in &self.bodies {
+            if Some(entry.id) == exclude {
+                continue;
+            }
+            if let Some(hit) = entry.body.raycast(origin, direction, max_distance)? {
+                if best.is_none_or(|previous| hit.distance < previous.hit.distance) {
+                    best = Some(WorldBoxRayHit {
+                        body: entry.id,
+                        hit,
+                    });
+                }
+            }
+        }
+        Ok(best)
+    }
+
+    /// Query solid boxes in ascending body ID order.
+    pub fn sphere_contacts(
+        &self,
+        center: V,
+        radius: f32,
+        exclude: Option<u64>,
+    ) -> Result<Vec<(u64, BoxSphereContact)>, String> {
+        if !bounded(center, 1e6) || !(0.001..=1000.).contains(&radius) {
+            return Err("Invalid world sphere".into());
+        }
+        let mut hits = Vec::new();
+        for entry in &self.bodies {
+            if Some(entry.id) != exclude {
+                if let Some(contact) = entry.body.sphere_contact(center, radius)? {
+                    hits.push((entry.id, contact));
+                }
+            }
+        }
+        Ok(hits)
+    }
+
     pub fn remove(&mut self, id: u64) -> Option<RigidBox> {
         let index = self.bodies.binary_search_by_key(&id, |b| b.id).ok()?;
         Some(self.bodies.remove(index).body)
@@ -1090,6 +1147,54 @@ mod tests {
             [0.; 3],
             1e-5,
         );
+    }
+
+    #[test]
+    fn world_queries_order_ties_and_respect_exclusions() {
+        let mut world = RigidBoxWorld::default();
+        assert!(world.raycast([0.; 3], [0.; 3], 1., None).is_err());
+        assert!(world.sphere_contacts([0.; 3], f32::NAN, None).is_err());
+        let material = RigidBoxMaterial::default();
+        for id in [3, 1, 2] {
+            world
+                .insert(id, body([0.; 3], [1.; 3]), true, material)
+                .unwrap();
+        }
+        let hit = world
+            .raycast([3., 0., 0.], [-1., 0., 0.], 5., None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.body, 1);
+        assert!((hit.hit.distance - 2.).abs() < 1e-5);
+        assert_eq!(
+            world
+                .raycast([3., 0., 0.], [-1., 0., 0.], 5., Some(1))
+                .unwrap()
+                .unwrap()
+                .body,
+            2
+        );
+        let ids: Vec<_> = world
+            .sphere_contacts([1.5, 0., 0.], 0.6, Some(2))
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(ids, vec![1, 3]);
+    }
+
+    #[test]
+    fn failed_late_substep_preserves_entire_world() {
+        let mut world = RigidBoxWorld::default();
+        world.set_gravity([0.; 3]).unwrap();
+        let mut moving = body([999_999., 0., 0.], [1.; 3]);
+        moving.set_velocity([100., 0., 0.]).unwrap();
+        world
+            .insert(1, moving, false, RigidBoxMaterial::default())
+            .unwrap();
+        let before = world.body(1).unwrap().clone();
+        assert!(world.step(0.1).is_err());
+        assert_eq!(world.body(1).unwrap(), &before);
     }
 
     #[test]

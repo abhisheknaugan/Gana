@@ -96,6 +96,7 @@ mod scene_behavior_mailbox;
 mod scene_behavior_runtime;
 mod scene_mesh_cache;
 mod scene_particles;
+mod scene_rigid_boxes;
 mod scene_simulation;
 mod scene_terrain;
 mod scene_vegetation;
@@ -267,7 +268,8 @@ pub use replication::{
 pub use retarget::Retargeter;
 pub use retarget_map::RetargetMap;
 pub use rigid_box::{
-    BoxContact, BoxManifold, BoxRayHit, BoxSphereContact, RigidBox, RigidBoxMaterial, RigidBoxWorld,
+    BoxContact, BoxManifold, BoxRayHit, BoxSphereContact, RigidBox, RigidBoxMaterial,
+    RigidBoxWorld, WorldBoxRayHit,
 };
 pub use root_motion::{root_motion, RootMotion};
 pub use route_navigation::RouteNavigator;
@@ -281,6 +283,7 @@ pub use scene_behavior_mailbox::{BehaviorActionEvent, SceneBehaviorMailbox};
 pub use scene_behavior_runtime::SceneBehaviorRuntime;
 pub use scene_mesh_cache::{MeshBufferDevice, MeshSyncStats, SceneMeshCache};
 pub use scene_particles::{ParticleBatch, SceneParticles};
+pub use scene_rigid_boxes::SceneRigidBoxes;
 pub use scene_simulation::SceneSimulationLod;
 pub use scene_terrain::{
     SceneTerrain, TerrainFrame, WorldTerrainFrame, WorldTerrainStats, WorldTerrainView,

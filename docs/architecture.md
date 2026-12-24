@@ -1801,3 +1801,10 @@ in 32 touching pairs. Both use zero gravity and 1/120-second steps. These
 synthetic CPU measurements exclude scene integration and do not establish a
 production physics budget. Run
 `cargo test -p gana_runtime --release --lib rigid_world_benchmark -- --ignored --nocapture`.
+
+`SceneRigidBoxes` provides an opt-in snapshot of scene box colliders for
+experimental simulation. It resolves static hierarchy transforms and exposes
+dynamic preview poses with their authored scale. It rejects triggers, buoyancy
+and sheared box transforms. Mesh and terrain collisions are excluded. The
+default play session remains on the translational solver. The rigid world
+also exposes ordered ray and sphere queries with optional body exclusion.

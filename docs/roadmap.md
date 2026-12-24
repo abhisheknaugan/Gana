@@ -540,3 +540,7 @@ impulses, oriented queries and frictional contacts. A discrete test world
 generates bounded contact patches and steps fixed and dynamic boxes. It is
 not yet connected to scene bodies or the play-session solver. Rotational CCD
 and general convex shapes remain open.
+
+An opt-in scene adapter previews box colliders and returns dynamic poses
+without changing the authoring scene. It excludes mesh and terrain collisions,
+triggers and buoyancy. The default play session still uses the translational solver.
