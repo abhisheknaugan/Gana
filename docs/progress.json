@@ -3022,6 +3022,31 @@
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#frame_clock_drives_fixed_steps_and_render_alpha"
           },
+            {
+              "name": "Control dynamic rigid preview motion",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#dynamic_motion_controls_reject_fixed_and_invalid_inputs"
+            },
+            {
+              "name": "Track sampled rigid contact transitions",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/rigid_box.rs#contact_tracker_reports_only_changes_in_pair_order"
+            },
+            {
+              "name": "Measure rigid kinetic energy",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/rigid_box.rs#kinetic_energy_separates_translation_and_rotation"
+            },
+            {
+              "name": "Fingerprint rigid world state",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/rigid_box.rs#world_fingerprint_is_ordered_and_detects_motion_changes"
+            },
+            {
+              "name": "Replay serialized rigid previews across frame schedules",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#serialized_rigid_preview_replays_across_frame_schedules"
+            },
           {
             "name": "Preserve preview and clock on failed frames",
             "status": "done",

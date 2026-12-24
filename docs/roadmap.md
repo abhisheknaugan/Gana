@@ -627,3 +627,5 @@ Rigid-box diagnostics also report linear and angular kinetic energy for dynamic
 bodies, excluding gravitational potential energy.
 Rigid worlds expose an exact-bit state fingerprint for same-build replay checks.
 It includes body properties, motion, materials and gravity.
+An acceptance test reloads a serialized scene and compares rigid previews after
+180 fixed ticks under two frame schedules. Cross-platform parity remains open.

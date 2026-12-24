@@ -338,6 +338,32 @@ mod tests {
     }
 
     #[test]
+    fn serialized_rigid_preview_replays_across_frame_schedules() {
+        let source = scene();
+        let encoded = gana_core::scene_io::encode(&source).unwrap();
+        let decoded = gana_core::scene_io::decode(&encoded).unwrap();
+        let mut a = SceneRigidBoxes::from_scene_boxes(&decoded).unwrap();
+        let mut b = SceneRigidBoxes::from_scene_boxes(&decoded).unwrap();
+        for preview in [&mut a, &mut b] {
+            preview
+                .apply_impulse_at(1, [0., 2.5, 0.], [1., 0., 0.])
+                .unwrap();
+        }
+        let mut clock_a = FixedClock::new(60., 4).unwrap();
+        let mut clock_b = FixedClock::new(60., 4).unwrap();
+        for _ in 0..180 {
+            a.advance_frame(&mut clock_a, 1. / 60.).unwrap();
+        }
+        for _ in 0..90 {
+            b.advance_frame(&mut clock_b, 1. / 30.).unwrap();
+        }
+        assert_eq!(clock_a.tick(), 180);
+        assert_eq!(clock_a.tick(), clock_b.tick());
+        assert_eq!(a.world().state_fingerprint(), b.world().state_fingerprint());
+        assert_eq!(a.pose(1).unwrap(), b.pose(1).unwrap());
+    }
+
+    #[test]
     fn frame_clock_drives_fixed_steps_and_render_alpha() {
         let mut a = SceneRigidBoxes::from_scene_boxes(&scene()).unwrap();
         let mut b = a.clone();
