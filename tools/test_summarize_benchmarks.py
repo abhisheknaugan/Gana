@@ -9,6 +9,12 @@ from summarize_benchmarks import summarize
 
 
 class SummaryTests(unittest.TestCase):
+    def test_rejects_duplicate_keys_in_samples(self):
+        first, second = self.sample(0, 1), self.sample(1, 2)
+        second.write_text('{"workload":{"side":1,"side":2}}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+            summarize([first, second], "test")
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

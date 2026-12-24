@@ -5,6 +5,7 @@ from pathlib import Path
 import statistics
 
 from compare_benchmarks import parse_metrics, workload_signature
+from strict_json import unique_keys
 
 
 def summarize(paths, machine):
@@ -18,7 +19,7 @@ def summarize(paths, machine):
     metadata = {}
     values = {}
     for path in paths:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
         if not isinstance(data, dict) or not isinstance(data.get("workload"), dict) or not data["workload"]:
             raise ValueError(f"Invalid workload: {path}")
         if "sample_count" in data:
