@@ -89,6 +89,9 @@ Scene audio can be attached to objects from WAV files, played at scene start or 
 
 ## 8. Massive open worlds
 
+Runtime budgets can change between updates. Reducing a budget triggers cell
+selection and unloading on subsequent updates.
+
 Streaming exposes per-cell budget exclusions with known required bytes and
 remaining serialized or decoded budgets. Unknown decoded sizes require a load.
 Budget-rejected decoded loads are reported and counted separately from IO errors.

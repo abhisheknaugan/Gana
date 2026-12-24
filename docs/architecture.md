@@ -697,6 +697,10 @@ Visual graphs can set visibility on a UI node using a boolean input. Hiding a pa
 
 ## Decoded world memory budget
 
+`set_budgets` changes limits for the next update. Existing cells can temporarily
+exceed a newly reduced limit until streaming processes the change. Zero limits
+are rejected without changing the current budgets.
+
 `budget_exclusion_details` reports remaining serialized and estimated budgets
 and known required bytes for each excluded cell. An unknown estimate is `None`
 until the cell has been decoded. Values reflect candidate selection order.

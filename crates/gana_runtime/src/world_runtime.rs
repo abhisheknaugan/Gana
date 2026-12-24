@@ -219,6 +219,23 @@ impl StreamedWorld {
         &self.budget_details
     }
 
+    /// Change budgets for subsequent updates. Existing cells are reconsidered
+    /// on the next update, so usage can temporarily exceed a reduced limit.
+    pub fn set_budgets(
+        &mut self,
+        serialized: Option<u64>,
+        estimated: Option<u64>,
+    ) -> Result<(), String> {
+        if serialized == Some(0) || estimated == Some(0) {
+            return Err("World budgets must be positive".into());
+        }
+        self.byte_budget = serialized;
+        self.memory_budget = estimated;
+        self.budget_excluded.clear();
+        self.budget_details.clear();
+        Ok(())
+    }
+
     /// Assemble a scene for consumers that need a single snapshot, such as the editor preview.
     pub fn snapshot(&self) -> Result<Scene, String> {
         gana_core::WorldSceneCells::combine(&self.global, self.cells.values())
@@ -534,6 +551,28 @@ mod tests {
         }
         assert!(shared.cells().contains_key(&cells[0]));
         assert!(shared.cells().contains_key(&cells[2]));
+        assert!(shared.set_budgets(Some(0), None).is_err());
+        shared.set_budgets(None, Some(1)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            shared.update_observers(&[[1., 1.], [21., 1.]]).unwrap();
+            if shared.cells().is_empty() && shared.budget_excluded().len() == 2 {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        shared.set_budgets(None, None).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            shared.update_observers(&[[1., 1.], [21., 1.]]).unwrap();
+            if shared.cells().len() == 2 {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(shared.budget_excluded().is_empty());
         assert!(shared.update_observers(&[[f64::NAN, 0.]]).is_err());
         shared.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
