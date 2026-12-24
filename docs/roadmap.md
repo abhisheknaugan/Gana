@@ -549,3 +549,7 @@ Frozen-orientation box and sphere sweeps are available as queries. Rotational
 CCD and automatic continuous response in the rigid world remain open.
 Constant-angular-velocity kinematic sweeps can estimate rotational contact.
 Torque-free rotational CCD and automatic response remain open.
+
+Serialized-scene acceptance tests now compare physics, trigger events, graph
+signals and audio across frame schedules. A 1,800-tick run checks sustained
+repeatability. Broader runtime integration and production stability remain open.

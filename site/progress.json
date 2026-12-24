@@ -6796,6 +6796,11 @@
             "evidence": "crates/gana_editor/src/editor.rs#import_place_and_undo_mesh_instances"
           },
           {
+            "name": "Verify serialized scene physics, graph signals, triggers and audio across frame schedules",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/runtime_acceptance.rs#authored_scene_round_trip_runs_physics_graph_triggers_and_audio_repeatably"
+          },
+          {
             "name": "Full runtime integration suite",
             "status": "todo"
           }
@@ -6804,6 +6809,11 @@
       {
         "name": "Stress and stability tests",
         "checks": [
+          {
+            "name": "Repeat sustained scene playback for 1800 fixed ticks",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/runtime_acceptance.rs#sustained_play_keeps_contacts_settled_and_outputs_repeatable"
+          },
           {
             "name": "Implement, test and document Stress and stability tests",
             "status": "todo"

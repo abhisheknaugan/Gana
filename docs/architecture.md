@@ -1826,3 +1826,10 @@ the earliest result in stable ID order. One Windows release run measured
 25.18 ms for 10,000 rotating-rod queries. This synthetic CPU measurement
 excludes collision response and scene integration. Run
 `cargo test -p gana_runtime --release --lib kinematic_sweep_benchmark -- --ignored --nocapture`.
+
+The runtime acceptance fixture serializes and reloads an authored scene, then
+compares physics poses, trigger transitions, graph signals and rendered audio
+across different frame schedules. A sustained run repeats 1,800 fixed ticks
+and checks stable contacts and repeatable output. This fixture uses the default
+translational solver and software audio rendering. It does not validate GPU
+output, operating-system audio devices or a complete exported game.
