@@ -3028,6 +3028,21 @@
             "evidence": "crates/gana_runtime/src/rigid_box.rs#world_kinematic_sweep_orders_equal_time_hits_by_id"
           },
           {
+            "name": "Estimate free-motion contact for asymmetric rotating boxes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#free_motion_sweep_follows_asymmetric_midpoint_rotation"
+          },
+          {
+            "name": "Validate free-motion sweep limits and linear cases",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#free_motion_sweep_handles_linear_overlap_and_budget_errors"
+          },
+          {
+            "name": "Order free-motion world sweep results",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#world_free_motion_sweep_uses_stable_body_order"
+          },
+          {
             "name": "Add angular motion and general rigid body shapes",
             "status": "todo"
           }

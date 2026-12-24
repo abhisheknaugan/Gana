@@ -1827,6 +1827,14 @@ the earliest result in stable ID order. One Windows release run measured
 excludes collision response and scene integration. Run
 `cargo test -p gana_runtime --release --lib kinematic_sweep_benchmark -- --ignored --nocapture`.
 
+Free-motion box sweeps approximate torque-free motion with bounded midpoint
+segments. Each segment sweeps the constant midpoint angular velocity used by
+the box integrator. The segment count depends on duration and the maximum
+angular speed bound from principal inertia. The query reports budget exhaustion
+and returns a tolerance-based estimate along this numerical path. It is not
+exact rotational CCD and does not apply collision response. World queries
+choose the earliest hit with stable body ID ties.
+
 The runtime acceptance fixture serializes and reloads an authored scene, then
 compares physics poses, trigger transitions, graph signals and rendered audio
 across different frame schedules. A sustained run repeats 1,800 fixed ticks

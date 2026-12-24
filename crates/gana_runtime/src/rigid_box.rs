@@ -251,15 +251,10 @@ impl RigidBox {
             return Err("Invalid rigid box timestep".into());
         }
         let position = add(self.position, scale(self.velocity, dt));
-        let omega = self.angular_velocity();
-        if !bounded(position, 1e6) || !bounded(omega, 1000.) {
+        if !bounded(position, 1e6) {
             return Err("Rigid box motion exceeds limits".into());
         }
-        let mid = self.rotation.advance_world(omega, dt * 0.5)?;
-        let mid_omega = self.inertia_world(self.angular_momentum, true, mid);
-        if !bounded(mid_omega, 1000.) {
-            return Err("Rigid box motion exceeds limits".into());
-        }
+        let mid_omega = self.midpoint_angular_velocity(dt)?;
         let rotation = self.rotation.advance_world(mid_omega, dt)?;
         self.position = position;
         self.rotation = rotation;
@@ -570,11 +565,24 @@ impl RigidBox {
         other: &Self,
         duration: f32,
     ) -> Result<Option<BoxMotionHit>, String> {
+        self.sweep_with_angular_velocities(
+            other,
+            duration,
+            self.angular_velocity(),
+            other.angular_velocity(),
+        )
+    }
+
+    fn sweep_with_angular_velocities(
+        &self,
+        other: &Self,
+        duration: f32,
+        wa: V,
+        wb: V,
+    ) -> Result<Option<BoxMotionHit>, String> {
         if !(0. ..=1.).contains(&duration) {
             return Err("Invalid kinematic sweep duration".into());
         }
-        let wa = self.angular_velocity();
-        let wb = other.angular_velocity();
         let length = |v: V| dot(v, v).sqrt();
         let speed_bound = length(sub(self.velocity, other.velocity))
             + length(wa) * length(self.half_extents)
@@ -611,6 +619,60 @@ impl RigidBox {
             time = next;
         }
         Err("Kinematic sweep iteration budget exhausted".into())
+    }
+
+    fn angular_speed_bound(&self) -> f32 {
+        let min_inertia = self.inertia().into_iter().fold(f32::INFINITY, f32::min);
+        dot(self.angular_momentum, self.angular_momentum).sqrt() / min_inertia
+    }
+
+    fn midpoint_angular_velocity(&self, dt: f32) -> Result<V, String> {
+        let omega = self.angular_velocity();
+        if !bounded(omega, 1000.) {
+            return Err("Rigid box motion exceeds limits".into());
+        }
+        let mid = self.rotation.advance_world(omega, dt * 0.5)?;
+        let omega = self.inertia_world(self.angular_momentum, true, mid);
+        if !bounded(omega, 1000.) {
+            return Err("Rigid box motion exceeds limits".into());
+        }
+        Ok(omega)
+    }
+
+    /// Sweep along a bounded, piecewise midpoint approximation of torque-free
+    /// motion. Each segment uses the same orientation update as `advance`.
+    /// A hit is a tolerance-based estimate along that numerical trajectory.
+    pub fn sweep_free_motion(
+        &self,
+        other: &Self,
+        duration: f32,
+    ) -> Result<Option<BoxMotionHit>, String> {
+        if !(0. ..=1.).contains(&duration) {
+            return Err("Invalid free-motion sweep duration".into());
+        }
+        // The largest inverse principal inertia bounds angular speed for any pose.
+        let speed = self.angular_speed_bound().max(other.angular_speed_bound());
+        if !speed.is_finite() {
+            return Err("Invalid free-motion angular speed".into());
+        }
+        let segments = (duration * speed / 0.05).ceil().max(1.) as usize;
+        if segments > 1024 {
+            return Err("Free-motion sweep segment budget exhausted".into());
+        }
+        let dt = duration / segments as f32;
+        let (mut a, mut b) = (self.clone(), other.clone());
+        for segment in 0..segments {
+            let wa = a.midpoint_angular_velocity(dt)?;
+            let wb = b.midpoint_angular_velocity(dt)?;
+            if let Some(mut hit) = a.sweep_with_angular_velocities(&b, dt, wa, wb)? {
+                hit.time += segment as f32 * dt;
+                hit.initial_overlap &= segment == 0;
+                return Ok(Some(hit));
+            }
+            a.advance(dt)?;
+            b.advance(dt)?;
+        }
+        Ok(None)
     }
 
     fn corners(&self) -> [V; 8] {
@@ -1013,6 +1075,33 @@ impl RigidBoxWorld {
                 continue;
             }
             if let Some(hit) = body.sweep_kinematic(&entry.body, duration)? {
+                if best.is_none_or(|previous| hit.time < previous.hit.time) {
+                    best = Some(WorldBoxMotionHit {
+                        body: entry.id,
+                        hit,
+                    });
+                }
+            }
+        }
+        Ok(best)
+    }
+
+    /// Find the earliest numerical free-motion hit, ordered by body ID on ties.
+    pub fn sweep_free_motion(
+        &self,
+        id: u64,
+        duration: f32,
+    ) -> Result<Option<WorldBoxMotionHit>, String> {
+        if !(0. ..=1.).contains(&duration) {
+            return Err("Invalid world free-motion sweep duration".into());
+        }
+        let body = self.body(id).ok_or("Missing rigid world body")?;
+        let mut best: Option<WorldBoxMotionHit> = None;
+        for entry in &self.bodies {
+            if entry.id == id {
+                continue;
+            }
+            if let Some(hit) = body.sweep_free_motion(&entry.body, duration)? {
                 if best.is_none_or(|previous| hit.time < previous.hit.time) {
                     best = Some(WorldBoxMotionHit {
                         body: entry.id,
@@ -1551,6 +1640,73 @@ mod tests {
             .unwrap();
         assert!(overlap.initial_overlap);
         assert_eq!(overlap.time, 0.);
+    }
+
+    #[test]
+    fn free_motion_sweep_follows_asymmetric_midpoint_rotation() {
+        let mut rod = RigidBox::new([0.; 3], [2., 0.35, 0.2], 2., Rotation::default()).unwrap();
+        rod.set_angular_velocity([1., 2., 3.]).unwrap();
+        let mut pose = rod.clone();
+        for _ in 0..30 {
+            pose.advance(0.01).unwrap();
+        }
+        let target_position = add(pose.position, pose.rotation.rotate_vector([1.8, 0., 0.]));
+        let target = RigidBox::new(target_position, [0.12; 3], 1., Rotation::default()).unwrap();
+        let hit = rod.sweep_free_motion(&target, 0.3).unwrap().unwrap();
+        assert!(hit.time > 0. && hit.time <= 0.3);
+        assert!(!hit.initial_overlap);
+        let reverse = target.sweep_free_motion(&rod, 0.3).unwrap().unwrap();
+        assert!((hit.time - reverse.time).abs() < 1e-5);
+        close(hit.normal, scale(reverse.normal, -1.), 1e-4);
+        assert!(rod
+            .sweep_free_motion(&target, hit.time * 0.5)
+            .unwrap()
+            .is_none());
+        assert_eq!(rod.position(), [0.; 3]);
+        assert!(
+            (dot(
+                sub(pose.angular_velocity(), rod.angular_velocity()),
+                sub(pose.angular_velocity(), rod.angular_velocity())
+            ))
+            .sqrt()
+                > 0.1
+        );
+    }
+
+    #[test]
+    fn free_motion_sweep_handles_linear_overlap_and_budget_errors() {
+        let mut a = RigidBox::new([0.; 3], [0.5; 3], 1., Rotation::default()).unwrap();
+        let b = RigidBox::new([3., 0., 0.], [0.5; 3], 1., Rotation::default()).unwrap();
+        a.set_velocity([4., 0., 0.]).unwrap();
+        let linear = a.sweep_translation(&b, 1.).unwrap().unwrap();
+        let free = a.sweep_free_motion(&b, 1.).unwrap().unwrap();
+        assert!((linear.time - free.time).abs() < 1e-4);
+        assert!(
+            a.sweep_free_motion(&a, 0.)
+                .unwrap()
+                .unwrap()
+                .initial_overlap
+        );
+        assert!(a.sweep_free_motion(&b, f32::NAN).is_err());
+        a.set_angular_velocity([0., 0., 100.]).unwrap();
+        assert!(a.sweep_free_motion(&b, 1.).is_err());
+    }
+
+    #[test]
+    fn world_free_motion_sweep_uses_stable_body_order() {
+        let mut world = RigidBoxWorld::default();
+        let mut moving = RigidBox::new([0.; 3], [0.5; 3], 1., Rotation::default()).unwrap();
+        moving.set_velocity([4., 0., 0.]).unwrap();
+        let target = RigidBox::new([3., 0., 0.], [0.5; 3], 1., Rotation::default()).unwrap();
+        let material = RigidBoxMaterial::default();
+        world.insert(8, target.clone(), true, material).unwrap();
+        world.insert(2, target, true, material).unwrap();
+        world.insert(5, moving, false, material).unwrap();
+        let hit = world.sweep_free_motion(5, 1.).unwrap().unwrap();
+        assert_eq!(hit.body, 2);
+        assert!((hit.hit.time - 0.5).abs() < 1e-4);
+        assert!(world.sweep_free_motion(99, 1.).is_err());
+        assert!(world.sweep_free_motion(5, f32::INFINITY).is_err());
     }
 
     #[test]
