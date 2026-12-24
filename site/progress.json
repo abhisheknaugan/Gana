@@ -1802,7 +1802,8 @@
           },
           {
             "name": "Implement, test and document GPU profiling",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#GPU timing smoke test"
           }
         ]
       },
