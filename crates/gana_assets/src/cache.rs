@@ -199,6 +199,33 @@ fn write_product(path: &Path, key: &str, asset: &MeshAsset) -> Result<(), String
 }
 
 /// Convert from a snapshot of the source and its declared local dependencies.
+/// Convert from the same immutable source and dependency bytes used to compute
+/// the returned fingerprint. No cache files are written.
+pub fn import_model_snapshot(path: &Path) -> Result<(MeshAsset, String), String> {
+    let bytes = read_file(path, MAX_FILE)?;
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    if extension.eq_ignore_ascii_case("obj") {
+        let files = super::obj::snapshot_obj(&bytes, base)?;
+        let fingerprint = key(&bytes, path, &files, "gana-obj-conversion-5").0;
+        let asset = super::obj::convert_obj_snapshot(path, &bytes, &files)?;
+        Ok((asset, fingerprint))
+    } else if extension.eq_ignore_ascii_case("gltf") || extension.eq_ignore_ascii_case("glb") {
+        let (doc, bin) = source_document(&bytes, path)?;
+        let files = snapshot(&doc, base)?;
+        let fingerprint = key(&bytes, path, &files, VERSION).0;
+        let source = SourceFiles::Snapshot(&files);
+        let buffers = load_buffers(&doc, bin, source)?;
+        let asset = super::convert(&doc, &buffers, source_name(path), source)?;
+        Ok((asset, fingerprint))
+    } else {
+        Err("Supported model formats are glTF, GLB and OBJ".into())
+    }
+}
+
 /// Cache errors never prevent an otherwise valid import.
 pub fn import_gltf_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, String> {
     let bytes = read_file(path, MAX_FILE)?;
@@ -331,6 +358,9 @@ mod tests {
         let dir = TestDir::new();
         let source = external_fixture(&dir.0);
         let first = model_fingerprint(&source).unwrap();
+        let (snapshot, fingerprint) = import_model_snapshot(&source).unwrap();
+        assert_eq!(fingerprint, first);
+        assert_eq!(snapshot, super::super::import_model(&source).unwrap());
         let original = fs::read(&source).unwrap();
         let mut edited = original.clone();
         edited.push(b' ');
@@ -355,6 +385,9 @@ mod tests {
         let material = dir.0.join("model.mtl");
         fs::write(&material, "newmtl paint\nKd 1 0 0\n").unwrap();
         let initial = model_fingerprint(&source).unwrap();
+        let (snapshot, fingerprint) = import_model_snapshot(&source).unwrap();
+        assert_eq!(fingerprint, initial);
+        assert_eq!(snapshot, super::super::import_model(&source).unwrap());
         fs::write(&material, "newmtl paint\nKd 0 1 0\n").unwrap();
         assert_ne!(model_fingerprint(&source).unwrap(), initial);
         fs::remove_file(material).unwrap();

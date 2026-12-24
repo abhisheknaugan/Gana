@@ -15,11 +15,10 @@ pub type ReimportResults = Vec<(AssetSource, Result<MeshAsset, String>)>;
 
 fn import_if_unchanged(
     path: &Path,
-    import: impl FnOnce(&Path) -> Result<MeshAsset, String>,
+    import: impl FnOnce(&Path) -> Result<(MeshAsset, String), String>,
 ) -> Result<MeshAsset, String> {
-    let before = gana_assets::model_fingerprint(path)?;
-    let asset = import(path)?;
-    if gana_assets::model_fingerprint(path)? != before {
+    let (asset, fingerprint) = import(path)?;
+    if gana_assets::model_fingerprint(path)? != fingerprint {
         return Err("Model or dependency changed during import; retry reimport".into());
     }
     Ok(asset)
@@ -128,7 +127,7 @@ impl ReimportJob {
                         }
                         let asset = match Path::new(&source.path).canonicalize() {
                             Ok(path) if path.starts_with(&root) => {
-                                import_if_unchanged(&path, gana_assets::import_model)
+                                import_if_unchanged(&path, gana_assets::import_model_snapshot)
                             }
                             _ => Err("Source is missing or outside the project folder".into()),
                         };
@@ -288,11 +287,11 @@ mod tests {
         let path = root.join("model.gltf");
         let source = include_str!("../../../examples/assets/pyramid.gltf");
         std::fs::write(&path, source).unwrap();
-        assert!(import_if_unchanged(&path, gana_assets::import_model).is_ok());
+        assert!(import_if_unchanged(&path, gana_assets::import_model_snapshot).is_ok());
         let result = import_if_unchanged(&path, |path| {
-            let mesh = gana_assets::import_model(path)?;
+            let snapshot = gana_assets::import_model_snapshot(path)?;
             std::fs::write(path, format!("{source} ")).unwrap();
-            Ok(mesh)
+            Ok(snapshot)
         });
         assert!(result.unwrap_err().contains("changed during import"));
         std::fs::remove_dir_all(root).unwrap();

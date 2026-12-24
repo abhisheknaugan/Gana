@@ -1950,10 +1950,9 @@ Scene reimport streams batches of up to 32 decoded sources through a bounded
 channel. A request can contain up to 1024 sources. Each applied batch has its own
 undo checkpoint. Cancellation retains batches already applied and discards the
 remaining work. Source-link conflicts are checked when each batch is applied.
-The reimport worker fingerprints each model and its declared dependencies before
-and after conversion. A detected change skips that result for a later retry.
-Fingerprinting requires readable dependencies and cannot detect an edit reverted
-to identical bytes during conversion.
+The reimport worker converts immutable source and dependency snapshots and checks
+their fingerprint against the files after conversion. A detected change skips
+that result for a later retry. Dependencies must be readable for this check.
 
 Linked prefab sync can insert new template children in parent-first order,
 including their box colliders and particle emitters. Template reparenting keeps

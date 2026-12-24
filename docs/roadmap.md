@@ -648,7 +648,7 @@ Repeated changes to an already pending indexed file trigger a fresh notification
 Affected scene reimports stream up to 1024 sources in batches of 32. Each batch
 can be undone separately. Cancelling retains completed batches.
 Reimport rejects models whose source or dependency fingerprints change during
-conversion. This check runs in the background worker.
+conversion. Conversion uses the exact bytes fingerprinted in the background worker.
 
 Linked prefab sync adds children and reparents members without replacing IDs.
 Conflicting local transforms require explicit resolution. Unreferenced members
