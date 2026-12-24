@@ -24,6 +24,17 @@ class AuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(groups, root, details=True)
 
+    def test_reports_all_matching_evidence_lines(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "code.rs").write_text("fn test_one() {}\n// test_one\n", encoding="utf-8")
+            groups = [{"id": "core", "features": [{"name": "Feature", "checks": [
+                {"name": "a", "status": "done", "evidence": "code.rs#test_one"}
+            ]}]}]
+            evidence = audit(groups, root, details=True)["groups"][0]["checks"][0]["evidence"]
+            self.assertEqual(evidence["matching_lines"], [1, 2])
+            self.assertEqual(evidence["line"], 1)
+
     def test_unknown_group_is_an_error(self):
         script = Path(__file__).with_name("audit_progress.py")
         result = subprocess.run([sys.executable, str(script), "--group", "missing"], capture_output=True)

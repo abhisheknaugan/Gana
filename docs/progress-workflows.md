@@ -7,9 +7,10 @@ Inspect the current evidence locations
 ```powershell
 python tools/audit_progress.py
 python tools/audit_progress.py --group rendering --details
+python tools/audit_progress.py --ambiguous-only
 ```
 
-The audit validates catalog references and reports the first matching source line. A source match does not prove that a test ran or passed. Run the relevant tests separately before marking a check verified.
+The audit validates catalog references. Detailed reports include every matching source line. Use `--ambiguous-only` to find references matching multiple lines and review whether a more specific symbol would help. A source match does not prove that a test ran or passed. Run the relevant tests separately before marking a check verified.
 
 Compare two saved catalog snapshots
 
