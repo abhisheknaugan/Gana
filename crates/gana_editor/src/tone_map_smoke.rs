@@ -5,8 +5,8 @@ use gana_core::{
 };
 use gana_runtime::{
     GlDrawApi, GlHdrTarget, GlHdrTargetApi, GlInstanceApi, GlMaterialApi, GlMaterialProgram,
-    GlSceneRenderer, GlTextureApi, GlTextureDevice, GlToneMapApi, GlToneMapper, MaterialFrame,
-    RenderBatcher, ToneMapper, ViewFrustum,
+    GlSceneRenderer, GlSceneView, GlTextureApi, GlTextureDevice, GlToneMapApi, GlToneMapper,
+    MaterialFrame, ToneMapper,
 };
 use std::ffi::c_void;
 
@@ -430,24 +430,6 @@ unsafe fn mesh_to_hdr_smoke(
             },
         });
     }
-    let frustum = ViewFrustum::from_view_projection([
-        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-    ])?;
-    let (batches, culling) = RenderBatcher::default().build_in_frustum_with_stats(
-        &scene,
-        [0.0, 0.0, 2.0],
-        &frustum,
-        128,
-    )?;
-    if culling.tested_objects != 4
-        || culling.culled_objects != 1
-        || culling.visible_instances != 3
-        || culling.draw_batches != 1
-    {
-        return Err(format!(
-            "Runtime frustum culling statistics were unexpected: {culling:?}"
-        ));
-    }
     let frame = MaterialFrame {
         view_projection: [
             1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
@@ -471,16 +453,35 @@ unsafe fn mesh_to_hdr_smoke(
             load(b"glClearBufferfv\0")?;
         clear_buffer(0x1800, 0, clear.as_ptr());
     }
-    let rendered = renderer.render(&scene, &batches, &mut textures, &material_program, &frame)?;
-    let stats = rendered.draws;
+    let rendered = renderer.render_culled(
+        &scene,
+        &mut textures,
+        &material_program,
+        GlSceneView {
+            max_instances: 128,
+            material_frame: frame,
+        },
+    )?;
+    let culling = rendered.culling;
+    if culling.tested_objects != 4
+        || culling.culled_objects != 1
+        || culling.visible_instances != 3
+        || culling.draw_batches != 1
+    {
+        return Err(format!(
+            "Runtime frustum culling statistics were unexpected: {culling:?}"
+        ));
+    }
+    let scene_frame = rendered.scene;
+    let stats = scene_frame.draws;
     if stats.draw_calls != 2 || stats.submitted_instances != 6 || stats.triangles != 6 {
         return Err(format!(
             "Runtime mesh draw statistics were unexpected: {stats:?}"
         ));
     }
-    if rendered.meshes.uploaded != 1 || rendered.memory.resident_meshes != 1 {
+    if scene_frame.meshes.uploaded != 1 || scene_frame.memory.resident_meshes != 1 {
         return Err(format!(
-            "Runtime scene mesh upload was unexpected: {rendered:?}"
+            "Runtime scene mesh upload was unexpected: {scene_frame:?}"
         ));
     }
     target.end([width as u32, height as u32])?;
@@ -551,7 +552,15 @@ unsafe fn mesh_to_hdr_smoke(
             load(b"glClearBufferfv\0")?;
         clear_buffer(0x1800, 0, clear.as_ptr());
     }
-    let cached = renderer.render(&scene, &batches, &mut textures, &material_program, &frame)?;
+    let cached = renderer.render_culled(
+        &scene,
+        &mut textures,
+        &material_program,
+        GlSceneView {
+            max_instances: 128,
+            material_frame: frame,
+        },
+    )?;
     target.end([width as u32, height as u32])?;
     mapper.composite(target, tone, true)?;
     unsafe { glFinish() };
@@ -577,9 +586,10 @@ unsafe fn mesh_to_hdr_smoke(
             repeated_right.as_mut_ptr().cast(),
         );
     }
-    if cached.meshes.uploaded != 0
-        || cached.meshes.reused != 1
-        || cached.memory.resident_meshes != 1
+    if cached.culling != culling
+        || cached.scene.meshes.uploaded != 0
+        || cached.scene.meshes.reused != 1
+        || cached.scene.memory.resident_meshes != 1
         || textures.bytes() != 8
         || repeated_left != left_pixel
         || repeated_right != right_pixel

@@ -1557,6 +1557,11 @@
             "evidence": "crates/gana_runtime/src/view_frustum.rs#render_batcher_culls_selected_static_mesh_bounds"
           },
           {
+            "name": "Submit culling-selected batches through the runtime GPU renderer",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
+          },
+          {
             "name": "Cache and refit a viewport bounds hierarchy",
             "status": "done",
             "evidence": "crates/gana_editor/src/visibility.rs#hierarchy_keeps_all_visible_objects_and_invalidates_on_move"

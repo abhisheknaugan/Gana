@@ -179,7 +179,9 @@ pub use gl_instance_device::{GlInstanceApi, GlInstanceDevice};
 pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
 pub use gl_material_program::{GlMaterialApi, GlMaterialProgram, MaterialFrame};
 pub use gl_mesh_device::GlMeshDevice;
-pub use gl_scene_renderer::{GlSceneFrame, GlSceneMemory, GlSceneRenderer};
+pub use gl_scene_renderer::{
+    GlCulledSceneFrame, GlSceneFrame, GlSceneMemory, GlSceneRenderer, GlSceneView,
+};
 pub use gl_texture_device::{GlTextureApi, GlTextureDevice};
 pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
 pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};

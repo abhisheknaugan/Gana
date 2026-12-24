@@ -1,7 +1,8 @@
 //! OpenGL presentation for visible static scene mesh batches.
 use crate::{
-    GlDrawApi, GlDrawStats, GlInstanceApi, GlInstanceDevice, GlInstancedDraw, GlMeshDevice,
-    GlTextureDevice, InstancePresentation, MeshSyncStats, RenderBatch, SceneMeshCache,
+    FrustumCullStats, GlDrawApi, GlDrawStats, GlInstanceApi, GlInstanceDevice, GlInstancedDraw,
+    GlMeshDevice, GlTextureDevice, InstancePresentation, MaterialFrame, MeshSyncStats, RenderBatch,
+    RenderBatcher, SceneMeshCache, ViewFrustum,
 };
 use gana_core::Scene;
 
@@ -21,12 +22,27 @@ pub struct GlSceneFrame {
     pub memory: GlSceneMemory,
 }
 
+/// CPU visibility and GPU submission results for one static scene frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GlCulledSceneFrame {
+    pub culling: FrustumCullStats,
+    pub scene: GlSceneFrame,
+}
+
+/// Shared camera frame used to cull and draw one runtime scene view.
+#[derive(Clone, Copy, Debug)]
+pub struct GlSceneView {
+    pub max_instances: usize,
+    pub material_frame: MaterialFrame,
+}
+
 /// Owns mesh and instance buffers while callers provide batching, textures,
 /// camera, lighting, and the destination framebuffer.
 pub struct GlSceneRenderer {
     meshes: SceneMeshCache<GlMeshDevice>,
     instances: InstancePresentation<GlInstanceDevice>,
     draw: GlInstancedDraw,
+    batcher: RenderBatcher,
 }
 
 impl GlSceneRenderer {
@@ -46,7 +62,30 @@ impl GlSceneRenderer {
                 GlInstanceDevice::new(buffers, instance_budget)
             }),
             draw,
+            batcher: RenderBatcher::default(),
         })
+    }
+
+    /// Select LODs, cull static scene meshes against the caller's OpenGL view
+    /// frustum, then upload and draw the remaining batches. The caller owns
+    /// camera-frame consistency, target binding and target clearing. Terrain
+    /// and built-in editor geometry remain on their dedicated paths.
+    pub fn render_culled(
+        &mut self,
+        scene: &Scene,
+        textures: &mut GlTextureDevice,
+        program: &crate::GlMaterialProgram,
+        view: GlSceneView,
+    ) -> Result<GlCulledSceneFrame, String> {
+        let frustum = ViewFrustum::from_view_projection(view.material_frame.view_projection)?;
+        let (batches, culling) = self.batcher.build_in_frustum_with_stats(
+            scene,
+            view.material_frame.eye,
+            &frustum,
+            view.max_instances,
+        )?;
+        let scene = self.render(scene, &batches, textures, program, &view.material_frame)?;
+        Ok(GlCulledSceneFrame { culling, scene })
     }
 
     /// Upload visible mesh assets, submit their instances and bind each source
