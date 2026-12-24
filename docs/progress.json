@@ -645,6 +645,11 @@
             "status": "done",
             "evidence": "crates/gana_editor/src/scene_reimport.rs#deleted_models_remain_in_plan_without_allowing_external_paths"
           },
+          {
+            "name": "Stream large scene reimports in bounded batches",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/scene_reimport.rs#large_reimport_streams_bounded_batches_in_source_order"
+          },
             {
               "name": "Debounced indexed asset change monitoring",
               "status": "done",

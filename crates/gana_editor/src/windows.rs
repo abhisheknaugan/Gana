@@ -1466,7 +1466,7 @@ fn reimport_affected_sources(hwnd: Handle, e: &mut Editor, review: bool) {
     }
     let answer = unsafe {
         MessageBoxW(hwnd,
-        wide(&format!("Reimport {} affected scene sources? Changes can be undone. Existing LOD chains may need rebuilding.", sources.len())).as_ptr(),
+        wide(&format!("Reimport {} affected scene sources in batches? Applied batches can be undone. Existing LOD chains may need rebuilding.", sources.len())).as_ptr(),
         wide("Reimport scene sources").as_ptr(), 0x24)
     };
     if answer != 6 {
@@ -1501,49 +1501,61 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
             }
             return;
         }
-        Ok(Some(result)) => Ok(result),
-        Err(error) => Err(error),
+        Ok(Some(batch)) => batch,
+        Err(error) => {
+            e.scene_reimport = None;
+            unsafe {
+                KillTimer(hwnd, 10);
+            }
+            e.status = error;
+            return;
+        }
     };
+    let (next, summary) = crate::scene_reimport::apply(&e.scene, &e.hlod_groups, result.results);
+    if summary.applied > 0 {
+        e.checkpoint();
+        e.scene = next;
+        if !summary.stale_hlod.is_empty() {
+            e.hlod_preview = false;
+            e.hlod_dirty = true;
+        }
+    }
+    let job = e.scene_reimport.as_mut().unwrap();
+    job.record(summary);
+    if !result.last {
+        e.status = "Applied a scene reimport batch - continuing".into();
+        return;
+    }
+    let summary = job.take_summary();
     e.scene_reimport = None;
     unsafe {
         KillTimer(hwnd, 10);
     }
-    match result {
-        Ok(results) => {
-            let (next, summary) = crate::scene_reimport::apply(&e.scene, &e.hlod_groups, results);
-            if summary.applied > 0 {
-                e.checkpoint();
-                e.scene = next;
-                if !summary.stale_hlod.is_empty() {
-                    e.hlod_preview = false;
-                    e.hlod_dirty = true;
-                }
-            }
-            e.status = format!(
-                "Reimported {} sources - {} unchanged, {} skipped, {} LOD chains removed{}",
-                summary.applied,
-                summary.unchanged,
-                summary.skipped.len(),
-                summary.lods_removed,
-                if !summary.stale_hlod.is_empty() {
-                    " - rebuild affected HLOD proxies"
-                } else {
-                    ""
-                }
-            );
-            if !summary.skipped.is_empty() {
-                let details = summary
-                    .skipped
-                    .iter()
-                    .take(10)
-                    .map(|s| s.chars().take(240).collect::<String>())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                alert(hwnd, &format!("{}\n\n{details}", e.status));
-            }
-            if !summary.stale_hlod.is_empty() && summary.stale_hlod.len() <= 64 {
-                let answer = unsafe {
-                    MessageBoxW(
+    e.status = format!(
+        "Reimported {} sources - {} unchanged, {} skipped, {} LOD chains removed{}",
+        summary.applied,
+        summary.unchanged,
+        summary.skipped.len(),
+        summary.lods_removed,
+        if !summary.stale_hlod.is_empty() {
+            " - rebuild affected HLOD proxies"
+        } else {
+            ""
+        }
+    );
+    if !summary.skipped.is_empty() {
+        let details = summary
+            .skipped
+            .iter()
+            .take(10)
+            .map(|s| s.chars().take(240).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        alert(hwnd, &format!("{}\n\n{details}", e.status));
+    }
+    if !summary.stale_hlod.is_empty() && summary.stale_hlod.len() <= 64 {
+        let answer = unsafe {
+            MessageBoxW(
                             hwnd,
                             wide(&format!(
                                 "Rebuild {} affected HLOD proxies now? This replaces them with full-detail bakes and supports undo.",
@@ -1552,15 +1564,10 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
                             wide("Rebuild affected HLOD proxies").as_ptr(),
                             0x24,
                         )
-                };
-                if answer == 6 {
-                    e.bake_affected_hlod(&summary.stale_hlod);
-                    schedule_hlod_bake(hwnd, e);
-                }
-            }
-        }
-        Err(error) => {
-            e.status = error;
+        };
+        if answer == 6 {
+            e.bake_affected_hlod(&summary.stale_hlod);
+            schedule_hlod_bake(hwnd, e);
         }
     }
 }
@@ -3094,7 +3101,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 unsafe {
                     KillTimer(hwnd, 10);
                 }
-                e.status = "Scene reimport cancelled; results discarded".into();
+                e.status = "Scene reimport cancelled; applied batches retained".into();
             } else {
                 e.status = "No scene reimport is running".into();
             }

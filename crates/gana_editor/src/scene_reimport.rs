@@ -10,6 +10,7 @@ use std::sync::{
 };
 
 const MAX_BATCH: usize = 32;
+const MAX_SOURCES: usize = 1024;
 pub type ReimportResults = Vec<(AssetSource, Result<MeshAsset, String>)>;
 
 // Resolve existing ancestors as well as missing files, so deletions can be
@@ -61,8 +62,11 @@ pub fn plan(root: &Path, paths: &[String], scene: &Scene) -> Result<Vec<AssetSou
         .cloned()
         .collect();
     sources.sort_by_key(|source| source.id);
-    if sources.len() > MAX_BATCH {
-        return Err(format!("{} scene sources are affected. Reimport individual sources in batches of at most {MAX_BATCH}.", sources.len()));
+    if sources.len() > MAX_SOURCES {
+        return Err(format!(
+            "{} scene sources are affected. Narrow the selection to at most {MAX_SOURCES}.",
+            sources.len()
+        ));
     }
     Ok(sources)
 }
@@ -72,7 +76,13 @@ pub struct ReimportJob {
     completed: Arc<AtomicUsize>,
     total: usize,
     reported: usize,
-    result: Receiver<ReimportResults>,
+    result: Receiver<ReimportBatch>,
+    summary: ReimportSummary,
+}
+
+pub struct ReimportBatch {
+    pub results: ReimportResults,
+    pub last: bool,
 }
 
 impl Drop for ReimportJob {
@@ -83,7 +93,7 @@ impl Drop for ReimportJob {
 
 impl ReimportJob {
     pub fn start(root: &Path, sources: Vec<AssetSource>) -> Result<Self, String> {
-        if sources.is_empty() || sources.len() > MAX_BATCH {
+        if sources.is_empty() || sources.len() > MAX_SOURCES {
             return Err("No eligible sources or batch is too large".into());
         }
         let root = root.canonicalize().map_err(|e| e.to_string())?;
@@ -92,24 +102,35 @@ impl ReimportJob {
         let total = sources.len();
         let completed = Arc::new(AtomicUsize::new(0));
         let progress = Arc::clone(&completed);
-        let (sender, result) = mpsc::channel();
+        // Bound the number of decoded batches waiting for the editor thread.
+        let (sender, result) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("gana-scene-reimport".into())
             .spawn(move || {
-                let mut results = Vec::new();
-                for source in sources {
-                    if stop.load(Ordering::Acquire) {
+                let batch_count = sources.len().div_ceil(MAX_BATCH);
+                for (index, batch) in sources.chunks(MAX_BATCH).enumerate() {
+                    let mut results = Vec::with_capacity(batch.len());
+                    for source in batch {
+                        if stop.load(Ordering::Acquire) {
+                            return;
+                        }
+                        let asset = match Path::new(&source.path).canonicalize() {
+                            Ok(path) if path.starts_with(&root) => gana_assets::import_model(&path),
+                            _ => Err("Source is missing or outside the project folder".into()),
+                        };
+                        results.push((source.clone(), asset));
+                        progress.fetch_add(1, Ordering::Release);
+                    }
+                    if stop.load(Ordering::Acquire)
+                        || sender
+                            .send(ReimportBatch {
+                                results,
+                                last: index + 1 == batch_count,
+                            })
+                            .is_err()
+                    {
                         return;
                     }
-                    let asset = match Path::new(&source.path).canonicalize() {
-                        Ok(path) if path.starts_with(&root) => gana_assets::import_model(&path),
-                        _ => Err("Source is missing or outside the project folder".into()),
-                    };
-                    results.push((source, asset));
-                    progress.fetch_add(1, Ordering::Release);
-                }
-                if !stop.load(Ordering::Acquire) {
-                    let _ = sender.send(results);
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -119,6 +140,7 @@ impl ReimportJob {
             total,
             reported: 0,
             result,
+            summary: ReimportSummary::default(),
         })
     }
 
@@ -132,12 +154,24 @@ impl ReimportJob {
         Some((completed, self.total))
     }
 
-    pub fn poll(&self) -> Result<Option<ReimportResults>, String> {
+    pub fn poll(&self) -> Result<Option<ReimportBatch>, String> {
         match self.result.try_recv() {
             Ok(results) => Ok(Some(results)),
             Err(TryRecvError::Empty) => Ok(None),
             Err(TryRecvError::Disconnected) => Err("Scene reimport worker stopped".into()),
         }
+    }
+
+    pub fn record(&mut self, batch: ReimportSummary) {
+        self.summary.applied += batch.applied;
+        self.summary.unchanged += batch.unchanged;
+        self.summary.lods_removed += batch.lods_removed;
+        self.summary.skipped.extend(batch.skipped);
+        self.summary.stale_hlod.extend(batch.stale_hlod);
+    }
+
+    pub fn take_summary(&mut self) -> ReimportSummary {
+        std::mem::take(&mut self.summary)
     }
 }
 
@@ -218,6 +252,7 @@ pub fn apply(
 mod tests {
     use super::*;
     use gana_core::Mesh;
+    use std::time::Duration;
 
     fn asset(size: f32) -> MeshAsset {
         MeshAsset::new(
@@ -300,8 +335,9 @@ mod tests {
         let job = ReimportJob::start(&root, scene.asset_sources.clone()).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            if let Some(results) = job.poll().unwrap() {
-                let (next, summary) = apply(&scene, &[], results);
+            if let Some(batch) = job.poll().unwrap() {
+                assert!(batch.last);
+                let (next, summary) = apply(&scene, &[], batch.results);
                 assert_eq!(summary.skipped.len(), 1);
                 assert_eq!(next.asset_sources, scene.asset_sources);
                 break;
@@ -309,6 +345,55 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn large_reimport_streams_bounded_batches_in_source_order() {
+        let root =
+            std::env::temp_dir().join(format!("gana-reimport-batches-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene.add_asset(asset(1.)).unwrap();
+        scene
+            .register_source(mesh, root.join("0.gltf").to_str().unwrap().into())
+            .unwrap();
+        let template = scene.asset_sources[0].clone();
+        let mut paths = Vec::new();
+        for i in 0..70 {
+            let path = format!("{i}.gltf");
+            paths.push(path.clone());
+            if i > 0 {
+                let mut source = template.clone();
+                source.id = template.id + i;
+                source.path = root.join(path).to_str().unwrap().into();
+                scene.asset_sources.push(source);
+            }
+        }
+        scene.asset_sources.reverse();
+        let sources = plan(&root, &paths, &scene).unwrap();
+        assert_eq!(sources.len(), 70);
+        let mut job = ReimportJob::start(&root, sources).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut sizes = Vec::new();
+        let mut ids = Vec::new();
+        loop {
+            if let Some(batch) = job.poll().unwrap() {
+                sizes.push(batch.results.len());
+                ids.extend(batch.results.iter().map(|(source, _)| source.id));
+                let (next, summary) = apply(&scene, &[], batch.results);
+                assert_eq!(next.asset_sources, scene.asset_sources);
+                job.record(summary);
+                if batch.last {
+                    break;
+                }
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(sizes, vec![32, 32, 6]);
+        assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(job.take_summary().skipped.len(), 70);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -369,8 +454,9 @@ mod tests {
         let mut job = ReimportJob::start(&root, vec![source, missing]).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let results = loop {
-            if let Some(results) = job.poll().unwrap() {
-                break results;
+            if let Some(batch) = job.poll().unwrap() {
+                assert!(batch.last);
+                break batch.results;
             }
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -424,8 +510,9 @@ mod tests {
         let job = ReimportJob::start(&root, sources).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let results = loop {
-            if let Some(results) = job.poll().unwrap() {
-                break results;
+            if let Some(batch) = job.poll().unwrap() {
+                assert!(batch.last);
+                break batch.results;
             }
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(1));

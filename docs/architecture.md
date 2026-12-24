@@ -1946,5 +1946,9 @@ Deleted sources can therefore be reported while their embedded scene meshes stay
 intact. The import worker still requires a canonical path inside the project.
 The editor reports repeated debounced changes even when a file is already pending
 review.
+Scene reimport streams batches of up to 32 decoded sources through a bounded
+channel. A request can contain up to 1024 sources. Each applied batch has its own
+undo checkpoint. Cancellation retains batches already applied and discards the
+remaining work. Source-link conflicts are checked when each batch is applied.
 The asset library also provides a lossless RGBA PNG encoder using the vendored
 zlib implementation. It preserves alpha and writes checked PNG chunks.
