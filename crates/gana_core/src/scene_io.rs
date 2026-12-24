@@ -312,7 +312,18 @@ pub struct BundleLoadStep {
 
 impl BundleSceneLoad {
     pub fn open(directory: &Path) -> Result<Self, String> {
-        let manifest = read_bundle_manifest(directory)?;
+        Self::open_cancellable(directory, &|| false)
+    }
+
+    /// Check cancellation while reading the manifest as well as terrain documents.
+    pub fn open_cancellable(
+        directory: &Path,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, String> {
+        let manifest = read_bundle_manifest_cancellable(directory, cancelled)?;
+        if cancelled() {
+            return Err("Bundle terrain loading cancelled".into());
+        }
         let reader = BundleTerrainReader::from_manifest(directory, &manifest)?;
         let pending = reader.entries().collect();
         Ok(Self {
@@ -536,16 +547,35 @@ pub fn load_bundle_with_size(directory: &Path) -> Result<(Scene, u64), String> {
 }
 
 fn read_bundle_manifest(directory: &Path) -> Result<String, String> {
+    read_bundle_manifest_cancellable(directory, &|| false)
+}
+
+fn read_bundle_manifest_cancellable(
+    directory: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<String, String> {
     let path = directory.join("scene.gana-scene");
     let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
     if !metadata.file_type().is_file() || metadata.len() > MAX_SCENE_BYTES as u64 {
         return Err("Invalid scene bundle manifest".into());
     }
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut text = String::new();
-    file.take(MAX_SCENE_BYTES as u64 + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        if cancelled() {
+            return Err("Scene bundle manifest read cancelled".into());
+        }
+        let count = file.read(&mut chunk).map_err(|e| e.to_string())?;
+        if count == 0 {
+            break;
+        }
+        if count > MAX_SCENE_BYTES - bytes.len() {
+            return Err("Invalid scene bundle manifest".into());
+        }
+        bytes.extend_from_slice(&chunk[..count]);
+    }
+    let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
     if text.lines().next() != Some("gana-scene 54") {
         return Err("Unsupported scene bundle".into());
     }
@@ -1933,6 +1963,12 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("gana-staged-bundle-{}-{nonce}", std::process::id()));
         save_bundle(&directory, &scene).unwrap();
+        let manifest_checks = std::cell::Cell::new(0);
+        assert!(BundleSceneLoad::open_cancellable(&directory, &|| {
+            manifest_checks.set(manifest_checks.get() + 1);
+            manifest_checks.get() >= 2
+        })
+        .is_err());
         let reader = BundleTerrainReader::open(&directory).unwrap();
         let entries: Vec<_> = reader.entries().collect();
         let mut load = BundleSceneLoad::open(&directory).unwrap();
