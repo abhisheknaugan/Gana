@@ -2050,6 +2050,11 @@ weights. The encoder uses raw hex when runs would be larger. Decoding checks
 run lengths, total sample count and paint weights before constructing a field.
 Older raw records remain readable. The 32 MiB scene cap still applies.
 
+Prefab capture now includes the heightfield behind each referenced terrain mesh.
+Placement and linked sync share identical terrain data and reject conflicting
+fields with the same mesh ID before changing the destination scene. This keeps
+terrain editable after placement and after saving or applying prefab overrides.
+
 Run `cargo run --release -p gana_core --example terrain_scene_save_bench` for
 synthetic save and load timings. One Windows release run with a 257 by 257 field
 and no scene objects produced 241 bytes for flat terrain, 70,129 bytes for stepped

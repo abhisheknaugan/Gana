@@ -814,6 +814,16 @@
             "evidence": "crates/gana_core/src/terrain.rs#terrain_runs_are_lossless_bounded_and_only_used_when_smaller"
           },
           {
+            "name": "Preserve editable terrain through prefab placement and sync",
+            "status": "done",
+            "evidence": "crates/gana_core/src/prefab.rs#terrain_prefabs_preserve_editable_fields_through_sync_and_save"
+          },
+          {
+            "name": "Reject conflicting prefab terrain without changing the scene",
+            "status": "done",
+            "evidence": "crates/gana_core/src/prefab.rs#conflicting_terrain_prefab_placement_is_atomic"
+          },
+          {
             "name": "Measure texture records within embedded meshes",
             "status": "done",
             "evidence": "crates/gana_core/src/scene_io.rs#mesh_size_reports_exact_texture_record_bytes"

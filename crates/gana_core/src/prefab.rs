@@ -225,6 +225,17 @@ fn merge_audio_clip(scene: &mut Scene, clip: &crate::SceneAudioClip) -> Result<(
     Ok(())
 }
 
+fn merge_terrain(scene: &mut Scene, terrain: &crate::TerrainAsset) -> Result<(), String> {
+    if let Some(existing) = scene.terrains.iter().find(|t| t.mesh == terrain.mesh) {
+        if existing != terrain {
+            return Err("Prefab terrain conflicts with an existing terrain".into());
+        }
+    } else {
+        scene.terrains.push(terrain.clone());
+    }
+    Ok(())
+}
+
 impl Scene {
     pub(crate) fn validate_prefab_links(&self) -> Result<(), String> {
         let objects: HashSet<_> = self.objects.iter().map(|o| o.id).collect();
@@ -300,6 +311,7 @@ impl Prefab {
         }
         self.scene.hierarchy_order()?;
         self.scene.validate_assets()?;
+        self.scene.validate_terrains()?;
         self.scene.validate_box_colliders()?;
         self.scene.validate_particles()?;
         self.scene.validate_audio()?;
@@ -366,6 +378,9 @@ impl Prefab {
         meshes.sort_unstable();
         for mesh in meshes {
             result.add_asset(scene.asset(mesh).ok_or("Missing prefab mesh")?.clone())?;
+            if let Some(terrain) = scene.terrains.iter().find(|t| t.mesh == mesh) {
+                merge_terrain(&mut result, terrain)?;
+            }
             if let Some(source) = scene.asset_sources.iter().find(|s| s.mesh == mesh) {
                 result.register_source(mesh, source.path.clone())?;
             }
@@ -428,6 +443,9 @@ impl Prefab {
         for asset in &self.scene.assets {
             next.add_asset(asset.clone())?;
         }
+        for terrain in &self.scene.terrains {
+            merge_terrain(&mut next, terrain)?;
+        }
         for chain in &self.scene.lod_chains {
             next.add_lod_chain(chain.clone())?;
         }
@@ -476,6 +494,7 @@ impl Prefab {
         }
         next.world_transforms()?;
         next.validate_assets()?;
+        next.validate_terrains()?;
         next.validate_box_colliders()?;
         next.validate_particles()?;
         next.validate_audio()?;
@@ -671,6 +690,9 @@ impl Prefab {
         }
         for asset in &self.scene.assets {
             next.add_asset(asset.clone())?;
+        }
+        for terrain in &self.scene.terrains {
+            merge_terrain(&mut next, terrain)?;
         }
         for chain in &self.scene.lod_chains {
             next.add_lod_chain(chain.clone())?;
@@ -902,6 +924,7 @@ impl Prefab {
         next.prefab_links[link_index].members = ordered;
         next.world_transforms()?;
         next.validate_assets()?;
+        next.validate_terrains()?;
         next.validate_prefab_links()?;
         next.validate_box_colliders()?;
         next.validate_particles()?;
@@ -1039,6 +1062,94 @@ mod tests {
                 ..Transform::default()
             },
         }
+    }
+    #[test]
+    fn terrain_prefabs_preserve_editable_fields_through_sync_and_save() {
+        let mut field = crate::HeightField::flat(9, 9, 1., 0.).unwrap();
+        field
+            .set_layer_texture(
+                0,
+                Some(crate::Texture::new(1, 1, vec![20, 80, 30, 255]).unwrap()),
+            )
+            .unwrap();
+        let mut source = Scene::default();
+        let mesh = source
+            .add_asset(crate::MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        source.terrains.push(crate::TerrainAsset {
+            mesh,
+            field: field.clone(),
+        });
+        let mut ground = object(7, None, 0.);
+        ground.mesh = Some(mesh);
+        source.objects.push(ground);
+        let prefab = Prefab::from_scene(&source, 7).unwrap();
+        let prefab = Prefab::decode(&prefab.encode().unwrap()).unwrap();
+        let mut scene = Scene::default();
+        let root = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "ground.prefab".into())
+            .unwrap();
+        assert_eq!(scene.terrain(mesh), Some(&field));
+        assert_eq!(
+            scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
+
+        field
+            .sculpt(
+                [0., 0.],
+                crate::Brush {
+                    mode: crate::BrushMode::Raise,
+                    radius: 2.,
+                    strength: 1.,
+                },
+            )
+            .unwrap();
+        let updated_mesh = source
+            .add_asset(
+                crate::MeshAsset::new("Updated ground".into(), field.to_mesh().unwrap()).unwrap(),
+            )
+            .unwrap();
+        source.terrains.push(crate::TerrainAsset {
+            mesh: updated_mesh,
+            field: field.clone(),
+        });
+        source.objects[0].mesh = Some(updated_mesh);
+        let updated = Prefab::from_scene(&source, 7).unwrap();
+        updated.sync_linked(&mut scene, root, false).unwrap();
+        assert_eq!(
+            scene.objects.iter().find(|o| o.id == root).unwrap().mesh,
+            Some(updated_mesh)
+        );
+        assert_eq!(scene.terrain(updated_mesh), Some(&field));
+        assert_eq!(
+            scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
+    }
+
+    #[test]
+    fn conflicting_terrain_prefab_placement_is_atomic() {
+        let field = crate::HeightField::flat(9, 9, 1., 0.).unwrap();
+        let mut source = Scene::default();
+        let mesh = source
+            .add_asset(crate::MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        source.terrains.push(crate::TerrainAsset {
+            mesh,
+            field: field.clone(),
+        });
+        let mut ground = object(7, None, 0.);
+        ground.mesh = Some(mesh);
+        source.objects.push(ground);
+        let prefab = Prefab::from_scene(&source, 7).unwrap();
+        let mut scene = source.clone();
+        scene.terrains[0].field.paint([0., 0.], 2., 1., 1).unwrap();
+        let original = scene.clone();
+        assert!(prefab
+            .instantiate(&mut scene, Transform::default())
+            .is_err());
+        assert_eq!(scene, original);
     }
     #[test]
     fn particle_prefabs_capture_sync_and_preserve_overrides() {

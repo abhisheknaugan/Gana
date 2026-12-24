@@ -693,3 +693,5 @@ sync. Audio component overrides are preserved or reverted independently, and
 conflicting clip IDs reject the operation atomically.
 Mesh ray colliders are captured and remapped with prefabs. Linked sync preserves
 their local overrides and validates mesh and box collider compatibility.
+Prefab capture, placement and sync now retain editable terrain fields. Conflicting
+fields with the same mesh ID are rejected without changing the destination.
