@@ -128,6 +128,46 @@ pub struct WorldRigidBoxContact {
     pub manifold: BoxManifold,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RigidContactTransition {
+    Began(u64, u64),
+    Ended(u64, u64),
+}
+
+/// Tracks overlap transitions between caller-selected world snapshots.
+/// Contacts that begin and end between samples are not reported.
+#[derive(Clone, Debug, Default)]
+pub struct RigidContactTracker {
+    pairs: std::collections::BTreeSet<(u64, u64)>,
+}
+
+impl RigidContactTracker {
+    pub fn sample(&mut self, world: &RigidBoxWorld) -> Vec<RigidContactTransition> {
+        let next: std::collections::BTreeSet<_> = world
+            .candidates()
+            .into_iter()
+            .filter_map(|(a, b)| {
+                let first = &world.bodies[a];
+                let second = &world.bodies[b];
+                first
+                    .body
+                    .overlap(&second.body)
+                    .map(|_| (first.id, second.id))
+            })
+            .collect();
+        let mut events = Vec::new();
+        for &(a, b) in self.pairs.union(&next) {
+            if !self.pairs.contains(&(a, b)) {
+                events.push(RigidContactTransition::Began(a, b));
+            } else if !next.contains(&(a, b)) {
+                events.push(RigidContactTransition::Ended(a, b));
+            }
+        }
+        self.pairs = next;
+        events
+    }
+}
+
 /// Witness points on two separated boxes, in world space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxClosestPoints {
@@ -1920,6 +1960,30 @@ mod tests {
             .iter()
             .all(|c| !c.manifold.points.is_empty() && c.manifold.points.len() <= 4));
         assert_eq!(world.contacts(), contacts);
+    }
+
+    #[test]
+    fn contact_tracker_reports_only_changes_in_pair_order() {
+        let mut world = RigidBoxWorld::default();
+        let material = RigidBoxMaterial::default();
+        world
+            .insert(2, body([0.; 3], [1.; 3]), false, material)
+            .unwrap();
+        world
+            .insert(1, body([0.5, 0., 0.], [1.; 3]), true, material)
+            .unwrap();
+        let mut tracker = RigidContactTracker::default();
+        assert_eq!(
+            tracker.sample(&world),
+            [RigidContactTransition::Began(1, 2)]
+        );
+        assert!(tracker.sample(&world).is_empty());
+        world.remove(1).unwrap();
+        assert_eq!(
+            tracker.sample(&world),
+            [RigidContactTransition::Ended(1, 2)]
+        );
+        assert!(tracker.sample(&world).is_empty());
     }
 
     #[test]

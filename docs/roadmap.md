@@ -621,3 +621,5 @@ angular impulses for dynamic bodies. It remains separate from the play solver.
 
 Rigid-box worlds expose ordered contact patch snapshots for diagnostics, excluding
 fixed/fixed pairs. These describe current overlaps rather than impulse history.
+An optional contact tracker reports begin/end transitions between samples. It
+cannot detect contacts that begin and end between samples.
