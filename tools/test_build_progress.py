@@ -9,6 +9,12 @@ import progress_graphics as graphics
 
 
 class ProgressTests(unittest.TestCase):
+    def test_evidence_urls_encode_paths_and_text(self):
+        url = progress.evidence_url("docs/a b.md#C++ & Rust")
+        self.assertTrue(url.endswith("/docs/a%20b.md#:~:text=C%2B%2B%20%26%20Rust"))
+        with self.assertRaises(ValueError):
+            progress.evidence_url("docs/a.md")
+
     def test_summary_uses_exact_catalog_counts(self):
         class ProgressParser(HTMLParser):
             def __init__(self):

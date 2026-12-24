@@ -3,6 +3,7 @@ import argparse
 import html
 import json
 from pathlib import Path
+from urllib.parse import quote
 import progress_graphics as graphics
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +52,13 @@ def percent(items):
     return graphics.percent(items)
 
 
+def evidence_url(evidence):
+    path, separator, symbol = evidence.partition("#")
+    if not separator or not path or not symbol:
+        raise ValueError("Invalid evidence reference")
+    return REPO + "/blob/main/" + quote(path, safe="/") + "#:~:text=" + quote(symbol, safe="")
+
+
 def render(groups):
     esc = html.escape
     items = [item for group in groups for item in graphics.checks(group)]
@@ -64,8 +72,7 @@ def render(groups):
             status = check["status"]
             evidence = ""
             if status == "done":
-                path, symbol = check["evidence"].split("#", 1)
-                url = REPO + "/blob/main/" + path + "#:~:text=" + symbol
+                url = evidence_url(check["evidence"])
                 evidence = f'<a class="evidence" href="{esc(url)}">Evidence</a>'
             rows.append(f'<li id="{group["id"]}-{i}" data-status="{status}" tabindex="-1">'
                         f'<i class="dot {status}"></i><span><small>{esc(feature)}</small>'
