@@ -99,6 +99,9 @@ fn run() -> Result<(), String> {
     let mut loads = Vec::new();
     let mut unloaded = 0usize;
     let mut peak_bytes = 0u64;
+    let mut peak_serialized = 0u64;
+    let mut peak_excluded = 0usize;
+    let mut budget_rejected = 0usize;
     for z in 0..side {
         for step in 0..side {
             let x = if z % 2 == 0 { step } else { side - 1 - step };
@@ -128,7 +131,10 @@ fn run() -> Result<(), String> {
                         .map(|(_, duration)| duration),
                 );
                 unloaded += update.unloaded.len();
+                budget_rejected += update.budget_rejected.len();
                 peak_bytes = peak_bytes.max(world.resident_estimated_bytes());
+                peak_serialized = peak_serialized.max(world.resident_serialized_bytes());
+                peak_excluded = peak_excluded.max(world.budget_excluded().len());
                 if world.budget_excluded().contains(&cell) {
                     return Err(format!("Cell {cell:?} exceeds the memory budget"));
                 }
@@ -148,6 +154,7 @@ fn run() -> Result<(), String> {
     let streaming = world.stream_metrics();
     if streaming.loaded != loads.len() as u64
         || streaming.unloaded != unloaded as u64
+        || streaming.budget_rejected != budget_rejected as u64
         || streaming.updates != update_count as u64
     {
         return Err("Streaming metrics disagree with traversal results".into());
@@ -156,7 +163,8 @@ fn run() -> Result<(), String> {
         concat!(
             "{{\"workload\":{{\"side\":{},\"objects_per_cell\":{},\"budget_bytes\":{}}},",
             "\"loads\":{},\"unloads\":{},",
-            "\"streaming\":{{\"submitted\":{},\"cancelled\":{},\"failed\":{},",
+            "\"streaming\":{{\"submitted\":{},\"cancelled\":{},\"failed\":{},\"budget_rejected\":{},",
+            "\"peak_serialized_bytes\":{},\"peak_excluded_cells\":{},",
             "\"recent_samples\":{},\"recent_load_p50_us\":{},\"recent_load_p95_us\":{},\"recent_load_max_us\":{}}},",
             "\"metrics\":{{",
             "\"elapsed\":{{\"value\":{:.3},\"unit\":\"ms\",\"direction\":\"lower\"}},",
@@ -172,6 +180,9 @@ fn run() -> Result<(), String> {
         streaming.submitted,
         streaming.cancelled,
         streaming.failed,
+        streaming.budget_rejected,
+        peak_serialized,
+        peak_excluded,
         streaming.latency_samples,
         streaming.latency_p50.as_micros(),
         streaming.latency_p95.as_micros(),
@@ -181,7 +192,7 @@ fn run() -> Result<(), String> {
         load_p95,
         peak_bytes
     );
-    drop(world);
+    world.shutdown()?;
     Ok(())
 }
 
