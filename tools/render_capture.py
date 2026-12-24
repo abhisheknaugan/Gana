@@ -7,6 +7,14 @@ import sys
 
 MAX_PIXELS = 8_294_400
 MAX_HEADER_LINE = 4096
+MAX_HEADER_BYTES = 64 * 1024
+
+
+def paths_alias(first, second):
+    first, second = Path(first), Path(second)
+    return first.resolve() == second.resolve() or (
+        first.exists() and second.exists() and first.samefile(second)
+    )
 
 
 @dataclass
@@ -17,9 +25,12 @@ class Capture:
 
 
 def _line(stream):
+    consumed = 0
     while True:
         line = stream.readline(MAX_HEADER_LINE + 1)
-        if not line or len(line) > MAX_HEADER_LINE or not line.endswith(b"\n"):
+        consumed += len(line)
+        if (not line or len(line) > MAX_HEADER_LINE or consumed > MAX_HEADER_BYTES
+                or not line.endswith(b"\n")):
             raise ValueError("Invalid or oversized capture header")
         line = line.split(b"#", 1)[0].strip()
         if line:
@@ -165,7 +176,7 @@ def compare_displays(reference, candidate, region=None):
     return _compare_channels(reference, candidate, identity, region)
 
 
-def write_error_map(path, hdr, display, exposure=0.0, display_reference=False):
+def write_error_map(path, hdr, display, exposure=0.0, display_reference=False, overwrite=True):
     """Write a P6 image of absolute per-pixel maximum channel error."""
     if display_reference:
         compare_displays(hdr, display)
@@ -177,13 +188,13 @@ def write_error_map(path, hdr, display, exposure=0.0, display_reference=False):
         error = max(abs(a - b) for a, b in zip(mapped, display.rgb[i:i + 3]))
         value = min(255, round(error * 255))
         pixels.extend((value, value, value))
-    with Path(path).open("wb") as stream:
+    with Path(path).open("wb" if overwrite else "xb") as stream:
         stream.write(f"P6\n{hdr.width} {hdr.height}\n255\n".encode("ascii"))
         stream.write(pixels)
 
 
 
-def write_reference(path, hdr, exposure=0.0):
+def write_reference(path, hdr, exposure=0.0, overwrite=True):
     """Write a quantized sRGB P6 reference from a linear HDR capture."""
     if hdr.width <= 0 or hdr.height <= 0 or hdr.width * hdr.height > MAX_PIXELS:
         raise ValueError("Invalid capture dimensions")
@@ -192,7 +203,7 @@ def write_reference(path, hdr, exposure=0.0):
     pixels = bytearray()
     for i in range(0, len(hdr.rgb), 3):
         pixels.extend(round(v * 255) for v in tone_map_srgb(hdr.rgb[i:i + 3], exposure))
-    with Path(path).open("wb") as stream:
+    with Path(path).open("wb" if overwrite else "xb") as stream:
         stream.write(f"P6\n{hdr.width} {hdr.height}\n255\n".encode("ascii"))
         stream.write(pixels)
 
@@ -209,11 +220,12 @@ def main(argv=None):
     parser.add_argument("--region", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
     parser.add_argument("--max-rmse", type=float, help="Fail if normalized sRGB RMSE exceeds this value")
     parser.add_argument("--heatmap", help="Write a grayscale P6 error image")
+    parser.add_argument("--overwrite", action="store_true", help="Replace an existing heatmap")
     args = parser.parse_args(argv)
     try:
         if args.max_rmse is not None and (not math.isfinite(args.max_rmse) or not 0 <= args.max_rmse <= 1):
             raise ValueError("RMSE threshold must be between 0 and 1")
-        if args.heatmap and Path(args.heatmap).resolve() in (Path(args.hdr).resolve(), Path(args.display).resolve()):
+        if args.heatmap and any(paths_alias(args.heatmap, path) for path in (args.hdr, args.display)):
             raise ValueError("Heatmap must not overwrite an input")
         if args.display_reference and args.exposure != 0:
             raise ValueError("Exposure does not apply to display comparisons")
@@ -222,7 +234,7 @@ def main(argv=None):
         metrics = (compare_displays(hdr, display, args.region) if args.display_reference
                    else compare_captures(hdr, display, args.exposure, args.region))
         if args.heatmap:
-            write_error_map(args.heatmap, hdr, display, args.exposure, args.display_reference)
+            write_error_map(args.heatmap, hdr, display, args.exposure, args.display_reference, args.overwrite)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(metrics, sort_keys=True))

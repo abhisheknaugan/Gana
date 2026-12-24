@@ -11,6 +11,32 @@ from render_capture import Capture, compare_captures, compare_displays, read_pfm
 
 
 class CaptureTests(unittest.TestCase):
+    def test_cli_outputs_require_explicit_overwrite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            hdr, display, output = (root / name for name in ("a.pfm", "b.ppm", "out.ppm"))
+            write_pfm(hdr, Capture(1, 1, array("f", [0, 0, 0])))
+            write_reference(display, read_pfm(hdr))
+            output.write_bytes(b"keep")
+            tools = Path(__file__).parent
+            commands = [
+                [sys.executable, str(tools / "make_render_reference.py"), str(hdr), str(output)],
+                [sys.executable, str(tools / "render_capture.py"), str(hdr), str(display),
+                 "--heatmap", str(output)],
+            ]
+            for command in commands:
+                output.write_bytes(b"keep")
+                self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+                self.assertEqual(output.read_bytes(), b"keep")
+                self.assertEqual(subprocess.run(command + ["--overwrite"], capture_output=True).returncode, 0)
+                self.assertTrue(output.read_bytes().startswith(b"P6"))
+
+    def test_rejects_unbounded_header_comments(self):
+        for reader, magic in ((read_pfm, b"PF"), (read_ppm, b"P6")):
+            with self.assertRaisesRegex(ValueError, "oversized"):
+                self.read(magic + b"\n" + (b"#" + b"x" * 1022 + b"\n") * 65
+                          + b"1 1\n255\nabc", reader)
+
     def read(self, data, reader=read_pfm):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "capture"
