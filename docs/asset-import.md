@@ -4,6 +4,20 @@ Click Import in the Scene panel or press Ctrl+I. Choose a glTF, GLB or OBJ file.
 
 The example at `examples/assets/pyramid.gltf` includes its buffer in the file. Imported meshes are stored once per content ID in the scene file. Instances share that geometry. Saving and reopening a scene does not require the original model files.
 
+The scene text format has a 32 MiB limit. Deleting an instance leaves its
+imported mesh in the scene asset collection. Textures are encoded as hex, so
+their saved size can be much larger than the source image. The core API
+`scene_io::embedded_mesh_sizes` reports the exact serialized bytes per mesh,
+including unused assets. It uses a temporary buffer as large as the largest
+encoded mesh. These figures exclude terrain metadata and other scene records.
+
+`Scene::remove_unreferenced_mesh` explicitly removes an unused mesh and its
+scene-local source registration. It rejects object, terrain, vegetation and LOD
+references. Callers must also supply references from separately stored documents
+such as HLOD and checkpoint before removal. It never deletes source files.
+There is no automatic cleanup or editor control for this API yet. External asset
+storage and large-world scene sizing remain open work.
+
 ## Wavefront OBJ
 
 Import `examples/assets/courtyard.obj` from the repository to try a concave textured polygon. Keep its MTL and PNG beside it. OBJ import supports positions, two-component UVs, explicit normals, positive and negative indices, and simple polygons with up to 128 corners. It triangulates concave polygons. MTL supports Kd, Ke, Ns, Pr, Pm, d and local PNG map_Kd and map_Ke. The norm extension supplies a tangent-space normal map. map_Pr and map_Pm supply linear roughness and metallic values from the red channel. The importer packs them into the engine's green and blue channels. Both maps must have matching dimensions. A missing map uses a neutral channel. Explicit Pr, Ns and Pm factors multiply the maps. Smoothing groups generate area-weighted normals across UV seams. Explicit normals take precedence. Texture options and other MTL maps are unsupported. Height maps declared with bump or map_Bump are not converted to normals. Without an explicit factor, a supplied roughness or metallic map uses a factor of 1. Emission maps multiply the Ke factor. Inspect source dependencies to see compatibility notices for ignored OBJ and MTL features. Dependencies must remain inside the source folder. OBJ imports can be indexed, reimported and cached. Source, MTL and PNG changes invalidate the converted product. Run `cargo run -p gana_editor -- --obj-smoke-test` on Windows to check the example renders. Use `--obj-surface-smoke-test` to compare normal and emission map rendering on obj-surface.obj.

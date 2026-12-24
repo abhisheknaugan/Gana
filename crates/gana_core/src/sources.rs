@@ -19,6 +19,35 @@ pub struct MeshDependents {
 }
 
 impl Scene {
+    /// Remove a mesh from this scene only when no scene content uses it.
+    /// Its scene-local source registration is removed as well. The source file
+    /// on disk is never modified. Callers must include references from separate
+    /// documents such as HLOD in `protected_meshes` and checkpoint before removal.
+    pub fn remove_unreferenced_mesh(
+        &mut self,
+        mesh: u64,
+        protected_meshes: &[u64],
+    ) -> Result<MeshAsset, String> {
+        let index = self
+            .assets
+            .iter()
+            .position(|a| a.id == mesh)
+            .ok_or("Missing mesh asset")?;
+        if protected_meshes.contains(&mesh)
+            || self.objects.iter().any(|o| o.mesh == Some(mesh))
+            || self.terrains.iter().any(|t| t.mesh == mesh)
+            || self.vegetation_mesh_bindings.iter().any(|b| b.mesh == mesh)
+            || self
+                .lod_chains
+                .iter()
+                .any(|c| c.base == mesh || c.levels.iter().any(|l| l.mesh == mesh))
+        {
+            return Err("Mesh asset is still referenced".into());
+        }
+        self.asset_sources.retain(|s| s.mesh != mesh);
+        Ok(self.assets.remove(index))
+    }
+
     /// Include objects using a base mesh whose LOD chain references this mesh.
     pub fn mesh_dependents(&self, mesh: u64) -> Result<MeshDependents, String> {
         if self.asset(mesh).is_none() {
@@ -163,6 +192,81 @@ mod tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn removal_rejects_every_scene_reference_without_mutation() {
+        let mut scene = Scene::default();
+        let base = scene.add_asset(triangle(1.)).unwrap();
+        let level = scene.add_asset(triangle(2.)).unwrap();
+        scene.register_source(base, "base.glb".into()).unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(base),
+            material: None,
+            name: "Instance".into(),
+            transform: Transform::default(),
+        });
+        let before = scene.clone();
+        assert!(scene.remove_unreferenced_mesh(base, &[]).is_err());
+        assert_eq!(scene, before);
+        scene.objects.clear();
+        scene.lod_chains.push(crate::LodChain {
+            base,
+            levels: vec![crate::LodLevel {
+                mesh: level,
+                min_distance: 10.,
+            }],
+        });
+        let before = scene.clone();
+        assert!(scene.remove_unreferenced_mesh(base, &[]).is_err());
+        assert!(scene.remove_unreferenced_mesh(level, &[]).is_err());
+        assert_eq!(scene, before);
+        scene.lod_chains.clear();
+        scene
+            .vegetation_mesh_bindings
+            .push(crate::VegetationMeshBinding {
+                species: 1,
+                mesh: base,
+            });
+        let before = scene.clone();
+        assert!(scene.remove_unreferenced_mesh(base, &[]).is_err());
+        assert_eq!(scene, before);
+        scene.vegetation_mesh_bindings.clear();
+        scene.terrains.push(crate::TerrainAsset {
+            mesh: base,
+            field: crate::HeightField::flat(2, 2, 1., 0.).unwrap(),
+        });
+        let before = scene.clone();
+        assert!(scene.remove_unreferenced_mesh(base, &[]).is_err());
+        assert_eq!(scene, before);
+    }
+
+    #[test]
+    fn explicit_removal_clears_source_and_round_trips() {
+        let mut scene = Scene::default();
+        let removed = scene.add_asset(triangle(1.)).unwrap();
+        let retained = scene.add_asset(triangle(2.)).unwrap();
+        scene
+            .register_source(removed, "removed.glb".into())
+            .unwrap();
+        scene
+            .register_source(retained, "retained.glb".into())
+            .unwrap();
+        let before = scene.clone();
+        assert!(scene.remove_unreferenced_mesh(removed, &[removed]).is_err());
+        assert_eq!(scene, before);
+        let asset = scene.remove_unreferenced_mesh(removed, &[]).unwrap();
+        assert_eq!(asset.id, removed);
+        assert!(scene.asset(removed).is_none());
+        assert_eq!(scene.asset_sources.len(), 1);
+        assert_eq!(scene.asset_sources[0].mesh, retained);
+        assert!(scene.remove_unreferenced_mesh(removed, &[]).is_err());
+        assert_eq!(
+            scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
     }
 
     #[test]

@@ -1774,3 +1774,11 @@ geometry. These results do not establish a production physics budget. Run
 before updating it. Impulses are world-space linear impulses divided by mass.
 The play session exposes corresponding methods that affect simulation state
 without changing the authoring scene. Angular impulses remain unsupported.
+
+Scene saves currently embed mesh records and decoded textures in a bounded
+32 MiB text document. Mesh size diagnostics reuse the save encoder to measure
+each record. Explicit removal checks object, terrain, vegetation and LOD references
+and removes the associated scene-local source registration. Callers must protect
+references held by external documents such as HLOD. Instance deletion leaves
+assets available for placement. Automatic cleanup and external asset storage
+remain open.

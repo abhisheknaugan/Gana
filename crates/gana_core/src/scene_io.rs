@@ -14,6 +14,32 @@ pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
+/// The exact text bytes contributed by one embedded mesh, including its textures.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmbeddedMeshSize {
+    pub id: u64,
+    pub name: String,
+    pub bytes: usize,
+}
+
+/// Measure each embedded mesh using the same encoder as a scene save.
+/// This can be used even when the complete scene exceeds the save limit.
+/// It allocates a temporary buffer as large as the largest encoded mesh.
+pub fn embedded_mesh_sizes(scene: &Scene) -> Result<Vec<EmbeddedMeshSize>, String> {
+    let mut scratch = String::new();
+    let mut sizes = Vec::with_capacity(scene.assets.len());
+    for asset in &scene.assets {
+        scratch.clear();
+        mesh_io::encode(asset, &mut scratch)?;
+        sizes.push(EmbeddedMeshSize {
+            id: asset.id,
+            name: asset.name.clone(),
+            bytes: scratch.len(),
+        });
+    }
+    Ok(sizes)
+}
+
 fn validate_scene_localization(text: &str) -> Result<(), String> {
     if text.len() > MAX_SCENE_LOCALIZATION_BYTES
         || !text.is_ascii()
@@ -1145,6 +1171,32 @@ fn validate_transform(transform: &Transform) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_mesh_sizes_match_serialized_records() {
+        let mut scene = Scene::default();
+        assert!(embedded_mesh_sizes(&scene).unwrap().is_empty());
+        for width in [1., 2.] {
+            let mesh = crate::Mesh::new(
+                vec![[0., 0., 0.], [width, 0., 0.], [0., 1., 0.]],
+                vec![[0, 1, 2]],
+            )
+            .unwrap();
+            scene
+                .add_asset(crate::MeshAsset::new("Triangle".into(), mesh).unwrap())
+                .unwrap();
+        }
+        let sizes = embedded_mesh_sizes(&scene).unwrap();
+        let text = encode(&scene).unwrap();
+        assert_eq!(sizes.len(), 2);
+        for (size, asset) in sizes.iter().zip(&scene.assets) {
+            let mut record = String::new();
+            mesh_io::encode(asset, &mut record).unwrap();
+            assert_eq!(size.id, asset.id);
+            assert_eq!(size.bytes, record.len());
+            assert!(text.contains(&record));
+        }
+    }
 
     #[test]
     fn continuous_box_setting_round_trips_and_validates_legacy_scenes() {

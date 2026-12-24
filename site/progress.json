@@ -759,6 +759,21 @@
             "evidence": "crates/gana_core/src/sources.rs#source_round_trip_and_reimport_updates_all_instances"
           },
           {
+            "name": "Reject removal of referenced scene meshes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/sources.rs#removal_rejects_every_scene_reference_without_mutation"
+          },
+          {
+            "name": "Remove unused meshes and their scene-local source links explicitly",
+            "status": "done",
+            "evidence": "crates/gana_core/src/sources.rs#explicit_removal_clears_source_and_round_trips"
+          },
+          {
+            "name": "Measure serialized mesh contributions",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#embedded_mesh_sizes_match_serialized_records"
+          },
+          {
             "name": "Invalid source replacements leave the scene unchanged",
             "status": "done",
             "evidence": "crates/gana_core/src/sources.rs#invalid_reimport_is_atomic_and_sources_are_unique"
