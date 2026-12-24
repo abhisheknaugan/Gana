@@ -166,6 +166,11 @@ pub trait TextureMipSource: Send + Sync {
     fn content_id(&self) -> u64;
     fn dimensions(&self) -> (u32, u32);
     fn read_mip(&self, usage: TextureUsage, level: u8) -> Result<Texture, String>;
+
+    /// Return None while an asynchronous read is in progress.
+    fn try_read_mip(&self, usage: TextureUsage, level: u8) -> Result<Option<Texture>, String> {
+        self.read_mip(usage, level).map(Some)
+    }
 }
 
 impl TextureMipSource for Texture {

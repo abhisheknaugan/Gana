@@ -1694,3 +1694,11 @@ Run `cargo run --release -p gana_assets --example mip_archive_bench` for a synth
 The optional mip cache builds content-addressed files by source pixels, dimensions, usage and cache version. Cache hits verify every level before returning a file-backed source. Corrupt entries are rebuilt. The surface and OpenGL streaming APIs accept a source resolver for newly registered textures and validate source identity and dimensions before changing residency. Existing embedded scene textures are still retained by the scene. Automatic scene packaging of external textures remains open.
 
 Failed mip reads are quarantined per level until explicitly retried or replaced. Source read attempts are count-bounded even when they fail. The native OpenGL smoke test compares projected rendering from archive-backed sources against full textures.
+
+## Background texture reads
+
+`AsyncTextureMipSource` schedules fine mip reads or generation off the calling thread. Supply a shared `TextureMipWorkers` pool to avoid a thread per texture. The pool bounds queued jobs and worker count, and each source bounds outstanding levels and reserved pixel bytes. A request exceeding its per-source byte budget reports an error. Completed unclaimed levels can be discarded to make room for new demand.
+
+The root fallback is still read synchronously during registration. Provider temporary allocations and operating-system file buffers are outside the prefetch budget. Pool destruction waits for queued work, so release the last pool reference away from latency-sensitive shutdown paths. The default source interface remains synchronous.
+
+Run `cargo run --release -p gana_runtime --example texture_prefetch_bench` to compare synthetic generation and scheduling times. The wall-time result includes polling delays.

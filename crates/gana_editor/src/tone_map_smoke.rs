@@ -683,19 +683,38 @@ unsafe fn mesh_to_hdr_smoke(
     )?;
     let mut coordinated = unsafe { GlSurfaceMipStream::new(texture_api, 136) };
     let mut archive_sources = 0;
+    let mip_workers = std::sync::Arc::new(gana_runtime::TextureMipWorkers::new(2, 8)?);
     coordinated.prepare_projected_with_sources(&scene, &batches, &projection, |key, image| {
         let mut bytes = Vec::new();
         gana_assets::write_texture_mip_archive(&mut bytes, image, key.usage)?;
         let archive = gana_assets::TextureMipArchive::open(std::io::Cursor::new(bytes))?;
         archive_sources += 1;
-        Ok(std::sync::Arc::new(gana_assets::ArchiveMipSource::new(
-            archive,
-        )))
+        let source = std::sync::Arc::new(gana_assets::ArchiveMipSource::new(archive));
+        Ok(std::sync::Arc::new(
+            gana_runtime::AsyncTextureMipSource::with_workers(
+                source,
+                key.usage,
+                4,
+                1024,
+                mip_workers.clone(),
+            )?,
+        ))
     })?;
     if archive_sources != 2 {
         return Err("Projected mip stream did not resolve both archive sources".into());
     }
-    if coordinated.update(4)? != 4 || coordinated.gpu_bytes() != 136 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut uploads = 0;
+    while uploads < 4 {
+        uploads += coordinated.update(4 - uploads)?;
+        if std::time::Instant::now() >= deadline {
+            return Err("Projected mip prefetch timed out".into());
+        }
+        if uploads < 4 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+    if coordinated.gpu_bytes() != 136 {
         return Err("Projected mip stream did not upload the expected levels".into());
     }
     target.begin()?;

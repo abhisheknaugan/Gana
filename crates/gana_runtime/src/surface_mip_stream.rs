@@ -214,6 +214,14 @@ impl TextureMipSource for PreparedSource {
             self.provider.read_mip(usage, level)
         }
     }
+
+    fn try_read_mip(&self, usage: TextureUsage, level: u8) -> Result<Option<Texture>, String> {
+        if level == self.root {
+            Ok(Some(self.fallback.clone()))
+        } else {
+            self.provider.try_read_mip(usage, level)
+        }
+    }
 }
 
 #[cfg(test)]

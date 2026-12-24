@@ -341,13 +341,16 @@ impl TextureMipStream {
                 continue;
             }
             attempts += 1;
-            let image = match read_source(
-                &*source.provider,
-                source.dimensions,
-                source.usage,
-                key.level,
-            ) {
-                Ok(image) => image,
+            let image = match source
+                .provider
+                .try_read_mip(source.usage, key.level)
+                .and_then(|image| {
+                    image
+                        .map(|image| validate_mip(image, source.dimensions, key.level))
+                        .transpose()
+                }) {
+                Ok(Some(image)) => image,
+                Ok(None) => continue,
                 Err(error) => {
                     self.errors.insert(key, error);
                     self.failed.insert(key);
@@ -420,15 +423,23 @@ fn source_root((width, height): (u32, u32)) -> Result<u8, String> {
 
 fn read_source(
     source: &dyn TextureMipSource,
-    (mut width, mut height): (u32, u32),
+    (width, height): (u32, u32),
     usage: TextureUsage,
+    level: u8,
+) -> Result<Texture, String> {
+    let image = source.read_mip(usage, level)?;
+    validate_mip(image, (width, height), level)
+}
+
+fn validate_mip(
+    image: Texture,
+    (mut width, mut height): (u32, u32),
     level: u8,
 ) -> Result<Texture, String> {
     for _ in 0..level {
         width = (width / 2).max(1);
         height = (height / 2).max(1);
     }
-    let image = source.read_mip(usage, level)?;
     if (image.width(), image.height()) != (width, height) {
         return Err("Texture source returned incorrect mip dimensions".into());
     }

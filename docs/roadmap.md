@@ -505,3 +505,5 @@ Detailed texture projection can estimate local UV gradients within a triangle bu
 Indexed texture mip archives support checked, on-demand reads through a runtime source interface. Scene imports still retain their embedded decoded textures, and automatic archive caching remains open.
 
 The optional mip cache verifies and rebuilds corrupt products. Surface streaming accepts validated source resolvers, including file-backed archives.
+
+An optional shared worker pool can prefetch fine texture mips without blocking the caller. Root registration remains synchronous.
