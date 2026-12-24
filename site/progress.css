@@ -19,7 +19,7 @@ h1 { font-size: 26px; margin: 0 0 10px; border-bottom: 1px solid #30363d; paddin
 .badges { margin-bottom: 16px; }
 .badges svg { display: block; max-width: 100%; height: auto; }
 .map svg { display: block; width: 100%; height: auto; }
-.map a:hover rect, .map a:focus-visible rect { stroke: #fff; stroke-width: 1.5; }
+.map a:hover path, .map a:focus-visible path { stroke: #fff; stroke-width: 1.5; }
 .hint, footer { font-size: 13px; color: #a6adb3; }
 .hint { margin: 12px 0; }
 a { color: #58a6ff; }

@@ -41,7 +41,10 @@ document.addEventListener("click", event => {
   if (!link) return;
   event.preventDefault();
   const hash = link.getAttribute("href");
-  history.replaceState(null, "", hash);
+  if (location.hash !== hash) location.hash = hash;
   openCheck(hash.slice(1));
+});
+window.addEventListener("hashchange", () => {
+  if (location.hash) openCheck(location.hash.slice(1));
 });
 if (location.hash) openCheck(location.hash.slice(1));
