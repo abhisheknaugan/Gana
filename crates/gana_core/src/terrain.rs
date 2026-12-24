@@ -19,6 +19,7 @@ pub use chunks::{
 pub use generation::TerrainNoise;
 
 pub const MAX_TERRAIN_SIDE: usize = 257;
+pub const MAX_TERRAIN_LAYER_SIDE: u32 = 256;
 const MAX_TERRAINS: usize = 256;
 pub const TERRAIN_LAYER_COLORS: [[f32; 3]; 4] = [
     [0.65, 0.65, 0.65], // base

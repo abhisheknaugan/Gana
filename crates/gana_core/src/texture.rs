@@ -87,7 +87,30 @@ impl Texture {
         Some(image)
     }
 
+    /// Fit within a square bound without upscaling. The area filter respects
+    /// color, data and normal-map semantics and preserves aspect ratio.
+    pub fn fit_within(&self, max_side: u32, usage: TextureUsage) -> Result<Self, String> {
+        if max_side == 0 || max_side > MAX_TEXTURE_SIDE {
+            return Err("Invalid texture size bound".into());
+        }
+        let longest = self.width.max(self.height);
+        if longest <= max_side {
+            return Ok(self.clone());
+        }
+        let width = (u64::from(self.width) * u64::from(max_side) / u64::from(longest)).max(1);
+        let height = (u64::from(self.height) * u64::from(max_side) / u64::from(longest)).max(1);
+        Ok(self.resample(width as usize, height as usize, usage))
+    }
+
     fn next_mip(&self, usage: TextureUsage) -> Self {
+        self.resample(
+            (self.width as usize / 2).max(1),
+            (self.height as usize / 2).max(1),
+            usage,
+        )
+    }
+
+    fn resample(&self, w: usize, h: usize, usage: TextureUsage) -> Self {
         fn linear(v: f32) -> f32 {
             if v <= 0.04045 {
                 v / 12.92
@@ -104,7 +127,6 @@ impl Texture {
         }
         let linear_values: [f32; 256] = std::array::from_fn(|i| linear(i as f32 / 255.));
         let (sw, sh) = (self.width as usize, self.height as usize);
-        let (w, h) = ((sw / 2).max(1), (sh / 2).max(1));
         let mut pixels = Vec::with_capacity(w * h * 4);
         for y in 0..h {
             for x in 0..w {
@@ -191,6 +213,44 @@ impl TextureMipSource for Texture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fit_within_preserves_aspect_and_filter_semantics() {
+        let image = Texture::new(
+            4,
+            2,
+            (0..8)
+                .flat_map(|i| {
+                    let value = if i % 2 == 0 { 0 } else { 255 };
+                    [value, value, value, 255]
+                })
+                .collect(),
+        )
+        .unwrap();
+        for usage in [
+            TextureUsage::Color,
+            TextureUsage::Data,
+            TextureUsage::Normal,
+        ] {
+            let fitted = image.fit_within(2, usage).unwrap();
+            assert_eq!((fitted.width(), fitted.height()), (2, 1));
+            assert_eq!(fitted, image.mip_level(usage, 1).unwrap());
+            assert_eq!(image.fit_within(8, usage).unwrap(), image);
+        }
+        let color = image.fit_within(2, TextureUsage::Color).unwrap();
+        let data = image.fit_within(2, TextureUsage::Data).unwrap();
+        assert!(color.pixels()[0] > data.pixels()[0]);
+        assert!(image.fit_within(0, TextureUsage::Data).is_err());
+        assert!(image
+            .fit_within(MAX_TEXTURE_SIDE + 1, TextureUsage::Data)
+            .is_err());
+        let odd = Texture::new(7, 3, vec![255; 7 * 3 * 4])
+            .unwrap()
+            .fit_within(4, TextureUsage::Color)
+            .unwrap();
+        assert_eq!((odd.width(), odd.height()), (4, 1));
+        assert!(odd.pixels().iter().all(|&v| v == 255));
+    }
 
     #[test]
     fn individual_mips_match_chains_for_all_usages() {

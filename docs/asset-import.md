@@ -1,5 +1,12 @@
 # Asset import
 
+Terrain layer images currently have a 256 by 256 pixel limit. The strict
+`import_terrain_texture` API rejects larger decoded images. The optional
+`import_terrain_texture_fitted` API downsamples within that limit, preserving
+aspect ratio to integer pixel dimensions. Callers select color, data or normal
+filtering through `TextureUsage`. The source file is unchanged. General image
+decoder limits still apply. The editor's existing import behavior is unchanged.
+
 Click Import in the Scene panel or press Ctrl+I. Choose a glTF, GLB or OBJ file. The editor adds a static mesh instance and opens the Assets list. Click an asset to place another instance. Use F to focus the selection.
 
 The example at `examples/assets/pyramid.gltf` includes its buffer in the file. Imported meshes are stored once per content ID in the scene file. Instances share that geometry. Saving and reopening a scene does not require the original model files.

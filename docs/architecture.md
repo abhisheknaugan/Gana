@@ -1900,3 +1900,8 @@ cover the full scene.
 
 Mesh size reports include the exact texture-record bytes within each mesh.
 Terrain layer textures remain part of the terrain record total.
+
+Texture fitting uses the same area filtering as mip generation, with
+linear-light color, linear data or normalized normal-map handling. An opt-in
+terrain import API fits images to the existing layer limit. Strict import
+continues to reject oversized layers.

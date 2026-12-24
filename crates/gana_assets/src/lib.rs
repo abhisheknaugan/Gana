@@ -49,10 +49,25 @@ pub fn import_texture(path: &Path) -> Result<Texture, String> {
 /// Import a bounded image for use as a terrain layer.
 pub fn import_terrain_texture(path: &Path) -> Result<Texture, String> {
     let texture = import_texture(path)?;
-    if texture.width() > 256 || texture.height() > 256 {
-        return Err("Terrain layer images must be at most 256 by 256 pixels".into());
+    if texture.width() > gana_core::MAX_TERRAIN_LAYER_SIDE
+        || texture.height() > gana_core::MAX_TERRAIN_LAYER_SIDE
+    {
+        return Err(format!(
+            "Terrain layer images must be at most {} by {} pixels",
+            gana_core::MAX_TERRAIN_LAYER_SIDE,
+            gana_core::MAX_TERRAIN_LAYER_SIDE
+        ));
     }
     Ok(texture)
+}
+
+/// Import and explicitly downsample a terrain layer to its supported bound.
+/// Callers choose color, data or normal filtering. The source file is unchanged.
+pub fn import_terrain_texture_fitted(
+    path: &Path,
+    usage: gana_core::TextureUsage,
+) -> Result<Texture, String> {
+    import_texture(path)?.fit_within(gana_core::MAX_TERRAIN_LAYER_SIDE, usage)
 }
 mod project;
 mod registry;

@@ -2,7 +2,7 @@
 use super::{Texture, TERRAIN_LAYER_COLORS};
 use std::{fmt::Write, sync::Arc};
 
-pub(super) const MAX_SIDE: u32 = 256;
+pub(super) const MAX_SIDE: u32 = super::MAX_TERRAIN_LAYER_SIDE;
 const PREVIEW_SIDE: usize = 256;
 type Layers = [Option<Arc<Texture>>; 4];
 

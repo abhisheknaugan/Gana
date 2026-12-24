@@ -589,6 +589,9 @@ source registrations. External document references require separate review.
 The inspector reports texture bytes within mesh records to help locate large
 embedded assets.
 
+An opt-in terrain import API fits images to the 256-pixel layer bound using
+usage-aware filtering. The editor still uses strict import.
+
 Source reimport now rebinds vegetation references and rejects replacement of
 generated terrain meshes. Terrain edits still use the heightfield workflow.
 

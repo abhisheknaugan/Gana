@@ -191,6 +191,29 @@ mod tests {
     }
 
     #[test]
+    fn fitted_terrain_import_is_explicit_and_preserves_source() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-terrain-image-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("layer.bmp");
+        let pixels = [0u8, 0, 255].repeat(300 * 150);
+        let bytes = image(300, 150, 24, 0, &[], &pixels);
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(crate::import_terrain_texture(&path).is_err());
+        let fitted =
+            crate::import_terrain_texture_fitted(&path, gana_core::TextureUsage::Color).unwrap();
+        assert_eq!((fitted.width(), fitted.height()), (256, 128));
+        assert_eq!(&fitted.pixels()[..4], &[255, 0, 0, 255]);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
     fn decodes_palette_and_bitfield_channels() {
         let mut indexed = image(2, 1, 8, 0, &[0, 0, 255, 0, 0, 255, 0, 0], &[0, 1, 0, 0]);
         indexed[46..50].copy_from_slice(&2u32.to_le_bytes());
