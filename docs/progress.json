@@ -260,8 +260,19 @@
               "evidence": "crates/gana_runtime/src/jobs.rs#polling_preserves_unfinished_jobs"
             },
           {
+            "name": "Resolve running jobs after cooperative cancellation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/jobs.rs#running_jobs_resolve_as_cancelled_after_cooperative_stop"
+          },
+          {
+            "name": "Drain queued work before worker-pool shutdown completes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/jobs.rs#dropping_pool_drains_queued_jobs_before_returning"
+          },
+          {
             "name": "Implement, test and document Task scheduling",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/jobs.rs#JobPool"
           }
         ]
       },

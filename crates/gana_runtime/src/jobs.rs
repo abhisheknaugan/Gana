@@ -179,6 +179,39 @@ mod tests {
     }
 
     #[test]
+    fn running_jobs_resolve_as_cancelled_after_cooperative_stop() {
+        let pool = JobPool::new(1, 1).unwrap();
+        let (started, start) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let job = pool
+            .submit(move |token| {
+                started.send(()).unwrap();
+                released.recv().unwrap();
+                token.cancelled()
+            })
+            .unwrap();
+        start.recv().unwrap();
+        job.cancel();
+        release.send(()).unwrap();
+        assert_eq!(job.wait(), Err(JobError::Cancelled));
+    }
+
+    #[test]
+    fn dropping_pool_drains_queued_jobs_before_returning() {
+        use std::sync::atomic::AtomicUsize;
+
+        let pool = JobPool::new(1, 4).unwrap();
+        let completed = Arc::new(AtomicUsize::new(0));
+        for _ in 0..4 {
+            let completed = Arc::clone(&completed);
+            pool.submit(move |_| completed.fetch_add(1, Ordering::Relaxed))
+                .unwrap();
+        }
+        drop(pool);
+        assert_eq!(completed.load(Ordering::Relaxed), 4);
+    }
+
+    #[test]
     fn rejects_invalid_sizes() {
         assert!(JobPool::new(0, 1).is_err());
         assert!(JobPool::new(1, 0).is_err());

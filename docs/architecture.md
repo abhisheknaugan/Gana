@@ -599,7 +599,7 @@ The runtime provides a frame-time controller with a smoothed timing history, hys
 
 ## CPU jobs
 
-The runtime offers a bounded worker pool for independent tasks. Jobs return typed results, support cooperative cancellation and isolate panics so workers can continue. A full queue returns an error to the caller.
+The runtime offers a bounded worker pool for independent tasks. Jobs return typed results, support cooperative cancellation and isolate panics so workers can continue. A full queue returns an error to the caller. Polling leaves unfinished jobs available for later checks. Dropping the pool closes submissions, drains already queued jobs and joins workers, so shutdown can wait for running work to finish.
 
 ## Shader program cache
 
