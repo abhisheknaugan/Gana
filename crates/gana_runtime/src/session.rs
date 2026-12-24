@@ -2768,6 +2768,19 @@ mod tests {
     }
 
     #[test]
+    fn play_session_consumes_device_input_and_disconnects_cleanly() {
+        let mut play = PlaySession::new(&Scene::default(), [0., 1., 0.]).unwrap();
+        play.input().bind_button(3, 1, Action::Right);
+        play.input().set_button(3, 1, true);
+        play.advance(1. / 60.).unwrap();
+        assert!(play.character().position[0] > 0.);
+        play.input().remove_device(3);
+        let before_x = play.character().position[0];
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.character().position[0], before_x);
+    }
+
+    #[test]
     fn view_relative_input_follows_camera_heading() {
         let mut play = PlaySession::new(&Scene::default(), [0.; 3]).unwrap();
         play.input().bind(1, Action::Forward);

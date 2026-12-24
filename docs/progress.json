@@ -181,6 +181,11 @@
             "name": "Release a disconnected device without clearing other devices",
             "status": "done",
             "evidence": "crates/gana_runtime/src/input.rs#removing_device_releases_its_buttons_and_stick_only"
+          },
+          {
+            "name": "PlaySession consumes device input and releases it on disconnect",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_session_consumes_device_input_and_disconnects_cleanly"
           }
         ]
       },
