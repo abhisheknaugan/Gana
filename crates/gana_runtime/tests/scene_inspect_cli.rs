@@ -52,6 +52,8 @@ fn scene_inspection_reports_terrain_and_mesh_without_modifying_file() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Resave change bytes: +0"));
+    assert!(stdout.contains("Save headroom bytes:"));
     assert!(stdout.contains("Terrain record bytes:"));
     assert!(stdout.contains("Terrain layer and tiling bytes:"));
     assert!(stdout.contains("20 height, 103 paint"));
@@ -78,6 +80,19 @@ fn scene_inspection_reports_terrain_and_mesh_without_modifying_file() {
         .status
         .success());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    let legacy = original
+        .replace("gana-scene 53", "gana-scene 52")
+        .replace("rle 0000000c00000000", &"0".repeat(96));
+    assert_ne!(legacy, original);
+    std::fs::write(&path, &legacy).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gana_scene_inspect"))
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Resave change bytes: -76"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy);
     std::fs::write(&path, "invalid scene").unwrap();
     assert!(!Command::new(env!("CARGO_BIN_EXE_gana_scene_inspect"))
         .arg(&path)

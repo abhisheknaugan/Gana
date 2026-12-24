@@ -1917,6 +1917,9 @@ their generated mesh records. The core measurement API also works on scenes
 that exceed the save cap. The read-only `gana_scene_inspect` command accepts a
 saved scene and reports its current-format re-encoding sizes. Older input files
 may differ in size from that encoding.
+The inspector reports the signed change in bytes on resave and remaining
+headroom. If current encoding exceeds the cap, it reports the error and still
+lists the individual records.
 Terrain records report height, paint and layer/tiling bytes measured during the
 same encoding pass. The generated mesh remains a separate record.
 Run `cargo run -p gana_runtime --bin gana_scene_inspect -- PATH` on a saved

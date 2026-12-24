@@ -608,6 +608,9 @@ Scene format 53 run-encodes repeated height and paint values when it saves space
 Irregular data falls back to raw hex. A synthetic save and load benchmark covers
 flat, stepped and irregular fields. The scene cap and external storage work remain.
 
+Scene inspection reports the exact current-format resave delta and remaining
+save headroom. It continues listing records when current encoding exceeds the cap.
+
 The inspector also identifies scene-unreferenced meshes and distinguishes
 source registrations. External document references require separate review.
 

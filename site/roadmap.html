@@ -354,6 +354,7 @@
 <p>The read-only scene inspector reports terrain and generated mesh sizes separately. The 32 MiB scene save limit and external terrain storage remain unchanged.</p>
 <p>Scene format 52 replaces duplicate generated terrain mesh data with a checked heightfield reference. Terrain heights, paint and source textures remain in the scene. Older scenes remain readable. Round-trip tests cover both formats. External terrain storage remains open.</p>
 <p>Scene format 53 run-encodes repeated height and paint values when it saves space. Irregular data falls back to raw hex. A synthetic save and load benchmark covers flat, stepped and irregular fields. The scene cap and external storage work remain.</p>
+<p>Scene inspection reports the exact current-format resave delta and remaining save headroom. It continues listing records when current encoding exceeds the cap.</p>
 <p>The inspector also identifies scene-unreferenced meshes and distinguishes source registrations. External document references require separate review.</p>
 <p>The inspector reports texture bytes within mesh records to help locate large embedded assets.</p>
 <p>An opt-in terrain import API fits images to the 256-pixel layer bound using usage-aware filtering. The editor still uses strict import.</p>

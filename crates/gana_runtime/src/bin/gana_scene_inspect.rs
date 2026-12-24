@@ -31,20 +31,31 @@ fn run() -> Result<(), String> {
     let mut meshes = scene_io::embedded_mesh_sizes(&scene)?;
     let terrains = scene_io::embedded_terrain_sizes(&scene)?;
     let usage = scene.mesh_usage()?;
-    // Older scene versions can differ from the current encoder.
-    let canonical = scene_io::encode(&scene)?;
     let mesh_bytes: usize = meshes.iter().map(|record| record.bytes).sum();
     let terrain_bytes: usize = terrains.iter().map(|record| record.bytes).sum();
-    let other_bytes = canonical
-        .len()
-        .checked_sub(mesh_bytes + terrain_bytes)
-        .ok_or("Scene record sizes exceed file size")?;
     println!("Input bytes: {}", text.len());
-    println!(
-        "Current encoding bytes: {} / {}",
-        canonical.len(),
-        scene_io::MAX_SCENE_BYTES
-    );
+    // A readable older file can exceed the cap when encoded in the current format.
+    match scene_io::encode(&scene) {
+        Ok(canonical) => {
+            println!(
+                "Current encoding bytes: {} / {}",
+                canonical.len(),
+                scene_io::MAX_SCENE_BYTES
+            );
+            let change = canonical.len() as i64 - text.len() as i64;
+            println!("Resave change bytes: {change:+}");
+            println!(
+                "Save headroom bytes: {}",
+                scene_io::MAX_SCENE_BYTES - canonical.len()
+            );
+            let other_bytes = canonical
+                .len()
+                .checked_sub(mesh_bytes + terrain_bytes)
+                .ok_or("Scene record sizes exceed file size")?;
+            println!("Other bytes: {other_bytes}");
+        }
+        Err(error) => println!("Current encoding unavailable: {error}"),
+    }
     println!("Embedded mesh bytes: {mesh_bytes}");
     let texture_bytes: usize = meshes.iter().map(|mesh| mesh.texture_bytes).sum();
     println!("Mesh texture record bytes: {texture_bytes}");
@@ -53,7 +64,6 @@ fn run() -> Result<(), String> {
         "Terrain layer and tiling bytes: {}",
         terrains.iter().map(|t| t.layer_bytes).sum::<usize>()
     );
-    println!("Other bytes: {other_bytes}");
     let unreferenced: std::collections::HashMap<_, _> = usage
         .iter()
         .filter(|entry| !entry.is_scene_referenced())
