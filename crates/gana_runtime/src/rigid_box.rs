@@ -306,6 +306,20 @@ pub struct BoxCapsuleSweepHit {
     pub normal: [f32; 3],
 }
 
+/// Contact between a capsule and a box. The normal points toward the capsule.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxCapsuleContact {
+    pub point: [f32; 3],
+    pub normal: [f32; 3],
+    pub penetration: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldCapsuleContact {
+    pub body: u64,
+    pub contact: BoxCapsuleContact,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldBoxMotionHit {
     pub body: u64,
@@ -620,6 +634,75 @@ impl RigidBox {
             )
         };
         Ok(Some(BoxSphereContact {
+            point: add(self.position, self.rotation.rotate_vector(point)),
+            normal: self.rotation.rotate_vector(normal),
+            penetration,
+        }))
+    }
+
+    /// Contact with a world-space capsule. Touching has zero penetration.
+    pub fn capsule_contact(
+        &self,
+        start: V,
+        end: V,
+        radius: f32,
+    ) -> Result<Option<BoxCapsuleContact>, String> {
+        if !bounded(start, 1e6) || !bounded(end, 1e6) || !(0.001..=1000.).contains(&radius) {
+            return Err("Invalid capsule".into());
+        }
+        let inverse = self.rotation.inverse();
+        let a = inverse.rotate_vector(sub(start, self.position));
+        let b = inverse.rotate_vector(sub(end, self.position));
+        let (axis, witness) = segment_box_witness(
+            a.map(f64::from),
+            b.map(f64::from),
+            self.half_extents.map(f64::from),
+        );
+        let delta: V = std::array::from_fn(|i| (axis[i] - witness[i]) as f32);
+        let distance = dot(delta, delta).sqrt();
+        if distance > radius {
+            return Ok(None);
+        }
+        let (normal, point, penetration) = if distance > 1e-7 {
+            (
+                scale(delta, 1. / distance),
+                witness.map(|x| x as f32),
+                radius - distance,
+            )
+        } else {
+            // The segment intersects the box. The box plus segment is a
+            // zonotope whose face normals are box axes and edge cross products.
+            let center = scale(add(a, b), 0.5);
+            let segment = scale(sub(b, a), 0.5);
+            let axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+            let mut depth = f32::INFINITY;
+            let mut normal = [0.; 3];
+            for raw in axes
+                .into_iter()
+                .chain(axes.map(|axis| cross(segment, axis)))
+            {
+                let Ok(n) = unit(raw) else { continue };
+                let projection = dot(center, n);
+                let extent: f32 = (0..3)
+                    .map(|i| self.half_extents[i] * n[i].abs())
+                    .sum::<f32>()
+                    + dot(segment, n).abs();
+                let candidate = (extent - projection.abs()).max(0.);
+                if candidate < depth {
+                    depth = candidate;
+                    normal = scale(n, if projection < 0. { -1. } else { 1. });
+                }
+            }
+            let point = std::array::from_fn(|i| {
+                if normal[i].abs() > 1e-6 {
+                    self.half_extents[i] * normal[i].signum()
+                } else {
+                    witness[i] as f32
+                }
+            });
+            (normal, point, depth + radius)
+        };
+        Ok(Some(BoxCapsuleContact {
             point: add(self.position, self.rotation.rotate_vector(point)),
             normal: self.rotation.rotate_vector(normal),
             penetration,
@@ -2039,6 +2122,33 @@ impl RigidBoxWorld {
         Ok(best)
     }
 
+    /// Query capsule overlaps in ascending body ID order.
+    pub fn capsule_contacts(
+        &self,
+        start: V,
+        end: V,
+        radius: f32,
+        exclude: Option<u64>,
+        mask: Option<u32>,
+    ) -> Result<Vec<WorldCapsuleContact>, String> {
+        if !bounded(start, 1e6) || !bounded(end, 1e6) || !(0.001..=1000.).contains(&radius) {
+            return Err("Invalid world capsule".into());
+        }
+        let mut contacts = Vec::new();
+        for entry in &self.bodies {
+            if Some(entry.id) == exclude || mask.is_some_and(|m| entry.filter.membership & m == 0) {
+                continue;
+            }
+            if let Some(contact) = entry.body.capsule_contact(start, end, radius)? {
+                contacts.push(WorldCapsuleContact {
+                    body: entry.id,
+                    contact,
+                });
+            }
+        }
+        Ok(contacts)
+    }
+
     /// Query solid boxes in ascending body ID order.
     pub fn sphere_contacts(
         &self,
@@ -3421,6 +3531,66 @@ mod tests {
         assert_eq!(hit.body, 1);
         assert!(RigidBoxWorld::default()
             .sweep_capsule_filtered(args.0, args.1, args.2, f32::NAN, 1., None, 0)
+            .is_err());
+    }
+
+    #[test]
+    fn capsule_contacts_resolve_intersecting_axes_and_rounded_edges() {
+        let b = body([0.; 3], [1.; 3]);
+        let edge = b
+            .capsule_contact([1.3, 1.4, -2.], [1.3, 1.4, 2.], 0.6)
+            .unwrap()
+            .unwrap();
+        assert!((edge.penetration - 0.1).abs() < 1e-5);
+        close(edge.normal, [0.6, 0.8, 0.], 1e-5);
+        assert!(b
+            .capsule_contact([1.3, 1.4, -2.], [1.3, 1.4, 2.], 0.4)
+            .unwrap()
+            .is_none());
+        for (start, end) in [
+            ([-2., 0., 0.], [2., 0., 0.]),
+            ([-2., -2., 0.], [2., 2., 0.]),
+            ([0., 0., 0.], [0., 0., 0.]),
+            ([0.7, -2., 0.3], [0.7, 2., 0.3]),
+        ] {
+            let contact = b.capsule_contact(start, end, 0.25).unwrap().unwrap();
+            let offset = scale(contact.normal, contact.penetration + 0.001);
+            assert!(b
+                .capsule_contact(add(start, offset), add(end, offset), 0.25)
+                .unwrap()
+                .is_none());
+        }
+        assert!(b.capsule_contact([0.; 3], [0.; 3], f32::NAN).is_err());
+    }
+
+    #[test]
+    fn world_capsule_contacts_respect_filters_and_body_order() {
+        let mut world = RigidBoxWorld::default();
+        for id in [3, 1, 2] {
+            world
+                .insert(
+                    id,
+                    body([0.; 3], [1.; 3]),
+                    true,
+                    RigidBoxMaterial::default(),
+                )
+                .unwrap();
+        }
+        world
+            .set_collision_filter(
+                2,
+                RigidCollisionFilter {
+                    membership: 2,
+                    mask: u32::MAX,
+                },
+            )
+            .unwrap();
+        let hits = world
+            .capsule_contacts([1.1, -2., 0.], [1.1, 2., 0.], 0.2, Some(1), Some(1))
+            .unwrap();
+        assert_eq!(hits.iter().map(|h| h.body).collect::<Vec<_>>(), vec![3]);
+        assert!(RigidBoxWorld::default()
+            .capsule_contacts([0.; 3], [0.; 3], f32::NAN, None, None)
             .is_err());
     }
 

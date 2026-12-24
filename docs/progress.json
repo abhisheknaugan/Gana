@@ -3365,6 +3365,16 @@
             "evidence": "crates/gana_runtime/src/rigid_box.rs#capsule_all_orders_hits_and_filters_membership"
           },
           {
+            "name": "Compute capsule overlap contacts with oriented rigid boxes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#capsule_contacts_resolve_intersecting_axes_and_rounded_edges"
+          },
+          {
+            "name": "Filter ordered world capsule contacts",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#world_capsule_contacts_respect_filters_and_body_order"
+          },
+          {
             "name": "Sweep spheres against scaled static mesh edges",
             "status": "done",
             "evidence": "crates/gana_runtime/src/mesh_collision.rs#sphere_cast_uses_world_radius_on_scaled_mesh_edges"

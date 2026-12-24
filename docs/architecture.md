@@ -1983,6 +1983,9 @@ and departing contacts are excluded. World queries support membership masks
 and body exclusion. The default play solver does not use capsule sweeps.
 World sphere and capsule sweeps can also return all hits, ordered by time and
 then body ID. Optional membership masks and body exclusion apply before sorting.
+Capsule overlap queries return a box surface point, outward normal and
+penetration. Intersecting axes use separating planes of the box and segment
+sum. World overlap results follow body ID order and support the same filters.
 The release-mode capsule benchmark runs 10,000 identical queries against one
 box. On the local Windows run, rejection took 0.42 ms and contact took 44.5 ms.
 These synthetic timings are observations, not hardware budgets.
