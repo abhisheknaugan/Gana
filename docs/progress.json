@@ -5644,6 +5644,11 @@
               "evidence": "crates/gana_runtime/src/scene_audio.rs#timed_updates_supply_velocity_and_reset_teleports"
             },
           {
+            "name": "Shift spatial audio without restarting playback or Doppler history",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_audio.rs#audio_rebase_preserves_playback_zones_and_velocity"
+          },
+          {
             "name": "Share embedded audio clips between emitters",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#embedded_audio_can_be_shared_and_undone"
@@ -5872,6 +5877,11 @@
       "name": "Sample moving particle emitters at simulation ticks",
       "status": "done",
       "evidence": "crates/gana_runtime/src/scene_particles.rs#moving_emitter_samples_each_particle_tick_during_catchup"
+    },
+    {
+      "name": "Shift live particles and preserve emitter motion history",
+      "status": "done",
+      "evidence": "crates/gana_runtime/src/scene_particles.rs#particle_rebase_preserves_live_motion_and_emitter_history"
     },
     {
       "name": "Tune particle inheritance of emitter velocity",

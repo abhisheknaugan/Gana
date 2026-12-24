@@ -1993,6 +1993,11 @@ positions, local lights, collision caches and interpolation history together.
 Child transforms remain local to their parents. Sessions with spatial graphs,
 UI, vegetation, water, particles, audio or cinematics reject the operation
 until those systems can participate. The editor scene is unchanged.
+Standalone particle and audio systems now expose origin shifts for live particles,
+emitter histories, spatial voices, listener samples and reverb zones. They retain
+motion, playback cursors and effect clocks. Their caller must shift the scene and
+future listener samples into the same frame. The play-session API still rejects
+these systems because it cannot coordinate their externally owned instances.
 The caller supplies the current frame and a world-space observer. Rejection
 identifies the unsupported system, and rebasing is never automatic.
 WorldOrigin also offers an exact local-shift check and accepts local observers.

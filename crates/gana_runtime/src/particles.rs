@@ -90,6 +90,25 @@ impl ParticleEmitter {
         self.particles.len()
     }
 
+    pub(crate) fn validate_origin_shift(&self, delta: V) -> Result<(), String> {
+        if !delta.iter().all(|v| v.is_finite()) {
+            return Err("Invalid particle origin shift".into());
+        }
+        for particle in &self.particles {
+            crate::spatial_origin::shifted_bounded_position(particle.position, delta)?;
+        }
+        Ok(())
+    }
+
+    /// Shift live particles without changing their velocity, age or random sequence.
+    pub fn shift_origin(&mut self, delta: V) -> Result<(), String> {
+        self.validate_origin_shift(delta)?;
+        for particle in &mut self.particles {
+            particle.position = std::array::from_fn(|i| particle.position[i] - delta[i]);
+        }
+        Ok(())
+    }
+
     fn random(&mut self) -> f32 {
         let mut x = self.random;
         x ^= x << 13;

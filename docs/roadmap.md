@@ -650,6 +650,8 @@ The rigid preview can atomically update its `WorldOrigin` frame as well.
 An opt-in play-session rebase covers scene transforms, interpolation and physics
 for supported scenes. Spatial effects and other attached systems still require
 coordinated handling before general runtime rebasing can be enabled.
+Particle and audio instances now support explicit shifts of their live state.
+Coordinating those external instances with the play session remains open.
 Filtered sweeps and a fixed-tick replay test cover rebased force inputs.
 Rigid preview queries include oriented box overlaps and ordered multi-hit rays.
 

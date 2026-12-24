@@ -24,6 +24,23 @@ pub struct SceneParticles {
 }
 
 impl SceneParticles {
+    /// Shift live particles and emitter history together. Shift the scene separately
+    /// before the next advance. Velocities and emission clocks are unchanged.
+    pub fn shift_origin(&mut self, delta: [f32; 3]) -> Result<(), String> {
+        if !delta.iter().all(|v| v.is_finite()) {
+            return Err("Invalid particle origin shift".into());
+        }
+        for effect in &self.effects {
+            crate::spatial_origin::shifted_bounded_position(effect.position, delta)?;
+            effect.emitter.validate_origin_shift(delta)?;
+        }
+        for effect in &mut self.effects {
+            effect.position = std::array::from_fn(|i| effect.position[i] - delta[i]);
+            effect.emitter.shift_origin(delta)?;
+        }
+        Ok(())
+    }
+
     pub fn new(scene: &Scene) -> Result<Self, String> {
         Self::build(scene, None)
     }
@@ -218,6 +235,34 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn particle_rebase_preserves_live_motion_and_emitter_history() {
+        let mut scene = scene();
+        scene.objects[0].transform.position = [5000., 0., 0.];
+        scene.particle_emitters[0].autostart = true;
+        scene.particle_emitters[0].settings.speed = [0., 0.];
+        let mut reference = SceneParticles::new(&scene).unwrap();
+        let mut shifted = SceneParticles::new(&scene).unwrap();
+        reference.advance(&scene, 1. / 60.).unwrap();
+        shifted.advance(&scene, 1. / 60.).unwrap();
+        assert!(shifted.shift_origin([f32::NAN, 0., 0.]).is_err());
+        shifted.shift_origin([5120., 0., 0.]).unwrap();
+        scene.objects[0].transform.position[0] += 1.;
+        reference.advance(&scene, 1. / 60.).unwrap();
+        scene.objects[0].transform.position[0] -= 5120.;
+        shifted.advance(&scene, 1. / 60.).unwrap();
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        reference.instances(&mut a);
+        shifted.instances(&mut b);
+        assert_eq!(a.len(), b.len());
+        for (a, b) in a.iter().zip(&b) {
+            assert!((a.position[0] - 5120. - b.position[0]).abs() < 0.002);
+            assert_eq!(a.position[1..], b.position[1..]);
+            assert_eq!(a.color, b.color);
+        }
+        assert_eq!(reference.effects[0].velocity, shifted.effects[0].velocity);
     }
 
     #[test]

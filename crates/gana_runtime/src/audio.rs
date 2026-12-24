@@ -53,6 +53,18 @@ pub struct ListenerMotion {
 }
 
 impl ListenerMotion {
+    /// Shift the previous sample so rebasing does not create a false velocity.
+    pub fn shift_origin(&mut self, delta: V) -> Result<(), String> {
+        if !delta.iter().all(|v| v.is_finite()) {
+            return Err("Invalid audio origin shift".into());
+        }
+        self.previous = self
+            .previous
+            .map(|p| crate::spatial_origin::shifted_bounded_position(p, delta))
+            .transpose()?;
+        Ok(())
+    }
+
     /// Reset after a pause, camera cut or scene change.
     pub fn reset(&mut self) {
         self.previous = None;
@@ -178,6 +190,34 @@ pub struct AudioMixer {
 }
 
 impl AudioMixer {
+    /// Shift listener, spatial voices and zones without restarting playback or reverb.
+    pub fn shift_origin(&mut self, delta: V) -> Result<(), String> {
+        if !delta.iter().all(|v| v.is_finite()) {
+            return Err("Invalid audio origin shift".into());
+        }
+        let shift = |p| crate::spatial_origin::shifted_bounded_position(p, delta);
+        shift(self.listener.position)?;
+        for zone in &self.zones {
+            shift(zone.center)?;
+        }
+        for voice in self.slots.iter().filter_map(|s| s.voice.as_ref()) {
+            if let Some(source) = voice.settings.spatial {
+                shift(source.position)?;
+            }
+        }
+        let subtract = |p: V| std::array::from_fn(|i| p[i] - delta[i]);
+        self.listener.position = subtract(self.listener.position);
+        for zone in &mut self.zones {
+            zone.center = subtract(zone.center);
+        }
+        for voice in self.slots.iter_mut().filter_map(|s| s.voice.as_mut()) {
+            if let Some(source) = &mut voice.settings.spatial {
+                source.position = subtract(source.position);
+            }
+        }
+        Ok(())
+    }
+
     pub fn new(rate: u32, max_voices: usize) -> Result<Self, String> {
         if !(8_000..=192_000).contains(&rate) || !(1..=1024).contains(&max_voices) {
             return Err("Invalid audio mixer configuration".into());

@@ -10,6 +10,18 @@ pub(crate) fn shifted_position(position: [f32; 3], delta: [f32; 3]) -> Result<[f
     Ok(shifted)
 }
 
+/// Shift positions used by systems that enforce a one-billion-unit local range.
+pub(crate) fn shifted_bounded_position(
+    position: [f32; 3],
+    delta: [f32; 3],
+) -> Result<[f32; 3], String> {
+    let shifted = shifted_position(position, delta)?;
+    if shifted.iter().any(|v| v.abs() > 1e9) {
+        return Err("Shifted spatial position exceeds the local range".into());
+    }
+    Ok(shifted)
+}
+
 pub(crate) fn shifted_transform(
     world: Affine,
     delta: [f32; 3],

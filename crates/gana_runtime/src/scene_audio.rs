@@ -19,6 +19,22 @@ pub struct SceneAudio {
 }
 
 impl SceneAudio {
+    /// Shift playback and emitter history together. Shift the scene and future
+    /// listener samples into the same frame before the next update.
+    pub fn shift_origin(&mut self, delta: [f32; 3]) -> Result<(), String> {
+        if !delta.iter().all(|v| v.is_finite()) {
+            return Err("Invalid audio origin shift".into());
+        }
+        for emitter in &self.emitters {
+            crate::spatial_origin::shifted_bounded_position(emitter.position, delta)?;
+        }
+        self.mixer.shift_origin(delta)?;
+        for emitter in &mut self.emitters {
+            emitter.position = std::array::from_fn(|i| emitter.position[i] - delta[i]);
+        }
+        Ok(())
+    }
+
     pub fn new(scene: &Scene, rate: u32) -> Result<Self, String> {
         scene.validate_audio()?;
         let transforms = scene.world_transforms()?;
@@ -225,6 +241,53 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn audio_rebase_preserves_playback_zones_and_velocity() {
+        let mut scene = scene();
+        scene.objects[0].transform.position = [5004., 0., 0.];
+        scene.audio_emitters[0].start = AudioStart::SceneStart;
+        scene.audio_emitters[0].spatial = true;
+        scene.audio_emitters[0].looping = true;
+        scene.audio_zones.push(gana_core::SceneAudioZone {
+            object: 1,
+            inner_radius: 1.,
+            outer_radius: 20.,
+            wet: 0.8,
+            feedback: 0.3,
+        });
+        let mut reference = SceneAudio::new(&scene, 8_000).unwrap();
+        let mut shifted = SceneAudio::new(&scene, 8_000).unwrap();
+        let listener = Listener {
+            position: [5000., 0., 0.],
+            ..Default::default()
+        };
+        reference.set_listener(listener).unwrap();
+        shifted.set_listener(listener).unwrap();
+        let (mut a, mut b) = ([0.; 64], [0.; 64]);
+        reference.render(&mut a).unwrap();
+        shifted.render(&mut b).unwrap();
+        assert_eq!(a, b);
+        assert!(shifted.shift_origin([1e10, 0., 0.]).is_err());
+        shifted.shift_origin([5120., 0., 0.]).unwrap();
+        reference.render(&mut a).unwrap();
+        shifted.render(&mut b).unwrap();
+        assert_eq!(a, b);
+        scene.objects[0].transform.position[0] += 1.;
+        reference.update_positions_timed(&scene, 0.5).unwrap();
+        scene.objects[0].transform.position[0] -= 5120.;
+        shifted.update_positions_timed(&scene, 0.5).unwrap();
+        assert_eq!(reference.emitters[0].velocity, shifted.emitters[0].velocity);
+        shifted
+            .set_listener(Listener {
+                position: [-120., 0., 0.],
+                ..listener
+            })
+            .unwrap();
+        reference.render(&mut a).unwrap();
+        shifted.render(&mut b).unwrap();
+        assert_eq!(a, b);
     }
 
     #[test]
