@@ -99,18 +99,12 @@ impl SceneRigidBoxes {
         observer: [f64; 3],
     ) -> Result<Option<[f64; 3]>, String> {
         let mut next_origin = *origin;
-        let Some(delta) = next_origin.rebase(observer)? else {
+        let Some(local_delta) = next_origin.rebase_exact(observer)? else {
             return Ok(None);
         };
-        let local_delta = delta.map(|v| v as f32);
-        if (0..3).any(|i| f64::from(local_delta[i]) != delta[i]) {
-            return Err(
-                "Rigid preview origin shift is not representable in local coordinates".into(),
-            );
-        }
         self.shift_origin(local_delta)?;
         *origin = next_origin;
-        Ok(Some(delta))
+        Ok(Some(local_delta.map(f64::from)))
     }
 
     pub fn step(&mut self, dt: f32) -> Result<(), String> {

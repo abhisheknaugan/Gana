@@ -60,11 +60,48 @@ impl WorldOrigin {
         self.position = next;
         Ok(Some(shift))
     }
+
+    /// Rebase only when the shift is exactly representable in local f32
+    /// coordinates. On failure the origin is unchanged.
+    pub fn rebase_exact(&mut self, observer: [f64; 3]) -> Result<Option<[f32; 3]>, String> {
+        let mut next = *self;
+        let Some(shift) = next.rebase(observer)? else {
+            return Ok(None);
+        };
+        let local = shift.map(|v| v as f32);
+        if (0..3).any(|i| f64::from(local[i]) != shift[i]) {
+            return Err("World origin shift is not representable in local coordinates".into());
+        }
+        *self = next;
+        Ok(Some(local))
+    }
+
+    /// Rebase using an observer measured in the current local frame.
+    pub fn rebase_local(&mut self, observer: [f32; 3]) -> Result<Option<[f32; 3]>, String> {
+        self.rebase_exact(self.to_world(observer)?)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_local_rebase_is_atomic_and_preserves_world_positions() {
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        let observer = [5000., 3., -5000.];
+        let world = origin.to_world(observer).unwrap();
+        let shift = origin.rebase_local(observer).unwrap().unwrap();
+        let shifted = std::array::from_fn(|i| observer[i] - shift[i]);
+        assert_eq!(origin.to_world(shifted).unwrap(), world);
+        assert_eq!(origin.rebase_local(shifted).unwrap(), None);
+        let mut fractional = WorldOrigin::new(0.1, 1.).unwrap();
+        let before = fractional;
+        assert!(fractional.rebase_exact([2.1, 0., 0.]).is_err());
+        assert_eq!(fractional, before);
+        assert!(fractional.rebase_local([f32::NAN, 0., 0.]).is_err());
+        assert_eq!(fractional, before);
+    }
 
     #[test]
     fn rebasing_preserves_small_offsets_at_large_world_coordinates() {

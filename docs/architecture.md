@@ -1980,6 +1980,8 @@ The streaming planner and streamed world accept local observers paired with a
 single `WorldOrigin` frame. They convert to global XZ before budget selection
 and cell planning. Rebasing does not change global cell IDs or pending tickets.
 This adapter does not rebase scene, physics or rendering state.
+WorldOrigin also offers an exact local-shift check and accepts local observers.
+The rigid preview uses the same check before changing its bodies and history.
 The experimental rigid-box query API sweeps a translating capsule against
 translating oriented boxes with fixed orientation. It uses segment-to-box
 distance and a bounded numerical search for first entry. Initial penetration
