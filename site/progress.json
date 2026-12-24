@@ -269,7 +269,8 @@
         "checks": [
           {
             "name": "Implement, test and document Standalone application lifecycle",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_editor/src/windows.rs#--player-package-smoke-test"
           }
         ]
       }
@@ -5590,7 +5591,8 @@
           },
           {
             "name": "Implement, test and document Standalone packaging",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_editor/src/player_export.rs#smoke_launch"
           }
         ]
       },

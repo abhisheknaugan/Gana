@@ -2,6 +2,80 @@
 use gana_core::{scene_io, Scene};
 use std::path::{Path, PathBuf};
 
+/// Export and launch the copied player against its packaged scene, then
+/// validate that the player window rendered and exited successfully.
+pub fn smoke_launch(executable: &Path) -> Result<(), String> {
+    use std::{
+        process::{Command, Stdio},
+        thread,
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    };
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let scratch = std::env::temp_dir().join(format!(
+        "gana-player-package-smoke-{}-{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&scratch).map_err(|error| error.to_string())?;
+    let result = (|| -> Result<(), String> {
+        let game = export(&scratch, executable, &Scene::default(), &[])?;
+        let player = game.join("bin").join("gana_player.exe");
+        let mut child = Command::new(&player)
+            .arg("--smoke-test")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("Could not start exported player: {error}"))?;
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(
+                        "Exported player did not finish its smoke test within 45 seconds".into(),
+                    );
+                }
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("Could not monitor exported player: {error}"));
+                }
+            }
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|error| format!("Could not collect exported player output: {error}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        println!("{stdout}");
+        if !output.status.success() {
+            return Err(format!(
+                "Exported player exited with {}: {}",
+                output.status,
+                stderr.trim()
+            ));
+        }
+        if !stdout.contains("Viewport smoke test --") || !stdout.contains("error 0") {
+            return Err(format!(
+                "Exported player exited without a clean viewport smoke result: {}{}",
+                stdout.trim(),
+                stderr.trim()
+            ));
+        }
+        Ok(())
+    })();
+    let cleanup = std::fs::remove_dir_all(&scratch).map_err(|error| error.to_string());
+    result?;
+    cleanup.map_err(|error| format!("Could not remove player smoke folder: {error}"))?;
+    Ok(())
+}
+
 /// Create a new game folder. Existing folders are never overwritten.
 pub fn export(
     parent: &Path,

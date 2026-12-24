@@ -7283,6 +7283,12 @@ fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
 }
 pub fn run() -> Result<(), String> {
     crate::occlusion::force_off(std::env::args().any(|a| a == "--no-occlusion"));
+    if std::env::args().any(|arg| arg == "--player-package-smoke-test") {
+        let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+        crate::player_export::smoke_launch(&executable)?;
+        println!("Exported player package smoke test passed");
+        return Ok(());
+    }
     if std::env::args().any(|arg| arg == "--audio-smoke-test") {
         let clip = gana_core::AudioClip::new(48_000, 1, vec![0.; 4_800])?;
         let preview = audio_output::AudioPreview::play(clip)?;

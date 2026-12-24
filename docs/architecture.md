@@ -637,6 +637,8 @@ MeshCollision builds shared local-space bounds trees for explicitly selected sta
 
 The editor can export a scene and a copy of the Windows executable into a new game folder. The player loads its scene without editor panels. Existing folders are preserved. Use a release build for distribution. The command line packager also accepts a scene.
 
+The package places `gana_player.exe` in `bin` and `main.gana-scene` in `assets`. Optional HLOD and behavior bundles use the same scene stem. A copied player discovers this layout beside its executable; `--play-scene` can select another scene explicitly. Run `cargo run -p gana_editor -- --player-package-smoke-test` from the repository root to export a temporary package, launch its copied player, and require a successful viewport smoke result. The test times out after 45 seconds and removes its temporary folder. It requires a Windows desktop and available OpenGL context; it verifies startup on the development machine, not clean-machine dependencies or editor/runtime visual parity.
+
 ## Player start
 
 Set player start from view stores the current camera direction and feet position in the scene. Play and exported games use this start. Clear player start restores the automatic spawn. Changes support undo and redo.
