@@ -24,6 +24,14 @@ pub struct PrefabLink {
     pub members: Vec<PrefabMember>,
 }
 
+/// Template IDs affected by a linked prefab synchronization.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrefabSyncPreview {
+    pub added: Vec<u64>,
+    pub reparented: Vec<u64>,
+    pub preserved_overrides: usize,
+}
+
 fn hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
     bytes.into_iter().fold(0xcbf29ce484222325, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
@@ -402,6 +410,38 @@ impl Prefab {
         next.validate_prefab_links()?;
         *scene = next;
         Ok(root)
+    }
+    /// Validate a sync against a copy of the scene without changing authoring data.
+    /// Returns the same conflict errors as `sync_linked`.
+    pub fn preview_linked_sync(
+        &self,
+        scene: &Scene,
+        root: u64,
+        revert: bool,
+    ) -> Result<PrefabSyncPreview, String> {
+        let link = scene
+            .prefab_links
+            .iter()
+            .find(|l| l.root == root)
+            .ok_or("Missing prefab link")?;
+        let old: HashMap<_, _> = link
+            .members
+            .iter()
+            .map(|m| (m.template, m.parent))
+            .collect();
+        let mut preview = PrefabSyncPreview::default();
+        for object in &self.scene.objects {
+            match old.get(&object.id) {
+                None => preview.added.push(object.id),
+                Some(parent) if *parent != object.parent => preview.reparented.push(object.id),
+                _ => {}
+            }
+        }
+        preview.added.sort_unstable();
+        preview.reparented.sort_unstable();
+        let mut next = scene.clone();
+        preview.preserved_overrides = self.sync_linked(&mut next, root, revert)?;
+        Ok(preview)
     }
     /// Update unchanged properties from the file. Revert also replaces local overrides.
     /// New children and template reparenting are synchronized. Removed members
@@ -957,6 +997,11 @@ mod tests {
             body: None,
         });
         let updated = Prefab::from_scene(&changed, 1).unwrap();
+        let before_preview = scene.clone();
+        let preview = updated.preview_linked_sync(&scene, root, false).unwrap();
+        assert_eq!(preview.added, vec![3, 4]);
+        assert!(preview.reparented.is_empty());
+        assert_eq!(scene, before_preview);
         updated.sync_linked(&mut scene, root, false).unwrap();
         let link = &scene.prefab_links[0];
         let child = link
@@ -1008,6 +1053,7 @@ mod tests {
             .transform
             .position[0] += 1.;
         let before = scene.clone();
+        assert!(reparented.preview_linked_sync(&scene, root, false).is_err());
         assert!(reparented.sync_linked(&mut scene, root, false).is_err());
         assert!(prefab.sync_linked(&mut scene, root, false).is_err());
         assert_eq!(scene, before);
@@ -1017,6 +1063,13 @@ mod tests {
             .find(|o| o.id == existing)
             .unwrap()
             .transform = old_transform;
+        assert_eq!(
+            reparented
+                .preview_linked_sync(&scene, root, false)
+                .unwrap()
+                .reparented,
+            vec![2]
+        );
         reparented.sync_linked(&mut scene, root, false).unwrap();
         assert_eq!(
             scene

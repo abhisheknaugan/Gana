@@ -1960,5 +1960,7 @@ including their box colliders and particle emitters. Template reparenting keeps
 scene IDs and rejects conflicting local transform overrides unless reverted.
 Removing members remains unsupported to protect scene references. Nested linked
 prefabs remain unsupported.
+The prefab API offers a dry-run sync preview that reports added and reparented
+template IDs and preserved overrides. It validates against a scene copy.
 The asset library also provides a lossless RGBA PNG encoder using the vendored
 zlib implementation. It preserves alpha and writes checked PNG chunks.
