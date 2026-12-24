@@ -1722,3 +1722,7 @@ The runtime sweeps world-axis-aligned boxes against terrain and registered stati
 These queries use two-sided surfaces. Initial overlap is reported only for motion into the shallowest contact axis. The solver does not yet support rotating rigid bodies or general convex shapes, and its dynamic pairs remain discrete. Terrain and mesh collision data are cached at registration time.
 
 A local Windows release benchmark on a flat 257 by 257 heightfield measured about 0.001 ms per vertical box sweep over 1,000 queries and 0.093 ms per long diagonal sweep over 20 queries. These synthetic measurements cover the query only and do not establish a frame-time budget. Run `cargo test -p gana_runtime --release --lib terrain_box_cast_benchmark -- --ignored --nocapture` to repeat the measurement.
+
+## Character movement on registered meshes
+
+Play-session characters use box sweeps against registered static meshes alongside box colliders and dynamic bodies. A grounded character can step onto a walkable landing within its step height when the upward and raised horizontal routes have clearance. The landing sweep checks the slope limit and rejects steps beneath a low ceiling. Terrain grounding still uses its separate height and normal queries.

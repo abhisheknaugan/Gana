@@ -1,4 +1,4 @@
-use crate::{CollisionWorld, InputFrame, RootMotion, TerrainCollision};
+use crate::{CollisionWorld, InputFrame, MeshCollision, RootMotion, TerrainCollision};
 use gana_core::{Rotation, Scene, TerrainHit};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,7 +28,7 @@ impl Default for CharacterConfig {
     }
 }
 
-/// A feet-positioned terrain controller. Mesh and rigid-body collisions are not yet supported.
+/// A feet-positioned controller with box, terrain and registered mesh collision.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Character {
     pub position: [f32; 3],
@@ -43,6 +43,7 @@ pub(crate) struct CharacterQueries<'a> {
     pub(crate) dynamic: Option<&'a CollisionWorld>,
     pub(crate) players: Option<(&'a CollisionWorld, u64)>,
     pub(crate) terrain: Option<&'a TerrainCollision>,
+    pub(crate) meshes: Option<&'a MeshCollision>,
 }
 
 fn ground(scene: &Scene, x: f32, z: f32) -> Result<Option<TerrainHit>, String> {
@@ -167,6 +168,7 @@ impl Character {
             dynamic,
             players,
             terrain,
+            meshes,
         } = queries;
         let c = self.config;
         if !(0.00001..=0.1).contains(&dt)
@@ -187,7 +189,7 @@ impl Character {
         {
             return Err("Invalid character state or step".into());
         }
-        let [x, y, z] = self.position;
+        let [x, mut y, z] = self.position;
         let length = input.movement[0].hypot(input.movement[1]).max(1.);
         let [dx, dz] = displacement.unwrap_or([
             input.movement[0] / length * c.speed * dt,
@@ -197,6 +199,7 @@ impl Character {
         if !nx.is_finite() || !nz.is_finite() || !dx.hypot(dz).is_finite() {
             return Err("Character position overflow".into());
         }
+        let slope_limit = c.max_slope_degrees.to_radians().cos();
         let half = [c.radius, c.height * 0.5, c.radius];
         let cast = |center, direction, distance| -> Result<Option<crate::BoxCastHit>, String> {
             let a = match colliders {
@@ -211,18 +214,26 @@ impl Character {
                 (Some(a), Some(b)) => Some(if a.distance <= b.distance { a } else { b }),
                 (a, b) => a.or(b),
             };
+            let mesh = match meshes {
+                Some(world) => world.cast_box(center, half, direction, distance, None)?,
+                None => None,
+            };
             let player = match players {
                 Some((world, id)) => {
                     world.cast_box(center, half, direction, distance, false, Some(id))?
                 }
                 None => None,
             };
-            Ok(match (nearest, player) {
-                (Some(a), Some(b)) => Some(if a.distance <= b.distance { a } else { b }),
-                (a, b) => a.or(b),
-            })
+            Ok([nearest, player, mesh]
+                .into_iter()
+                .flatten()
+                .min_by(|a, b| {
+                    a.distance
+                        .total_cmp(&b.distance)
+                        .then(a.object.cmp(&b.object))
+                }))
         };
-        if colliders.is_some() || dynamic.is_some() || players.is_some() {
+        if colliders.is_some() || dynamic.is_some() || players.is_some() || meshes.is_some() {
             let mut center = [x, y + half[1], z];
             let mut movement = [nx - x, 0., nz - z];
             for _ in 0..2 {
@@ -236,6 +247,33 @@ impl Character {
                     center[2] += movement[2];
                     break;
                 };
+                // Try a bounded step only when the entire raised route is clear.
+                // A downward sweep must find a walkable landing above the current feet.
+                if self.grounded
+                    && c.step_height > 0.
+                    && hit.normal[1] < slope_limit
+                    && cast(center, [0., 1., 0.], c.step_height)?.is_none()
+                {
+                    let mut raised = center;
+                    raised[1] += c.step_height;
+                    if cast(raised, direction, distance)?.is_none() {
+                        raised[0] += movement[0];
+                        raised[2] += movement[2];
+                        if let Some(landing) =
+                            cast(raised, [0., -1., 0.], c.step_height + c.ground_snap + 0.002)?
+                        {
+                            let feet = raised[1] - landing.distance + 0.001 - half[1];
+                            if landing.normal[1] >= slope_limit
+                                && feet > y + 0.001
+                                && feet <= y + c.step_height + 0.002
+                            {
+                                raised[1] = feet + half[1];
+                                center = raised;
+                                break;
+                            }
+                        }
+                    }
+                }
                 let travel = (hit.distance - 0.001).max(0.);
                 center[0] += direction[0] * travel;
                 center[2] += direction[2] * travel;
@@ -250,8 +288,8 @@ impl Character {
             }
             nx = center[0];
             nz = center[2];
+            y = center[1] - half[1];
         }
-        let slope_limit = c.max_slope_degrees.to_radians().cos();
         let ground_at = |x, z| -> Result<Option<(f32, [f32; 3])>, String> {
             match terrain {
                 Some(cache) => Ok(cache.ground(x, z)),
@@ -289,7 +327,7 @@ impl Character {
                 grounded = true;
             }
         }
-        if colliders.is_some() || dynamic.is_some() || players.is_some() {
+        if colliders.is_some() || dynamic.is_some() || players.is_some() || meshes.is_some() {
             let dy = ny - y;
             if dy.abs() > 1e-6 {
                 if let Some(hit) = cast([nx, y + half[1], nz], [0., dy.signum(), 0.], dy.abs())? {

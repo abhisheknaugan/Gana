@@ -513,3 +513,5 @@ Screen-error terrain LOD is connected to the chunk cache and runtime world prepa
 Runtime terrain caches accept explicit local edit bounds for incremental rebuilds. Surface changes refresh all resident chunks.
 
 Box sweeps now cover transformed terrain triangles and registered static meshes. The play session resolves translating boxes against the nearest scene surface. Rotating bodies, general convex contacts and continuous dynamic pairs remain open.
+
+Play-session characters can walk, jump and step against registered static meshes. Bounded step attempts check head clearance and the landing slope.

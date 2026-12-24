@@ -935,6 +935,7 @@ impl PlaySession {
                 dynamic,
                 players: None,
                 terrain: Some(&self.terrain),
+                meshes: Some(&self.mesh_collision),
             },
             input,
             dt,
@@ -955,6 +956,7 @@ impl PlaySession {
                 dynamic,
                 players,
                 terrain: Some(&self.terrain),
+                meshes: Some(&self.mesh_collision),
             },
             input,
             1. / 60.,
@@ -3022,6 +3024,159 @@ mod tests {
             ]
         );
         assert!(play.drain_trigger_events().is_empty());
+    }
+
+    #[test]
+    fn character_steps_onto_mesh_only_with_head_clearance() {
+        use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+        for ceiling in [false, true] {
+            let mut scene = Scene::default();
+            let mut vertices = vec![
+                [-5., 0., -5.],
+                [-5., 0., 5.],
+                [5., 0., -5.],
+                [5., 0., 5.],
+                [1., 0., -2.],
+                [1., 0.3, -2.],
+                [1., 0., 2.],
+                [1., 0.3, 2.],
+                [4., 0.3, -2.],
+                [4., 0.3, 2.],
+            ];
+            let mut faces = vec![
+                [0, 1, 2],
+                [2, 1, 3],
+                [4, 5, 6],
+                [6, 5, 7],
+                [5, 8, 7],
+                [7, 8, 9],
+            ];
+            if ceiling {
+                vertices.extend([
+                    [-5., 1.8, -5.],
+                    [-5., 1.8, 5.],
+                    [5., 1.8, -5.],
+                    [5., 1.8, 5.],
+                ]);
+                faces.extend([[10, 11, 12], [12, 11, 13]]);
+            }
+            let mesh = scene
+                .add_asset(
+                    MeshAsset::new("Step".into(), Mesh::new(vertices, faces).unwrap()).unwrap(),
+                )
+                .unwrap();
+            scene.objects.push(SceneObject {
+                id: 1,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name: "Step".into(),
+                transform: Transform::default(),
+            });
+            let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+            play.set_mesh_colliders(&[1]).unwrap();
+            let mut character = Character::new([0., 0.001, 0.]).unwrap();
+            for _ in 0..40 {
+                play.step_character(
+                    &mut character,
+                    None,
+                    crate::InputFrame {
+                        movement: [1., 0.],
+                        ..Default::default()
+                    },
+                    1. / 60.,
+                )
+                .unwrap();
+            }
+            if ceiling {
+                assert!(character.position[0] < 0.751, "{character:?}");
+            } else {
+                assert!(
+                    character.position[0] > 2. && (character.position[1] - 0.3).abs() < 0.01,
+                    "{character:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn character_walks_and_jumps_against_registered_meshes() {
+        use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+        let mut scene = Scene::default();
+        let mesh = Mesh::new(
+            vec![
+                [-5., 0., -5.],
+                [-5., 0., 5.],
+                [5., 0., -5.],
+                [5., 0., 5.],
+                [2., 0., -5.],
+                [2., 4., -5.],
+                [2., 0., 5.],
+                [2., 4., 5.],
+                [-5., 2.2, -5.],
+                [-5., 2.2, 5.],
+                [5., 2.2, -5.],
+                [5., 2.2, 5.],
+            ],
+            vec![
+                [0, 1, 2],
+                [2, 1, 3],
+                [4, 5, 6],
+                [6, 5, 7],
+                [8, 9, 10],
+                [10, 9, 11],
+            ],
+        )
+        .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Room".into(), mesh).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Room".into(),
+            transform: Transform::default(),
+        });
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        play.set_mesh_colliders(&[1]).unwrap();
+        let mut character = Character::new([0., 1., 0.]).unwrap();
+        for _ in 0..60 {
+            play.step_character(&mut character, None, crate::InputFrame::default(), 1. / 60.)
+                .unwrap();
+        }
+        assert!(character.grounded && character.position[1].abs() < 0.01);
+        play.step_character(
+            &mut character,
+            None,
+            crate::InputFrame {
+                movement: [1., 0.],
+                jump_pressed: true,
+                interact_pressed: false,
+            },
+            1. / 60.,
+        )
+        .unwrap();
+        let mut max_height = 0f32;
+        for _ in 0..90 {
+            play.step_character(
+                &mut character,
+                None,
+                crate::InputFrame {
+                    movement: [1., 0.],
+                    ..Default::default()
+                },
+                1. / 60.,
+            )
+            .unwrap();
+            max_height = max_height.max(character.position[1]);
+        }
+        assert!(max_height > 0.3 && max_height <= 0.601, "{max_height}");
+        assert!(
+            character.grounded && character.position[0] <= 1.751,
+            "{character:?}"
+        );
     }
 
     #[test]
