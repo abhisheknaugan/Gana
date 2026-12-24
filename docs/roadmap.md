@@ -91,6 +91,7 @@ Scene audio can be attached to objects from WAV files, played at scene start or 
 
 Streaming exposes per-cell budget exclusions with known required bytes and
 remaining serialized or decoded budgets. Unknown decoded sizes require a load.
+Budget-rejected decoded loads are reported and counted separately from IO errors.
 
 - World partitioning, background loading and unloading
 - Terrain and texture streaming, large-world coordinates

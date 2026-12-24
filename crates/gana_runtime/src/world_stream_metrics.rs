@@ -11,6 +11,8 @@ pub struct WorldStreamMetrics {
     pub loaded: u64,
     pub unloaded: u64,
     pub failed: u64,
+    /// Decoded load results rejected before installation by a budget.
+    pub budget_rejected: u64,
     pub latency_samples: usize,
     pub latency_p50: Duration,
     pub latency_p95: Duration,
@@ -45,6 +47,10 @@ impl StreamMetrics {
             .totals
             .failed
             .saturating_add(update.failed.len() as u64);
+        self.totals.budget_rejected = self
+            .totals
+            .budget_rejected
+            .saturating_add(update.budget_rejected.len() as u64);
         for &(_, latency) in &update.load_latencies {
             if self.latencies.len() == LATENCY_SAMPLES {
                 self.latencies.pop_front();
@@ -89,6 +95,7 @@ mod tests {
         for i in 1..=300 {
             let update = crate::WorldUpdate {
                 loaded: vec![CellCoord { x: i, z: 0 }],
+                budget_rejected: vec![CellCoord { x: i, z: 1 }],
                 load_latencies: vec![(CellCoord { x: i, z: 0 }, Duration::from_millis(i as u64))],
                 ..Default::default()
             };
@@ -99,6 +106,7 @@ mod tests {
         assert_eq!(snapshot.submitted, 300);
         assert_eq!(snapshot.cancelled, 600);
         assert_eq!(snapshot.loaded, 300);
+        assert_eq!(snapshot.budget_rejected, 300);
         assert_eq!(snapshot.latency_samples, 256);
         assert_eq!(snapshot.latency_p50, Duration::from_millis(172));
         assert_eq!(snapshot.latency_p95, Duration::from_millis(288));

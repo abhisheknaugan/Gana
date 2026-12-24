@@ -15,6 +15,8 @@ pub struct WorldUpdate {
     pub loaded: Vec<CellCoord>,
     pub unloaded: Vec<CellCoord>,
     pub failed: Vec<(CellCoord, String)>,
+    /// Decoded cells that could not be installed within the current budgets.
+    pub budget_rejected: Vec<CellCoord>,
     /// Time from submission through installation for each loaded cell.
     pub load_latencies: Vec<(CellCoord, Duration)>,
 }
@@ -335,7 +337,9 @@ impl StreamedWorld {
                     }) || self.memory_budget.is_some_and(|limit| {
                         memory > limit.saturating_sub(self.resident_estimated_bytes())
                     }) {
-                        self.streamer.complete(request, false);
+                        if self.streamer.complete(request, false) {
+                            update.budget_rejected.push(request.cell);
+                        }
                         continue;
                     }
                     let valid = scene.point_lights.is_empty()
@@ -496,6 +500,7 @@ mod tests {
             assert_eq!(detail.estimated_available, Some(1));
             assert_eq!(detail.serialized_available, None);
         }
+        assert_eq!(tiny.stream_metrics().budget_rejected, 3);
         tiny.shutdown().unwrap();
         let bundle = WorldBundle::open(&root).unwrap();
         let mut serialized = StreamedWorld::with_byte_budget(bundle, config, 1).unwrap();

@@ -700,6 +700,8 @@ Visual graphs can set visibility on a UI node using a boolean input. Hiding a pa
 `budget_exclusion_details` reports remaining serialized and estimated budgets
 and known required bytes for each excluded cell. An unknown estimate is `None`
 until the cell has been decoded. Values reflect candidate selection order.
+Updates also report decoded loads rejected before installation. Stream metrics
+count these events separately from IO failures and planned exclusions.
 
 StreamedWorld can limit estimated resident cell heap allocations. The estimate counts shared mesh, texture, terrain and audio allocations once per scene. The loader learns each cell estimate after its first decode and checks the budget before installation. Global data, GPU memory, allocator overhead and transient IO or decode buffers are outside this limit. The Windows world preview uses the medium decoded budget and shows estimated usage and excluded cells.
 
