@@ -729,3 +729,5 @@ The runtime can prepare opaque and depth-sorted transparent draw plans. Graphics
 state and intersecting transparent surfaces remain separate concerns.
 Ordered OpenGL submission now filters mixed-material meshes by range so opaque
 and transparent slots use their respective passes.
+Cell loading checks cancellation again after scene decoding, including bundled
+cells, before returning a result. Decoding itself remains non-interruptible.

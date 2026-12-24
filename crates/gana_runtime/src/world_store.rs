@@ -156,6 +156,9 @@ impl WorldCellStore {
         }
         let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
         let scene = scene_io::decode(text)?;
+        if cancelled() {
+            return Err("World cell load cancelled".into());
+        }
         Ok((scene, bytes.len() as u64))
     }
 
@@ -184,7 +187,11 @@ impl WorldCellStore {
             if cancelled() {
                 return Err("World cell load cancelled".into());
             }
-            load.finish_with_size()
+            let result = load.finish_with_size()?;
+            if cancelled() {
+                return Err("World cell load cancelled".into());
+            }
+            Ok(result)
         } else {
             self.load_inline_with_size(cell, cancelled)
         }
@@ -549,6 +556,16 @@ mod tests {
                 checks.get() >= 3
             })
             .is_err());
+        // Cancellation can arrive while the non-interruptible decoder runs.
+        checks.set(0);
+        assert_eq!(
+            store.load_with_size_cancellable(cell, &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= 4
+            }),
+            Err("World cell load cancelled".into())
+        );
+        assert_eq!(checks.get(), 4);
         assert!(store.load(CellCoord { x: 1, z: 1 }).is_err());
         let mut partition = WorldPartition::new(10.).unwrap();
         partition
