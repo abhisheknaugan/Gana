@@ -98,6 +98,18 @@ impl WorldCellStore {
         }
     }
 
+    /// Open a document-residency session for a bundled cell. Inline cells
+    /// have no separately addressable terrain documents.
+    pub fn terrain_residency(
+        &self,
+        cell: CellCoord,
+        serialized_budget: u64,
+    ) -> Result<Option<crate::BundleTerrainResidency>, String> {
+        self.terrain_reader(cell)?
+            .map(|reader| crate::BundleTerrainResidency::new(reader, serialized_budget))
+            .transpose()
+    }
+
     /// Open a budgeted scene staging session for a bundled cell.
     pub fn bundle_load(
         &self,
@@ -347,6 +359,14 @@ mod tests {
         let size = bundle.store.serialized_size(cell).unwrap();
         let reader = bundle.store.terrain_reader(cell).unwrap().unwrap();
         assert_eq!(reader.load(mesh).unwrap(), scene.terrains[0]);
+        let mut residency = bundle
+            .store
+            .terrain_residency(cell, u64::MAX)
+            .unwrap()
+            .unwrap();
+        residency.request(&[mesh]).unwrap();
+        residency.step(1, u64::MAX).unwrap();
+        assert_eq!(residency.get(mesh).unwrap(), &scene.terrains[0]);
         assert!(bundle
             .store
             .terrain_reader(CellCoord { x: 100, z: 100 })
@@ -545,6 +565,7 @@ mod tests {
         };
         store.save(cell, &scene).unwrap();
         assert_eq!(store.load(cell).unwrap(), scene);
+        assert!(store.terrain_residency(cell, 1024).unwrap().is_none());
         assert_eq!(
             store.load_with_size_cancellable(cell, &|| false).unwrap().0,
             scene

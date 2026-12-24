@@ -312,7 +312,9 @@ pub use spatial_origin::{rebase_collision_caches, rebase_physics_state};
 pub use surface_mip_stream::SurfaceMipStream;
 pub use surface_textures::{SurfaceTextureKey, SurfaceTextureSet};
 pub use terrain_collision::TerrainCollision;
-pub use terrain_residency::{BundleTerrainResidency, TerrainResidencyStep};
+pub use terrain_residency::{
+    BundleTerrainResidency, TerrainResidencyRefresh, TerrainResidencyStep,
+};
 pub use texture_mip_stream::{MipUpload, TextureMip, TextureMipStream};
 pub use texture_prefetch::{AsyncTextureMipSource, TextureMipWorkers};
 pub use texture_projection::TextureProjection;

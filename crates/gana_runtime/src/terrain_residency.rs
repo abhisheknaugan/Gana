@@ -12,6 +12,14 @@ pub struct TerrainResidencyStep {
     pub next_required_bytes: Option<u64>,
 }
 
+/// Result of replacing the bundle snapshot and reselecting documents.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TerrainResidencyRefresh {
+    pub reused_documents: usize,
+    pub discarded_documents: usize,
+    pub excluded: Vec<u64>,
+}
+
 /// Owns decoded terrain from one immutable bundle snapshot. The budget counts
 /// serialized document bytes, not decoded heap allocations. Call step on an IO
 /// worker when blocking file reads are inappropriate on the frame thread.
@@ -147,6 +155,43 @@ impl BundleTerrainResidency {
     pub fn resident_bytes(&self) -> u64 {
         self.resident_bytes
     }
+
+    /// Switch to a newer bundle snapshot. Unchanged selected revisions stay
+    /// resident; changed revisions are queued for loading. Invalid requests
+    /// leave the old snapshot untouched.
+    pub fn refresh(
+        &mut self,
+        reader: BundleTerrainReader,
+        ids: &[u64],
+    ) -> Result<TerrainResidencyRefresh, String> {
+        let previous: BTreeMap<_, _> = self
+            .reader
+            .entries()
+            .map(|entry| (entry.mesh, entry))
+            .collect();
+        let current: BTreeMap<_, _> = reader.entries().map(|entry| (entry.mesh, entry)).collect();
+        let mut next = Self::new(reader, self.budget)?;
+        let excluded = next.request(ids)?;
+        let old_count = self.resident.len();
+        let mut reused = 0;
+        for id in std::mem::take(&mut next.pending) {
+            if previous.get(&id) == current.get(&id) {
+                if let Some(terrain) = self.resident.remove(&id) {
+                    next.resident_bytes += next.sizes[&id];
+                    next.resident.insert(id, terrain);
+                    reused += 1;
+                    continue;
+                }
+            }
+            next.pending.push_back(id);
+        }
+        *self = next;
+        Ok(TerrainResidencyRefresh {
+            reused_documents: reused,
+            discarded_documents: old_count - reused,
+            excluded,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -244,6 +289,50 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(residency.residents().len(), 0);
         assert_eq!(residency.step(2, u64::MAX).unwrap().loaded_documents, 2);
+        assert_eq!(residency.residents().len(), 2);
+    }
+
+    #[test]
+    fn refresh_reuses_unchanged_revisions_and_loads_replaced_documents() {
+        let (directory, reader, ids) = fixture();
+        let mut residency = BundleTerrainResidency::new(reader, u64::MAX).unwrap();
+        residency.request(&ids).unwrap();
+        residency.step(2, u64::MAX).unwrap();
+        let unchanged = residency.get(ids[0]).unwrap().field.clone();
+        let old_changed = residency.get(ids[1]).unwrap().field.clone();
+
+        let mut scene = scene_io::load_bundle(&directory.0).unwrap();
+        let mesh = {
+            let terrain = scene
+                .terrains
+                .iter_mut()
+                .find(|t| t.mesh == ids[1])
+                .unwrap();
+            terrain.field.paint([1., 1.], 2., 1., 1).unwrap();
+            let mesh = terrain.field.to_mesh().unwrap();
+            terrain.mesh = mesh.content_id();
+            mesh
+        };
+        let replacement = scene
+            .add_asset(gana_core::MeshAsset::new("Ground".into(), mesh).unwrap())
+            .unwrap();
+        let selected = [ids[0], replacement];
+        scene_io::update_bundle(&directory.0, &scene).unwrap();
+        let reader = BundleTerrainReader::open(&directory.0).unwrap();
+        let result = residency.refresh(reader, &selected).unwrap();
+        assert_eq!(result.reused_documents, 1);
+        assert_eq!(result.discarded_documents, 1);
+        assert!(residency
+            .get(ids[0])
+            .unwrap()
+            .field
+            .shares_storage(&unchanged));
+        assert!(residency.get(replacement).is_none());
+        residency.step(1, u64::MAX).unwrap();
+        assert_ne!(residency.get(replacement).unwrap().field, old_changed);
+
+        let reader = BundleTerrainReader::open(&directory.0).unwrap();
+        assert!(residency.refresh(reader, &[ids[0], ids[0]]).is_err());
         assert_eq!(residency.residents().len(), 2);
     }
 }
