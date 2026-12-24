@@ -79,6 +79,22 @@ impl GlInstancedDraw {
         meshes: &GlMeshDevice,
         instances: &GlInstanceDevice,
         batches: &[RenderBatch],
+        bind_material: impl FnMut(
+            InstanceBufferKey,
+            &MeshDrawRange,
+            Option<Material>,
+        ) -> Result<(), String>,
+    ) -> Result<GlDrawStats, String> {
+        self.draw_batches_filtered(meshes, instances, batches, |_, _, _| true, bind_material)
+    }
+
+    /// Submit only selected material ranges. Instance buffers retain batch order.
+    pub fn draw_batches_filtered(
+        &mut self,
+        meshes: &GlMeshDevice,
+        instances: &GlInstanceDevice,
+        batches: &[RenderBatch],
+        mut include: impl FnMut(InstanceBufferKey, &MeshDrawRange, Option<Material>) -> bool,
         mut bind_material: impl FnMut(
             InstanceBufferKey,
             &MeshDrawRange,
@@ -101,7 +117,7 @@ impl GlInstancedDraw {
                 if range.index_count > i32::MAX as usize {
                     return Err("Index count overflow".into());
                 }
-                if range.index_count == 0 {
+                if range.index_count == 0 || !include(key, range, batch.material) {
                     continue;
                 }
                 stats.draw_calls = stats

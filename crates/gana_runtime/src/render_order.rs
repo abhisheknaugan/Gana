@@ -1,8 +1,8 @@
 use crate::{RenderBatch, RenderInstance};
-use gana_core::{Affine, MeshAsset, Scene, SceneObject};
+use gana_core::{Affine, Material, Mesh, MeshAsset, Scene, SceneObject};
 
 /// CPU draw ordering. The caller must configure and restore blend and depth state
-/// for each pass. Meshes with mixed alpha slots go into the transparent pass.
+/// for each pass. Mixed meshes appear in both passes with range filtering.
 #[derive(Debug, Default)]
 pub struct RenderPassPlan {
     pub opaque: Vec<RenderBatch>,
@@ -22,20 +22,48 @@ pub fn plan_render_passes(
     }
     let mut opaque = Vec::new();
     let mut transparent = Vec::<(f32, RenderBatch)>::new();
+    let mut mesh_passes = std::collections::HashMap::new();
     for batch in batches {
         let asset = scene
             .asset(batch.mesh)
             .ok_or("Missing render ordering mesh")?;
-        let blended = batch.material.map_or_else(
-            || {
-                batch.mesh == gana_core::water_mesh_id()
-                    || asset.mesh.materials().iter().any(|m| m.base_color[3] < 1.)
-            },
-            |material| material.base_color[3] < 1.,
-        );
-        if !blended {
+        let (has_opaque, has_transparent) = if let Some(material) = batch.material {
+            let blended = material.base_color[3] < 1.;
+            (!blended, blended)
+        } else {
+            *mesh_passes.entry(batch.mesh).or_insert_with(|| {
+                let mut opaque = false;
+                let mut transparent = false;
+                let slots = asset.mesh.triangle_materials();
+                for slot in slots
+                    .iter()
+                    .copied()
+                    .map(Some)
+                    .chain(slots.is_empty().then_some(None))
+                {
+                    if transparent_range(batch.mesh, &asset.mesh, slot, None) {
+                        transparent = true;
+                    } else {
+                        opaque = true;
+                    }
+                    if opaque && transparent {
+                        break;
+                    }
+                }
+                (opaque, transparent)
+            })
+        };
+        if !has_transparent {
             opaque.push(batch);
             continue;
+        }
+        if has_opaque {
+            opaque.push(RenderBatch {
+                mesh: batch.mesh,
+                material: batch.material,
+                mirrored: batch.mirrored,
+                instances: batch.instances.clone(),
+            });
         }
         for instance in batch.instances {
             let depth =
@@ -58,6 +86,23 @@ pub fn plan_render_passes(
         opaque,
         transparent: transparent.into_iter().map(|(_, batch)| batch).collect(),
     })
+}
+
+/// Classify a material range using the same rules as the pass planner.
+pub(crate) fn transparent_range(
+    mesh_id: u64,
+    mesh: &Mesh,
+    slot: Option<u32>,
+    override_material: Option<Material>,
+) -> bool {
+    if let Some(material) = override_material {
+        return material.base_color[3] < 1.;
+    }
+    if mesh_id == gana_core::water_mesh_id() {
+        return true;
+    }
+    slot.and_then(|slot| mesh.materials().get(slot as usize))
+        .is_some_and(|m| m.base_color[3] < 1.)
 }
 
 fn single_instance_batch(
@@ -105,6 +150,61 @@ pub fn transparent_sort_depth(
 mod tests {
     use super::*;
     use gana_core::{Material, Mesh, Transform};
+
+    #[test]
+    fn mixed_material_mesh_participates_in_both_passes() {
+        let alpha = Material {
+            base_color: [1., 1., 1., 0.5],
+            ..Default::default()
+        };
+        let mesh = Mesh::new(
+            vec![[0.; 3], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2], [0, 2, 3]],
+        )
+        .unwrap()
+        .with_materials(vec![Material::default(), alpha], vec![0, 1])
+        .unwrap();
+        let mut scene = Scene::default();
+        let id = scene
+            .add_asset(MeshAsset::new("Mixed".into(), mesh).unwrap())
+            .unwrap();
+        let batch = || RenderBatch {
+            mesh: id,
+            material: None,
+            mirrored: false,
+            instances: vec![
+                RenderInstance {
+                    object: 1,
+                    world: Affine::default(),
+                },
+                RenderInstance {
+                    object: 2,
+                    world: Affine::from_transform(&Transform {
+                        position: [0., 0., 4.],
+                        ..Default::default()
+                    }),
+                },
+            ],
+        };
+        let plan = plan_render_passes(&scene, vec![batch()], [0.; 3], [0., 0., 1.]).unwrap();
+        assert_eq!(plan.opaque[0].instances.len(), 2);
+        assert_eq!(
+            plan.transparent
+                .iter()
+                .map(|b| b.instances[0].object)
+                .collect::<Vec<_>>(),
+            vec![2, 1]
+        );
+        let mesh = &scene.asset(id).unwrap().mesh;
+        assert!(!transparent_range(id, mesh, Some(0), None));
+        assert!(transparent_range(id, mesh, Some(1), None));
+        assert!(!transparent_range(
+            id,
+            mesh,
+            Some(1),
+            Some(Material::default())
+        ));
+    }
 
     #[test]
     fn render_pass_plan_preserves_opaque_instances_and_sorts_transparency() {

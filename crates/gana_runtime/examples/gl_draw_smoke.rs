@@ -835,47 +835,61 @@ mod windows {
         {
             return Err("No lit vegetation pixels".into());
         }
+        let mixed = Mesh::new(
+            vec![[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2], [0, 1, 2]],
+        )?
+        .with_materials(
+            vec![
+                Material {
+                    base_color: [0., 0., 0., 1.],
+                    emissive: [1., 0., 0.],
+                    ..Default::default()
+                },
+                Material {
+                    base_color: [0., 0., 0., 0.5],
+                    emissive: [0., 1., 0.],
+                    ..Default::default()
+                },
+            ],
+            vec![0, 1],
+        )?;
+        let mixed = scene.add_asset(MeshAsset::new("mixed".into(), mixed)?)?;
         let mut ordered =
             unsafe { gana_runtime::GlSceneRenderer::new(api, draw_api, 1_000_000, 1_000_000)? };
         let plan = gana_runtime::plan_render_passes(
             &scene,
-            vec![
-                RenderBatch {
-                    mesh: tree,
-                    material: None,
-                    mirrored: false,
-                    instances: vec![RenderInstance {
-                        object: 1,
-                        world: Affine::default(),
-                    }],
-                },
-                RenderBatch {
-                    mesh: tree,
-                    material: Some(Material {
-                        base_color: [1., 1., 1., 0.5],
-                        ..Default::default()
-                    }),
-                    mirrored: false,
-                    instances: vec![RenderInstance {
-                        object: 2,
-                        world: Affine::default(),
-                    }],
-                },
-            ],
+            vec![RenderBatch {
+                mesh: mixed,
+                material: None,
+                mirrored: false,
+                instances: vec![RenderInstance {
+                    object: 1,
+                    world: Affine::default(),
+                }],
+            }],
             frame.eye,
             [0., 0., -1.],
         )?;
         let mut passes = Vec::new();
         unsafe {
             glDisable(0x0BE2);
+            glDisable(0x0B71);
             glDepthMask(1);
+            glClear(0x4000);
         }
+        let dark_frame = MaterialFrame {
+            light_color: [0.; 3],
+            ambient_color: [0.; 3],
+            environment_reflection: 0.,
+            ..frame
+        };
         let (opaque, transparent) = ordered.render_ordered(
             &scene,
             &plan,
             &mut textures,
             &material_program,
-            &frame,
+            &dark_frame,
             |pass| {
                 passes.push(pass);
                 unsafe {
@@ -899,8 +913,8 @@ mod windows {
                 Ok(())
             },
         )?;
-        if opaque.draws.draw_calls == 0
-            || transparent.draws.draw_calls == 0
+        if opaque.draws.triangles != 1
+            || transparent.draws.triangles != 1
             || passes
                 != [
                     gana_runtime::GlScenePass::Opaque,
@@ -909,6 +923,14 @@ mod windows {
                 ]
         {
             return Err("Ordered scene passes failed".into());
+        }
+        let mut blended = [0u8; 4];
+        unsafe {
+            glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, blended.as_mut_ptr().cast());
+        }
+        if !(90..=170).contains(&blended[0]) || !(90..=170).contains(&blended[1]) || blended[2] > 20
+        {
+            return Err(format!("Mixed material blending failed: {blended:?}"));
         }
         let mut restored = false;
         let failed = ordered.render_ordered(

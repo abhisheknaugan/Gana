@@ -77,9 +77,17 @@ impl GlSceneRenderer {
     ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
         let result = (|| {
             state(GlScenePass::Opaque)?;
-            let opaque = self.render(scene, &plan.opaque, textures, program, frame)?;
+            let opaque =
+                self.render_selected(scene, &plan.opaque, textures, program, frame, Some(false))?;
             state(GlScenePass::Transparent)?;
-            let transparent = self.render(scene, &plan.transparent, textures, program, frame)?;
+            let transparent = self.render_selected(
+                scene,
+                &plan.transparent,
+                textures,
+                program,
+                frame,
+                Some(true),
+            )?;
             Ok((opaque, transparent))
         })();
         let restore = state(GlScenePass::Restore);
@@ -168,9 +176,26 @@ impl GlSceneRenderer {
         program: &crate::GlMaterialProgram,
         frame: &crate::MaterialFrame,
     ) -> Result<GlSceneFrame, String> {
-        let result = self.render_with(scene, batches, program, frame, |_, mesh, surface| {
-            textures.bind_surface(mesh, surface)
-        });
+        self.render_selected(scene, batches, textures, program, frame, None)
+    }
+
+    fn render_selected(
+        &mut self,
+        scene: &Scene,
+        batches: &[RenderBatch],
+        textures: &mut GlTextureDevice,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+        transparent: Option<bool>,
+    ) -> Result<GlSceneFrame, String> {
+        let result = self.render_with(
+            scene,
+            batches,
+            program,
+            frame,
+            transparent,
+            |_, mesh, surface| textures.bind_surface(mesh, surface),
+        );
         let cleanup = textures.unbind_surface();
         match (result, cleanup) {
             (Err(error), _) => Err(error),
@@ -188,7 +213,7 @@ impl GlSceneRenderer {
         program: &crate::GlMaterialProgram,
         frame: &MaterialFrame,
     ) -> Result<GlSceneFrame, String> {
-        let result = self.render_with(scene, batches, program, frame, |_, mesh, surface| {
+        let result = self.render_with(scene, batches, program, frame, None, |_, mesh, surface| {
             let levels = SurfaceMipStream::projected_levels(
                 mesh,
                 surface,
@@ -217,7 +242,7 @@ impl GlSceneRenderer {
         frame: &MaterialFrame,
     ) -> Result<GlSceneFrame, String> {
         let (device, stream) = textures.bindings();
-        let result = self.render_with(scene, batches, program, frame, |id, mesh, surface| {
+        let result = self.render_with(scene, batches, program, frame, None, |id, mesh, surface| {
             let pixels = projection.pixels(id).ok_or("Missing texture projection")?;
             let levels = SurfaceMipStream::projected_levels(mesh, surface, pixels)?;
             device.bind_surface(stream, mesh, surface, levels)
@@ -236,6 +261,7 @@ impl GlSceneRenderer {
         batches: &[RenderBatch],
         program: &crate::GlMaterialProgram,
         frame: &MaterialFrame,
+        transparent: Option<bool>,
         mut bind: impl FnMut(u64, &Mesh, RenderSurface) -> Result<SurfaceTextureSet, String>,
     ) -> Result<GlSceneFrame, String> {
         let result = (|| {
@@ -247,10 +273,22 @@ impl GlSceneRenderer {
             self.instances.submit(batches)?;
             program.bind_frame(frame)?;
             let sources = &self.meshes;
-            let draws = self.draw.draw_batches(
+            let draws = self.draw.draw_batches_filtered(
                 self.meshes.device(),
                 self.instances.device(),
                 batches,
+                |key, range, material| {
+                    transparent.is_none_or(|pass| {
+                        sources.source(key.mesh).is_some_and(|mesh| {
+                            crate::render_order::transparent_range(
+                                key.mesh,
+                                mesh,
+                                range.material,
+                                material,
+                            ) == pass
+                        })
+                    })
+                },
                 |key, range, override_material| {
                     let mesh = sources
                         .source(key.mesh)
