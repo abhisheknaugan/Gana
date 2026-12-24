@@ -1,4 +1,4 @@
-use crate::{CollisionWorld, TerrainCollision};
+use crate::{CollisionWorld, MeshCollision, TerrainCollision};
 pub use gana_core::Buoyancy;
 use std::collections::BTreeMap;
 
@@ -168,7 +168,7 @@ impl BoxDynamics {
 
     /// Advance atomically. Static colliders must exclude the dynamic bodies.
     pub fn step(&mut self, static_world: &CollisionWorld, dt: f32) -> Result<(), String> {
-        self.step_internal(static_world, None, dt, None)
+        self.step_internal(static_world, None, None, dt, None)
     }
 
     /// Include cached heightfield surfaces in the contact approximation.
@@ -178,7 +178,7 @@ impl BoxDynamics {
         terrain: &TerrainCollision,
         dt: f32,
     ) -> Result<(), String> {
-        self.step_internal(static_world, Some(terrain), dt, None)
+        self.step_internal(static_world, Some(terrain), None, dt, None)
     }
 
     /// Sample water at the bottom center of each buoyant box before integration.
@@ -192,6 +192,7 @@ impl BoxDynamics {
         self.step_internal(
             static_world,
             Some(terrain),
+            None,
             dt,
             Some(&|bottom, top| {
                 let Some(hit) = water(bottom)? else {
@@ -213,13 +214,26 @@ impl BoxDynamics {
         dt: f32,
         water: &dyn Fn(V, V) -> Result<f32, String>,
     ) -> Result<(), String> {
-        self.step_internal(static_world, Some(terrain), dt, Some(water))
+        self.step_internal(static_world, Some(terrain), None, dt, Some(water))
+    }
+
+    /// Advance against the complete static scene and optional water sampling.
+    pub fn step_with_scene(
+        &mut self,
+        static_world: &CollisionWorld,
+        terrain: &TerrainCollision,
+        meshes: &MeshCollision,
+        dt: f32,
+        water: Option<&dyn Fn(V, V) -> Result<f32, String>>,
+    ) -> Result<(), String> {
+        self.step_internal(static_world, Some(terrain), Some(meshes), dt, water)
     }
 
     fn step_internal(
         &mut self,
         static_world: &CollisionWorld,
         terrain: Option<&TerrainCollision>,
+        meshes: Option<&MeshCollision>,
         dt: f32,
         water: Option<&dyn Fn(V, V) -> Result<f32, String>>,
     ) -> Result<(), String> {
@@ -228,7 +242,6 @@ impl BoxDynamics {
         }
         let mut bodies: Vec<_> = self.bodies.values().copied().collect();
         for body in &mut bodies {
-            let old = body.position;
             if let (Some(settings), Some(water)) = (self.buoyancy.get(&body.id), water) {
                 let mut bottom = body.position;
                 bottom[1] -= body.half_extents[1];
@@ -255,15 +268,44 @@ impl BoxDynamics {
                 }
                 let direction = body.velocity.map(|v| v / speed);
                 let distance = speed * remaining;
-                let Some(hit) = static_world.cast_box(
+                let mut hit = static_world.cast_box(
                     body.position,
                     body.half_extents,
                     direction,
                     distance,
                     false,
                     None,
-                )?
-                else {
+                )?;
+                if let Some(terrain) = terrain {
+                    if let Some(ground) = terrain.cast_box(
+                        body.position,
+                        body.half_extents,
+                        direction,
+                        distance,
+                        None,
+                    )? {
+                        if hit.is_none_or(|h| {
+                            (ground.distance, ground.object) < (h.distance, h.object)
+                        }) {
+                            hit = Some(ground);
+                        }
+                    }
+                }
+                if let Some(meshes) = meshes {
+                    if let Some(mesh) = meshes.cast_box(
+                        body.position,
+                        body.half_extents,
+                        direction,
+                        distance,
+                        None,
+                    )? {
+                        if hit.is_none_or(|h| (mesh.distance, mesh.object) < (h.distance, h.object))
+                        {
+                            hit = Some(mesh);
+                        }
+                    }
+                }
+                let Some(hit) = hit else {
                     body.position = add_scaled(body.position, direction, distance);
                     break;
                 };
@@ -271,27 +313,6 @@ impl BoxDynamics {
                 body.position = add_scaled(body.position, direction, travel);
                 remaining = (remaining - travel / speed).max(0.);
                 static_contact(body, hit.normal);
-            }
-            if let Some(terrain) = terrain {
-                let [x, y, z] = body.position;
-                let [hx, hy, hz] = body.half_extents;
-                let ceiling = old[1] + hy + 0.01;
-                let floor = y - hy - 0.001;
-                let samples = [
-                    (x, z),
-                    (x - hx, z - hz),
-                    (x - hx, z + hz),
-                    (x + hx, z - hz),
-                    (x + hx, z + hz),
-                ];
-                let contact = samples
-                    .into_iter()
-                    .filter_map(|(sx, sz)| terrain.surface(sx, sz, ceiling, floor))
-                    .max_by(|a, b| a.0.total_cmp(&b.0));
-                if let Some((height, normal)) = contact {
-                    body.position[1] = height + hy + 0.001;
-                    static_contact(body, normal);
-                }
             }
         }
         // Build candidate pairs with a sweep along X, then solve in stable ID order.
@@ -468,6 +489,38 @@ mod tests {
         assert!((b.velocity[0] - a.velocity[0]).abs() < 0.001);
         dynamics.remove(1);
         assert!(dynamics.remove_distance_joint(1, 2).is_none());
+    }
+
+    #[test]
+    fn fast_box_cannot_cross_a_terrain_ridge() {
+        use gana_core::{HeightField, MeshAsset, TerrainAsset};
+        let heights = (0..25).map(|i| if i % 5 == 2 { 3. } else { 0. }).collect();
+        let field = HeightField::new(5, 5, 1., heights).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Ridge".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Ridge".into(),
+            transform: Transform::default(),
+        });
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let mut dynamics = BoxDynamics::default();
+        dynamics.set_gravity([0.; 3]).unwrap();
+        let mut fast = body(2, [-2., 2., 0.], [80., 0., 0.]);
+        fast.friction = 0.;
+        dynamics.insert(fast).unwrap();
+        dynamics
+            .step_with_terrain(&CollisionWorld::default(), &terrain, 0.05)
+            .unwrap();
+        let result = dynamics.body(2).unwrap();
+        assert!(result.position[0] < 1., "{result:?}");
+        assert!(result.velocity[1] > 0., "{result:?}");
     }
 
     #[test]

@@ -487,6 +487,53 @@ impl PlaySession {
         Ok(best)
     }
 
+    /// Sweep against boxes, registered static meshes and terrain.
+    pub fn boxcast_scene(
+        &self,
+        center: [f32; 3],
+        half: [f32; 3],
+        direction: [f32; 3],
+        distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Option<crate::BoxCastHit>, String> {
+        let mut best = self
+            .mesh_collision
+            .cast_box(center, half, direction, distance, exclude)?;
+        let mut consider = |hit: Option<crate::BoxCastHit>| {
+            if let Some(hit) = hit {
+                if best.is_none_or(|old| (hit.distance, hit.object) < (old.distance, old.object)) {
+                    best = Some(hit);
+                }
+            }
+        };
+        if let Some(world) = &self.colliders {
+            consider(world.cast_box(
+                center,
+                half,
+                direction,
+                distance,
+                include_triggers,
+                exclude,
+            )?);
+        }
+        if let Some(bodies) = &self.dynamics {
+            consider(CollisionWorld::dynamic_queries(bodies).cast_box(
+                center,
+                half,
+                direction,
+                distance,
+                include_triggers,
+                exclude,
+            )?);
+        }
+        consider(
+            self.terrain
+                .cast_box(center, half, direction, distance, exclude)?,
+        );
+        Ok(best)
+    }
+
     /// Sweep against boxes and registered static meshes. Terrain is queried separately.
     /// Initial box or mesh surface penetration returns distance zero.
     pub fn spherecast_colliders(
@@ -929,7 +976,7 @@ impl PlaySession {
             .as_ref()
             .ok_or("Missing static collision world")?;
         if !dynamics.has_buoyancy() {
-            return dynamics.step_with_terrain(world, &self.terrain, dt);
+            return dynamics.step_with_scene(world, &self.terrain, &self.mesh_collision, dt, None);
         }
         // Dynamic water is a leaf root. Sample its position at the start of this tick.
         let live_index = if self.water_index.is_none() {
@@ -948,9 +995,15 @@ impl PlaySession {
             .as_ref()
             .or(live_index.as_ref())
             .ok_or("Missing water index")?;
-        dynamics.step_with_water_segments(world, &self.terrain, dt, &|bottom, top| {
-            index.submerged_fraction(bottom, top, water_seconds, &self.water_waves)
-        })
+        dynamics.step_with_scene(
+            world,
+            &self.terrain,
+            &self.mesh_collision,
+            dt,
+            Some(&|bottom, top| {
+                index.submerged_fraction(bottom, top, water_seconds, &self.water_waves)
+            }),
+        )
     }
 
     pub fn input(&mut self) -> &mut InputMap {
@@ -2969,6 +3022,63 @@ mod tests {
             ]
         );
         assert!(play.drain_trigger_events().is_empty());
+    }
+
+    #[test]
+    fn dynamic_boxes_and_scene_sweeps_use_registered_meshes() {
+        use gana_core::{BoxBody, Mesh, MeshAsset, SceneObject, Transform};
+        let mut scene = Scene::default();
+        let floor = Mesh::new(
+            vec![
+                [-10., 0., -10.],
+                [-10., 0., 10.],
+                [10., 0., -10.],
+                [10., 0., 10.],
+            ],
+            vec![[0, 1, 2], [2, 1, 3]],
+        )
+        .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Floor".into(), floor).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Floor".into(),
+            transform: Transform::default(),
+        });
+        scene.objects.push(SceneObject {
+            id: 2,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Box".into(),
+            transform: Transform {
+                position: [0., 4., 0.],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 2,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        });
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [10., 5., 10.], &scene.box_colliders).unwrap();
+        play.set_mesh_colliders(&[1]).unwrap();
+        let hit = play
+            .boxcast_scene([0., 2., 0.], [0.25; 3], [0., -1., 0.], 5., false, Some(2))
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.object, 1);
+        assert!((hit.distance - 1.75).abs() < 0.001);
+        for _ in 0..120 {
+            play.advance(1. / 60.).unwrap();
+        }
+        assert!((play.scene().objects[1].transform.position[1] - 0.5).abs() < 0.01);
     }
 
     #[test]

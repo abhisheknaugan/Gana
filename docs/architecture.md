@@ -1714,3 +1714,11 @@ SceneTerrain prepares transformed terrain objects with a shared new-chunk budget
 Run `cargo run --release -p gana_core --example terrain_stream_bench` for a synthetic CPU benchmark. Results do not measure GPU rendering or disk streaming.
 
 SceneTerrain::invalidate can merge edited sample bounds before the next preparation. The caller must include every changed height sample and flag surface changes for full material refresh. Existing affected chunks rebuild even with a zero new-chunk budget. Unannounced storage changes rebuild the object cache for safety.
+
+## Box sweeps against triangle surfaces
+
+The runtime sweeps world-axis-aligned boxes against terrain and registered static mesh triangles using separating axes. Terrain queries clip candidate cells to swept rows and mesh queries traverse a shared bounds hierarchy. A parallel grazing test avoids false edge contacts when a box slides across a flat surface. The play session combines box, mesh and terrain hits, and translating dynamic boxes use the nearest hit during each movement step.
+
+These queries use two-sided surfaces. Initial overlap is reported only for motion into the shallowest contact axis. The solver does not yet support rotating rigid bodies or general convex shapes, and its dynamic pairs remain discrete. Terrain and mesh collision data are cached at registration time.
+
+A local Windows release benchmark on a flat 257 by 257 heightfield measured about 0.001 ms per vertical box sweep over 1,000 queries and 0.093 ms per long diagonal sweep over 20 queries. These synthetic measurements cover the query only and do not establish a frame-time budget. Run `cargo test -p gana_runtime --release --lib terrain_box_cast_benchmark -- --ignored --nocapture` to repeat the measurement.

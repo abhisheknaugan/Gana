@@ -2589,6 +2589,31 @@
             "evidence": "crates/gana_runtime/src/terrain_collision.rs#cached_surface_matches_world_raycast_on_transformed_terrain"
           },
           {
+            "name": "Sweep axis-aligned boxes against transformed terrain triangles",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#box_cast_terrain_faces_edges_and_initial_motion"
+          },
+          {
+            "name": "Verify terrain box sweeps against transformed mesh sweeps",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#box_cast_terrain_matches_transformed_mesh_sweeps"
+          },
+          {
+            "name": "Prevent fast boxes crossing terrain ridges",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#fast_box_cannot_cross_a_terrain_ridge"
+          },
+          {
+            "name": "Resolve dynamic boxes against registered static meshes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#dynamic_boxes_and_scene_sweeps_use_registered_meshes"
+          },
+          {
+            "name": "Combine box sweeps across scene collision sources",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#boxcast_scene"
+          },
+          {
             "name": "Support general rigid body terrain contacts",
             "status": "todo"
           },

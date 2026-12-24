@@ -511,3 +511,5 @@ An optional shared worker pool can prefetch fine texture mips without blocking t
 Screen-error terrain LOD is connected to the chunk cache and runtime world preparation. New chunk loads are budgeted and terrain is submitted with static geometry through the shared OpenGL renderer. Terrain data remains embedded in the scene, and existing chunk rebuilds are not budgeted.
 
 Runtime terrain caches accept explicit local edit bounds for incremental rebuilds. Surface changes refresh all resident chunks.
+
+Box sweeps now cover transformed terrain triangles and registered static meshes. The play session resolves translating boxes against the nearest scene surface. Rotating bodies, general convex contacts and continuous dynamic pairs remain open.
