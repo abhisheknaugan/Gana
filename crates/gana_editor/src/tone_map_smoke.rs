@@ -354,40 +354,61 @@ unsafe fn draw_apis() -> Result<(GlInstanceApi, GlDrawApi, GlTextureApi), String
     Ok((buffers, draw, textures))
 }
 
-/// Exercise runtime mesh upload, instancing, material shading, HDR storage and
-/// the compositor with one indexed triangle on the editor's current context.
+/// Exercise runtime mesh upload, instancing, multiple material textures, HDR
+/// storage and the compositor on the editor's current context.
 unsafe fn mesh_to_hdr_smoke(
     target: &GlHdrTarget,
     mapper: &GlToneMapper,
     material_api: GlMaterialApi,
     width: i32,
     height: i32,
-) -> Result<[u8; 4], String> {
+) -> Result<([u8; 4], [u8; 4]), String> {
     let (buffer_api, draw_api, texture_api) = unsafe { draw_apis()? };
     let material_program = unsafe { GlMaterialProgram::new(material_api)? };
     let mut renderer =
         unsafe { GlSceneRenderer::new(buffer_api, draw_api, 1024 * 1024, 1024 * 1024)? };
     let mut textures = unsafe { GlTextureDevice::new(texture_api, 1024 * 1024) };
-    let material = Material {
+    let red_material = Material {
         base_color: [0.5, 0.2, 0.1, 1.0],
         emissive: [0.8, 0.05, 0.02],
         ..Material::default()
     };
+    let green_material = Material {
+        base_color: [0.1, 0.5, 0.2, 1.0],
+        emissive: [0.02, 0.8, 0.05],
+        ..Material::default()
+    };
     let mesh = Mesh::new(
-        vec![[-0.8, -0.8, 0.0], [0.8, -0.8, 0.0], [0.0, 0.8, 0.0]],
-        vec![[0, 1, 2]],
+        vec![
+            [-0.95, -0.8, 0.0],
+            [-0.05, -0.8, 0.0],
+            [-0.5, 0.8, 0.0],
+            [0.05, -0.8, 0.0],
+            [0.95, -0.8, 0.0],
+            [0.5, 0.8, 0.0],
+        ],
+        vec![[0, 1, 2], [3, 4, 5]],
     )?
-    .with_materials(vec![material], vec![0])?;
+    .with_materials(vec![red_material, green_material], vec![0, 1])?;
     let mesh = mesh
         .with_textures(
-            vec![[0.0, 0.0]; 3],
-            vec![Texture::new(1, 1, vec![128, 255, 255, 255])?],
-            vec![None],
+            vec![[0.0, 0.0]; 6],
+            vec![
+                Texture::new(1, 1, vec![128, 255, 255, 255])?,
+                Texture::new(1, 1, vec![255, 128, 255, 255])?,
+            ],
+            vec![None, None],
         )?
-        .with_surface_textures(vec![SurfaceTextures {
-            emissive: Some(0),
-            ..SurfaceTextures::default()
-        }])?;
+        .with_surface_textures(vec![
+            SurfaceTextures {
+                emissive: Some(0),
+                ..SurfaceTextures::default()
+            },
+            SurfaceTextures {
+                emissive: Some(1),
+                ..SurfaceTextures::default()
+            },
+        ])?;
     let mut scene = Scene::default();
     let mesh_id = scene.add_asset(MeshAsset::new("smoke triangle".into(), mesh)?)?;
     for (id, position, scale) in [
@@ -434,7 +455,7 @@ unsafe fn mesh_to_hdr_smoke(
     }
     let rendered = renderer.render(&scene, &batches, &mut textures, &material_program, &frame)?;
     let stats = rendered.draws;
-    if stats.draw_calls != 1 || stats.submitted_instances != 3 || stats.triangles != 3 {
+    if stats.draw_calls != 2 || stats.submitted_instances != 6 || stats.triangles != 6 {
         return Err(format!(
             "Runtime mesh draw statistics were unexpected: {stats:?}"
         ));
@@ -457,34 +478,101 @@ unsafe fn mesh_to_hdr_smoke(
     }
     mapper.composite(target, ToneMapper::new(0.0)?, true)?;
     unsafe { glFinish() };
-    let mut pixel = [0_u8; 4];
+    let mut left_pixel = [0_u8; 4];
+    let mut right_pixel = [0_u8; 4];
     unsafe {
         glReadPixels(
-            width / 2,
+            width * 3 / 10,
             height / 2,
             1,
             1,
             0x1908,
             0x1401,
-            pixel.as_mut_ptr().cast(),
+            left_pixel.as_mut_ptr().cast(),
+        );
+        glReadPixels(
+            width * 7 / 10,
+            height / 2,
+            1,
+            1,
+            0x1908,
+            0x1401,
+            right_pixel.as_mut_ptr().cast(),
         );
     }
     let red_texel = 128.0_f32 / 255.0;
-    let red_linear = ((red_texel + 0.055) / 1.055).powf(2.4);
-    let expected = ToneMapper::new(0.0)?.map_srgb([0.8 * red_linear, 0.05, 0.02])?;
-    if pixel[..3]
-        .iter()
-        .zip(expected)
-        .any(|(actual, reference)| actual.abs_diff(expected_byte(reference)) > 4)
-        || pixel[3] != 255
+    let texel_linear = ((red_texel + 0.055) / 1.055).powf(2.4);
+    let tone = ToneMapper::new(0.0)?;
+    let expected_left = tone.map_srgb([0.8 * texel_linear, 0.05, 0.02])?;
+    let expected_right = tone.map_srgb([0.02, 0.8 * texel_linear, 0.05])?;
+    let matches = |pixel: &[u8; 4], expected: [f32; 3]| {
+        pixel[..3]
+            .iter()
+            .zip(expected)
+            .all(|(actual, reference)| actual.abs_diff(expected_byte(reference)) <= 4)
+            && pixel[3] == 255
+    };
+    if !matches(&left_pixel, expected_left) || !matches(&right_pixel, expected_right) {
+        return Err(format!(
+            "Runtime multi-material pixels {left_pixel:?} / {right_pixel:?} differ from CPU references {expected_left:?} / {expected_right:?}"
+        ));
+    }
+
+    target.begin()?;
+    unsafe {
+        let clear = [0.0_f32; 4];
+        let clear_buffer: unsafe extern "system" fn(u32, i32, *const f32) =
+            load(b"glClearBufferfv\0")?;
+        clear_buffer(0x1800, 0, clear.as_ptr());
+    }
+    let cached = renderer.render(&scene, &batches, &mut textures, &material_program, &frame)?;
+    target.end([width as u32, height as u32])?;
+    mapper.composite(target, tone, true)?;
+    unsafe { glFinish() };
+    let mut repeated_left = [0_u8; 4];
+    let mut repeated_right = [0_u8; 4];
+    unsafe {
+        glReadPixels(
+            width * 3 / 10,
+            height / 2,
+            1,
+            1,
+            0x1908,
+            0x1401,
+            repeated_left.as_mut_ptr().cast(),
+        );
+        glReadPixels(
+            width * 7 / 10,
+            height / 2,
+            1,
+            1,
+            0x1908,
+            0x1401,
+            repeated_right.as_mut_ptr().cast(),
+        );
+    }
+    if cached.meshes.uploaded != 0
+        || cached.meshes.reused != 1
+        || cached.memory.resident_meshes != 1
+        || textures.bytes() != 8
+        || repeated_left != left_pixel
+        || repeated_right != right_pixel
     {
         return Err(format!(
-            "Runtime mesh-to-HDR pixel {pixel:?} differs from material reference {expected:?}"
+            "Runtime scene cache/repeat rendering changed: {cached:?}"
         ));
     }
     renderer.release()?;
-    println!("Runtime indexed scene batch -> HDR -> tone-map -- center pixel {pixel:?}, {stats:?}");
-    Ok(pixel)
+    if renderer.memory().mesh_bytes != 0
+        || renderer.memory().instance_bytes != 0
+        || renderer.memory().resident_meshes != 0
+    {
+        return Err("Runtime scene renderer did not release its GPU resources".into());
+    }
+    println!(
+        "Runtime indexed scene batch -> HDR -> tone-map -- left {left_pixel:?}, right {right_pixel:?}, repeated cache frame {cached:?}"
+    );
+    Ok((left_pixel, right_pixel))
 }
 
 fn expected_byte(value: f32) -> u8 {

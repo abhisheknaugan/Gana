@@ -25,8 +25,11 @@ class ProjectTests(unittest.TestCase):
                 for relative, content in expected.items():
                     self.assertEqual((destination / relative).read_text(encoding="utf-8"), content)
                 cargo = tomllib.loads(expected["Cargo.toml"])
-                self.assertEqual(Path(cargo["dependencies"]["gana_runtime"]["path"]),
-                                 engine / "crates/gana_runtime")
+                self.assertTrue(
+                    Path(cargo["dependencies"]["gana_runtime"]["path"]).samefile(
+                        engine / "crates/gana_runtime"
+                    )
+                )
 
     def test_failed_write_cleans_only_new_project(self):
         engine = Path(__file__).resolve().parents[1]
