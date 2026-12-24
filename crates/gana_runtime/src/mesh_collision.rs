@@ -1,5 +1,7 @@
 //! Static triangle mesh ray queries with shared local-space bounds hierarchies.
-use crate::collision::{closest_triangle, sweep_box_triangle, sweep_triangle, unit};
+use crate::collision::{
+    box_triangle_overlap, closest_triangle, sweep_box_triangle, sweep_triangle, unit,
+};
 use crate::{BoxCastHit, ColliderHit, SphereCastHit};
 use gana_core::{Affine, Scene};
 use std::{collections::HashMap, sync::Arc};
@@ -69,6 +71,41 @@ struct SphereQuery {
 }
 
 impl Tree {
+    fn visit_box_triangles(
+        &self,
+        instance: &Instance,
+        origin: V,
+        half: V,
+        direction: V,
+        max: f32,
+        mut visit: impl FnMut([V; 3]),
+    ) {
+        let local_origin = instance.inverse.point(origin);
+        let local_direction = instance.inverse.vector(direction);
+        let axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(|v| instance.inverse.vector(v));
+        let expansion: V =
+            std::array::from_fn(|i| (0..3).map(|k| axes[k][i].abs() * half[k]).sum());
+        let mut stack = vec![0];
+        while let Some(i) = stack.pop() {
+            let node = &self.nodes[i];
+            let bounds = [
+                sub(node.bounds[0], expansion),
+                std::array::from_fn(|i| node.bounds[1][i] + expansion[i]),
+            ];
+            if !ray_box(bounds, local_origin, local_direction, max) {
+                continue;
+            }
+            if let Some([left, right]) = node.children {
+                stack.push(right);
+                stack.push(left);
+            } else {
+                for triangle in &self.triangles[node.range.clone()] {
+                    visit(triangle.points.map(|p| instance.world.point(p)));
+                }
+            }
+        }
+    }
+
     fn box_sweep(
         &self,
         instance: &Instance,
@@ -77,47 +114,16 @@ impl Tree {
         direction: V,
         max: f32,
     ) -> Option<(f32, V)> {
-        let local_origin = instance.inverse.point(origin);
-        let local_direction = instance.inverse.vector(direction);
-        let axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(|v| instance.inverse.vector(v));
-        let expansion: V =
-            std::array::from_fn(|i| (0..3).map(|k| axes[k][i].abs() * half[k]).sum());
         let mut best: Option<(f32, V)> = None;
-        let mut stack = vec![0];
-        while let Some(i) = stack.pop() {
-            let node = &self.nodes[i];
-            let bounds = [
-                sub(node.bounds[0], expansion),
-                std::array::from_fn(|i| node.bounds[1][i] + expansion[i]),
-            ];
-            if !ray_box(
-                bounds,
-                local_origin,
-                local_direction,
-                best.map_or(max, |h| h.0),
-            ) {
-                continue;
-            }
-            if let Some([left, right]) = node.children {
-                stack.push(right);
-                stack.push(left);
-            } else {
-                for triangle in &self.triangles[node.range.clone()] {
-                    let points = triangle.points.map(|p| instance.world.point(p));
-                    if let Some(hit) = sweep_box_triangle(
-                        origin,
-                        half,
-                        direction,
-                        points,
-                        best.map_or(max, |h| h.0),
-                    ) {
-                        if best.is_none_or(|h| hit.0 < h.0) {
-                            best = Some(hit);
-                        }
-                    }
+        self.visit_box_triangles(instance, origin, half, direction, max, |triangle| {
+            if let Some(hit) =
+                sweep_box_triangle(origin, half, direction, triangle, best.map_or(max, |h| h.0))
+            {
+                if best.is_none_or(|h| hit.0 < h.0) {
+                    best = Some(hit);
                 }
             }
-        }
+        });
         best
     }
 
@@ -319,6 +325,42 @@ impl MeshCollision {
             });
         }
         Ok(Self { instances })
+    }
+
+    /// Deepest intersecting triangle surface for a world-aligned box.
+    pub fn overlap_box(
+        &self,
+        center: V,
+        half: V,
+        exclude: Option<u64>,
+    ) -> Result<Option<crate::BoxOverlap>, String> {
+        if !center.iter().all(|v| v.is_finite())
+            || half.iter().any(|v| !(0.001..=1000.).contains(v))
+        {
+            return Err("Invalid mesh box overlap".into());
+        }
+        let mut best: Option<crate::BoxOverlap> = None;
+        for instance in &self.instances {
+            if exclude == Some(instance.object) {
+                continue;
+            }
+            instance
+                .tree
+                .visit_box_triangles(instance, center, half, [0.; 3], 0., |triangle| {
+                    if let Some((depth, normal)) = box_triangle_overlap(center, half, triangle) {
+                        if best.is_none_or(|h| {
+                            depth > h.depth || (depth == h.depth && instance.object < h.object)
+                        }) {
+                            best = Some(crate::BoxOverlap {
+                                object: instance.object,
+                                depth,
+                                normal,
+                            });
+                        }
+                    }
+                });
+        }
+        Ok(best)
     }
 
     /// Sweep a world-axis-aligned box against explicitly registered mesh surfaces.

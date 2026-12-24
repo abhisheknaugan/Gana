@@ -1,4 +1,6 @@
-use crate::collision::{closest_triangle, sweep_box_triangle, sweep_triangle, unit};
+use crate::collision::{
+    box_triangle_overlap, closest_triangle, sweep_box_triangle, sweep_triangle, unit,
+};
 use crate::SphereCastHit;
 use gana_core::{Affine, HeightField, Scene};
 
@@ -44,6 +46,62 @@ impl TerrainCollision {
             return Err("Terrain box cast bounds overflow".into());
         }
         let mut best: Option<crate::BoxCastHit> = None;
+        self.visit_box_triangles(center, half, end, exclude, |object, triangle| {
+            if let Some((distance, normal)) = sweep_box_triangle(
+                center,
+                half,
+                direction,
+                triangle,
+                best.map_or(max, |h| h.distance),
+            ) {
+                if best.is_none_or(|h| (distance, object) < (h.distance, h.object)) {
+                    best = Some(crate::BoxCastHit {
+                        object,
+                        distance,
+                        normal,
+                        center: std::array::from_fn(|i| center[i] + direction[i] * distance),
+                    });
+                }
+            }
+        })?;
+        Ok(best)
+    }
+
+    /// Deepest intersecting triangle surface for a world-aligned box.
+    pub fn overlap_box(
+        &self,
+        center: [f32; 3],
+        half: [f32; 3],
+        exclude: Option<u64>,
+    ) -> Result<Option<crate::BoxOverlap>, String> {
+        if !center.iter().all(|v| v.is_finite())
+            || half.iter().any(|v| !(0.001..=1000.).contains(v))
+        {
+            return Err("Invalid terrain box overlap".into());
+        }
+        let mut best: Option<crate::BoxOverlap> = None;
+        self.visit_box_triangles(center, half, center, exclude, |object, triangle| {
+            if let Some((depth, normal)) = box_triangle_overlap(center, half, triangle) {
+                if best.is_none_or(|h| depth > h.depth || (depth == h.depth && object < h.object)) {
+                    best = Some(crate::BoxOverlap {
+                        object,
+                        depth,
+                        normal,
+                    });
+                }
+            }
+        })?;
+        Ok(best)
+    }
+
+    fn visit_box_triangles(
+        &self,
+        center: [f32; 3],
+        half: [f32; 3],
+        end: [f32; 3],
+        exclude: Option<u64>,
+        mut visit: impl FnMut(u64, [[f32; 3]; 3]),
+    ) -> Result<(), String> {
         for t in &self.terrain {
             if exclude == Some(t.object)
                 || (0..3).any(|i| {
@@ -120,29 +178,12 @@ impl TerrainCollision {
                         vertex(x + 1, z + 1),
                     ];
                     for triangle in [[p, q, r], [r, q, s]] {
-                        if let Some((distance, normal)) = sweep_box_triangle(
-                            center,
-                            half,
-                            direction,
-                            triangle,
-                            best.map_or(max, |h| h.distance),
-                        ) {
-                            if best.is_none_or(|h| (distance, t.object) < (h.distance, h.object)) {
-                                best = Some(crate::BoxCastHit {
-                                    object: t.object,
-                                    distance,
-                                    normal,
-                                    center: std::array::from_fn(|i| {
-                                        center[i] + direction[i] * distance
-                                    }),
-                                });
-                            }
-                        }
+                        visit(t.object, triangle);
                     }
                 }
             }
         }
-        Ok(best)
+        Ok(())
     }
 
     /// Sweep a world-space sphere against heightfield triangle surfaces.
@@ -495,6 +536,41 @@ mod tests {
             transform,
         });
         scene
+    }
+
+    #[test]
+    fn box_overlap_terrain_matches_mesh_and_respects_exclusion() {
+        let scene = collision_scene(
+            HeightField::flat(5, 5, 1., 0.).unwrap(),
+            Transform {
+                position: [1., 2., 3.],
+                scale: [2., 1., 1.],
+                ..Default::default()
+            },
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let mesh = crate::MeshCollision::from_scene(&scene, &[1]).unwrap();
+        let center = [1.2, 2.25, 3.1];
+        let a = terrain
+            .overlap_box(center, [0.5; 3], None)
+            .unwrap()
+            .unwrap();
+        let b = mesh.overlap_box(center, [0.5; 3], None).unwrap().unwrap();
+        assert!((a.depth - 0.25).abs() < 0.001 && (a.depth - b.depth).abs() < 0.001);
+        assert!(a.normal[1] > 0.999 && b.normal[1] > 0.999);
+        assert!(terrain
+            .overlap_box(center, [0.5; 3], Some(1))
+            .unwrap()
+            .is_none());
+        assert!(mesh
+            .overlap_box(center, [0.5; 3], Some(1))
+            .unwrap()
+            .is_none());
+        assert!(terrain
+            .overlap_box([1., 2.5, 3.], [0.5; 3], None)
+            .unwrap()
+            .is_none());
+        assert!(terrain.overlap_box([f32::NAN; 3], [0.5; 3], None).is_err());
     }
 
     #[test]

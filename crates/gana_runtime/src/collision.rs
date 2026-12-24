@@ -48,6 +48,54 @@ fn add_scaled(a: V, b: V, t: f32) -> V {
     std::array::from_fn(|i| a[i] + b[i] * t)
 }
 
+/// Minimum translation to separate a box from a two-sided surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxOverlap {
+    pub object: u64,
+    pub normal: V,
+    pub depth: f32,
+}
+
+pub(crate) fn box_triangle_overlap(center: V, half: V, triangle: [V; 3]) -> Option<(f32, V)> {
+    let basis = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    let edges = std::array::from_fn::<_, 3, _>(|i| sub(triangle[(i + 1) % 3], triangle[i]));
+    let face = cross(edges[0], edges[1]);
+    if dot(face, face) < 1e-20 {
+        return None;
+    }
+    let axes = [face]
+        .into_iter()
+        .chain(basis)
+        .chain(basis.into_iter().flat_map(|a| edges.map(|b| cross(a, b))));
+    let (mut depth, mut normal) = (f32::INFINITY, [0.; 3]);
+    for axis in axes {
+        let length = dot(axis, axis).sqrt();
+        if length < 1e-8 {
+            continue;
+        }
+        let axis = axis.map(|v| v / length);
+        let radius: f32 = (0..3).map(|i| half[i] * axis[i].abs()).sum();
+        let projections = triangle.map(|p| dot(p, axis));
+        let low = projections.into_iter().fold(f32::INFINITY, f32::min) - radius;
+        let high = projections.into_iter().fold(f32::NEG_INFINITY, f32::max) + radius;
+        let offset = dot(center, axis);
+        let (negative, positive) = (offset - low, high - offset);
+        let d = negative.min(positive);
+        if d <= 0. {
+            return None;
+        }
+        if d < depth {
+            depth = d;
+            normal = if negative < positive {
+                axis.map(|v| -v)
+            } else {
+                axis
+            };
+        }
+    }
+    depth.is_finite().then_some((depth, normal))
+}
+
 /// Sweep a world-axis-aligned box against a triangle using separating axes.
 /// Contacts at the start are reported only when motion points into the surface.
 pub(crate) fn sweep_box_triangle(
@@ -681,6 +729,63 @@ impl CollisionWorld {
     }
 
     /// Sweep a world-axis-aligned box against the transformed static boxes.
+    /// Find the deepest penetration against non-trigger transformed boxes.
+    pub fn overlap_box(
+        &self,
+        center: V,
+        half: V,
+        exclude: Option<u64>,
+    ) -> Result<Option<BoxOverlap>, String> {
+        if !center.iter().all(|v| v.is_finite())
+            || half.iter().any(|v| !(0.001..=1000.).contains(v))
+        {
+            return Err("Invalid box overlap".into());
+        }
+        let basis = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        let bounds = Self::sweep_bounds(center, half, [0.; 3], 0.);
+        let mut best: Option<BoxOverlap> = None;
+        for shape in self.candidates(bounds) {
+            if shape.spec.trigger || exclude == Some(shape.spec.object) {
+                continue;
+            }
+            let e = shape.edges;
+            let faces = [cross(e[1], e[2]), cross(e[2], e[0]), cross(e[0], e[1])];
+            let axes = basis
+                .into_iter()
+                .chain(faces)
+                .chain(basis.into_iter().flat_map(|a| e.map(|b| cross(a, b))));
+            let delta = sub(center, shape.world.translation);
+            let (mut depth, mut normal) = (f32::INFINITY, [0.; 3]);
+            for axis in axes {
+                let length = dot(axis, axis).sqrt();
+                if length < 1e-8 {
+                    continue;
+                }
+                let axis = axis.map(|v| v / length);
+                let radius: f32 = (0..3).map(|i| half[i] * axis[i].abs()).sum::<f32>()
+                    + e.into_iter().map(|v| dot(v, axis).abs()).sum::<f32>();
+                let offset = dot(delta, axis);
+                let penetration = radius - offset.abs();
+                if penetration < depth {
+                    depth = penetration;
+                    normal = if offset < 0. { axis.map(|v| -v) } else { axis };
+                }
+            }
+            if depth > 0.
+                && best.is_none_or(|h| {
+                    depth > h.depth || (depth == h.depth && shape.spec.object < h.object)
+                })
+            {
+                best = Some(BoxOverlap {
+                    object: shape.spec.object,
+                    depth,
+                    normal,
+                });
+            }
+        }
+        Ok(best)
+    }
+
     pub fn cast_box(
         &self,
         center: V,
@@ -945,6 +1050,43 @@ mod tests {
         );
         assert!(world.sync(&scene, &[specs[0], specs[0]]).is_err());
         assert!(world.raycast([0.; 3], [0.; 3], 1., true, None).is_err());
+    }
+
+    #[test]
+    fn box_overlap_respects_rotated_boxes_triggers_and_exclusion() {
+        let mut scene = scene();
+        scene.objects[0].transform.rotation[1] = 45.;
+        let mut world = CollisionWorld::default();
+        world
+            .sync(
+                &scene,
+                &[
+                    BoxCollider {
+                        object: 1,
+                        half_extents: [1.; 3],
+                        trigger: false,
+                        body: None,
+                    },
+                    BoxCollider {
+                        object: 2,
+                        half_extents: [1.; 3],
+                        trigger: true,
+                        body: None,
+                    },
+                ],
+            )
+            .unwrap();
+        let hit = world
+            .overlap_box([0., 1.25, 0.], [0.5; 3], None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.object, 1);
+        assert!((hit.depth - 0.25).abs() < 0.001 && hit.normal[1] > 0.999);
+        assert!(world
+            .overlap_box([0., 1.25, 0.], [0.5; 3], Some(1))
+            .unwrap()
+            .is_none());
+        assert!(world.overlap_box([0.; 3], [f32::NAN; 3], None).is_err());
     }
 
     #[test]

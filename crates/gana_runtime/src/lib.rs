@@ -163,7 +163,7 @@ pub use character_take_player::{
 pub use cinematic::{CameraInterpolation, CameraKey, CameraSequence, CinematicPose};
 pub use clock::{FixedClock, StepPlan};
 pub use collision::{
-    BoxCastHit, BoxCollider, ColliderHit, CollisionWorld, SphereCastHit, TriggerEvent,
+    BoxCastHit, BoxCollider, BoxOverlap, ColliderHit, CollisionWorld, SphereCastHit, TriggerEvent,
 };
 pub use crash_report::{install_crash_report_hook, write_crash_report};
 pub use diagnostics::{Diagnostic, DiagnosticLog, Severity};
