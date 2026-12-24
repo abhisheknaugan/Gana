@@ -1,5 +1,5 @@
 use crate::MeshLodSelector;
-use gana_core::{Affine, Material, Scene, Transform, VegetationInstance};
+use gana_core::{Affine, Material, Mesh, Scene, Transform, VegetationInstance};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -251,6 +251,35 @@ impl RenderBatcher {
         visible: impl Fn(u64) -> bool,
         max_instances: usize,
     ) -> Result<Vec<RenderBatch>, String> {
+        self.build_filtered(scene, camera, visible, max_instances, |_, _| true)
+    }
+
+    /// Build static mesh batches after conservative culling against a caller's
+    /// OpenGL view frustum. Bounds come from the LOD selected for this frame.
+    pub fn build_in_frustum(
+        &mut self,
+        scene: &Scene,
+        camera: [f32; 3],
+        frustum: &crate::ViewFrustum,
+        max_instances: usize,
+    ) -> Result<Vec<RenderBatch>, String> {
+        self.build_filtered(
+            scene,
+            camera,
+            |_| true,
+            max_instances,
+            |mesh, world| frustum.intersects_bounds(mesh.bounds(), world),
+        )
+    }
+
+    fn build_filtered(
+        &mut self,
+        scene: &Scene,
+        camera: [f32; 3],
+        visible: impl Fn(u64) -> bool,
+        max_instances: usize,
+        mut bounds_visible: impl FnMut(&Mesh, Affine) -> bool,
+    ) -> Result<Vec<RenderBatch>, String> {
         if max_instances == 0 || !camera.iter().all(|v| v.is_finite()) {
             return Err("Invalid render batch settings".into());
         }
@@ -264,8 +293,9 @@ impl RenderBatcher {
             let Some(mesh) = self.lod.select(scene, object, world, camera) else {
                 continue;
             };
-            if scene.asset(mesh).is_none() {
-                return Err("Missing render batch mesh".into());
+            let asset = scene.asset(mesh).ok_or("Missing render batch mesh")?;
+            if !bounds_visible(&asset.mesh, world) {
+                continue;
             }
             if let Some(material) = object.material {
                 material.validate()?;

@@ -1547,6 +1547,11 @@
             "evidence": "crates/gana_editor/src/math.rs#transformed_boxes_never_reject_corner_visible_bounds"
           },
           {
+            "name": "Cull runtime static mesh batches against the view frustum",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/view_frustum.rs#render_batcher_culls_selected_static_mesh_bounds"
+          },
+          {
             "name": "Cache and refit a viewport bounds hierarchy",
             "status": "done",
             "evidence": "crates/gana_editor/src/visibility.rs#hierarchy_keeps_all_visible_objects_and_invalidates_on_move"

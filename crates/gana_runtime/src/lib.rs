@@ -110,6 +110,7 @@ mod ui;
 mod ui_io;
 mod vegetation_render;
 mod vegetation_stream;
+mod view_frustum;
 mod virtual_texture;
 mod waypoints;
 mod world_change_audit;
@@ -285,6 +286,7 @@ pub use vegetation_render::{VegetationRenderCache, VegetationRenderFrame};
 pub use vegetation_stream::{
     VegetationStream, VegetationStreamMetrics, VegetationTerrainEdit, VegetationUpdate,
 };
+pub use view_frustum::ViewFrustum;
 pub use virtual_texture::{PageInstall, TexturePage, VirtualTextureCache, VirtualTextureInfo};
 pub use waypoints::{
     RouteCheckpoint, RouteGoal, RouteMode, RouteTransition, Waypoint, WaypointRoute,

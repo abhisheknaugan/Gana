@@ -6,7 +6,7 @@ use gana_core::{
 use gana_runtime::{
     GlDrawApi, GlHdrTarget, GlHdrTargetApi, GlInstanceApi, GlMaterialApi, GlMaterialProgram,
     GlSceneRenderer, GlTextureApi, GlTextureDevice, GlToneMapApi, GlToneMapper, MaterialFrame,
-    RenderBatcher, ToneMapper,
+    RenderBatcher, ToneMapper, ViewFrustum,
 };
 use std::ffi::c_void;
 
@@ -415,6 +415,7 @@ unsafe fn mesh_to_hdr_smoke(
         (1, [0.0, 0.0, 0.0], 1.0),
         (2, [-0.82, 0.0, 0.0], 0.3),
         (3, [0.82, 0.0, 0.0], 0.3),
+        (4, [4.0, 0.0, 0.0], 1.0),
     ] {
         scene.objects.push(SceneObject {
             id,
@@ -429,7 +430,11 @@ unsafe fn mesh_to_hdr_smoke(
             },
         });
     }
-    let batches = RenderBatcher::default().build(&scene, [0.0, 0.0, 2.0], |_| true, 128)?;
+    let frustum = ViewFrustum::from_view_projection([
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ])?;
+    let batches =
+        RenderBatcher::default().build_in_frustum(&scene, [0.0, 0.0, 2.0], &frustum, 128)?;
     let frame = MaterialFrame {
         view_projection: [
             1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
