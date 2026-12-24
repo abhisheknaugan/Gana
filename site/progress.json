@@ -809,7 +809,28 @@
           },
           {
             "name": "Broader texture format support",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_or_oversized_images"
+          },
+          {
+            "name": "Decode TGA origins, palettes and RLE",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tga.rs#decodes_rle_grayscale_and_palette_indices"
+          },
+          {
+            "name": "Decode BMP rows, palettes and bitfields",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/bmp.rs#decodes_palette_and_bitfield_channels"
+          },
+          {
+            "name": "Import mixed texture formats through OBJ materials and cache",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#mixed_texture_formats_round_trip_and_invalidate_obj_cache"
+          },
+          {
+            "name": "Validate glTF JPEG sources and MIME types",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#gltf_jpeg_sources_and_mime_validation"
           }
         ]
       },

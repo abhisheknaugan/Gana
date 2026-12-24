@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/gana_core", "crates/gana_assets", "crates/gana_editor", "crates/gana_runtime", "crates/gana_plugin_api", "crates/gana_plugins", "crates/gana_example_plugin"]
-exclude = ["vendor/json", "vendor/miniz_oxide", "vendor/adler2"]
+exclude = ["vendor/json", "vendor/miniz_oxide", "vendor/adler2", "vendor/jpeg-decoder"]
 resolver = "2"
 
 [workspace.package]

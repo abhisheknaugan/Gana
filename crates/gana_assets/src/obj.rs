@@ -1,7 +1,7 @@
 //! Bounded Wavefront OBJ static mesh import with a subset of MTL materials.
 use super::{
-    digest, png, read_file, source_name, DependencyInspection, ImportNotice, MAX_FILE,
-    MAX_TRIANGLES, MAX_VERTICES,
+    decode_texture, digest, read_file, source_name, texture_format, DependencyInspection,
+    ImportNotice, MAX_FILE, MAX_TRIANGLES, MAX_VERTICES,
 };
 use gana_core::{Material, Mesh, MeshAsset, NormalTexture, SurfaceTextures, Texture};
 use std::collections::{BTreeMap, HashMap};
@@ -448,16 +448,13 @@ impl ObjMaterials {
             return Err("MTL texture options are unsupported".into());
         }
         let image = child_name(library, arg)?;
-        if !Path::new(&image)
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
-        {
-            return Err("Only PNG MTL textures are supported".into());
+        if texture_format(Path::new(&image)).is_none() {
+            return Err("MTL textures must be PNG, JPEG, TGA or BMP".into());
         }
         if let Some(&id) = self.texture_ids.get(&image) {
             return Ok(id);
         }
-        let texture = png::decode(&files.read(&image, MAX_FILE)?)?;
+        let texture = decode_texture(Path::new(&image), &files.read(&image, 8 * 1024 * 1024)?)?;
         if self
             .textures
             .iter()
@@ -524,11 +521,8 @@ impl ObjMaterials {
                             return Err("MTL texture options are unsupported".into());
                         }
                         let name = child_name(library, arg)?;
-                        if !Path::new(&name)
-                            .extension()
-                            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
-                        {
-                            return Err("Only PNG MTL textures are supported".into());
+                        if texture_format(Path::new(&name)).is_none() {
+                            return Err("MTL textures must be PNG, JPEG, TGA or BMP".into());
                         }
                         if op == "map_Pr" {
                             self.pbr[i].roughness = Some(name);
@@ -571,7 +565,9 @@ impl ObjMaterials {
             }
             let read = |name: &Option<String>| -> Result<Option<Texture>, String> {
                 name.as_ref()
-                    .map(|name| png::decode(&files.read(name, MAX_FILE)?))
+                    .map(|name| {
+                        decode_texture(Path::new(name), &files.read(name, 8 * 1024 * 1024)?)
+                    })
                     .transpose()
             };
             let rough = read(&maps.roughness)?;
@@ -613,7 +609,7 @@ impl ObjMaterials {
     }
 }
 
-/// Import static OBJ polygons, explicit normals, UVs and supported MTL factors/PNG maps.
+/// Import static OBJ polygons, explicit normals, UVs and supported MTL texture maps.
 pub fn import_obj(path: &Path) -> Result<MeshAsset, String> {
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let bytes = read_file(path, MAX_FILE)?;
@@ -1030,6 +1026,70 @@ mod tests {
         );
         dir.write(&source.replace("f 1/1 2/2 3/3", "f 1 2 3"));
         assert!(import_obj(&path).is_err());
+    }
+
+    #[test]
+    fn mixed_texture_formats_round_trip_and_invalidate_obj_cache() {
+        use super::super::{import_obj_cached, import_terrain_texture, import_texture, CacheState};
+        let dir = Temp::new();
+        let mut tga = vec![0; 18];
+        tga[2] = 2;
+        tga[12] = 1;
+        tga[14] = 1;
+        tga[16] = 24;
+        tga[17] = 0x20;
+        tga.extend_from_slice(&[30, 20, 10]);
+        let mut bmp = vec![0; 54];
+        bmp[..2].copy_from_slice(b"BM");
+        bmp[2..6].copy_from_slice(&58u32.to_le_bytes());
+        bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
+        bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+        bmp[18..22].copy_from_slice(&1u32.to_le_bytes());
+        bmp[22..26].copy_from_slice(&1u32.to_le_bytes());
+        bmp[26..28].copy_from_slice(&1u16.to_le_bytes());
+        bmp[28..30].copy_from_slice(&24u16.to_le_bytes());
+        bmp.extend_from_slice(&[90, 80, 70, 0]);
+        std::fs::write(dir.0.join("color.TGA"), &tga).unwrap();
+        std::fs::write(dir.0.join("data.bmp"), &bmp).unwrap();
+        assert_eq!(
+            import_texture(&dir.0.join("color.TGA")).unwrap().pixels(),
+            &[10, 20, 30, 255]
+        );
+        assert_eq!(
+            import_terrain_texture(&dir.0.join("data.bmp"))
+                .unwrap()
+                .pixels(),
+            &[70, 80, 90, 255]
+        );
+        assert!(import_texture(&dir.0.join("color.unknown")).is_err());
+        std::fs::write(
+            dir.0.join("model.mtl"),
+            "newmtl Paint\nmap_Kd color.TGA\nmap_Ke color.TGA\nnorm data.bmp\nmap_Pr color.TGA\nmap_Pm data.bmp\n",
+        ).unwrap();
+        let path = dir.write("mtllib model.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Paint\nf 1/1 2/2 3/3\n");
+        let cache = dir.0.join("cache");
+        let built = import_obj_cached(&path, &cache).unwrap();
+        assert_eq!(built.state, CacheState::Built);
+        let mesh = &built.asset.mesh;
+        let packed = mesh.metallic_roughness_textures()[1].unwrap() as usize;
+        assert_eq!(mesh.textures()[packed].pixels(), &[255, 10, 70, 255]);
+        assert_eq!(
+            import_obj_cached(&path, &cache).unwrap().state,
+            CacheState::Hit
+        );
+        assert_eq!(inspect_obj_dependencies(&path).unwrap().len(), 3);
+        let mut scene = gana_core::Scene::default();
+        scene.add_asset(built.asset).unwrap();
+        assert_eq!(
+            gana_core::scene_io::decode(&gana_core::scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
+        tga[20] = 55;
+        std::fs::write(dir.0.join("color.TGA"), tga).unwrap();
+        assert_eq!(
+            import_obj_cached(&path, &cache).unwrap().state,
+            CacheState::Built
+        );
     }
 
     #[test]

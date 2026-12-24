@@ -1,6 +1,95 @@
 use super::*;
 
 #[test]
+fn gltf_jpeg_sources_and_mime_validation() {
+    let jpeg = include_bytes!("../../../examples/assets/texture-test.jpg");
+    let mut doc =
+        json::parse(r#"{"textures":[{"source":0}],"images":[{"uri":"color.jpg"}]}"#).unwrap();
+    let info = json::parse(r#"{"index":0}"#).unwrap();
+    let mut files = std::collections::BTreeMap::new();
+    files.insert("color.jpg".to_owned(), jpeg.to_vec());
+    let mut geometry = Geometry::default();
+    assert_eq!(
+        texture_info(
+            &doc,
+            &info,
+            &[],
+            SourceFiles::Snapshot(&files),
+            &mut geometry
+        )
+        .unwrap(),
+        Some(0)
+    );
+    assert_eq!(geometry.textures[0].width(), 2);
+
+    doc["images"][0] = json::parse(r#"{"bufferView":0,"mimeType":"image/jpeg"}"#).unwrap();
+    doc["bufferViews"] =
+        json::parse(&format!(r#"[{{"buffer":0,"byteLength":{}}}]"#, jpeg.len())).unwrap();
+    let mut geometry = Geometry::default();
+    assert_eq!(
+        texture_info(
+            &doc,
+            &info,
+            &[jpeg.to_vec()],
+            SourceFiles::Snapshot(&files),
+            &mut geometry
+        )
+        .unwrap(),
+        Some(0)
+    );
+    doc["images"][0]["mimeType"] = "image/png".into();
+    assert!(texture_info(
+        &doc,
+        &info,
+        &[jpeg.to_vec()],
+        SourceFiles::Snapshot(&files),
+        &mut Geometry::default()
+    )
+    .is_err());
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut encoded = String::new();
+    for chunk in jpeg.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        encoded.push(DIGITS[((n >> 18) & 63) as usize] as char);
+        encoded.push(DIGITS[((n >> 12) & 63) as usize] as char);
+        encoded.push(if chunk.len() > 1 {
+            DIGITS[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        encoded.push(if chunk.len() > 2 {
+            DIGITS[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    doc["images"][0] = json::parse("{}").unwrap();
+    doc["images"][0]["uri"] = format!("data:image/jpeg;base64,{encoded}").into();
+    assert_eq!(
+        texture_info(
+            &doc,
+            &info,
+            &[],
+            SourceFiles::Snapshot(&files),
+            &mut Geometry::default()
+        )
+        .unwrap(),
+        Some(0)
+    );
+    doc["images"][0] = json::parse(r#"{"uri":"data:image/jpeg;base64,AAAA"}"#).unwrap();
+    assert!(texture_info(
+        &doc,
+        &info,
+        &[],
+        SourceFiles::Snapshot(&files),
+        &mut Geometry::default()
+    )
+    .is_err());
+}
+
+#[test]
 fn surface_maps_survive_import_cache_scene_and_validate_strength() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/normal-quad.gltf");
     let mut doc = parse_json(&std::fs::read(path).unwrap()).unwrap();

@@ -11,6 +11,7 @@ name = "gana_assets"
 version = "0.1.0"
 dependencies = [
  "gana_core",
+ "jpeg-decoder",
  "json",
  "miniz_oxide",
 ]
@@ -52,6 +53,10 @@ version = "0.1.0"
 dependencies = [
  "gana_core",
 ]
+
+[[package]]
+name = "jpeg-decoder"
+version = "0.3.2"
 
 [[package]]
 name = "json"

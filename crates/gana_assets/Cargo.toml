@@ -8,3 +8,4 @@ license.workspace = true
 gana_core = { path = "../gana_core" }
 json = { path = "../../vendor/json" }
 miniz_oxide = { path = "../../vendor/miniz_oxide" }
+jpeg-decoder = { path = "../../vendor/jpeg-decoder" }

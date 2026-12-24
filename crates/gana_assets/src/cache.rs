@@ -12,7 +12,7 @@ use std::{
 };
 
 // Change this whenever conversion semantics or the cache envelope changes.
-const VERSION: &str = "gana-gltf-conversion-6";
+const VERSION: &str = "gana-gltf-conversion-7";
 const MAX_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -222,7 +222,7 @@ pub fn import_obj_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, 
     let bytes = read_file(path, MAX_FILE)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let files = super::obj::snapshot_obj(&bytes, base)?;
-    let (key, dependencies) = key(&bytes, path, &files, "gana-obj-conversion-4");
+    let (key, dependencies) = key(&bytes, path, &files, "gana-obj-conversion-5");
     let product = cache_dir.join(&key[..2]).join(format!("{key}.gana-import"));
     let name = source_name(path);
     if let Some(asset) = read_product(&product, &key, &name) {
@@ -324,6 +324,29 @@ mod tests {
             import_gltf_cached(&source, &cache).unwrap().state,
             CacheState::Hit
         );
+    }
+    #[test]
+    fn jpeg_gltf_dependencies_are_cached_and_invalidated() {
+        let dir = TestDir::new();
+        let source = external_fixture(&dir.0);
+        let mut doc = json::parse(&fs::read_to_string(&source).unwrap()).unwrap();
+        doc["images"][0]["uri"] = "image-0.jpg".into();
+        fs::write(&source, doc.dump()).unwrap();
+        let jpeg = include_bytes!("../../../examples/assets/texture-test.jpg");
+        fs::write(dir.0.join("image-0.jpg"), jpeg).unwrap();
+        let cache = dir.0.join("cache");
+        let first = import_gltf_cached(&source, &cache).unwrap();
+        assert_eq!(first.state, CacheState::Built);
+        assert_eq!(
+            import_gltf_cached(&source, &cache).unwrap().state,
+            CacheState::Hit
+        );
+        let mut changed = jpeg.to_vec();
+        changed.push(0);
+        fs::write(dir.0.join("image-0.jpg"), changed).unwrap();
+        let rebuilt = import_gltf_cached(&source, &cache).unwrap();
+        assert_eq!(rebuilt.state, CacheState::Built);
+        assert_ne!(first.dependencies, rebuilt.dependencies);
     }
     #[test]
     fn corrupt_cache_is_rebuilt_and_unavailable_cache_does_not_block_import() {

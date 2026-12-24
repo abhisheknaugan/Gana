@@ -1,0 +1,13 @@
+[package]
+name = "jpeg-decoder"
+version = "0.3.2"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Vendored image-rs JPEG decoder"
+
+[features]
+default = []
+platform_independent = []
+
+[lints.rust]
+unexpected_cfgs = "allow"

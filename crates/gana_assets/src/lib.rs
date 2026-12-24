@@ -1,11 +1,13 @@
 //! Static triangle import for glTF 2.0 and GLB 2.0.
 
 mod asset_watch;
+mod bmp;
 mod cache;
 mod cache_product;
 mod character;
 mod compatibility;
 mod digest;
+mod jpeg;
 mod obj;
 mod png;
 /// Import a bounded PNG as an RGBA texture.
@@ -14,9 +16,37 @@ pub fn import_png_texture(path: &Path) -> Result<Texture, String> {
     png::decode(&bytes)
 }
 
-/// Import a bounded PNG image for use as a terrain layer.
+fn texture_format(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => Some("png"),
+        "tga" => Some("tga"),
+        "bmp" => Some("bmp"),
+        "jpg" | "jpeg" => Some("jpeg"),
+        _ => None,
+    }
+}
+
+fn decode_texture(path: &Path, bytes: &[u8]) -> Result<Texture, String> {
+    match texture_format(path) {
+        Some("png") => png::decode(bytes),
+        Some("tga") => tga::decode(bytes),
+        Some("bmp") => bmp::decode(bytes),
+        Some("jpeg") => jpeg::decode(bytes),
+        _ => Err("Supported texture formats are PNG, JPEG, TGA and BMP".into()),
+    }
+}
+
+/// Import a bounded PNG, JPEG, TGA or BMP image as top-left RGBA8.
+pub fn import_texture(path: &Path) -> Result<Texture, String> {
+    if texture_format(path).is_none() {
+        return Err("Supported texture formats are PNG, JPEG, TGA and BMP".into());
+    }
+    decode_texture(path, &read_file(path, 8 * 1024 * 1024)?)
+}
+
+/// Import a bounded image for use as a terrain layer.
 pub fn import_terrain_texture(path: &Path) -> Result<Texture, String> {
-    let texture = import_png_texture(path)?;
+    let texture = import_texture(path)?;
     if texture.width() > 256 || texture.height() > 256 {
         return Err("Terrain layer images must be at most 256 by 256 pixels".into());
     }
@@ -25,6 +55,7 @@ pub fn import_terrain_texture(path: &Path) -> Result<Texture, String> {
 mod project;
 mod registry;
 mod rig;
+mod tga;
 mod wav;
 pub use asset_watch::AssetWatch;
 pub use cache::{
@@ -566,17 +597,23 @@ fn texture_info(
     if image.is_null() {
         return Err("Missing texture image".into());
     }
-    let bytes = if let Some(uri) = image["uri"].as_str() {
+    let declared = image["mimeType"].as_str();
+    if !image["mimeType"].is_null() && !matches!(declared, Some("image/png" | "image/jpeg")) {
+        return Err("Only PNG and JPEG glTF images are supported".into());
+    }
+    let (bytes, embedded_type) = if let Some(uri) = image["uri"].as_str() {
         if let Some(data) = uri.strip_prefix("data:image/png;base64,") {
-            base64(data)?
+            (base64(data)?, Some("image/png"))
+        } else if let Some(data) = uri.strip_prefix("data:image/jpeg;base64,") {
+            (base64(data)?, Some("image/jpeg"))
         } else if uri.starts_with("data:") {
-            return Err("Only PNG base64 image data is supported".into());
+            return Err("Only PNG and JPEG base64 image data is supported".into());
         } else {
-            base.read(uri)?
+            (base.read(uri)?, None)
         }
     } else {
-        if image["mimeType"].as_str() != Some("image/png") {
-            return Err("Only PNG images are supported".into());
+        if declared.is_none() {
+            return Err("A glTF buffer view image requires a MIME type".into());
         }
         let view = &doc["bufferViews"][number(&image["bufferView"], "image bufferView")?];
         let buffer = buffers
@@ -586,12 +623,29 @@ fn texture_info(
         let end = start
             .checked_add(number(&view["byteLength"], "image length")?)
             .ok_or("Image size overflow")?;
-        buffer
+        let bytes = buffer
             .get(start..end)
             .ok_or("Image outside buffer")?
-            .to_vec()
+            .to_vec();
+        (bytes, None)
     };
-    let decoded = png::decode(&bytes)?;
+    let detected = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        "image/jpeg"
+    } else {
+        return Err("Expected a PNG or JPEG glTF image".into());
+    };
+    if declared.is_some_and(|mime| mime != detected)
+        || embedded_type.is_some_and(|mime| mime != detected)
+    {
+        return Err("glTF image MIME type does not match its content".into());
+    }
+    let decoded = if detected == "image/png" {
+        png::decode(&bytes)?
+    } else {
+        jpeg::decode(&bytes)?
+    };
     if geometry
         .textures
         .iter()
