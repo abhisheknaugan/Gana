@@ -29,6 +29,15 @@ pub struct WorldDiagnostics {
     pub estimated_bytes: u64,
 }
 
+/// Budget availability at the point a candidate cell was excluded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldBudgetExclusion {
+    pub serialized_required: Option<u64>,
+    pub serialized_available: Option<u64>,
+    pub estimated_required: Option<u64>,
+    pub estimated_available: Option<u64>,
+}
+
 /// Owns the active cell scenes and installs only results with current stream tickets.
 pub struct StreamedWorld {
     global: Scene,
@@ -44,6 +53,7 @@ pub struct StreamedWorld {
     resident_sizes: BTreeMap<CellCoord, u64>,
     resident_memory: BTreeMap<CellCoord, u64>,
     budget_excluded: BTreeSet<CellCoord>,
+    budget_details: BTreeMap<CellCoord, WorldBudgetExclusion>,
     cells: BTreeMap<CellCoord, Scene>,
     owners: HashMap<u64, CellCoord>,
     failed: BTreeSet<CellCoord>,
@@ -137,6 +147,7 @@ impl StreamedWorld {
             resident_sizes: BTreeMap::new(),
             resident_memory: BTreeMap::new(),
             budget_excluded: BTreeSet::new(),
+            budget_details: BTreeMap::new(),
             cells: BTreeMap::new(),
             owners: HashMap::new(),
             failed: BTreeSet::new(),
@@ -201,6 +212,11 @@ impl StreamedWorld {
         &self.budget_excluded
     }
 
+    /// Details for exclusions in the most recent successful update.
+    pub fn budget_exclusion_details(&self) -> &BTreeMap<CellCoord, WorldBudgetExclusion> {
+        &self.budget_details
+    }
+
     /// Assemble a scene for consumers that need a single snapshot, such as the editor preview.
     pub fn snapshot(&self) -> Result<Scene, String> {
         gana_core::WorldSceneCells::combine(&self.global, self.cells.values())
@@ -221,6 +237,7 @@ impl StreamedWorld {
             return Err("Invalid world observers".into());
         }
         self.budget_excluded.clear();
+        self.budget_details.clear();
         if self.byte_budget.is_none() && self.memory_budget.is_none() {
             return Ok(());
         }
@@ -260,14 +277,24 @@ impl StreamedWorld {
                 .resident_memory
                 .get(&cell)
                 .or_else(|| self.memory_sizes.get(&cell))
-                .copied()
-                .unwrap_or(0);
+                .copied();
             // Let the loader report missing or invalid files.
-            if size.is_some_and(|size| size > available) || memory > memory_available {
+            if size.is_some_and(|size| size > available)
+                || memory.is_some_and(|memory| memory > memory_available)
+            {
                 self.budget_excluded.insert(cell);
+                self.budget_details.insert(
+                    cell,
+                    WorldBudgetExclusion {
+                        serialized_required: size,
+                        serialized_available: self.byte_budget.map(|_| available),
+                        estimated_required: memory,
+                        estimated_available: self.memory_budget.map(|_| memory_available),
+                    },
+                );
             } else {
                 available = available.saturating_sub(size.unwrap_or(0));
-                memory_available = memory_available.saturating_sub(memory);
+                memory_available = memory_available.saturating_sub(memory.unwrap_or(0));
             }
         }
         Ok(())
@@ -464,7 +491,21 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
+        for detail in tiny.budget_exclusion_details().values() {
+            assert!(detail.estimated_required.is_some_and(|bytes| bytes > 1));
+            assert_eq!(detail.estimated_available, Some(1));
+            assert_eq!(detail.serialized_available, None);
+        }
         tiny.shutdown().unwrap();
+        let bundle = WorldBundle::open(&root).unwrap();
+        let mut serialized = StreamedWorld::with_byte_budget(bundle, config, 1).unwrap();
+        serialized.update([1., 1.]).unwrap();
+        assert_eq!(serialized.budget_exclusion_details().len(), 3);
+        for detail in serialized.budget_exclusion_details().values() {
+            assert!(detail.serialized_required.is_some_and(|bytes| bytes > 1));
+            assert_eq!(detail.serialized_available, Some(1));
+        }
+        serialized.shutdown().unwrap();
         let bundle = WorldBundle::open(&root).unwrap();
         let mut shared = StreamedWorld::new(
             bundle,
