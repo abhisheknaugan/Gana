@@ -70,6 +70,54 @@ impl PlaySession {
         origin: &mut gana_core::WorldOrigin,
         observer: [f64; 3],
     ) -> Result<Option<[f32; 3]>, String> {
+        self.rebase_origin_inner(origin, observer, false, false)
+    }
+
+    /// Rebase with the caller-owned audio, particle and listener histories.
+    /// Supply instances built from this session's scene and shift future external
+    /// samples into the resulting frame. Hold any audio-device lock during the call.
+    pub fn rebase_origin_with_effects(
+        &mut self,
+        origin: &mut gana_core::WorldOrigin,
+        observer: [f64; 3],
+        particles: Option<&mut crate::SceneParticles>,
+        audio: Option<&mut crate::SceneAudio>,
+        listener_motion: Option<&mut crate::ListenerMotion>,
+    ) -> Result<Option<[f32; 3]>, String> {
+        let mut next_origin = *origin;
+        let Some(delta) = next_origin.rebase_exact(observer)? else {
+            return Ok(None);
+        };
+        if let Some(particles) = particles.as_deref() {
+            particles.validate_origin_shift(delta)?;
+        }
+        if let Some(audio) = audio.as_deref() {
+            audio.validate_origin_shift(delta)?;
+        }
+        if let Some(motion) = listener_motion.as_deref() {
+            motion.validate_origin_shift(delta)?;
+        }
+        let shifted =
+            self.rebase_origin_inner(origin, observer, particles.is_some(), audio.is_some())?;
+        if let Some(particles) = particles {
+            particles.shift_origin(delta)?;
+        }
+        if let Some(audio) = audio {
+            audio.shift_origin(delta)?;
+        }
+        if let Some(motion) = listener_motion {
+            motion.shift_origin(delta)?;
+        }
+        Ok(shifted)
+    }
+
+    fn rebase_origin_inner(
+        &mut self,
+        origin: &mut gana_core::WorldOrigin,
+        observer: [f64; 3],
+        particles_coordinated: bool,
+        audio_coordinated: bool,
+    ) -> Result<Option<[f32; 3]>, String> {
         let mut next_origin = *origin;
         let Some(delta) = next_origin.rebase_exact(observer)? else {
             return Ok(None);
@@ -93,9 +141,14 @@ impl PlaySession {
                 self.vegetation.is_some() || self.scene.vegetation_profile.is_some(),
                 "vegetation",
             ),
-            (!self.scene.particle_emitters.is_empty(), "particles"),
             (
-                !self.scene.audio_emitters.is_empty() || !self.scene.audio_zones.is_empty(),
+                !particles_coordinated && !self.scene.particle_emitters.is_empty(),
+                "particles",
+            ),
+            (
+                !audio_coordinated
+                    && (!self.scene.audio_emitters.is_empty()
+                        || !self.scene.audio_zones.is_empty()),
                 "audio",
             ),
         ];
@@ -2124,6 +2177,104 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn coordinated_effect_rebase_is_atomic_and_preserves_motion_history() {
+        use gana_core::{
+            AudioClip, AudioEmitter, SceneAudioClip, SceneObject, SceneParticleEmitter, Transform,
+            WorldOrigin,
+        };
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Effects".into(),
+            transform: Transform {
+                position: [5000., 0., 0.],
+                ..Default::default()
+            },
+        });
+        scene.particle_emitters.push(SceneParticleEmitter {
+            object: 1,
+            seed: 42,
+            autostart: false,
+            settings: Default::default(),
+        });
+        scene.audio_clips.push(SceneAudioClip {
+            id: 2,
+            clip: AudioClip::new(8000, 1, vec![0.5; 64]).unwrap(),
+        });
+        scene.audio_emitters.push(AudioEmitter {
+            object: 1,
+            clip: 2,
+            ..Default::default()
+        });
+        let mut play = PlaySession::new(&scene, [5000., 0., 0.]).unwrap();
+        let mut particles = crate::SceneParticles::new(&scene).unwrap();
+        particles.burst(1, 1).unwrap();
+        let mut audio = crate::SceneAudio::new(&scene, 8000).unwrap();
+        let mut motion = crate::ListenerMotion::default();
+        motion.sample([5000., 0., 0.], 0.5);
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        let before = origin;
+        assert!(play
+            .rebase_origin_with_effects(
+                &mut origin,
+                [5000., 0., 0.],
+                Some(&mut particles),
+                None,
+                None
+            )
+            .unwrap_err()
+            .contains("audio"));
+        audio
+            .set_listener(crate::Listener {
+                position: [-1e9, 0., 0.],
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(play
+            .rebase_origin_with_effects(
+                &mut origin,
+                [5000., 0., 0.],
+                Some(&mut particles),
+                Some(&mut audio),
+                Some(&mut motion)
+            )
+            .is_err());
+        assert_eq!(origin, before);
+        assert_eq!(play.scene().objects[0].transform.position, [5000., 0., 0.]);
+        let mut instances = Vec::new();
+        particles.instances(&mut instances);
+        assert_eq!(instances[0].position, [5000., 0., 0.]);
+        audio
+            .set_listener(crate::Listener {
+                position: [5000., 0., 0.],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            play.rebase_origin_with_effects(
+                &mut origin,
+                [5000., 0., 0.],
+                Some(&mut particles),
+                Some(&mut audio),
+                Some(&mut motion)
+            )
+            .unwrap(),
+            Some([5120., 0., 0.])
+        );
+        particles.instances(&mut instances);
+        assert_eq!(instances[0].position, [-120., 0., 0.]);
+        assert_eq!(motion.sample([-119., 0., 0.], 0.1), [10., 0., 0.]);
+        particles.advance(play.scene(), 1. / 60.).unwrap();
+        audio.update_positions_timed(play.scene(), 0.5).unwrap();
+        let mut output = [0.; 8];
+        audio.render(&mut output).unwrap();
+        assert!(output.iter().any(|sample| *sample > 0.));
     }
 
     #[test]

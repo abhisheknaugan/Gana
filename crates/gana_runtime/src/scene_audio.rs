@@ -19,15 +19,20 @@ pub struct SceneAudio {
 }
 
 impl SceneAudio {
-    /// Shift playback and emitter history together. Shift the scene and future
-    /// listener samples into the same frame before the next update.
-    pub fn shift_origin(&mut self, delta: [f32; 3]) -> Result<(), String> {
+    pub(crate) fn validate_origin_shift(&self, delta: [f32; 3]) -> Result<(), String> {
         if !delta.iter().all(|v| v.is_finite()) {
             return Err("Invalid audio origin shift".into());
         }
         for emitter in &self.emitters {
             crate::spatial_origin::shifted_bounded_position(emitter.position, delta)?;
         }
+        self.mixer.validate_origin_shift(delta)
+    }
+
+    /// Shift playback and emitter history together. Shift the scene and future
+    /// listener samples into the same frame before the next update.
+    pub fn shift_origin(&mut self, delta: [f32; 3]) -> Result<(), String> {
+        self.validate_origin_shift(delta)?;
         self.mixer.shift_origin(delta)?;
         for emitter in &mut self.emitters {
             emitter.position = std::array::from_fn(|i| emitter.position[i] - delta[i]);

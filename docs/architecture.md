@@ -1990,16 +1990,21 @@ are preserved. It validates before publishing changes. Session interpolation
 history, authored scene transforms, audio and rendering remain caller-owned.
 An opt-in play-session rebase also shifts root transforms, player and camera
 positions, local lights, collision caches and interpolation history together.
-Child transforms remain local to their parents. Sessions with spatial graphs,
-UI, vegetation, particles, audio or cinematics reject the operation
-until those systems can participate. The editor scene is unchanged.
+Child transforms remain local to their parents. The basic session operation
+rejects spatial graphs, UI, vegetation, particles, audio or cinematics.
+The editor scene is unchanged.
 Water queries use surface-local wave coordinates. Rebasing rebuilds static water
 indices and preserves live transform queries for moving water bodies.
 Standalone particle and audio systems now expose origin shifts for live particles,
 emitter histories, spatial voices, listener samples and reverb zones. They retain
 motion, playback cursors and effect clocks. Their caller must shift the scene and
-future listener samples into the same frame. The play-session API still rejects
-these systems because it cannot coordinate their externally owned instances.
+future listener samples into the same frame. The basic play-session operation
+rejects these systems because it does not receive their external instances.
+The explicit `rebase_origin_with_effects` operation accepts scene particle and
+audio instances and listener motion history. It validates their shifts before
+changing the session. The caller must supply matching instances, hold any audio
+device lock and use the new frame for subsequent external samples. Graphs, UI,
+vegetation and cinematics remain unsupported by this operation.
 The caller supplies the current frame and a world-space observer. Rejection
 identifies the unsupported system, and rebasing is never automatic.
 WorldOrigin also offers an exact local-shift check and accepts local observers.

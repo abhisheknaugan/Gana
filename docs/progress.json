@@ -3765,6 +3765,11 @@
             "evidence": "crates/gana_runtime/src/session.rs#play_rebase_preserves_static_and_moving_water_queries"
           },
           {
+            "name": "Coordinate supplied audio and particle histories with play rebasing",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#coordinated_effect_rebase_is_atomic_and_preserves_motion_history"
+          },
+          {
             "name": "Update streamed world budgets from local observers",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_runtime.rs#decoded_memory_budget_evicts_far_cells_and_rejects_oversized_cells"

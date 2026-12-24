@@ -24,9 +24,7 @@ pub struct SceneParticles {
 }
 
 impl SceneParticles {
-    /// Shift live particles and emitter history together. Shift the scene separately
-    /// before the next advance. Velocities and emission clocks are unchanged.
-    pub fn shift_origin(&mut self, delta: [f32; 3]) -> Result<(), String> {
+    pub(crate) fn validate_origin_shift(&self, delta: [f32; 3]) -> Result<(), String> {
         if !delta.iter().all(|v| v.is_finite()) {
             return Err("Invalid particle origin shift".into());
         }
@@ -34,6 +32,13 @@ impl SceneParticles {
             crate::spatial_origin::shifted_bounded_position(effect.position, delta)?;
             effect.emitter.validate_origin_shift(delta)?;
         }
+        Ok(())
+    }
+
+    /// Shift live particles and emitter history together. Shift the scene separately
+    /// before the next advance. Velocities and emission clocks are unchanged.
+    pub fn shift_origin(&mut self, delta: [f32; 3]) -> Result<(), String> {
+        self.validate_origin_shift(delta)?;
         for effect in &mut self.effects {
             effect.position = std::array::from_fn(|i| effect.position[i] - delta[i]);
             effect.emitter.shift_origin(delta)?;

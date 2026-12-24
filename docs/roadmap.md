@@ -652,7 +652,8 @@ for supported scenes, including static and moving water queries. Spatial effects
 and other attached systems still require coordinated handling before general
 runtime rebasing can be enabled.
 Particle and audio instances now support explicit shifts of their live state.
-Coordinating those external instances with the play session remains open.
+An opt-in session operation coordinates supplied particle, audio and listener
+histories. Automatic integration and other spatial systems remain open.
 Filtered sweeps and a fixed-tick replay test cover rebased force inputs.
 Rigid preview queries include oriented box overlaps and ordered multi-hit rays.
 
