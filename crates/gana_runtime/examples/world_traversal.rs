@@ -68,6 +68,7 @@ fn run() -> Result<(), String> {
     let mut side = 12u32;
     let mut objects = 4u32;
     let mut budget_kib = 1024u64;
+    let mut serialized_budget_kib: Option<u64> = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args
@@ -77,13 +78,24 @@ fn run() -> Result<(), String> {
             "--side" => side = value.parse().map_err(|_| "Invalid side")?,
             "--objects" => objects = value.parse().map_err(|_| "Invalid object count")?,
             "--budget-kib" => budget_kib = value.parse().map_err(|_| "Invalid budget")?,
+            "--serialized-budget-kib" => {
+                serialized_budget_kib =
+                    Some(value.parse().map_err(|_| "Invalid serialized budget")?)
+            }
             _ => return Err(format!("Unknown option {flag}")),
         }
     }
-    if !(1..=64).contains(&side) || !(1..=64).contains(&objects) || budget_kib == 0 {
+    if !(1..=64).contains(&side)
+        || !(1..=64).contains(&objects)
+        || budget_kib == 0
+        || serialized_budget_kib == Some(0)
+    {
         return Err("Use side and objects in 1..=64 and a positive budget".into());
     }
     let budget = budget_kib.checked_mul(1024).ok_or("Budget overflow")?;
+    let serialized_budget = serialized_budget_kib
+        .map(|kib| kib.checked_mul(1024).ok_or("Serialized budget overflow"))
+        .transpose()?;
     let temp = TempWorld::create()?;
     let bundle = WorldBundle::export_new(temp.0.join("bundle"), &scene(side, objects), CELL_SIZE)?;
     let config = StreamConfig {
@@ -93,6 +105,7 @@ fn run() -> Result<(), String> {
         max_in_flight: 4,
     };
     let mut world = StreamedWorld::with_memory_budget(bundle, config, budget)?;
+    world.set_budgets(serialized_budget, Some(budget))?;
     let start = Instant::now();
     let mut updates = Vec::new();
     let mut update_count = 0usize;
@@ -161,7 +174,7 @@ fn run() -> Result<(), String> {
     }
     println!(
         concat!(
-            "{{\"workload\":{{\"side\":{},\"objects_per_cell\":{},\"budget_bytes\":{}}},",
+            "GANA_BENCH {{\"workload\":{{\"side\":{},\"objects_per_cell\":{},\"budget_bytes\":{},\"serialized_budget_bytes\":{}}},",
             "\"loads\":{},\"unloads\":{},",
             "\"streaming\":{{\"submitted\":{},\"cancelled\":{},\"failed\":{},\"budget_rejected\":{},",
             "\"peak_serialized_bytes\":{},\"peak_excluded_cells\":{},",
@@ -175,6 +188,7 @@ fn run() -> Result<(), String> {
         side,
         objects,
         budget,
+        serialized_budget.map_or_else(|| "null".to_string(), |bytes| bytes.to_string()),
         loads.len(),
         unloaded,
         streaming.submitted,

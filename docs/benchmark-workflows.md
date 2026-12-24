@@ -4,6 +4,8 @@ Run a synthetic disk-backed traversal with
 `cargo run --release -p gana_runtime --example world_traversal -- --side 12 --objects 4 --budget-kib 1024`.
 The JSON reports load latency, update time, estimated resident memory, serialized
 bytes and budget rejections. An insufficient budget can stop the traversal.
+Add `--serialized-budget-kib N` to constrain serialized and decoded cell sizes
+together. The output uses the `GANA_BENCH` prefix for extraction below.
 
 Capture each benchmark run separately. Extract its record with an explicit local machine label
 
