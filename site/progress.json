@@ -893,6 +893,11 @@
             "evidence": "crates/gana_assets/src/png.rs#encoded_rgba_png_round_trips_and_checks_crc"
           },
           {
+            "name": "Fit terrain layers through a non-overwriting command-line tool",
+            "status": "done",
+            "evidence": "crates/gana_assets/tests/terrain_fit_cli.rs#terrain_fit_cli_creates_png_without_overwriting"
+          },
+          {
             "name": "Import mixed texture formats through OBJ materials and cache",
             "status": "done",
             "evidence": "crates/gana_assets/src/obj.rs#mixed_texture_formats_round_trip_and_invalidate_obj_cache"

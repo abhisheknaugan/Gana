@@ -8,6 +8,14 @@ filtering through `TextureUsage`. The source file is unchanged. General image
 decoder limits still apply. The editor's existing import behavior is unchanged.
 The asset library can encode a decoded texture as a lossless RGBA PNG with
 `encode_png_texture`.
+To create a fitted PNG for the existing terrain importer, run
+
+```text
+cargo run -p gana_assets --bin gana_terrain_fit -- input.png output.png color
+```
+
+Choose `color`, `data` or `normal` for the map type. The output must be a new
+PNG path. The command never overwrites the source or an existing output.
 
 Click Import in the Scene panel or press Ctrl+I. Choose a glTF, GLB or OBJ file. The editor adds a static mesh instance and opens the Assets list. Click an asset to place another instance. Use F to focus the selection.
 
