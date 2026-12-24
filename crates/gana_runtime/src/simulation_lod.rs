@@ -73,6 +73,22 @@ pub struct SimulationLod {
 }
 
 impl SimulationLod {
+    /// Shift scheduled positions while retaining tiers and timing history.
+    pub fn shift_origin(&mut self, delta: [f64; 2]) -> Result<(), String> {
+        if !delta.iter().all(|v| v.is_finite())
+            || self
+                .entries
+                .values()
+                .any(|entry| (0..2).any(|i| !(entry.position[i] - delta[i]).is_finite()))
+        {
+            return Err("Invalid simulation origin shift".into());
+        }
+        for entry in self.entries.values_mut() {
+            entry.position = std::array::from_fn(|i| entry.position[i] - delta[i]);
+        }
+        Ok(())
+    }
+
     pub fn new(config: SimulationLodConfig) -> Result<Self, String> {
         if (0..3).any(|i| {
             !config.enter[i].is_finite()

@@ -20,6 +20,10 @@ pub struct SceneBehaviorRuntime {
 }
 
 impl SceneBehaviorRuntime {
+    pub(crate) fn shift_origin(&mut self, delta: [f64; 2]) -> Result<(), String> {
+        self.machines.shift_origin(delta)
+    }
+
     pub fn new(
         document: &SceneBehaviorDocument,
         scene: &Scene,

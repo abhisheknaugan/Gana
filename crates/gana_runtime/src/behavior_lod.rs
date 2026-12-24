@@ -142,6 +142,10 @@ pub struct BehaviorMachineLod {
 }
 
 impl BehaviorMachineLod {
+    pub(crate) fn shift_origin(&mut self, delta: [f64; 2]) -> Result<(), String> {
+        self.scheduler.shift_origin(delta)
+    }
+
     pub fn new(config: SimulationLodConfig, fixed_seconds: f64) -> Result<Self, String> {
         if !fixed_seconds.is_finite() || !(0.000001..=1.).contains(&fixed_seconds) {
             return Err("Invalid behavior fixed step".into());

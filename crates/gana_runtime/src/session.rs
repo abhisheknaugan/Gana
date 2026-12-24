@@ -61,7 +61,7 @@ pub struct PlaySession {
 
 impl PlaySession {
     /// Rebase a supported play snapshot and its interpolation history together.
-    /// Spatial graphs, vegetation, particles and audio need
+    /// Vegetation, particles and audio need
     /// their own frame handling and are rejected without changing the session.
     /// The caller supplies the session's current frame and a world-space observer.
     /// Rebasing is never automatic.
@@ -123,16 +123,6 @@ impl PlaySession {
             return Ok(None);
         };
         let unsupported = [
-            (
-                self.graph.is_some()
-                    || self.behaviors.is_some()
-                    || self.scene.visual_graph.is_some(),
-                "visual graph or behaviors",
-            ),
-            (
-                self.ui.is_some() || self.scene.visual_ui.is_some(),
-                "visual UI",
-            ),
             (
                 self.vegetation.is_some() || self.scene.vegetation_profile.is_some(),
                 "vegetation",
@@ -213,6 +203,10 @@ impl PlaySession {
         if let Some(bodies) = &mut dynamics {
             bodies.shift_origin(delta)?;
         }
+        let mut behaviors = self.behaviors.clone();
+        if let Some(runtime) = &mut behaviors {
+            runtime.shift_origin([f64::from(delta[0]), f64::from(delta[2])])?;
+        }
         // Moving water uses live scene transforms instead of a cached index.
         let water_index = self
             .water_index
@@ -226,6 +220,7 @@ impl PlaySession {
         self.colliders = colliders;
         self.mesh_collision = meshes;
         self.dynamics = dynamics;
+        self.behaviors = behaviors;
         self.water_index = water_index;
         self.scene_cinematic = scene_cinematic;
         self.cinematic = cinematic;
@@ -2362,6 +2357,115 @@ mod tests {
                 [5000., 0., 0.]
             );
         }
+    }
+
+    #[test]
+    fn play_rebase_preserves_screen_ui_and_graph_events() {
+        use crate::{
+            ExecLink, ExecPort, Graph, GraphNode, NodeKind, UiContent, UiDocument, UiInput,
+            UiLength, UiNode,
+        };
+        let mut button = UiNode::panel(2, Some(1));
+        button.content = UiContent::Button("Start".into());
+        button.size = [UiLength::Pixels(50.); 2];
+        let ui = UiDocument {
+            nodes: vec![UiNode::panel(1, None), button],
+        };
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::UiClick(2),
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::Emit(42),
+                },
+            ],
+            exec: vec![ExecLink {
+                from: 1,
+                port: ExecPort::Next,
+                to: 2,
+            }],
+            data: vec![],
+        };
+        let scene = Scene {
+            visual_ui: Some(ui.encode().unwrap()),
+            visual_graph: Some(graph.encode().unwrap()),
+            ..Default::default()
+        };
+        let mut play = PlaySession::new(&scene, [5000., 0., 0.]).unwrap();
+        play.ui_mut().unwrap().layout(100., 100.).unwrap();
+        play.ui_input(UiInput::PointerDown([10., 10.]));
+        let mut origin = gana_core::WorldOrigin::new(1024., 2048.).unwrap();
+        play.rebase_origin(&mut origin, [5000., 0., 0.]).unwrap();
+        play.ui_input(UiInput::PointerUp([10., 10.]));
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.drain_graph_signals(), vec![42]);
+        play.advance(1. / 60.).unwrap();
+        assert!(play.drain_graph_signals().is_empty());
+    }
+
+    #[test]
+    fn play_rebase_preserves_behavior_tiers_and_running_actions() {
+        use crate::{
+            BehaviorDocument, BehaviorMachineDocument, BehaviorNode, MachineDocumentState,
+            SceneBehaviorDocument, SimulationLodConfig, SimulationTier,
+        };
+        use gana_core::{SceneObject, Transform, WorldOrigin};
+        let mut scene = Scene::default();
+        for (id, x) in [(1, 5000.), (2, 6000.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: id.to_string(),
+                transform: Transform {
+                    position: [x, 0., 0.],
+                    ..Default::default()
+                },
+            });
+        }
+        let machine = BehaviorMachineDocument::new(
+            vec![MachineDocumentState {
+                name: "idle".into(),
+                behavior: BehaviorDocument::new(vec![BehaviorNode::Action("wait".into())]).unwrap(),
+            }],
+            vec![],
+            0,
+        )
+        .unwrap();
+        let mut document = SceneBehaviorDocument::default();
+        document.set(1, machine.clone()).unwrap();
+        document.set(2, machine).unwrap();
+        let mut play = PlaySession::new(&scene, [5000., 0., 0.]).unwrap();
+        play.attach_scene_behaviors(&document, SimulationLodConfig::default(), 32)
+            .unwrap();
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(
+            play.scene_behaviors().unwrap().tier(1),
+            Some(SimulationTier::Full)
+        );
+        assert_eq!(
+            play.scene_behaviors().unwrap().tier(2),
+            Some(SimulationTier::Sleeping)
+        );
+        assert_eq!(
+            play.scene_behaviors()
+                .unwrap()
+                .mailbox()
+                .active_actions()
+                .count(),
+            1
+        );
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        play.rebase_origin(&mut origin, [5000., 0., 0.]).unwrap();
+        play.advance(1. / 60.).unwrap();
+        let runtime = play.scene_behaviors().unwrap();
+        assert_eq!(runtime.tier(1), Some(SimulationTier::Full));
+        assert_eq!(runtime.tier(2), Some(SimulationTier::Sleeping));
+        assert_eq!(runtime.mailbox().active_actions().count(), 1);
     }
 
     #[test]

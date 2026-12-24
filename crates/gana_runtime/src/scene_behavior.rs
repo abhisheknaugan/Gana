@@ -32,6 +32,13 @@ pub struct SceneBehaviorMachines {
 }
 
 impl SceneBehaviorMachines {
+    /// Shift scheduler positions and invalidate cached scene transforms.
+    pub(crate) fn shift_origin(&mut self, delta: [f64; 2]) -> Result<(), String> {
+        self.machines.shift_origin(delta)?;
+        self.transforms.clear();
+        Ok(())
+    }
+
     pub fn new(config: SimulationLodConfig, fixed_seconds: f64) -> Result<Self, String> {
         Ok(Self {
             machines: BehaviorMachineLod::new(config, fixed_seconds)?,
