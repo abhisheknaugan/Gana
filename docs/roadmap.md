@@ -703,3 +703,9 @@ CLI packs, checks and unpacks scenes without overwriting outputs. Headless runs
 accept bundle directories and match inline scene results in the integration test.
 An opt-in release stress test round-trips a bundle larger than the inline cap.
 Direct editor support and streaming terrain documents remain open.
+
+World export can now store terrain-bearing cells as bundles. The background
+world loader reads them and accounts for their actual serialized bytes.
+An opt-in release stress test streams a cell larger than the inline scene cap.
+Editing existing bundled cells and streaming individual terrain documents within
+a cell remain open.

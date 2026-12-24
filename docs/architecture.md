@@ -2094,3 +2094,15 @@ and no scene objects produced 241 bytes for flat terrain, 70,129 bytes for stepp
 terrain and 528,613 bytes for irregular terrain. Save times were 6.81, 6.95 and
 8.74 ms respectively. Load times were 11.12, 10.92 and 11.77 ms. These single-run
 observations include mesh validation or reconstruction and are not production budgets.
+
+World export can opt into terrain bundles per cell. The world store detects
+`cell_X_Z.bundle` directories alongside ordinary `cell_X_Z.gana` files and
+rejects ambiguous cells. Background loading reports the manifest and referenced
+terrain bytes actually read. Serialized budget preflight counts all regular files
+in a cell bundle, so extra files can conservatively increase its estimate.
+Bundled cells are created in a new world directory. The ordinary cell save API
+rejects replacing them. Editing existing bundle cells remains open.
+
+Use `cargo run -p gana_runtime --bin gana_world_export -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE --terrain-bundles`
+to export a world with bundled terrain cells. Omit the flag to use inline cells.
+The exporter requires a new output directory.
