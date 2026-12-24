@@ -39,6 +39,34 @@ impl WorldOrigin {
         Ok(world)
     }
 
+    /// Convert horizontal world bounds to local XZ, rounding outward so
+    /// float conversion cannot shrink a conservative culling bound.
+    pub fn local_xz_bounds(self, bounds: crate::PartitionBounds) -> Result<[[f32; 2]; 2], String> {
+        crate::PartitionBounds::new(bounds.min, bounds.max)?;
+        let mut result = [[0.; 2]; 2];
+        for (axis, origin) in [self.position[0], self.position[2]].into_iter().enumerate() {
+            let low = bounds.min[axis] - origin;
+            let high = bounds.max[axis] - origin;
+            let mut a = low as f32;
+            let mut b = high as f32;
+            if !a.is_finite() || !b.is_finite() {
+                return Err("World bounds exceed local coordinate range".into());
+            }
+            if f64::from(a) > low {
+                a = a.next_down();
+            }
+            if f64::from(b) < high {
+                b = b.next_up();
+            }
+            if !a.is_finite() || !b.is_finite() {
+                return Err("World bounds exceed local coordinate range".into());
+            }
+            result[0][axis] = a;
+            result[1][axis] = b;
+        }
+        Ok(result)
+    }
+
     /// Snap the origin to the grid when the observer crosses the threshold.
     /// Subtract the returned shift from existing local positions.
     pub fn rebase(&mut self, observer: [f64; 3]) -> Result<Option<[f64; 3]>, String> {
@@ -101,6 +129,34 @@ mod tests {
         assert_eq!(fractional, before);
         assert!(fractional.rebase_local([f32::NAN, 0., 0.]).is_err());
         assert_eq!(fractional, before);
+    }
+
+    #[test]
+    fn local_bounds_round_outward_after_rebasing() {
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        origin.rebase([1e9, 0., -1e9]).unwrap();
+        let bounds =
+            crate::PartitionBounds::new([1e9 + 0.1, -1e9 - 0.3], [1e9 + 0.3, -1e9 - 0.1]).unwrap();
+        let local = origin.local_xz_bounds(bounds).unwrap();
+        for (i, base) in [origin.position()[0], origin.position()[2]]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(f64::from(local[0][i]) <= bounds.min[i] - base);
+            assert!(f64::from(local[1][i]) >= bounds.max[i] - base);
+        }
+        assert!(origin
+            .local_xz_bounds(crate::PartitionBounds {
+                min: [1., 0.],
+                max: [0., 1.]
+            })
+            .is_err());
+        assert!(origin
+            .local_xz_bounds(crate::PartitionBounds {
+                min: [0.; 2],
+                max: [f64::MAX; 2]
+            })
+            .is_err());
     }
 
     #[test]

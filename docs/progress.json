@@ -3725,6 +3725,11 @@
             "evidence": "crates/gana_core/src/world_origin.rs#exact_local_rebase_is_atomic_and_preserves_world_positions"
           },
           {
+            "name": "Round origin-relative cell bounds outward for culling",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_origin.rs#local_bounds_round_outward_after_rebasing"
+          },
+          {
             "name": "Update streamed world budgets from local observers",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_runtime.rs#decoded_memory_budget_evicts_far_cells_and_rejects_oversized_cells"

@@ -1982,6 +1982,9 @@ and cell planning. Rebasing does not change global cell IDs or pending tickets.
 This adapter does not rebase scene, physics or rendering state.
 WorldOrigin also offers an exact local-shift check and accepts local observers.
 The rigid preview uses the same check before changing its bodies and history.
+Local cell bounds round outward when converting to f32, preserving conservative
+coverage for culling. They include catalog overhangs and follow the supplied
+origin frame.
 The experimental rigid-box query API sweeps a translating capsule against
 translating oriented boxes with fixed orientation. It uses segment-to-box
 distance and a bounded numerical search for first entry. Initial penetration

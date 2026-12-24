@@ -358,6 +358,19 @@ impl StreamedWorld {
         self.update_observers(&world)
     }
 
+    /// Conservative local XZ content bounds for a catalog cell, including
+    /// overhangs. Unknown cells return None.
+    pub fn local_cell_bounds(
+        &self,
+        cell: CellCoord,
+        origin: &gana_core::WorldOrigin,
+    ) -> Result<Option<[[f32; 2]; 2]>, String> {
+        self.catalog
+            .coverage(cell)
+            .map(|bounds| origin.local_xz_bounds(bounds))
+            .transpose()
+    }
+
     /// Stream one shared world around multiple observers within the same budgets.
     pub fn update_observers(&mut self, observers: &[[f64; 2]]) -> Result<WorldUpdate, String> {
         self.select_budget(observers)?;
@@ -610,6 +623,15 @@ mod tests {
         }
         assert!(shared.cells().contains_key(&cells[0]));
         assert!(shared.cells().contains_key(&cells[2]));
+        let bounds = shared
+            .local_cell_bounds(cells[0], &origin)
+            .unwrap()
+            .unwrap();
+        assert!(bounds[0][0] <= -999. && bounds[1][0] >= -999.);
+        assert!(shared
+            .local_cell_bounds(CellCoord { x: 99, z: 0 }, &origin)
+            .unwrap()
+            .is_none());
         let before = shared.diagnostics();
         assert!(shared
             .update_local_observers(&origin, &[[f32::NAN, 0., 0.]])
