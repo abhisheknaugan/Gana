@@ -1270,6 +1270,44 @@ impl Default for RigidBoxWorld {
 }
 
 impl RigidBoxWorld {
+    /// Exact-bit diagnostic fingerprint for same-build replay comparisons.
+    /// This is not a cryptographic hash or a cross-platform determinism guarantee.
+    pub fn state_fingerprint(&self) -> u64 {
+        fn bytes(hash: &mut u64, data: &[u8]) {
+            for &byte in data {
+                *hash = (*hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+            }
+        }
+        fn floats(hash: &mut u64, values: impl IntoIterator<Item = f32>) {
+            for value in values {
+                bytes(hash, &value.to_bits().to_le_bytes());
+            }
+        }
+        let mut hash = 0xcbf29ce484222325;
+        bytes(&mut hash, b"gana-rigid-box-v1");
+        floats(&mut hash, self.gravity);
+        bytes(&mut hash, &(self.bodies.len() as u64).to_le_bytes());
+        for entry in &self.bodies {
+            bytes(&mut hash, &entry.id.to_le_bytes());
+            bytes(&mut hash, &[u8::from(entry.fixed)]);
+            let body = &entry.body;
+            floats(&mut hash, body.position);
+            floats(&mut hash, body.velocity);
+            floats(&mut hash, body.rotation.xyzw());
+            floats(&mut hash, body.angular_momentum);
+            floats(&mut hash, body.half_extents);
+            floats(
+                &mut hash,
+                [
+                    body.mass,
+                    entry.material.restitution,
+                    entry.material.friction,
+                ],
+            );
+        }
+        hash
+    }
+
     pub fn set_gravity(&mut self, gravity: V) -> Result<(), String> {
         if !bounded(gravity, 1000.) {
             return Err("Invalid rigid world gravity".into());
@@ -1995,6 +2033,32 @@ mod tests {
             .iter()
             .all(|c| !c.manifold.points.is_empty() && c.manifold.points.len() <= 4));
         assert_eq!(world.contacts(), contacts);
+    }
+
+    #[test]
+    fn world_fingerprint_is_ordered_and_detects_motion_changes() {
+        let make = |order: [u64; 2]| {
+            let mut world = RigidBoxWorld::default();
+            for id in order {
+                world
+                    .insert(
+                        id,
+                        body([id as f32 * 4., 0., 0.], [1.; 3]),
+                        false,
+                        RigidBoxMaterial::default(),
+                    )
+                    .unwrap();
+            }
+            world
+        };
+        let mut a = make([1, 2]);
+        let mut b = make([2, 1]);
+        assert_eq!(a.state_fingerprint(), b.state_fingerprint());
+        a.step(1. / 60.).unwrap();
+        b.step(1. / 60.).unwrap();
+        assert_eq!(a.state_fingerprint(), b.state_fingerprint());
+        b.set_body_velocity(1, [1., 0., 0.]).unwrap();
+        assert_ne!(a.state_fingerprint(), b.state_fingerprint());
     }
 
     #[test]

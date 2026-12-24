@@ -625,3 +625,5 @@ An optional contact tracker reports begin/end transitions between samples. It
 cannot detect contacts that begin and end between samples.
 Rigid-box diagnostics also report linear and angular kinetic energy for dynamic
 bodies, excluding gravitational potential energy.
+Rigid worlds expose an exact-bit state fingerprint for same-build replay checks.
+It includes body properties, motion, materials and gravity.
