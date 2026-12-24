@@ -57,6 +57,8 @@ mod terrain_toolbar;
 mod terrain_viewport;
 #[cfg(any(windows, test))]
 mod texture_upload;
+#[cfg(windows)]
+mod tone_map_smoke;
 #[cfg(any(windows, test))]
 mod tooltip;
 #[cfg(any(windows, test))]

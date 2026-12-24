@@ -240,6 +240,7 @@ extern "system" {
     pub fn glScissor(x: i32, y: i32, w: i32, h: i32);
     pub fn glEnable(cap: u32);
     pub fn glDisable(cap: u32);
+    pub fn glIsEnabled(cap: u32) -> u8;
     pub fn glMatrixMode(mode: u32);
     pub fn glLoadIdentity();
     pub fn glMultMatrixf(matrix: *const f32);

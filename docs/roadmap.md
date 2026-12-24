@@ -186,7 +186,7 @@ The Windows preview supports GGX metallic-roughness direct lighting, bilinear sh
 
 Preview shader uniforms and shadow bindings are cached. Standalone renderer integration remains open.
 
-Preview exposure and fixed highlight compression are available. HDR render targets, automatic exposure and production tone mapping remain open.
+The editor preview has exposure and fixed highlight compression. The runtime now provides an RGBA16F target and a fullscreen GPU tone mapper, validated against CPU reference pixels on a Windows NVIDIA OpenGL 4.6 context. The runtime primitives are not wired into the editor or exported player; a shared production renderer and automatic exposure remain open.
 
 The preview approximates sky and ground ambient lighting. Authored environment maps and reflection probes remain open.
 

@@ -1,0 +1,247 @@
+//! GPU pixel check for the editor-independent runtime tone mapper.
+use crate::native::{glFinish, glGetError, glReadPixels, wglGetProcAddress};
+use gana_runtime::{
+    GlHdrTarget, GlHdrTargetApi, GlMaterialApi, GlToneMapApi, GlToneMapper, ToneMapper,
+};
+use std::ffi::c_void;
+
+unsafe fn load<T: Copy>(name: &'static [u8]) -> Result<T, String> {
+    let pointer = unsafe { wglGetProcAddress(name.as_ptr()) };
+    if pointer.is_null() || (pointer as usize) <= 3 || pointer as usize == usize::MAX {
+        return Err(format!(
+            "OpenGL 3.3 entry point {} is unavailable",
+            String::from_utf8_lossy(&name[..name.len().saturating_sub(1)])
+        ));
+    }
+    if std::mem::size_of::<T>() != std::mem::size_of_val(&pointer) {
+        return Err("OpenGL function pointer size is incompatible".into());
+    }
+    Ok(unsafe { std::mem::transmute_copy::<*const c_void, T>(&pointer) })
+}
+
+macro_rules! gl {
+    ($name:literal, $ty:ty) => {
+        unsafe { load::<$ty>(concat!($name, "\0").as_bytes())? }
+    };
+}
+
+unsafe fn apis() -> Result<(GlHdrTargetApi, GlToneMapApi), String> {
+    type Gen = unsafe extern "system" fn(i32, *mut u32);
+    type Delete = unsafe extern "system" fn(i32, *const u32);
+    type Bind = unsafe extern "system" fn(u32, u32);
+    type AttachTexture = unsafe extern "system" fn(u32, u32, u32, u32, i32);
+    type Check = unsafe extern "system" fn(u32) -> u32;
+    type Storage = unsafe extern "system" fn(u32, u32, i32, i32);
+    type AttachBuffer = unsafe extern "system" fn(u32, u32, u32, u32);
+    type CreateShader = unsafe extern "system" fn(u32) -> u32;
+    type ShaderSource = unsafe extern "system" fn(u32, i32, *const *const u8, *const i32);
+    type CompileShader = unsafe extern "system" fn(u32);
+    type ShaderIv = unsafe extern "system" fn(u32, u32, *mut i32);
+    type ShaderLog = unsafe extern "system" fn(u32, i32, *mut i32, *mut u8);
+    type DeleteShader = unsafe extern "system" fn(u32);
+    type CreateProgram = unsafe extern "system" fn() -> u32;
+    type AttachShader = unsafe extern "system" fn(u32, u32);
+    type LinkProgram = unsafe extern "system" fn(u32);
+    type ProgramIv = unsafe extern "system" fn(u32, u32, *mut i32);
+    type ProgramLog = unsafe extern "system" fn(u32, i32, *mut i32, *mut u8);
+    type DeleteProgram = unsafe extern "system" fn(u32);
+    type UseProgram = unsafe extern "system" fn(u32);
+    type UniformLocation = unsafe extern "system" fn(u32, *const u8) -> i32;
+    type UniformI = unsafe extern "system" fn(i32, i32);
+    type UniformF = unsafe extern "system" fn(i32, f32);
+    type Uniform3 = unsafe extern "system" fn(i32, i32, *const f32);
+    type Uniform4 = unsafe extern "system" fn(i32, i32, *const f32);
+    type UniformMatrix = unsafe extern "system" fn(i32, i32, u8, *const f32);
+
+    let target = GlHdrTargetApi {
+        gen_framebuffers: gl!("glGenFramebuffers", Gen),
+        delete_framebuffers: gl!("glDeleteFramebuffers", Delete),
+        bind_framebuffer: gl!("glBindFramebuffer", Bind),
+        framebuffer_texture_2d: gl!("glFramebufferTexture2D", AttachTexture),
+        check_framebuffer_status: gl!("glCheckFramebufferStatus", Check),
+        gen_renderbuffers: gl!("glGenRenderbuffers", Gen),
+        delete_renderbuffers: gl!("glDeleteRenderbuffers", Delete),
+        bind_renderbuffer: gl!("glBindRenderbuffer", Bind),
+        renderbuffer_storage: gl!("glRenderbufferStorage", Storage),
+        framebuffer_renderbuffer: gl!("glFramebufferRenderbuffer", AttachBuffer),
+        gen_textures: crate::native::glGenTextures,
+        delete_textures: crate::native::glDeleteTextures,
+        bind_texture: crate::native::glBindTexture,
+        tex_image_2d: crate::native::glTexImage2D,
+        tex_parameter_i: crate::native::glTexParameteri,
+        viewport: crate::native::glViewport,
+        get_error: crate::native::glGetError,
+    };
+    let material = GlMaterialApi {
+        create_shader: gl!("glCreateShader", CreateShader),
+        shader_source: gl!("glShaderSource", ShaderSource),
+        compile_shader: gl!("glCompileShader", CompileShader),
+        shader_iv: gl!("glGetShaderiv", ShaderIv),
+        shader_log: gl!("glGetShaderInfoLog", ShaderLog),
+        delete_shader: gl!("glDeleteShader", DeleteShader),
+        create_program: gl!("glCreateProgram", CreateProgram),
+        attach_shader: gl!("glAttachShader", AttachShader),
+        link_program: gl!("glLinkProgram", LinkProgram),
+        program_iv: gl!("glGetProgramiv", ProgramIv),
+        program_log: gl!("glGetProgramInfoLog", ProgramLog),
+        delete_program: gl!("glDeleteProgram", DeleteProgram),
+        use_program: gl!("glUseProgram", UseProgram),
+        uniform_location: gl!("glGetUniformLocation", UniformLocation),
+        uniform_1i: gl!("glUniform1i", UniformI),
+        uniform_1f: gl!("glUniform1f", UniformF),
+        uniform_3fv: gl!("glUniform3fv", Uniform3),
+        uniform_4fv: gl!("glUniform4fv", Uniform4),
+        uniform_matrix_4fv: gl!("glUniformMatrix4fv", UniformMatrix),
+        get_error: crate::native::glGetError,
+    };
+    let mapper = GlToneMapApi {
+        program: material,
+        gen_vertex_arrays: gl!("glGenVertexArrays", Gen),
+        delete_vertex_arrays: gl!("glDeleteVertexArrays", Delete),
+        bind_vertex_array: gl!("glBindVertexArray", unsafe extern "system" fn(u32)),
+        active_texture: gl!("glActiveTexture", unsafe extern "system" fn(u32)),
+        bind_texture: gl!("glBindTexture", Bind),
+        draw_arrays: crate::native::glDrawArrays,
+        is_enabled: crate::native::glIsEnabled,
+        enable: crate::native::glEnable,
+        disable: crate::native::glDisable,
+        get_integer_v: crate::native::glGetIntegerv,
+    };
+    Ok((target, mapper))
+}
+
+fn expected_byte(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Render a floating-point HDR value through the runtime shader on the current
+/// editor WGL context and compare the display pixel against the CPU reference.
+pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
+    if width < 1 || height < 1 {
+        return Err("Tone-map GPU smoke test needs a visible editor window".into());
+    }
+    let (target_api, mapper_api) = unsafe { apis()? };
+    let mut target = unsafe { GlHdrTarget::new(target_api, 1024 * 1024) };
+    target.resize(8, 8)?;
+    let mapper = unsafe { GlToneMapper::new(mapper_api)? };
+    type GenNames = unsafe extern "system" fn(i32, *mut u32);
+    type BindName = unsafe extern "system" fn(u32);
+    type DeleteNames = unsafe extern "system" fn(i32, *const u32);
+    type ActiveTexture = unsafe extern "system" fn(u32);
+    let gen_vaos = unsafe { load::<GenNames>(b"glGenVertexArrays\0")? };
+    let bind_vao = unsafe { load::<BindName>(b"glBindVertexArray\0")? };
+    let delete_vaos = unsafe { load::<DeleteNames>(b"glDeleteVertexArrays\0")? };
+    let active_texture = unsafe { load::<ActiveTexture>(b"glActiveTexture\0")? };
+    let mut sentinel_vao = 0;
+    let mut sentinel_texture = 0;
+    let (mut original_active_texture, mut original_vao, mut original_texture) = (0, 0, 0);
+    unsafe {
+        crate::native::glGetIntegerv(0x84e0, &mut original_active_texture);
+        crate::native::glGetIntegerv(0x85b5, &mut original_vao);
+        active_texture(0x84c0);
+        crate::native::glGetIntegerv(0x8069, &mut original_texture);
+        gen_vaos(1, &mut sentinel_vao);
+        crate::native::glGenTextures(1, &mut sentinel_texture);
+        crate::native::glBindTexture(0x0de1, sentinel_texture);
+        active_texture(0x84c3);
+        bind_vao(sentinel_vao);
+    }
+    if sentinel_vao == 0 || sentinel_texture == 0 {
+        return Err("Could not create GPU state sentinels".into());
+    }
+
+    type ClearBuffer = unsafe extern "system" fn(u32, i32, *const f32);
+    let clear_buffer = unsafe { load::<ClearBuffer>(b"glClearBufferfv\0")? };
+    let pixel_x = width / 2;
+    let pixel_y = height / 2;
+    let cases = [
+        ([4.0_f32, 1.5, 0.4], 0.0, true),
+        ([0.15_f32, 0.35, 0.7], 0.0, true),
+        ([0.15_f32, 0.35, 0.7], 1.0, true),
+        ([0.15_f32, 0.35, 0.7], 1.0, false),
+    ];
+    let mut results = Vec::new();
+    for (hdr, exposure, encode_srgb) in cases {
+        target.begin()?;
+        let clear = [hdr[0], hdr[1], hdr[2], 1.0];
+        unsafe { clear_buffer(0x1800, 0, clear.as_ptr()) };
+        target.end([width as u32, height as u32])?;
+        let tone = ToneMapper::new(exposure)?;
+        unsafe {
+            crate::native::glEnable(0x0b71);
+            crate::native::glEnable(0x0be2);
+            crate::native::glEnable(0x0c11);
+        }
+        mapper.composite(&target, tone, encode_srgb)?;
+        let restored = unsafe {
+            crate::native::glIsEnabled(0x0b71) != 0
+                && crate::native::glIsEnabled(0x0be2) != 0
+                && crate::native::glIsEnabled(0x0c11) != 0
+        };
+        let mut active_after = 0;
+        let mut vao_after = 0;
+        let mut texture_after = 0;
+        unsafe {
+            crate::native::glGetIntegerv(0x84e0, &mut active_after);
+            crate::native::glGetIntegerv(0x85b5, &mut vao_after);
+            active_texture(0x84c0);
+            crate::native::glGetIntegerv(0x8069, &mut texture_after);
+            active_texture(active_after as u32);
+        }
+        let restored = restored
+            && active_after == 0x84c3
+            && vao_after == sentinel_vao as i32
+            && texture_after == sentinel_texture as i32;
+        unsafe {
+            crate::native::glDisable(0x0b71);
+            crate::native::glDisable(0x0be2);
+            crate::native::glDisable(0x0c11);
+        }
+        unsafe { glFinish() };
+        let mut pixel = [0_u8; 4];
+        unsafe {
+            glReadPixels(
+                pixel_x,
+                pixel_y,
+                1,
+                1,
+                0x1908,
+                0x1401,
+                pixel.as_mut_ptr().cast(),
+            );
+        }
+        let expected = if encode_srgb {
+            tone.map_srgb(hdr)?
+        } else {
+            tone.map_linear(hdr)?
+        };
+        let error = unsafe { glGetError() };
+        let matches = pixel[..3]
+            .iter()
+            .zip(expected)
+            .all(|(actual, reference)| actual.abs_diff(expected_byte(reference)) <= 3);
+        println!(
+            "Runtime GPU tone-map -- exposure {exposure:+.1} EV, sRGB encoding {encode_srgb}, pixel {pixel:?}, expected {:?}, GL error 0x{error:04x}",
+            expected.map(expected_byte)
+        );
+        if error != 0 || !matches || !restored {
+            return Err("Runtime GPU tone-map output or GL state differs from reference".into());
+        }
+        results.push(pixel);
+    }
+    if results[1] == results[2] {
+        return Err("Runtime GPU tone-map exposure did not change the display pixel".into());
+    }
+    if results[2][..3] == results[3][..3] {
+        return Err("Runtime GPU tone-map sRGB and linear outputs were indistinguishable".into());
+    }
+    unsafe {
+        active_texture(0x84c0);
+        crate::native::glBindTexture(0x0de1, original_texture as u32);
+        active_texture(original_active_texture as u32);
+        bind_vao(original_vao as u32);
+        crate::native::glDeleteTextures(1, &sentinel_texture);
+        delete_vaos(1, &sentinel_vao);
+    }
+    Ok(())
+}

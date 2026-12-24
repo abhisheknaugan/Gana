@@ -3853,6 +3853,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         return;
                     }
                     render::draw(&win.editor, w, h, win.font);
+                    if !win.painted && std::env::args().any(|a| a == "--runtime-tone-map-smoke-test") {
+                        if let Err(error) = unsafe { crate::tone_map_smoke::run(w, h) } {
+                            win.smoke_error = Some(error);
+                        }
+                    }
                     if !win.painted && std::env::args().any(|arg| arg == "--adaptive-resolution-smoke-test") {
                         let enabled = win.editor.adaptive_resolution;
                         let post = win.editor.scene.post_processing;
@@ -8327,6 +8332,7 @@ pub fn run() -> Result<(), String> {
                     || a == "--invalid-hierarchy-smoke-test"
                     || a == "--scene-camera-smoke-test"
                     || a == "--cinematic-smoke-test"
+                    || a == "--runtime-tone-map-smoke-test"
             });
         WINDOW.with(|s| {
             *s.borrow_mut() = Some(Window {
