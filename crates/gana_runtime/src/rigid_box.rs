@@ -1251,6 +1251,8 @@ struct WorldBody {
     body: RigidBox,
     material: RigidBoxMaterial,
     fixed: bool,
+    force: V,
+    torque: V,
 }
 
 /// Experimental discrete rigid-box world. It is not yet a scene physics backend.
@@ -1290,6 +1292,8 @@ impl RigidBoxWorld {
         for entry in &self.bodies {
             bytes(&mut hash, &entry.id.to_le_bytes());
             bytes(&mut hash, &[u8::from(entry.fixed)]);
+            floats(&mut hash, entry.force);
+            floats(&mut hash, entry.torque);
             let body = &entry.body;
             floats(&mut hash, body.position);
             floats(&mut hash, body.velocity);
@@ -1342,6 +1346,8 @@ impl RigidBoxWorld {
                         body,
                         fixed,
                         material,
+                        force: [0.; 3],
+                        torque: [0.; 3],
                     },
                 );
                 Ok(())
@@ -1585,7 +1591,7 @@ impl RigidBoxWorld {
         Some(self.bodies.remove(index).body)
     }
 
-    fn dynamic_body_mut(&mut self, id: u64) -> Result<&mut RigidBox, String> {
+    fn dynamic_entry_mut(&mut self, id: u64) -> Result<&mut WorldBody, String> {
         let index = self
             .bodies
             .binary_search_by_key(&id, |b| b.id)
@@ -1593,7 +1599,11 @@ impl RigidBoxWorld {
         if self.bodies[index].fixed {
             return Err("Cannot modify a fixed body".into());
         }
-        Ok(&mut self.bodies[index].body)
+        Ok(&mut self.bodies[index])
+    }
+
+    fn dynamic_body_mut(&mut self, id: u64) -> Result<&mut RigidBox, String> {
+        Ok(&mut self.dynamic_entry_mut(id)?.body)
     }
 
     pub fn set_body_velocity(&mut self, id: u64, velocity: V) -> Result<(), String> {
@@ -1611,6 +1621,52 @@ impl RigidBoxWorld {
     /// Apply an impulse to a dynamic body without changing the world on failure.
     pub fn apply_impulse_at(&mut self, id: u64, point: V, impulse: V) -> Result<(), String> {
         self.dynamic_body_mut(id)?.apply_impulse_at(point, impulse)
+    }
+
+    /// Accumulate a world-space force at the center of mass for the next nonzero step.
+    pub fn apply_force(&mut self, id: u64, force: V) -> Result<(), String> {
+        let entry = self.dynamic_entry_mut(id)?;
+        let total = add(entry.force, force);
+        if !bounded(force, 1e10) || !bounded(total, 1e10) {
+            return Err("Invalid rigid world force".into());
+        }
+        entry.force = total;
+        Ok(())
+    }
+
+    /// Accumulate a world-space torque about the center of mass for the next step.
+    pub fn apply_torque(&mut self, id: u64, torque: V) -> Result<(), String> {
+        let entry = self.dynamic_entry_mut(id)?;
+        let total = add(entry.torque, torque);
+        if !bounded(torque, 1e16) || !bounded(total, 1e16) {
+            return Err("Invalid rigid world torque".into());
+        }
+        entry.torque = total;
+        Ok(())
+    }
+
+    /// Accumulate a world-space force and its torque about the current center.
+    pub fn apply_force_at(&mut self, id: u64, point: V, force: V) -> Result<(), String> {
+        let entry = self.dynamic_entry_mut(id)?;
+        if !bounded(point, 1e6) || !bounded(force, 1e10) {
+            return Err("Invalid rigid world force point".into());
+        }
+        let total_force = add(entry.force, force);
+        let total_torque = add(entry.torque, cross(sub(point, entry.body.position), force));
+        if !bounded(total_force, 1e10) || !bounded(total_torque, 1e16) {
+            return Err("Rigid world force exceeds limits".into());
+        }
+        entry.force = total_force;
+        entry.torque = total_torque;
+        Ok(())
+    }
+
+    /// Discard the pending force and torque for a dynamic body.
+    pub fn clear_forces(&mut self, id: u64) -> Result<(), String> {
+        let entry = self.dynamic_entry_mut(id)?;
+        entry.force = [0.; 3];
+        entry.torque = [0.; 3];
+        Ok(())
     }
 
     // Sweep world AABBs on X before performing the oriented narrow phase.
@@ -1640,9 +1696,11 @@ impl RigidBoxWorld {
     fn substep(&mut self, dt: f32) -> Result<(), String> {
         for entry in &mut self.bodies {
             if !entry.fixed {
+                let acceleration = add(self.gravity, scale(entry.force, 1. / entry.body.mass));
                 entry
                     .body
-                    .set_velocity(add(entry.body.velocity, scale(self.gravity, dt)))?;
+                    .set_velocity(add(entry.body.velocity, scale(acceleration, dt)))?;
+                entry.body.apply_angular_impulse(scale(entry.torque, dt))?;
                 entry.body.advance(dt)?;
             }
         }
@@ -1718,6 +1776,10 @@ impl RigidBoxWorld {
         for _ in 0..steps {
             next.substep(dt / steps as f32)?;
         }
+        for entry in &mut next.bodies {
+            entry.force = [0.; 3];
+            entry.torque = [0.; 3];
+        }
         *self = next;
         Ok(())
     }
@@ -1726,6 +1788,62 @@ impl RigidBoxWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accumulated_forces_act_for_one_complete_step() {
+        let mut world = RigidBoxWorld::default();
+        world.set_gravity([0.; 3]).unwrap();
+        let body = RigidBox::new([0.; 3], [1.; 3], 3., Rotation::default()).unwrap();
+        world
+            .insert(1, body, false, RigidBoxMaterial::default())
+            .unwrap();
+        let initial = world.state_fingerprint();
+        world.apply_force_at(1, [0., 1., 0.], [3., 0., 0.]).unwrap();
+        world.apply_force(1, [3., 0., 0.]).unwrap();
+        world.apply_torque(1, [0., 2., 0.]).unwrap();
+        let pending = world.state_fingerprint();
+        assert_ne!(initial, pending);
+        world.step(0.).unwrap();
+        assert!(world.step(f32::NAN).is_err());
+        assert_eq!(world.state_fingerprint(), pending);
+        world.step(0.05).unwrap();
+        close(world.body(1).unwrap().velocity(), [0.1, 0., 0.], 1e-5);
+        close(
+            world.body(1).unwrap().angular_momentum(),
+            [0., 0.1, -0.15],
+            1e-5,
+        );
+        world.step(0.05).unwrap();
+        close(world.body(1).unwrap().velocity(), [0.1, 0., 0.], 1e-5);
+        close(
+            world.body(1).unwrap().angular_momentum(),
+            [0., 0.1, -0.15],
+            1e-5,
+        );
+    }
+
+    #[test]
+    fn force_errors_and_clearing_preserve_other_bodies() {
+        let mut world = RigidBoxWorld::default();
+        let body = RigidBox::new([0.; 3], [1.; 3], 3., Rotation::default()).unwrap();
+        world
+            .insert(1, body.clone(), false, RigidBoxMaterial::default())
+            .unwrap();
+        world
+            .insert(2, body, true, RigidBoxMaterial::default())
+            .unwrap();
+        world.apply_force(1, [1., 0., 0.]).unwrap();
+        let pending = world.state_fingerprint();
+        assert!(world.apply_force(1, [f32::NAN, 0., 0.]).is_err());
+        assert!(world
+            .apply_force_at(1, [f32::INFINITY, 0., 0.], [1.; 3])
+            .is_err());
+        assert!(world.apply_torque(2, [1.; 3]).is_err());
+        assert!(world.clear_forces(3).is_err());
+        assert_eq!(world.state_fingerprint(), pending);
+        world.clear_forces(1).unwrap();
+        assert_ne!(world.state_fingerprint(), pending);
+    }
 
     fn close(a: V, b: V, tolerance: f32) {
         assert!(bounded(sub(a, b), tolerance), "{a:?} != {b:?}");
