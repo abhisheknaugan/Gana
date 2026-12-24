@@ -719,3 +719,6 @@ Bundle terrain references can now be snapshotted and individual documents read
 and validated on demand. Budgeted staging can assemble a complete scene without
 rereading its terrain documents. Incremental runtime installation and eviction
 of individual terrain documents remain open.
+The world worker now checks cancellation between bounded terrain reads and
+discards cancelled results. Scene decoding and installation still occur as a
+complete scene.

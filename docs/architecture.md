@@ -2137,6 +2137,12 @@ this path. A budget smaller than the next document reports the required size.
 `WorldCellStore::bundle_load` exposes staging for bundled cells. The final scene
 still owns all decoded terrain; this does not yet provide partial residency.
 
+The world worker uses staged bundle loading and checks cancellation between
+64 KiB terrain reads. A read already in progress, document decoding and final
+scene validation can still finish before cancellation takes effect. Cancelled
+steps discard their newly staged documents. Inline scene file reads use the same
+bounded cancellation checks before decoding.
+
 Use `cargo run -p gana_runtime --bin gana_world_export -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE --terrain-bundles`
 to export a world with bundled terrain cells. Omit the flag to use inline cells.
 The exporter requires a new output directory.

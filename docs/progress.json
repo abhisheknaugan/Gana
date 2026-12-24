@@ -4469,6 +4469,16 @@
             "evidence": "crates/gana_core/src/scene_io.rs#updating_bundle_preserves_old_readers_and_counts_only_current_documents"
           },
           {
+            "name": "Cancel world loading between bounded terrain reads",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#budgeted_bundle_load_stages_atomically_and_preserves_snapshot"
+          },
+          {
+            "name": "Stop background loads cooperatively on cancellation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_loader.rs#cancellable_work_can_stop_between_operations"
+          },
+          {
             "name": "Export terrain-cell bundles from scene bundles",
             "status": "done",
             "evidence": "crates/gana_runtime/tests/world_export_cli.rs#world_export_accepts_scene_bundles_and_terrain_cell_storage"
