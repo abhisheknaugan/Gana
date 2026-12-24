@@ -697,6 +697,10 @@ Visual graphs can set visibility on a UI node using a boolean input. Hiding a pa
 
 ## Decoded world memory budget
 
+`failed_cells` retains load and validation errors for inspection. After repairing
+a cell, `retry_failed_cell` clears its error and cached sizes for the next update.
+`retry_failed` clears all failed cells and size caches.
+
 `set_budgets` changes limits for the next update. Existing cells can temporarily
 exceed a newly reduced limit until streaming processes the change. Zero limits
 are rejected without changing the current budgets.

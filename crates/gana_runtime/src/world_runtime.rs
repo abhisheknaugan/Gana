@@ -58,7 +58,7 @@ pub struct StreamedWorld {
     budget_details: BTreeMap<CellCoord, WorldBudgetExclusion>,
     cells: BTreeMap<CellCoord, Scene>,
     owners: HashMap<u64, CellCoord>,
-    failed: BTreeSet<CellCoord>,
+    failed: BTreeMap<CellCoord, String>,
     submitted: HashMap<u64, Instant>,
     metrics: crate::world_stream_metrics::StreamMetrics,
     changes: Option<Arc<crate::WorldChanges>>,
@@ -152,7 +152,7 @@ impl StreamedWorld {
             budget_details: BTreeMap::new(),
             cells: BTreeMap::new(),
             owners: HashMap::new(),
-            failed: BTreeSet::new(),
+            failed: BTreeMap::new(),
             submitted: HashMap::new(),
             metrics: Default::default(),
             changes,
@@ -248,6 +248,21 @@ impl StreamedWorld {
         self.memory_sizes.clear();
     }
 
+    /// Persistent load or validation errors, retained until retried.
+    pub fn failed_cells(&self) -> &BTreeMap<CellCoord, String> {
+        &self.failed
+    }
+
+    /// Retry one repaired cell and invalidate its cached size estimates.
+    pub fn retry_failed_cell(&mut self, cell: CellCoord) -> bool {
+        if self.failed.remove(&cell).is_none() {
+            return false;
+        }
+        self.file_sizes.remove(&cell);
+        self.memory_sizes.remove(&cell);
+        true
+    }
+
     fn select_budget(&mut self, observers: &[[f64; 2]]) -> Result<(), String> {
         if observers.is_empty()
             || observers.len() > 64
@@ -275,7 +290,7 @@ impl StreamedWorld {
             } else {
                 self.config.load_distance
             };
-            if distance <= limit && !self.failed.contains(&cell) {
+            if distance <= limit && !self.failed.contains_key(&cell) {
                 candidates.push((distance, cell));
             }
         }
@@ -332,7 +347,12 @@ impl StreamedWorld {
     /// Stream one shared world around multiple observers within the same budgets.
     pub fn update_observers(&mut self, observers: &[[f64; 2]]) -> Result<WorldUpdate, String> {
         self.select_budget(observers)?;
-        let excluded = self.failed.union(&self.budget_excluded).copied().collect();
+        let excluded = self
+            .failed
+            .keys()
+            .chain(&self.budget_excluded)
+            .copied()
+            .collect();
         let plan =
             self.streamer
                 .plan_catalog_observers_excluding(&self.catalog, observers, &excluded)?;
@@ -376,11 +396,10 @@ impl StreamedWorld {
                             .all(|o| !self.owners.contains_key(&o.id));
                     if !valid {
                         if self.streamer.complete(request, false) {
-                            self.failed.insert(request.cell);
-                            update.failed.push((
-                                request.cell,
-                                "Cell contains global data or duplicate object IDs".into(),
-                            ));
+                            let error =
+                                "Cell contains global data or duplicate object IDs".to_string();
+                            self.failed.insert(request.cell, error.clone());
+                            update.failed.push((request.cell, error));
                         }
                         continue;
                     }
@@ -399,7 +418,7 @@ impl StreamedWorld {
                 }
                 LoadOutcome::Failed(error) => {
                     if self.streamer.complete(request, false) {
-                        self.failed.insert(request.cell);
+                        self.failed.insert(request.cell, error.clone());
                         update.failed.push((request.cell, error));
                     }
                 }
@@ -635,8 +654,20 @@ mod tests {
             let update = world.update([1., 1.]).unwrap();
             assert!(world.cells().is_empty());
             if !update.failed.is_empty() {
+                assert_eq!(world.failed_cells().get(&cell), Some(&update.failed[0].1));
                 break;
             }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        payload.visual_ui = None;
+        world.store.save(cell, &payload).unwrap();
+        assert!(!world.retry_failed_cell(CellCoord { x: 99, z: 0 }));
+        assert!(world.retry_failed_cell(cell));
+        assert!(world.failed_cells().is_empty());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !world.cells().contains_key(&cell) {
+            assert!(world.update([1., 1.]).unwrap().failed.is_empty());
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }

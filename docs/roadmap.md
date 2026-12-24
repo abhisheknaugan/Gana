@@ -89,6 +89,8 @@ Scene audio can be attached to objects from WAV files, played at scene start or 
 
 ## 8. Massive open worlds
 
+Streaming retains cell load errors and can retry a repaired cell individually.
+
 Runtime budgets can change between updates. Reducing a budget triggers cell
 selection and unloading on subsequent updates.
 
