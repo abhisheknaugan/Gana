@@ -119,6 +119,15 @@ pub struct BoxManifold {
     pub points: Vec<[f32; 3]>,
 }
 
+/// Current contact patch for an ordered pair of world bodies.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorldRigidBoxContact {
+    pub first: u64,
+    pub second: u64,
+    /// Normal points from the second body toward the first.
+    pub manifold: BoxManifold,
+}
+
 /// Witness points on two separated boxes, in world space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxClosestPoints {
@@ -1248,6 +1257,26 @@ impl RigidBoxWorld {
             .map(|i| &self.bodies[i].body)
     }
 
+    /// Snapshot current overlapping contact patches in body-ID order.
+    /// Fixed/fixed pairs are omitted, as in the solver.
+    pub fn contacts(&self) -> Vec<WorldRigidBoxContact> {
+        self.candidates()
+            .into_iter()
+            .filter_map(|(a, b)| {
+                let first = &self.bodies[a];
+                let second = &self.bodies[b];
+                first
+                    .body
+                    .manifold(&second.body)
+                    .map(|manifold| WorldRigidBoxContact {
+                        first: first.id,
+                        second: second.id,
+                        manifold,
+                    })
+            })
+            .collect()
+    }
+
     /// Find the nearest box hit, optionally excluding one body. Equal-distance
     /// hits are resolved by the lowest body ID.
     pub fn raycast(
@@ -1864,6 +1893,33 @@ mod tests {
         assert!((falling.position()[1] - 0.5).abs() < 0.02, "{falling:?}");
         assert!(falling.velocity()[1].abs() < 0.05, "{falling:?}");
         close(world.body(1).unwrap().position(), [0., -0.5, 0.], 0.);
+    }
+
+    #[test]
+    fn world_contact_snapshot_is_ordered_and_omits_fixed_pairs() {
+        let mut world = RigidBoxWorld::default();
+        let material = RigidBoxMaterial::default();
+        world
+            .insert(9, body([0.; 3], [1.; 3]), true, material)
+            .unwrap();
+        world
+            .insert(3, body([0.5, 0., 0.], [1.; 3]), false, material)
+            .unwrap();
+        world
+            .insert(7, body([1., 0., 0.], [1.; 3]), true, material)
+            .unwrap();
+        let contacts = world.contacts();
+        assert_eq!(
+            contacts
+                .iter()
+                .map(|c| (c.first, c.second))
+                .collect::<Vec<_>>(),
+            [(3, 7), (3, 9)]
+        );
+        assert!(contacts
+            .iter()
+            .all(|c| !c.manifold.points.is_empty() && c.manifold.points.len() <= 4));
+        assert_eq!(world.contacts(), contacts);
     }
 
     #[test]

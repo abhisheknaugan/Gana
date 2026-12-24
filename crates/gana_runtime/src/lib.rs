@@ -272,7 +272,8 @@ pub use rigid_box::{
     BoxSweepHit, RigidBox, RigidBoxMaterial, RigidBoxWorld, WorldBoxRayHit, WorldBoxSweepHit,
 };
 pub use rigid_box::{
-    BoxMotionContact, BoxMotionHit, WorldBoxMotionContact, WorldBoxMotionHit, WorldSphereSweepHit,
+    BoxMotionContact, BoxMotionHit, WorldBoxMotionContact, WorldBoxMotionHit, WorldRigidBoxContact,
+    WorldSphereSweepHit,
 };
 pub use root_motion::{root_motion, RootMotion};
 pub use route_navigation::RouteNavigator;

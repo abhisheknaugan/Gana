@@ -618,3 +618,6 @@ Scene inspection supports size-ranked and scene-unreferenced mesh listings.
 
 The opt-in rigid-box scene adapter exposes linear and angular velocity and
 angular impulses for dynamic bodies. It remains separate from the play solver.
+
+Rigid-box worlds expose ordered contact patch snapshots for diagnostics, excluding
+fixed/fixed pairs. These describe current overlaps rather than impulse history.
