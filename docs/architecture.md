@@ -2164,3 +2164,11 @@ for both opaque and transparent batches.
 Use `cargo run -p gana_runtime --bin gana_world_export -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE --terrain-bundles`
 to export a world with bundled terrain cells. Omit the flag to use inline cells.
 The exporter requires a new output directory.
+
+`BundleTerrainResidency` selects immutable terrain documents in caller priority
+order under a serialized-byte budget. Its synchronous steps bound document count
+and bytes, expose the next required size, and install no newly read documents
+after a failure or cancellation. Residents can be inspected in mesh-ID order.
+Decoded heap use can exceed the serialized budget. The world loader still
+installs complete scenes, and frame-thread callers must schedule blocking reads
+on an IO worker.

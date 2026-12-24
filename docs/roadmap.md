@@ -734,3 +734,8 @@ cells, before returning a result. Decoding itself remains non-interruptible.
 The object transparency classifier now ignores unused material slots. Its
 targeted regression test passed. Workspace-wide test execution remains
 unverified after automatic review blocked the build process.
+
+The runtime has a document-level terrain residency layer with priority
+admission, eviction, bounded reads and atomic cancellation. Its budget counts
+serialized bytes. Integration with the world loader and scene installation
+remains open.
