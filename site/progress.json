@@ -3278,6 +3278,21 @@
             "evidence": "crates/gana_runtime/src/texture_mip_stream.rs#best_fit_requests_a_coarser_mip_when_full_resolution_cannot_fit"
           },
           {
+            "name": "Upload budgeted mips to OpenGL with fallback",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_texture_device.rs#streamed_mips_bind_fallback_and_retry_failed_uploads"
+          },
+          {
+            "name": "Retry ordered GPU uploads after failure",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_texture_device.rs#coordinated_stream_retries_in_order_and_releases_after_drain"
+          },
+          {
+            "name": "Compare streamed scene pixels with full texture rendering",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#Runtime streamed mip smoke passed"
+          },
+          {
             "name": "Implement, test and document Texture streaming",
             "status": "todo"
           }

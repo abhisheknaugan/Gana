@@ -33,6 +33,7 @@ mod gl_instanced_draw;
 mod gl_material_program;
 mod gl_mesh_device;
 mod gl_scene_renderer;
+mod gl_surface_mip_stream;
 mod gl_texture_device;
 mod gl_tone_mapper;
 mod gl_vegetation_renderer;
@@ -184,8 +185,10 @@ pub use gl_material_program::{GlMaterialApi, GlMaterialProgram, MaterialFrame};
 pub use gl_mesh_device::GlMeshDevice;
 pub use gl_scene_renderer::{
     GlCulledSceneFrame, GlSceneFrame, GlSceneMemory, GlSceneRenderer, GlSceneView,
+    GlStreamedSurfaceBindings,
 };
-pub use gl_texture_device::{GlTextureApi, GlTextureDevice};
+pub use gl_surface_mip_stream::GlSurfaceMipStream;
+pub use gl_texture_device::{GlMipTextureDevice, GlTextureApi, GlTextureDevice};
 pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
 pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};
 pub use graph::{

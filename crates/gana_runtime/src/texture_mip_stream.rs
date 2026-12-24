@@ -11,6 +11,7 @@ pub struct TextureMip {
 #[derive(Clone, Debug)]
 pub struct MipUpload {
     pub key: TextureMip,
+    pub usage: TextureUsage,
     pub image: Texture,
     pub evicted: Vec<TextureMip>,
 }
@@ -80,6 +81,7 @@ impl TextureMipStream {
         self.sources.insert(id, Source { image, usage, root });
         Ok(MipUpload {
             key,
+            usage,
             image: coarse,
             evicted: Vec::new(),
         })
@@ -120,6 +122,7 @@ impl TextureMipStream {
         self.sources.insert(id, Source { image, usage, root });
         Ok(MipUpload {
             key,
+            usage,
             image: coarse,
             evicted,
         })
@@ -243,6 +246,7 @@ impl TextureMipStream {
             );
             uploads.push(MipUpload {
                 key,
+                usage: source.usage,
                 image,
                 evicted,
             });

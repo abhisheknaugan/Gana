@@ -14,6 +14,10 @@ const UNSIGNED_BYTE: u32 = 0x1401;
 const RGBA8: i32 = 0x8058;
 const SRGB8_ALPHA8: i32 = 0x8c43;
 
+#[path = "gl_mip_texture_device.rs"]
+mod mip;
+pub use mip::GlMipTextureDevice;
+
 #[derive(Clone, Copy)]
 pub struct GlTextureApi {
     pub gen_textures: unsafe extern "system" fn(i32, *mut u32),
@@ -320,6 +324,106 @@ mod tests {
     }
     unsafe extern "system" fn error() -> u32 {
         GL.with(|s| std::mem::take(&mut s.borrow_mut().error))
+    }
+
+    #[test]
+    fn streamed_mips_bind_fallback_and_retry_failed_uploads() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Default::default()], vec![0])
+            .unwrap()
+            .with_textures(
+                vec![[0.; 2]; 3],
+                vec![Texture::new(4, 4, vec![255; 64]).unwrap()],
+                vec![Some(0)],
+            )
+            .unwrap();
+        let surface = crate::resolve_render_surface(&mesh, Some(0), None);
+        let mut stream = crate::SurfaceMipStream::new(80);
+        let roots = stream.register(&mesh, surface).unwrap();
+        let mut device = unsafe { GlMipTextureDevice::new(api, 80) };
+        device.install(&roots[0]).unwrap();
+        let root_name = device.name(roots[0].key).unwrap();
+        stream.begin_frame();
+        stream.request(&mesh, surface, [4., 4.], 1.).unwrap();
+        let uploads = stream.update(1);
+        GL.with(|s| s.borrow_mut().fail = true);
+        assert!(device.install(&uploads[0]).is_err());
+        assert_eq!(device.bytes(), 4);
+        device
+            .bind_surface(&stream, &mesh, surface, [0; 5])
+            .unwrap();
+        GL.with(|s| assert_eq!(s.borrow().bindings[&0x84c0], root_name));
+        GL.with(|s| s.borrow_mut().fail = false);
+        device.install(&uploads[0]).unwrap();
+        device
+            .bind_surface(&stream, &mesh, surface, [0; 5])
+            .unwrap();
+        GL.with(|s| {
+            let s = s.borrow();
+            assert_eq!(s.bindings[&0x84c0], device.name(uploads[0].key).unwrap());
+            assert_eq!(s.levels.last().unwrap().1, SRGB8_ALPHA8);
+            assert_eq!(s.active, 0x84c0);
+        });
+        assert_eq!(device.bytes(), 68);
+        device.unbind_surface().unwrap();
+        drop(device);
+        GL.with(|s| assert!(s.borrow().live.is_empty()));
+    }
+
+    #[test]
+    fn coordinated_stream_retries_in_order_and_releases_after_drain() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Default::default()], vec![0])
+            .unwrap()
+            .with_textures(
+                vec![[0.; 2]; 3],
+                vec![Texture::new(4, 4, vec![255; 64]).unwrap()],
+                vec![Some(0)],
+            )
+            .unwrap();
+        let surface = crate::resolve_render_surface(&mesh, Some(0), None);
+        let key = SurfaceTextureSet::resolve(&mesh, surface)
+            .unwrap()
+            .base
+            .unwrap();
+        let mut stream = unsafe { crate::GlSurfaceMipStream::new(api, 80) };
+        stream.register(&mesh, surface).unwrap();
+        assert_eq!(stream.pending_uploads(), 1);
+        assert!(stream.unregister(key).is_err());
+        GL.with(|s| s.borrow_mut().fail = true);
+        assert!(stream.update(1).is_err());
+        assert_eq!(stream.pending_uploads(), 1);
+        GL.with(|s| s.borrow_mut().fail = false);
+        assert_eq!(stream.update(1).unwrap(), 1);
+        stream.begin_frame();
+        stream.request(&mesh, surface, [4., 4.], 1.).unwrap();
+        assert_eq!(stream.update(1).unwrap(), 1);
+        assert_eq!(stream.gpu_bytes(), 68);
+        stream.unregister(key).unwrap();
+        assert_eq!(stream.gpu_bytes(), 0);
+        GL.with(|s| assert!(s.borrow().live.is_empty()));
     }
 
     #[test]

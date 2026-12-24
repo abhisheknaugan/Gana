@@ -61,6 +61,32 @@ impl SurfaceMipStream {
         self.stream.begin_frame();
     }
 
+    /// Compute a requested level for each shader texture unit.
+    pub fn projected_levels(
+        mesh: &Mesh,
+        surface: RenderSurface,
+        pixels: [f32; 2],
+    ) -> Result<[u8; 5], String> {
+        if pixels.iter().any(|v| !v.is_finite() || *v <= 0.) {
+            return Err("Invalid projected texture size".into());
+        }
+        let keys = SurfaceTextureSet::resolve(mesh, surface)?.units();
+        let images: BTreeMap<_, _> = SurfaceTextureSet::images(mesh, surface)?
+            .into_iter()
+            .collect();
+        let mut levels = [0; 5];
+        for (level, key) in levels.iter_mut().zip(keys) {
+            if let Some(key) = key {
+                let image = images[&key];
+                let ratio =
+                    (image.width() as f32 / pixels[0]).max(image.height() as f32 / pixels[1]);
+                *level = (ratio.log2().floor().max(0.) as u8)
+                    .min(image.width().max(image.height()).ilog2() as u8);
+            }
+        }
+        Ok(levels)
+    }
+
     /// Request mips from the projected pixel size of a full UV tile.
     pub fn request(
         &mut self,
@@ -69,27 +95,19 @@ impl SurfaceMipStream {
         pixels: [f32; 2],
         priority: f32,
     ) -> Result<(), String> {
-        if pixels.iter().any(|v| !v.is_finite() || *v <= 0.)
-            || !priority.is_finite()
-            || priority < 0.
-        {
+        if !priority.is_finite() || priority < 0. {
             return Err("Invalid projected texture size or priority".into());
         }
-        let images = SurfaceTextureSet::images(mesh, surface)?;
+        let levels = Self::projected_levels(mesh, surface, pixels)?;
+        let keys = SurfaceTextureSet::resolve(mesh, surface)?.units();
         let mut requests = Vec::new();
-        for (key, image) in images {
+        for (key, level) in keys.into_iter().zip(levels) {
+            let Some(key) = key else { continue };
             let id = *self
                 .ids
                 .get(&key)
                 .ok_or("Surface texture is not registered")?;
-            let ratio = (image.width() as f32 / pixels[0]).max(image.height() as f32 / pixels[1]);
-            let level = ratio.log2().floor().max(0.) as u8;
-            // A request past the root can be reduced using the largest image dimension.
-            let root = image.width().max(image.height()).ilog2() as u8;
-            requests.push(TextureMip {
-                texture: id,
-                level: level.min(root),
-            });
+            requests.push(TextureMip { texture: id, level });
         }
         for key in requests {
             self.stream.request_best_fit(key, priority);

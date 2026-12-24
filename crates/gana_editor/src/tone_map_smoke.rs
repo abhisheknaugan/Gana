@@ -5,8 +5,9 @@ use gana_core::{
 };
 use gana_runtime::{
     GlDrawApi, GlHdrTarget, GlHdrTargetApi, GlInstanceApi, GlMaterialApi, GlMaterialProgram,
-    GlSceneRenderer, GlSceneView, GlTextureApi, GlTextureDevice, GlToneMapApi, GlToneMapper,
-    MaterialFrame, ToneMapper,
+    GlMipTextureDevice, GlSceneRenderer, GlSceneView, GlStreamedSurfaceBindings, GlTextureApi,
+    GlTextureDevice, GlToneMapApi, GlToneMapper, MaterialFrame, RenderBatcher, SurfaceMipStream,
+    ToneMapper, ViewFrustum,
 };
 use std::ffi::c_void;
 
@@ -394,8 +395,8 @@ unsafe fn mesh_to_hdr_smoke(
         .with_textures(
             vec![[0.0, 0.0]; 6],
             vec![
-                Texture::new(1, 1, vec![128, 255, 255, 255])?,
-                Texture::new(1, 1, vec![255, 128, 255, 255])?,
+                Texture::new(4, 4, [128, 255, 255, 255].repeat(16))?,
+                Texture::new(4, 4, [255, 128, 255, 255].repeat(16))?,
             ],
             vec![None, None],
         )?
@@ -539,7 +540,7 @@ unsafe fn mesh_to_hdr_smoke(
         ));
     }
     let retained_textures = textures.retain_scene(&scene)?;
-    if retained_textures != 0 || textures.bytes() != 8 || textures.len() != 2 {
+    if retained_textures != 0 || textures.bytes() != 168 || textures.len() != 2 {
         return Err(format!(
             "Runtime scene texture cache discarded live images: removed {retained_textures}, bytes {}, entries {}",
             textures.bytes(),
@@ -592,7 +593,7 @@ unsafe fn mesh_to_hdr_smoke(
         || cached.scene.meshes.uploaded != 0
         || cached.scene.meshes.reused != 1
         || cached.scene.memory.resident_meshes != 1
-        || textures.bytes() != 8
+        || textures.bytes() != 168
         || repeated_left != left_pixel
         || repeated_right != right_pixel
     {
@@ -600,6 +601,78 @@ unsafe fn mesh_to_hdr_smoke(
             "Runtime scene cache/repeat rendering changed: {cached:?}"
         ));
     }
+    let mut stream = SurfaceMipStream::new(136);
+    let mut streamed_gpu = unsafe { GlMipTextureDevice::new(texture_api, 136) };
+    let mesh = &scene.assets[0].mesh;
+    stream.begin_frame();
+    for slot in 0..mesh.materials().len() {
+        let surface = gana_runtime::resolve_render_surface(mesh, Some(slot as u32), None);
+        for upload in stream.register(mesh, surface)? {
+            streamed_gpu.install(&upload)?;
+        }
+        stream.request(mesh, surface, [4., 4.], 1.)?;
+    }
+    let uploads = stream.update(2);
+    if uploads.len() != 2 {
+        return Err("Runtime mip stream did not refine both textures".into());
+    }
+    for upload in &uploads {
+        streamed_gpu.install(upload)?;
+    }
+    let frustum = ViewFrustum::from_view_projection(frame.view_projection)?;
+    let batches = RenderBatcher::default().build_in_frustum(&scene, frame.eye, &frustum, 128)?;
+    target.begin()?;
+    unsafe {
+        let clear = [0.0_f32; 4];
+        let clear_buffer: unsafe extern "system" fn(u32, i32, *const f32) =
+            load(b"glClearBufferfv\0")?;
+        clear_buffer(0x1800, 0, clear.as_ptr());
+    }
+    let mut projected = |_: &Mesh, _: gana_runtime::RenderSurface| [4., 4.];
+    let streamed = renderer.render_streamed(
+        &scene,
+        &batches,
+        &mut GlStreamedSurfaceBindings {
+            device: &streamed_gpu,
+            stream: &stream,
+            projected_pixels: &mut projected,
+        },
+        &material_program,
+        &frame,
+    )?;
+    target.end([width as u32, height as u32])?;
+    mapper.composite(target, tone, true)?;
+    unsafe { glFinish() };
+    let mut streamed_left = [0_u8; 4];
+    let mut streamed_right = [0_u8; 4];
+    unsafe {
+        glReadPixels(
+            width * 3 / 10,
+            height / 2,
+            1,
+            1,
+            0x1908,
+            0x1401,
+            streamed_left.as_mut_ptr().cast(),
+        );
+        glReadPixels(
+            width * 7 / 10,
+            height / 2,
+            1,
+            1,
+            0x1908,
+            0x1401,
+            streamed_right.as_mut_ptr().cast(),
+        );
+    }
+    if streamed.draws != stats || streamed_left != left_pixel || streamed_right != right_pixel {
+        return Err(format!("Streamed scene differs from full textures: {streamed_left:?} / {streamed_right:?}, {streamed:?}"));
+    }
+    println!(
+        "Runtime streamed mip smoke passed with {} GPU payload bytes",
+        streamed_gpu.bytes()
+    );
+    drop(streamed_gpu);
     renderer.release()?;
     if renderer.memory().mesh_bytes != 0
         || renderer.memory().instance_bytes != 0

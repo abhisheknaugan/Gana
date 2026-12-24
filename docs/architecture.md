@@ -1669,3 +1669,7 @@ ContentCatalog indexes supported model, texture and WAV sources without decoding
 TextureMipStream retains a pinned 1 by 1 fallback and budgets decoded mip residency. Requests are prioritized per frame and evictions are reported to the upload owner. Source images and temporary generation buffers are outside the resident-byte budget. SurfaceMipStream connects material texture usage keys to projected-size requests. GPU upload and eviction remain caller-owned.
 
 ContentAudit validates a catalog snapshot in bounded steps and retains per-source failures. TextureMipStream can select the finest level that fits alongside pinned fallbacks. Other requested textures can still compete for the remaining budget.
+
+GlMipTextureDevice uploads individual resident mips as complete single-level OpenGL textures. Failed uploads preserve existing GPU entries and may be retried. Its budget covers steady-state RGBA payload, excluding driver overhead and the temporary replacement allocation. GlSurfaceMipStream coordinates ordered uploads and retries with the CPU stream. GlSceneRenderer::render_streamed accepts the matching device and stream, with projected UV tile sizes supplied by the caller. The existing full-chain path remains available.
+
+The Windows runtime tone-map smoke test compares streamed and full-chain scene pixels after actual GPU uploads. It also checks the draw statistics.

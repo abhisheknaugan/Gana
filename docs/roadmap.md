@@ -495,3 +495,5 @@ Runtime vegetation supports saved density maps and brush-driven chunk invalidati
 Terrain normal and roughness layers now bake into material bindings for full and chunked meshes and survive scene saves. Editor controls for assigning these maps remain open.
 
 The content catalog now indexes models, textures and audio and can validate individual sources. Runtime material mip requests have a decoded-memory budget and pinned fallbacks. GPU upload integration remains open.
+
+The runtime can now upload budgeted material mips to OpenGL and render with coarser fallbacks. The optional streamed path is covered by a Windows GPU pixel comparison. Projected texture sizes and scheduling remain caller supplied.

@@ -1,10 +1,11 @@
 //! OpenGL presentation for visible static scene mesh batches.
 use crate::{
     FrustumCullStats, GlDrawApi, GlDrawStats, GlInstanceApi, GlInstanceDevice, GlInstancedDraw,
-    GlMeshDevice, GlTextureDevice, InstancePresentation, MaterialFrame, MeshSyncStats, RenderBatch,
-    RenderBatcher, SceneMeshCache, ViewFrustum,
+    GlMeshDevice, GlMipTextureDevice, GlTextureDevice, InstancePresentation, MaterialFrame,
+    MeshSyncStats, RenderBatch, RenderBatcher, RenderSurface, SceneMeshCache, SurfaceMipStream,
+    SurfaceTextureSet, ViewFrustum,
 };
-use gana_core::Scene;
+use gana_core::{Mesh, Scene};
 
 /// GPU payload sizes owned by the static scene renderer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,6 +35,14 @@ pub struct GlCulledSceneFrame {
 pub struct GlSceneView {
     pub max_instances: usize,
     pub material_frame: MaterialFrame,
+}
+
+/// The caller supplies projected UV tile sizes and installs stream uploads
+/// before rendering. Missing fine uploads fall back to an uploaded coarser mip.
+pub struct GlStreamedSurfaceBindings<'a> {
+    pub device: &'a GlMipTextureDevice,
+    pub stream: &'a SurfaceMipStream,
+    pub projected_pixels: &'a mut dyn FnMut(&Mesh, RenderSurface) -> [f32; 2],
 }
 
 /// Owns mesh and instance buffers while callers provide batching, textures,
@@ -99,6 +108,52 @@ impl GlSceneRenderer {
         program: &crate::GlMaterialProgram,
         frame: &crate::MaterialFrame,
     ) -> Result<GlSceneFrame, String> {
+        let result = self.render_with(scene, batches, program, frame, |mesh, surface| {
+            textures.bind_surface(mesh, surface)
+        });
+        let cleanup = textures.unbind_surface();
+        match (result, cleanup) {
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+            (Ok(frame), Ok(())) => Ok(frame),
+        }
+    }
+
+    /// Render with separately uploaded, budgeted material mips.
+    pub fn render_streamed(
+        &mut self,
+        scene: &Scene,
+        batches: &[RenderBatch],
+        textures: &mut GlStreamedSurfaceBindings<'_>,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+    ) -> Result<GlSceneFrame, String> {
+        let result = self.render_with(scene, batches, program, frame, |mesh, surface| {
+            let levels = SurfaceMipStream::projected_levels(
+                mesh,
+                surface,
+                (textures.projected_pixels)(mesh, surface),
+            )?;
+            textures
+                .device
+                .bind_surface(textures.stream, mesh, surface, levels)
+        });
+        let cleanup = textures.device.unbind_surface();
+        match (result, cleanup) {
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+            (Ok(frame), Ok(())) => Ok(frame),
+        }
+    }
+
+    fn render_with(
+        &mut self,
+        scene: &Scene,
+        batches: &[RenderBatch],
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+        mut bind: impl FnMut(&Mesh, RenderSurface) -> Result<SurfaceTextureSet, String>,
+    ) -> Result<GlSceneFrame, String> {
         let result = (|| {
             self.meshes
                 .retain(scene.assets.iter().map(|asset| asset.id));
@@ -118,7 +173,7 @@ impl GlSceneRenderer {
                         .ok_or("Missing scene mesh source")?;
                     let surface =
                         crate::resolve_render_surface(mesh, range.material, override_material);
-                    let maps = textures.bind_surface(mesh, surface)?;
+                    let maps = bind(mesh, surface)?;
                     program.bind_surface(surface, maps)
                 },
             )?;
@@ -129,12 +184,7 @@ impl GlSceneRenderer {
             })
         })();
         program.unbind();
-        let cleanup = textures.unbind_surface();
-        match (result, cleanup) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(frame), Ok(())) => Ok(frame),
-        }
+        result
     }
 
     pub fn memory(&self) -> GlSceneMemory {
