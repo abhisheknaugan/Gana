@@ -223,7 +223,18 @@
           },
           {
             "name": "Structured logging and diagnostics",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/diagnostics.rs#bounded_log_filters_and_shares_sequence"
+          },
+          {
+            "name": "Reject oversized diagnostic entries without consuming sequence IDs",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/diagnostics.rs#rejects_oversized_entries_without_advancing_sequence"
+          },
+          {
+            "name": "Preserve bounded log state on sequence overflow",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/diagnostics.rs#sequence_overflow_does_not_append_or_change_the_sequence"
           }
         ]
       },

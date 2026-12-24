@@ -121,4 +121,35 @@ mod tests {
             .record(Severity::Info, "", "invalid", BTreeMap::new())
             .is_err());
     }
+
+    #[test]
+    fn rejects_oversized_entries_without_advancing_sequence() {
+        let log = DiagnosticLog::new(1).unwrap();
+        assert!(DiagnosticLog::new(0).is_err());
+        assert!(DiagnosticLog::new(100_001).is_err());
+        assert!(log
+            .record(Severity::Info, "test", &"x".repeat(8193), BTreeMap::new())
+            .is_err());
+        let mut fields = BTreeMap::new();
+        fields.insert("value".into(), "x".repeat(2049));
+        assert!(log
+            .record(Severity::Info, "test", "large field", fields)
+            .is_err());
+        assert_eq!(
+            log.record(Severity::Info, "test", "valid", BTreeMap::new())
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn sequence_overflow_does_not_append_or_change_the_sequence() {
+        let log = DiagnosticLog::new(1).unwrap();
+        log.state.lock().unwrap().next = u64::MAX;
+        assert!(log
+            .record(Severity::Error, "test", "overflow", BTreeMap::new())
+            .is_err());
+        assert!(log.snapshot(Severity::Debug, None).is_empty());
+        assert_eq!(log.state.lock().unwrap().next, u64::MAX);
+    }
 }

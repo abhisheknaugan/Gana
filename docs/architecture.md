@@ -601,6 +601,10 @@ The runtime provides a frame-time controller with a smoothed timing history, hys
 
 The runtime offers a bounded worker pool for independent tasks. Jobs return typed results, support cooperative cancellation and isolate panics so workers can continue. A full queue returns an error to the caller. Polling leaves unfinished jobs available for later checks. Dropping the pool closes submissions, drains already queued jobs and joins workers, so shutdown can wait for running work to finish.
 
+## Structured diagnostics
+
+`DiagnosticLog` is a cloneable, thread-safe in-process log with a bounded entry count, monotonic sequence IDs, severity and sequence filters, and validated limits on message and field sizes. Retention drops the oldest entry when full. It does not write logs to disk or provide global tracing.
+
 ## Shader program cache
 
 The Windows viewport can reuse OpenGL program binaries when the driver supports them. The cache key includes driver identity, shader source and binding layout. Invalid or rejected entries fall back to compilation. Set GANA_SHADER_CACHE to override the cache directory.
