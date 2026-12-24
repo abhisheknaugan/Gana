@@ -145,6 +145,54 @@ pub struct DynamicBox {
     pub friction: f32,
 }
 
+/// First contact between two translating, axis-aligned boxes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DynamicBoxHit {
+    /// Seconds from the start of the supplied interval.
+    pub time: f32,
+    /// Contact normal pointing from the second box toward the first.
+    pub normal: V,
+}
+
+fn sweep_pair(a: &DynamicBox, b: &DynamicBox, duration: f32) -> Option<DynamicBoxHit> {
+    let mut enter = f32::NEG_INFINITY;
+    let mut exit = f32::INFINITY;
+    let mut normal = [0.; 3];
+    for axis in 0..3 {
+        let offset = a.position[axis] - b.position[axis];
+        let speed = a.velocity[axis] - b.velocity[axis];
+        let extent = a.half_extents[axis] + b.half_extents[axis];
+        if speed.abs() < 1e-8 {
+            // Sliding along a touching face does not create an impact.
+            if offset.abs() >= extent {
+                return None;
+            }
+            continue;
+        }
+        let t0 = (-extent - offset) / speed;
+        let t1 = (extent - offset) / speed;
+        let near = t0.min(t1);
+        let far = t0.max(t1);
+        if near > enter {
+            enter = near;
+            normal = [0.; 3];
+            normal[axis] = -speed.signum();
+        }
+        exit = exit.min(far);
+        if enter > exit {
+            return None;
+        }
+    }
+    // Existing penetrations are handled by the overlap solver.
+    if enter < 0. || enter > duration || exit <= enter {
+        return None;
+    }
+    Some(DynamicBoxHit {
+        time: enter,
+        normal,
+    })
+}
+
 /// A fixed distance between the centers of two dynamic boxes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DistanceJoint {
@@ -154,6 +202,20 @@ pub struct DistanceJoint {
 }
 
 impl DynamicBox {
+    /// Sweep two boxes at constant velocity. Initial overlaps are excluded.
+    pub fn sweep_against(
+        &self,
+        other: &Self,
+        duration: f32,
+    ) -> Result<Option<DynamicBoxHit>, String> {
+        self.validate()?;
+        other.validate()?;
+        if self.id == other.id || !(0. ..=1000.).contains(&duration) {
+            return Err("Invalid dynamic box sweep".into());
+        }
+        Ok(sweep_pair(self, other, duration))
+    }
+
     fn validate(&self) -> Result<(), String> {
         if self.id == 0
             || self
@@ -178,14 +240,194 @@ impl DynamicBox {
     }
 }
 
+fn solve_overlapping_pair(
+    bodies: &mut [DynamicBox],
+    i: usize,
+    j: usize,
+    static_world: &CollisionWorld,
+    terrain: Option<&TerrainCollision>,
+    meshes: Option<&MeshCollision>,
+    mut paths: Option<&mut BodyPaths>,
+) -> Result<(), String> {
+    let (left, right) = bodies.split_at_mut(j);
+    let a = &mut left[i];
+    let b = &mut right[0];
+    let delta: V = std::array::from_fn(|k| a.position[k] - b.position[k]);
+    let depth: V = std::array::from_fn(|k| a.half_extents[k] + b.half_extents[k] - delta[k].abs());
+    if depth.iter().any(|v| *v <= 0.) {
+        return Ok(());
+    }
+    let axis = (0..3)
+        .min_by(|&x, &y| depth[x].total_cmp(&depth[y]))
+        .unwrap();
+    let mut normal = [0.; 3];
+    normal[axis] = if delta[axis] < 0. { -1. } else { 1. };
+    let ia = 1. / a.mass;
+    let ib = 1. / b.mass;
+    let correction = (depth[axis] - 0.0001).max(0.) / (ia + ib);
+    let old = a.position;
+    translate_static(
+        a,
+        normal.map(|v| v * correction * ia),
+        static_world,
+        terrain,
+        meshes,
+    )?;
+    record_motion(paths.as_deref_mut(), a, old);
+    let old = b.position;
+    translate_static(
+        b,
+        normal.map(|v| -v * correction * ib),
+        static_world,
+        terrain,
+        meshes,
+    )?;
+    record_motion(paths, b, old);
+    pair_contact(a, b, normal);
+    Ok(())
+}
+
+fn overlapping_pairs(bodies: &[DynamicBox]) -> Vec<(usize, usize)> {
+    let mut order: Vec<_> = (0..bodies.len()).collect();
+    order.sort_unstable_by(|&a, &b| {
+        (bodies[a].position[0] - bodies[a].half_extents[0])
+            .total_cmp(&(bodies[b].position[0] - bodies[b].half_extents[0]))
+            .then(a.cmp(&b))
+    });
+    let mut pairs = Vec::new();
+    for (n, &a) in order.iter().enumerate() {
+        let max_x = bodies[a].position[0] + bodies[a].half_extents[0];
+        for &b in &order[n + 1..] {
+            if bodies[b].position[0] - bodies[b].half_extents[0] >= max_x {
+                break;
+            }
+            if (1..3).all(|k| {
+                (bodies[a].position[k] - bodies[b].position[k]).abs()
+                    < bodies[a].half_extents[k] + bodies[b].half_extents[k]
+            }) {
+                pairs.push((a.min(b), a.max(b)));
+            }
+        }
+    }
+    pairs.sort_unstable();
+    pairs
+}
+
+// Resolve a contact impulse without changing either center.
+fn pair_contact(a: &mut DynamicBox, b: &mut DynamicBox, normal: V) {
+    let ia = 1. / a.mass;
+    let ib = 1. / b.mass;
+    let relative: V = std::array::from_fn(|k| a.velocity[k] - b.velocity[k]);
+    let inward = dot(relative, normal);
+    if inward >= 0. {
+        return;
+    }
+    let impulse = -(1. + a.restitution.min(b.restitution)) * inward / (ia + ib);
+    a.velocity = add_scaled(a.velocity, normal, impulse * ia);
+    b.velocity = add_scaled(b.velocity, normal, -impulse * ib);
+    let tangent = add_scaled(relative, normal, -inward);
+    let speed = dot(tangent, tangent).sqrt();
+    if speed > 1e-6 {
+        let friction = (a.friction.min(b.friction) * impulse).min(speed / (ia + ib));
+        a.velocity = add_scaled(a.velocity, tangent, -friction * ia / speed);
+        b.velocity = add_scaled(b.velocity, tangent, friction * ib / speed);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MotionImpact {
+    Static(usize, V),
+    Pair(usize, usize, V),
+}
+
+// All bodies advance on the same clock so a static impact can change subsequent pair times.
+fn advance_continuous(
+    bodies: &mut [DynamicBox],
+    world: &CollisionWorld,
+    terrain: Option<&TerrainCollision>,
+    meshes: Option<&MeshCollision>,
+    dt: f32,
+    mut paths: Option<&mut BodyPaths>,
+) -> Result<(), String> {
+    let mut remaining = dt;
+    let limit = 64 + bodies.len() * 4;
+    for _ in 0..limit {
+        if remaining <= 0. {
+            return Ok(());
+        }
+        let mut next: Option<(f32, MotionImpact)> = None;
+        for (i, body) in bodies.iter().enumerate() {
+            let speed = dot(body.velocity, body.velocity).sqrt();
+            if speed < 1e-6 {
+                continue;
+            }
+            let direction = body.velocity.map(|v| v / speed);
+            if let Some(hit) =
+                cast_static(body, direction, speed * remaining, world, terrain, meshes)?
+            {
+                if dot(body.velocity, hit.normal) < -1e-6 {
+                    let time = ((hit.distance - 0.001).max(0.) / speed).min(remaining);
+                    if next.is_none_or(|(t, _)| time < t) {
+                        next = Some((time, MotionImpact::Static(i, hit.normal)));
+                    }
+                }
+            }
+        }
+        // Sweep the X intervals over the remaining time before testing relative motion.
+        let mut bounds: Vec<_> = bodies
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let end = b.position[0] + b.velocity[0] * remaining;
+                (
+                    i,
+                    b.position[0].min(end) - b.half_extents[0],
+                    b.position[0].max(end) + b.half_extents[0],
+                )
+            })
+            .collect();
+        bounds.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        for (n, &(a, _, max)) in bounds.iter().enumerate() {
+            for &(b, min, _) in &bounds[n + 1..] {
+                if min > max {
+                    break;
+                }
+                let (i, j) = (a.min(b), a.max(b));
+                if let Some(hit) = sweep_pair(&bodies[i], &bodies[j], remaining) {
+                    if next.is_none_or(|(t, _)| hit.time < t) {
+                        next = Some((hit.time, MotionImpact::Pair(i, j, hit.normal)));
+                    }
+                }
+            }
+        }
+        let time = next.map_or(remaining, |(t, _)| t);
+        for body in bodies.iter_mut() {
+            let old = body.position;
+            body.position = add_scaled(body.position, body.velocity, time);
+            record_motion(paths.as_deref_mut(), body, old);
+        }
+        remaining = (remaining - time).max(0.);
+        match next {
+            None => return Ok(()),
+            Some((_, MotionImpact::Static(i, normal))) => static_contact(&mut bodies[i], normal),
+            Some((_, MotionImpact::Pair(i, j, normal))) => {
+                let (left, right) = bodies.split_at_mut(j);
+                pair_contact(&mut left[i], &mut right[0], normal);
+            }
+        }
+    }
+    Err("Continuous box impact budget exhausted".into())
+}
+
 /// Small translational box solver. Static geometry is supplied separately.
-/// Dynamic pairs use discrete contacts, so fast boxes can pass through each other.
+/// Dynamic pairs are discrete by default. Optional continuous impacts prevent linear tunneling.
 #[derive(Clone, Debug)]
 pub struct BoxDynamics {
     bodies: BTreeMap<u64, DynamicBox>,
     joints: BTreeMap<(u64, u64), DistanceJoint>,
     gravity: V,
     buoyancy: BTreeMap<u64, Buoyancy>,
+    continuous_pairs: bool,
 }
 
 impl Default for BoxDynamics {
@@ -195,11 +437,18 @@ impl Default for BoxDynamics {
             joints: BTreeMap::new(),
             gravity: [0., -20., 0.],
             buoyancy: BTreeMap::new(),
+            continuous_pairs: false,
         }
     }
 }
 
 impl BoxDynamics {
+    /// Enable continuous impacts between translating boxes. The default uses discrete pairs.
+    /// A step fails atomically if the bounded impact budget is exhausted.
+    pub fn set_continuous_pairs(&mut self, enabled: bool) {
+        self.continuous_pairs = enabled;
+    }
+
     pub fn set_gravity(&mut self, gravity: V) -> Result<(), String> {
         if gravity.iter().any(|v| !v.is_finite() || v.abs() > 1000.) {
             return Err("Invalid gravity".into());
@@ -389,6 +638,9 @@ impl BoxDynamics {
                 body.velocity = body.velocity.map(|v| v * damping);
             }
             body.velocity = add_scaled(body.velocity, self.gravity, dt);
+            if self.continuous_pairs {
+                continue;
+            }
             let mut remaining = dt;
             for _ in 0..4 {
                 let speed = dot(body.velocity, body.velocity).sqrt();
@@ -411,82 +663,39 @@ impl BoxDynamics {
                 static_contact(body, hit.normal);
             }
         }
-        // Build candidate pairs with a sweep along X, then solve in stable ID order.
-        let mut order: Vec<_> = (0..bodies.len()).collect();
-        let mut pairs = Vec::new();
-        for _ in 0..4 {
-            order.sort_unstable_by(|&a, &b| {
-                (bodies[a].position[0] - bodies[a].half_extents[0])
-                    .total_cmp(&(bodies[b].position[0] - bodies[b].half_extents[0]))
-                    .then(a.cmp(&b))
-            });
-            pairs.clear();
-            for (n, &a) in order.iter().enumerate() {
-                let max_x = bodies[a].position[0] + bodies[a].half_extents[0];
-                for &b in &order[n + 1..] {
-                    if bodies[b].position[0] - bodies[b].half_extents[0] >= max_x {
-                        break;
-                    }
-                    if (1..3).all(|k| {
-                        (bodies[a].position[k] - bodies[b].position[k]).abs()
-                            < bodies[a].half_extents[k] + bodies[b].half_extents[k]
-                    }) {
-                        pairs.push((a.min(b), a.max(b)));
-                    }
+        if self.continuous_pairs {
+            // Separate pre-existing overlaps before sweeping, without treating recovery as travel.
+            for _ in 0..4 {
+                let pairs = overlapping_pairs(&bodies);
+                if pairs.is_empty() {
+                    break;
+                }
+                for (i, j) in pairs {
+                    solve_overlapping_pair(&mut bodies, i, j, static_world, terrain, meshes, None)?;
                 }
             }
-            pairs.sort_unstable();
+            advance_continuous(
+                &mut bodies,
+                static_world,
+                terrain,
+                meshes,
+                dt,
+                paths.as_deref_mut(),
+            )?;
+        }
+        // Rebuild candidates after corrections, in stable body ID order.
+        for _ in 0..4 {
+            let pairs = overlapping_pairs(&bodies);
             for &(i, j) in &pairs {
-                let (left, right) = bodies.split_at_mut(j);
-                let a = &mut left[i];
-                let b = &mut right[0];
-                let delta: V = std::array::from_fn(|k| a.position[k] - b.position[k]);
-                let depth: V =
-                    std::array::from_fn(|k| a.half_extents[k] + b.half_extents[k] - delta[k].abs());
-                if depth.iter().any(|v| *v <= 0.) {
-                    continue;
-                }
-                let axis = (0..3)
-                    .min_by(|&x, &y| depth[x].total_cmp(&depth[y]))
-                    .unwrap();
-                let mut normal = [0.; 3];
-                normal[axis] = if delta[axis] < 0. { -1. } else { 1. };
-                let ia = 1. / a.mass;
-                let ib = 1. / b.mass;
-                let correction = (depth[axis] - 0.0001).max(0.) / (ia + ib);
-                let old = a.position;
-                translate_static(
-                    a,
-                    normal.map(|v| v * correction * ia),
+                solve_overlapping_pair(
+                    &mut bodies,
+                    i,
+                    j,
                     static_world,
                     terrain,
                     meshes,
+                    paths.as_deref_mut(),
                 )?;
-                record_motion(paths.as_deref_mut(), a, old);
-                let old = b.position;
-                translate_static(
-                    b,
-                    normal.map(|v| -v * correction * ib),
-                    static_world,
-                    terrain,
-                    meshes,
-                )?;
-                record_motion(paths.as_deref_mut(), b, old);
-                let relative: V = std::array::from_fn(|k| a.velocity[k] - b.velocity[k]);
-                let inward = dot(relative, normal);
-                if inward >= 0. {
-                    continue;
-                }
-                let impulse = -(1. + a.restitution.min(b.restitution)) * inward / (ia + ib);
-                a.velocity = add_scaled(a.velocity, normal, impulse * ia);
-                b.velocity = add_scaled(b.velocity, normal, -impulse * ib);
-                let tangent = add_scaled(relative, normal, -inward);
-                let speed = dot(tangent, tangent).sqrt();
-                if speed > 1e-6 {
-                    let friction = (a.friction.min(b.friction) * impulse).min(speed / (ia + ib));
-                    a.velocity = add_scaled(a.velocity, tangent, -friction * ia / speed);
-                    b.velocity = add_scaled(b.velocity, tangent, friction * ib / speed);
-                }
             }
             for joint in self.joints.values() {
                 let i = bodies.binary_search_by_key(&joint.a, |b| b.id).unwrap();
@@ -557,6 +766,123 @@ mod tests {
             restitution: 0.,
             friction: 0.5,
         }
+    }
+
+    #[test]
+    fn pair_sweep_reports_relative_time_normal_and_excludes_overlap() {
+        let a = body(1, [-3., 0., 0.], [40., 0., 0.]);
+        let b = body(2, [3., 0., 0.], [-10., 0., 0.]);
+        let hit = a.sweep_against(&b, 0.09).unwrap();
+        assert!(hit.is_none());
+        let hit = a.sweep_against(&b, 0.2).unwrap().unwrap();
+        assert!((hit.time - 0.1).abs() < 1e-6);
+        assert_eq!(hit.normal, [-1., 0., 0.]);
+        let reverse = b.sweep_against(&a, 0.2).unwrap().unwrap();
+        assert_eq!(reverse.normal, [1., 0., 0.]);
+        let overlap = body(3, [-2.5, 0., 0.], [0.; 3]);
+        assert!(a.sweep_against(&overlap, 0.2).unwrap().is_none());
+        assert!(a.sweep_against(&a, 0.2).is_err());
+        assert!(a.sweep_against(&b, f32::NAN).is_err());
+    }
+
+    #[test]
+    fn continuous_pairs_stop_fast_boxes_from_crossing() {
+        let world = CollisionWorld::default();
+        let mut dynamics = BoxDynamics::default();
+        dynamics.set_continuous_pairs(true);
+        dynamics.set_gravity([0.; 3]).unwrap();
+        let mut a = body(1, [-3., 0., 0.], [80., 0., 0.]);
+        let mut b = body(2, [3., 0., 0.], [-80., 0., 0.]);
+        a.restitution = 1.;
+        b.restitution = 1.;
+        dynamics.insert(a).unwrap();
+        dynamics.insert(b).unwrap();
+        dynamics.step(&world, 0.1).unwrap();
+        let a = dynamics.body(1).unwrap();
+        let b = dynamics.body(2).unwrap();
+        assert!(a.position[0] < -0.5 && b.position[0] > 0.5);
+        assert_eq!(a.velocity[0], -80.);
+        assert_eq!(b.velocity[0], 80.);
+    }
+
+    #[test]
+    fn continuous_pairs_recompute_after_static_impact() {
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 9,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Wall".into(),
+            transform: Transform {
+                position: [0., 0., 0.],
+                ..Default::default()
+            },
+        });
+        let mut world = CollisionWorld::default();
+        world
+            .sync(
+                &scene,
+                &[BoxCollider {
+                    object: 9,
+                    half_extents: [0.1, 5., 5.],
+                    trigger: false,
+                    body: None,
+                }],
+            )
+            .unwrap();
+        let mut dynamics = BoxDynamics::default();
+        dynamics.set_continuous_pairs(true);
+        dynamics.set_gravity([0.; 3]).unwrap();
+        let mut a = body(1, [-2., 0., 0.], [80., 0., 0.]);
+        let mut b = body(2, [-4., 0., 0.], [0.; 3]);
+        a.restitution = 1.;
+        b.restitution = 1.;
+        dynamics.insert(a).unwrap();
+        dynamics.insert(b).unwrap();
+        dynamics.step(&world, 0.1).unwrap();
+        assert!(dynamics.body(1).unwrap().position[0] <= -0.599);
+        assert!(dynamics.body(2).unwrap().velocity[0] < 0.);
+    }
+
+    #[test]
+    fn continuous_pairs_recover_initial_overlap_before_motion() {
+        let mut dynamics = BoxDynamics::default();
+        dynamics.set_continuous_pairs(true);
+        dynamics.set_gravity([0.; 3]).unwrap();
+        dynamics.insert(body(1, [0.; 3], [20., 0., 0.])).unwrap();
+        dynamics.insert(body(2, [0.75, 0., 0.], [0.; 3])).unwrap();
+        dynamics.step(&CollisionWorld::default(), 0.1).unwrap();
+        let a = dynamics.body(1).unwrap();
+        let b = dynamics.body(2).unwrap();
+        assert!(a.position[0] < b.position[0]);
+        assert!((a.velocity[0] - b.velocity[0]).abs() < 0.001);
+    }
+
+    #[test]
+    fn continuous_pairs_propagate_a_three_body_chain() {
+        let mut dynamics = BoxDynamics::default();
+        dynamics.set_continuous_pairs(true);
+        dynamics.set_gravity([0.; 3]).unwrap();
+        for (id, x, speed) in [(1, -4., 90.), (2, 0., 0.), (3, 4., 0.)] {
+            let mut b = body(id, [x, 0., 0.], [speed, 0., 0.]);
+            b.restitution = 1.;
+            dynamics.insert(b).unwrap();
+        }
+        dynamics.step(&CollisionWorld::default(), 0.1).unwrap();
+        assert!(dynamics.body(3).unwrap().velocity[0] > 89.);
+        assert!(dynamics.body(1).unwrap().position[0] < dynamics.body(2).unwrap().position[0]);
+    }
+
+    #[test]
+    fn pair_sweep_ignores_parallel_touch_and_detects_inward_touch() {
+        let a = body(1, [0.; 3], [0., 2., 0.]);
+        let b = body(2, [1., 0., 0.], [0.; 3]);
+        assert!(a.sweep_against(&b, 1.).unwrap().is_none());
+        let a = body(1, [0.; 3], [2., 0., 0.]);
+        let hit = a.sweep_against(&b, 1.).unwrap().unwrap();
+        assert_eq!(hit.time, 0.);
+        assert_eq!(hit.normal, [-1., 0., 0.]);
     }
 
     #[test]

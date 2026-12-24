@@ -169,7 +169,7 @@ pub use collision::{
 pub use crash_report::{install_crash_report_hook, write_crash_report};
 pub use diagnostics::{Diagnostic, DiagnosticLog, Severity};
 pub use dynamic_resolution::{DynamicResolution, ResolutionSettings};
-pub use dynamics::{BoxDynamics, Buoyancy, DistanceJoint, DynamicBox};
+pub use dynamics::{BoxDynamics, Buoyancy, DistanceJoint, DynamicBox, DynamicBoxHit};
 pub use environment::{
     sky_radiance, sun_direction, HeightFog, Weather, WeatherKey, WeatherTimeline,
 };

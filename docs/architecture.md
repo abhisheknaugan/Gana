@@ -1742,3 +1742,20 @@ Characters also perform bounded overlap recovery against scene collision sources
 The play session tracks the character and dynamic boxes inside authored trigger volumes after each fixed step. Character events use PLAYER_TRIGGER_ID (zero), which is reserved outside scene object IDs. Spawn overlaps emit an enter event. Paused single stepping uses the same transition tracking. The session also sweeps collision-resolved movement segments for characters and dynamic boxes, merging adjacent intervals to preserve crossings within a tick. Spawn recovery is treated as a placement correction, not a swept path. Trigger events are grouped by trigger and object, with transitions in path order for each pair. Remote multiplayer trigger handling remains separate.
 
 A local Windows release benchmark of 1,024 synthetic trigger volumes measured approximately 0.037 ms per long diagonal box sweep over 1,000 queries. Short sweeps rounded below 0.001 ms. Run `cargo test -p gana_runtime --release --lib trigger_sweep_benchmark -- --ignored --nocapture` to repeat it.
+
+## Continuous translating box contacts
+
+The box solver optionally enables continuous dynamic-pair impacts with
+`BoxDynamics::set_continuous_pairs` or `PlaySession::set_continuous_box_pairs`.
+The default remains discrete. Relative slab sweeps find the first impact;
+a swept X-axis broad phase limits pair tests. Bodies share an event clock so
+static impacts and earlier pair impulses change later predictions. Initial
+overlaps are recovered with the bounded overlap solver before motion.
+Contact impulses use the existing restitution and friction model.
+
+The event loop has a bounded impact budget and leaves the step uncommitted
+if it is exhausted. Boxes remain world-axis-aligned and translating. Joints
+and final overlap corrections run after the sweep and are not a continuous
+constraint solver. Deep or conflicting overlaps can remain unresolved.
+The setting is runtime-only and is not yet stored in scene files or exposed
+in the editor. Trigger tracing follows the resolved motion when enabled.

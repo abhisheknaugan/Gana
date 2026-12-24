@@ -224,6 +224,16 @@ impl PlaySession {
         Ok(session)
     }
 
+    /// Opt in to continuous collision detection between dynamic boxes for this session.
+    pub fn set_continuous_box_pairs(&mut self, enabled: bool) -> Result<(), String> {
+        let dynamics = self
+            .dynamics
+            .as_mut()
+            .ok_or("Session has no dynamic boxes")?;
+        dynamics.set_continuous_pairs(enabled);
+        Ok(())
+    }
+
     /// The simulation snapshot, including the current positions of dynamic boxes.
     /// Wave time advances with successful simulation ticks and survives pauses.
     pub fn water_seconds(&self) -> f64 {

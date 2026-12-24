@@ -2828,6 +2828,26 @@
             "evidence": "crates/gana_core/src/collider.rs#dynamic_box_settings_round_trip_and_reject_invalid_transforms"
           },
           {
+            "name": "Sweep translating dynamic boxes by relative motion",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#pair_sweep_reports_relative_time_normal_and_excludes_overlap"
+          },
+          {
+            "name": "Prevent fast dynamic boxes from crossing in continuous mode",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#continuous_pairs_stop_fast_boxes_from_crossing"
+          },
+          {
+            "name": "Recompute dynamic impacts after static and chained collisions",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#continuous_pairs_recompute_after_static_impact"
+          },
+          {
+            "name": "Recover initial dynamic overlaps before continuous motion",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#continuous_pairs_recover_initial_overlap_before_motion"
+          },
+          {
             "name": "Add angular motion and general rigid body shapes",
             "status": "todo"
           }

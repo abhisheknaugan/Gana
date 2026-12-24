@@ -523,3 +523,5 @@ The box solver recovers shallow static penetrations and sweeps constraint correc
 The character controller recovers shallow overlaps with registered mesh walls and other scene colliders before movement.
 
 Play-session trigger events now include character enter and exit transitions even in scenes without dynamic boxes. Collision-resolved character and dynamic box paths now also detect crossings between fixed ticks. Spawn recovery does not sweep its correction path.
+
+Optional continuous collision detection now handles translating dynamic box pairs, including impacts after static collisions. Rotating bodies and continuous joint solving remain open.
