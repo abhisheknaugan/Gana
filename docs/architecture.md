@@ -2193,3 +2193,11 @@ rejected in cell payloads.
 The worker also checks each loaded cell's ownership and horizontal bounds
 against the catalog. Edits outside the recorded coverage require rebuilding the
 world catalog before loading. Validation runs on the loader thread.
+
+The shared multiplayer world exposes a server-side respawn operation that
+clears motion and pending inputs while retaining input sequence history.
+Remote tracks can snap at an authoritative discontinuity, including when the
+same tick's ordinary sample arrived first. Local prediction can reset without
+reusing sequence numbers. The application must coordinate discontinuity notices
+and in-flight inputs. A snap older than the latest track sample is rejected.
+These primitives do not yet provide a network event.

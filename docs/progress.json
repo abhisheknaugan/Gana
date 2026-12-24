@@ -3810,6 +3810,16 @@
         "name": "Background streaming",
         "checks": [
           {
+            "name": "Reject edited cells outside catalog coverage",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_runtime.rs#edited_cell_cannot_escape_catalog_coverage"
+          },
+          {
+            "name": "Reject conflicting shared resources before cell installation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_runtime.rs#conflicting_shared_assets_are_rejected_before_installation"
+          },
+          {
             "name": "Streaming latency and counter metrics",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_stream_metrics.rs#stream_metrics_bound_samples_and_report_percentiles"
@@ -3943,6 +3953,16 @@
       {
         "name": "Terrain streaming",
         "checks": [
+          {
+            "name": "Rebalance terrain residency after budget changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_residency.rs#budget_changes_reconsider_original_priority_without_losing_state_on_error"
+          },
+          {
+            "name": "Reuse unchanged terrain revisions on snapshot refresh",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_residency.rs#refresh_reuses_unchanged_revisions_and_loads_replaced_documents"
+          },
           {
             "name": "Render streamed terrain as distance-based chunks",
             "status": "done",
@@ -6869,6 +6889,11 @@
         "name": "Prediction",
         "checks": [
           {
+            "name": "Reset prediction without reusing input sequences",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/prediction.rs#reset_discards_prediction_without_reusing_sequences"
+          },
+          {
             "name": "Replay unacknowledged input commands",
             "status": "done",
             "evidence": "crates/gana_runtime/src/prediction.rs#reconciliation_replays_only_unacknowledged_inputs"
@@ -6963,6 +6988,16 @@
       {
         "name": "Multiplayer tests",
         "checks": [
+          {
+            "name": "Respawn clears queued input and retains replay protection",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/multiplayer_world.rs#respawn_clears_pending_input_and_keeps_replay_protection"
+          },
+          {
+            "name": "Snap remote tracks at authoritative discontinuities",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/remote_players.rs#snap_replaces_history_and_rejects_older_samples"
+          },
           {
             "name": "Exercise fragmented replication under packet loss",
             "status": "done",

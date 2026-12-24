@@ -712,6 +712,11 @@ documents. Old documents remain for existing readers. Concurrent writers require
 external coordination. Streaming individual terrain documents within a cell
 remains open.
 
+The shared multiplayer world supports explicit respawn with input replay
+protection. Client prediction and remote tracks expose discontinuity resets.
+Automatic network delivery of respawn notices and in-flight input coordination
+remain open.
+
 Terrain residency supports budget changes and priority-ordered pending work.
 World cell installation rejects conflicting shared resources and global collision
 settings before they can invalidate an assembled world snapshot.
