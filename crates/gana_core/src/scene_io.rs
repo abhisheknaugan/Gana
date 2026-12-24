@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-const HEADER: &str = "gana-scene 51";
+const HEADER: &str = "gana-scene 52";
 pub const MAX_SCENE_LOCALIZATION_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_SCENE_CINEMATIC_BYTES: usize = 1024 * 1024;
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
@@ -14,13 +14,14 @@ pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 
-/// The exact text bytes contributed by one embedded mesh, including its textures.
+/// The exact text bytes contributed by one mesh record or terrain mesh reference.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmbeddedMeshSize {
     pub id: u64,
     pub name: String,
     pub bytes: usize,
-    /// Texture records are included in `bytes`.
+    /// Embedded mesh texture records are included in `bytes`. Terrain textures
+    /// are counted in the terrain record instead.
     pub texture_bytes: usize,
 }
 
@@ -37,6 +38,16 @@ pub struct EmbeddedTerrainSize {
     pub paint_bytes: usize,
     /// Layer tags, tiling and encoded texture data.
     pub layer_bytes: usize,
+}
+
+/// Store the identity and name of a mesh derived exactly from a terrain field.
+fn encode_terrain_mesh_reference(asset: &crate::MeshAsset, out: &mut String) -> Result<(), String> {
+    write!(out, "terrain-mesh {} ", asset.id).map_err(|e| e.to_string())?;
+    for byte in asset.name.bytes() {
+        write!(out, "{byte:02x}").map_err(|e| e.to_string())?;
+    }
+    out.push('\n');
+    Ok(())
 }
 
 /// Measure terrain records even when the complete scene exceeds the save cap.
@@ -61,7 +72,6 @@ pub fn embedded_terrain_sizes(scene: &Scene) -> Result<Vec<EmbeddedTerrainSize>,
     Ok(sizes)
 }
 
-/// Measure each embedded mesh using the same encoder as a scene save.
 /// This can be used even when the complete scene exceeds the save limit.
 /// It allocates a temporary buffer as large as the largest encoded mesh.
 pub fn embedded_mesh_sizes(scene: &Scene) -> Result<Vec<EmbeddedMeshSize>, String> {
@@ -69,7 +79,12 @@ pub fn embedded_mesh_sizes(scene: &Scene) -> Result<Vec<EmbeddedMeshSize>, Strin
     let mut sizes = Vec::with_capacity(scene.assets.len());
     for asset in &scene.assets {
         scratch.clear();
-        let texture_bytes = mesh_io::encode_with_texture_bytes(asset, &mut scratch)?;
+        let texture_bytes = if scene.terrain(asset.id).is_some() {
+            encode_terrain_mesh_reference(asset, &mut scratch)?;
+            0
+        } else {
+            mesh_io::encode_with_texture_bytes(asset, &mut scratch)?
+        };
         sizes.push(EmbeddedMeshSize {
             id: asset.id,
             name: asset.name.clone(),
@@ -361,7 +376,11 @@ pub fn encode(scene: &Scene) -> Result<String, String> {
         }
     }
     for asset in &scene.assets {
-        mesh_io::encode(asset, &mut out)?;
+        if scene.terrain(asset.id).is_some() {
+            encode_terrain_mesh_reference(asset, &mut out)?;
+        } else {
+            mesh_io::encode(asset, &mut out)?;
+        }
         if out.len() > MAX_SCENE_BYTES {
             return Err("Scene exceeds the 32 MB limit".into());
         }
@@ -447,7 +466,8 @@ pub fn decode(text: &str) -> Result<Scene, String> {
     }
     let mut lines = text.lines();
     let version = match lines.next() {
-        Some(HEADER) => 51,
+        Some(HEADER) => 52,
+        Some("gana-scene 51") => 51,
         Some("gana-scene 50") => 50,
         Some("gana-scene 49") => 49,
         Some("gana-scene 48") => 48,
@@ -974,6 +994,39 @@ pub fn decode(text: &str) -> Result<Scene, String> {
             scene.terrains.push(crate::TerrainAsset::decode(line)?);
             continue;
         }
+        if version >= 52 && line.starts_with("terrain-mesh ") {
+            let invalid = || "Invalid terrain mesh reference".to_string();
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let [_, id, hex] = fields.as_slice() else {
+                return Err(invalid());
+            };
+            let id: u64 = id.parse().map_err(|_| invalid())?;
+            if hex.len() > 2048 || hex.len() % 2 != 0 || !hex.is_ascii() {
+                return Err(invalid());
+            }
+            let bytes = hex
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    u8::from_str_radix(std::str::from_utf8(pair).map_err(|_| invalid())?, 16)
+                        .map_err(|_| invalid())
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            let name = String::from_utf8(bytes).map_err(|_| invalid())?;
+            let terrain = scene
+                .terrains
+                .iter()
+                .find(|terrain| terrain.mesh == id)
+                .ok_or_else(invalid)?;
+            let asset = crate::MeshAsset::new(name, terrain.field.to_mesh()?)?;
+            if asset.id != id {
+                return Err("Terrain mesh reference does not match heightfield".into());
+            }
+            scene.assets.push(asset);
+            continue;
+        }
         if version >= 3 && line.starts_with("mesh ") {
             scene
                 .assets
@@ -1235,6 +1288,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn terrain_mesh_references_preserve_assets_and_read_legacy_scenes() {
+        let field = crate::HeightField::flat(33, 33, 1., 4.).unwrap();
+        let asset = crate::MeshAsset::new("Terrain 🌱".into(), field.to_mesh().unwrap()).unwrap();
+        let mut scene = Scene::default();
+        let id = scene.add_asset(asset.clone()).unwrap();
+        scene.terrains.push(crate::TerrainAsset { mesh: id, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(id),
+            material: None,
+            name: "Ground".into(),
+            transform: Transform::default(),
+        });
+        let compact = encode(&scene).unwrap();
+        let mut reference = String::new();
+        encode_terrain_mesh_reference(&asset, &mut reference).unwrap();
+        let mut full_mesh = String::new();
+        mesh_io::encode(&asset, &mut full_mesh).unwrap();
+        assert!(compact.contains(&reference));
+        assert!(full_mesh.len() > reference.len() * 100);
+        assert_eq!(
+            embedded_mesh_sizes(&scene).unwrap()[0].bytes,
+            reference.len()
+        );
+        assert_eq!(decode(&compact).unwrap(), scene);
+        let legacy = compact
+            .replace(&reference, &full_mesh)
+            .replace("gana-scene 52", "gana-scene 51");
+        assert_eq!(decode(&legacy).unwrap(), scene);
+        let invalid = compact.replace(&format!("terrain-mesh {id} "), "terrain-mesh 0 ");
+        assert!(decode(&invalid).is_err());
+        assert!(decode(&compact.replace("gana-scene 52", "gana-scene 51")).is_err());
+    }
+
+    #[test]
     fn embedded_mesh_sizes_match_serialized_records() {
         let mut scene = Scene::default();
         assert!(embedded_mesh_sizes(&scene).unwrap().is_empty());
@@ -1289,7 +1378,11 @@ mod tests {
         assert!(text.contains(&record));
         let mesh_sizes = embedded_mesh_sizes(&scene).unwrap();
         assert_eq!(mesh_sizes[0].id, id);
-        assert!(mesh_sizes[0].bytes > sizes[0].bytes);
+        let mut reference = String::new();
+        encode_terrain_mesh_reference(scene.asset(id).unwrap(), &mut reference).unwrap();
+        assert_eq!(mesh_sizes[0].bytes, reference.len());
+        assert_eq!(mesh_sizes[0].texture_bytes, 0);
+        assert!(sizes[0].bytes > mesh_sizes[0].bytes);
     }
 
     #[test]
@@ -1351,13 +1444,13 @@ mod tests {
             ..Default::default()
         };
         let text = encode(&scene).unwrap();
-        assert!(text.starts_with("gana-scene 51\n"));
+        assert!(text.starts_with("gana-scene 52\n"));
         assert_eq!(decode(&text).unwrap(), scene);
         let record = "scene-continuous-boxes 1";
         assert!(decode(&text.replace(record, "scene-continuous-boxes 2")).is_err());
         assert!(decode(&text.replace(record, &format!("{record}\n{record}"))).is_err());
         let legacy = text
-            .replace("gana-scene 51", "gana-scene 48")
+            .replace("gana-scene 52", "gana-scene 48")
             .replace(record, "");
         assert!(!decode(&legacy).unwrap().continuous_box_collisions);
     }
@@ -1384,7 +1477,7 @@ mod tests {
                 !line.starts_with("environment-light ") && !line.starts_with("post-processing ")
             })
             .map(|line| {
-                if line == "gana-scene 51" {
+                if line == "gana-scene 52" {
                     "gana-scene 28"
                 } else if line.starts_with("object ") {
                     line.split_once(" e ").map_or(line, |(prefix, _)| prefix)
@@ -1454,7 +1547,7 @@ mod tests {
         .is_err());
         let legacy = encode(&Scene::default())
             .unwrap()
-            .replace("gana-scene 51", "gana-scene 44");
+            .replace("gana-scene 52", "gana-scene 44");
         assert!(decode(&legacy).unwrap().localization_catalog.is_none());
     }
 
@@ -1488,7 +1581,7 @@ mod tests {
         assert!(encode(&oversized).is_err());
         let legacy = encode(&Scene::default())
             .unwrap()
-            .replace("gana-scene 51", "gana-scene 43");
+            .replace("gana-scene 52", "gana-scene 43");
         assert!(decode(&legacy).unwrap().cinematic_timeline.is_none());
     }
 
@@ -1515,7 +1608,7 @@ mod tests {
             .filter(|line| !line.starts_with("scene-camera "))
             .collect::<Vec<_>>()
             .join("\n")
-            .replace("gana-scene 51", "gana-scene 42");
+            .replace("gana-scene 52", "gana-scene 42");
         assert!(decode(&legacy).unwrap().scene_camera.is_none());
     }
 
@@ -1677,7 +1770,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 unknown 1")).is_err());
         assert!(decode(&encoded.replace(line, "post-processing 1 0.8 0.6 fxaa-high NaN")).is_err());
         let v32 = encoded
-            .replace("gana-scene 51", "gana-scene 32")
+            .replace("gana-scene 52", "gana-scene 32")
             .replace(line, "post-processing 0 2.5 1.2");
         let legacy_post = decode(&v32).unwrap().post_processing;
         assert!(!legacy_post.bloom);
@@ -1687,7 +1780,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "")).is_err());
         assert!(decode(&format!("{encoded}\n{line}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 51", "gana-scene 31")
+            .replace("gana-scene 52", "gana-scene 31")
             .replace(line, "");
         assert_eq!(decode(&legacy).unwrap().post_processing, Default::default());
         scene.post_processing.strength = -1.;
@@ -1710,7 +1803,7 @@ mod tests {
         assert!(decode(&encoded.replace(env, "")).is_err());
         assert!(decode(&format!("{encoded}\n{env}\n")).is_err());
         let legacy = encoded
-            .replace("gana-scene 51", "gana-scene 30")
+            .replace("gana-scene 52", "gana-scene 30")
             .replace(env, "")
             .lines()
             .filter(|line| !line.starts_with("post-processing "))
@@ -1786,7 +1879,7 @@ mod tests {
         assert!(decode(&encoded.replace(line, "water-waves 1 1 0 NaN 1 1 0")).is_err());
         assert!(decode(&encoded.replace(line, "water-waves 17")).is_err());
         let legacy = encoded
-            .replace("gana-scene 51", "gana-scene 41")
+            .replace("gana-scene 52", "gana-scene 41")
             .replace(line, "");
         assert_eq!(
             decode(&legacy).unwrap().water_waves,
@@ -1936,7 +2029,7 @@ mod vegetation_scene_tests {
             ..Scene::default()
         };
         let text = encode(&scene).unwrap();
-        assert!(text.starts_with("gana-scene 51"));
+        assert!(text.starts_with("gana-scene 52"));
         assert_eq!(decode(&text).unwrap().vegetation_profile, Some(profile));
         let record = text
             .lines()
@@ -1945,7 +2038,7 @@ mod vegetation_scene_tests {
         assert!(decode(&text.replace(record, "scene-vegetation zz")).is_err());
         assert!(decode(&text.replace(record, &format!("{record}\n{record}"))).is_err());
         let legacy = text
-            .replace("gana-scene 51", "gana-scene 45")
+            .replace("gana-scene 52", "gana-scene 45")
             .replace(record, "");
         assert!(decode(&legacy).unwrap().vegetation_profile.is_none());
     }

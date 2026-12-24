@@ -2035,3 +2035,9 @@ box. On the local Windows run, rejection took 0.42 ms and contact took 44.5 ms.
 These synthetic timings are observations, not hardware budgets.
 The asset library also provides a lossless RGBA PNG encoder using the vendored
 zlib implementation. It preserves alpha and writes checked PNG chunks.
+
+Scene format 52 stores generated terrain meshes as references to their heightfields.
+Loading rebuilds the mesh and checks its content ID. The terrain record still contains
+heights, paint and source layer textures. Other meshes remain embedded. Older scene
+formats, including 51, remain readable. The 32 MiB scene limit still applies.
+Workspace test execution for this change remains pending verification.

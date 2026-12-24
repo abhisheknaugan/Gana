@@ -431,7 +431,7 @@ fn reads_version_four_material_scenes() {
     scene.add_asset(import_gltf(&path).unwrap()).unwrap();
     let encoded = scene_io::encode(&scene).unwrap();
     let mut lines = encoded.lines();
-    assert_eq!(lines.next(), Some("gana-scene 51"));
+    assert_eq!(lines.next(), Some("gana-scene 52"));
     let mut legacy = String::from("gana-scene 4\n");
     for line in lines {
         if line.starts_with("lighting ")
