@@ -128,6 +128,19 @@ pub struct WorldRigidBoxContact {
     pub manifold: BoxManifold,
 }
 
+/// Kinetic energy in world units, excluding gravitational potential energy.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RigidKineticEnergy {
+    pub linear: f64,
+    pub angular: f64,
+}
+
+impl RigidKineticEnergy {
+    pub fn total(self) -> f64 {
+        self.linear + self.angular
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RigidContactTransition {
     Began(u64, u64),
@@ -302,6 +315,14 @@ impl RigidBox {
 
     pub fn angular_velocity(&self) -> V {
         self.inertia_world(self.angular_momentum, true, self.rotation)
+    }
+
+    pub fn kinetic_energy(&self) -> RigidKineticEnergy {
+        let dot64 = |a: V, b: V| -> f64 { (0..3).map(|i| f64::from(a[i]) * f64::from(b[i])).sum() };
+        RigidKineticEnergy {
+            linear: 0.5 * f64::from(self.mass) * dot64(self.velocity, self.velocity),
+            angular: (0.5 * dot64(self.angular_velocity(), self.angular_momentum)).max(0.),
+        }
     }
 
     pub fn set_velocity(&mut self, velocity: V) -> Result<(), String> {
@@ -1297,6 +1318,20 @@ impl RigidBoxWorld {
             .map(|i| &self.bodies[i].body)
     }
 
+    /// Sum kinetic energy of dynamic bodies only.
+    pub fn kinetic_energy(&self) -> RigidKineticEnergy {
+        self.bodies
+            .iter()
+            .filter(|body| !body.fixed)
+            .map(|body| body.body.kinetic_energy())
+            .fold(RigidKineticEnergy::default(), |sum, energy| {
+                RigidKineticEnergy {
+                    linear: sum.linear + energy.linear,
+                    angular: sum.angular + energy.angular,
+                }
+            })
+    }
+
     /// Snapshot current overlapping contact patches in body-ID order.
     /// Fixed/fixed pairs are omitted, as in the solver.
     pub fn contacts(&self) -> Vec<WorldRigidBoxContact> {
@@ -1960,6 +1995,30 @@ mod tests {
             .iter()
             .all(|c| !c.manifold.points.is_empty() && c.manifold.points.len() <= 4));
         assert_eq!(world.contacts(), contacts);
+    }
+
+    #[test]
+    fn kinetic_energy_separates_translation_and_rotation() {
+        let mut moving = body([0.; 3], [1.; 3]);
+        moving.set_velocity([2., 0., 0.]).unwrap();
+        moving.set_angular_velocity([0., 2., 0.]).unwrap();
+        let energy = moving.kinetic_energy();
+        assert!((energy.linear - 6.).abs() < 1e-5);
+        assert!((energy.angular - 4.).abs() < 1e-5);
+        let mut world = RigidBoxWorld::default();
+        world
+            .insert(1, moving, false, RigidBoxMaterial::default())
+            .unwrap();
+        world
+            .insert(
+                2,
+                body([10., 0., 0.], [1.; 3]),
+                true,
+                RigidBoxMaterial::default(),
+            )
+            .unwrap();
+        assert_eq!(world.kinetic_energy(), energy);
+        assert!((energy.total() - 10.).abs() < 1e-5);
     }
 
     #[test]
