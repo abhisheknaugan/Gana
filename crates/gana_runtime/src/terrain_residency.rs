@@ -1,0 +1,249 @@
+//! Incremental residency for immutable terrain documents in a scene bundle.
+use gana_core::{scene_io::BundleTerrainReader, TerrainAsset};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// Work performed by one synchronous, document-bounded residency step.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TerrainResidencyStep {
+    pub loaded_documents: usize,
+    pub loaded_bytes: u64,
+    pub pending_documents: usize,
+    /// The next document did not fit the step's byte budget.
+    pub next_required_bytes: Option<u64>,
+}
+
+/// Owns decoded terrain from one immutable bundle snapshot. The budget counts
+/// serialized document bytes, not decoded heap allocations. Call step on an IO
+/// worker when blocking file reads are inappropriate on the frame thread.
+pub struct BundleTerrainResidency {
+    reader: BundleTerrainReader,
+    sizes: BTreeMap<u64, u64>,
+    resident: BTreeMap<u64, TerrainAsset>,
+    pending: VecDeque<u64>,
+    budget: u64,
+    resident_bytes: u64,
+}
+
+impl BundleTerrainResidency {
+    pub fn new(reader: BundleTerrainReader, budget: u64) -> Result<Self, String> {
+        if budget == 0 {
+            return Err("Terrain residency budget must be nonzero".into());
+        }
+        let sizes = reader
+            .entries()
+            .map(|entry| (entry.mesh, entry.serialized_bytes))
+            .collect();
+        Ok(Self {
+            reader,
+            sizes,
+            resident: BTreeMap::new(),
+            pending: VecDeque::new(),
+            budget,
+            resident_bytes: 0,
+        })
+    }
+
+    /// Select documents in priority order, admitting those that fit the total
+    /// budget. Unknown or duplicate IDs leave the current selection unchanged.
+    /// Returns IDs excluded by the budget. Unselected residents are evicted.
+    pub fn request(&mut self, ids: &[u64]) -> Result<Vec<u64>, String> {
+        let mut seen = BTreeSet::new();
+        let mut selected = BTreeSet::new();
+        let mut ordered = VecDeque::new();
+        let mut excluded = Vec::new();
+        let mut bytes = 0u64;
+        for &id in ids {
+            if !seen.insert(id) {
+                return Err("Duplicate terrain residency request".into());
+            }
+            let size = *self.sizes.get(&id).ok_or("Unknown terrain document")?;
+            if size > self.budget - bytes {
+                excluded.push(id);
+            } else {
+                bytes += size;
+                selected.insert(id);
+                if !self.resident.contains_key(&id) {
+                    ordered.push_back(id);
+                }
+            }
+        }
+        self.resident.retain(|id, _| selected.contains(id));
+        self.resident_bytes = self.resident.keys().map(|id| self.sizes[id]).sum();
+        self.pending = ordered;
+        Ok(excluded)
+    }
+
+    /// Load at most the given document and serialized-byte limits. A failed
+    /// step installs none of its newly read documents.
+    pub fn step(
+        &mut self,
+        max_documents: usize,
+        max_bytes: u64,
+    ) -> Result<TerrainResidencyStep, String> {
+        self.step_cancellable(max_documents, max_bytes, &|| false)
+    }
+
+    /// Check cancellation between document reads. A read or decode already in
+    /// progress cannot be interrupted. Cancelled steps install no new documents.
+    pub fn step_cancellable(
+        &mut self,
+        max_documents: usize,
+        max_bytes: u64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<TerrainResidencyStep, String> {
+        if max_documents == 0 || max_bytes == 0 {
+            return Err("Terrain residency step limits must be nonzero".into());
+        }
+        if cancelled() {
+            return Err("Terrain residency step cancelled".into());
+        }
+        let mut staged = Vec::new();
+        let mut bytes = 0u64;
+        for &id in self.pending.iter().take(max_documents) {
+            if cancelled() {
+                return Err("Terrain residency step cancelled".into());
+            }
+            let size = self.sizes[&id];
+            if size > max_bytes - bytes {
+                break;
+            }
+            let (terrain, actual) = self.reader.load_with_size(id)?;
+            if cancelled() {
+                return Err("Terrain residency step cancelled".into());
+            }
+            if actual as u64 != size {
+                return Err("Terrain document size changed".into());
+            }
+            bytes += size;
+            staged.push((id, terrain));
+        }
+        let loaded_documents = staged.len();
+        for (id, terrain) in staged {
+            self.pending.pop_front();
+            self.resident.insert(id, terrain);
+        }
+        self.resident_bytes += bytes;
+        Ok(TerrainResidencyStep {
+            loaded_documents,
+            loaded_bytes: bytes,
+            pending_documents: self.pending.len(),
+            next_required_bytes: self
+                .pending
+                .front()
+                .map(|id| self.sizes[id])
+                .filter(|size| *size > max_bytes - bytes),
+        })
+    }
+
+    pub fn get(&self, id: u64) -> Option<&TerrainAsset> {
+        self.resident.get(&id)
+    }
+
+    /// Iterate resident documents in stable mesh-ID order.
+    pub fn residents(&self) -> impl ExactSizeIterator<Item = (&u64, &TerrainAsset)> {
+        self.resident.iter()
+    }
+
+    pub fn resident_bytes(&self) -> u64 {
+        self.resident_bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::{scene_io, HeightField, Scene};
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct BundleFixture(PathBuf);
+
+    impl Drop for BundleFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fixture() -> (BundleFixture, BundleTerrainReader, Vec<u64>) {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "gana-terrain-residency-{}-{nonce}",
+            std::process::id()
+        ));
+        let mut scene = Scene::default();
+        let mut ids = Vec::new();
+        for height in [0., 1.] {
+            let field = HeightField::flat(4, 4, 1., height).unwrap();
+            let mesh = field.to_mesh().unwrap().content_id();
+            scene
+                .add_terrain_asset("Ground".into(), TerrainAsset { mesh, field })
+                .unwrap();
+            ids.push(mesh);
+        }
+        scene_io::save_bundle(&path, &scene).unwrap();
+        let directory = BundleFixture(path);
+        let reader = BundleTerrainReader::open(&directory.0).unwrap();
+        (directory, reader, ids)
+    }
+
+    #[test]
+    fn residency_admits_in_priority_order_and_evicts() {
+        let (_directory, reader, ids) = fixture();
+        let sizes: BTreeMap<_, _> = reader
+            .entries()
+            .map(|e| (e.mesh, e.serialized_bytes))
+            .collect();
+        let mut residency =
+            BundleTerrainResidency::new(reader, sizes[&ids[0]].max(sizes[&ids[1]])).unwrap();
+        assert_eq!(residency.request(&ids).unwrap(), vec![ids[1]]);
+        let blocked = residency.step(1, sizes[&ids[0]] - 1).unwrap();
+        assert_eq!(blocked.next_required_bytes, Some(sizes[&ids[0]]));
+        assert!(residency.get(ids[0]).is_none());
+        let loaded = residency.step(1, u64::MAX).unwrap();
+        assert_eq!(loaded.loaded_documents, 1);
+        assert_eq!(residency.resident_bytes(), sizes[&ids[0]]);
+        assert_eq!(residency.request(&[ids[1]]).unwrap(), Vec::<u64>::new());
+        assert!(residency.get(ids[0]).is_none());
+        assert_eq!(residency.resident_bytes(), 0);
+        residency.step(1, u64::MAX).unwrap();
+        assert!(residency.get(ids[1]).is_some());
+        assert!(residency.request(&[ids[1], ids[1]]).is_err());
+        assert!(residency.get(ids[1]).is_some());
+    }
+
+    #[test]
+    fn failed_step_does_not_install_partial_documents() {
+        let (directory, reader, ids) = fixture();
+        let missing = reader.entries().find(|entry| entry.mesh == ids[1]).unwrap();
+        let path = directory.0.join(format!(
+            "terrain-{}-{}.gana-terrain",
+            missing.mesh, missing.fingerprint
+        ));
+        std::fs::remove_file(path).unwrap();
+        let mut residency = BundleTerrainResidency::new(reader, u64::MAX).unwrap();
+        residency.request(&ids).unwrap();
+        assert!(residency.step(2, u64::MAX).is_err());
+        assert_eq!(residency.resident_bytes(), 0);
+        assert!(residency.get(ids[0]).is_none());
+        assert!(residency.get(ids[1]).is_none());
+    }
+
+    #[test]
+    fn cancelled_step_does_not_install_staged_documents() {
+        let (_directory, reader, ids) = fixture();
+        let mut residency = BundleTerrainResidency::new(reader, u64::MAX).unwrap();
+        residency.request(&ids).unwrap();
+        let checks = std::cell::Cell::new(0);
+        let result = residency.step_cancellable(2, u64::MAX, &|| {
+            checks.set(checks.get() + 1);
+            checks.get() >= 4
+        });
+        assert!(result.is_err());
+        assert_eq!(residency.residents().len(), 0);
+        assert_eq!(residency.step(2, u64::MAX).unwrap().loaded_documents, 2);
+        assert_eq!(residency.residents().len(), 2);
+    }
+}
