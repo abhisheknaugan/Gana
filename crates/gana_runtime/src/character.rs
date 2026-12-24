@@ -80,7 +80,7 @@ impl Character {
     }
 
     pub fn step(&mut self, scene: &Scene, input: InputFrame, dt: f32) -> Result<(), String> {
-        self.step_internal(scene, CharacterQueries::default(), input, dt, None)
+        self.step_internal(scene, CharacterQueries::default(), input, dt, None, None)
     }
 
     pub fn step_with_colliders(
@@ -98,6 +98,7 @@ impl Character {
             },
             input,
             dt,
+            None,
             None,
         )
     }
@@ -127,6 +128,7 @@ impl Character {
             },
             dt,
             Some(displacement),
+            None,
         )
     }
 
@@ -152,7 +154,19 @@ impl Character {
         input: InputFrame,
         dt: f32,
     ) -> Result<(), String> {
-        self.step_internal(scene, queries, input, dt, None)
+        self.step_internal(scene, queries, input, dt, None, None)
+    }
+
+    pub(crate) fn step_cached_traced(
+        &mut self,
+        scene: &Scene,
+        queries: CharacterQueries<'_>,
+        input: InputFrame,
+        dt: f32,
+    ) -> Result<Vec<crate::dynamics::MotionSegment>, String> {
+        let mut path = Vec::new();
+        self.step_internal(scene, queries, input, dt, None, Some(&mut path))?;
+        Ok(path)
     }
 
     pub(crate) fn step_cached_root_motion(
@@ -177,6 +191,7 @@ impl Character {
             },
             dt,
             Some([world[0], world[2]]),
+            None,
         )
     }
 
@@ -187,6 +202,7 @@ impl Character {
         input: InputFrame,
         dt: f32,
         displacement: Option<[f32; 2]>,
+        trace: Option<&mut Vec<crate::dynamics::MotionSegment>>,
     ) -> Result<(), String> {
         let CharacterQueries {
             colliders,
@@ -257,6 +273,13 @@ impl Character {
             let correction = (hit.depth + 0.001).min(0.5);
             center = std::array::from_fn(|i| center[i] + hit.normal[i] * correction);
         }
+        let tracing = trace.is_some();
+        let mut path = Vec::new();
+        let record = |path: &mut Vec<crate::dynamics::MotionSegment>, a: [f32; 3], b: [f32; 3]| {
+            if tracing && a != b {
+                path.push((a, b));
+            }
+        };
         let [x, mut y, z] = [center[0], center[1] - half[1], center[2]];
         let length = input.movement[0].hypot(input.movement[1]).max(1.);
         let [dx, dz] = displacement.unwrap_or([
@@ -310,8 +333,10 @@ impl Character {
                 }
                 let direction = movement.map(|v| v / distance);
                 let Some(hit) = cast(center, direction, distance)? else {
+                    let old = center;
                     center[0] += movement[0];
                     center[2] += movement[2];
+                    record(&mut path, old, center);
                     break;
                 };
                 // Try a bounded step only when the entire raised route is clear.
@@ -334,7 +359,13 @@ impl Character {
                                 && feet > y + 0.001
                                 && feet <= y + c.step_height + 0.002
                             {
+                                let mut up = center;
+                                up[1] += c.step_height;
+                                record(&mut path, center, up);
+                                let across = [raised[0], up[1], raised[2]];
+                                record(&mut path, up, across);
                                 raised[1] = feet + half[1];
+                                record(&mut path, across, raised);
                                 center = raised;
                                 break;
                             }
@@ -342,8 +373,10 @@ impl Character {
                     }
                 }
                 let travel = (hit.distance - 0.001).max(0.);
+                let old = center;
                 center[0] += direction[0] * travel;
                 center[2] += direction[2] * travel;
+                record(&mut path, old, center);
                 let left = (distance - travel) / distance;
                 movement = movement.map(|v| v * left);
                 let dot = (0..3)
@@ -371,6 +404,7 @@ impl Character {
         {
             nx = x;
             nz = z;
+            path.clear();
             hit = ground_at(nx, nz)?;
         }
         let jumping = self.grounded && input.jump_pressed;
@@ -406,6 +440,15 @@ impl Character {
         }
         if ![nx, ny, nz, velocity].iter().all(|v| v.is_finite()) {
             return Err("Character position overflow".into());
+        }
+        let start_center = [x, y + half[1], z];
+        let horizontal_end = [nx, y + half[1], nz];
+        if path.is_empty() {
+            record(&mut path, start_center, horizontal_end);
+        }
+        record(&mut path, horizontal_end, [nx, ny + half[1], nz]);
+        if let Some(trace) = trace {
+            trace.extend(path);
         }
         self.position = [nx, ny, nz];
         self.vertical_velocity = velocity;

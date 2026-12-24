@@ -212,6 +212,8 @@ impl PlaySession {
             &world,
             dynamic.as_ref(),
             &session.character,
+            &[],
+            None,
             &mut session.trigger_overlaps,
             &mut session.trigger_events,
         )?;
@@ -829,6 +831,8 @@ impl PlaySession {
         world: &CollisionWorld,
         dynamic: Option<&CollisionWorld>,
         character: &Character,
+        path: &[crate::dynamics::MotionSegment],
+        bodies: Option<(&crate::dynamics::BodyPaths, &BoxDynamics)>,
         overlaps: &mut HashSet<(u64, u64)>,
         events: &mut Vec<TriggerEvent>,
     ) -> Result<(), String> {
@@ -866,12 +870,106 @@ impl PlaySession {
                     }),
             )
             .collect();
+        Self::append_trigger_crossings(
+            world,
+            PLAYER_TRIGGER_ID,
+            [config.radius, config.height * 0.5, config.radius],
+            path,
+            overlaps,
+            &next,
+            &mut changes,
+        )?;
+        if let Some((paths, dynamics)) = bodies {
+            for (&id, path) in paths {
+                if let Some(body) = dynamics.body(id) {
+                    Self::append_trigger_crossings(
+                        world,
+                        id,
+                        body.half_extents,
+                        path,
+                        overlaps,
+                        &next,
+                        &mut changes,
+                    )?;
+                }
+            }
+        }
         if events.len() + changes.len() > MAX_PENDING_TRIGGERS {
             return Err("Too many pending trigger events; drain events before advancing".into());
         }
-        changes.sort_by_key(|e| (e.trigger, e.other, e.entered));
+        changes.sort_by_key(|e| (e.trigger, e.other));
         events.extend(changes);
         *overlaps = next;
+        Ok(())
+    }
+
+    // Merge adjacent path intervals before emitting crossings missed by endpoint sampling.
+    #[allow(clippy::too_many_arguments)]
+    fn append_trigger_crossings(
+        world: &CollisionWorld,
+        other: u64,
+        half: [f32; 3],
+        path: &[crate::dynamics::MotionSegment],
+        previous: &HashSet<(u64, u64)>,
+        next: &HashSet<(u64, u64)>,
+        changes: &mut Vec<TriggerEvent>,
+    ) -> Result<(), String> {
+        let mut crossings = std::collections::BTreeMap::<u64, Vec<(f32, f32)>>::new();
+        let mut candidates = 0usize;
+        for (index, &(start, end)) in path.iter().enumerate() {
+            let displacement = std::array::from_fn(|i| end[i] - start[i]);
+            for hit in world.sweep_triggers(start, half, displacement, None)? {
+                candidates += 1;
+                if candidates > MAX_PENDING_TRIGGERS {
+                    return Err("Too many swept trigger intervals".into());
+                }
+                if hit.exit - hit.enter <= 1e-6 {
+                    continue;
+                }
+                let interval = (index as f32 + hit.enter, index as f32 + hit.exit);
+                let intervals = crossings.entry(hit.trigger).or_default();
+                if let Some(last) = intervals.last_mut() {
+                    if interval.0 <= last.1 + 1e-5 {
+                        last.1 = last.1.max(interval.1);
+                        continue;
+                    }
+                }
+                intervals.push(interval);
+            }
+        }
+        changes.retain(|event| event.other != other || !crossings.contains_key(&event.trigger));
+        for (trigger, intervals) in crossings {
+            let key = (trigger, other);
+            let mut inside = previous.contains(&key);
+            let mut emit = |entered| -> Result<(), String> {
+                if changes.len() >= MAX_PENDING_TRIGGERS {
+                    return Err("Too many trigger crossings".into());
+                }
+                changes.push(TriggerEvent {
+                    trigger,
+                    other,
+                    entered,
+                });
+                Ok(())
+            };
+            for (start, end) in intervals {
+                if start > 1e-5 && inside {
+                    emit(false)?;
+                    inside = false;
+                }
+                if !inside {
+                    emit(true)?;
+                    inside = true;
+                }
+                if end < path.len() as f32 - 1e-5 {
+                    emit(false)?;
+                    inside = false;
+                }
+            }
+            if inside != next.contains(&key) {
+                emit(!inside)?;
+            }
+        }
         Ok(())
     }
 
@@ -980,19 +1078,39 @@ impl PlaySession {
         dynamic: Option<&CollisionWorld>,
         input: crate::InputFrame,
         dt: f32,
-    ) -> Result<(), String> {
-        character.step_cached(
-            &self.scene,
-            crate::character::CharacterQueries {
-                colliders: self.colliders.as_ref(),
-                dynamic,
-                players: None,
-                terrain: Some(&self.terrain),
-                meshes: Some(&self.mesh_collision),
-            },
-            input,
-            dt,
-        )
+    ) -> Result<Vec<crate::dynamics::MotionSegment>, String> {
+        if !self
+            .colliders
+            .as_ref()
+            .is_some_and(CollisionWorld::has_triggers)
+        {
+            character.step_cached(
+                &self.scene,
+                crate::character::CharacterQueries {
+                    colliders: self.colliders.as_ref(),
+                    dynamic,
+                    players: None,
+                    terrain: Some(&self.terrain),
+                    meshes: Some(&self.mesh_collision),
+                },
+                input,
+                dt,
+            )?;
+            Ok(Vec::new())
+        } else {
+            character.step_cached_traced(
+                &self.scene,
+                crate::character::CharacterQueries {
+                    colliders: self.colliders.as_ref(),
+                    dynamic,
+                    players: None,
+                    terrain: Some(&self.terrain),
+                    meshes: Some(&self.mesh_collision),
+                },
+                input,
+                dt,
+            )
+        }
     }
 
     pub(crate) fn step_character_root_motion(
@@ -1050,13 +1168,23 @@ impl PlaySession {
         dynamics: &mut BoxDynamics,
         dt: f32,
         water_seconds: f64,
-    ) -> Result<(), String> {
+    ) -> Result<crate::dynamics::BodyPaths, String> {
         let world = self
             .colliders
             .as_ref()
             .ok_or("Missing static collision world")?;
         if !dynamics.has_buoyancy() {
-            return dynamics.step_with_scene(world, &self.terrain, &self.mesh_collision, dt, None);
+            if world.has_triggers() {
+                return dynamics.step_with_scene_traced(
+                    world,
+                    &self.terrain,
+                    &self.mesh_collision,
+                    dt,
+                    None,
+                );
+            }
+            dynamics.step_with_scene(world, &self.terrain, &self.mesh_collision, dt, None)?;
+            return Ok(Default::default());
         }
         // Dynamic water is a leaf root. Sample its position at the start of this tick.
         let live_index = if self.water_index.is_none() {
@@ -1075,15 +1203,26 @@ impl PlaySession {
             .as_ref()
             .or(live_index.as_ref())
             .ok_or("Missing water index")?;
-        dynamics.step_with_scene(
-            world,
-            &self.terrain,
-            &self.mesh_collision,
-            dt,
-            Some(&|bottom, top| {
-                index.submerged_fraction(bottom, top, water_seconds, &self.water_waves)
-            }),
-        )
+        let sample =
+            |bottom, top| index.submerged_fraction(bottom, top, water_seconds, &self.water_waves);
+        if world.has_triggers() {
+            dynamics.step_with_scene_traced(
+                world,
+                &self.terrain,
+                &self.mesh_collision,
+                dt,
+                Some(&sample),
+            )
+        } else {
+            dynamics.step_with_scene(
+                world,
+                &self.terrain,
+                &self.mesh_collision,
+                dt,
+                Some(&sample),
+            )?;
+            Ok(Default::default())
+        }
     }
 
     pub fn input(&mut self) -> &mut InputMap {
@@ -1439,16 +1578,18 @@ impl PlaySession {
             {
                 cinematic = Some(self.plan_requested_cinematic(0.)?);
             }
-            if let Some(bodies) = &mut dynamics {
+            let body_paths = if let Some(bodies) = &mut dynamics {
                 self.step_dynamics(
                     bodies,
                     plan.step_seconds as f32,
                     self.water_seconds() + f64::from(step) * plan.step_seconds,
-                )?;
-            }
+                )?
+            } else {
+                Default::default()
+            };
             previous = character.position;
             let dynamic = dynamics.as_ref().map(CollisionWorld::dynamic_queries);
-            self.step_character(
+            let path = self.step_character(
                 &mut character,
                 dynamic.as_ref(),
                 frame,
@@ -1459,6 +1600,8 @@ impl PlaySession {
                     world,
                     dynamic.as_ref(),
                     &character,
+                    &path,
+                    dynamics.as_ref().map(|d| (&body_paths, d)),
                     &mut overlaps,
                     &mut events,
                 )?;
@@ -1542,16 +1685,20 @@ impl PlaySession {
             &cinematic_markers,
             &[],
         )?;
-        if let Some(bodies) = &mut dynamics {
-            self.step_dynamics(bodies, 1. / 60., self.water_seconds())?;
-        }
+        let body_paths = if let Some(bodies) = &mut dynamics {
+            self.step_dynamics(bodies, 1. / 60., self.water_seconds())?
+        } else {
+            Default::default()
+        };
         let dynamic = dynamics.as_ref().map(CollisionWorld::dynamic_queries);
-        self.step_character(&mut character, dynamic.as_ref(), frame, 1. / 60.)?;
+        let path = self.step_character(&mut character, dynamic.as_ref(), frame, 1. / 60.)?;
         if let Some(world) = &self.colliders {
             Self::collect_triggers(
                 world,
                 dynamic.as_ref(),
                 &character,
+                &path,
+                dynamics.as_ref().map(|d| (&body_paths, d)),
                 &mut overlaps,
                 &mut events,
             )?;
@@ -3046,6 +3193,213 @@ mod tests {
         play.input().set_key(1, true);
         play.advance(1. / 60.).unwrap();
         assert!(play.character().position[0] <= 0.011);
+    }
+
+    #[test]
+    fn trigger_path_preserves_exit_and_reentry_within_a_tick() {
+        use gana_core::{SceneObject, Transform};
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Zone".into(),
+            transform: Transform::default(),
+        });
+        let mut world = CollisionWorld::default();
+        world
+            .sync(
+                &scene,
+                &[BoxCollider {
+                    object: 1,
+                    half_extents: [0.5; 3],
+                    trigger: true,
+                    body: None,
+                }],
+            )
+            .unwrap();
+        let previous = HashSet::from([(1, PLAYER_TRIGGER_ID)]);
+        let next = HashSet::new();
+        let mut events = Vec::new();
+        PlaySession::append_trigger_crossings(
+            &world,
+            PLAYER_TRIGGER_ID,
+            [0.1; 3],
+            &[
+                ([0., 0., 0.], [2., 0., 0.]),
+                ([2., 0., 0.], [0., 0., 0.]),
+                ([0., 0., 0.], [2., 0., 0.]),
+            ],
+            &previous,
+            &next,
+            &mut events,
+        )
+        .unwrap();
+        assert_eq!(
+            events.iter().map(|e| e.entered).collect::<Vec<_>>(),
+            vec![false, true, false]
+        );
+    }
+
+    #[test]
+    fn fast_dynamic_boxes_cross_triggers_unless_blocked() {
+        use gana_core::{BoxBody, SceneObject, Transform};
+        for blocked in [false, true] {
+            let mut scene = Scene::default();
+            for (id, y) in [(1, 1.35), (2, 1.5), (3, 1.42)] {
+                scene.objects.push(SceneObject {
+                    id,
+                    parent: None,
+                    mesh: None,
+                    material: None,
+                    name: format!("Box {id}"),
+                    transform: Transform {
+                        position: [0., y, 0.],
+                        ..Default::default()
+                    },
+                });
+            }
+            scene.box_colliders = vec![
+                BoxCollider {
+                    object: 1,
+                    half_extents: [1., 0.01, 1.],
+                    trigger: true,
+                    body: None,
+                },
+                BoxCollider {
+                    object: 2,
+                    half_extents: [0.02; 3],
+                    trigger: false,
+                    body: Some(BoxBody::default()),
+                },
+            ];
+            if blocked {
+                scene.box_colliders.push(BoxCollider {
+                    object: 3,
+                    half_extents: [1., 0.01, 1.],
+                    trigger: false,
+                    body: None,
+                });
+            }
+            let mut play =
+                PlaySession::new_with_colliders(&scene, [10., 0., 0.], &scene.box_colliders)
+                    .unwrap();
+            play.dynamics
+                .as_mut()
+                .unwrap()
+                .set_gravity([0., -1000., 0.])
+                .unwrap();
+            play.set_paused(true);
+            play.step_once().unwrap();
+            let events = play.drain_trigger_events();
+            if blocked {
+                assert!(events.is_empty(), "{events:?}");
+            } else {
+                assert_eq!(
+                    events,
+                    vec![
+                        TriggerEvent {
+                            trigger: 1,
+                            other: 2,
+                            entered: true
+                        },
+                        TriggerEvent {
+                            trigger: 1,
+                            other: 2,
+                            entered: false
+                        },
+                    ]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fast_player_crossings_emit_enter_then_exit_in_one_tick() {
+        use gana_core::{SceneObject, Transform};
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Thin zone".into(),
+            transform: Transform {
+                position: [0.8, 0.8, 0.],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [0.02, 1., 1.],
+            trigger: true,
+            body: None,
+        });
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [0.; 3], &scene.box_colliders).unwrap();
+        play.character.config.speed = 100.;
+        play.input().bind(1, crate::Action::Right);
+        play.input().set_key(1, true);
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(
+            play.drain_trigger_events(),
+            vec![
+                TriggerEvent {
+                    trigger: 1,
+                    other: PLAYER_TRIGGER_ID,
+                    entered: true
+                },
+                TriggerEvent {
+                    trigger: 1,
+                    other: PLAYER_TRIGGER_ID,
+                    entered: false
+                },
+            ]
+        );
+        play.advance(1. / 60.).unwrap();
+        assert!(play.drain_trigger_events().is_empty());
+    }
+
+    #[test]
+    fn blocked_player_does_not_trigger_a_zone_beyond_the_wall() {
+        use gana_core::{SceneObject, Transform};
+        let mut scene = Scene::default();
+        for (id, x) in [(1, 0.6), (2, 1.2)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Box {id}"),
+                transform: Transform {
+                    position: [x, 0.8, 0.],
+                    ..Default::default()
+                },
+            });
+        }
+        scene.box_colliders = vec![
+            BoxCollider {
+                object: 1,
+                half_extents: [0.05, 2., 2.],
+                trigger: false,
+                body: None,
+            },
+            BoxCollider {
+                object: 2,
+                half_extents: [0.05, 2., 2.],
+                trigger: true,
+                body: None,
+            },
+        ];
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [0.; 3], &scene.box_colliders).unwrap();
+        play.character.config.speed = 100.;
+        play.input().bind(1, crate::Action::Right);
+        play.input().set_key(1, true);
+        play.advance(1. / 60.).unwrap();
+        assert!(play.character.position[0] < 0.3);
+        assert!(play.drain_trigger_events().is_empty());
     }
 
     #[test]

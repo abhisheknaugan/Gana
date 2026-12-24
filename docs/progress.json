@@ -2837,6 +2837,31 @@
         "name": "Collision and triggers",
         "checks": [
           {
+            "name": "Sweep transformed trigger volumes with box intervals",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/collision.rs#trigger_sweeps_report_ordered_intervals_for_transformed_volumes"
+          },
+          {
+            "name": "Detect fast player trigger crossings within a tick",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#fast_player_crossings_emit_enter_then_exit_in_one_tick"
+          },
+          {
+            "name": "Exclude triggers beyond blocking geometry",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#blocked_player_does_not_trigger_a_zone_beyond_the_wall"
+          },
+          {
+            "name": "Detect fast dynamic box trigger crossings and blocking",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#fast_dynamic_boxes_cross_triggers_unless_blocked"
+          },
+          {
+            "name": "Preserve trigger exit and reentry within a tick",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#trigger_path_preserves_exit_and_reentry_within_a_tick"
+          },
+          {
             "name": "Emit player trigger transitions without dynamic bodies",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#player_enters_and_exits_triggers_without_dynamic_bodies"

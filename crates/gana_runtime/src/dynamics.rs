@@ -3,6 +3,16 @@ pub use gana_core::Buoyancy;
 use std::collections::BTreeMap;
 
 type V = [f32; 3];
+pub(crate) type MotionSegment = (V, V);
+pub(crate) type BodyPaths = BTreeMap<u64, Vec<MotionSegment>>;
+
+fn record_motion(paths: Option<&mut BodyPaths>, body: &DynamicBox, old: V) {
+    if old != body.position {
+        if let Some(paths) = paths {
+            paths.entry(body.id).or_default().push((old, body.position));
+        }
+    }
+}
 
 fn dot(a: V, b: V) -> f32 {
     (0..3).map(|i| a[i] * b[i]).sum()
@@ -264,7 +274,7 @@ impl BoxDynamics {
 
     /// Advance atomically. Static colliders must exclude the dynamic bodies.
     pub fn step(&mut self, static_world: &CollisionWorld, dt: f32) -> Result<(), String> {
-        self.step_internal(static_world, None, None, dt, None)
+        self.step_internal(static_world, None, None, dt, None, None)
     }
 
     /// Include cached heightfield surfaces in the contact approximation.
@@ -274,7 +284,7 @@ impl BoxDynamics {
         terrain: &TerrainCollision,
         dt: f32,
     ) -> Result<(), String> {
-        self.step_internal(static_world, Some(terrain), None, dt, None)
+        self.step_internal(static_world, Some(terrain), None, dt, None, None)
     }
 
     /// Sample water at the bottom center of each buoyant box before integration.
@@ -299,6 +309,7 @@ impl BoxDynamics {
                 }
                 Ok(((hit.surface[1] - bottom[1]) / (top[1] - bottom[1])).clamp(0., 1.))
             }),
+            None,
         )
     }
 
@@ -310,7 +321,7 @@ impl BoxDynamics {
         dt: f32,
         water: &dyn Fn(V, V) -> Result<f32, String>,
     ) -> Result<(), String> {
-        self.step_internal(static_world, Some(terrain), None, dt, Some(water))
+        self.step_internal(static_world, Some(terrain), None, dt, Some(water), None)
     }
 
     /// Advance against the complete static scene and optional water sampling.
@@ -322,7 +333,27 @@ impl BoxDynamics {
         dt: f32,
         water: Option<&dyn Fn(V, V) -> Result<f32, String>>,
     ) -> Result<(), String> {
-        self.step_internal(static_world, Some(terrain), Some(meshes), dt, water)
+        self.step_internal(static_world, Some(terrain), Some(meshes), dt, water, None)
+    }
+
+    pub(crate) fn step_with_scene_traced(
+        &mut self,
+        world: &CollisionWorld,
+        terrain: &TerrainCollision,
+        meshes: &MeshCollision,
+        dt: f32,
+        water: Option<&dyn Fn(V, V) -> Result<f32, String>>,
+    ) -> Result<BodyPaths, String> {
+        let mut paths = BodyPaths::new();
+        self.step_internal(
+            world,
+            Some(terrain),
+            Some(meshes),
+            dt,
+            water,
+            Some(&mut paths),
+        )?;
+        Ok(paths)
     }
 
     fn step_internal(
@@ -332,6 +363,7 @@ impl BoxDynamics {
         meshes: Option<&MeshCollision>,
         dt: f32,
         water: Option<&dyn Fn(V, V) -> Result<f32, String>>,
+        mut paths: Option<&mut BodyPaths>,
     ) -> Result<(), String> {
         if !(0.00001..=0.1).contains(&dt) {
             return Err("Invalid dynamics step".into());
@@ -366,12 +398,15 @@ impl BoxDynamics {
                 let direction = body.velocity.map(|v| v / speed);
                 let distance = speed * remaining;
                 let hit = cast_static(body, direction, distance, static_world, terrain, meshes)?;
+                let old = body.position;
                 let Some(hit) = hit else {
                     body.position = add_scaled(body.position, direction, distance);
+                    record_motion(paths.as_deref_mut(), body, old);
                     break;
                 };
                 let travel = (hit.distance - 0.001).max(0.);
                 body.position = add_scaled(body.position, direction, travel);
+                record_motion(paths.as_deref_mut(), body, old);
                 remaining = (remaining - travel / speed).max(0.);
                 static_contact(body, hit.normal);
             }
@@ -419,6 +454,7 @@ impl BoxDynamics {
                 let ia = 1. / a.mass;
                 let ib = 1. / b.mass;
                 let correction = (depth[axis] - 0.0001).max(0.) / (ia + ib);
+                let old = a.position;
                 translate_static(
                     a,
                     normal.map(|v| v * correction * ia),
@@ -426,6 +462,8 @@ impl BoxDynamics {
                     terrain,
                     meshes,
                 )?;
+                record_motion(paths.as_deref_mut(), a, old);
+                let old = b.position;
                 translate_static(
                     b,
                     normal.map(|v| -v * correction * ib),
@@ -433,6 +471,7 @@ impl BoxDynamics {
                     terrain,
                     meshes,
                 )?;
+                record_motion(paths.as_deref_mut(), b, old);
                 let relative: V = std::array::from_fn(|k| a.velocity[k] - b.velocity[k]);
                 let inward = dot(relative, normal);
                 if inward >= 0. {
@@ -464,6 +503,7 @@ impl BoxDynamics {
                 let ia = 1. / a.mass;
                 let ib = 1. / b.mass;
                 let correction = (length - joint.distance) / (ia + ib);
+                let old = a.position;
                 translate_static(
                     a,
                     normal.map(|v| -v * correction * ia),
@@ -471,6 +511,8 @@ impl BoxDynamics {
                     terrain,
                     meshes,
                 )?;
+                record_motion(paths.as_deref_mut(), a, old);
+                let old = b.position;
                 translate_static(
                     b,
                     normal.map(|v| v * correction * ib),
@@ -478,6 +520,7 @@ impl BoxDynamics {
                     terrain,
                     meshes,
                 )?;
+                record_motion(paths.as_deref_mut(), b, old);
                 let relative = std::array::from_fn(|k| a.velocity[k] - b.velocity[k]);
                 let impulse = -dot(relative, normal) / (ia + ib);
                 a.velocity = add_scaled(a.velocity, normal, impulse * ia);

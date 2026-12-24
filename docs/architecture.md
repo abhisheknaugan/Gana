@@ -1739,4 +1739,6 @@ Characters also perform bounded overlap recovery against scene collision sources
 
 ## Play-session trigger transitions
 
-The play session tracks the character and dynamic boxes inside authored trigger volumes after each fixed step. Character events use PLAYER_TRIGGER_ID (zero), which is reserved outside scene object IDs. Spawn overlaps emit an enter event. Paused single stepping uses the same transition tracking. Detection is discrete, so a sufficiently fast crossing between ticks can be missed.
+The play session tracks the character and dynamic boxes inside authored trigger volumes after each fixed step. Character events use PLAYER_TRIGGER_ID (zero), which is reserved outside scene object IDs. Spawn overlaps emit an enter event. Paused single stepping uses the same transition tracking. The session also sweeps collision-resolved movement segments for characters and dynamic boxes, merging adjacent intervals to preserve crossings within a tick. Spawn recovery is treated as a placement correction, not a swept path. Trigger events are grouped by trigger and object, with transitions in path order for each pair. Remote multiplayer trigger handling remains separate.
+
+A local Windows release benchmark of 1,024 synthetic trigger volumes measured approximately 0.037 ms per long diagonal box sweep over 1,000 queries. Short sweeps rounded below 0.001 ms. Run `cargo test -p gana_runtime --release --lib trigger_sweep_benchmark -- --ignored --nocapture` to repeat it.
