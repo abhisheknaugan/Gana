@@ -2061,6 +2061,10 @@ API can add a loaded terrain asset, sharing identical fields and rejecting
 conflicts. Scene saves still embed terrain records. External references and
 streaming these documents directly remain future work.
 
+Use `gana_terrain_extract SCENE MESH_ID OUTPUT` to extract a terrain from a
+saved scene. The command creates a new document only and leaves the scene
+unchanged. The scene inspector lists terrain mesh IDs.
+
 Run `cargo run --release -p gana_core --example terrain_scene_save_bench` for
 synthetic save and load timings. One Windows release run with a 257 by 257 field
 and no scene objects produced 241 bytes for flat terrain, 70,129 bytes for stepped
