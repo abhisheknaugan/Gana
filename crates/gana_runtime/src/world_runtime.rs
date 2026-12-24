@@ -10,6 +10,64 @@ use std::time::{Duration, Instant};
 #[path = "world_change_apply.rs"]
 mod change_apply;
 
+fn check_shared_resources<'a, T: PartialEq + 'a>(
+    incoming: &'a [T],
+    existing: impl Iterator<Item = &'a T>,
+    key: impl Fn(&T) -> u64,
+    error: &str,
+) -> Result<(), String> {
+    if incoming.is_empty() {
+        return Ok(());
+    }
+    let incoming: HashMap<_, _> = incoming.iter().map(|value| (key(value), value)).collect();
+    for value in existing {
+        if incoming
+            .get(&key(value))
+            .is_some_and(|other| *other != value)
+        {
+            return Err(error.into());
+        }
+    }
+    Ok(())
+}
+
+/// Check shared identities before installation, without cloning resident scenes.
+fn validate_shared_resources(
+    scene: &Scene,
+    cells: &BTreeMap<CellCoord, Scene>,
+) -> Result<(), String> {
+    check_shared_resources(
+        &scene.assets,
+        cells.values().flat_map(|cell| &cell.assets),
+        |asset| asset.id,
+        "Conflicting world mesh assets",
+    )?;
+    check_shared_resources(
+        &scene.asset_sources,
+        cells.values().flat_map(|cell| &cell.asset_sources),
+        |source| source.mesh,
+        "Conflicting world asset sources",
+    )?;
+    check_shared_resources(
+        &scene.lod_chains,
+        cells.values().flat_map(|cell| &cell.lod_chains),
+        |chain| chain.base,
+        "Conflicting world LOD chains",
+    )?;
+    check_shared_resources(
+        &scene.terrains,
+        cells.values().flat_map(|cell| &cell.terrains),
+        |terrain| terrain.mesh,
+        "Conflicting world terrain assets",
+    )?;
+    check_shared_resources(
+        &scene.audio_clips,
+        cells.values().flat_map(|cell| &cell.audio_clips),
+        |clip| clip.id,
+        "Conflicting world audio clips",
+    )
+}
+
 #[derive(Debug, Default)]
 pub struct WorldUpdate {
     pub loaded: Vec<CellCoord>,
@@ -431,7 +489,8 @@ impl StreamedWorld {
                         }
                         continue;
                     }
-                    let valid = scene.point_lights.is_empty()
+                    let valid = !scene.continuous_box_collisions
+                        && scene.point_lights.is_empty()
                         && scene.spot_lights.is_empty()
                         && scene.localization_catalog.is_none()
                         && scene.cinematic_timeline.is_none()
@@ -445,6 +504,13 @@ impl StreamedWorld {
                         if self.streamer.complete(request, false) {
                             let error =
                                 "Cell contains global data or duplicate object IDs".to_string();
+                            self.failed.insert(request.cell, error.clone());
+                            update.failed.push((request.cell, error));
+                        }
+                        continue;
+                    }
+                    if let Err(error) = validate_shared_resources(&scene, &self.cells) {
+                        if self.streamer.complete(request, false) {
                             self.failed.insert(request.cell, error.clone());
                             update.failed.push((request.cell, error));
                         }
@@ -520,6 +586,79 @@ mod tests {
     use super::*;
     use gana_core::{SceneObject, Transform};
     use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn conflicting_shared_assets_are_rejected_before_installation() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-shared-world-{nonce}"));
+        let mut scene = Scene::default();
+        let mesh = gana_core::Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let asset = scene
+            .add_asset(gana_core::MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        for (id, x) in [(1, 1.), (2, 11.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: Some(asset),
+                material: None,
+                name: "Triangle".into(),
+                transform: Transform {
+                    position: [x, 0., 1.],
+                    ..Default::default()
+                },
+            });
+        }
+        let bundle = WorldBundle::export_new(&root, &scene, 10.).unwrap();
+        let store = bundle.store.clone();
+        let second = CellCoord { x: 1, z: 0 };
+        let original = store.load(second).unwrap();
+        let mut edited = original.clone();
+        edited.assets[0].name = "Conflicting name".into();
+        store.save(second, &edited).unwrap();
+        let mut world = StreamedWorld::new(
+            bundle,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 20.,
+                max_resident: 2,
+                max_in_flight: 1,
+            },
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while world.cells.len() != 1 {
+            world.update([1., 1.]).unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        while !world.failed.contains_key(&second) {
+            world.update([11., 1.]).unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(world.failed[&second], "Conflicting world mesh assets");
+        assert_eq!(world.cells.len(), 1);
+        world.snapshot().unwrap();
+        store.save(second, &original).unwrap();
+        assert!(world.retry_failed_cell(second));
+        while world.cells.len() != 2 {
+            world.update([11., 1.]).unwrap();
+            assert!(world.failed.is_empty());
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        world.snapshot().unwrap();
+        world.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn refresh_unloaded_cell_rechecks_cached_budget_after_disk_edit() {
@@ -872,6 +1011,17 @@ mod tests {
             std::thread::yield_now();
         }
         payload.visual_ui = None;
+        payload.continuous_box_collisions = true;
+        world.store.save(cell, &payload).unwrap();
+        assert!(world.retry_failed_cell(cell));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !world.failed_cells().contains_key(&cell) {
+            world.update([1., 1.]).unwrap();
+            assert!(world.cells().is_empty());
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        payload.continuous_box_collisions = false;
         world.store.save(cell, &payload).unwrap();
         assert!(!world.retry_failed_cell(CellCoord { x: 99, z: 0 }));
         assert!(world.retry_failed_cell(cell));
