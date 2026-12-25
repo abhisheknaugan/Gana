@@ -412,6 +412,47 @@ mod tests {
     }
 
     #[test]
+    fn crowd_area_filters_replan_only_selected_members() {
+        let field = HeightField::flat(4, 4, 1., 0.).unwrap();
+        let mut mesh =
+            NavMesh::from_heightfield(&field, NavBuildSettings::default(), &BTreeSet::new())
+                .unwrap();
+        mesh.set_polygon_area(4, 7).unwrap();
+        let obstacles = NavObstacles::new(&mesh);
+        let mut crowd = NavCrowd::new(&obstacles, 1.).unwrap();
+        for id in [1, 2] {
+            crowd
+                .insert(id, [-1., 0., 0.], 1., 0.2, 0.01, &obstacles)
+                .unwrap();
+            crowd.set_target(id, [1., 0., 0.], &obstacles).unwrap();
+        }
+        assert!(crowd
+            .agent(1)
+            .unwrap()
+            .path()
+            .unwrap()
+            .polygons
+            .contains(&4));
+        let mut filter = NavQueryFilter::default();
+        filter.set_area_excluded(7, true).unwrap();
+        crowd.set_filter(1, filter, &obstacles).unwrap();
+        assert!(!crowd
+            .agent(1)
+            .unwrap()
+            .path()
+            .unwrap()
+            .polygons
+            .contains(&4));
+        assert!(crowd
+            .agent(2)
+            .unwrap()
+            .path()
+            .unwrap()
+            .polygons
+            .contains(&4));
+    }
+
+    #[test]
     fn crowd_steering_is_deterministic_and_avoids_head_on_motion() {
         let a = Sample {
             position: [-1., 0.],

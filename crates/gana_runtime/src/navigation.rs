@@ -48,9 +48,42 @@ pub struct NavReachability {
 pub struct NavQueryFilter {
     excluded: BTreeSet<usize>,
     costs: BTreeMap<usize, f32>,
+    excluded_areas: u32,
+    area_costs: BTreeMap<u8, f32>,
 }
 
 impl NavQueryFilter {
+    /// Set whether polygons with this area ID are traversable. Area 0 is the default.
+    pub fn set_area_excluded(&mut self, area: u8, excluded: bool) -> Result<(), String> {
+        if area >= 32 {
+            return Err("Navigation area must be between 0 and 31".into());
+        }
+        let bit = 1u32 << area;
+        if excluded {
+            self.excluded_areas |= bit;
+        } else {
+            self.excluded_areas &= !bit;
+        }
+        Ok(())
+    }
+
+    /// Set a multiplier for an area. It is multiplied by any polygon multiplier.
+    pub fn set_area_cost(&mut self, area: u8, multiplier: f32) -> Result<(), String> {
+        if area >= 32 || !(1.0..=10_000.0).contains(&multiplier) {
+            return Err("Invalid navigation area or cost".into());
+        }
+        if multiplier == 1. {
+            self.area_costs.remove(&area);
+        } else {
+            self.area_costs.insert(area, multiplier);
+        }
+        Ok(())
+    }
+
+    fn traversal_cost(&self, polygon: usize, area: u8) -> f32 {
+        self.cost(polygon) * self.area_costs.get(&area).copied().unwrap_or(1.)
+    }
+
     pub fn set_excluded(&mut self, polygon: usize, excluded: bool) {
         if excluded {
             self.excluded.insert(polygon);
@@ -266,6 +299,8 @@ impl<'a> NavObstacles<'a> {
 pub struct NavMesh {
     vertices: Vec<Point>,
     polygons: Vec<Vec<u32>>,
+    areas: Vec<u8>,
+    area_polygons: BTreeMap<u8, BTreeSet<usize>>,
     centers: Vec<Point>,
     // Each neighbor includes the two vertices of the shared portal.
     neighbors: Vec<Vec<(usize, [u32; 2])>>,
@@ -389,12 +424,16 @@ impl NavMesh {
             .iter()
             .map(|&p| crate::spatial_origin::shifted_position(p, delta))
             .collect::<Result<Vec<_>, _>>()?;
-        Self::new(vertices, self.polygons.clone())
+        let mut shifted = Self::new(vertices, self.polygons.clone())?;
+        shifted.areas.clone_from(&self.areas);
+        shifted.area_polygons.clone_from(&self.area_polygons);
+        Ok(shifted)
     }
 
     fn is_shifted_from(&self, source: &Self, delta: Point) -> bool {
         delta.iter().all(|v| v.is_finite())
             && self.polygons == source.polygons
+            && self.areas == source.areas
             && self.vertices.len() == source.vertices.len()
             && self.vertices.iter().zip(&source.vertices).all(|(&a, &b)| {
                 crate::spatial_origin::shifted_position(b, delta).is_ok_and(|shifted| shifted == a)
@@ -454,6 +493,53 @@ impl NavMesh {
 
     pub fn polygons(&self) -> impl Iterator<Item = &[u32]> {
         self.polygons.iter().map(Vec::as_slice)
+    }
+
+    pub fn polygon_area(&self, polygon: usize) -> Option<u8> {
+        self.areas.get(polygon).copied()
+    }
+
+    /// Assign one of 32 semantic areas to a polygon.
+    pub fn set_polygon_area(&mut self, polygon: usize, area: u8) -> Result<(), String> {
+        if area >= 32 {
+            return Err("Navigation area must be between 0 and 31".into());
+        }
+        let old = *self
+            .areas
+            .get(polygon)
+            .ok_or("Navigation polygon is out of range")?;
+        if old == area {
+            return Ok(());
+        }
+        if old != 0 {
+            let members = self
+                .area_polygons
+                .get_mut(&old)
+                .expect("Navigation area index is inconsistent");
+            members.remove(&polygon);
+            if members.is_empty() {
+                self.area_polygons.remove(&old);
+            }
+        }
+        if area != 0 {
+            self.area_polygons.entry(area).or_default().insert(polygon);
+        }
+        self.areas[polygon] = area;
+        Ok(())
+    }
+
+    /// Apply a batch of area assignments atomically. Duplicate polygon IDs are rejected.
+    pub fn set_polygon_areas(&mut self, assignments: &[(usize, u8)]) -> Result<(), String> {
+        let mut seen = BTreeSet::new();
+        for &(polygon, area) in assignments {
+            if polygon >= self.areas.len() || area >= 32 || !seen.insert(polygon) {
+                return Err("Invalid or duplicate navigation area assignment".into());
+            }
+        }
+        for &(polygon, area) in assignments {
+            self.set_polygon_area(polygon, area)?;
+        }
+        Ok(())
     }
 
     pub fn vertices(&self) -> &[Point] {
@@ -612,6 +698,8 @@ impl NavMesh {
         let index = Self::build_index(&vertices, &polygons).ok();
         Ok(Self {
             vertices,
+            areas: vec![0; polygons.len()],
+            area_polygons: BTreeMap::new(),
             polygons,
             centers,
             neighbors,
@@ -786,11 +874,27 @@ impl NavMesh {
         filter: &NavQueryFilter,
     ) -> Result<Cow<'b, BTreeSet<usize>>, String> {
         filter.validate(self.polygons.len())?;
-        Ok(if filter.excluded.is_empty() {
-            Cow::Borrowed(blocked)
-        } else {
-            Cow::Owned(blocked.union(&filter.excluded).copied().collect())
-        })
+        Ok(
+            if filter.excluded.is_empty() && filter.excluded_areas == 0 {
+                Cow::Borrowed(blocked)
+            } else {
+                let mut result: BTreeSet<_> = blocked.union(&filter.excluded).copied().collect();
+                if filter.excluded_areas & 1 != 0 {
+                    result.extend(
+                        self.areas
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(polygon, &area)| (area == 0).then_some(polygon)),
+                    );
+                }
+                for (&area, polygons) in &self.area_polygons {
+                    if filter.excluded_areas & (1u32 << area) != 0 {
+                        result.extend(polygons);
+                    }
+                }
+                Cow::Owned(result)
+            },
+        )
     }
 
     /// Find polygons within a traversal-cost budget using the same edge costs as paths.
@@ -839,7 +943,7 @@ impl NavMesh {
                 }
                 let cost = current.cost
                     + distance(self.centers[current.polygon], self.centers[neighbor])
-                        * filter.cost(neighbor);
+                        * filter.traversal_cost(neighbor, self.areas[neighbor]);
                 if cost <= max_cost && cost < costs[neighbor] {
                     costs[neighbor] = cost;
                     open.push(Open {
@@ -937,7 +1041,8 @@ impl NavMesh {
                 if blocked.contains(&neighbor) {
                     continue;
                 }
-                let multiplier = filter.map_or(1., |f| f.cost(neighbor));
+                let multiplier =
+                    filter.map_or(1., |f| f.traversal_cost(neighbor, self.areas[neighbor]));
                 let cost = current.cost
                     + distance(self.centers[current.polygon], self.centers[neighbor]) * multiplier;
                 if cost < costs[neighbor] {
@@ -972,6 +1077,109 @@ mod tests {
             })
             .collect();
         NavMesh::new(vertices, polygons).unwrap()
+    }
+
+    #[test]
+    fn area_filters_change_routes_and_reachability_and_survive_rebasing() {
+        let mut mesh = grid();
+        assert_eq!(mesh.polygon_area(4), Some(0));
+        mesh.set_polygon_area(4, 7).unwrap();
+        assert!(mesh.set_polygon_area(4, 32).is_err());
+        assert!(mesh.set_polygon_area(99, 1).is_err());
+        assert_eq!(mesh.polygon_area(4), Some(7));
+        let start = [0.2, 0., 1.5];
+        let end = [2.8, 0., 1.5];
+        let blocked = BTreeSet::new();
+        let mut filter = NavQueryFilter::default();
+        let direct = mesh
+            .path_with_filter(start, end, 0.1, &blocked, &filter)
+            .unwrap()
+            .unwrap();
+        assert!(direct.polygons.contains(&4));
+        filter.set_area_cost(7, 20.).unwrap();
+        let detour = mesh
+            .path_with_filter(start, end, 0.1, &blocked, &filter)
+            .unwrap()
+            .unwrap();
+        assert!(!detour.polygons.contains(&4));
+        filter.set_area_excluded(7, true).unwrap();
+        let reachable = mesh
+            .reachable(start, 0.1, 100., 20, &blocked, &filter)
+            .unwrap()
+            .unwrap();
+        assert!(reachable.polygons.iter().all(|p| p.polygon != 4));
+        assert!(mesh
+            .path_with_filter([1.5, 0., 1.5], end, 0.01, &blocked, &filter)
+            .unwrap()
+            .is_none());
+        assert!(filter.set_area_cost(32, 1.).is_err());
+        assert!(filter.set_area_excluded(32, true).is_err());
+        let shifted = mesh.shifted_origin([10., 0., -5.]).unwrap();
+        assert!(shifted.is_shifted_from(&mesh, [10., 0., -5.]));
+        assert_eq!(shifted.polygon_area(4), Some(7));
+    }
+
+    #[test]
+    fn area_assignments_update_exclusion_index_atomically() {
+        let mut mesh = grid();
+        mesh.set_polygon_areas(&[(1, 2), (2, 2), (3, 3)]).unwrap();
+        assert!(mesh.set_polygon_areas(&[(1, 0), (99, 1)]).is_err());
+        assert!(mesh.set_polygon_areas(&[(1, 0), (1, 3)]).is_err());
+        let mut filter = NavQueryFilter::default();
+        filter.set_area_excluded(2, true).unwrap();
+        let blocked = BTreeSet::from([8]);
+        assert_eq!(
+            *mesh.filtered_blocked(&blocked, &filter).unwrap(),
+            BTreeSet::from([1, 2, 8])
+        );
+        mesh.set_polygon_areas(&[(1, 0), (2, 3)]).unwrap();
+        assert_eq!(*mesh.filtered_blocked(&blocked, &filter).unwrap(), blocked);
+        filter.set_area_excluded(0, true).unwrap();
+        assert_eq!(
+            *mesh.filtered_blocked(&BTreeSet::new(), &filter).unwrap(),
+            BTreeSet::from([0, 1, 4, 5, 6, 7, 8])
+        );
+    }
+
+    #[test]
+    #[ignore = "synthetic navigation area filter benchmark"]
+    fn benchmark_sparse_area_exclusions() {
+        use std::{hint::black_box, time::Instant};
+        let field = HeightField::flat(101, 101, 1., 0.).unwrap();
+        let mut mesh =
+            NavMesh::from_heightfield(&field, Default::default(), &BTreeSet::new()).unwrap();
+        for polygon in (0..mesh.areas.len()).step_by(100) {
+            mesh.set_polygon_area(polygon, 7).unwrap();
+        }
+        let mut filter = NavQueryFilter::default();
+        filter.set_area_excluded(7, true).unwrap();
+        let blocked = BTreeSet::new();
+        let baseline = || {
+            mesh.areas
+                .iter()
+                .enumerate()
+                .filter_map(|(p, &a)| (a == 7).then_some(p))
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(
+            baseline(),
+            *mesh.filtered_blocked(&blocked, &filter).unwrap()
+        );
+        let start = Instant::now();
+        for _ in 0..100 {
+            black_box(baseline());
+        }
+        let scan = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..100 {
+            black_box(mesh.filtered_blocked(&blocked, &filter).unwrap());
+        }
+        eprintln!(
+            "{} polygons, 100 sparse filters: scan {:?}, indexed {:?}",
+            mesh.areas.len(),
+            scan,
+            start.elapsed()
+        );
     }
 
     #[test]

@@ -7,7 +7,12 @@ const MAX_BYTES: usize = 64 * 1024 * 1024;
 
 impl NavMesh {
     pub fn encode(&self) -> Result<String, String> {
-        let mut text = String::from("gana-nav 1\n");
+        let tagged = self.areas.iter().any(|&area| area != 0);
+        let mut text = String::from(if tagged {
+            "gana-nav 2\n"
+        } else {
+            "gana-nav 1\n"
+        });
         for vertex in &self.vertices {
             writeln!(
                 text,
@@ -31,6 +36,13 @@ impl NavMesh {
                 return Err("Navigation file exceeds size limit".into());
             }
         }
+        if tagged {
+            for (polygon, &area) in self.areas.iter().enumerate() {
+                if area != 0 {
+                    writeln!(text, "a {polygon} {area}").map_err(|e| e.to_string())?;
+                }
+            }
+        }
         text.push_str("end\n");
         if text.len() > MAX_BYTES {
             return Err("Navigation file exceeds size limit".into());
@@ -43,11 +55,14 @@ impl NavMesh {
             return Err("Navigation file exceeds size limit".into());
         }
         let mut lines = text.lines();
-        if lines.next() != Some("gana-nav 1") {
-            return Err("Unsupported navigation format".into());
-        }
+        let tagged = match lines.next() {
+            Some("gana-nav 1") => false,
+            Some("gana-nav 2") => true,
+            _ => return Err("Unsupported navigation format".into()),
+        };
         let mut vertices = Vec::new();
         let mut polygons = Vec::new();
+        let mut areas = std::collections::BTreeMap::new();
         let mut ended = false;
         for line in lines.by_ref() {
             let mut words = line.split_whitespace();
@@ -67,7 +82,7 @@ impl NavMesh {
                     }
                     vertices.push(vertex);
                 }
-                Some("p") if polygons.len() < 100_000 => {
+                Some("p") if polygons.len() < 100_000 && areas.is_empty() => {
                     let mut polygon = Vec::new();
                     for word in words {
                         if polygon.len() == 12 {
@@ -80,6 +95,24 @@ impl NavMesh {
                     }
                     polygons.push(polygon);
                 }
+                Some("a") if tagged && !polygons.is_empty() => {
+                    let polygon = words
+                        .next()
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .ok_or("Invalid navigation area polygon")?;
+                    let area = words
+                        .next()
+                        .and_then(|v| v.parse::<u8>().ok())
+                        .ok_or("Invalid navigation area")?;
+                    if polygon >= polygons.len()
+                        || area == 0
+                        || area >= 32
+                        || words.next().is_some()
+                        || areas.insert(polygon, area).is_some()
+                    {
+                        return Err("Invalid or duplicate navigation area".into());
+                    }
+                }
                 Some("end") if words.next().is_none() => {
                     ended = true;
                     break;
@@ -90,7 +123,11 @@ impl NavMesh {
         if !ended || lines.any(|line| !line.trim().is_empty()) {
             return Err("Incomplete navigation file".into());
         }
-        Self::new(vertices, polygons)
+        let mut mesh = Self::new(vertices, polygons)?;
+        for (polygon, area) in areas {
+            mesh.set_polygon_area(polygon, area)?;
+        }
+        Ok(mesh)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -127,5 +164,19 @@ mod tests {
         assert!(
             NavMesh::decode("gana-nav 1\nv 7fc00000 00000000 00000000\np 0 1 2\nend\n").is_err()
         );
+    }
+
+    #[test]
+    fn navigation_area_records_round_trip_and_reject_invalid_tags() {
+        let field = gana_core::HeightField::flat(4, 4, 1., 0.).unwrap();
+        let mut mesh =
+            NavMesh::from_heightfield(&field, Default::default(), &BTreeSet::new()).unwrap();
+        mesh.set_polygon_area(2, 31).unwrap();
+        let text = mesh.encode().unwrap();
+        assert!(text.starts_with("gana-nav 2\n"));
+        assert_eq!(NavMesh::decode(&text).unwrap().polygon_area(2), Some(31));
+        assert!(NavMesh::decode(&text.replace("a 2 31", "a 2 32")).is_err());
+        assert!(NavMesh::decode(&text.replace("a 2 31", "a 2 31\na 2 1")).is_err());
+        assert!(NavMesh::decode(&text.replace("gana-nav 2", "gana-nav 1")).is_err());
     }
 }
