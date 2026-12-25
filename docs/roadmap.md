@@ -786,3 +786,7 @@ World streaming can optionally reuse verified terrain revisions across cell
 loads with a shared serialized-byte cache budget. Cache eviction does not
 unload installed scenes. Incremental installation of individual terrain
 documents remains open.
+
+A synthetic release benchmark compares ordinary bundle loads with terrain
+cache reuse. Scene decoding avoids repeating terrain validation when the
+terrain-mesh record already establishes the same identity.

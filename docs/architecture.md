@@ -2289,3 +2289,14 @@ WorldStreamOptions combines serialized cell, estimated decoded cell and terrain
 cache budgets with persistent changes. StreamedWorld::terrain_cache_stats
 reports the worker cache counters. Replacing persistent changes recreates the
 worker and resets these counters.
+
+Scene decoding checks terrain geometry when constructing each terrain-mesh
+record. It skips a second terrain reconstruction only when every terrain has
+a unique, checked record. Other scene encodings retain full terrain validation.
+
+The release example terrain_cache_bench compares ordinary and cached complete
+cell loads. On one Windows machine, four synthetic 129 by 129 heightfields and
+ten passes produced median totals of 143.274 ms ordinary and 101.214 ms cached
+across three runs. Median cache fill was 17.320 ms, measured separately. The
+OS file cache was warm, and the workload excludes rendering and GPU uploads.
+These timings are diagnostic and need representative project measurements.

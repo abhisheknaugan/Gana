@@ -4049,6 +4049,11 @@
         "name": "Terrain streaming",
         "checks": [
           {
+            "name": "Compare cached and ordinary terrain bundle loads",
+            "status": "done",
+            "evidence": "crates/gana_runtime/examples/terrain_cache_bench.rs#reused_documents"
+          },
+          {
             "name": "Combine terrain caching with world budgets and persistent changes",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_store.rs#terrain_cell_bundles_stream_with_actual_serialized_budgets"
