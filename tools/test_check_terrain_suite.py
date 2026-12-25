@@ -30,13 +30,14 @@ class TerrainSuiteTests(unittest.TestCase):
 
     def test_checks_all_bundles_and_byte_limits(self):
         self.write_suite([
-            {"name": "valid", "path": "bundle", "seams": True, "require_rectangle": True},
+            {"name": "valid", "path": "bundle", "seams": True, "paint": True, "require_rectangle": True},
             {"name": "over budget", "path": "bundle", "max_referenced_bytes": 1},
             {"name": "missing", "path": "missing"},
         ])
         results = check_suite(self.suite)
         self.assertEqual(results[0]["failures"], [])
         self.assertEqual(results[0]["seams"]["missing_cells"], 0)
+        self.assertEqual(results[0]["seams"]["paint"]["mismatched_samples"], 0)
         self.assertTrue(results[1]["failures"])
         self.assertTrue(results[2]["failures"])
         script = Path(__file__).with_name("check_terrain_suite.py")
@@ -48,6 +49,7 @@ class TerrainSuiteTests(unittest.TestCase):
         for bundle in (
             {"name": "x", "path": "../outside"},
             {"name": "x", "path": "bundle", "objects": [1]},
+            {"name": "x", "path": "bundle", "paint": True},
             {"name": "x", "path": "bundle", "seams": True, "objects": [1, 1]},
             {"name": "x", "path": "bundle", "max_referenced_bytes": True},
             {"name": "x", "path": "bundle", "unknown": 1},

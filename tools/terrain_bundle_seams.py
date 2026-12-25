@@ -47,6 +47,34 @@ def decode_heights(data, entry):
     return heights
 
 
+def decode_paint(data, entry):
+    """Decode normalized RGBA layer weights, using the unpainted base by default."""
+    fields = data.decode("utf-8").splitlines()[1].split()
+    index = 7 if fields[5] == "rle" else 6
+    count = entry.width * entry.depth
+    if index >= len(fields) or fields[index] not in ("paint", "paint-rle"):
+        return bytes((255, 0, 0, 0)) * count
+    if index + 1 >= len(fields):
+        raise ValueError("Missing terrain paint data")
+    tag, encoded = fields[index:index + 2]
+    if tag == "paint":
+        if len(encoded) != count * 8:
+            raise ValueError("Invalid terrain paint length")
+        weights = bytes.fromhex(encoded)
+    else:
+        if len(encoded) % 16 or len(encoded) > count * 16:
+            raise ValueError("Invalid terrain paint runs")
+        out = bytearray()
+        for length, value in struct.iter_unpack(">II", bytes.fromhex(encoded)):
+            if not length or length > count - len(out) // 4:
+                raise ValueError("Invalid terrain paint run length")
+            out.extend(value.to_bytes(4, "big") * length)
+        weights = bytes(out)
+    if len(weights) != count * 4 or any(sum(weights[i:i + 4]) != 255 for i in range(0, len(weights), 4)):
+        raise ValueError("Invalid terrain paint weights")
+    return weights
+
+
 @dataclass
 class Tile:
     object_id: int
@@ -56,10 +84,11 @@ class Tile:
     depth: int
     spacing: float
     heights: array
+    paint: bytes | None = None
     grid: tuple = (0, 0)
 
 
-def inspect_seams(directory, selected=None, audit=None, max_findings=0):
+def inspect_seams(directory, selected=None, audit=None, max_findings=0, include_paint=False):
     if not 0 <= max_findings <= 1000:
         raise ValueError("Maximum findings must be between 0 and 1000")
     directory = Path(directory)
@@ -102,9 +131,10 @@ def inspect_seams(directory, selected=None, audit=None, max_findings=0):
         if mesh not in samples:
             data = read_regular(directory / entry.filename, MAX_DOCUMENT_BYTES)
             inspect_document(data, mesh, entry.fingerprint)
-            samples[mesh] = decode_heights(data, entry)
+            samples[mesh] = (decode_heights(data, entry), decode_paint(data, entry) if include_paint else None)
         origin = (x - (entry.width - 1) * spacing * 0.5, z - (entry.depth - 1) * spacing * 0.5)
-        tiles.append(Tile(object_id, mesh, origin, entry.width, entry.depth, spacing, samples[mesh]))
+        heights, paint = samples[mesh]
+        tiles.append(Tile(object_id, mesh, origin, entry.width, entry.depth, spacing, heights, paint))
     spacing = tiles[0].spacing
     minimum = tuple(min(tile.origin[a] for tile in tiles) for a in range(2))
     for tile in tiles:
@@ -143,12 +173,16 @@ def inspect_seams(directory, selected=None, audit=None, max_findings=0):
     covered_cells = sum((t.width - 1) * (t.depth - 1) for t in tiles)
     missing_cells = span_x * span_z - covered_cells
     borders = {}
+    paint_borders = {}
     for tile in tiles:
         for z in range(tile.depth):
             xs = range(tile.width) if z in (0, tile.depth - 1) else (0, tile.width - 1)
             for x in xs:
                 key = (tile.grid[0] + x, tile.grid[1] + z)
-                borders.setdefault(key, []).append((tile.object_id, tile.heights[z * tile.width + x]))
+                index = z * tile.width + x
+                borders.setdefault(key, []).append((tile.object_id, tile.heights[index]))
+                if include_paint:
+                    paint_borders.setdefault(key, []).append((tile.object_id, tile.paint[index * 4:index * 4 + 4]))
     shared = [values for values in borders.values() if len(values) > 1]
     mismatched = [(key, values) for key, values in borders.items()
                   if len(values) > 1 and min(v[1] for v in values) != max(v[1] for v in values)]
@@ -171,4 +205,18 @@ def inspect_seams(directory, selected=None, audit=None, max_findings=0):
             for key, values in sorted(mismatched)[:max_findings]
         ]
         result["findings_truncated"] = len(mismatched) > max_findings
+    if include_paint:
+        paint_mismatches = [(key, values) for key, values in paint_borders.items()
+                            if len(values) > 1 and any(v != values[0][1] for _, v in values[1:])]
+        result["paint"] = {
+            "mismatched_samples": len(paint_mismatches),
+            "affected_objects": sorted({obj for _, values in paint_mismatches for obj, _ in values}),
+        }
+        if max_findings:
+            result["paint"]["findings"] = [
+                {"grid": list(key), "world_xz": [base[a] + key[a] * spacing for a in range(2)],
+                 "weights": [{"object": obj, "layers": list(value)} for obj, value in sorted(values)]}
+                for key, values in sorted(paint_mismatches)[:max_findings]
+            ]
+            result["paint"]["findings_truncated"] = len(paint_mismatches) > max_findings
     return result

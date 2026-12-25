@@ -18,7 +18,7 @@ def load_suite(path):
     if not isinstance(bundles, list) or not 1 <= len(bundles) <= 256:
         raise ValueError("Expected between 1 and 256 bundles")
     names = set()
-    allowed = {"name", "path", "seams", "require_rectangle", "objects", "max_referenced_bytes", "max_retained_bytes"}
+    allowed = {"name", "path", "seams", "paint", "require_rectangle", "objects", "max_referenced_bytes", "max_retained_bytes"}
     for bundle in bundles:
         if not isinstance(bundle, dict) or set(bundle) - allowed:
             raise ValueError("Invalid bundle configuration")
@@ -31,10 +31,10 @@ def load_suite(path):
         target = (path.parent / relative).resolve()
         if not target.is_relative_to(path.parent):
             raise ValueError(f"Bundle path leaves the suite directory: {name}")
-        for key in ("seams", "require_rectangle"):
+        for key in ("seams", "paint", "require_rectangle"):
             if key in bundle and type(bundle[key]) is not bool:
                 raise ValueError(f"Invalid {key}: {name}")
-        if (bundle.get("require_rectangle") or "objects" in bundle) and not bundle.get("seams"):
+        if (bundle.get("require_rectangle") or bundle.get("paint") or "objects" in bundle) and not bundle.get("seams"):
             raise ValueError(f"Seam options require seams: {name}")
         if "objects" in bundle:
             ids = bundle["objects"]
@@ -65,10 +65,12 @@ def check_suite(path):
                 if limit is not None and result[key] > limit:
                     result["failures"].append(f"{key} exceeds {limit}")
             if bundle.get("seams"):
-                seams = inspect_seams(target, bundle.get("objects"), audit)
+                seams = inspect_seams(target, bundle.get("objects"), audit, include_paint=bundle.get("paint", False))
                 result["seams"] = seams
                 if seams["mismatched_samples"]:
                     result["failures"].append("Shared terrain heights differ")
+                if seams.get("paint", {}).get("mismatched_samples"):
+                    result["failures"].append("Shared terrain paint weights differ")
                 if bundle.get("require_rectangle") and seams["missing_cells"]:
                     result["failures"].append("Terrain selection has missing grid cells")
         except (OSError, ValueError, OverflowError) as error:

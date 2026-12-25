@@ -12,6 +12,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", help="Directory containing scene.gana-scene")
     parser.add_argument("--seams", action="store_true", help="Inspect aligned terrain height borders")
+    parser.add_argument("--paint", action="store_true", help="Also inspect shared layer weights")
     parser.add_argument("--object", type=int, action="append", help="Terrain object ID for seam inspection")
     parser.add_argument("--require-rectangle", action="store_true", help="Fail if the selected tiles leave gaps")
     parser.add_argument("--max-findings", type=int, default=0, help="Include up to 1000 mismatched sample locations")
@@ -19,11 +20,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 0 <= args.max_findings <= 1000:
         parser.error("--max-findings must be between 0 and 1000")
-    if (args.object or args.require_rectangle or args.max_findings) and not args.seams:
-        parser.error("--object, --require-rectangle and --max-findings require --seams")
+    if (args.object or args.require_rectangle or args.max_findings or args.paint) and not args.seams:
+        parser.error("--object, --require-rectangle, --max-findings and --paint require --seams")
     try:
         audit = audit_bundle(args.bundle)
-        seams = inspect_seams(args.bundle, args.object, audit, args.max_findings) if args.seams else None
+        seams = inspect_seams(args.bundle, args.object, audit, args.max_findings, args.paint) if args.seams else None
     except (OSError, ValueError, OverflowError) as error:
         print(f"Terrain bundle audit failed: {error}", file=sys.stderr)
         return 2
@@ -44,7 +45,13 @@ def main(argv=None):
                 print(f"Mismatch at {finding['world_xz']}: {finding['heights']}")
             if seams.get("findings_truncated"):
                 print("Additional mismatches omitted.")
-    return 1 if seams and (seams["mismatched_samples"] or (args.require_rectangle and seams["missing_cells"])) else 0
+            if "paint" in seams:
+                print(f"Paint mismatches: {seams['paint']['mismatched_samples']}, "
+                      f"affected objects: {seams['paint']['affected_objects']}")
+                for finding in seams["paint"].get("findings", []):
+                    print(f"Paint mismatch at {finding['world_xz']}: {finding['weights']}")
+    return 1 if seams and (seams["mismatched_samples"] or (args.require_rectangle and seams["missing_cells"])
+                           or seams.get("paint", {}).get("mismatched_samples", 0)) else 0
 
 
 if __name__ == "__main__":

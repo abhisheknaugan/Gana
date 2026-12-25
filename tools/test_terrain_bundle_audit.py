@@ -127,6 +127,36 @@ class TerrainBundleAuditTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             inspect_seams(self.root, max_findings=1001)
 
+    def test_paint_seams_and_invalid_weights(self):
+        from terrain_bundle_seams import decode_paint
+        self.bundle()
+        entry = audit_bundle(self.root).terrains[1]
+        path = self.root / entry.filename
+        original = path.read_bytes()
+        weights = [bytes((255, 0, 0, 0))] * 9
+        weights[3] = bytes((0, 255, 0, 0))
+        data = original.rstrip(b"\n") + b" paint " + b"".join(weights).hex().encode() + b"\n"
+        digest = fingerprint(data)
+        (self.root / f"terrain-2-{digest}.gana-terrain").write_bytes(data)
+        manifest = self.root / "scene.gana-scene"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(str(entry.fingerprint), str(digest)),
+                            encoding="utf-8")
+        report = inspect_seams(self.root, max_findings=1, include_paint=True)
+        self.assertEqual(report["mismatched_samples"], 0)
+        self.assertEqual(report["paint"]["mismatched_samples"], 1)
+        self.assertEqual(report["paint"]["findings"][0]["world_xz"], [0.0, 0.0])
+        script = Path(__file__).with_name("check_terrain_bundle.py")
+        run = subprocess.run([sys.executable, str(script), str(self.root), "--seams", "--paint"],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertEqual(decode_paint(original, entry), bytes((255, 0, 0, 0)) * 9)
+        rle = original.rstrip(b"\n") + b" paint-rle 00000009ff000000\n"
+        self.assertEqual(decode_paint(rle, entry), bytes((255, 0, 0, 0)) * 9)
+        for bad in (b"paint-rle 0000000aff000000", b"paint-rle 0000000900000000",
+                    b"paint 00"):
+            with self.assertRaises(ValueError):
+                decode_paint(original.rstrip(b"\n") + b" " + bad + b"\n", entry)
+
 
 if __name__ == "__main__":
     unittest.main()
