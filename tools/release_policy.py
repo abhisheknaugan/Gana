@@ -4,6 +4,7 @@ from pathlib import Path
 import unicodedata
 
 from package_game import safe_name, unique_object, valid_platform, verify
+from release_evidence import check_evidence, load_evidence, valid_check_id
 
 
 def portable_key(name: str) -> str:
@@ -15,7 +16,7 @@ def load_policy(path: Path) -> dict:
     policy = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
     fields = {"format", "platform", "require_player", "max_total_bytes",
               "max_file_bytes", "max_file_count", "max_growth_bytes", "required_files",
-              "forbidden_dirs", "required_sha256"}
+              "forbidden_dirs", "required_sha256", "required_checks"}
     if not isinstance(policy, dict) or set(policy) - fields:
         raise ValueError("Unknown release policy fields")
     if type(policy.get("format")) is not int or policy["format"] != 1:
@@ -50,16 +51,25 @@ def load_policy(path: Path) -> dict:
         if (not isinstance(digest, str) or len(digest) != 64
                 or any(c not in "0123456789abcdef" for c in digest)):
             raise ValueError(f"Invalid SHA-256 for {name}")
+    checks = policy.get("required_checks", [])
+    if (not isinstance(checks, list) or any(not valid_check_id(check) for check in checks)
+            or len(set(checks)) != len(checks)):
+        raise ValueError("required_checks must contain unique check IDs")
     return policy
 
 
 def check_policy(package: Path, policy: dict, baseline: Path | None = None,
-                 explain_growth: bool = False) -> dict:
+                 explain_growth: bool = False, evidence: Path | None = None) -> dict:
     """Check an already validated policy. Verification never executes package contents."""
     manifest = verify(package)
     files = manifest["files"]
     total = sum(record["size"] for record in files.values())
     errors = []
+    if evidence is not None:
+        errors.extend(check_evidence(package, manifest["platform"], policy.get("required_checks", []),
+                                     load_evidence(evidence)))
+    elif policy.get("required_checks"):
+        errors.append("Release test evidence is required")
     if manifest["platform"] != policy["platform"]:
         errors.append(f"Platform {manifest['platform']!r} differs from {policy['platform']!r}")
     if policy.get("require_player") and not manifest.get("entrypoint"):

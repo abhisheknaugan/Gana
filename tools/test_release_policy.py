@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from package_game import package
+from package_game import archive_sha256, package
 from release_policy import check_policy, load_policy
 
 
@@ -116,6 +116,36 @@ class ReleasePolicyTests(unittest.TestCase):
         self.assertIn("Forbidden file: assets/Source/mesh.obj", result["errors"])
         with self.assertRaises(ValueError):
             self.policy(forbidden_dirs=["assets/source", "assets/Source"])
+
+    def test_release_evidence_is_bound_to_archive(self):
+        policy = self.policy(required_checks=["clean_launch", "save_reload"])
+        path = self.root / "evidence.json"
+        report = {"format": 1, "platform": "windows", "machine": "test-pc",
+                  "archive_sha256": archive_sha256(self.zip),
+                  "checks": {"clean_launch": "pass", "save_reload": "pass"}}
+        self.assertFalse(check_policy(self.zip, policy)["passed"])
+        path.write_text(json.dumps(report), encoding="utf-8")
+        self.assertTrue(check_policy(self.zip, policy, evidence=path)["passed"])
+        report["checks"]["save_reload"] = "not_run"
+        report["archive_sha256"] = "0" * 64
+        report["platform"] = "linux"
+        path.write_text(json.dumps(report), encoding="utf-8")
+        self.assertEqual(len(check_policy(self.zip, policy, evidence=path)["errors"]), 3)
+
+    def test_evidence_and_check_ids_are_strict(self):
+        for checks in (["clean_launch", "clean_launch"], ["Bad ID"], [1], "clean_launch"):
+            with self.subTest(checks=checks), self.assertRaises(ValueError):
+                self.policy(required_checks=checks)
+        from release_evidence import load_evidence
+        path = self.root / "evidence.json"
+        path.write_text('{"format":1,"format":1}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            load_evidence(path)
+        path.write_text(json.dumps({"format": 1, "platform": "windows", "machine": "",
+                                    "archive_sha256": "0" * 64, "checks": {"launch": "pass"}}),
+                        encoding="utf-8")
+        with self.assertRaises(ValueError):
+            load_evidence(path)
 
 
 if __name__ == "__main__":
