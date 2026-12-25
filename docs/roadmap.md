@@ -783,7 +783,8 @@ Navigation queries and individual agents now support polygon costs and
 exclusions alongside dynamic obstacles. Crowd members and behavior-host agents
 can change their preferences independently. Polygons can also be assigned
 persisted area IDs with per-query area costs and exclusions. A headless tool
-edits a new navigation file safely. Automatic area classification remains open.
+edits a new navigation file safely. World-space boxes and slope ranges can
+assign areas in bulk. Automatic semantic classification remains open.
 
 Bounded navigation reachability queries can enumerate eligible polygons for
 AI destination selection. Results respect dynamic obstacles and route costs
