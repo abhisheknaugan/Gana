@@ -57,6 +57,40 @@ fn terrain_seams_cli_repairs_and_sculpts_without_overwriting_inputs() {
         .unwrap()
         .status
         .success());
+    let normals = root.join("normals.csv");
+    let result = run()
+        .arg("normals")
+        .arg(&repaired)
+        .arg(&normals)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let csv = std::fs::read_to_string(&normals).unwrap();
+    assert_eq!(csv.lines().next(), Some("object_id,x,z,nx,ny,nz"));
+    assert!(csv.lines().count() > 1);
+    assert!(!run()
+        .arg("normals")
+        .arg(&repaired)
+        .arg(&normals)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert_eq!(std::fs::read_to_string(&normals).unwrap(), csv);
+    let rejected = root.join("invalid-normals.csv");
+    assert!(!run()
+        .arg("normals")
+        .arg(&input)
+        .arg(&rejected)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(!rejected.exists());
     let result = run()
         .arg("sculpt")
         .arg(&repaired)

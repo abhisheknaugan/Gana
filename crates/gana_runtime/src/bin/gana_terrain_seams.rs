@@ -1,8 +1,13 @@
 //! Inspect, repair or sculpt aligned terrain objects in a new scene bundle.
 use gana_core::{scene_io, Brush, BrushMode, Scene, TerrainSeamPolicy};
-use std::{ffi::OsStr, io::Read, path::Path, str::FromStr};
+use std::{
+    ffi::OsStr,
+    io::{BufWriter, Read, Write},
+    path::Path,
+    str::FromStr,
+};
 
-const USAGE: &str = "Usage: gana_terrain_seams list INPUT | inspect|check|paint-inspect|paint-check INPUT [OBJECT_ID ...] | stitch|paint-stitch INPUT NEW_BUNDLE average|lowest [OBJECT_ID ...] | sculpt INPUT NEW_BUNDLE raise|lower|smooth|flatten X Z RADIUS STRENGTH [OBJECT_ID ...] | paint INPUT NEW_BUNDLE X Z RADIUS STRENGTH LAYER [OBJECT_ID ...]";
+const USAGE: &str = "Usage: gana_terrain_seams list INPUT | inspect|check|paint-inspect|paint-check INPUT [OBJECT_ID ...] | normals INPUT NEW_CSV [OBJECT_ID ...] | stitch|paint-stitch INPUT NEW_BUNDLE average|lowest [OBJECT_ID ...] | sculpt INPUT NEW_BUNDLE raise|lower|smooth|flatten X Z RADIUS STRENGTH [OBJECT_ID ...] | paint INPUT NEW_BUNDLE X Z RADIUS STRENGTH LAYER [OBJECT_ID ...]";
 
 fn read_scene(path: &Path) -> Result<Scene, String> {
     if path.is_dir() {
@@ -72,6 +77,35 @@ fn run() -> Result<(), String> {
             if *command == "paint-check" && report.mismatched_samples != 0 {
                 return Err("Terrain paint seams differ".into());
             }
+        }
+        [command, input, output, rest @ ..] if *command == "normals" => {
+            let scene = read_scene(Path::new(input))?;
+            let ids = terrain_objects(&scene, rest)?;
+            let normals = scene.terrain_seam_normals(&ids)?;
+            let path = Path::new(output);
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .map_err(|e| e.to_string())?;
+            let write_result = (|| -> std::io::Result<()> {
+                let mut writer = BufWriter::new(file);
+                writeln!(writer, "object_id,x,z,nx,ny,nz")?;
+                for (id, points) in &normals {
+                    for (&[x, z], &[nx, ny, nz]) in points {
+                        writeln!(writer, "{id},{x},{z},{nx},{ny},{nz}")?;
+                    }
+                }
+                writer.flush()
+            })();
+            if let Err(error) = write_result {
+                let _ = std::fs::remove_file(path);
+                return Err(error.to_string());
+            }
+            println!(
+                "Wrote {} shared-border normals",
+                normals.values().map(|points| points.len()).sum::<usize>()
+            );
         }
         [command, input, output, policy, rest @ ..]
             if *command == "stitch" || *command == "paint-stitch" =>
