@@ -865,6 +865,7 @@ runtime acceptance still require the engine.
 The headless asset inspector reports static glTF, GLB and OBJ compatibility
 notices and dependency availability. Optional in-memory conversion reports mesh
 counts and bounds without writing scene or cache products.
+The inspector can emit a versioned JSON report for automated checks.
 
 Deterministic PGM fixture generation now covers ridge, basin, saddle and
 stepped maps. Offline verification checks corpus hashes, sampling metadata

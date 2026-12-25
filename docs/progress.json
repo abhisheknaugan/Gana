@@ -1245,6 +1245,11 @@
         "name": "Asset conversion pipeline",
         "checks": [
           {
+            "name": "Emit versioned JSON for model preflight reports",
+            "status": "done",
+            "evidence": "crates/gana_assets/tests/asset_inspect_cli.rs#json_reports_conversion_and_preserves_large_ids_as_strings"
+          },
+          {
             "name": "Inspect static model dependencies and conversion without writing products",
             "status": "done",
             "evidence": "crates/gana_assets/tests/asset_inspect_cli.rs#inspect_static_models_and_convert_without_writing_products"

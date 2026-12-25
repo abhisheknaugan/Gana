@@ -5,12 +5,16 @@ Inspect a local static model before importing it into a scene.
 ```text
 cargo run -p gana_assets --bin gana_asset_inspect -- examples/assets/courtyard.obj
 cargo run -p gana_assets --bin gana_asset_inspect -- examples/assets/pyramid.gltf --convert
+cargo run -p gana_assets --bin gana_asset_inspect -- examples/assets/pyramid.gltf --convert --json
 ```
 
 The inspector reports compatibility notices and external dependency fingerprints.
 It exits with an error when a dependency is unavailable. `--convert` also runs
 the static importer in memory and reports mesh counts and bounds. Neither mode
 writes a scene or cache product. Notices are advisory and conversion can still fail.
+`--json` emits a versioned report with notices, dependency fingerprints or
+errors, and an optional conversion result. Mesh IDs are hexadecimal strings.
+Source parsing errors are printed to stderr and may prevent report generation.
 
 Terrain layer images currently have a 256 by 256 pixel limit. The strict
 `import_terrain_texture` API rejects larger decoded images. The optional
