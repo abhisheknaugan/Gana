@@ -445,6 +445,20 @@ mod tests {
                 .rebuilt_chunks,
             0
         );
+        let before = terrain.seam_normals.clone();
+        scene
+            .sculpt_terrain_tiles(
+                &ids,
+                [0.5, 0.5],
+                gana_core::Brush {
+                    mode: gana_core::BrushMode::Raise,
+                    radius: 2.,
+                    strength: 2.,
+                },
+            )
+            .unwrap();
+        terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
+        assert_ne!(terrain.seam_normals, before);
         scene.objects[1].transform.position[0] += 0.25;
         assert!(terrain.prepare(&scene, [0.; 3], 100., view(), 0).is_err());
         scene.objects[1].transform.position[0] -= 0.25;
