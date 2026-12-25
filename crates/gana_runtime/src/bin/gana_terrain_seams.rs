@@ -2,7 +2,7 @@
 use gana_core::{scene_io, Brush, BrushMode, Scene, TerrainSeamPolicy};
 use std::{ffi::OsStr, io::Read, path::Path, str::FromStr};
 
-const USAGE: &str = "Usage: gana_terrain_seams list INPUT | inspect INPUT [OBJECT_ID ...] | check INPUT [OBJECT_ID ...] | stitch INPUT NEW_BUNDLE average|lowest [OBJECT_ID ...] | sculpt INPUT NEW_BUNDLE raise|lower|smooth|flatten X Z RADIUS STRENGTH [OBJECT_ID ...]";
+const USAGE: &str = "Usage: gana_terrain_seams list INPUT | inspect|check|paint-inspect|paint-check INPUT [OBJECT_ID ...] | stitch|paint-stitch INPUT NEW_BUNDLE average|lowest [OBJECT_ID ...] | sculpt INPUT NEW_BUNDLE raise|lower|smooth|flatten X Z RADIUS STRENGTH [OBJECT_ID ...] | paint INPUT NEW_BUNDLE X Z RADIUS STRENGTH LAYER [OBJECT_ID ...]";
 
 fn read_scene(path: &Path) -> Result<Scene, String> {
     if path.is_dir() {
@@ -61,7 +61,21 @@ fn run() -> Result<(), String> {
                 return Err("Terrain seams differ".into());
             }
         }
-        [command, input, output, policy, rest @ ..] if *command == "stitch" => {
+        [command, input, rest @ ..] if *command == "paint-inspect" || *command == "paint-check" => {
+            let scene = read_scene(Path::new(input))?;
+            let ids = terrain_objects(&scene, rest)?;
+            let report = scene.inspect_terrain_paint_seams(&ids)?;
+            println!(
+                "Shared samples: {}  Paint mismatches: {}  Affected objects: {:?}",
+                report.shared_samples, report.mismatched_samples, report.affected_objects
+            );
+            if *command == "paint-check" && report.mismatched_samples != 0 {
+                return Err("Terrain paint seams differ".into());
+            }
+        }
+        [command, input, output, policy, rest @ ..]
+            if *command == "stitch" || *command == "paint-stitch" =>
+        {
             let policy = match policy.to_str() {
                 Some("average") => TerrainSeamPolicy::Average,
                 Some("lowest") => TerrainSeamPolicy::LowestObjectId,
@@ -69,13 +83,21 @@ fn run() -> Result<(), String> {
             };
             let mut scene = read_scene(Path::new(input))?;
             let ids = terrain_objects(&scene, rest)?;
-            let result = scene.stitch_terrain_seams(&ids, policy)?;
+            let (samples, objects) = if *command == "paint-stitch" {
+                let result = scene.stitch_terrain_paint_seams(&ids, policy)?;
+                (
+                    result.before.mismatched_samples,
+                    result.changed_objects.len(),
+                )
+            } else {
+                let result = scene.stitch_terrain_seams(&ids, policy)?;
+                (
+                    result.before.mismatched_samples,
+                    result.changed_objects.len(),
+                )
+            };
             scene_io::save_bundle(Path::new(output), &scene)?;
-            println!(
-                "Repaired {} shared samples across {} objects",
-                result.before.mismatched_samples,
-                result.changed_objects.len()
-            );
+            println!("Repaired {samples} shared samples across {objects} objects");
         }
         [command, input, output, mode, x, z, radius, strength, rest @ ..]
             if *command == "sculpt" =>
@@ -101,6 +123,25 @@ fn run() -> Result<(), String> {
             scene_io::save_bundle(Path::new(output), &scene)?;
             println!(
                 "Changed {} tile samples across {} objects",
+                result.changed_tile_samples,
+                result.changed_objects.len()
+            );
+        }
+        [command, input, output, x, z, radius, strength, layer, rest @ ..]
+            if *command == "paint" =>
+        {
+            let mut scene = read_scene(Path::new(input))?;
+            let ids = terrain_objects(&scene, rest)?;
+            let result = scene.paint_terrain_tiles(
+                &ids,
+                [parse(x)?, parse(z)?],
+                parse(radius)?,
+                parse(strength)?,
+                parse(layer)?,
+            )?;
+            scene_io::save_bundle(Path::new(output), &scene)?;
+            println!(
+                "Changed {} paint samples across {} objects",
                 result.changed_tile_samples,
                 result.changed_objects.len()
             );

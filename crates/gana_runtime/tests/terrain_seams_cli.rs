@@ -77,6 +77,34 @@ fn terrain_seams_cli_repairs_and_sculpts_without_overwriting_inputs() {
             .mismatched_samples,
         0
     );
+    let painted = root.join("painted");
+    let result = run()
+        .arg("paint")
+        .arg(&sculpted)
+        .arg(&painted)
+        .args(["0", "0", "2", "1", "2"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(run()
+        .arg("paint-check")
+        .arg(&painted)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert_eq!(
+        scene_io::load_bundle(&painted)
+            .unwrap()
+            .inspect_terrain_paint_seams(&ids)
+            .unwrap()
+            .mismatched_samples,
+        0
+    );
     let saved = scene_io::encode(&restored).unwrap();
     assert!(!run()
         .arg("stitch")
