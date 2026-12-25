@@ -147,6 +147,22 @@ class ReleasePolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_evidence(path)
 
+    def test_evidence_template_never_marks_checks_passed_or_overwrites(self):
+        from release_evidence import load_evidence
+        self.policy(required_checks=["clean_launch", "save_reload"])
+        output = self.root / "report.json"
+        script = Path(__file__).with_name("create_release_evidence.py")
+        command = [sys.executable, str(script), str(self.zip), str(self.policy_path),
+                   str(output), "--machine", "clean-pc"]
+        self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        report = load_evidence(output)
+        self.assertEqual(set(report["checks"].values()), {"not_run"})
+        self.assertFalse(check_policy(self.zip, self.policy(required_checks=["clean_launch"]),
+                                      evidence=output)["passed"])
+        original = output.read_bytes()
+        self.assertEqual(subprocess.run(command, capture_output=True).returncode, 2)
+        self.assertEqual(output.read_bytes(), original)
+
 
 if __name__ == "__main__":
     unittest.main()

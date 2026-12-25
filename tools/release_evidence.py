@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import re
 
-from package_game import archive_sha256, unique_object, valid_platform
+from package_game import archive_sha256, unique_object, valid_platform, verify
 
 CHECK_ID = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
@@ -45,3 +45,22 @@ def check_evidence(package: Path, platform: str, required: list[str], report: di
         if report["checks"].get(check) != "pass":
             errors.append(f"Required evidence did not pass: {check}")
     return errors
+
+
+def create_evidence(package: Path, platform: str, machine: str, checks: list[str],
+                    destination: Path) -> None:
+    """Create a new report with no checks marked as passed."""
+    manifest = verify(package)
+    if manifest["platform"] != platform:
+        raise ValueError("Policy platform differs from package platform")
+    if not isinstance(machine, str) or not machine.strip():
+        raise ValueError("A machine label is required")
+    if (not checks or any(not valid_check_id(check) for check in checks)
+            or len(set(checks)) != len(checks)):
+        raise ValueError("At least one unique check ID is required")
+    report = {"format": 1, "platform": platform, "machine": machine,
+              "archive_sha256": archive_sha256(package),
+              "checks": {check: "not_run" for check in sorted(checks)}}
+    with destination.open("x", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2, sort_keys=True)
+        stream.write("\n")
