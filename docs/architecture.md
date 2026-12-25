@@ -2581,3 +2581,8 @@ an error and preserve queued uploads for retry. Validation performs no GL calls.
 Texture mip demand reports exact requested levels as CPU-resident, waiting or
 failed. Coarser fallbacks do not count as exact residency. The GL coordinator
 exposes the same counters separately from its pending GPU uploads.
+
+Exclusive visible-world retention drains queued GPU uploads within the frame
+budget before releasing textures outside the current plan. Shared streams keep
+their resources by default. Pending-only flushing does not generate finer
+mips. Retention is opt-in because other consumers may still need those keys.

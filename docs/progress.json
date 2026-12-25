@@ -1456,6 +1456,11 @@
             "evidence": "crates/gana_runtime/src/texture_mip_stream.rs#failed_source_is_quarantined_until_explicit_retry"
           },
           {
+            "name": "Release unused world mips before registering the next visible set",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
+          },
+          {
             "name": "Production graphics backend",
             "status": "todo"
           }

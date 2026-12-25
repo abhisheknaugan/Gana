@@ -939,3 +939,7 @@ rendering is deferred until the queued fallbacks have been installed.
 Mip demand counters distinguish exact CPU residency, waiting requests and
 quarantined source failures. GPU uploads have their own queue. Tests cover
 failure, retry, residency and frame reset.
+
+The world mip path supports opt-in exclusive visible retention. GPU smoke
+coverage uses a small pinned budget to verify that old textures can be
+released before registering the next world. Shared streams retain resources.
