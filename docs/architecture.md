@@ -2523,6 +2523,15 @@ The headless prefab inspector uses the same preview path for inline scenes and
 bundles. Its JSON report represents template IDs as decimal strings. It leaves
 both inputs unchanged and reports validation conflicts through its exit status.
 
+Play sessions expose character-tracked origin rebasing as an explicit call after
+simulation. The caller owns the origin and coordinates external effects and
+rendering inputs. The ordered world renderer prepares terrain and static geometry
+together, then submits opaque and depth-sorted transparent passes with state
+restoration. Sorting uses bounds centers and cannot resolve intersecting faces.
+`GlSceneState` captures depth and blend settings and restores them on drop.
+The Windows runtime tone-map smoke test exercises the ordered terrain path,
+checks a changed foreground pixel and verifies restoration of those settings.
+
 The world terrain cache can reuse a verified document from another cached cell
 when mesh ID, document fingerprint and serialized size all match the receiving
 snapshot. This shares decoded field storage across cells. Serialized admission

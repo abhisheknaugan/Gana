@@ -910,3 +910,11 @@ Offline checks now compare layer map definitions and estimate tile-local
 normal differences. Terrain suites can enforce a normal-angle tolerance, and
 bundle comparisons can flag increases in seam or coverage metrics. These
 checks do not establish rendered normal continuity.
+
+Play sessions can rebase using the character's current position and the supplied
+origin threshold, with an effects-coordinated variant. A fixed-tick test compares
+movement and interpolation across repeated shifts. The shared OpenGL world path
+can prepare and submit ordered opaque and transparent passes with terrain.
+CPU tests cover the combined plan and sorting. The Windows runtime tone-map
+smoke test also checks a transparent foreground pixel and restored GL state.
+Broader visual acceptance remains open. Automatic scheduling remains opt-in.

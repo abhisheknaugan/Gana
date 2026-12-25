@@ -5,9 +5,10 @@ use gana_core::{
 };
 use gana_runtime::{
     GlDrawApi, GlHdrTarget, GlHdrTargetApi, GlInstanceApi, GlMaterialApi, GlMaterialProgram,
-    GlMipTextureDevice, GlSceneRenderer, GlSceneView, GlStreamedSurfaceBindings,
-    GlSurfaceMipStream, GlTextureApi, GlTextureDevice, GlToneMapApi, GlToneMapper, MaterialFrame,
-    RenderBatcher, SurfaceMipStream, TextureProjection, ToneMapper, ViewFrustum,
+    GlMipTextureDevice, GlSceneRenderer, GlSceneState, GlSceneStateApi, GlSceneView,
+    GlStreamedSurfaceBindings, GlSurfaceMipStream, GlTextureApi, GlTextureDevice, GlToneMapApi,
+    GlToneMapper, MaterialFrame, RenderBatcher, SurfaceMipStream, TextureProjection, ToneMapper,
+    ViewFrustum,
 };
 use std::ffi::c_void;
 
@@ -838,6 +839,109 @@ unsafe fn mesh_to_hdr_smoke(
         ));
     }
     println!("Runtime streamed terrain world smoke passed");
+    // Draw a transparent foreground over the same terrain through the ordered path.
+    let glass = terrain_scene.add_asset(MeshAsset::new(
+        "Smoke glass".into(),
+        Mesh::new(
+            vec![[-0.8, -0.8, -0.5], [0.8, -0.8, -0.5], [0., 0.8, -0.5]],
+            vec![[0, 1, 2]],
+        )?,
+    )?)?;
+    terrain_scene.objects.push(SceneObject {
+        id: 2,
+        parent: None,
+        mesh: Some(glass),
+        name: "Glass".into(),
+        transform: Transform::default(),
+        material: Some(Material {
+            base_color: [1., 0., 0., 0.5],
+            emissive: [1., 0., 0.],
+            ..Default::default()
+        }),
+    });
+    let state_api = GlSceneStateApi {
+        is_enabled: crate::native::glIsEnabled,
+        enable: crate::native::glEnable,
+        disable: crate::native::glDisable,
+        get_integer_v: crate::native::glGetIntegerv,
+        get_boolean_v: crate::native::glGetBooleanv,
+        depth_mask: crate::native::glDepthMask,
+        blend_func_separate: gl!(
+            "glBlendFuncSeparate",
+            unsafe extern "system" fn(u32, u32, u32, u32)
+        ),
+        blend_equation_separate: gl!(
+            "glBlendEquationSeparate",
+            unsafe extern "system" fn(u32, u32)
+        ),
+        get_error: crate::native::glGetError,
+    };
+    let read_pass_state = || {
+        let mut values = [0_i32; 9];
+        unsafe {
+            values[0] = i32::from(crate::native::glIsEnabled(0x0b71));
+            values[1] = i32::from(crate::native::glIsEnabled(0x0be2));
+            let mut depth_write = 0;
+            crate::native::glGetBooleanv(0x0b72, &mut depth_write);
+            values[2] = i32::from(depth_write);
+            for (slot, key) in values[3..]
+                .iter_mut()
+                .zip([0x80c9, 0x80c8, 0x80cb, 0x80ca, 0x8009, 0x883d])
+            {
+                crate::native::glGetIntegerv(key, slot);
+            }
+        }
+        values
+    };
+    let original_pass_state = read_pass_state();
+    let mut state = unsafe { GlSceneState::capture(state_api)? };
+    target.begin()?;
+    state.apply(gana_runtime::GlScenePass::Opaque)?;
+    unsafe {
+        let clear: unsafe extern "system" fn(u32, i32, *const f32) = load(b"glClearBufferfv\0")?;
+        clear(0x1800, 0, [0.0_f32; 4].as_ptr());
+        crate::native::glClear(0x00000100);
+    }
+    let ((opaque, transparent), _) = renderer.render_world_ordered(
+        &terrain_scene,
+        &mut terrain,
+        gana_runtime::GlOrderedWorldView {
+            terrain: terrain_view,
+            forward: [0., 0., 1.],
+            material: &terrain_frame,
+        },
+        &mut textures,
+        &material_program,
+        |pass| state.apply(pass),
+    )?;
+    drop(state);
+    if read_pass_state() != original_pass_state {
+        return Err("Ordered world rendering did not restore blend and depth state".into());
+    }
+    target.end([width as u32, height as u32])?;
+    mapper.composite(target, tone, true)?;
+    unsafe { glFinish() };
+    let mut ordered_pixel = [0u8; 4];
+    unsafe {
+        glReadPixels(
+            width / 2,
+            height / 2,
+            1,
+            1,
+            0x1908,
+            0x1401,
+            ordered_pixel.as_mut_ptr().cast(),
+        );
+    }
+    if opaque.draws.draw_calls == 0
+        || transparent.draws.draw_calls == 0
+        || ordered_pixel == terrain_pixel
+    {
+        return Err(format!(
+            "Ordered world smoke failed: {terrain_pixel:?} -> {ordered_pixel:?}"
+        ));
+    }
+    println!("Runtime ordered terrain and transparency smoke passed");
     drop(coordinated);
     renderer.release()?;
     if renderer.memory().mesh_bytes != 0
