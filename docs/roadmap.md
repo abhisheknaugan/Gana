@@ -8,6 +8,10 @@ The dashboard percentage is the share of currently listed checks marked verified
 
 ## Current progress
 
+Scene size inspection accepts bundles and emits JSON with optional inline size
+budgets. Cached world loads check cancellation during manifest reads and before
+staging reused terrain revisions. Cancellation preserves the prior cache residency.
+
 The read-only `gana_asset_audit` command validates supported model, texture and
 WAV sources across a project folder. It offers JSON output and a strict mode
 for advisory import notices. Scene references and runtime behavior require

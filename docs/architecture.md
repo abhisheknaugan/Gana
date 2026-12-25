@@ -1924,6 +1924,8 @@ Terrain records report height, paint and layer/tiling bytes measured during the
 same encoding pass. The generated mesh remains a separate record.
 Run `cargo run -p gana_runtime --bin gana_scene_inspect -- PATH` on a saved
 scene. The command does not modify the scene.
+It also accepts bundle directories and can emit versioned JSON or enforce a
+current inline encoding budget with `--max-inline-bytes`.
 It also lists meshes without scene-local references. A source registration
 does not count as a placement. External documents such as HLOD can still
 reference those meshes, so the list is not a deletion recommendation.
