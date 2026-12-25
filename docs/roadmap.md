@@ -943,3 +943,6 @@ failure, retry, residency and frame reset.
 The world mip path supports opt-in exclusive visible retention. GPU smoke
 coverage uses a small pinned budget to verify that old textures can be
 released before registering the next world. Shared streams retain resources.
+
+World rendering reports released texture sources. Runtime tests cover
+combined draw and texture cleanup failures.

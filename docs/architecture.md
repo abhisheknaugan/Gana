@@ -2586,3 +2586,6 @@ Exclusive visible-world retention drains queued GPU uploads within the frame
 budget before releasing textures outside the current plan. Shared streams keep
 their resources by default. Pending-only flushing does not generate finer
 mips. Retention is opt-in because other consumers may still need those keys.
+
+World mip upload statistics include the number of released texture sources.
+Surface rendering preserves both draw and texture cleanup errors when both fail.

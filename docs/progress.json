@@ -1461,6 +1461,16 @@
             "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
           },
           {
+            "name": "Report texture sources released by world retention",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
+          },
+          {
+            "name": "Preserve draw and surface cleanup failures",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_scene_renderer.rs#surface_cleanup_preserves_both_errors"
+          },
+          {
             "name": "Production graphics backend",
             "status": "todo"
           }
