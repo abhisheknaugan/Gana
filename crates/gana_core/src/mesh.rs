@@ -15,6 +15,7 @@ pub struct Mesh {
     vertex_normals: Vec<[f32; 3]>,
     materials: Vec<Material>,
     triangle_materials: Vec<u32>,
+    used_material_slots: Vec<u32>,
     texcoords: Vec<[f32; 2]>,
     textures: Vec<Texture>,
     material_textures: Vec<Option<u32>>,
@@ -32,6 +33,7 @@ impl Mesh {
         heap.vec(&self.vertex_normals);
         heap.vec(&self.materials);
         heap.vec(&self.triangle_materials);
+        heap.vec(&self.used_material_slots);
         heap.vec(&self.texcoords);
         heap.vec(&self.textures);
         for texture in &self.textures {
@@ -89,6 +91,7 @@ impl Mesh {
             Self::new(positions, self.triangles.clone())?.with_vertex_normals(normals)?;
         result.materials = self.materials.clone();
         result.triangle_materials = self.triangle_materials.clone();
+        result.used_material_slots = self.used_material_slots.clone();
         result.texcoords = self.texcoords.clone();
         result.textures = self.textures.clone();
         result.material_textures = self.material_textures.clone();
@@ -153,6 +156,7 @@ impl Mesh {
             vertex_normals: Vec::new(),
             materials: Vec::new(),
             triangle_materials: Vec::new(),
+            used_material_slots: Vec::new(),
             texcoords: Vec::new(),
             textures: Vec::new(),
             material_textures: Vec::new(),
@@ -179,6 +183,15 @@ impl Mesh {
         for material in &materials {
             material.validate()?;
         }
+        let mut used = vec![false; materials.len()];
+        for &slot in &slots {
+            used[slot as usize] = true;
+        }
+        self.used_material_slots = used
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, &present)| present.then_some(slot as u32))
+            .collect();
         self.materials = materials;
         self.triangle_materials = slots;
         Ok(self)
@@ -348,6 +361,11 @@ impl Mesh {
     }
     pub fn triangle_materials(&self) -> &[u32] {
         &self.triangle_materials
+    }
+    /// Sorted unique explicit material slots referenced by triangles.
+    /// An empty slice denotes a mesh without explicit material slots.
+    pub fn used_material_slots(&self) -> &[u32] {
+        &self.used_material_slots
     }
     pub fn vertices(&self) -> &[[f32; 3]] {
         &self.vertices
@@ -617,6 +635,61 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn used_material_slots_track_assignment_and_deformation() {
+        let mesh = Mesh::new(
+            vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]; 4],
+        )
+        .unwrap();
+        assert!(mesh.used_material_slots().is_empty());
+        let mesh = mesh
+            .with_materials(vec![Material::default(); 4], vec![3, 1, 3, 1])
+            .unwrap();
+        assert_eq!(mesh.used_material_slots(), &[1, 3]);
+        let posed = mesh
+            .deformed(mesh.vertices().to_vec(), vec![[0., 0., 1.]; 3])
+            .unwrap();
+        assert_eq!(posed.used_material_slots(), &[1, 3]);
+        let changed = mesh
+            .with_materials(vec![Material::default(); 2], vec![0, 0, 1, 0])
+            .unwrap();
+        assert_eq!(changed.used_material_slots(), &[0, 1]);
+    }
+
+    #[test]
+    #[ignore = "synthetic material-slot traversal benchmark"]
+    fn benchmark_cached_material_slots() {
+        use std::{hint::black_box, time::Instant};
+        let mesh = Mesh::new(
+            vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]; 100_000],
+        )
+        .unwrap()
+        .with_materials(
+            vec![Material::default(); 8],
+            (0..100_000).map(|i| i % 8).collect(),
+        )
+        .unwrap();
+        let start = Instant::now();
+        for _ in 0..50 {
+            let slots: std::collections::BTreeSet<_> = black_box(mesh.triangle_materials())
+                .iter()
+                .copied()
+                .collect();
+            black_box(slots);
+        }
+        let scan = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..50 {
+            black_box(black_box(&mesh).used_material_slots());
+        }
+        eprintln!(
+            "100k triangles, 50 iterations: scan {scan:?}, cached {:?}",
+            start.elapsed()
+        );
+    }
     #[test]
     fn vertex_normals_validate_and_generate_missing_face_normals() {
         let mesh = Mesh::new(
