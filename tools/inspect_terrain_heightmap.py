@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 from terrain_bundle_audit import read_regular
+from terrain_bundle_seams import f32
 
 MAX_SIDE = 4097
 MAX_BYTES = MAX_SIDE * MAX_SIDE * 2 + 4097
@@ -54,8 +55,9 @@ def decode_pgm(data):
     width, depth, maximum = map(int, tokens[1:])
     if not (2 <= width <= MAX_SIDE and 2 <= depth <= MAX_SIDE and 1 <= maximum <= 65535):
         raise ValueError("PGM dimensions or maximum out of range")
-    low, high = height_range
-    if not (math.isfinite(spacing) and 0.01 <= spacing < 1000
+    spacing = f32(spacing)
+    low, high = height_range = tuple(map(f32, height_range))
+    if not (math.isfinite(spacing) and f32(0.01) <= spacing < 1000
             and all(math.isfinite(v) and abs(v) <= 10000 for v in (low, high)) and low < high):
         raise ValueError("Invalid PGM spacing or height range")
     stride = 1 if maximum < 256 else 2

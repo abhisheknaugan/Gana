@@ -60,14 +60,14 @@ def plan(width, depth, tile_side, bits, spacing, height_range, seed, kind):
         raise ValueError("Invalid dimensions or tile side")
     if bits not in (8, 16) or kind not in ("ridge", "basin", "saddle", "steps"):
         raise ValueError("Invalid bit depth or terrain kind")
-    if not (math.isfinite(spacing) and 0.01 <= spacing < 1000):
+    min_spacing = struct.unpack(">f", struct.pack(">f", 0.01))[0]
+    if not (math.isfinite(spacing) and min_spacing <= spacing < 1000):
         raise ValueError("Invalid spacing")
     low, high = height_range
     if not (all(math.isfinite(v) and abs(v) <= 10000 for v in (low, high)) and low < high):
         raise ValueError("Invalid height range")
     # Gana reads these values as f32. Reject values that collapse at that precision.
     spacing, low, high = (struct.unpack(">f", struct.pack(">f", v))[0] for v in (spacing, low, high))
-    min_spacing = struct.unpack(">f", struct.pack(">f", 0.01))[0]
     if not (min_spacing <= spacing < 1000 and low < high):
         raise ValueError("Spacing or height range is invalid at f32 precision")
     if not 0 <= seed <= MASK:
