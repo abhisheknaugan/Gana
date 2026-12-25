@@ -2256,3 +2256,10 @@ Boxes are treated as solids, while mesh and terrain triangles are two-sided
 surfaces. Exact tangency is excluded. Box overlaps exclude triggers and sphere
 overlaps allow the caller to include them. The filtered box overlap API also
 allows triggers to be included.
+
+Navigation queries accept per-polygon exclusions and traversal cost multipliers
+from 1 through 10000. Costs apply when entering a polygon. The lower bound keeps
+the distance heuristic admissible. Dynamic obstacles and filter exclusions are
+combined for each query. Agents, crowd members and behavior-host agents can
+change filters independently and replan immediately. An excluded starting
+surface must have an eligible surface within the agent's snap distance.

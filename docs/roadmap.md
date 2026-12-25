@@ -772,3 +772,8 @@ The runtime has a document-level terrain residency layer with priority
 admission, eviction, bounded reads and atomic cancellation. Its budget counts
 serialized bytes. Integration with the world loader and scene installation
 remains open.
+
+Navigation queries and individual agents now support polygon costs and
+exclusions alongside dynamic obstacles. Crowd members and behavior-host agents
+can change their preferences independently. These filters operate on existing
+polygons and do not provide automatic semantic area tagging.
