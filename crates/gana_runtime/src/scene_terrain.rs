@@ -1,6 +1,8 @@
 //! Prepare transformed, streamed terrain for the shared runtime renderer.
 use crate::{RenderBatch, RenderBatcher, RenderInstance, ViewFrustum};
-use gana_core::{Affine, HeightField, Material, Scene, TerrainLodView, TerrainRenderCache};
+use gana_core::{
+    Affine, HeightField, Material, Scene, TerrainLodView, TerrainRenderCache, TerrainSeamNormals,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct TerrainInstance {
@@ -10,6 +12,8 @@ struct TerrainInstance {
     dirty: Option<[[usize; 2]; 2]>,
     surface_changed: bool,
 }
+
+type SeamSignature = Vec<(u64, Option<u64>, Option<u64>, [u32; 9])>;
 
 /// The prepared scene contains render assets only. Submit its batches through
 /// the same renderer used for ordinary static scene geometry.
@@ -54,6 +58,9 @@ pub struct WorldTerrainFrame {
 pub struct SceneTerrain {
     cells: usize,
     instances: BTreeMap<u64, TerrainInstance>,
+    seam_groups: Vec<Vec<u64>>,
+    seam_signature: Option<SeamSignature>,
+    seam_normals: TerrainSeamNormals,
 }
 
 fn norm_bound(transform: Affine) -> f32 {
@@ -80,7 +87,49 @@ impl SceneTerrain {
         Ok(Self {
             cells,
             instances: BTreeMap::new(),
+            seam_groups: Vec::new(),
+            seam_signature: None,
+            seam_normals: TerrainSeamNormals::new(),
         })
+    }
+
+    /// Enable shared-border normals for explicitly selected aligned terrain groups.
+    /// Each object may occur in only one group. Heights must already agree.
+    pub fn set_seam_groups(&mut self, groups: Vec<Vec<u64>>) -> Result<(), String> {
+        let mut seen = BTreeSet::new();
+        for group in &groups {
+            if group.len() < 2 || group.len() > 256 || group.iter().any(|id| !seen.insert(*id)) {
+                return Err("Invalid terrain seam groups".into());
+            }
+        }
+        self.seam_groups = groups;
+        self.seam_signature = None;
+        Ok(())
+    }
+
+    fn refresh_seam_normals(&mut self, scene: &Scene) -> Result<bool, String> {
+        let mut signature = Vec::new();
+        for &id in self.seam_groups.iter().flatten() {
+            let object = scene
+                .objects
+                .iter()
+                .find(|o| o.id == id)
+                .ok_or("Missing terrain seam object")?;
+            let t = &object.transform;
+            let components = [t.position, t.rotation, t.scale];
+            let bits = std::array::from_fn(|i| components[i / 3][i % 3].to_bits());
+            signature.push((id, object.mesh, object.parent, bits));
+        }
+        if self.seam_signature.as_ref() == Some(&signature) {
+            return Ok(false);
+        }
+        let mut normals = TerrainSeamNormals::new();
+        for group in &self.seam_groups {
+            normals.extend(scene.terrain_seam_normals(group)?);
+        }
+        self.seam_normals = normals;
+        self.seam_signature = Some(signature);
+        Ok(true)
     }
 
     /// Mark an edited heightfield region for the next prepare call. The caller
@@ -110,6 +159,7 @@ impl SceneTerrain {
             None => bounds,
         });
         instance.surface_changed |= surface_changed;
+        self.seam_signature = None;
         Ok(true)
     }
 
@@ -198,6 +248,7 @@ impl SceneTerrain {
         {
             return Err("Invalid terrain view".into());
         }
+        let seams_changed = self.refresh_seam_normals(scene)?;
         let transforms = scene.world_transforms()?;
         let mut objects = Vec::new();
         for (object, world) in scene.objects.iter().zip(transforms) {
@@ -280,6 +331,9 @@ impl SceneTerrain {
             }
             let instance = self.instances.get_mut(&id).unwrap();
             let cache = &mut instance.cache;
+            if seams_changed || needs_new {
+                cache.set_edge_normals(self.seam_normals.get(&id).cloned().unwrap_or_default())?;
+            }
             let before = cache.assets().count();
             let local_view = TerrainLodView {
                 max_pixels: view.max_pixels / error_scale,
@@ -363,6 +417,41 @@ mod tests {
             viewport_height: 1080,
             max_pixels: 2.,
         }
+    }
+
+    #[test]
+    fn configured_seam_groups_refresh_and_can_be_removed() {
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        for z in 0..3 {
+            for x in 0..5 {
+                bytes.push((x * x * 5 + z * 3) as u8);
+            }
+        }
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        assert!(terrain.set_seam_groups(vec![vec![ids[0], ids[0]]]).is_err());
+        terrain.set_seam_groups(vec![ids.clone()]).unwrap();
+        let first = terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
+        assert!(first.rebuilt_chunks > 0);
+        let a = terrain.seam_normals[&ids[0]][&[2, 1]];
+        let b = terrain.seam_normals[&ids[1]][&[0, 1]];
+        assert_eq!(a, b);
+        assert_eq!(
+            terrain
+                .prepare(&scene, [0.; 3], 100., view(), 0)
+                .unwrap()
+                .rebuilt_chunks,
+            0
+        );
+        scene.objects[1].transform.position[0] += 0.25;
+        assert!(terrain.prepare(&scene, [0.; 3], 100., view(), 0).is_err());
+        scene.objects[1].transform.position[0] -= 0.25;
+        terrain.set_seam_groups(vec![]).unwrap();
+        let frame = terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
+        assert!(frame.rebuilt_chunks > 0);
+        assert!(terrain.seam_normals.is_empty());
     }
 
     #[test]
