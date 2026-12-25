@@ -1436,6 +1436,11 @@
             "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
           },
           {
+            "name": "Render projected texture mips with ordered terrain and static geometry",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
+          },
+          {
             "name": "Production graphics backend",
             "status": "todo"
           }

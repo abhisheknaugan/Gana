@@ -2566,3 +2566,9 @@ material instance once across the opaque and transparent passes. The mip
 preparation path also deduplicates repeated mesh and material overrides.
 Pass state restoration is attempted after errors, and both errors are
 reported if drawing and restoration fail.
+
+The ordered world renderer can prepare terrain and static geometry, project
+texture detail, request bounded mip uploads and draw both passes in one call.
+Its persistent stream and projection are caller-owned. Newly visible textures
+need enough upload budget for a fallback mip. Applications using external mip
+sources can prepare the world and resolve sources through the lower-level APIs.

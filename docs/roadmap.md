@@ -924,3 +924,8 @@ with full textures, streamed mips and projection-coordinated mips. Runtime
 tests cover projection budget deduplication and pass restoration failures.
 These checks cover the shared path and do not establish full editor/runtime
 visual parity.
+
+The ordered world renderer can coordinate projected mip uploads with terrain
+and static geometry. The Windows GPU smoke test compares a textured transparent
+world frame against the full-texture path. Upload budgets must permit fallback
+mips for newly visible textures.
