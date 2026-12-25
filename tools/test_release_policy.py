@@ -74,6 +74,16 @@ class ReleasePolicyTests(unittest.TestCase):
         package(self.exe, self.assets, other, "linux")
         self.assertFalse(check_policy(next_zip, policy, other)["passed"])
 
+    def test_growth_explanation_accounts_for_added_and_removed_files(self):
+        (self.assets / "texture.bin").unlink()
+        (self.assets / "new.bin").write_bytes(b"new")
+        next_zip = self.root / "next.zip"
+        package(self.exe, self.assets, next_zip, "windows")
+        result = check_policy(next_zip, self.policy(), self.zip, explain_growth=True)
+        self.assertEqual(result["growth_bytes"], -4)
+        self.assertEqual([c["delta_bytes"] for c in result["size_changes"]], [3, -7])
+        self.assertEqual(sum(c["delta_bytes"] for c in result["size_changes"]), -4)
+
     def test_cli_exit_codes(self):
         self.policy()
         script = str(Path(__file__).with_name("check_release_package.py"))

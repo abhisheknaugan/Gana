@@ -47,7 +47,8 @@ def load_policy(path: Path) -> dict:
     return policy
 
 
-def check_policy(package: Path, policy: dict, baseline: Path | None = None) -> dict:
+def check_policy(package: Path, policy: dict, baseline: Path | None = None,
+                 explain_growth: bool = False) -> dict:
     """Check an already validated policy. Verification never executes package contents."""
     manifest = verify(package)
     files = manifest["files"]
@@ -76,15 +77,29 @@ def check_policy(package: Path, policy: dict, baseline: Path | None = None) -> d
                 errors.append(f"Forbidden file: {name}")
                 break
     growth = None
+    changes = None
     if baseline is not None:
         previous = verify(baseline)
         if previous["platform"] != manifest["platform"]:
             errors.append("Baseline platform differs from package platform")
         else:
             growth = total - sum(record["size"] for record in previous["files"].values())
+            if explain_growth:
+                old = previous["files"]
+                changes = []
+                for name in old.keys() | files.keys():
+                    before = old.get(name, {}).get("size", 0)
+                    after = files.get(name, {}).get("size", 0)
+                    if before != after:
+                        changes.append({"path": name, "before_bytes": before,
+                                        "after_bytes": after, "delta_bytes": after - before})
+                changes.sort(key=lambda item: (-item["delta_bytes"], item["path"]))
             if "max_growth_bytes" in policy and growth > policy["max_growth_bytes"]:
                 errors.append(f"max_growth_bytes exceeded: {growth} > {policy['max_growth_bytes']}")
     elif "max_growth_bytes" in policy:
         errors.append("A baseline package is required for max_growth_bytes")
-    return {"passed": not errors, "platform": manifest["platform"], "file_count": len(files),
-            "total_bytes": total, "growth_bytes": growth, "errors": errors}
+    result = {"passed": not errors, "platform": manifest["platform"], "file_count": len(files),
+              "total_bytes": total, "growth_bytes": growth, "errors": errors}
+    if explain_growth:
+        result["size_changes"] = changes
+    return result

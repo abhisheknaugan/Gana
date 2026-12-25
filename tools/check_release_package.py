@@ -12,9 +12,12 @@ def main() -> int:
     parser.add_argument("package", type=Path)
     parser.add_argument("policy", type=Path)
     parser.add_argument("--baseline", type=Path, help="Previously verified release ZIP")
+    parser.add_argument("--explain-growth", action="store_true", help="List per-file size changes")
     args = parser.parse_args()
+    if args.explain_growth and args.baseline is None:
+        parser.error("--explain-growth requires --baseline")
     try:
-        result = check_policy(args.package, load_policy(args.policy), args.baseline)
+        result = check_policy(args.package, load_policy(args.policy), args.baseline, args.explain_growth)
     except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as error:
         parser.exit(2, f"Release check could not run: {error}\n")
     print(json.dumps(result, indent=2, sort_keys=True))
