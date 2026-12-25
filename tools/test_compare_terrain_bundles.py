@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from compare_terrain_bundles import compare
+from compare_terrain_bundles import compare, compare_seams
 from terrain_bundle_audit import fingerprint
 
 
@@ -59,6 +59,22 @@ class TerrainComparisonTests(unittest.TestCase):
         next(self.after.glob("*.gana-terrain")).write_bytes(b"broken")
         with self.assertRaisesRegex(ValueError, "fingerprint"):
             compare(self.before, self.after)
+
+    def test_seam_regression_reports_new_gaps_and_cli_status(self):
+        for directory, x in ((self.before, 1), (self.after, 3)):
+            manifest = directory / "scene.gana-scene"
+            with manifest.open("a", encoding="utf-8") as stream:
+                stream.write(f"object 8 0 1 62 {x} 0 0 0 0 0 1 1 1\n")
+        result = compare_seams(self.before, self.after, paint=True, normals=True)
+        self.assertEqual(result["before"]["missing_cells"], 0)
+        self.assertEqual(result["after"]["missing_cells"], 2)
+        self.assertIn("edge_connected_groups", result["increased"])
+        script = Path(__file__).with_name("compare_terrain_bundles.py")
+        run = subprocess.run([sys.executable, str(script), str(self.before), str(self.after),
+                              "--seams", "--paint", "--normals", "--fail-on-regression"],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("missing_cells", json.loads(run.stdout)["seams"]["increased"])
 
 
 if __name__ == "__main__":

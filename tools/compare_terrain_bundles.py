@@ -8,7 +8,7 @@ import sys
 from terrain_bundle_audit import (
     MAX_MANIFEST_BYTES, audit_bundle, fingerprint, read_regular, unsigned,
 )
-from terrain_bundle_seams import f32
+from terrain_bundle_seams import f32, inspect_seams
 
 
 @dataclass(frozen=True)
@@ -65,21 +65,55 @@ def compare(before, after):
     }
 
 
+def compare_seams(before, after, objects=None, paint=False, normals=False, normal_tolerance=0.01):
+    def metrics(directory):
+        report = inspect_seams(directory, objects, include_paint=paint, include_normals=normals,
+                               normal_tolerance=normal_tolerance)
+        result = {key: report[key] for key in ("mismatched_samples", "max_height_difference", "missing_cells")}
+        result["edge_connected_groups"] = len(report["edge_connected_groups"])
+        if paint:
+            result["paint_mismatched_samples"] = report["paint"]["mismatched_samples"]
+        if normals:
+            result["normal_mismatched_samples"] = report["normals"]["mismatched_samples"]
+            result["max_normal_angle_degrees"] = report["normals"]["max_angle_degrees"]
+        return result
+
+    old, new = metrics(before), metrics(after)
+    return {
+        "before": old, "after": new,
+        "increased": [key for key in old if new[key] > old[key] + 1e-9],
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before")
     parser.add_argument("after")
     parser.add_argument("--fail-on-change", action="store_true", help="Exit 1 if terrain revisions or placements differ")
+    parser.add_argument("--seams", action="store_true", help="Compare seam and coverage metrics")
+    parser.add_argument("--paint", action="store_true", help="Include paint weights in seam comparison")
+    parser.add_argument("--normals", action="store_true", help="Include estimated normal differences")
+    parser.add_argument("--normal-tolerance", type=float, help="Normal difference tolerance in degrees")
+    parser.add_argument("--object", type=int, action="append", help="Select the same object IDs in both bundles")
+    parser.add_argument("--fail-on-regression", action="store_true", help="Exit 1 if a seam metric increases")
     args = parser.parse_args(argv)
+    if (args.paint or args.normals or args.object or args.fail_on_regression) and not args.seams:
+        parser.error("Seam comparison options require --seams")
+    if args.normal_tolerance is not None and not args.normals:
+        parser.error("--normal-tolerance requires --normals")
     try:
         result = compare(args.before, args.after)
+        if args.seams:
+            result["seams"] = compare_seams(args.before, args.after, args.object, args.paint, args.normals,
+                                            0.01 if args.normal_tolerance is None else args.normal_tolerance)
     except (OSError, ValueError, OverflowError) as error:
         print(f"Terrain comparison failed: {error}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2, allow_nan=False))
     changed = any(values for category in ("terrain_revisions", "terrain_placements")
                   for values in result[category].values())
-    return 1 if args.fail_on_change and changed else 0
+    regression = bool(result.get("seams", {}).get("increased"))
+    return 1 if (args.fail_on_change and changed) or (args.fail_on_regression and regression) else 0
 
 
 if __name__ == "__main__":
