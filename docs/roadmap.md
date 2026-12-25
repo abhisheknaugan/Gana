@@ -737,6 +737,9 @@ locally preserved overrides for existing members. Nested links are still unsuppo
 Prefab property comparisons now index scene components once per operation.
 Model reimport rejects collisions with generated terrain mesh identities and
 validates collider compatibility before replacing scene data.
+The read-only `gana_prefab_inspect SCENE_OR_BUNDLE PREFAB ROOT_ID` command
+reports structural and property changes. `--revert` previews replacing local
+overrides and `--json` emits a versioned report. Conflicts return a nonzero exit.
 Prefab sync can be previewed without changing the scene, including conflict checks.
 Prefab audio emitters and reverb zones now survive capture, placement and linked
 sync. Audio component overrides are preserved or reverted independently, and

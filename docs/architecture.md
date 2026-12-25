@@ -2519,6 +2519,9 @@ for existing members. Nested link persistence and structural overrides remain op
 Prefab operations index component hashes for batch comparisons. Source reimport
 rejects a replacement that aliases a generated terrain mesh and validates
 colliders before committing the updated scene.
+The headless prefab inspector uses the same preview path for inline scenes and
+bundles. Its JSON report represents template IDs as decimal strings. It leaves
+both inputs unchanged and reports validation conflicts through its exit status.
 
 The world terrain cache can reuse a verified document from another cached cell
 when mesh ID, document fingerprint and serialized size all match the receiving
