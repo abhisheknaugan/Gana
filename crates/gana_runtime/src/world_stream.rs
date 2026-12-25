@@ -119,6 +119,10 @@ impl WorldStreamer {
                 .is_some_and(|request| request.action == StreamAction::Load)
     }
 
+    pub(crate) fn pending_request(&self, cell: CellCoord) -> Option<StreamRequest> {
+        self.pending.get(&cell).copied()
+    }
+
     fn request(&mut self, cell: CellCoord, action: StreamAction) -> Result<StreamRequest, String> {
         let ticket = self.next_ticket;
         self.next_ticket = ticket.checked_add(1).ok_or("Stream ticket limit reached")?;

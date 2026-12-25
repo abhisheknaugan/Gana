@@ -105,6 +105,27 @@ pub struct WorldBudgetExclusion {
     pub estimated_available: Option<u64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorldCellState {
+    Unloaded,
+    Loading,
+    Resident,
+    Unloading,
+    BudgetExcluded,
+    Failed,
+}
+
+/// Snapshot of the last known state. Sizes may be unknown until a cell loads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldCellDiagnostics {
+    pub state: WorldCellState,
+    pub ticket: Option<u64>,
+    pub serialized_bytes: Option<u64>,
+    pub estimated_bytes: Option<u64>,
+    pub exclusion: Option<WorldBudgetExclusion>,
+    pub error: Option<String>,
+}
+
 /// Optional independent limits for streamed worlds. None leaves a limit unset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WorldStreamOptions {
@@ -433,6 +454,39 @@ impl StreamedWorld {
             serialized_bytes: self.resident_serialized_bytes(),
             estimated_bytes: self.resident_estimated_bytes(),
         }
+    }
+
+    /// Inspect one catalog cell without reading files or changing streaming state.
+    /// Exclusion details describe the most recent budget selection.
+    pub fn cell_diagnostics(&self, cell: CellCoord) -> Option<WorldCellDiagnostics> {
+        self.catalog.coverage(cell)?;
+        let request = self.streamer.pending_request(cell);
+        let error = self.failed.get(&cell).cloned();
+        let exclusion = self.budget_details.get(&cell).copied();
+        let state = match request.map(|r| r.action) {
+            Some(StreamAction::Load) => WorldCellState::Loading,
+            Some(StreamAction::Unload) => WorldCellState::Unloading,
+            None if self.cells.contains_key(&cell) => WorldCellState::Resident,
+            None if error.is_some() => WorldCellState::Failed,
+            None if exclusion.is_some() => WorldCellState::BudgetExcluded,
+            None => WorldCellState::Unloaded,
+        };
+        Some(WorldCellDiagnostics {
+            state,
+            ticket: request.map(|r| r.ticket),
+            serialized_bytes: self
+                .resident_sizes
+                .get(&cell)
+                .or_else(|| self.file_sizes.get(&cell))
+                .copied(),
+            estimated_bytes: self
+                .resident_memory
+                .get(&cell)
+                .or_else(|| self.memory_sizes.get(&cell))
+                .copied(),
+            exclusion,
+            error,
+        })
     }
 
     /// Cumulative streaming counts and latency percentiles over the latest 256 loads.
@@ -1357,6 +1411,17 @@ mod tests {
             budget,
         )
         .unwrap();
+        assert_eq!(
+            world.cell_diagnostics(first).unwrap().state,
+            WorldCellState::Unloaded
+        );
+        assert!(world
+            .cell_diagnostics(CellCoord { x: 999, z: 999 })
+            .is_none());
+        world.update([1., 1.]).unwrap();
+        let loading = world.cell_diagnostics(first).unwrap();
+        assert_eq!(loading.state, WorldCellState::Loading);
+        assert!(loading.ticket.is_some());
         for (position, expected) in [([1., 1.], first), ([21., 1.], third)] {
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
@@ -1371,6 +1436,14 @@ mod tests {
             }
             assert_eq!(world.cells().len(), 1);
             assert_eq!(world.budget_excluded().len(), 2);
+            let resident = world.cell_diagnostics(expected).unwrap();
+            assert_eq!(resident.state, WorldCellState::Resident);
+            assert!(resident.serialized_bytes.is_some());
+            for &excluded in world.budget_excluded() {
+                let diagnostics = world.cell_diagnostics(excluded).unwrap();
+                assert_eq!(diagnostics.state, WorldCellState::BudgetExcluded);
+                assert!(diagnostics.exclusion.unwrap().serialized_required.is_some());
+            }
         }
         world.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
@@ -1428,9 +1501,16 @@ mod tests {
             }
         };
         wait_for(&mut world, true);
+        let failed = world.cell_diagnostics(cell).unwrap();
+        assert_eq!(failed.state, WorldCellState::Failed);
+        assert!(failed.error.is_some());
         assert!(world.update([1., 1.]).unwrap().failed.is_empty());
         store.save(cell, &scene).unwrap();
         world.retry_failed();
+        assert_eq!(
+            world.cell_diagnostics(cell).unwrap().state,
+            WorldCellState::Unloaded
+        );
         wait_for(&mut world, false);
         assert_eq!(world.cells()[&cell].objects[0].id, 1);
         assert_eq!(world.snapshot().unwrap().objects, scene.objects);
