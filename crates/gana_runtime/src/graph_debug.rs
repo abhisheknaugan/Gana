@@ -71,6 +71,41 @@ fn next_root(roots: &mut btree_map::Iter<'_, u32, NodeKind>, event: GraphEvent) 
 }
 
 impl GraphDebugSession<'_> {
+    /// Evaluate a pure data node against the staged state. This never executes
+    /// an action node or changes the debug session.
+    pub fn inspect_value(&self, node: u32) -> Result<Value, String> {
+        if self.failed {
+            return Err("Graph debug session failed".into());
+        }
+        if self
+            .program
+            .nodes
+            .get(&node)
+            .and_then(|kind| kind.output())
+            .is_none()
+        {
+            return Err(format!("Graph node {node} has no data output"));
+        }
+        self.program
+            .evaluate(node, &self.state, &mut BTreeMap::new())
+    }
+
+    /// Evaluate the inputs of an authored node in port order. Values reflect
+    /// the current staged state, so they can change after each step.
+    pub fn inspect_inputs(&self, node: u32) -> Result<Vec<Value>, String> {
+        if self.failed {
+            return Err("Graph debug session failed".into());
+        }
+        let kind = self.program.nodes.get(&node).ok_or("Missing graph node")?;
+        let mut cache = BTreeMap::new();
+        (0..kind.inputs().len())
+            .map(|input| {
+                let source = self.program.data[&(node, input as u8)];
+                self.program.evaluate(source, &self.state, &mut cache)
+            })
+            .collect()
+    }
+
     /// Advance at most `max_steps` nodes, stopping before a breakpoint. Call
     /// `step` to pass a breakpoint before continuing with the same set.
     pub fn run_until_breakpoint(
@@ -253,6 +288,53 @@ mod tests {
         assert_eq!(program.run(GraphEvent::Tick, &mut normal).unwrap(), signals);
         assert_eq!(normal, result);
         assert_eq!(signals, vec![42]);
+    }
+
+    #[test]
+    fn data_probes_read_staged_values_without_executing_actions() {
+        let program = Graph {
+            nodes: [
+                NodeKind::Start,
+                NodeKind::Number(7.0),
+                NodeKind::SetNumber(0),
+                NodeKind::GetNumber(0),
+                NodeKind::SetNumber(1),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| GraphNode {
+                id: i as u32 + 1,
+                kind,
+            })
+            .collect(),
+            exec: [(1, 3), (3, 5)]
+                .into_iter()
+                .map(|(from, to)| ExecLink {
+                    from,
+                    to,
+                    port: ExecPort::Next,
+                })
+                .collect(),
+            data: [(2, 3), (4, 5)]
+                .into_iter()
+                .map(|(from, to)| DataLink { from, to, input: 0 })
+                .collect(),
+        }
+        .compile()
+        .unwrap();
+        let mut debug = program
+            .debug_session(GraphEvent::Start, &GraphState::default())
+            .unwrap();
+        assert_eq!(debug.inspect_value(4).unwrap(), Value::Number(0.0));
+        assert_eq!(debug.inspect_inputs(5).unwrap(), vec![Value::Number(0.0)]);
+        assert!(debug.inspect_value(3).is_err());
+        assert!(debug.inspect_inputs(99).is_err());
+        debug.step().unwrap();
+        debug.step().unwrap();
+        assert_eq!(debug.inspect_inputs(5).unwrap(), vec![Value::Number(7.0)]);
+        assert_eq!(debug.state().number(1), Some(0.0));
+        debug.step().unwrap();
+        assert_eq!(debug.finish().unwrap().0.number(1), Some(7.0));
     }
 
     #[test]
