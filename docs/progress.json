@@ -3417,6 +3417,11 @@
         "name": "Collision and triggers",
         "checks": [
           {
+            "name": "Include or exclude triggers in scene box overlaps",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#scene_raycast_all_orders_sources_and_deduplicates_objects"
+          },
+          {
             "name": "Collect deepest scene box overlaps per object",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#scene_raycast_all_orders_sources_and_deduplicates_objects"
