@@ -34,6 +34,7 @@ pub struct RouteCheckpoint {
     pub complete: bool,
 }
 
+#[derive(Clone)]
 pub struct WaypointRoute {
     points: Vec<Waypoint>,
     mode: RouteMode,
@@ -45,6 +46,17 @@ pub struct WaypointRoute {
     tolerance: f32,
 }
 impl WaypointRoute {
+    /// Copy the authored waypoints into a new local frame, retaining wait and
+    /// traversal state. The original route is unchanged on failure.
+    pub fn shifted_origin(&self, delta: [f32; 3]) -> Result<Self, String> {
+        let mut next = self.clone();
+        for point in &mut next.points {
+            point.position =
+                crate::spatial_origin::shifted_bounded_position(point.position, delta)?;
+        }
+        Ok(next)
+    }
+
     pub fn checkpoint(&self) -> RouteCheckpoint {
         RouteCheckpoint {
             index: self.index,

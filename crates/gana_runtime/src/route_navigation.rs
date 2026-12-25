@@ -10,6 +10,31 @@ pub struct RouteNavigator<'a> {
 }
 
 impl<'a> RouteNavigator<'a> {
+    /// Copy the live route and agent into a matching shifted navigation frame.
+    pub fn rebind_shifted<'b>(
+        &self,
+        old: &NavObstacles<'_>,
+        new: &NavObstacles<'b>,
+        delta: [f32; 3],
+    ) -> Result<RouteNavigator<'b>, String> {
+        let agent = self.agent.rebind_shifted(old, new, delta)?;
+        let shift = |p| crate::spatial_origin::shifted_bounded_position(p, delta);
+        let goal = self
+            .goal
+            .map(|goal| match goal {
+                RouteGoal::Move(p) => shift(p).map(RouteGoal::Move),
+                other => Ok(other),
+            })
+            .transpose()?;
+        Ok(RouteNavigator {
+            agent,
+            route: self.route.shifted_origin(delta)?,
+            target: self.target.map(shift).transpose()?,
+            goal,
+            paused: self.paused,
+        })
+    }
+
     pub fn new(agent: NavAgent<'a>, route: WaypointRoute) -> Self {
         Self {
             agent,
@@ -91,6 +116,47 @@ impl<'a> RouteNavigator<'a> {
 mod tests {
     use super::*;
     use crate::{NavMesh, RouteMode, Waypoint};
+
+    #[test]
+    fn shifted_route_preserves_waits_and_targets() {
+        let mesh = NavMesh::new(
+            vec![[0., 0., 0.], [0., 0., 4.], [4., 0., 4.], [4., 0., 0.]],
+            vec![vec![0, 1, 2, 3]],
+        )
+        .unwrap();
+        let old = NavObstacles::new(&mesh);
+        let agent = NavAgent::new(&old, [1., 0., 1.], 1., 0.1).unwrap();
+        let route = WaypointRoute::new(
+            vec![
+                Waypoint {
+                    position: [1., 0., 1.],
+                    wait: 2.,
+                },
+                Waypoint {
+                    position: [3., 0., 1.],
+                    wait: 0.,
+                },
+            ],
+            RouteMode::Once,
+            0.01,
+        )
+        .unwrap();
+        let mut nav = RouteNavigator::new(agent, route);
+        nav.advance(0.5, &old).unwrap();
+        nav.pause();
+        let delta = [64., 0., 32.];
+        let shifted_mesh = mesh.shifted_origin(delta).unwrap();
+        let shifted = old.rebind_shifted(&shifted_mesh, delta).unwrap();
+        let mut copy = nav.rebind_shifted(&old, &shifted, delta).unwrap();
+        assert!(copy.paused());
+        copy.advance(10., &shifted).unwrap();
+        copy.resume();
+        copy.advance(0.5, &shifted).unwrap();
+        assert_eq!(copy.goal(), Some(RouteGoal::Waiting));
+        copy.advance(2., &shifted).unwrap();
+        assert_eq!(copy.agent().target(), Some([-61., 0., -31.]));
+        assert!(nav.rebind_shifted(&old, &shifted, [0.; 3]).is_err());
+    }
 
     #[test]
     fn navigator_reports_waypoints_and_suppresses_paused_events() {
