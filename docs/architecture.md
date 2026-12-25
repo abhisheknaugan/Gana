@@ -2577,3 +2577,7 @@ remain queued for a subsequent retry.
 The world path validates that every projected surface has an uploaded
 fallback before starting either render pass. Insufficient upload limits return
 an error and preserve queued uploads for retry. Validation performs no GL calls.
+
+Texture mip demand reports exact requested levels as CPU-resident, waiting or
+failed. Coarser fallbacks do not count as exact residency. The GL coordinator
+exposes the same counters separately from its pending GPU uploads.

@@ -1451,6 +1451,11 @@
             "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
           },
           {
+            "name": "Report exact mip demand and quarantined source failures",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/texture_mip_stream.rs#failed_source_is_quarantined_until_explicit_retry"
+          },
+          {
             "name": "Production graphics backend",
             "status": "todo"
           }

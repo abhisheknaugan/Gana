@@ -935,3 +935,7 @@ failure after one registration and verifies a successful retry.
 
 GPU smoke coverage also exercises a zero-upload frame and confirms that
 rendering is deferred until the queued fallbacks have been installed.
+
+Mip demand counters distinguish exact CPU residency, waiting requests and
+quarantined source failures. GPU uploads have their own queue. Tests cover
+failure, retry, residency and frame reset.
