@@ -2353,3 +2353,18 @@ A Windows release test decoded and built tiles for a synthetic 1025x1025
 8-bit PGM five times in 15.822 ms in one run. This excludes mesh generation,
 scene installation and disk IO. Run the ignored benchmark
 `benchmark_tiled_heightmap_decode` to measure it locally.
+
+Aligned terrain objects can be inspected for mismatched shared height samples.
+Stitching averages shared samples or takes the lowest object ID's value.
+World-space multi-tile brushes use the same original samples for each stroke,
+including neighboring tiles when smoothing. A stroke rejects existing height
+seams until they are repaired. Changes stage new mesh assets before updating
+the scene, leaving other instances unchanged. Old assets are retained by
+default. Explicit cleanup can remove unreferenced replaced assets while
+protecting IDs used by external documents.
+
+This workflow requires unparented, unrotated, unit-scale objects at Y=0 with
+matching spacing and aligned sample grids. Overlapping interiors are rejected.
+Only selected tiles participate. Matching heights do not guarantee matching
+normals or paint across borders. The editor does not yet expose these
+multi-tile operations.

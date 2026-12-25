@@ -175,3 +175,34 @@ spacing and aligned sample grids. The command rejects gaps and mismatched
 overlapping heights. It quantizes heights to 16 bits over the selected range.
 Absolute X/Z translation is not stored in PGM. Existing output files are never
 overwritten.
+
+## Terrain seam inspection and editing
+
+List object IDs and inspect shared samples before editing:
+
+```text
+cargo run -p gana_runtime --bin gana_terrain_seams -- list input_bundle
+cargo run -p gana_runtime --bin gana_terrain_seams -- inspect input_bundle 1 2
+cargo run -p gana_runtime --bin gana_terrain_seams -- check input_bundle 1 2
+```
+
+`check` exits with an error for mismatched heights. Omit the IDs to select all
+terrain objects. Use explicit IDs if the scene contains unrelated terrain.
+Repair into a new directory, choosing `average` or `lowest` by object ID:
+
+```text
+cargo run -p gana_runtime --bin gana_terrain_seams -- stitch input_bundle repaired_bundle average 1 2
+```
+
+Apply a world-space brush to an aligned selection in a new bundle:
+
+```text
+cargo run -p gana_runtime --bin gana_terrain_seams -- sculpt repaired_bundle edited_bundle smooth 0 0 5 0.5 1 2
+```
+
+Modes are `raise`, `lower`, `smooth` and `flatten`. Coordinates are X and Z.
+Smooth and flatten strength is between 0 and 1. Flatten samples the height at
+the brush center. Each output directory must be new. Replaced assets remain
+in the bundle for reference safety, so repeated edits can reach the terrain
+asset limit. The core API offers explicit cleanup with protected mesh IDs.
+These commands do not repair normal or paint discontinuities.

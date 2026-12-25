@@ -816,3 +816,10 @@ world partition generation remain open.
 
 The headless `gana_terrain_join` command exports aligned terrain objects to a
 16-bit PGM and rejects gaps or inconsistent seams.
+
+Core terrain tools now inspect and repair shared height samples and apply
+world-space brushes across aligned tiles. Tests compare all four brush modes
+with a single heightfield and check atomic repair. The new headless seam
+command has an integration test awaiting Windows toolchain verification.
+Cross-tile normal continuity and editor controls for these operations remain
+open.

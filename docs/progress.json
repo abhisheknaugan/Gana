@@ -2488,6 +2488,24 @@
       {
         "name": "Terrain sculpting",
         "checks": [
+            {
+              "name": "Inspect and repair shared terrain height samples atomically",
+              "status": "done",
+              "evidence": "crates/gana_core/src/terrain_seams.rs#stitches_shared_edges_and_corners_without_changing_other_instances"
+            },
+            {
+              "name": "Preserve shared borders during world-space multi-tile brushes",
+              "status": "done",
+              "evidence": "crates/gana_core/src/terrain_seam_sculpt.rs#strokes_match_a_single_field_across_edges_and_corners"
+            },
+            {
+              "name": "Validate headless seam editing on the Windows toolchain",
+              "status": "todo"
+            },
+            {
+              "name": "Match terrain normals across independently generated tile borders",
+              "status": "todo"
+            },
           {
             "name": "Raise and lower terrain with radial brushes",
             "status": "done",
