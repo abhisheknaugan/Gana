@@ -64,10 +64,10 @@ fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
             .enumerate()
         {
             let location = format!("Mesh {i}, primitive {j}");
-            if opt_num(&primitive["mode"], "primitive mode", 4)? != 4 {
+            if !matches!(opt_num(&primitive["mode"], "primitive mode", 4)?, 4..=6) {
                 add(
                     location.clone(),
-                    "Only triangle primitives are supported".into(),
+                    "Only triangles, triangle strips and triangle fans are supported".into(),
                 );
             }
             if !primitive["targets"].is_null() {
@@ -154,6 +154,14 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(inspect(&doc).unwrap().len(), 200);
+    }
+
+    #[test]
+    fn accepts_triangle_strip_and_fan_modes() {
+        let doc = json::parse(r#"{"asset":{"version":"2.0"},"meshes":[{"primitives":[{"mode":4},{"mode":5},{"mode":6},{"mode":0}]}]}"#).unwrap();
+        let notices = inspect(&doc).unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].location, "Mesh 0, primitive 3");
     }
 
     #[test]

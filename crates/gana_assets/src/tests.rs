@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn gltf_accessors_without_buffer_views_are_zero_initialized() {
+    let doc = json::parse(
+        r#"{"accessors":[
+        {"componentType":5126,"count":3,"type":"VEC3"},
+        {"componentType":5126,"count":3,"type":"VEC3","byteOffset":4}
+    ]}"#,
+    )
+    .unwrap();
+    let (access, _) = accessor(&doc, &[], 0, "VEC3", 3, &[5126]).unwrap();
+    assert_eq!(access.stride, 12);
+    assert_eq!(access.data.as_ref(), &[0; 36]);
+    assert!(accessor(&doc, &[], 1, "VEC3", 3, &[5126]).is_err());
+}
+
+#[test]
 fn gltf_sparse_accessors_apply_overrides_and_validate_indices() {
     let doc = json::parse(r#"{
         "bufferViews":[
@@ -67,6 +82,46 @@ fn gltf_sparse_positions_import_as_mesh() {
         &[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
     );
     assert_eq!(asset.mesh.triangles(), &[[0, 1, 2]]);
+}
+
+#[test]
+fn gltf_triangle_strips_and_fans_preserve_winding() {
+    let mut bytes = Vec::new();
+    for point in [[0f32, 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]] {
+        for value in point {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes.extend_from_slice(&[0, 1, 2, 2, 3]);
+    let source = |mode: usize, indexed: bool| {
+        let index = if indexed { r#", "indices":1"# } else { "" };
+        json::parse(&format!(r#"{{
+            "asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],
+            "nodes":[{{"mesh":0}}],"meshes":[{{"primitives":[{{"mode":{mode},"attributes":{{"POSITION":0}}{index}}}]}}],
+            "bufferViews":[{{"buffer":0,"byteLength":48}},{{"buffer":0,"byteOffset":48,"byteLength":5}}],
+            "accessors":[{{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3"}},
+            {{"bufferView":1,"componentType":5121,"count":5,"type":"SCALAR"}}]
+        }}"#)).unwrap()
+    };
+    let import = |mode, indexed| {
+        convert(
+            &source(mode, indexed),
+            &[bytes.clone()],
+            "Primitive".into(),
+            SourceFiles::Live(Path::new(".")),
+        )
+    };
+    assert_eq!(
+        import(5, false).unwrap().mesh.triangles(),
+        &[[0, 1, 2], [2, 1, 3]]
+    );
+    assert_eq!(
+        import(6, false).unwrap().mesh.triangles(),
+        &[[0, 1, 2], [0, 2, 3]]
+    );
+    assert_eq!(import(5, true).unwrap().mesh.triangles(), &[[0, 1, 2]]);
+    assert!(import(4, false).is_err());
+    assert!(import(1, false).is_err());
 }
 
 #[test]

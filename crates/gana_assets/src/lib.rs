@@ -511,8 +511,8 @@ fn accessor<'a>(
         return Err("Accessor count exceeds the import limit".into());
     }
     let base = if a["bufferView"].is_null() {
-        if opt_num(&a["byteOffset"], "accessor offset", 0)? != 0 || a["sparse"].is_null() {
-            return Err("Accessor has no buffer view".into());
+        if opt_num(&a["byteOffset"], "accessor offset", 0)? != 0 {
+            return Err("Accessor without a buffer view cannot have an offset".into());
         }
         None
     } else {
@@ -538,10 +538,19 @@ fn accessor<'a>(
         ))
     };
     if a["sparse"].is_null() {
-        let (data, stride) = base.ok_or("Accessor has no buffer view")?;
+        let (data, stride) = match base {
+            Some((data, stride)) => (data.into(), stride),
+            None => {
+                let length = count
+                    .checked_mul(element)
+                    .filter(|&n| n <= MAX_TOTAL_BUFFERS)
+                    .ok_or("Zero initialized accessor exceeds import limit")?;
+                (std::borrow::Cow::Owned(vec![0; length]), element)
+            }
+        };
         return Ok((
             Access {
-                data: data.into(),
+                data,
                 stride,
                 count,
             },
@@ -863,11 +872,12 @@ fn append_mesh(
         return Err("Missing mesh".into());
     }
     for primitive in array(&mesh["primitives"], "mesh primitives")? {
-        if opt_num(&primitive["mode"], "primitive mode", 4)? != 4
+        let mode = opt_num(&primitive["mode"], "primitive mode", 4)?;
+        if !matches!(mode, 4..=6)
             || (!allow_morphs && !primitive["targets"].is_null())
             || !primitive["extensions"]["KHR_draco_mesh_compression"].is_null()
         {
-            return Err("Only uncompressed static triangle primitives are supported".into());
+            return Err("Unsupported primitive mode, compression or morph targets".into());
         }
         let position = number(&primitive["attributes"]["POSITION"], "POSITION accessor")?;
         let (positions, _) = accessor(doc, buffers, position, "VEC3", 3, &[5126])?;
@@ -1051,9 +1061,13 @@ fn append_mesh(
                 indices.push(value);
             }
         }
-        if indices.len() % 3 != 0
-            || indices.iter().any(|&i| i as usize >= positions.count)
-            || geometry.triangles.len() + indices.len() / 3 > MAX_TRIANGLES
+        let triangle_count = match mode {
+            4 if indices.len() % 3 == 0 => indices.len() / 3,
+            5 | 6 if indices.len() >= 3 => indices.len() - 2,
+            _ => return Err("Invalid triangle primitive length".into()),
+        };
+        if indices.iter().any(|&i| i as usize >= positions.count)
+            || triangle_count > MAX_TRIANGLES.saturating_sub(geometry.triangles.len())
         {
             return Err("Invalid or oversized triangle indices".into());
         }
@@ -1079,10 +1093,17 @@ fn append_mesh(
             geometry.surface_textures.push(surface);
             geometry.materials.len() - 1
         };
-        for t in indices.as_chunks::<3>().0 {
-            geometry
-                .triangles
-                .push([base + t[0], base + t[1], base + t[2]]);
+        for i in 0..triangle_count {
+            let t = match mode {
+                4 => [indices[3 * i], indices[3 * i + 1], indices[3 * i + 2]],
+                5 if i % 2 == 0 => [indices[i], indices[i + 1], indices[i + 2]],
+                5 => [indices[i + 1], indices[i], indices[i + 2]],
+                _ => [indices[0], indices[i + 1], indices[i + 2]],
+            };
+            if mode != 4 && (t[0] == t[1] || t[1] == t[2] || t[0] == t[2]) {
+                continue;
+            }
+            geometry.triangles.push(t.map(|index| base + index));
             geometry.slots.push(slot as u32);
         }
     }
