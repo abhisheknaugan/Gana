@@ -4879,6 +4879,11 @@
             "evidence": "crates/gana_runtime/src/world_audit.rs#optional_shared_resource_checks_detect_conflicting_meshes"
           },
           {
+            "name": "Verify required streamed cells along a headless traversal route",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/world_export_cli.rs#world_export_accepts_scene_bundles_and_terrain_cell_storage"
+          },
+          {
             "name": "Implement, test and document Persistent world changes",
             "status": "todo"
           }

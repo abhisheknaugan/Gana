@@ -2186,6 +2186,40 @@ can compare shared meshes, sources, LOD chains, terrain and audio with
 `--shared-resources`. This retains one copy of each unique resource for exact
 comparisons and increases memory use. Runtime behavior requires separate tests.
 
+## Headless world traversal
+
+Run `cargo run -p gana_runtime --bin gana_world_traverse -- WORLD ROUTE.json`
+to exercise the streaming worker at successive world-space XZ positions. Each
+stop waits for pending work to settle and checks its required cells. The JSON
+report includes resident and peak byte estimates, load counts and recent p95
+load latency. Status 1 indicates a failed check and status 2 indicates invalid
+input or a startup failure.
+
+```json
+{
+  "load_distance": 20,
+  "unload_distance": 30,
+  "max_resident": 16,
+  "max_in_flight": 2,
+  "timeout_ms": 5000,
+  "stops": [
+    { "observer": [1, 1], "required_cells": [[0, 0]] },
+    { "observer": [100, 1], "required_cells": [[10, 0]] }
+  ]
+}
+```
+
+Choose required cells for the actual world catalog. Optional fields include
+`serialized_cell_bytes`, `estimated_cell_bytes`, `terrain_cache_bytes` and
+`max_load_p95_ms`. The latency budget requires at least one completed load.
+Set `check_snapshot` to true to also assemble and validate the resident scene
+at each stop. This can temporarily increase memory use.
+Each stop can include `required_objects` with scene-local IDs. Use decimal
+strings for large IDs. Missing IDs fail the traversal check.
+Timing depends on the machine and filesystem. The timeout applies to settling
+each stop. Shutdown may wait for an in-progress IO operation. The verifier
+does not render or simulate gameplay.
+
 `BundleTerrainResidency` selects immutable terrain documents in caller priority
 order under a serialized-byte budget. Its synchronous steps bound document count
 and bytes, expose the next required size, and install no newly read documents
