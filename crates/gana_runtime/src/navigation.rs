@@ -315,6 +315,42 @@ fn distance(a: Point, b: Point) -> f32 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
 }
 
+// Clip a triangle against the six box planes. A point or edge on a plane counts.
+fn triangle_intersects_box(triangle: [Point; 3], min: Point, max: Point) -> bool {
+    let mut polygon: Vec<[f64; 3]> = triangle.into_iter().map(|p| p.map(f64::from)).collect();
+    for axis in 0..3 {
+        for (plane, lower) in [(f64::from(min[axis]), true), (f64::from(max[axis]), false)] {
+            if polygon.is_empty() {
+                return false;
+            }
+            let inside = |p: [f64; 3]| {
+                if lower {
+                    p[axis] >= plane
+                } else {
+                    p[axis] <= plane
+                }
+            };
+            let mut clipped = Vec::with_capacity(polygon.len() + 1);
+            let mut previous = *polygon.last().unwrap();
+            for &current in &polygon {
+                if inside(previous) != inside(current) {
+                    let t = (plane - previous[axis]) / (current[axis] - previous[axis]);
+                    let mut intersection =
+                        std::array::from_fn(|i| previous[i] + t * (current[i] - previous[i]));
+                    intersection[axis] = plane;
+                    clipped.push(intersection);
+                }
+                if inside(current) {
+                    clipped.push(current);
+                }
+                previous = current;
+            }
+            polygon = clipped;
+        }
+    }
+    !polygon.is_empty()
+}
+
 fn same_xz(a: Point, b: Point) -> bool {
     (a[0] - b[0]).abs() < 1e-5 && (a[2] - b[2]).abs() < 1e-5
 }
@@ -542,8 +578,31 @@ impl NavMesh {
         Ok(())
     }
 
-    /// Assign an area using horizontal polygon overlap and the polygon's height range.
-    /// Boundaries count. Height overlap is conservative on sloped polygons.
+    /// Return polygons whose triangle fans intersect the inclusive world-space box.
+    pub fn polygons_in_box(&self, min: Point, max: Point) -> Result<BTreeSet<usize>, String> {
+        let bounds = NavObstacle::new(min, max)?;
+        Ok(self
+            .overlapping(bounds)
+            .into_iter()
+            .filter(|&index| {
+                let polygon = &self.polygons[index];
+                let a = self.vertices[polygon[0] as usize];
+                (1..polygon.len() - 1).any(|i| {
+                    triangle_intersects_box(
+                        [
+                            a,
+                            self.vertices[polygon[i] as usize],
+                            self.vertices[polygon[i + 1] as usize],
+                        ],
+                        min,
+                        max,
+                    )
+                })
+            })
+            .collect())
+    }
+
+    /// Assign an area to polygons intersecting the inclusive world-space box.
     /// Returns the number whose area changed.
     pub fn assign_area_in_box(
         &mut self,
@@ -554,9 +613,8 @@ impl NavMesh {
         if area >= 32 {
             return Err("Navigation area must be between 0 and 31".into());
         }
-        let bounds = NavObstacle::new(min, max)?;
         let assignments: Vec<_> = self
-            .overlapping(bounds)
+            .polygons_in_box(min, max)?
             .into_iter()
             .filter(|&polygon| self.areas[polygon] != area)
             .map(|polygon| (polygon, area))
@@ -565,28 +623,22 @@ impl NavMesh {
         Ok(assignments.len())
     }
 
-    /// Assign an area by the maximum slope of each polygon's triangle fan.
-    /// The inclusive range is in degrees from horizontal. Unmatched polygons stay unchanged.
-    pub fn assign_areas_by_slope(
-        &mut self,
+    /// Select polygons by maximum triangle-fan slope, in inclusive degrees from horizontal.
+    pub fn polygons_by_slope(
+        &self,
         min_degrees: f32,
         max_degrees: f32,
-        area: u8,
-    ) -> Result<usize, String> {
-        if area >= 32
-            || !min_degrees.is_finite()
+    ) -> Result<BTreeSet<usize>, String> {
+        if !min_degrees.is_finite()
             || !max_degrees.is_finite()
             || min_degrees < 0.
             || max_degrees > 90.
             || min_degrees > max_degrees
         {
-            return Err("Invalid navigation slope range or area".into());
+            return Err("Invalid navigation slope range".into());
         }
-        let mut assignments = Vec::new();
+        let mut selected = BTreeSet::new();
         for (index, polygon) in self.polygons.iter().enumerate() {
-            if self.areas[index] == area {
-                continue;
-            }
             let a = self.vertices[polygon[0] as usize];
             let mut slope = 0.0f32;
             for i in 1..polygon.len() - 1 {
@@ -607,9 +659,28 @@ impl NavMesh {
                 );
             }
             if (min_degrees..=max_degrees).contains(&slope) {
-                assignments.push((index, area));
+                selected.insert(index);
             }
         }
+        Ok(selected)
+    }
+
+    /// Assign an area to polygons selected by slope. Returns the number changed.
+    pub fn assign_areas_by_slope(
+        &mut self,
+        min_degrees: f32,
+        max_degrees: f32,
+        area: u8,
+    ) -> Result<usize, String> {
+        if area >= 32 {
+            return Err("Navigation area must be between 0 and 31".into());
+        }
+        let assignments: Vec<_> = self
+            .polygons_by_slope(min_degrees, max_degrees)?
+            .into_iter()
+            .filter(|&index| self.areas[index] != area)
+            .map(|index| (index, area))
+            .collect();
         self.set_polygon_areas(&assignments)?;
         Ok(assignments.len())
     }
@@ -1251,6 +1322,38 @@ mod tests {
         assert!(mesh.assign_areas_by_slope(0., 91., 0).is_err());
         assert_eq!(mesh.polygon_area(0), Some(2));
         assert_eq!(mesh.polygon_area(1), Some(3));
+    }
+
+    #[test]
+    fn box_selection_clips_sloped_surfaces_and_includes_touching_edges() {
+        let mesh = NavMesh::new(
+            vec![
+                [0., 0., 0.],
+                [1., 0., 0.],
+                [2., 1., 0.],
+                [0., 0., 1.],
+                [1., 0., 1.],
+                [2., 1., 1.],
+            ],
+            vec![vec![0, 1, 4, 3], vec![1, 2, 5, 4]],
+        )
+        .unwrap();
+        assert!(mesh
+            .polygons_in_box([1.1, 0.8, 0.3], [1.2, 0.9, 0.4])
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            mesh.polygons_in_box([1.7, 0.7, 0.3], [1.9, 0.9, 0.4])
+                .unwrap(),
+            BTreeSet::from([1])
+        );
+        assert_eq!(
+            mesh.polygons_in_box([2., 1., 1.], [2., 1., 1.]).unwrap(),
+            BTreeSet::from([1])
+        );
+        assert!(mesh
+            .polygons_in_box([f32::NAN, 0., 0.], [1., 1., 1.])
+            .is_err());
     }
 
     #[test]

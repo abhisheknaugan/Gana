@@ -25,9 +25,19 @@ fn write_new(mesh: &NavMesh, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn print_selection(mesh: &NavMesh, selected: std::collections::BTreeSet<usize>) {
+    println!("Selected {} polygons", selected.len());
+    for polygon in selected {
+        println!(
+            "Polygon {polygon}: area {}",
+            mesh.polygon_area(polygon).unwrap()
+        );
+    }
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let usage = "Usage: gana_nav_areas inspect INPUT | assign INPUT NEW_OUTPUT POLYGON AREA [POLYGON AREA ...] | box INPUT NEW_OUTPUT AREA MIN_X MIN_Y MIN_Z MAX_X MAX_Y MAX_Z | slope INPUT NEW_OUTPUT AREA MIN_DEG MAX_DEG";
+    let usage = "Usage: gana_nav_areas inspect INPUT | assign INPUT NEW_OUTPUT POLYGON AREA [POLYGON AREA ...] | box INPUT NEW_OUTPUT AREA MIN_X MIN_Y MIN_Z MAX_X MAX_Y MAX_Z | slope INPUT NEW_OUTPUT AREA MIN_DEG MAX_DEG | inspect-box INPUT MIN_X MIN_Y MIN_Z MAX_X MAX_Y MAX_Z | inspect-slope INPUT MIN_DEG MAX_DEG";
     let command = args.first().and_then(|s| s.to_str()).ok_or(usage)?;
     match command {
         "inspect" if args.len() == 2 => {
@@ -75,6 +85,19 @@ fn run() -> Result<(), String> {
                 mesh.assign_areas_by_slope(parse(&args[4])?, parse(&args[5])?, parse(&args[3])?)?;
             write_new(&mesh, Path::new(&args[2]))?;
             println!("Changed {count} polygon areas");
+        }
+        "inspect-box" if args.len() == 8 => {
+            let mesh = NavMesh::load(Path::new(&args[1]))?;
+            let min = [parse(&args[2])?, parse(&args[3])?, parse(&args[4])?];
+            let max = [parse(&args[5])?, parse(&args[6])?, parse(&args[7])?];
+            print_selection(&mesh, mesh.polygons_in_box(min, max)?);
+        }
+        "inspect-slope" if args.len() == 4 => {
+            let mesh = NavMesh::load(Path::new(&args[1]))?;
+            print_selection(
+                &mesh,
+                mesh.polygons_by_slope(parse(&args[2])?, parse(&args[3])?)?,
+            );
         }
         _ => return Err(usage.into()),
     }

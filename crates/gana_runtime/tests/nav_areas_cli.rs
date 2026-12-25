@@ -72,6 +72,27 @@ fn navigation_area_cli_validates_before_writing_and_never_overwrites() {
         .status
         .success());
     let boxed_mesh = NavMesh::load(&boxed).unwrap();
+    let preview = run()
+        .arg("inspect-box")
+        .arg(&input)
+        .args(["-0.1", "-0.1", "-0.1", "0.1", "0.1", "0.1"])
+        .output()
+        .unwrap();
+    assert!(preview.status.success());
+    assert!(String::from_utf8(preview.stdout)
+        .unwrap()
+        .contains("Selected 1 polygons"));
+    let preview = run()
+        .arg("inspect-slope")
+        .arg(&input)
+        .args(["0", "1"])
+        .output()
+        .unwrap();
+    assert!(preview.status.success());
+    assert!(String::from_utf8(preview.stdout)
+        .unwrap()
+        .contains("Selected 9 polygons"));
+    assert_eq!(std::fs::read(&input).unwrap(), original);
     assert_eq!(
         (0..boxed_mesh.polygons().count())
             .filter(|&p| boxed_mesh.polygon_area(p) == Some(5))
