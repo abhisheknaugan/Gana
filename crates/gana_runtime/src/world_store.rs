@@ -90,8 +90,20 @@ impl WorldCellStore {
         &self,
         cell: CellCoord,
     ) -> Result<Option<scene_io::BundleTerrainReader>, String> {
+        self.terrain_reader_cancellable(cell, &|| false)
+    }
+
+    pub(crate) fn terrain_reader_cancellable(
+        &self,
+        cell: CellCoord,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<scene_io::BundleTerrainReader>, String> {
+        if cancelled() {
+            return Err("World cell load cancelled".into());
+        }
         if self.is_bundle(cell)? {
-            scene_io::BundleTerrainReader::open(&self.bundle_path(cell)).map(Some)
+            scene_io::BundleTerrainReader::open_cancellable(&self.bundle_path(cell), cancelled)
+                .map(Some)
         } else {
             std::fs::metadata(self.path(cell)).map_err(|e| e.to_string())?;
             Ok(None)
@@ -131,10 +143,28 @@ impl WorldCellStore {
         cell: CellCoord,
         residency: &crate::BundleTerrainResidency,
     ) -> Result<Option<scene_io::BundleSceneLoad>, String> {
-        let Some(mut load) = self.bundle_load(cell)? else {
+        self.bundle_load_reusing_cancellable(cell, residency, &|| false)
+    }
+
+    pub(crate) fn bundle_load_reusing_cancellable(
+        &self,
+        cell: CellCoord,
+        residency: &crate::BundleTerrainResidency,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<scene_io::BundleSceneLoad>, String> {
+        if cancelled() {
+            return Err("World cell load cancelled".into());
+        }
+        if !self.is_bundle(cell)? {
+            std::fs::metadata(self.path(cell)).map_err(|e| e.to_string())?;
             return Ok(None);
-        };
+        }
+        let mut load =
+            scene_io::BundleSceneLoad::open_cancellable(&self.bundle_path(cell), cancelled)?;
         residency.stage_residents(&mut load)?;
+        if cancelled() {
+            return Err("World cell load cancelled".into());
+        }
         Ok(Some(load))
     }
 

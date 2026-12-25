@@ -165,7 +165,7 @@ impl WorldTerrainCache {
         // Field storage is shared on clone. Keep the old snapshot and LRU
         // position until the replacement scene has been validated successfully.
         let previous = self.cells.get(&cell).cloned();
-        let Some(reader) = store.terrain_reader(cell)? else {
+        let Some(reader) = store.terrain_reader_cancellable(cell, cancelled)? else {
             let result = store.load_with_size_cancellable(cell, cancelled)?;
             self.remove_cell(cell);
             self.order.retain(|key| *key != cell);
@@ -212,7 +212,7 @@ impl WorldTerrainCache {
                 .saturating_add(step.loaded_documents as u64);
         }
         let mut load = store
-            .bundle_load_reusing(cell, &residency)?
+            .bundle_load_reusing_cancellable(cell, &residency, cancelled)?
             .ok_or("World cell storage changed")?;
         loop {
             if cancelled() {
@@ -577,5 +577,46 @@ mod tests {
         assert_eq!(cache.stats().serialized_bytes, before.serialized_bytes);
         cache.load(&store, a, &|| false).unwrap();
         assert!(cache.stats().reused_documents >= 1);
+    }
+
+    #[test]
+    fn cancellation_at_each_cached_load_checkpoint_preserves_residency() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = Directory(std::env::temp_dir().join(format!(
+            "gana-world-cache-checkpoints-{}-{nonce}",
+            std::process::id()
+        )));
+        let store = WorldCellStore::create(&directory.0).unwrap();
+        let a = CellCoord { x: 0, z: 0 };
+        let b = CellCoord { x: 1, z: 0 };
+        store.save_bundle_new(a, &scene(0.)).unwrap();
+        store.save_bundle_new(b, &scene(1.)).unwrap();
+        let mut cancelled_steps = 0;
+        let mut completed = false;
+        for checkpoint in 1..128 {
+            let mut cache = WorldTerrainCache::new(u64::MAX).unwrap();
+            cache.load(&store, a, &|| false).unwrap();
+            let before = cache.stats();
+            let calls = std::cell::Cell::new(0);
+            let result = cache.load(&store, b, &|| {
+                calls.set(calls.get() + 1);
+                calls.get() >= checkpoint
+            });
+            if result.is_ok() {
+                completed = true;
+                break;
+            }
+            cancelled_steps += 1;
+            assert_eq!(cache.stats().resident_cells, before.resident_cells);
+            assert_eq!(cache.stats().serialized_bytes, before.serialized_bytes);
+            assert_eq!(cache.stats().reused_documents, before.reused_documents);
+            assert_eq!(cache.order, VecDeque::from([a]));
+            assert!(cache.cells.contains_key(&a));
+            assert!(!cache.cells.contains_key(&b));
+        }
+        assert!(completed && cancelled_steps >= 10);
     }
 }

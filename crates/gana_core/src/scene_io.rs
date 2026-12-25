@@ -251,8 +251,20 @@ impl VerifiedBundleTerrain {
 
 impl BundleTerrainReader {
     pub fn open(directory: &Path) -> Result<Self, String> {
-        let manifest = read_bundle_manifest(directory)?;
-        Self::from_manifest(directory, &manifest)
+        Self::open_cancellable(directory, &|| false)
+    }
+
+    /// Open a snapshot with cancellation checks during manifest reads.
+    pub fn open_cancellable(
+        directory: &Path,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, String> {
+        let manifest = read_bundle_manifest_cancellable(directory, cancelled)?;
+        let reader = Self::from_manifest(directory, &manifest)?;
+        if cancelled() {
+            return Err("Bundle terrain loading cancelled".into());
+        }
+        Ok(reader)
     }
 
     fn from_manifest(directory: &Path, manifest: &str) -> Result<Self, String> {
