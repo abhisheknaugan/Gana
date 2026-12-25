@@ -247,7 +247,7 @@ fn check_cycles(
             return Ok(());
         }
         if !active.insert(id) {
-            return Err("Graph contains a cycle".into());
+            return Err(format!("Graph contains a cycle at node {id}"));
         }
         if let Some(next) = edges.get(&id) {
             for &n in next {
@@ -434,9 +434,13 @@ impl Graph {
         }
         let mut nodes = BTreeMap::new();
         for node in &self.nodes {
-            if node.id == 0
-                || nodes.insert(node.id, node.kind).is_some()
-                || matches!(node.kind, NodeKind::Number(v) if !v.is_finite())
+            if node.id == 0 {
+                return Err("Graph node ID must be nonzero".into());
+            }
+            if nodes.insert(node.id, node.kind).is_some() {
+                return Err(format!("Duplicate graph node {}", node.id));
+            }
+            if matches!(node.kind, NodeKind::Number(v) if !v.is_finite())
                 || matches!(
                     node.kind,
                     NodeKind::EveryTicks(0)
@@ -449,7 +453,7 @@ impl Graph {
                 )
                 || matches!(node.kind, NodeKind::GetNumber(s) | NodeKind::SetNumber(s) if s as usize >= GRAPH_VARIABLES)
             {
-                return Err("Invalid graph node".into());
+                return Err(format!("Invalid graph node {}: {:?}", node.id, node.kind));
             }
         }
         let (mut exec, mut data) = (BTreeMap::new(), BTreeMap::new());
@@ -458,27 +462,41 @@ impl Graph {
             BTreeMap::<u32, Vec<u32>>::new(),
         );
         for link in &self.exec {
-            let from = *nodes.get(&link.from).ok_or("Missing execution source")?;
-            let to = *nodes.get(&link.to).ok_or("Missing execution target")?;
+            let from = *nodes
+                .get(&link.from)
+                .ok_or_else(|| format!("Missing execution source {}", link.from))?;
+            let to = *nodes
+                .get(&link.to)
+                .ok_or_else(|| format!("Missing execution target {}", link.to))?;
             if !from.has_port(link.port)
                 || !to.accepts_exec()
                 || exec.insert((link.from, link.port), link.to).is_some()
             {
-                return Err("Invalid or duplicate execution connection".into());
+                return Err(format!(
+                    "Invalid or duplicate execution connection {} {:?} -> {}",
+                    link.from, link.port, link.to
+                ));
             }
             exec_edges.entry(link.from).or_default().push(link.to);
         }
         for link in &self.data {
-            let from = nodes.get(&link.from).ok_or("Missing data source")?;
-            let to = nodes.get(&link.to).ok_or("Missing data target")?;
+            let from = nodes
+                .get(&link.from)
+                .ok_or_else(|| format!("Missing data source {}", link.from))?;
+            let to = nodes
+                .get(&link.to)
+                .ok_or_else(|| format!("Missing data target {}", link.to))?;
             let expected = to
                 .inputs()
                 .get(link.input as usize)
-                .ok_or("Invalid data input")?;
+                .ok_or_else(|| format!("Invalid data input {} on node {}", link.input, link.to))?;
             if from.output() != Some(*expected)
                 || data.insert((link.to, link.input), link.from).is_some()
             {
-                return Err("Incompatible or duplicate data connection".into());
+                return Err(format!(
+                    "Incompatible or duplicate data connection {} -> {} input {}",
+                    link.from, link.to, link.input
+                ));
             }
             data_edges.entry(link.to).or_default().push(link.from);
         }
@@ -489,8 +507,8 @@ impl Graph {
                 }
             }
         }
-        check_cycles(&exec_edges, &nodes)?;
-        check_cycles(&data_edges, &nodes)?;
+        check_cycles(&exec_edges, &nodes).map_err(|error| format!("Execution links: {error}"))?;
+        check_cycles(&data_edges, &nodes).map_err(|error| format!("Data links: {error}"))?;
         Ok(Program { nodes, exec, data })
     }
 }
@@ -602,6 +620,47 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compile_errors_identify_nodes_and_connection_ports() {
+        let mut graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 10,
+                    kind: NodeKind::Start,
+                },
+                GraphNode {
+                    id: 20,
+                    kind: NodeKind::Emit(1),
+                },
+            ],
+            exec: vec![ExecLink {
+                from: 10,
+                port: ExecPort::Next,
+                to: 99,
+            }],
+            data: vec![],
+        };
+        assert!(graph.compile().err().unwrap().contains("99"));
+        graph.exec[0].to = 20;
+        graph.exec.push(ExecLink {
+            from: 20,
+            port: ExecPort::Next,
+            to: 20,
+        });
+        let error = graph.compile().err().unwrap();
+        assert!(error.contains("20") && error.contains("Execution links"));
+        graph.exec.pop();
+        graph.nodes.push(GraphNode {
+            id: 20,
+            kind: NodeKind::Tick,
+        });
+        assert!(graph
+            .compile()
+            .err()
+            .unwrap()
+            .contains("Duplicate graph node 20"));
+    }
 
     #[test]
     fn authored_resource_validation_checks_ui_and_locale() {
