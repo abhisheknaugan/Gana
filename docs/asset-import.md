@@ -212,3 +212,51 @@ The ignored `benchmark_terrain_seam_inspection_and_stroke` test measures
 split into 16 tiles. The stroke timing includes mesh regeneration. Run it with
 `cargo test -p gana_core --lib --release benchmark_terrain_seam_inspection_and_stroke -- --ignored --nocapture`.
 No timing baseline has been recorded yet.
+
+## Offline terrain bundle checks
+
+The Python tools can inspect existing version 54 bundles without building the
+engine or modifying the bundle. Run:
+
+```text
+python tools/check_terrain_bundle.py bundle --seams --require-rectangle --max-findings 20
+python tools/check_terrain_bundle.py bundle --seams --object 1 --object 2 --json
+python tools/compare_terrain_bundles.py before_bundle after_bundle --fail-on-change
+python tools/check_terrain_suite.py terrain-suite.json
+```
+
+The audit checks referenced document fingerprints, identities, dimensions and
+size budgets. It reports retained document sizes. Seam inspection checks
+height samples on aligned, unparented, unit-scale objects at Y=0. It reports
+edge-connected groups and missing grid cells in the selection's bounding
+rectangle. A single tile has no shared samples. Normal and paint continuity
+are outside this check. The tools do not validate complete meshes, material
+data or runtime behavior. Use the engine's bundle loader for full validation.
+
+The comparison tracks terrain document revisions and object placement changes
+by scene-local ID. It does not compare unrelated scene properties. The
+`--fail-on-change` option exits with status 1 for a terrain revision or
+placement change. An invalid input exits with status 2.
+
+An example suite file beside the bundle directories is:
+
+```json
+{
+  "bundles": [
+    {
+      "name": "ridge",
+      "path": "ridge_bundle",
+      "seams": true,
+      "require_rectangle": true,
+      "max_referenced_bytes": 10485760,
+      "max_retained_bytes": 0
+    }
+  ]
+}
+```
+
+Paths are relative to the suite file and must stay inside its directory.
+Optional `objects` selects terrain object IDs when `seams` is enabled.
+The suite exits with status 1 for failed checks and 2 for invalid configuration.
+The single-bundle checker exits with status 1 for mismatched seams or a
+requested rectangle with gaps, and 2 for invalid input.

@@ -2489,6 +2489,11 @@
         "name": "Terrain sculpting",
         "checks": [
             {
+              "name": "Audit terrain bundle seams and declared acceptance limits offline",
+              "status": "done",
+              "evidence": "tools/test_check_terrain_suite.py#test_checks_all_bundles_and_byte_limits"
+            },
+            {
               "name": "Inspect and repair shared terrain height samples atomically",
               "status": "done",
               "evidence": "crates/gana_core/src/terrain_seams.rs#stitches_shared_edges_and_corners_without_changing_other_instances"

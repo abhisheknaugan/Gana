@@ -83,5 +83,27 @@ cargo run -p gana_runtime --bin gana_terrain_seams -- check input_bundle 1 2</co
 <p>Apply a world-space brush to an aligned selection in a new bundle:</p>
 <pre><code>cargo run -p gana_runtime --bin gana_terrain_seams -- sculpt repaired_bundle edited_bundle smooth 0 0 5 0.5 1 2</code></pre>
 <p>Modes are <code>raise</code>, <code>lower</code>, <code>smooth</code> and <code>flatten</code>. Coordinates are X and Z. Smooth and flatten strength is between 0 and 1. Flatten samples the height at the brush center. Each output directory must be new. Replaced assets remain in the bundle for reference safety, so repeated edits can reach the terrain asset limit. The core API offers explicit cleanup with protected mesh IDs. These commands do not repair normal or paint discontinuities.</p>
-<p>The ignored <code>benchmark_terrain_seam_inspection_and_stroke</code> test measures 100 inspections and one smooth stroke on a synthetic 257 by 257 heightmap split into 16 tiles. The stroke timing includes mesh regeneration. Run it with <code>cargo test -p gana_core --lib --release benchmark_terrain_seam_inspection_and_stroke -- --ignored --nocapture</code>. No timing baseline has been recorded yet.</p></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"><a href="#wavefront-obj">Wavefront OBJ</a><a href="#supported-geometry">Supported geometry</a><a href="#current-limits">Current limits</a><a href="#local-conversion-cache">Local conversion cache</a><a href="#checks">Checks</a><a href="#mesh-levels-of-detail">Mesh levels of detail</a><a href="#tiled-heightmap-import">Tiled heightmap import</a><a href="#terrain-seam-inspection-and-editing">Terrain seam inspection and editing</a></nav></aside></div>
+<p>The ignored <code>benchmark_terrain_seam_inspection_and_stroke</code> test measures 100 inspections and one smooth stroke on a synthetic 257 by 257 heightmap split into 16 tiles. The stroke timing includes mesh regeneration. Run it with <code>cargo test -p gana_core --lib --release benchmark_terrain_seam_inspection_and_stroke -- --ignored --nocapture</code>. No timing baseline has been recorded yet.</p>
+<h2 id="offline-terrain-bundle-checks">Offline terrain bundle checks</h2>
+<p>The Python tools can inspect existing version 54 bundles without building the engine or modifying the bundle. Run:</p>
+<pre><code>python tools/check_terrain_bundle.py bundle --seams --require-rectangle --max-findings 20
+python tools/check_terrain_bundle.py bundle --seams --object 1 --object 2 --json
+python tools/compare_terrain_bundles.py before_bundle after_bundle --fail-on-change
+python tools/check_terrain_suite.py terrain-suite.json</code></pre>
+<p>The audit checks referenced document fingerprints, identities, dimensions and size budgets. It reports retained document sizes. Seam inspection checks height samples on aligned, unparented, unit-scale objects at Y=0. It reports edge-connected groups and missing grid cells in the selection&#x27;s bounding rectangle. A single tile has no shared samples. Normal and paint continuity are outside this check. The tools do not validate complete meshes, material data or runtime behavior. Use the engine&#x27;s bundle loader for full validation.</p>
+<p>The comparison tracks terrain document revisions and object placement changes by scene-local ID. It does not compare unrelated scene properties. The <code>--fail-on-change</code> option exits with status 1 for a terrain revision or placement change. An invalid input exits with status 2.</p>
+<p>An example suite file beside the bundle directories is:</p>
+<pre><code>{
+  &quot;bundles&quot;: [
+    {
+      &quot;name&quot;: &quot;ridge&quot;,
+      &quot;path&quot;: &quot;ridge_bundle&quot;,
+      &quot;seams&quot;: true,
+      &quot;require_rectangle&quot;: true,
+      &quot;max_referenced_bytes&quot;: 10485760,
+      &quot;max_retained_bytes&quot;: 0
+    }
+  ]
+}</code></pre>
+<p>Paths are relative to the suite file and must stay inside its directory. Optional <code>objects</code> selects terrain object IDs when <code>seams</code> is enabled. The suite exits with status 1 for failed checks and 2 for invalid configuration. The single-bundle checker exits with status 1 for mismatched seams or a requested rectangle with gaps, and 2 for invalid input.</p></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"><a href="#wavefront-obj">Wavefront OBJ</a><a href="#supported-geometry">Supported geometry</a><a href="#current-limits">Current limits</a><a href="#local-conversion-cache">Local conversion cache</a><a href="#checks">Checks</a><a href="#mesh-levels-of-detail">Mesh levels of detail</a><a href="#tiled-heightmap-import">Tiled heightmap import</a><a href="#terrain-seam-inspection-and-editing">Terrain seam inspection and editing</a><a href="#offline-terrain-bundle-checks">Offline terrain bundle checks</a></nav></aside></div>
 <footer>Gana · Open-source game engine</footer></body></html>

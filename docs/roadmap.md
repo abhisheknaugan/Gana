@@ -823,3 +823,8 @@ with a single heightfield and check atomic repair. The new headless seam
 command has an integration test awaiting Windows toolchain verification.
 Cross-tile normal continuity and editor controls for these operations remain
 open.
+
+Read-only Python checks can audit terrain document fingerprints, report seam
+locations and coverage gaps, compare terrain revisions and placements, and
+run declared bundle checks against byte budgets. Full mesh validation and
+runtime acceptance still require the engine.
