@@ -827,7 +827,8 @@ read-only previews against a play session. Editor debugger controls and broader
 production debugging remain open.
 
 Structured step traces report inputs, control flow and emitted signals. The
-headless inspector can stop after a specified number of steps.
+headless inspector can stop after a specified number of steps and trace start,
+interaction, UI and cinematic marker events.
 
 Use `gana_graph_inspect SCENE_OR_BUNDLE --trace-tick N --break NODE` to
 inspect a simulated tick. Tick replay is limited to 10,000 ticks and starts

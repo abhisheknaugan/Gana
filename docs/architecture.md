@@ -2464,6 +2464,9 @@ It records the node kind, evaluated inputs, next node, emitted signal and tick.
 Failed steps invalidate the session. The headless graph inspector prints this
 information and accepts `--max-steps N` from 1 through 1024 with `--trace-tick`.
 Stopping at a breakpoint or step limit discards the staged event state.
+`--trace-event` can inspect `start`, `interact`, `object:ID`, `ui:ID` or
+`marker:ID`. Non-start events begin after the start event in a fresh state.
+Event tracing and tick tracing are mutually exclusive.
 
 An ignored synthetic Windows debug test loaded 12 cells sharing one 33 by 33
 field in 59.7 ms with independent caches and 39.0 ms with a shared cache on one

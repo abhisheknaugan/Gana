@@ -5809,6 +5809,11 @@
             "evidence": "crates/gana_runtime/src/navigation.rs#slope_area_assignment_preserves_unmatched_polygons"
           },
           {
+            "name": "Trace named interaction, UI and cinematic graph events",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/bin/gana_graph_inspect.rs#trace_named_events_select_only_matching_roots"
+          },
+          {
             "name": "Report graph step inputs, control flow and emitted signals",
             "status": "done",
             "evidence": "crates/gana_runtime/src/graph_debug.rs#traced_branch_reports_the_taken_edge"

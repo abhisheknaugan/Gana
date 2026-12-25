@@ -388,7 +388,7 @@
 <p>Navigation meshes, obstacle sets, live agents, crowds and navigation behavior hosts support explicit origin-frame rebinding. Runtime-wide automatic rebasing remains open.</p>
 <p>Visual graph inspection reports reachable and unused nodes and numeric slot usage. Scene behavior bundle validation checks authored resource references. The read-only <code>gana_graph_inspect SCENE_OR_BUNDLE [BEHAVIOR_BUNDLE]</code> command reports this information and optional advisory binding findings. Full runtime debugging and reusable functions remain open.</p>
 <p>The graph executor supports staged stepping and bounded breakpoints, including read-only previews against a play session. Editor debugger controls and broader production debugging remain open.</p>
-<p>Structured step traces report inputs, control flow and emitted signals. The headless inspector can stop after a specified number of steps.</p>
+<p>Structured step traces report inputs, control flow and emitted signals. The headless inspector can stop after a specified number of steps and trace start, interaction, UI and cinematic marker events.</p>
 <p>Use <code>gana_graph_inspect SCENE_OR_BUNDLE --trace-tick N --break NODE</code> to inspect a simulated tick. Tick replay is limited to 10,000 ticks and starts from default graph state. The optional behavior bundle reports binding findings.</p>
 <p>Tiled PGM and grayscale PNG heightmaps can be imported into a new bundle with <code>gana_terrain_import</code>. Shared edge heights and positions are preserved. The single-field editor dialog retains its current limits. World partition generation remains open.</p>
 <p>The headless <code>gana_terrain_join</code> command exports aligned terrain objects to a 16-bit PGM and rejects gaps or inconsistent seams.</p>
