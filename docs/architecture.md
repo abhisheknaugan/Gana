@@ -2269,8 +2269,8 @@ the default. Query filters can exclude an area or apply a cost multiplier
 that combines with the polygon multiplier. Area assignments survive origin
 shifts and are stored in `gana-nav 2` files. Untagged meshes retain the
 `gana-nav 1` format. Areas can also be assigned using a world-space box or
-polygon slope. Box intersections include touching boundaries and account for
-height conservatively using the polygon's height range. Slope uses the maximum inclination of the polygon's triangle fan,
+polygon slope. Box selection clips each polygon's triangle fan against the
+six box planes and includes touching boundaries. Slope uses the maximum inclination of the polygon's triangle fan,
 measured from horizontal. Unmatched polygons remain unchanged. These rules
 require caller-selected areas and thresholds. Automatic semantic classification
 remains open.
@@ -2283,7 +2283,12 @@ cargo run -p gana_runtime --bin gana_nav_areas -- inspect input.nav
 cargo run -p gana_runtime --bin gana_nav_areas -- assign input.nav new.nav 2 7 3 1
 cargo run -p gana_runtime --bin gana_nav_areas -- box input.nav boxed.nav 7 0 -1 0 10 2 10
 cargo run -p gana_runtime --bin gana_nav_areas -- slope input.nav sloped.nav 3 30 60
+cargo run -p gana_runtime --bin gana_nav_areas -- inspect-box input.nav 0 -1 0 10 2 10
+cargo run -p gana_runtime --bin gana_nav_areas -- inspect-slope input.nav 30 60
 ```
+
+The inspect commands report selected polygon IDs and their current areas without
+writing a file. Assignment commands use the same selectors.
 
 The runtime indexes nondefault areas for sparse exclusions. A synthetic debug
 test with 10,000 polygons and 100 filters measured 11.0 ms for full scans and

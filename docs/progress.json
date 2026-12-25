@@ -5784,6 +5784,11 @@
             "evidence": "crates/gana_runtime/src/navigation_crowd.rs#crowd_area_filters_replan_only_selected_members"
           },
           {
+            "name": "Clip navigation polygons against world-space selection boxes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation.rs#box_selection_clips_sloped_surfaces_and_includes_touching_edges"
+          },
+          {
             "name": "Assign navigation areas inside world-space bounds",
             "status": "done",
             "evidence": "crates/gana_runtime/src/navigation.rs#box_area_assignment_is_bounded_and_atomic"
