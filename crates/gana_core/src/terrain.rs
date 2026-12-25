@@ -22,7 +22,7 @@ pub use chunks::{
 };
 pub use generation::TerrainNoise;
 pub use pgm::{TerrainHeightTile, TiledHeightmap};
-pub use seams::{TerrainSeamPolicy, TerrainSeamReport, TerrainStitchResult};
+pub use seams::{TerrainSculptResult, TerrainSeamPolicy, TerrainSeamReport, TerrainStitchResult};
 
 pub const MAX_TERRAIN_SIDE: usize = 257;
 pub const MAX_TERRAIN_LAYER_SIDE: u32 = 256;

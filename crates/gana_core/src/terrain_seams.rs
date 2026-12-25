@@ -2,6 +2,10 @@
 use super::HeightField;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "terrain_seam_sculpt.rs"]
+mod sculpt;
+pub use sculpt::TerrainSculptResult;
+
 /// How to resolve different heights at the same grid sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerrainSeamPolicy {
@@ -234,64 +238,92 @@ impl crate::Scene {
                 }
             }
         }
-        let mut next = self.clone();
-        let mut changed_objects = Vec::new();
-        let mut previous_meshes = BTreeSet::new();
-        for index in changed {
-            let id = tiles[index].id;
-            let object = next
-                .objects
-                .iter()
-                .position(|o| o.id == id)
-                .ok_or("Missing terrain object")?;
-            let old = next.objects[object].mesh.ok_or("Missing terrain mesh")?;
-            let field = fields[index].clone();
-            let asset = crate::MeshAsset::new("Stitched terrain".into(), field.to_mesh()?)?;
-            let mesh = asset.id;
-            if next
-                .terrains
-                .iter()
-                .any(|t| t.mesh == mesh && t.field != field)
-            {
-                return Err("Stitched terrain conflicts with an existing asset".into());
-            }
-            if next.terrain(mesh).is_none() {
-                next.terrains.push(crate::TerrainAsset { mesh, field });
-            }
-            next.add_asset(asset)?;
-            next.objects[object].mesh = Some(mesh);
-            changed_objects.push(id);
-            previous_meshes.insert(old);
-        }
-        let mut removed_meshes = Vec::new();
-        if let Some(protected) = cleanup {
-            for &mesh in &previous_meshes {
-                let used = protected.contains(&mesh)
-                    || next.objects.iter().any(|o| o.mesh == Some(mesh))
-                    || next.asset_sources.iter().any(|s| s.mesh == mesh)
-                    || next.vegetation_mesh_bindings.iter().any(|b| b.mesh == mesh)
-                    || next
-                        .lod_chains
-                        .iter()
-                        .any(|c| c.base == mesh || c.levels.iter().any(|l| l.mesh == mesh));
-                if !used {
-                    next.terrains.retain(|t| t.mesh != mesh);
-                    next.assets.retain(|a| a.id != mesh);
-                    removed_meshes.push(mesh);
-                }
-            }
-        }
-        if next.terrains.len() > super::MAX_TERRAINS {
-            return Err("Terrain asset limit reached; protect external references and remove unused terrain assets".into());
-        }
+        let (next, update) = install_fields(self, &tiles, &fields, changed, cleanup)?;
         *self = next;
         Ok(TerrainStitchResult {
             before,
+            changed_objects: update.changed_objects,
+            previous_meshes: update.previous_meshes,
+            removed_meshes: update.removed_meshes,
+        })
+    }
+}
+
+#[derive(Default)]
+struct TileUpdate {
+    changed_objects: Vec<u64>,
+    previous_meshes: Vec<u64>,
+    removed_meshes: Vec<u64>,
+}
+
+fn install_fields(
+    scene: &crate::Scene,
+    tiles: &[Tile<'_>],
+    fields: &[HeightField],
+    changed: BTreeSet<usize>,
+    cleanup: Option<&[u64]>,
+) -> Result<(crate::Scene, TileUpdate), String> {
+    if changed.is_empty() {
+        return Ok((scene.clone(), TileUpdate::default()));
+    }
+    let mut next = scene.clone();
+    let mut changed_objects = Vec::new();
+    let mut previous_meshes = BTreeSet::new();
+    for index in changed {
+        let id = tiles[index].id;
+        let object = next
+            .objects
+            .iter()
+            .position(|o| o.id == id)
+            .ok_or("Missing terrain object")?;
+        let old = next.objects[object].mesh.ok_or("Missing terrain mesh")?;
+        let field = fields[index].clone();
+        let asset = crate::MeshAsset::new("Edited terrain".into(), field.to_mesh()?)?;
+        let mesh = asset.id;
+        if next
+            .terrains
+            .iter()
+            .any(|t| t.mesh == mesh && t.field != field)
+        {
+            return Err("Stitched terrain conflicts with an existing asset".into());
+        }
+        if next.terrain(mesh).is_none() {
+            next.terrains.push(crate::TerrainAsset { mesh, field });
+        }
+        next.add_asset(asset)?;
+        next.objects[object].mesh = Some(mesh);
+        changed_objects.push(id);
+        previous_meshes.insert(old);
+    }
+    let mut removed_meshes = Vec::new();
+    if let Some(protected) = cleanup {
+        for &mesh in &previous_meshes {
+            let used = protected.contains(&mesh)
+                || next.objects.iter().any(|o| o.mesh == Some(mesh))
+                || next.asset_sources.iter().any(|s| s.mesh == mesh)
+                || next.vegetation_mesh_bindings.iter().any(|b| b.mesh == mesh)
+                || next
+                    .lod_chains
+                    .iter()
+                    .any(|c| c.base == mesh || c.levels.iter().any(|l| l.mesh == mesh));
+            if !used {
+                next.terrains.retain(|t| t.mesh != mesh);
+                next.assets.retain(|a| a.id != mesh);
+                removed_meshes.push(mesh);
+            }
+        }
+    }
+    if next.terrains.len() > super::MAX_TERRAINS {
+        return Err("Terrain asset limit reached; protect external references and remove unused terrain assets".into());
+    }
+    Ok((
+        next,
+        TileUpdate {
             changed_objects,
             previous_meshes: previous_meshes.into_iter().collect(),
             removed_meshes,
-        })
-    }
+        },
+    ))
 }
 
 #[cfg(test)]
