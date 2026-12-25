@@ -793,6 +793,10 @@ loads with a shared serialized-byte cache budget. Cache eviction does not
 unload installed scenes. Incremental installation of individual terrain
 documents remains open.
 
+The terrain cache reports estimated decoded field storage alongside serialized
+bytes. Its budget can be changed on the streaming worker before the next load,
+with least-recently-used eviction when the budget shrinks.
+
 A synthetic release benchmark compares ordinary bundle loads with terrain
 cache reuse. Scene decoding avoids repeating terrain validation when the
 terrain-mesh record already establishes the same identity.

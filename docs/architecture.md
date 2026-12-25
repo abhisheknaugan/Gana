@@ -2397,3 +2397,14 @@ local run. This measures lookup and signature work only. It excludes rendering
 and normal regeneration. Run the ignored
 `benchmark_seam_signature_with_many_unrelated_objects` runtime library test
 with `--ignored --nocapture` to repeat the comparison.
+
+### Terrain cache memory diagnostics and resizing
+
+`WorldTerrainCache` budgets serialized document bytes. Its statistics also
+estimate decoded height, paint and source-layer backing storage, counting shared
+allocations once across cached cells. This estimate excludes generated meshes,
+GPU resources, allocator overhead, temporary buffers and caller-owned scenes.
+`set_budget` evicts least-recently-used cached cells immediately when shrinking.
+`StreamedWorld::set_terrain_cache_budget` requests a change on the existing
+worker. The worker applies it before its next cell load. The reported budget
+reflects the last applied value. Loaded scenes remain owned by the world.

@@ -4204,6 +4204,21 @@
             "evidence": "crates/gana_runtime/src/world_terrain_cache.rs#cache_reuses_revisions_evicts_and_respects_cancellation"
           },
           {
+            "name": "Estimate shared decoded terrain field storage",
+            "status": "done",
+            "evidence": "crates/gana_core/src/memory.rs#terrain_field_estimate_deduplicates_shared_storage"
+          },
+          {
+            "name": "Resize the world terrain cache with least-recent eviction",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_terrain_cache.rs#resizing_evicts_least_recent_cells_without_changing_loaded_scenes"
+          },
+          {
+            "name": "Apply terrain cache budget changes on the streaming worker",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_store.rs#terrain_cell_bundles_stream_with_actual_serialized_budgets"
+          },
+          {
             "name": "Rebalance terrain residency after budget changes",
             "status": "done",
             "evidence": "crates/gana_runtime/src/terrain_residency.rs#budget_changes_reconsider_original_priority_without_losing_state_on_error"
