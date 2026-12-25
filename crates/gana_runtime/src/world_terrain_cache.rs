@@ -140,19 +140,28 @@ impl WorldTerrainCache {
             return Ok(result);
         };
         let ids: Vec<_> = reader.terrain_ids().collect();
+        let mut reused_documents = 0u64;
         let mut residency = if let Some(mut previous) = previous {
             previous.set_budget(self.budget)?;
             let refresh = previous.refresh(reader, &ids)?;
-            self.stats.reused_documents = self
-                .stats
-                .reused_documents
-                .saturating_add(refresh.reused_documents as u64);
+            reused_documents = refresh.reused_documents as u64;
             previous
         } else {
             let mut residency = BundleTerrainResidency::new(reader, self.budget)?;
             residency.request(&ids)?;
             residency
         };
+        // A document can be referenced by several cells. Reuse only revisions
+        // verified against the receiving snapshot, before issuing more reads.
+        for (other_cell, other) in &self.cells {
+            if residency.pending_documents().len() == 0 {
+                break;
+            }
+            if *other_cell != cell {
+                let reused = residency.reuse_from(other);
+                reused_documents = reused_documents.saturating_add(reused as u64);
+            }
+        }
         let status = residency.status();
         let required = status.resident_bytes + status.pending_bytes;
         while residency.status().pending_documents != 0 {
@@ -177,6 +186,7 @@ impl WorldTerrainCache {
         if cancelled() {
             return Err("World cell load cancelled".into());
         }
+        self.stats.reused_documents = self.stats.reused_documents.saturating_add(reused_documents);
         self.cells.remove(&cell);
         self.order.retain(|key| *key != cell);
         let candidate_fits = self.field_budget.is_none_or(|limit| {
@@ -233,6 +243,92 @@ mod tests {
             .add_terrain_asset("Ground".into(), TerrainAsset { mesh, field })
             .unwrap();
         scene
+    }
+
+    #[test]
+    fn shares_verified_documents_across_cells_but_rejects_changed_terrain() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = Directory(std::env::temp_dir().join(format!(
+            "gana-world-terrain-shared-{}-{nonce}",
+            std::process::id()
+        )));
+        let store = WorldCellStore::create(&directory.0).unwrap();
+        let a = CellCoord { x: 0, z: 0 };
+        let b = CellCoord { x: 1, z: 0 };
+        let c = CellCoord { x: 2, z: 0 };
+        let original = scene(0.);
+        let changed = scene(1.);
+        assert_ne!(changed.terrains[0].mesh, original.terrains[0].mesh);
+        store.save_bundle_new(a, &original).unwrap();
+        store.save_bundle_new(b, &original).unwrap();
+        store.save_bundle_new(c, &changed).unwrap();
+        let mut cache = WorldTerrainCache::new(u64::MAX).unwrap();
+        let first = cache.load(&store, a, &|| false).unwrap().0;
+        let before = cache.stats();
+        let checks = std::cell::Cell::new(0);
+        assert!(cache
+            .load(&store, b, &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= 2
+            })
+            .is_err());
+        assert_eq!(cache.stats().reused_documents, before.reused_documents);
+        assert_eq!(cache.stats().resident_cells, before.resident_cells);
+        let second = cache.load(&store, b, &|| false).unwrap().0;
+        assert!(first.terrains[0]
+            .field
+            .shares_storage(&second.terrains[0].field));
+        assert_eq!(cache.stats().documents_read, 1);
+        assert_eq!(cache.stats().reused_documents, 1);
+        assert_eq!(cache.stats().estimated_field_heap_bytes, 9 * 9 * 4);
+        assert_eq!(cache.load(&store, c, &|| false).unwrap().0, changed);
+        assert_eq!(cache.stats().documents_read, 2);
+    }
+
+    #[test]
+    #[ignore = "synthetic cross-cell terrain cache benchmark"]
+    fn benchmark_shared_terrain_revisions() {
+        use std::time::Instant;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = Directory(std::env::temp_dir().join(format!(
+            "gana-world-terrain-bench-{}-{nonce}",
+            std::process::id()
+        )));
+        let store = WorldCellStore::create(&directory.0).unwrap();
+        let field = HeightField::flat(33, 33, 1., 0.).unwrap();
+        let mesh = field.to_mesh().unwrap().content_id();
+        let mut scene = Scene::default();
+        scene
+            .add_terrain_asset("Ground".into(), TerrainAsset { mesh, field })
+            .unwrap();
+        let cells: Vec<_> = (0..12).map(|x| CellCoord { x, z: 0 }).collect();
+        for &cell in &cells {
+            store.save_bundle_new(cell, &scene).unwrap();
+        }
+        let start = Instant::now();
+        let mut cold_reads = 0;
+        for &cell in &cells {
+            let mut cache = WorldTerrainCache::new(u64::MAX).unwrap();
+            std::hint::black_box(cache.load(&store, cell, &|| false).unwrap());
+            cold_reads += cache.stats().documents_read;
+        }
+        let cold = start.elapsed();
+        let mut cache = WorldTerrainCache::new(u64::MAX).unwrap();
+        let start = Instant::now();
+        for &cell in &cells {
+            std::hint::black_box(cache.load(&store, cell, &|| false).unwrap());
+        }
+        let shared = start.elapsed();
+        assert_eq!(cold_reads, 12);
+        assert_eq!(cache.stats().documents_read, 1);
+        assert_eq!(cache.stats().reused_documents, 11);
+        eprintln!("12 cell loads, cold {cold:?} ({cold_reads} reads), shared {shared:?} (1 read)");
     }
 
     #[test]

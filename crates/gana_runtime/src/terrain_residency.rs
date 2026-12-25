@@ -1,6 +1,6 @@
 //! Incremental residency for immutable terrain documents in a scene bundle.
 use gana_core::{
-    scene_io::{BundleSceneLoad, BundleTerrainReader, VerifiedBundleTerrain},
+    scene_io::{BundleSceneLoad, BundleTerrainEntry, BundleTerrainReader, VerifiedBundleTerrain},
     TerrainAsset,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -39,6 +39,7 @@ pub struct TerrainResidencyStatus {
 #[derive(Clone)]
 pub struct BundleTerrainResidency {
     reader: BundleTerrainReader,
+    entries: BTreeMap<u64, BundleTerrainEntry>,
     sizes: BTreeMap<u64, u64>,
     resident: BTreeMap<u64, VerifiedBundleTerrain>,
     pending: VecDeque<u64>,
@@ -52,12 +53,14 @@ impl BundleTerrainResidency {
         if budget == 0 {
             return Err("Terrain residency budget must be nonzero".into());
         }
-        let sizes = reader
-            .entries()
+        let entries: BTreeMap<_, _> = reader.entries().map(|entry| (entry.mesh, entry)).collect();
+        let sizes = entries
+            .values()
             .map(|entry| (entry.mesh, entry.serialized_bytes))
             .collect();
         Ok(Self {
             reader,
+            entries,
             sizes,
             resident: BTreeMap::new(),
             pending: VecDeque::new(),
@@ -187,6 +190,26 @@ impl BundleTerrainResidency {
         self.resident
             .iter()
             .map(|(id, document)| (id, document.terrain()))
+    }
+
+    /// Reuse pending revisions already verified by another residency. Only
+    /// identical mesh, fingerprint and serialized size entries are accepted.
+    /// The receiving selection and its budget remain unchanged.
+    pub fn reuse_from(&mut self, other: &Self) -> usize {
+        let mut reused = 0;
+        self.pending.retain(|id| {
+            let Some(document) = other.resident.get(id) else {
+                return true;
+            };
+            if self.entries.get(id) != Some(&document.entry()) {
+                return true;
+            }
+            self.resident_bytes += self.sizes[id];
+            self.resident.insert(*id, document.clone());
+            reused += 1;
+            false
+        });
+        reused
     }
 
     /// Share resident revisions with a matching scene load. A mismatched
