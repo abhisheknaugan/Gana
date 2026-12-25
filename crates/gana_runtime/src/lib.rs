@@ -237,7 +237,7 @@ pub use multiplayer_server::{
 pub use multiplayer_world::{MultiplayerWorld, WorldStep};
 pub use navigation::{
     CrowdStep, NavAgent, NavAgentState, NavBuildSettings, NavCrowd, NavMesh, NavObstacle,
-    NavObstacles, NavPath, NavPoint, NavQueryFilter,
+    NavObstacles, NavPath, NavPoint, NavQueryFilter, NavReachability, NavReachable,
 };
 pub use navigation_behavior_host::NavigationBehaviorHost;
 pub use network_debug::NetworkStats;

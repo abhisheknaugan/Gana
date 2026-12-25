@@ -27,6 +27,21 @@ pub struct NavPath {
     pub points: Vec<Point>,
 }
 
+/// One polygon reached by a bounded navigation search.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavReachable {
+    pub polygon: usize,
+    pub cost: f32,
+}
+
+/// Reachable polygons ordered by cost, then polygon ID.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NavReachability {
+    pub polygons: Vec<NavReachable>,
+    /// True when the result limit omitted additional polygons within the cost budget.
+    pub truncated: bool,
+}
+
 /// Per-query polygon exclusions and traversal cost multipliers.
 /// Multipliers are at least one so the A* distance heuristic remains admissible.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -195,6 +210,24 @@ impl<'a> NavObstacles<'a> {
     ) -> Result<Option<NavPath>, String> {
         self.mesh
             .path_with_filter(start, end, max_snap, &self.blocked, filter)
+    }
+
+    pub fn reachable(
+        &self,
+        start: Point,
+        max_snap: f32,
+        max_cost: f32,
+        max_polygons: usize,
+        filter: &NavQueryFilter,
+    ) -> Result<Option<NavReachability>, String> {
+        self.mesh.reachable(
+            start,
+            max_snap,
+            max_cost,
+            max_polygons,
+            &self.blocked,
+            filter,
+        )
     }
 }
 
@@ -646,6 +679,83 @@ impl NavMesh {
         Ok(best)
     }
 
+    fn filtered_blocked<'b>(
+        &self,
+        blocked: &'b BTreeSet<usize>,
+        filter: &NavQueryFilter,
+    ) -> Result<Cow<'b, BTreeSet<usize>>, String> {
+        filter.validate(self.polygons.len())?;
+        Ok(if filter.excluded.is_empty() {
+            Cow::Borrowed(blocked)
+        } else {
+            Cow::Owned(blocked.union(&filter.excluded).copied().collect())
+        })
+    }
+
+    /// Find polygons within a traversal-cost budget using the same edge costs as paths.
+    /// Returns None when the start cannot be snapped to an eligible surface.
+    pub fn reachable(
+        &self,
+        start: Point,
+        max_snap: f32,
+        max_cost: f32,
+        max_polygons: usize,
+        blocked: &BTreeSet<usize>,
+        filter: &NavQueryFilter,
+    ) -> Result<Option<NavReachability>, String> {
+        if !max_cost.is_finite() || max_cost < 0. || max_polygons == 0 {
+            return Err("Invalid navigation reachability budget".into());
+        }
+        let blocked = self.filtered_blocked(blocked, filter)?;
+        let Some(start) = self.nearest(start, max_snap, &blocked)? else {
+            return Ok(None);
+        };
+        let mut costs = vec![f32::INFINITY; self.polygons.len()];
+        let mut open = BinaryHeap::new();
+        costs[start.polygon] = 0.;
+        open.push(Open {
+            polygon: start.polygon,
+            cost: 0.,
+            score: 0.,
+        });
+        let mut polygons = Vec::new();
+        let mut truncated = false;
+        while let Some(current) = open.pop() {
+            if current.cost > costs[current.polygon] {
+                continue;
+            }
+            if polygons.len() == max_polygons {
+                truncated = true;
+                break;
+            }
+            polygons.push(NavReachable {
+                polygon: current.polygon,
+                cost: current.cost,
+            });
+            for &(neighbor, _) in &self.neighbors[current.polygon] {
+                if blocked.contains(&neighbor) {
+                    continue;
+                }
+                let cost = current.cost
+                    + distance(self.centers[current.polygon], self.centers[neighbor])
+                        * filter.cost(neighbor);
+                if cost <= max_cost && cost < costs[neighbor] {
+                    costs[neighbor] = cost;
+                    open.push(Open {
+                        polygon: neighbor,
+                        cost,
+                        score: cost,
+                    });
+                }
+            }
+        }
+        polygons.sort_by(|a, b| a.cost.total_cmp(&b.cost).then(a.polygon.cmp(&b.polygon)));
+        Ok(Some(NavReachability {
+            polygons,
+            truncated,
+        }))
+    }
+
     /// Find a polygon corridor with A* and place waypoints on shared portals.
     pub fn path(
         &self,
@@ -678,12 +788,7 @@ impl NavMesh {
         filter: Option<&NavQueryFilter>,
     ) -> Result<Option<NavPath>, String> {
         let blocked = if let Some(filter) = filter {
-            filter.validate(self.polygons.len())?;
-            if filter.excluded.is_empty() {
-                Cow::Borrowed(blocked)
-            } else {
-                Cow::Owned(blocked.union(&filter.excluded).copied().collect())
-            }
+            self.filtered_blocked(blocked, filter)?
         } else {
             Cow::Borrowed(blocked)
         };
@@ -832,6 +937,61 @@ mod tests {
                 .unwrap();
             assert!((p.position[1] - y).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn reachability_respects_costs_limits_and_dynamic_obstacles() {
+        let mesh = grid();
+        let mut obstacles = NavObstacles::new(&mesh);
+        let start = [0.5, 0., 1.5];
+        let mut filter = NavQueryFilter::default();
+        filter.set_cost(4, 100.).unwrap();
+        let reachable = obstacles
+            .reachable(start, 0.01, 1., 10, &filter)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            reachable
+                .polygons
+                .iter()
+                .map(|p| p.polygon)
+                .collect::<Vec<_>>(),
+            vec![3, 0, 6]
+        );
+        assert!(!reachable.truncated);
+        let limited = obstacles
+            .reachable(start, 0.01, 10., 2, &filter)
+            .unwrap()
+            .unwrap();
+        assert_eq!(limited.polygons.len(), 2);
+        assert!(limited.truncated);
+        obstacles
+            .set_box(
+                1,
+                NavObstacle::new([0.1, -0.1, 0.1], [0.9, 1., 0.9]).unwrap(),
+            )
+            .unwrap();
+        let reachable = obstacles
+            .reachable(start, 0.01, 1., 10, &filter)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            reachable
+                .polygons
+                .iter()
+                .map(|p| p.polygon)
+                .collect::<Vec<_>>(),
+            vec![3, 6]
+        );
+        assert!(obstacles
+            .reachable(start, 0.01, f32::NAN, 1, &filter)
+            .is_err());
+        assert!(obstacles.reachable(start, 0.01, 1., 0, &filter).is_err());
+        filter.set_excluded(3, true);
+        assert!(obstacles
+            .reachable(start, 0.01, 1., 10, &filter)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
