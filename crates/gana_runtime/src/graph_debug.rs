@@ -21,6 +21,44 @@ pub struct GraphDebugStep {
     pub next: Option<u32>,
     pub emitted: Option<u32>,
     pub tick: u64,
+    pub change: Option<GraphDebugChange>,
+}
+
+/// A value stored by an action. Visibility values are explicit overrides.
+#[derive(Debug, PartialEq)]
+pub enum GraphDebugValue {
+    Number(f32),
+    Visibility(Option<bool>),
+    Locale(Option<u64>),
+    Cinematic(bool),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct GraphDebugChange {
+    pub before: GraphDebugValue,
+    pub after: GraphDebugValue,
+}
+
+fn action_value(kind: NodeKind, state: &GraphState) -> Option<GraphDebugValue> {
+    match kind {
+        NodeKind::SetNumber(slot) => state.number(slot).map(GraphDebugValue::Number),
+        NodeKind::SetVisible(id) => Some(GraphDebugValue::Visibility(
+            state.visibility.get(&id).copied(),
+        )),
+        NodeKind::SetUiVisible(id) => Some(GraphDebugValue::Visibility(
+            state.ui_visibility.get(&id).copied(),
+        )),
+        NodeKind::SetLocale(_) => Some(GraphDebugValue::Locale(state.locale_requested)),
+        NodeKind::PlaySceneCinematic => Some(GraphDebugValue::Cinematic(state.cinematic_requested)),
+        _ => None,
+    }
+}
+
+/// A read-only data probe, including errors local to this node.
+#[derive(Debug, PartialEq)]
+pub struct GraphDebugProbe {
+    pub node: u32,
+    pub value: Result<Value, String>,
 }
 
 /// A staged graph event. Inspect or step it without modifying the caller's state.
@@ -101,6 +139,42 @@ impl GraphDebugSession<'_> {
             .evaluate(node, &self.state, &mut BTreeMap::new())
     }
 
+    /// Probe several data nodes in order, sharing evaluated dependencies.
+    /// Individual invalid or failing probes are reported without changing the session.
+    pub fn inspect_values(&self, nodes: &[u32]) -> Result<Vec<GraphDebugProbe>, String> {
+        if self.failed {
+            return Err("Graph debug session failed".into());
+        }
+        if nodes.len() > super::MAX_GRAPH_NODES {
+            return Err("Too many graph probes".into());
+        }
+        let mut seen = BTreeSet::new();
+        if nodes.iter().any(|&node| !seen.insert(node)) {
+            return Err("Duplicate graph probe".into());
+        }
+        let mut cache = BTreeMap::new();
+        Ok(nodes
+            .iter()
+            .map(|&node| {
+                let result = if self
+                    .program
+                    .nodes
+                    .get(&node)
+                    .and_then(|kind| kind.output())
+                    .is_none()
+                {
+                    Err(format!("Graph node {node} has no data output"))
+                } else {
+                    self.program.evaluate(node, &self.state, &mut cache)
+                };
+                GraphDebugProbe {
+                    node,
+                    value: result,
+                }
+            })
+            .collect())
+    }
+
     /// Evaluate the inputs of an authored node in port order. Values reflect
     /// the current staged state, so they can change after each step.
     pub fn inspect_inputs(&self, node: u32) -> Result<Vec<Value>, String> {
@@ -174,8 +248,13 @@ impl GraphDebugSession<'_> {
             }
         };
         let kind = self.program.nodes[&node];
+        let before = action_value(kind, &self.state);
         let signals_before = self.signals.len();
         self.step()?;
+        let change = before.and_then(|before| {
+            let after = action_value(kind, &self.state)?;
+            (before != after).then_some(GraphDebugChange { before, after })
+        });
         Ok(Some(GraphDebugStep {
             node,
             kind,
@@ -183,6 +262,7 @@ impl GraphDebugSession<'_> {
             next: self.next,
             emitted: self.signals.get(signals_before).copied(),
             tick: self.state.ticks,
+            change,
         }))
     }
 
@@ -415,6 +495,88 @@ mod tests {
     }
 
     #[test]
+    fn traced_actions_report_only_changed_values() {
+        let program = Graph {
+            nodes: [
+                NodeKind::Start,
+                NodeKind::Number(7.),
+                NodeKind::SetNumber(0),
+                NodeKind::SetNumber(0),
+                NodeKind::Bool(false),
+                NodeKind::SetVisible(10),
+                NodeKind::SetUiVisible(20),
+                NodeKind::SetLocale(30),
+                NodeKind::PlaySceneCinematic,
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| GraphNode {
+                id: i as u32 + 1,
+                kind,
+            })
+            .collect(),
+            exec: [(1, 3), (3, 4), (4, 6), (6, 7), (7, 8), (8, 9)]
+                .into_iter()
+                .map(|(from, to)| ExecLink {
+                    from,
+                    to,
+                    port: ExecPort::Next,
+                })
+                .collect(),
+            data: [(2, 3), (2, 4), (5, 6), (5, 7)]
+                .into_iter()
+                .map(|(from, to)| DataLink { from, to, input: 0 })
+                .collect(),
+        }
+        .compile()
+        .unwrap();
+        let state = GraphState::default();
+        let mut debug = program.debug_session(GraphEvent::Start, &state).unwrap();
+        assert!(debug.step_traced().unwrap().unwrap().change.is_none());
+        let changes: Vec<_> = (0..6)
+            .map(|_| debug.step_traced().unwrap().unwrap().change)
+            .collect();
+        assert_eq!(
+            changes[0],
+            Some(GraphDebugChange {
+                before: GraphDebugValue::Number(0.),
+                after: GraphDebugValue::Number(7.)
+            })
+        );
+        assert!(changes[1].is_none());
+        assert_eq!(
+            changes[2],
+            Some(GraphDebugChange {
+                before: GraphDebugValue::Visibility(None),
+                after: GraphDebugValue::Visibility(Some(false))
+            })
+        );
+        assert_eq!(
+            changes[3],
+            Some(GraphDebugChange {
+                before: GraphDebugValue::Visibility(None),
+                after: GraphDebugValue::Visibility(Some(false))
+            })
+        );
+        assert_eq!(
+            changes[4],
+            Some(GraphDebugChange {
+                before: GraphDebugValue::Locale(None),
+                after: GraphDebugValue::Locale(Some(30))
+            })
+        );
+        assert_eq!(
+            changes[5],
+            Some(GraphDebugChange {
+                before: GraphDebugValue::Cinematic(false),
+                after: GraphDebugValue::Cinematic(true)
+            })
+        );
+        assert_eq!(state, GraphState::default());
+        debug.finish().unwrap();
+    }
+
+    #[test]
     fn data_probes_read_staged_values_without_executing_actions() {
         let program = Graph {
             nodes: [
@@ -450,12 +612,21 @@ mod tests {
             .debug_session(GraphEvent::Start, &GraphState::default())
             .unwrap();
         assert_eq!(debug.inspect_value(4).unwrap(), Value::Number(0.0));
+        let probes = debug.inspect_values(&[4, 3, 2]).unwrap();
+        assert_eq!(probes[0].value, Ok(Value::Number(0.0)));
+        assert!(probes[1].value.is_err());
+        assert_eq!(probes[2].value, Ok(Value::Number(7.0)));
+        assert!(debug.inspect_values(&[4, 4]).is_err());
         assert_eq!(debug.inspect_inputs(5).unwrap(), vec![Value::Number(0.0)]);
         assert!(debug.inspect_value(3).is_err());
         assert!(debug.inspect_inputs(99).is_err());
         debug.step().unwrap();
         debug.step().unwrap();
         assert_eq!(debug.inspect_inputs(5).unwrap(), vec![Value::Number(7.0)]);
+        assert_eq!(
+            debug.inspect_values(&[4]).unwrap()[0].value,
+            Ok(Value::Number(7.0))
+        );
         assert_eq!(debug.state().number(1), Some(0.0));
         debug.step().unwrap();
         assert_eq!(debug.finish().unwrap().0.number(1), Some(7.0));

@@ -24,6 +24,7 @@ fn trace_tick(
     tick: u32,
     breakpoints: &BTreeSet<u32>,
     max_steps: usize,
+    watches: &BTreeSet<u32>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     if !(1..=10_000).contains(&tick) {
@@ -40,6 +41,7 @@ fn trace_tick(
         &state,
         breakpoints,
         max_steps,
+        watches,
         out,
     )
 }
@@ -50,6 +52,7 @@ fn trace_event(
     state: &GraphState,
     breakpoints: &BTreeSet<u32>,
     max_steps: usize,
+    watches: &BTreeSet<u32>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     if !(1..=1024).contains(&max_steps) {
@@ -67,11 +70,18 @@ fn trace_event(
             writeln!(out, "Stopped before breakpoint {node}").map_err(|e| e.to_string())?;
             return Ok(());
         }
+        if !watches.is_empty() {
+            let probes: Vec<_> = watches.iter().copied().collect();
+            for probe in debug.inspect_values(&probes)? {
+                writeln!(out, "Watch {}: {:?}", probe.node, probe.value)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
         let step = debug.step_traced()?.ok_or("Missing graph step")?;
         writeln!(
             out,
-            "Node {node}, {:?}, inputs {:?}, next {:?}, emitted {:?}",
-            step.kind, step.inputs, step.next, step.emitted
+            "Node {node}, {:?}, inputs {:?}, next {:?}, emitted {:?}, change {:?}",
+            step.kind, step.inputs, step.next, step.emitted, step.change
         )
         .map_err(|e| e.to_string())?;
         steps += 1;
@@ -108,7 +118,7 @@ fn parse_event(text: &str) -> Result<GraphEvent, String> {
 }
 
 fn run() -> Result<(), String> {
-    const USAGE: &str = "Usage: gana_graph_inspect SCENE_OR_BUNDLE [BEHAVIOR_BUNDLE] [--trace-tick N | --trace-event start|interact|object:ID|ui:ID|marker:ID] [--break NODE] [--max-steps N]";
+    const USAGE: &str = "Usage: gana_graph_inspect SCENE_OR_BUNDLE [BEHAVIOR_BUNDLE] [--trace-tick N | --trace-event start|interact|object:ID|ui:ID|marker:ID] [--break NODE] [--watch NODE] [--max-steps N]";
     let mut args = std::env::args_os().skip(1);
     let scene_path = args.next().ok_or(USAGE)?;
     let mut behavior_path = None;
@@ -116,6 +126,7 @@ fn run() -> Result<(), String> {
     let mut event = None;
     let mut max_steps = None;
     let mut breakpoints = BTreeSet::new();
+    let mut watches = BTreeSet::new();
     while let Some(arg) = args.next() {
         if arg == "--trace-tick" && tick.is_none() && event.is_none() {
             tick = Some(
@@ -137,6 +148,15 @@ fn run() -> Result<(), String> {
                     .filter(|n| (1..=1024).contains(n))
                     .ok_or(USAGE)?,
             );
+        } else if arg == "--watch" {
+            let node = args
+                .next()
+                .and_then(|n| n.to_str().and_then(|s| s.parse::<u32>().ok()))
+                .filter(|id| *id != 0)
+                .ok_or(USAGE)?;
+            if watches.len() >= gana_runtime::MAX_GRAPH_NODES || !watches.insert(node) {
+                return Err(USAGE.into());
+            }
         } else if arg == "--break" {
             let node = args
                 .next()
@@ -152,7 +172,10 @@ fn run() -> Result<(), String> {
             return Err(USAGE.into());
         }
     }
-    if tick.is_none() && event.is_none() && (!breakpoints.is_empty() || max_steps.is_some()) {
+    if tick.is_none()
+        && event.is_none()
+        && (!breakpoints.is_empty() || !watches.is_empty() || max_steps.is_some())
+    {
         return Err(USAGE.into());
     }
     let scene = read_scene(Path::new(&scene_path))?;
@@ -183,6 +206,7 @@ fn run() -> Result<(), String> {
             tick,
             &breakpoints,
             max_steps.unwrap_or(1024),
+            &watches,
             &mut std::io::stdout().lock(),
         )?;
     }
@@ -198,6 +222,7 @@ fn run() -> Result<(), String> {
             &state,
             &breakpoints,
             max_steps.unwrap_or(1024),
+            &watches,
             &mut std::io::stdout().lock(),
         )?;
     }
@@ -214,7 +239,60 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gana_runtime::{ExecLink, ExecPort, GraphNode, NodeKind};
+    use gana_runtime::{DataLink, ExecLink, ExecPort, GraphNode, NodeKind};
+
+    #[test]
+    fn watches_follow_staged_values_without_interrupting_execution() {
+        let program = Graph {
+            nodes: [
+                NodeKind::Start,
+                NodeKind::Number(7.),
+                NodeKind::SetNumber(0),
+                NodeKind::GetNumber(0),
+                NodeKind::Emit(9),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| GraphNode {
+                id: i as u32 + 1,
+                kind,
+            })
+            .collect(),
+            exec: [(1, 3), (3, 5)]
+                .into_iter()
+                .map(|(from, to)| ExecLink {
+                    from,
+                    to,
+                    port: ExecPort::Next,
+                })
+                .collect(),
+            data: vec![DataLink {
+                from: 2,
+                to: 3,
+                input: 0,
+            }],
+        }
+        .compile()
+        .unwrap();
+        let state = GraphState::default();
+        let mut output = Vec::new();
+        trace_event(
+            &program,
+            GraphEvent::Start,
+            &state,
+            &BTreeSet::new(),
+            10,
+            &BTreeSet::from([4, 99]),
+            &mut output,
+        )
+        .unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("Watch 4: Ok(Number(0.0))"));
+        assert!(output.contains("Watch 4: Ok(Number(7.0))"));
+        assert!(output.contains("Watch 99: Err("));
+        assert!(output.contains("Completed event Start"));
+        assert_eq!(state.number(0), Some(0.));
+    }
 
     #[test]
     fn trace_named_events_select_only_matching_roots() {
@@ -271,6 +349,7 @@ mod tests {
             &GraphState::default(),
             &BTreeSet::new(),
             10,
+            &BTreeSet::new(),
             &mut output,
         )
         .unwrap();
@@ -302,17 +381,57 @@ mod tests {
         .compile()
         .unwrap();
         let mut output = Vec::new();
-        trace_tick(&graph, 2, &BTreeSet::from([2]), 1024, &mut output).unwrap();
+        trace_tick(
+            &graph,
+            2,
+            &BTreeSet::from([2]),
+            1024,
+            &BTreeSet::new(),
+            &mut output,
+        )
+        .unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("Stopped before breakpoint 2"));
         assert!(!output.contains("Completed"));
-        assert!(trace_tick(&graph, 0, &BTreeSet::new(), 1024, &mut Vec::new()).is_err());
-        trace_tick(&graph, 3, &BTreeSet::new(), 1024, &mut Vec::new()).unwrap();
+        assert!(trace_tick(
+            &graph,
+            0,
+            &BTreeSet::new(),
+            1024,
+            &BTreeSet::new(),
+            &mut Vec::new()
+        )
+        .is_err());
+        trace_tick(
+            &graph,
+            3,
+            &BTreeSet::new(),
+            1024,
+            &BTreeSet::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
         let mut limited = Vec::new();
-        trace_tick(&graph, 1, &BTreeSet::new(), 1, &mut limited).unwrap();
+        trace_tick(
+            &graph,
+            1,
+            &BTreeSet::new(),
+            1,
+            &BTreeSet::new(),
+            &mut limited,
+        )
+        .unwrap();
         let limited = String::from_utf8(limited).unwrap();
         assert!(limited.contains("Stopped at step limit 1, next node 2"));
         assert!(!limited.contains("Completed"));
-        assert!(trace_tick(&graph, 1, &BTreeSet::new(), 0, &mut Vec::new()).is_err());
+        assert!(trace_tick(
+            &graph,
+            1,
+            &BTreeSet::new(),
+            0,
+            &BTreeSet::new(),
+            &mut Vec::new()
+        )
+        .is_err());
     }
 }

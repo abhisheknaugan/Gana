@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, HashSet};
 
 #[path = "graph_debug.rs"]
 mod debug;
-pub use debug::{GraphDebugSession, GraphDebugStep, GraphDebugStop};
+pub use debug::{
+    GraphDebugChange, GraphDebugProbe, GraphDebugSession, GraphDebugStep, GraphDebugStop,
+    GraphDebugValue,
+};
 
 pub const MAX_GRAPH_NODES: usize = 256;
 pub const GRAPH_VARIABLES: usize = 64;
