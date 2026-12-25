@@ -2220,3 +2220,10 @@ The glTF accessor reader applies sparse overrides to a strided base or an
 initially zero-filled accessor. It validates index types, ordering, bounds,
 offset alignment and buffer lengths. Sparse data is expanded into a bounded
 packed buffer. Compressed buffer views remain unsupported.
+
+The glTF importer converts triangle strips and fans into triangle lists.
+Strip winding alternates, and repeated-index triangles are skipped for strips
+and fans. Accessors without buffer views are initialized to zero within the
+same allocation limit used for sparse expansion. OBJ texture coordinates may
+contain one or two components. An omitted V component defaults to zero before
+the importer's vertical coordinate conversion.

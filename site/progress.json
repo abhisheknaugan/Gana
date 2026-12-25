@@ -581,6 +581,11 @@
         "name": "Static Wavefront OBJ",
         "checks": [
           {
+            "name": "Import single-component OBJ texture coordinates",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#single_component_obj_uv_defaults_v_to_zero"
+          },
+          {
             "name": "Import concave polygons, normals and PNG materials",
             "status": "done",
             "evidence": "crates/gana_assets/src/obj.rs#imports_concave_textured_sample_with_relative_indices"
@@ -635,6 +640,16 @@
       {
         "name": "Static glTF and GLB",
         "checks": [
+          {
+            "name": "Import glTF triangle strips and fans",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#gltf_triangle_strips_and_fans_preserve_winding"
+          },
+          {
+            "name": "Initialize glTF accessors without buffer views",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#gltf_accessors_without_buffer_views_are_zero_initialized"
+          },
           {
             "name": "Import sparse glTF vertex positions",
             "status": "done",
