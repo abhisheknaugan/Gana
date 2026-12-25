@@ -107,6 +107,16 @@ class ReleasePolicyTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.policy(required_sha256=value)
 
+    def test_forbidden_directories_use_portable_matching(self):
+        (self.assets / "Source").mkdir()
+        (self.assets / "Source" / "mesh.obj").write_bytes(b"mesh")
+        candidate = self.root / "source.zip"
+        package(self.exe, self.assets, candidate, "windows")
+        result = check_policy(candidate, self.policy(forbidden_dirs=["assets/source"]))
+        self.assertIn("Forbidden file: assets/Source/mesh.obj", result["errors"])
+        with self.assertRaises(ValueError):
+            self.policy(forbidden_dirs=["assets/source", "assets/Source"])
+
 
 if __name__ == "__main__":
     unittest.main()

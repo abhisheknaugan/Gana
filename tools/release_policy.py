@@ -1,8 +1,13 @@
 """Validate optional release policies against verified Gana packages."""
 import json
 from pathlib import Path
+import unicodedata
 
 from package_game import safe_name, unique_object, valid_platform, verify
+
+
+def portable_key(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def load_policy(path: Path) -> dict:
@@ -32,7 +37,8 @@ def load_policy(path: Path) -> dict:
                 raise ValueError(f"Invalid policy path: {value}")
             if key == "required_files" and value in ("assets", "bin"):
                 raise ValueError(f"Expected a file path: {value}")
-        if len(set(values)) != len(values):
+        keys = [portable_key(value) for value in values] if key == "forbidden_dirs" else values
+        if len(set(keys)) != len(keys):
             raise ValueError(f"Duplicate {key} paths")
     hashes = policy.get("required_sha256", {})
     if not isinstance(hashes, dict):
@@ -73,7 +79,7 @@ def check_policy(package: Path, policy: dict, baseline: Path | None = None,
         if "max_file_bytes" in policy and record["size"] > policy["max_file_bytes"]:
             errors.append(f"File exceeds size limit: {name}")
         for directory in sorted(policy.get("forbidden_dirs", [])):
-            if name.startswith(directory + "/"):
+            if portable_key(name).startswith(portable_key(directory) + "/"):
                 errors.append(f"Forbidden file: {name}")
                 break
     growth = None
