@@ -155,7 +155,7 @@ pub fn model_fingerprint(path: &Path) -> Result<String, String> {
     let (files, version) = if extension.eq_ignore_ascii_case("obj") {
         (
             super::obj::snapshot_obj(&bytes, base)?,
-            "gana-obj-conversion-6",
+            "gana-obj-conversion-7",
         )
     } else if extension.eq_ignore_ascii_case("gltf") || extension.eq_ignore_ascii_case("glb") {
         let (doc, _) = source_document(&bytes, path)?;
@@ -210,7 +210,7 @@ pub fn import_model_snapshot(path: &Path) -> Result<(MeshAsset, String), String>
         .unwrap_or_default();
     if extension.eq_ignore_ascii_case("obj") {
         let files = super::obj::snapshot_obj(&bytes, base)?;
-        let fingerprint = key(&bytes, path, &files, "gana-obj-conversion-6").0;
+        let fingerprint = key(&bytes, path, &files, "gana-obj-conversion-7").0;
         let asset = super::obj::convert_obj_snapshot(path, &bytes, &files)?;
         Ok((asset, fingerprint))
     } else if extension.eq_ignore_ascii_case("gltf") || extension.eq_ignore_ascii_case("glb") {
@@ -272,7 +272,7 @@ pub fn import_obj_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, 
     let bytes = read_file(path, MAX_FILE)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let files = super::obj::snapshot_obj(&bytes, base)?;
-    let (key, dependencies) = key(&bytes, path, &files, "gana-obj-conversion-6");
+    let (key, dependencies) = key(&bytes, path, &files, "gana-obj-conversion-7");
     let product = cache_dir.join(&key[..2]).join(format!("{key}.gana-import"));
     let name = source_name(path);
     if let Some(asset) = read_product(&product, &key, &name) {

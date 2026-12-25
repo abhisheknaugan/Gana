@@ -71,6 +71,32 @@ fn relative(name: &str) -> Result<&Path, String> {
     Ok(path)
 }
 
+fn material_libraries(arg: &str) -> Result<Vec<&str>, String> {
+    let words: Vec<_> = arg.split_whitespace().take(4097).collect();
+    if words.len() > 4096 {
+        return Err("Too many OBJ dependencies".into());
+    }
+    // Preserve existing support for a single library whose filename contains spaces.
+    let names = if words.len() > 1
+        && words.iter().all(|name| {
+            Path::new(name)
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("mtl"))
+        }) {
+        words
+    } else {
+        vec![arg]
+    };
+    if names.len() > 4096 {
+        return Err("Too many OBJ dependencies".into());
+    }
+    for name in &names {
+        relative(name)?;
+    }
+    Ok(names)
+}
+
 /// Inspect the MTL files and diffuse maps declared by a Wavefront source.
 pub fn inspect_obj_dependencies(path: &Path) -> Result<Vec<DependencyInspection>, String> {
     let data = text(path, MAX_FILE)?;
@@ -80,8 +106,7 @@ pub fn inspect_obj_dependencies(path: &Path) -> Result<Vec<DependencyInspection>
         let (_, line) = line?;
         let (op, arg) = statement(&line);
         if op == "mtllib" {
-            relative(arg)?;
-            libraries.insert(arg.to_owned());
+            libraries.extend(material_libraries(arg)?.into_iter().map(str::to_owned));
             if libraries.len() > 4096 {
                 return Err("Too many OBJ dependencies".into());
             }
@@ -196,8 +221,7 @@ pub(super) fn snapshot_obj(bytes: &[u8], base: &Path) -> Result<BTreeMap<String,
         let (_, line) = line?;
         let (op, arg) = statement(&line);
         if op == "mtllib" {
-            relative(arg)?;
-            libraries.insert(arg.to_owned());
+            libraries.extend(material_libraries(arg)?.into_iter().map(str::to_owned));
             if libraries.len() > 4096 {
                 return Err("Too many OBJ dependencies".into());
             }
@@ -264,8 +288,7 @@ pub fn inspect_obj_compatibility(path: &Path) -> Result<Vec<ImportNotice>, Strin
         let location = format!("OBJ line {i}");
         match op {
             "mtllib" => {
-                relative(arg)?;
-                libraries.insert(arg.to_owned());
+                libraries.extend(material_libraries(arg)?.into_iter().map(str::to_owned));
                 if libraries.len() > 4096 {
                     return Err("Too many OBJ dependencies".into());
                 }
@@ -693,6 +716,7 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
     let mut slots = Vec::new();
     let mut corners = HashMap::new();
     let mut materials = ObjMaterials::new();
+    let mut loaded_libraries = std::collections::BTreeSet::new();
     let mut material = 0usize;
     let mut smoothing = None;
     let mut has_normals = false;
@@ -731,7 +755,16 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
                     }
                     normals.push(n.map(|x| x / len));
                 }
-                "mtllib" => materials.load(files, arg)?,
+                "mtllib" => {
+                    for library in material_libraries(arg)? {
+                        if loaded_libraries.insert(library.to_owned()) {
+                            if loaded_libraries.len() > 4096 {
+                                return Err("Too many OBJ dependencies".into());
+                            }
+                            materials.load(files, library)?;
+                        }
+                    }
+                }
                 "usemtl" => material = *materials.names.get(arg).ok_or("Unknown OBJ material")?,
                 "s" => {
                     smoothing = match arg {
@@ -881,6 +914,33 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn multiple_material_libraries_are_indexed_and_invalidate_cache() {
+        use super::super::{import_obj_cached, CacheState};
+        let dir = Temp::new();
+        let path = dir.write("mtllib first.mtl second.mtl\nmtllib first.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Second\nf 1 2 3\n");
+        std::fs::write(dir.0.join("first.mtl"), "newmtl First\nKd 1 0 0\n").unwrap();
+        let second = dir.0.join("second.mtl");
+        std::fs::write(&second, "newmtl Second\nKd 0 1 0\n").unwrap();
+        assert_eq!(inspect_obj_dependencies(&path).unwrap().len(), 2);
+        assert!(inspect_obj_compatibility(&path).unwrap().is_empty());
+        let cache = dir.0.join("cache");
+        let first = import_obj_cached(&path, &cache).unwrap();
+        assert_eq!(first.state, CacheState::Built);
+        assert_eq!(first.asset.mesh.materials()[2].base_color, [0., 1., 0., 1.]);
+        assert_eq!(
+            import_obj_cached(&path, &cache).unwrap().state,
+            CacheState::Hit
+        );
+        std::fs::write(&second, "newmtl Second\nKd 0 0 1\n").unwrap();
+        let changed = import_obj_cached(&path, &cache).unwrap();
+        assert_eq!(changed.state, CacheState::Built);
+        assert_eq!(
+            changed.asset.mesh.materials()[2].base_color,
+            [0., 0., 1., 1.]
+        );
     }
 
     #[test]
