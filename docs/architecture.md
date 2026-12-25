@@ -2182,7 +2182,9 @@ Run `gana_world_audit DIRECTORY --json --max-cell-bytes N` to decode exported
 cells individually and check ownership, catalog coverage, duplicate object IDs
 and serialized size. The budget is optional. Status 1 indicates cell errors
 and status 2 indicates invalid arguments or a world-open failure. The audit
-does not compare shared resource contents or exercise runtime behavior.
+can compare shared meshes, sources, LOD chains, terrain and audio with
+`--shared-resources`. This retains one copy of each unique resource for exact
+comparisons and increases memory use. Runtime behavior requires separate tests.
 
 `BundleTerrainResidency` selects immutable terrain documents in caller priority
 order under a serialized-byte budget. Its synchronous steps bound document count

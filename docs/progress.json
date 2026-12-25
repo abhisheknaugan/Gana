@@ -4874,6 +4874,11 @@
             "evidence": "crates/gana_runtime/src/world_audit.rs#audit_detects_duplicate_ids_and_changed_coverage"
           },
           {
+            "name": "Detect conflicting shared resources across world cells",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_audit.rs#optional_shared_resource_checks_detect_conflicting_meshes"
+          },
+          {
             "name": "Implement, test and document Persistent world changes",
             "status": "todo"
           }
