@@ -91,8 +91,18 @@ fn unfilter(raw: &[u8], row: usize, height: usize, stride: usize) -> Result<Vec<
     Ok(scan)
 }
 
-/// Decode PNG images into bounded RGBA8 storage.
-pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
+struct PngScan {
+    w: u32,
+    h: u32,
+    color: u8,
+    channels: usize,
+    depth: u8,
+    scan: Vec<u8>,
+    palette: Vec<u8>,
+    transparency: Vec<u8>,
+}
+
+fn decode_scan(bytes: &[u8]) -> Result<PngScan, String> {
     if bytes.len() > 8 * 1024 * 1024 {
         return Err("PNG file exceeds the 8 MB limit".into());
     }
@@ -313,6 +323,57 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
         }
         scan
     };
+    Ok(PngScan {
+        w,
+        h,
+        color,
+        channels,
+        depth,
+        scan,
+        palette,
+        transparency,
+    })
+}
+
+/// Convert grayscale PNG samples to binary PGM without reducing 16-bit precision.
+pub fn heightmap_pgm(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let png = decode_scan(bytes)?;
+    if png.color != 0 || !png.transparency.is_empty() {
+        return Err("Heightmap PNG must be grayscale without transparency".into());
+    }
+    if png.w < 2 || png.h < 2 {
+        return Err("Heightmap must be at least 2x2".into());
+    }
+    let max = (1u32 << png.depth) - 1;
+    let mut out = format!("P5\n{} {}\n{max}\n", png.w, png.h).into_bytes();
+    if png.depth >= 8 {
+        out.extend_from_slice(&png.scan);
+    } else {
+        let row = png.scan.len() / png.h as usize;
+        for pixels in png.scan.chunks_exact(row) {
+            for x in 0..png.w as usize {
+                let bit = x * usize::from(png.depth);
+                let shift = 8 - usize::from(png.depth) - bit % 8;
+                out.push((pixels[bit / 8] >> shift) & max as u8);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Decode PNG images into bounded RGBA8 storage.
+pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
+    let PngScan {
+        w,
+        h,
+        color,
+        channels,
+        depth,
+        scan,
+        palette,
+        transparency,
+    } = decode_scan(bytes)?;
+    let row = scan.len() / h as usize;
     let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
     if depth < 8 {
         let mask = (1u8 << depth) - 1;
@@ -417,6 +478,34 @@ mod tests {
         out.extend(kind);
         out.extend(data);
         out.extend(crc32(&out[start..]).to_be_bytes());
+    }
+
+    #[test]
+    fn grayscale_heightmaps_preserve_samples_and_reject_transparency() {
+        let make = |depth: u8, scan: &[u8], transparency: bool| {
+            let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+            chunk(
+                &mut image,
+                b"IHDR",
+                &[0, 0, 0, 2, 0, 0, 0, 2, depth, 0, 0, 0, 0],
+            );
+            if transparency {
+                chunk(&mut image, b"tRNS", &[0, 1]);
+            }
+            chunk(&mut image, b"IDAT", &compress_to_vec_zlib(scan, 6));
+            chunk(&mut image, b"IEND", &[]);
+            image
+        };
+        let image = make(16, &[0, 1, 0, 1, 1, 0, 0x80, 0, 0xff, 0xff], false);
+        let pgm = heightmap_pgm(&image).unwrap();
+        assert_eq!(&pgm[..13], b"P5\n2 2\n65535\n");
+        assert_eq!(&pgm[13..], &[1, 0, 1, 1, 0x80, 0, 0xff, 0xff]);
+        let field = gana_core::HeightField::decode_pgm(&pgm).unwrap();
+        assert!(field.heights()[1] > field.heights()[0]);
+        let packed = heightmap_pgm(&make(2, &[0, 0x10, 0, 0xe0], false)).unwrap();
+        assert_eq!(&packed, b"P5\n2 2\n3\n\x00\x01\x03\x02");
+        assert!(heightmap_pgm(&make(8, &[0, 1, 2, 0, 3, 4], true)).is_err());
+        assert!(heightmap_pgm(&encode(&Texture::new(2, 2, vec![0; 16]).unwrap())).is_err());
     }
     #[test]
     fn rejects_invalid_png_chunk_order_and_accepts_split_image_data() {

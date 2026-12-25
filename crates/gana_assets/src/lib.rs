@@ -51,6 +51,12 @@ pub fn encode_png_texture(texture: &Texture) -> Vec<u8> {
     png::encode(texture)
 }
 
+/// Convert a grayscale PNG to a binary PGM heightmap. The PNG decoder's
+/// 1024-pixel and 8 MiB limits apply. Sixteen-bit samples are preserved.
+pub fn png_heightmap_pgm(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    png::heightmap_pgm(bytes)
+}
+
 /// Import a bounded image for use as a terrain layer.
 pub fn import_terrain_texture(path: &Path) -> Result<Texture, String> {
     let texture = import_texture(path)?;
