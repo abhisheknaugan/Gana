@@ -841,10 +841,28 @@ unsafe fn mesh_to_hdr_smoke(
     println!("Runtime streamed terrain world smoke passed");
     // Draw a transparent foreground over the same terrain through the ordered path.
     let glass = terrain_scene.add_asset(MeshAsset::new(
-        "Smoke glass".into(),
+        "Smoke mixed surfaces".into(),
         Mesh::new(
-            vec![[-0.8, -0.8, -0.5], [0.8, -0.8, -0.5], [0., 0.8, -0.5]],
-            vec![[0, 1, 2]],
+            vec![
+                [-0.9, 0.4, -0.6],
+                [-0.5, 0.4, -0.6],
+                [-0.7, 0.9, -0.6],
+                [-0.8, -0.8, -0.5],
+                [0.8, -0.8, -0.5],
+                [0., 0.8, -0.5],
+            ],
+            vec![[0, 1, 2], [3, 4, 5]],
+        )?
+        .with_materials(
+            vec![
+                Material::default(),
+                Material {
+                    base_color: [1., 0., 0., 0.5],
+                    emissive: [1., 0., 0.],
+                    ..Default::default()
+                },
+            ],
+            vec![0, 1],
         )?,
     )?)?;
     terrain_scene.objects.push(SceneObject {
@@ -853,11 +871,7 @@ unsafe fn mesh_to_hdr_smoke(
         mesh: Some(glass),
         name: "Glass".into(),
         transform: Transform::default(),
-        material: Some(Material {
-            base_color: [1., 0., 0., 0.5],
-            emissive: [1., 0., 0.],
-            ..Default::default()
-        }),
+        material: None,
     });
     let state_api = GlSceneStateApi {
         is_enabled: crate::native::glIsEnabled,
@@ -933,13 +947,48 @@ unsafe fn mesh_to_hdr_smoke(
             ordered_pixel.as_mut_ptr().cast(),
         );
     }
-    if opaque.draws.draw_calls == 0
-        || transparent.draws.draw_calls == 0
+    if opaque.draws.draw_calls <= terrain_draw.draws.draw_calls
+        || transparent.draws.draw_calls != 1
         || ordered_pixel == terrain_pixel
     {
         return Err(format!(
             "Ordered world smoke failed: {terrain_pixel:?} -> {ordered_pixel:?}"
         ));
+    }
+    // A failed pass must still request restoration before returning the error.
+    target.begin()?;
+    let original_pass_state = read_pass_state();
+    let mut state = unsafe { GlSceneState::capture(state_api)? };
+    let mut restored = false;
+    let failure = renderer.render_world_ordered(
+        &terrain_scene,
+        &mut terrain,
+        gana_runtime::GlOrderedWorldView {
+            terrain: terrain_view,
+            forward: [0., 0., 1.],
+            material: &terrain_frame,
+        },
+        &mut textures,
+        &material_program,
+        |pass| {
+            state.apply(pass)?;
+            if pass == gana_runtime::GlScenePass::Restore {
+                restored = true;
+            }
+            if pass == gana_runtime::GlScenePass::Transparent {
+                return Err("Injected pass failure".into());
+            }
+            Ok(())
+        },
+    );
+    let restored_before_drop = read_pass_state() == original_pass_state;
+    drop(state);
+    target.end([width as u32, height as u32])?;
+    if !restored
+        || !restored_before_drop
+        || !matches!(failure, Err(ref e) if e == "Injected pass failure")
+    {
+        return Err("Ordered world failure did not restore the caller state".into());
     }
     println!("Runtime ordered terrain and transparency smoke passed");
     drop(coordinated);
