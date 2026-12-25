@@ -1332,6 +1332,123 @@ unsafe fn mesh_to_hdr_smoke(
         }
         reference = Some(pixels);
     }
+    // Both ordered passes must share the retained mesh set across frames.
+    let mut retention_scene = scene.clone();
+    let transparent_asset = terrain_scene
+        .asset(glass)
+        .ok_or("Missing smoke glass")?
+        .clone();
+    retention_scene.add_asset(transparent_asset)?;
+    let instance = batches[0].instances[0];
+    let retention_plan = gana_runtime::RenderPassPlan {
+        opaque: vec![gana_runtime::RenderBatch {
+            mesh: batches[0].mesh,
+            material: None,
+            mirrored: false,
+            instances: vec![instance],
+        }],
+        transparent: vec![gana_runtime::RenderBatch {
+            mesh: glass,
+            material: Some(Material {
+                base_color: [1., 1., 1., 0.5],
+                ..Default::default()
+            }),
+            mirrored: false,
+            instances: vec![instance],
+        }],
+    };
+    let mesh_bytes = |mesh: &Mesh| -> Result<usize, String> {
+        let data = gana_runtime::MeshDrawData::from_mesh(mesh)?;
+        Ok(std::mem::size_of_val(data.vertices()) + std::mem::size_of_val(data.indices()))
+    };
+    let opaque_bytes = mesh_bytes(
+        &retention_scene
+            .asset(batches[0].mesh)
+            .ok_or("Missing opaque mesh")?
+            .mesh,
+    )?;
+    let glass_bytes = mesh_bytes(
+        &retention_scene
+            .asset(glass)
+            .ok_or("Missing transparent mesh")?
+            .mesh,
+    )?;
+    let mut limited_renderer = unsafe {
+        GlSceneRenderer::new(
+            buffer_api,
+            draw_api,
+            opaque_bytes.max(glass_bytes),
+            1024 * 1024,
+        )?
+    };
+    let mut state_changed = false;
+    let budget_error = limited_renderer.render_ordered(
+        &retention_scene,
+        &retention_plan,
+        &mut textures,
+        &material_program,
+        &frame,
+        |_| {
+            state_changed = true;
+            Ok(())
+        },
+    );
+    if state_changed
+        || !matches!(budget_error, Err(ref error) if error == "Mesh device budget exceeded")
+        || limited_renderer.memory().resident_meshes != 1
+    {
+        return Err("Ordered mesh budget failure occurred after rendering began".into());
+    }
+    let retry_plan = gana_runtime::RenderPassPlan {
+        opaque: vec![gana_runtime::RenderBatch {
+            mesh: batches[0].mesh.min(glass),
+            material: Some(Material::default()),
+            mirrored: false,
+            instances: vec![instance],
+        }],
+        transparent: Vec::new(),
+    };
+    target.begin()?;
+    let mut retry_state = unsafe { GlSceneState::capture(state_api)? };
+    let (retry, _) = limited_renderer.render_ordered(
+        &retention_scene,
+        &retry_plan,
+        &mut textures,
+        &material_program,
+        &frame,
+        |pass| retry_state.apply(pass),
+    )?;
+    drop(retry_state);
+    target.end([width as u32, height as u32])?;
+    if retry.meshes.uploaded != 0 || retry.meshes.reused != 1 {
+        return Err("Ordered mesh retry did not reuse the successful upload".into());
+    }
+    limited_renderer.release()?;
+    renderer.set_mesh_retention(gana_runtime::GlSceneMeshRetention::VisibleBatches);
+    for iteration in 0..2 {
+        target.begin()?;
+        let mut state = unsafe { GlSceneState::capture(state_api)? };
+        let (opaque, transparent) = renderer.render_ordered(
+            &retention_scene,
+            &retention_plan,
+            &mut textures,
+            &material_program,
+            &frame,
+            |pass| state.apply(pass),
+        )?;
+        drop(state);
+        target.end([width as u32, height as u32])?;
+        if transparent.memory.resident_meshes != 2
+            || opaque.draws.draw_calls == 0
+            || transparent.draws.draw_calls == 0
+            || (iteration == 0 && transparent.meshes.uploaded != 1)
+            || (iteration == 1 && (opaque.meshes.uploaded != 0 || transparent.meshes.uploaded != 0))
+        {
+            return Err(format!(
+                "Visible mesh retention failed on frame {iteration}: {opaque:?}, {transparent:?}"
+            ));
+        }
+    }
     drop(streamed_gpu);
     println!("Runtime ordered terrain, transparency and streamed mip smoke passed");
     drop(coordinated);
