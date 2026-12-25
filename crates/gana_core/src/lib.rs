@@ -80,8 +80,9 @@ pub use sources::{AssetSource, MeshDependents, MeshUsage};
 pub use surface_motion::{VegetationWind, WaterWave, WaterWaves};
 pub use terrain::{
     Brush, BrushMode, HeightField, TerrainAsset, TerrainChunk, TerrainChunkCache, TerrainChunkGrid,
-    TerrainChunkUpdate, TerrainHit, TerrainLodView, TerrainNoise, TerrainRenderCache,
-    TerrainStreamView, TerrainSurface, MAX_TERRAIN_LAYER_SIDE, TERRAIN_LAYER_COLORS,
+    TerrainChunkUpdate, TerrainHeightTile, TerrainHit, TerrainLodView, TerrainNoise,
+    TerrainRenderCache, TerrainStreamView, TerrainSurface, TiledHeightmap, MAX_TERRAIN_LAYER_SIDE,
+    TERRAIN_LAYER_COLORS,
 };
 pub use terrain_sampling::TerrainSurfaceIndex;
 pub use texture::{Texture, TextureMipSource, TextureUsage, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};

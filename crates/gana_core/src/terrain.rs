@@ -12,11 +12,14 @@ mod layers;
 mod maps;
 #[path = "terrain_paths.rs"]
 mod paths;
+#[path = "terrain_pgm.rs"]
+mod pgm;
 pub use chunks::{
     TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate, TerrainLodView,
     TerrainRenderCache, TerrainStreamView, TerrainSurface,
 };
 pub use generation::TerrainNoise;
+pub use pgm::{TerrainHeightTile, TiledHeightmap};
 
 pub const MAX_TERRAIN_SIDE: usize = 257;
 pub const MAX_TERRAIN_LAYER_SIDE: u32 = 256;
@@ -674,89 +677,7 @@ impl HeightField {
     /// Read binary PGM with 8-bit or 16-bit samples. Files without Gana
     /// comments use one-unit spacing and a height range of 0 to 100.
     pub fn decode_pgm(bytes: &[u8]) -> Result<Self, String> {
-        let fail = || "Invalid or unsupported binary PGM heightmap".to_string();
-        let mut pos = 0;
-        let mut spacing = 1.;
-        let mut range: [f32; 2] = [0., 100.];
-        let mut tokens = Vec::new();
-        while tokens.len() < 4 {
-            while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                pos += 1;
-            }
-            if pos >= bytes.len() || pos > 4096 {
-                return Err(fail());
-            }
-            if bytes[pos] == b'#' {
-                let start = pos + 1;
-                while pos < bytes.len() && bytes[pos] != b'\n' && pos <= 4096 {
-                    pos += 1;
-                }
-                let comment = std::str::from_utf8(&bytes[start..pos]).map_err(|_| fail())?;
-                let mut parts = comment.split_whitespace();
-                match parts.next() {
-                    Some("gana-spacing") => {
-                        spacing = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?
-                    }
-                    Some("gana-height-range") => {
-                        range[0] = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?;
-                        range[1] = parts.next().ok_or_else(fail)?.parse().map_err(|_| fail())?;
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-            let start = pos;
-            while pos < bytes.len()
-                && !bytes[pos].is_ascii_whitespace()
-                && bytes[pos] != b'#'
-                && pos <= 4096
-            {
-                pos += 1;
-            }
-            if start == pos || pos > 4096 {
-                return Err(fail());
-            }
-            tokens.push(std::str::from_utf8(&bytes[start..pos]).map_err(|_| fail())?);
-        }
-        if tokens[0] != "P5"
-            || pos >= bytes.len()
-            || !bytes[pos].is_ascii_whitespace()
-            || !range.iter().all(|v| v.is_finite())
-            || range[0] >= range[1]
-        {
-            return Err(fail());
-        }
-        // Consume the separator only. Pixel bytes may themselves be whitespace.
-        if bytes[pos] == b'\r' && bytes.get(pos + 1) == Some(&b'\n') {
-            pos += 1;
-        }
-        pos += 1;
-        let width: usize = tokens[1].parse().map_err(|_| fail())?;
-        let depth: usize = tokens[2].parse().map_err(|_| fail())?;
-        let max: u32 = tokens[3].parse().map_err(|_| fail())?;
-        if !(2..=MAX_TERRAIN_SIDE).contains(&width)
-            || !(2..=MAX_TERRAIN_SIDE).contains(&depth)
-            || !(1..=65535).contains(&max)
-        {
-            return Err(fail());
-        }
-        let stride = if max < 256 { 1 } else { 2 };
-        if bytes.len() - pos != width * depth * stride {
-            return Err(fail());
-        }
-        let mut heights = Vec::with_capacity(width * depth);
-        for sample in bytes[pos..].chunks_exact(stride) {
-            let value = if stride == 1 {
-                u32::from(sample[0])
-            } else {
-                u32::from(u16::from_be_bytes([sample[0], sample[1]]))
-            };
-            if value > max {
-                return Err(fail());
-            }
-            heights.push(range[0] + (range[1] - range[0]) * (value as f32 / max as f32));
-        }
-        Self::new(width, depth, spacing, heights)
+        TiledHeightmap::decode(bytes)?.single_field()
     }
 
     /// X and Z are centered on the local origin.
