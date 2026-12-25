@@ -1441,6 +1441,16 @@
             "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
           },
           {
+            "name": "Retry world mip preparation after a provider failure",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
+          },
+          {
+            "name": "Defer world drawing until projected mip fallbacks are uploaded",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
+          },
+          {
             "name": "Production graphics backend",
             "status": "todo"
           }

@@ -929,3 +929,9 @@ The ordered world renderer can coordinate projected mip uploads with terrain
 and static geometry. The Windows GPU smoke test compares a textured transparent
 world frame against the full-texture path. Upload budgets must permit fallback
 mips for newly visible textures.
+
+The world mip path accepts external providers. GPU smoke coverage injects a
+failure after one registration and verifies a successful retry.
+
+GPU smoke coverage also exercises a zero-upload frame and confirms that
+rendering is deferred until the queued fallbacks have been installed.
