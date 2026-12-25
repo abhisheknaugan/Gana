@@ -216,6 +216,24 @@ impl GlSurfaceMipStream {
         max_uploads: usize,
         max_bytes: usize,
     ) -> Result<GlMipUploadStats, String> {
+        self.update_inner(max_uploads, max_bytes, true)
+    }
+
+    /// Upload already queued images without generating additional mips.
+    pub fn flush_pending_budgeted(
+        &mut self,
+        max_uploads: usize,
+        max_bytes: usize,
+    ) -> Result<GlMipUploadStats, String> {
+        self.update_inner(max_uploads, max_bytes, false)
+    }
+
+    fn update_inner(
+        &mut self,
+        max_uploads: usize,
+        max_bytes: usize,
+        generate: bool,
+    ) -> Result<GlMipUploadStats, String> {
         let mut stats = GlMipUploadStats::default();
         if max_bytes == 0 {
             stats.queued = self.pending.len();
@@ -223,6 +241,9 @@ impl GlSurfaceMipStream {
         }
         while stats.uploads < max_uploads {
             if self.pending.is_empty() {
+                if !generate {
+                    break;
+                }
                 self.pending.extend(self.stream.update_budgeted(
                     max_uploads - stats.uploads,
                     max_bytes.saturating_sub(stats.bytes),
@@ -318,6 +339,45 @@ impl GlSurfaceMipStream {
             let mesh = &asset.mesh;
             for slot in 0..mesh.materials().len() {
                 let surface = crate::resolve_render_surface(mesh, Some(slot as u32), None);
+                live.extend(
+                    crate::SurfaceTextureSet::resolve(mesh, surface)?
+                        .units()
+                        .into_iter()
+                        .flatten(),
+                );
+            }
+        }
+        self.retain(live)
+    }
+
+    /// Release textures not used by the complete ordered world plan. Use this
+    /// only when this plan includes every consumer of the stream. Shared
+    /// consumers should build their union of keys and call `retain` instead.
+    pub fn retain_ordered(
+        &mut self,
+        scene: &Scene,
+        plan: &crate::RenderPassPlan,
+    ) -> Result<usize, String> {
+        let assets: std::collections::BTreeMap<_, _> = scene
+            .assets
+            .iter()
+            .map(|asset| (asset.id, &asset.mesh))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut live = std::collections::BTreeSet::new();
+        for batch in plan.batches() {
+            let key = (
+                batch.mesh,
+                batch.material.map(|m| m.all_factors().map(f32::to_bits)),
+            );
+            if !seen.insert(key) {
+                continue;
+            }
+            let mesh = assets.get(&batch.mesh).ok_or("Missing retained mesh")?;
+            let slots: std::collections::BTreeSet<_> =
+                mesh.triangle_materials().iter().copied().collect();
+            for slot in slots {
+                let surface = crate::resolve_render_surface(mesh, Some(slot), batch.material);
                 live.extend(
                     crate::SurfaceTextureSet::resolve(mesh, surface)?
                         .units()

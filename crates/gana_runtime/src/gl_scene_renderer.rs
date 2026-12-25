@@ -76,6 +76,15 @@ pub struct GlWorldMipLimits {
     pub max_upload_bytes: usize,
 }
 
+/// Controls whether the world renderer may release textures outside its plan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlWorldMipRetention {
+    #[default]
+    Keep,
+    /// The world plan is the complete set of consumers of this stream.
+    VisibleExclusive,
+}
+
 /// Persistent texture resources used when preparing an ordered world frame.
 pub struct GlWorldMipStreaming<'a> {
     pub textures: &'a mut crate::GlSurfaceMipStream,
@@ -83,6 +92,7 @@ pub struct GlWorldMipStreaming<'a> {
     pub limits: GlWorldMipLimits,
     /// Optional provider for file-backed or otherwise shared mip sources.
     pub sources: Option<&'a mut GlWorldMipSourceResolver<'a>>,
+    pub retention: GlWorldMipRetention,
 }
 
 pub type GlWorldMipSourceResolver<'a> = dyn FnMut(
@@ -272,6 +282,20 @@ impl GlSceneRenderer {
         }
         let prepared =
             terrain.prepare_world_ordered(&mut self.batcher, scene, terrain_view, view.forward)?;
+        let mut uploads = crate::GlMipUploadStats::default();
+        if streaming.retention == GlWorldMipRetention::VisibleExclusive {
+            // Drain prior uploads before releasing old roots or registering new
+            // ones. This lets a new world fit within the same pinned budget.
+            uploads = streaming
+                .textures
+                .flush_pending_budgeted(limits.max_uploads, limits.max_upload_bytes)?;
+            if uploads.queued != 0 {
+                return Err("World mip uploads are not ready, retry with upload budget: previous uploads remain queued".into());
+            }
+            streaming
+                .textures
+                .retain_ordered(&prepared.scene, &prepared.passes)?;
+        }
         streaming.projection.update_ordered_detailed(
             &prepared.scene,
             &prepared.passes,
@@ -293,9 +317,13 @@ impl GlSceneRenderer {
                 streaming.projection,
             )?;
         }
-        let uploads = streaming
-            .textures
-            .update_budgeted(limits.max_uploads, limits.max_upload_bytes)?;
+        let current = streaming.textures.update_budgeted(
+            limits.max_uploads.saturating_sub(uploads.uploads),
+            limits.max_upload_bytes.saturating_sub(uploads.bytes),
+        )?;
+        uploads.uploads += current.uploads;
+        uploads.bytes = uploads.bytes.saturating_add(current.bytes);
+        uploads.queued = current.queued;
         streaming
             .textures
             .validate_ordered_projected(&prepared.scene, &prepared.passes, streaming.projection)
