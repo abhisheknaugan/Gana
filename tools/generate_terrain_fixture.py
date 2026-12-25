@@ -84,7 +84,18 @@ def plan(width, depth, tile_side, bits, spacing, height_range, seed, kind):
     return header, {"width": width, "depth": depth, "bits": bits, "tile_side": tile_side,
                     "tiles": tiles, "bytes": len(header) + width * depth * (bits // 8),
                     "bundle_samples": bundle_samples, "fits_bundle_budget": bundle_samples <= 4 * 1024 * 1024,
+                    "spacing": spacing, "height_range": [low, high],
                     "kind": kind, "seed": seed}
+
+
+def fixture_chunks(header, width, depth, bits, seed, kind):
+    yield header
+    for z in range(depth):
+        row = (sample(kind, x, z, width, depth, seed) for x in range(width))
+        if bits == 16:
+            yield b"".join(struct.pack(">H", value) for value in row)
+        else:
+            yield bytes((value * 255 + Q // 2) // Q for value in row)
 
 
 def write_fixture(path, width, depth, tile_side, bits, spacing, height_range, seed, kind):
@@ -94,18 +105,9 @@ def write_fixture(path, width, depth, tile_side, bits, spacing, height_range, se
     stream = path.open("xb")
     try:
         with stream:
-            def write(data):
+            for data in fixture_chunks(header, width, depth, bits, seed, kind):
                 stream.write(data)
                 digest.update(data)
-
-            write(header)
-            for z in range(depth):
-                row = (sample(kind, x, z, width, depth, seed) for x in range(width))
-                if bits == 16:
-                    data = b"".join(struct.pack(">H", value) for value in row)
-                else:
-                    data = bytes((value * 255 + Q // 2) // Q for value in row)
-                write(data)
         info["sha256"] = digest.hexdigest()
         return info
     except BaseException:
