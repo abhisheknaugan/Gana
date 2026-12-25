@@ -60,6 +60,30 @@ pub struct PlaySession {
 }
 
 impl PlaySession {
+    /// Rebase when the simulated character crosses the origin's threshold.
+    /// Call after a simulation step and before producing local-space render or
+    /// streaming inputs. The supplied origin must describe this session's frame.
+    pub fn rebase_at_character(
+        &mut self,
+        origin: &mut gana_core::WorldOrigin,
+    ) -> Result<Option<[f32; 3]>, String> {
+        let observer = origin.to_world(self.character.position)?;
+        self.rebase_origin(origin, observer)
+    }
+
+    /// Character-tracked rebasing with caller-owned spatial effects.
+    /// The same coordination requirements as `rebase_origin_with_effects` apply.
+    pub fn rebase_at_character_with_effects(
+        &mut self,
+        origin: &mut gana_core::WorldOrigin,
+        particles: Option<&mut crate::SceneParticles>,
+        audio: Option<&mut crate::SceneAudio>,
+        listener_motion: Option<&mut crate::ListenerMotion>,
+    ) -> Result<Option<[f32; 3]>, String> {
+        let observer = origin.to_world(self.character.position)?;
+        self.rebase_origin_with_effects(origin, observer, particles, audio, listener_motion)
+    }
+
     /// Rebase a supported play snapshot and its interpolation history together.
     /// Particles and audio need
     /// their own frame handling and are rejected without changing the session.
@@ -2307,6 +2331,44 @@ mod tests {
     }
 
     #[test]
+    fn character_tracked_rebase_preserves_motion_across_thresholds() {
+        use crate::Action;
+        use gana_core::WorldOrigin;
+        let scene = Scene::default();
+        let mut reference = PlaySession::new(&scene, [9.8, 5., 0.]).unwrap();
+        let mut tracked = PlaySession::new(&scene, [9.8, 5., 0.]).unwrap();
+        for play in [&mut reference, &mut tracked] {
+            play.input().bind(1, Action::Right);
+            play.input().set_key(1, true);
+        }
+        let mut origin = WorldOrigin::new(4., 10.).unwrap();
+        let mut shifts = 0;
+        for tick in 0..180 {
+            if tick == 90 {
+                for play in [&mut reference, &mut tracked] {
+                    play.input().set_key(1, false);
+                    play.input().bind(2, Action::Left);
+                    play.input().set_key(2, true);
+                }
+            }
+            reference.advance(1. / 60.).unwrap();
+            tracked.advance(1. / 60.).unwrap();
+            shifts += usize::from(tracked.rebase_at_character(&mut origin).unwrap().is_some());
+            let world = origin.to_world(tracked.character.position).unwrap();
+            let rendered = origin.to_world(tracked.render_position()).unwrap();
+            for axis in 0..3 {
+                assert!(
+                    (world[axis] - f64::from(reference.character.position[axis])).abs() < 0.002
+                );
+                assert!(
+                    (rendered[axis] - f64::from(reference.render_position()[axis])).abs() < 0.002
+                );
+            }
+        }
+        assert!(shifts >= 2);
+    }
+
+    #[test]
     fn play_rebase_preserves_static_rays_cameras_and_lights_across_shifts() {
         use gana_core::{
             PlayerStart, PointLight, SceneCamera, SceneObject, SpotLight, Transform, WorldOrigin,
@@ -2536,9 +2598,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            play.rebase_origin_with_effects(
+            play.rebase_at_character_with_effects(
                 &mut origin,
-                [5000., 0., 0.],
                 Some(&mut particles),
                 Some(&mut audio),
                 Some(&mut motion)
