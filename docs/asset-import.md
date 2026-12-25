@@ -137,3 +137,41 @@ Run `cargo run --release -p gana_core --example lod_benchmark` for a CPU-only sy
 For the generated 150 by 150 OBJ grid, a Windows release run of five imports measured 19.791 ms median direct and 3.582 ms cached. This synthetic CPU and disk test excludes GPU upload. Run `cargo run --release -p gana_assets --example cache_bench -- target/cache-fixtures/grid.obj target/cache-obj-bench 5` after generating the fixtures.
 
 PNG imports validate chunk names and ordering, including consecutive image data, palette placement and transparency placement. Malformed files are rejected before texture creation.
+
+## Tiled heightmap import
+
+The command below creates a new scene bundle from a binary PGM or grayscale
+PNG. It shares border samples between adjoining terrain fields. The source and
+any input scene remain unchanged.
+
+```text
+cargo run -p gana_assets --bin gana_terrain_import -- ridge.pgm new_bundle --tile-side 257 --spacing 2 --height-range -20 120
+```
+
+Use `--dry-run` to inspect the dimensions and tile count. Use
+`--scene EXISTING_SCENE_OR_BUNDLE` to append to a copy of a scene. The output
+directory must not already exist. The source defaults to one unit per sample
+and heights from 0 to 100 unless PGM comments specify Gana spacing and range.
+Overrides apply to either format without resampling.
+
+PGM supports 8-bit and 16-bit samples up to 4097 per side, with at most 256
+terrain tiles per scene. PNG supports grayscale without transparency up to
+1024 pixels per side and 8 MiB compressed. Grayscale 16-bit samples retain
+their precision. PNG values are treated as data without gamma conversion.
+Tile borders share heights and positions. Independently generated normals may
+differ along borders. The command creates ordinary terrain objects and does
+not create a world partition or preserve geographic coordinates. The editor's
+existing single-field heightmap dialog remains unchanged.
+
+To combine terrain objects back into one 16-bit PGM, provide their scene object
+IDs and a new output path:
+
+```text
+cargo run -p gana_assets --bin gana_terrain_join -- new_bundle joined.pgm 1 2
+```
+
+The objects must be unparented, unrotated and unit scale at Y=0, with matching
+spacing and aligned sample grids. The command rejects gaps and mismatched
+overlapping heights. It quantizes heights to 16 bits over the selected range.
+Absolute X/Z translation is not stored in PGM. Existing output files are never
+overwritten.

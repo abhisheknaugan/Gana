@@ -2444,6 +2444,31 @@
         "name": "Heightmap import and export",
         "checks": [
           {
+            "name": "Join aligned terrain objects and reject broken seams",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_pgm.rs#tiled_export_round_trips_and_rejects_gaps_and_seam_edits"
+          },
+          {
+            "name": "Tile PGM heightmaps with shared borders",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_pgm.rs#tiles_share_exact_border_samples_and_world_positions"
+          },
+          {
+            "name": "Preserve 16-bit grayscale PNG height samples",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/png.rs#grayscale_heightmaps_preserve_samples_and_reject_transparency"
+          },
+          {
+            "name": "Install terrain tiles atomically and share assets",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_pgm.rs#scene_installation_is_atomic_and_shares_identical_tiles"
+          },
+          {
+            "name": "Validate heightmap sampling overrides",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_pgm.rs#sampling_overrides_preserve_pixels_and_validate_bounds"
+          },
+          {
             "name": "Read and write binary PGM heightmaps",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain.rs#binary_heightmaps_round_trip_and_validate_pixels"

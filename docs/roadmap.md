@@ -808,3 +808,11 @@ production debugging remain open.
 Use `gana_graph_inspect SCENE_OR_BUNDLE --trace-tick N --break NODE` to
 inspect a simulated tick. Tick replay is limited to 10,000 ticks and starts
 from default graph state. The optional behavior bundle reports binding findings.
+
+Tiled PGM and grayscale PNG heightmaps can be imported into a new bundle with
+`gana_terrain_import`. Shared edge heights and positions are preserved. The
+single-field editor dialog retains its current limits. Cross-tile normals and
+world partition generation remain open.
+
+The headless `gana_terrain_join` command exports aligned terrain objects to a
+16-bit PGM and rejects gaps or inconsistent seams.

@@ -2336,3 +2336,20 @@ Graph debug probes evaluate pure data nodes and input ports against staged
 state. They do not execute actions. Compiler errors identify affected nodes
 and links. The graph inspection command can replay bounded ticks in isolation
 and stop before a requested node. It does not simulate external gameplay hosts.
+
+Binary PGM decoding now shares a bounded parser between single fields and
+tiled imports. Tiles overlap by one sample and use centers relative to the
+full map. Scene installation stages all objects before committing, sharing
+identical terrain assets. PNG heightmap conversion preserves grayscale samples
+through 16 bits and uses the existing bounded PNG decoder. The headless import
+command writes a new bundle. Tile normal continuity and automatic world
+partitioning remain open.
+
+Tiled terrain export checks object transforms, grid alignment, coverage and
+overlapping samples before writing a 16-bit PGM. Export quantizes heights over
+the selected range and does not retain absolute X/Z position.
+
+A Windows release test decoded and built tiles for a synthetic 1025x1025
+8-bit PGM five times in 15.822 ms in one run. This excludes mesh generation,
+scene installation and disk IO. Run the ignored benchmark
+`benchmark_tiled_heightmap_decode` to measure it locally.
