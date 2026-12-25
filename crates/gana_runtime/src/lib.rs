@@ -124,6 +124,7 @@ mod vegetation_stream;
 mod view_frustum;
 mod virtual_texture;
 mod waypoints;
+mod world_audit;
 mod world_change_audit;
 mod world_change_layers;
 mod world_changes;
@@ -336,6 +337,7 @@ pub use virtual_texture::{PageInstall, TexturePage, VirtualTextureCache, Virtual
 pub use waypoints::{
     RouteCheckpoint, RouteGoal, RouteMode, RouteTransition, Waypoint, WaypointRoute,
 };
+pub use world_audit::{WorldAudit, WorldCellAudit};
 pub use world_change_audit::WorldChangeAudit;
 pub use world_change_layers::{WorldChangeLayer, WorldChangeLayers, WorldLayerEdit};
 pub use world_changes::{WorldChangeHistory, WorldChangeIssue, WorldChangePatch, WorldChanges};
@@ -347,7 +349,7 @@ pub use world_runtime::{
     StreamedWorld, WorldBudgetExclusion, WorldCellDiagnostics, WorldCellState, WorldDiagnostics,
     WorldStreamOptions, WorldUpdate,
 };
-pub use world_store::{WorldBundle, WorldCellStore};
+pub use world_store::{WorldBundle, WorldCellStore, WorldExportCellPlan, WorldExportPlan};
 pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, WorldStreamer};
 pub use world_stream_metrics::WorldStreamMetrics;
 pub use world_terrain_cache::{WorldTerrainCache, WorldTerrainCacheStats};

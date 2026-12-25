@@ -35,10 +35,51 @@ fn world_export_accepts_scene_bundles_and_terrain_cell_storage() {
     scene_io::save_bundle(&input, &scene).unwrap();
     let output = root.join("world");
     let run = || Command::new(env!("CARGO_BIN_EXE_gana_world_export"));
+    let plan = run()
+        .arg("plan")
+        .arg(&input)
+        .args(["10", "--terrain-bundles", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    assert!(!output.exists());
+    let report = json::parse(std::str::from_utf8(&plan.stdout).unwrap()).unwrap();
+    assert_eq!(report["version"], 1);
+    assert_eq!(report["cells"][0]["bundled"].as_bool(), Some(true));
+    let over_budget = run()
+        .arg("plan")
+        .arg(&input)
+        .args(["10", "--terrain-bundles", "--json", "--max-cell-bytes", "1"])
+        .output()
+        .unwrap();
+    assert!(!over_budget.status.success());
+    let budget_report = json::parse(std::str::from_utf8(&over_budget.stdout).unwrap()).unwrap();
+    assert_eq!(
+        budget_report["cells"][0]["within_budget"].as_bool(),
+        Some(false)
+    );
+    assert!(!output.exists());
+    let rejected = run()
+        .arg(&input)
+        .arg(&output)
+        .args(["10", "--terrain-bundles", "--max-cell-bytes", "1"])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+    assert!(!output.exists());
     let result = run()
         .arg(&input)
         .arg(&output)
-        .args(["10", "--terrain-bundles"])
+        .args([
+            "10",
+            "--terrain-bundles",
+            "--max-cell-bytes",
+            &report["cells"][0]["bytes"].as_u64().unwrap().to_string(),
+        ])
         .output()
         .unwrap();
     assert!(
@@ -50,6 +91,30 @@ fn world_export_accepts_scene_bundles_and_terrain_cell_storage() {
     let cell = CellCoord { x: 0, z: 0 };
     assert_eq!(world.store.load(cell).unwrap().objects, scene.objects);
     assert!(output.join("cell_0_0.bundle").is_dir());
+    let cell_bytes: u64 = std::fs::read_dir(output.join("cell_0_0.bundle"))
+        .unwrap()
+        .map(|entry| entry.unwrap().metadata().unwrap().len())
+        .sum();
+    assert_eq!(report["cells"][0]["bytes"].as_u64(), Some(cell_bytes));
+    let total = cell_bytes
+        + std::fs::metadata(output.join("global.gana")).unwrap().len()
+        + std::fs::metadata(output.join("world.gana-catalog"))
+            .unwrap()
+            .len();
+    assert_eq!(report["total_bytes"].as_u64(), Some(total));
+    let inline_plan = run()
+        .arg("plan")
+        .arg(&input)
+        .args(["10", "--json"])
+        .output()
+        .unwrap();
+    assert!(inline_plan.status.success());
+    let inline = json::parse(std::str::from_utf8(&inline_plan.stdout).unwrap()).unwrap();
+    assert_eq!(inline["cells"][0]["bundled"].as_bool(), Some(false));
+    assert_eq!(
+        inline["cells"][0]["bytes"].as_usize(),
+        Some(scene_io::encode(&scene).unwrap().len())
+    );
     assert!(!run()
         .arg(&input)
         .arg(&output)
@@ -67,5 +132,32 @@ fn world_export_accepts_scene_bundles_and_terrain_cell_storage() {
         .status
         .success());
     assert!(!root.join("invalid").exists());
+    let audit = || Command::new(env!("CARGO_BIN_EXE_gana_world_audit"));
+    let checked = audit().arg(&output).arg("--json").output().unwrap();
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let checked = json::parse(std::str::from_utf8(&checked.stdout).unwrap()).unwrap();
+    assert_eq!(checked["cell_count"], 1);
+    assert_eq!(checked["failures"], 0);
+    let limited = audit()
+        .arg(&output)
+        .args(["--json", "--max-cell-bytes", "1"])
+        .output()
+        .unwrap();
+    assert_eq!(limited.status.code(), Some(1));
+    let limited = json::parse(std::str::from_utf8(&limited.stdout).unwrap()).unwrap();
+    assert_eq!(limited["failures"], 1);
+    std::fs::write(output.join("cell_0_0.bundle/scene.gana-scene"), "invalid").unwrap();
+    let broken = audit().arg(&output).arg("--json").output().unwrap();
+    assert_eq!(broken.status.code(), Some(1));
+    let broken = json::parse(std::str::from_utf8(&broken.stdout).unwrap()).unwrap();
+    assert_eq!(broken["cells"][0]["errors"].len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(output.join("cell_0_0.bundle/scene.gana-scene")).unwrap(),
+        "invalid"
+    );
     std::fs::remove_dir_all(root).unwrap();
 }

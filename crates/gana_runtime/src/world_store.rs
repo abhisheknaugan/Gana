@@ -300,7 +300,89 @@ pub struct WorldBundle {
     pub global: Scene,
 }
 
+/// Serialized size and validation outcome for one proposed world cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldExportCellPlan {
+    pub cell: CellCoord,
+    pub bundled: bool,
+    pub objects: usize,
+    pub bytes: Result<usize, String>,
+}
+
+/// A read-only export estimate. Sizes exclude filesystem overhead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldExportPlan {
+    pub global_bytes: usize,
+    pub catalog_bytes: usize,
+    pub cells: Vec<WorldExportCellPlan>,
+}
+
+impl WorldExportPlan {
+    /// Return None if a cell cannot be encoded or the total overflows.
+    pub fn total_bytes(&self) -> Option<usize> {
+        self.cells.iter().try_fold(
+            self.global_bytes.checked_add(self.catalog_bytes)?,
+            |total, cell| total.checked_add(*cell.bytes.as_ref().ok()?),
+        )
+    }
+
+    /// Reject unencodable cells and cells larger than the requested limit.
+    pub fn check_cell_budget(&self, max_bytes: usize) -> Result<(), String> {
+        if max_bytes == 0 {
+            return Err("World cell byte budget must be positive".into());
+        }
+        for cell in &self.cells {
+            let bytes = cell
+                .bytes
+                .as_ref()
+                .map_err(|error| format!("Cell ({}, {}): {error}", cell.cell.x, cell.cell.z))?;
+            if *bytes > max_bytes {
+                return Err(format!(
+                    "Cell ({}, {}) requires {bytes} bytes, exceeding the {max_bytes} byte budget",
+                    cell.cell.x, cell.cell.z
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl WorldBundle {
+    /// Partition and validate serialization without creating a directory.
+    pub fn plan_export(
+        scene: &Scene,
+        cell_size: f64,
+        terrain_bundles: bool,
+    ) -> Result<WorldExportPlan, String> {
+        let split = WorldSceneCells::split(scene, cell_size)?;
+        let global_bytes = scene_io::encode(&split.global)?.len();
+        let catalog_bytes = split.catalog()?.encode()?.len();
+        let cells = split
+            .cells
+            .iter()
+            .map(|(&cell, scene)| {
+                let bundled = terrain_bundles && !scene.terrains.is_empty();
+                let bytes = if bundled {
+                    scene_io::bundle_encoded_size(scene)
+                        .map(|size| size.manifest_bytes + size.terrain_bytes)
+                } else {
+                    scene_io::encode(scene).map(|text| text.len())
+                };
+                WorldExportCellPlan {
+                    cell,
+                    bundled,
+                    objects: scene.objects.len(),
+                    bytes,
+                }
+            })
+            .collect();
+        Ok(WorldExportPlan {
+            global_bytes,
+            catalog_bytes,
+            cells,
+        })
+    }
+
     pub fn open(root: impl AsRef<Path>) -> Result<Self, String> {
         let store = WorldCellStore::open(root)?;
         let catalog = store.load_catalog()?;
@@ -643,6 +725,12 @@ mod tests {
             });
         }
         assert!(scene_io::encode(&scene).is_err());
+        let inline_plan = WorldBundle::plan_export(&scene, 100., false).unwrap();
+        assert!(inline_plan.cells[0].bytes.is_err());
+        assert!(inline_plan.total_bytes().is_none());
+        let bundle_plan = WorldBundle::plan_export(&scene, 100., true).unwrap();
+        assert!(bundle_plan.cells[0].bundled);
+        assert!(bundle_plan.total_bytes().is_some());
         let bundle = WorldBundle::export_new_with_terrain_bundles(&root, &scene, 100.).unwrap();
         let cell = CellCoord { x: 0, z: 0 };
         let size = bundle.store.serialized_size(cell).unwrap();
