@@ -123,6 +123,18 @@ fn render_passes(
     }
 }
 
+fn finish_surface_render<T>(
+    result: Result<T, String>,
+    cleanup: Result<(), String>,
+) -> Result<T, String> {
+    match (result, cleanup) {
+        (Err(error), Err(cleanup)) => Err(format!("{error}\nSurface cleanup failed: {cleanup}")),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Ok(frame), Ok(())) => Ok(frame),
+    }
+}
+
 /// Owns mesh and instance buffers while callers provide batching, textures,
 /// camera, lighting, and the destination framebuffer.
 pub struct GlSceneRenderer {
@@ -292,7 +304,7 @@ impl GlSceneRenderer {
             if uploads.queued != 0 {
                 return Err("World mip uploads are not ready, retry with upload budget: previous uploads remain queued".into());
             }
-            streaming
+            uploads.released_textures = streaming
                 .textures
                 .retain_ordered(&prepared.scene, &prepared.passes)?;
         }
@@ -376,11 +388,7 @@ impl GlSceneRenderer {
             |_, mesh, surface| textures.bind_surface(mesh, surface),
         );
         let cleanup = textures.unbind_surface();
-        match (result, cleanup) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(frame), Ok(())) => Ok(frame),
-        }
+        finish_surface_render(result, cleanup)
     }
 
     /// Render with separately uploaded, budgeted material mips.
@@ -449,11 +457,7 @@ impl GlSceneRenderer {
             },
         );
         let cleanup = textures.device.unbind_surface();
-        match (result, cleanup) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(frame), Ok(())) => Ok(frame),
-        }
+        finish_surface_render(result, cleanup)
     }
 
     /// Render using the same per-mesh projection used to request streamed mips.
@@ -532,11 +536,7 @@ impl GlSceneRenderer {
             },
         );
         let cleanup = device.unbind_surface();
-        match (result, cleanup) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(frame), Ok(())) => Ok(frame),
-        }
+        finish_surface_render(result, cleanup)
     }
 
     fn render_with(
@@ -613,6 +613,23 @@ impl GlSceneRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surface_cleanup_preserves_both_errors() {
+        assert_eq!(finish_surface_render(Ok(7), Ok(())), Ok(7));
+        assert_eq!(
+            finish_surface_render::<()>(Err("draw".into()), Ok(())),
+            Err("draw".into())
+        );
+        assert_eq!(
+            finish_surface_render(Ok(7), Err("unbind".into())),
+            Err("unbind".into())
+        );
+        assert_eq!(
+            finish_surface_render::<()>(Err("draw".into()), Err("unbind".into())),
+            Err("draw\nSurface cleanup failed: unbind".into())
+        );
+    }
 
     #[test]
     fn ordered_passes_restore_after_state_or_draw_errors() {

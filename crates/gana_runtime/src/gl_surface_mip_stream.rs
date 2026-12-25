@@ -19,6 +19,9 @@ pub struct GlMipUploadStats {
     pub uploads: usize,
     pub bytes: usize,
     pub queued: usize,
+    /// Usage-specific texture sources released by the world retention policy.
+    /// Direct upload operations leave this at zero.
+    pub released_textures: usize,
 }
 
 impl GlSurfaceMipStream {
