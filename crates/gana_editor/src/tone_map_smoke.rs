@@ -862,7 +862,19 @@ unsafe fn mesh_to_hdr_smoke(
                 },
             ],
             vec![0, 1],
-        )?,
+        )?
+        .with_textures(
+            vec![[0., 0.]; 6],
+            vec![Texture::new(4, 4, [255, 255, 255, 255].repeat(16))?],
+            vec![None, None],
+        )?
+        .with_surface_textures(vec![
+            SurfaceTextures::default(),
+            SurfaceTextures {
+                emissive: Some(0),
+                ..Default::default()
+            },
+        ])?,
     )?)?;
     terrain_scene.objects.push(SceneObject {
         id: 2,
@@ -989,6 +1001,90 @@ unsafe fn mesh_to_hdr_smoke(
     {
         return Err("Ordered world failure did not restore the caller state".into());
     }
+    // The integrated world path must match the full-texture world frame.
+    target.begin()?;
+    let mut state = unsafe { GlSceneState::capture(state_api)? };
+    state.apply(gana_runtime::GlScenePass::Opaque)?;
+    unsafe {
+        let clear: unsafe extern "system" fn(u32, i32, *const f32) = load(b"glClearBufferfv\0")?;
+        clear(0x1800, 0, [0.0_f32; 4].as_ptr());
+        crate::native::glClear(0x00000100);
+    }
+    let mut world_stream =
+        unsafe { gana_runtime::GlSurfaceMipStream::new(texture_api, 1024 * 1024) };
+    let mut world_projection = TextureProjection::default();
+    let invalid_view = renderer.render_world_ordered_projected(
+        &terrain_scene,
+        &mut terrain,
+        gana_runtime::GlOrderedWorldView {
+            terrain: terrain_view,
+            forward: [0., 0., 1.],
+            material: &terrain_frame,
+        },
+        gana_runtime::GlWorldMipStreaming {
+            textures: &mut world_stream,
+            projection: &mut world_projection,
+            limits: gana_runtime::GlWorldMipLimits {
+                viewport: [0, height as u32],
+                max_triangles: 4096,
+                max_uploads: 64,
+                max_upload_bytes: 1024 * 1024,
+            },
+        },
+        &material_program,
+        |_| Err("Unexpected render state change".into()),
+    );
+    if !matches!(invalid_view, Err(ref error) if error == "World texture projection requires a nonzero viewport")
+    {
+        return Err("Invalid world viewport was not rejected before rendering".into());
+    }
+    let ((world_opaque, world_transparent), _, uploads) = renderer.render_world_ordered_projected(
+        &terrain_scene,
+        &mut terrain,
+        gana_runtime::GlOrderedWorldView {
+            terrain: terrain_view,
+            forward: [0., 0., 1.],
+            material: &terrain_frame,
+        },
+        gana_runtime::GlWorldMipStreaming {
+            textures: &mut world_stream,
+            projection: &mut world_projection,
+            limits: gana_runtime::GlWorldMipLimits {
+                viewport: [width as u32, height as u32],
+                max_triangles: 4096,
+                max_uploads: 64,
+                max_upload_bytes: 1024 * 1024,
+            },
+        },
+        &material_program,
+        |pass| state.apply(pass),
+    )?;
+    drop(state);
+    target.end([width as u32, height as u32])?;
+    mapper.composite(target, tone, true)?;
+    unsafe { glFinish() };
+    let mut world_pixel = [0u8; 4];
+    unsafe {
+        glReadPixels(
+            width / 2,
+            height / 2,
+            1,
+            1,
+            0x1908,
+            0x1401,
+            world_pixel.as_mut_ptr().cast(),
+        );
+    }
+    if world_opaque.draws.draw_calls == 0
+        || world_transparent.draws.draw_calls == 0
+        || uploads.uploads == 0
+        || world_pixel != ordered_pixel
+    {
+        return Err(format!(
+            "Projected world mismatch: {ordered_pixel:?} vs {world_pixel:?}, {uploads:?}"
+        ));
+    }
+    drop(world_stream);
     // Compare ordered full, streamed and projected textures on the same mesh.
     let ordered_batches: Vec<_> = batches
         .iter()
@@ -1107,7 +1203,7 @@ unsafe fn mesh_to_hdr_smoke(
         return Err("Runtime scene renderer did not release its GPU resources".into());
     }
     let removed_textures = textures.retain_scene(&Scene::default())?;
-    if removed_textures != 2 || textures.bytes() != 0 || !textures.is_empty() {
+    if removed_textures != 3 || textures.bytes() != 0 || !textures.is_empty() {
         return Err(format!(
             "Runtime scene texture cache did not release unused images: removed {removed_textures}, bytes {}, entries {}",
             textures.bytes(),
