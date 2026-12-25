@@ -2387,3 +2387,13 @@ connected edges and corners within a supplied selection, omitting isolated
 tiles. `SceneTerrain::discover_seam_groups` validates matching heights before
 enabling the groups. Discovery must be called again after changing the
 selection or layout. Editor controls remain open.
+
+The runtime caches selected object indices for seam signature checks. Each
+check verifies IDs at their cached indices. Reordering or removal triggers a
+fresh scene lookup, and missing objects produce an error. A synthetic debug
+benchmark with 64 terrain IDs among 20,064 objects measured 20 repeated
+linear lookups at 57.7 ms and 20 cached signature checks at 0.31 ms on one
+local run. This measures lookup and signature work only. It excludes rendering
+and normal regeneration. Run the ignored
+`benchmark_seam_signature_with_many_unrelated_objects` runtime library test
+with `--ignored --nocapture` to repeat the comparison.
