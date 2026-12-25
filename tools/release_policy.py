@@ -1,0 +1,61 @@
+"""Validate optional release policies against verified Gana packages."""
+import json
+from pathlib import Path
+
+from package_game import safe_name, unique_object, valid_platform, verify
+
+
+def load_policy(path: Path) -> dict:
+    """Read a strict, versioned policy. Unknown fields are usually spelling errors."""
+    policy = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    fields = {"format", "platform", "require_player", "max_total_bytes",
+              "max_file_bytes", "max_file_count", "required_files", "forbidden_dirs"}
+    if not isinstance(policy, dict) or set(policy) - fields:
+        raise ValueError("Unknown release policy fields")
+    if type(policy.get("format")) is not int or policy["format"] != 1:
+        raise ValueError("Unsupported release policy format")
+    if not valid_platform(policy.get("platform")):
+        raise ValueError("Invalid policy platform")
+    if type(policy.get("require_player", False)) is not bool:
+        raise ValueError("require_player must be a boolean")
+    for key in ("max_total_bytes", "max_file_bytes", "max_file_count"):
+        if key in policy and (type(policy[key]) is not int or policy[key] < 0):
+            raise ValueError(f"{key} must be a nonnegative integer")
+    for key in ("required_files", "forbidden_dirs"):
+        values = policy.get(key, [])
+        if not isinstance(values, list) or any(not isinstance(v, str) for v in values):
+            raise ValueError(f"{key} must be a list of package paths")
+        for value in values:
+            safe_name(value)
+            if not value.startswith(("assets/", "bin/")) and value not in ("assets", "bin"):
+                raise ValueError(f"Invalid policy path: {value}")
+        if len(set(values)) != len(values):
+            raise ValueError(f"Duplicate {key} paths")
+    return policy
+
+
+def check_policy(package: Path, policy: dict) -> dict:
+    """Check an already validated policy. Verification never executes package contents."""
+    manifest = verify(package)
+    files = manifest["files"]
+    total = sum(record["size"] for record in files.values())
+    errors = []
+    if manifest["platform"] != policy["platform"]:
+        errors.append(f"Platform {manifest['platform']!r} differs from {policy['platform']!r}")
+    if policy.get("require_player") and not manifest.get("entrypoint"):
+        errors.append("Player entrypoint and scene are required")
+    for key, actual in (("max_total_bytes", total), ("max_file_count", len(files))):
+        if key in policy and actual > policy[key]:
+            errors.append(f"{key} exceeded: {actual} > {policy[key]}")
+    for name in sorted(policy.get("required_files", [])):
+        if name not in files:
+            errors.append(f"Missing required file: {name}")
+    for name, record in sorted(files.items()):
+        if "max_file_bytes" in policy and record["size"] > policy["max_file_bytes"]:
+            errors.append(f"File exceeds size limit: {name}")
+        for directory in sorted(policy.get("forbidden_dirs", [])):
+            if name.startswith(directory + "/"):
+                errors.append(f"Forbidden file: {name}")
+                break
+    return {"passed": not errors, "platform": manifest["platform"], "file_count": len(files),
+            "total_bytes": total, "errors": errors}
