@@ -2263,3 +2263,8 @@ the distance heuristic admissible. Dynamic obstacles and filter exclusions are
 combined for each query. Agents, crowd members and behavior-host agents can
 change filters independently and replan immediately. An excluded starting
 surface must have an eligible surface within the agent's snap distance.
+
+Navigation reachability queries return polygons ordered by accumulated traversal
+cost, with a cost budget and a result limit. The result indicates truncation.
+Costs use polygon-center edges and the same filters as pathfinding, so they
+are estimates of corridor cost rather than exact surface travel distances.

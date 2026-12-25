@@ -777,3 +777,7 @@ Navigation queries and individual agents now support polygon costs and
 exclusions alongside dynamic obstacles. Crowd members and behavior-host agents
 can change their preferences independently. These filters operate on existing
 polygons and do not provide automatic semantic area tagging.
+
+Bounded navigation reachability queries can enumerate eligible polygons for
+AI destination selection. Results respect dynamic obstacles and route costs
+and report when the polygon limit truncates the search.
