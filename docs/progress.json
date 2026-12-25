@@ -1476,6 +1476,16 @@
             "evidence": "crates/gana_core/src/mesh.rs#used_material_slots_track_assignment_and_deformation"
           },
           {
+            "name": "Retain visible mesh buffers across ordered passes",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
+          },
+          {
+            "name": "Preload ordered mesh buffers before drawing either pass",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
+          },
+          {
             "name": "Production graphics backend",
             "status": "todo"
           }

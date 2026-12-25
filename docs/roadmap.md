@@ -951,3 +951,11 @@ A synthetic Windows debug benchmark traversed 100k triangle slots 50 times
 in 664 ms using a set and 800 ns using the cached slice on one local run.
 This measures slot lookup only. Run `benchmark_cached_material_slots` with
 `--ignored --nocapture` in the core library tests to repeat it.
+
+Opt-in visible mesh retention frees cached buffers outside the draw plan.
+A GPU smoke test checks that separate opaque and transparent meshes reuse
+their buffers across consecutive frames.
+
+GPU smoke coverage checks that an ordered mesh budget failure occurs before
+render state changes and that a retry reuses the successful upload. Separate
+opaque and transparent meshes also verify per-pass upload accounting.

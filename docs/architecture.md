@@ -2594,3 +2594,13 @@ Meshes cache sorted unique explicit material slots when assignments change.
 Render ordering and mip preparation reuse those slots without scanning every
 triangle each frame. The cache is copied for deformed meshes and included in
 heap estimates.
+
+The OpenGL scene renderer can optionally retain only meshes in the current
+draw plan. Ordered rendering retains the union of both passes before drawing,
+so transparent meshes survive between passes. The default retains scene assets.
+Visible retention can cause reuploads at visibility boundaries.
+
+Ordered rendering uploads the union of mesh buffers before entering either
+render pass. Successful uploads remain cached if a later upload fails. Frame
+statistics attribute each new upload to its first pass. The caller can retry
+after resolving a budget or device error.
