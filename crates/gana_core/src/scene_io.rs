@@ -1191,6 +1191,7 @@ fn decode_with_terrains(
         _ => return Err("Unsupported scene format".into()),
     };
     let mut scene = Scene::default();
+    let mut validated_terrain_meshes = std::collections::HashSet::new();
     let mut bundle_terrain_totals = (0, 0);
     let mut has_water_waves = false;
     let mut has_continuous_boxes = false;
@@ -1712,6 +1713,7 @@ fn decode_with_terrains(
             if asset.id != id {
                 return Err("Terrain mesh reference does not match heightfield".into());
             }
+            validated_terrain_meshes.insert(id);
             scene.assets.push(asset);
             continue;
         }
@@ -1948,7 +1950,14 @@ fn decode_with_terrains(
     scene.world_transforms()?;
     scene.validate_vegetation_bindings()?;
     scene.validate_assets()?;
-    scene.validate_terrains()?;
+    // A terrain-mesh record already generated and checked its heightfield.
+    // Preserve the full validation path for duplicate or unreferenced fields.
+    let mut unique_terrains = std::collections::HashSet::new();
+    if scene.terrains.iter().any(|terrain| {
+        !unique_terrains.insert(terrain.mesh) || !validated_terrain_meshes.contains(&terrain.mesh)
+    }) {
+        scene.validate_terrains()?;
+    }
     scene.validate_box_colliders()?;
     scene.validate_mesh_ray_colliders()?;
     scene.validate_audio()?;
@@ -2228,6 +2237,15 @@ mod tests {
             .replace(&reference, &full_mesh)
             .replace("gana-scene 53", "gana-scene 51");
         assert_eq!(decode(&legacy).unwrap(), scene);
+        // Ordinary mesh records still use the full terrain validation path.
+        let expanded = compact.replace(&reference, &full_mesh);
+        assert_eq!(decode(&expanded).unwrap(), scene);
+        let terrain_line = compact
+            .lines()
+            .find(|line| line.starts_with("terrain "))
+            .unwrap();
+        let duplicate = compact.replace(terrain_line, &format!("{terrain_line}\n{terrain_line}"));
+        assert!(decode(&duplicate).is_err());
         let invalid = compact.replace(&format!("terrain-mesh {id} "), "terrain-mesh 0 ");
         assert!(decode(&invalid).is_err());
         assert!(decode(&compact.replace("gana-scene 53", "gana-scene 51")).is_err());
