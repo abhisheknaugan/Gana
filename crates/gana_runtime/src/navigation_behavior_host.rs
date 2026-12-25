@@ -17,6 +17,31 @@ pub struct NavigationBehaviorHost<'a> {
 }
 
 impl<'a> NavigationBehaviorHost<'a> {
+    /// Rebind registered agents and targets to a shifted navigation frame.
+    pub fn rebind_shifted<'b>(
+        &self,
+        old: &NavObstacles<'_>,
+        new: &NavObstacles<'b>,
+        delta: [f32; 3],
+    ) -> Result<NavigationBehaviorHost<'b>, String> {
+        old.check_shifted(new, delta)?;
+        let mut agents = BTreeMap::new();
+        for (&id, binding) in &self.agents {
+            agents.insert(
+                id,
+                AgentBinding {
+                    agent: binding.agent.rebind_shifted_checked(old, new, delta)?,
+                    target: crate::spatial_origin::shifted_position(binding.target, delta)?,
+                    generation: binding.generation,
+                },
+            );
+        }
+        Ok(NavigationBehaviorHost {
+            action: self.action.clone(),
+            agents,
+        })
+    }
+
     pub fn new(action: &str) -> Result<Self, String> {
         if action.trim().is_empty() || action.len() > 256 || action.chars().any(char::is_control) {
             return Err("Invalid navigation action name".into());
@@ -142,6 +167,29 @@ impl<'a> NavigationBehaviorHost<'a> {
 mod tests {
     use super::*;
     use crate::{EntityBehaviorContext, NavMesh, NavObstacle};
+
+    #[test]
+    fn shifted_host_preserves_pending_action_and_target() {
+        let mesh = NavMesh::new(
+            vec![[0., 0., 0.], [0., 0., 4.], [4., 0., 4.], [4., 0., 0.]],
+            vec![vec![0, 1, 2, 3]],
+        )
+        .unwrap();
+        let old = NavObstacles::new(&mesh);
+        let agent = NavAgent::new(&old, [1., 0., 1.], 1., 0.01).unwrap();
+        let mut host = NavigationBehaviorHost::new("move").unwrap();
+        host.register(1, agent, [3., 0., 1.]).unwrap();
+        let mut mailbox = SceneBehaviorMailbox::new(16).unwrap();
+        mailbox.action(1, "move", 0.);
+        host.update(&mut mailbox, &old, 0.5).unwrap();
+        let delta = [64., 0., 32.];
+        let shifted_mesh = mesh.shifted_origin(delta).unwrap();
+        let shifted = old.rebind_shifted(&shifted_mesh, delta).unwrap();
+        let mut copy = host.rebind_shifted(&old, &shifted, delta).unwrap();
+        copy.update(&mut mailbox, &shifted, 5.).unwrap();
+        assert_eq!(mailbox.action(1, "move", 0.), BehaviorStatus::Success);
+        assert_eq!(copy.position(1), Some([-61., 0., -31.]));
+    }
 
     #[test]
     fn host_filters_report_blocked_behavior_actions() {

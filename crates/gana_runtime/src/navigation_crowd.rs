@@ -29,6 +29,32 @@ pub struct NavCrowd<'a> {
 }
 
 impl<'a> NavCrowd<'a> {
+    /// Rebind every member to a shifted mesh while preserving movement state.
+    pub fn rebind_shifted<'b>(
+        &self,
+        old: &NavObstacles<'_>,
+        new: &NavObstacles<'b>,
+        delta: Point,
+    ) -> Result<NavCrowd<'b>, String> {
+        self.check(old)?;
+        old.check_shifted(new, delta)?;
+        let mut agents = BTreeMap::new();
+        for (&id, member) in &self.agents {
+            agents.insert(
+                id,
+                Member {
+                    agent: member.agent.rebind_shifted_checked(old, new, delta)?,
+                    radius: member.radius,
+                },
+            );
+        }
+        Ok(NavCrowd {
+            agents,
+            obstacles_id: Arc::clone(&new.identity),
+            horizon: self.horizon,
+        })
+    }
+
     pub fn new(obstacles: &NavObstacles<'a>, horizon: f32) -> Result<Self, String> {
         if !horizon.is_finite() || !(0.1..=10.).contains(&horizon) {
             return Err("Invalid crowd prediction horizon".into());
@@ -330,6 +356,26 @@ mod tests {
     use crate::{NavBuildSettings, NavMesh};
     use gana_core::HeightField;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn shifted_crowd_preserves_member_routes() {
+        let mesh = NavMesh::new(
+            vec![[0., 0., 0.], [0., 0., 4.], [4., 0., 4.], [4., 0., 0.]],
+            vec![vec![0, 1, 2, 3]],
+        )
+        .unwrap();
+        let old = NavObstacles::new(&mesh);
+        let mut crowd = NavCrowd::new(&old, 1.).unwrap();
+        crowd.insert(1, [1., 0., 1.], 1., 0.2, 0.01, &old).unwrap();
+        crowd.set_target(1, [3., 0., 1.], &old).unwrap();
+        let delta = [64., 0., 32.];
+        let shifted_mesh = mesh.shifted_origin(delta).unwrap();
+        let shifted = old.rebind_shifted(&shifted_mesh, delta).unwrap();
+        let mut copy = crowd.rebind_shifted(&old, &shifted, delta).unwrap();
+        copy.advance(0.5, &shifted).unwrap();
+        assert!((copy.agent(1).unwrap().position()[0] + 64. - 1.5).abs() < 1e-5);
+        assert_eq!(crowd.agent(1).unwrap().position(), [1., 0., 1.]);
+    }
 
     #[test]
     fn crowd_filters_are_independent() {

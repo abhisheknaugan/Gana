@@ -147,6 +147,36 @@ impl<'a> NavObstacles<'a> {
         &self.blocked
     }
 
+    /// Transfer polygon exclusions to an equivalent shifted mesh. The new set
+    /// has a distinct identity, so agents must also be rebound explicitly.
+    pub fn rebind_shifted<'b>(
+        &self,
+        mesh: &'b NavMesh,
+        delta: Point,
+    ) -> Result<NavObstacles<'b>, String> {
+        if !mesh.is_shifted_from(self.mesh, delta) {
+            return Err("Navigation mesh does not match the shifted source".into());
+        }
+        Ok(NavObstacles {
+            mesh,
+            identity: Arc::new(()),
+            obstacles: self.obstacles.clone(),
+            counts: self.counts.clone(),
+            blocked: self.blocked.clone(),
+            revision: self.revision,
+        })
+    }
+
+    pub(crate) fn check_shifted(&self, new: &NavObstacles<'_>, delta: Point) -> Result<(), String> {
+        if !new.mesh.is_shifted_from(self.mesh, delta)
+            || self.obstacles != new.obstacles
+            || self.revision != new.revision
+        {
+            return Err("Navigation obstacle set does not match the shifted source".into());
+        }
+        Ok(())
+    }
+
     /// Replace an obstacle atomically. Overlapping obstacles retain their exclusions.
     pub fn set_box(&mut self, id: u64, bounds: NavObstacle) -> Result<bool, String> {
         if id == 0 {
@@ -351,6 +381,26 @@ impl Ord for Open {
 }
 
 impl NavMesh {
+    /// Create an equivalent mesh in the new local frame, preserving polygon IDs.
+    /// Invalid or collapsed geometry is rejected before returning the new mesh.
+    pub fn shifted_origin(&self, delta: Point) -> Result<Self, String> {
+        let vertices = self
+            .vertices
+            .iter()
+            .map(|&p| crate::spatial_origin::shifted_position(p, delta))
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::new(vertices, self.polygons.clone())
+    }
+
+    fn is_shifted_from(&self, source: &Self, delta: Point) -> bool {
+        delta.iter().all(|v| v.is_finite())
+            && self.polygons == source.polygons
+            && self.vertices.len() == source.vertices.len()
+            && self.vertices.iter().zip(&source.vertices).all(|(&a, &b)| {
+                crate::spatial_origin::shifted_position(b, delta).is_ok_and(|shifted| shifted == a)
+            })
+    }
+
     /// Sample a point from a reachability result, weighted by horizontal polygon area.
     /// Supply three independent values in [0, 1). The budget applies to polygon
     /// center costs, so the sampled point can lie beyond the exact travel budget.

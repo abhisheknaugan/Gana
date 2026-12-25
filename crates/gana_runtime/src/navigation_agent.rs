@@ -27,6 +27,57 @@ pub struct NavAgent<'a> {
 }
 
 impl<'a> NavAgent<'a> {
+    /// Copy live movement into a matching shifted obstacle set. The old agent
+    /// remains usable in its original frame until the caller switches frames.
+    pub fn rebind_shifted<'b>(
+        &self,
+        old: &NavObstacles<'_>,
+        new: &NavObstacles<'b>,
+        delta: Point,
+    ) -> Result<NavAgent<'b>, String> {
+        old.check_shifted(new, delta)?;
+        self.rebind_shifted_checked(old, new, delta)
+    }
+
+    pub(crate) fn rebind_shifted_checked<'b>(
+        &self,
+        old: &NavObstacles<'_>,
+        new: &NavObstacles<'b>,
+        delta: Point,
+    ) -> Result<NavAgent<'b>, String> {
+        self.check_mesh(old)?;
+        let shift = |p| crate::spatial_origin::shifted_position(p, delta);
+        let path = self
+            .path
+            .as_ref()
+            .map(|path| {
+                Ok::<_, String>(NavPath {
+                    polygons: path.polygons.clone(),
+                    points: path
+                        .points
+                        .iter()
+                        .copied()
+                        .map(shift)
+                        .collect::<Result<_, _>>()?,
+                })
+            })
+            .transpose()?;
+        Ok(NavAgent {
+            mesh: new.mesh,
+            obstacles_id: Arc::clone(&new.identity),
+            position: shift(self.position)?,
+            speed: self.speed,
+            max_snap: self.max_snap,
+            filter: self.filter.clone(),
+            target: self.target.map(shift).transpose()?,
+            path,
+            corridor: self.corridor.clone(),
+            next: self.next,
+            revision: self.revision,
+            state: self.state,
+        })
+    }
+
     pub fn new(
         obstacles: &NavObstacles<'a>,
         position: Point,
@@ -384,6 +435,37 @@ mod tests {
     use super::*;
     use crate::{NavBuildSettings, NavObstacle};
     use gana_core::HeightField;
+
+    #[test]
+    fn shifted_agents_preserve_routes_and_reject_unrelated_obstacles() {
+        let field = HeightField::flat(5, 5, 1., 0.).unwrap();
+        let mesh = NavMesh::from_heightfield(&field, NavBuildSettings::default(), &BTreeSet::new())
+            .unwrap();
+        let mut old = NavObstacles::new(&mesh);
+        old.set_box(
+            1,
+            NavObstacle::new([-1.9, -0.5, -1.9], [-1.1, 1., -1.1]).unwrap(),
+        )
+        .unwrap();
+        let mut agent = NavAgent::new(&old, [-1., 0., 0.5], 1., 0.01).unwrap();
+        agent.set_target([1., 0., 0.5], &old).unwrap();
+        agent.advance(0.25, &old).unwrap();
+        let delta = [100., 0., -50.];
+        let shifted_mesh = mesh.shifted_origin(delta).unwrap();
+        let mut shifted = old.rebind_shifted(&shifted_mesh, delta).unwrap();
+        let mut copy = agent.rebind_shifted(&old, &shifted, delta).unwrap();
+        assert_eq!(copy.target(), Some([-99., 0., 50.5]));
+        agent.advance(0.5, &old).unwrap();
+        copy.advance(0.5, &shifted).unwrap();
+        assert_eq!(
+            copy.position(),
+            crate::spatial_origin::shifted_position(agent.position(), delta).unwrap()
+        );
+        shifted.remove(1).unwrap();
+        assert!(agent.rebind_shifted(&old, &shifted, delta).is_err());
+        assert!(mesh.shifted_origin([f32::NAN, 0., 0.]).is_err());
+        assert!(old.rebind_shifted(&mesh, delta).is_err());
+    }
 
     #[test]
     fn agent_filters_replan_and_reject_invalid_changes_atomically() {
