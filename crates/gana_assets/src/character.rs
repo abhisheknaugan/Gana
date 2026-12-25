@@ -75,11 +75,11 @@ fn morph_animations(
                 return Err("Morph animation output count mismatch".into());
             }
             let read = |i: usize| -> Result<f32, String> {
-                Ok(f32::from_bits(u32_at(values.data, i * values.stride)?))
+                Ok(f32::from_bits(u32_at(&values.data, i * values.stride)?))
             };
             let mut keys = Vec::with_capacity(times.count);
             for i in 0..times.count {
-                let time = f32::from_bits(u32_at(times.data, i * times.stride)?);
+                let time = f32::from_bits(u32_at(&times.data, i * times.stride)?);
                 let start = i * count * factor;
                 let values = (0..count)
                     .map(|j| read(start + usize::from(factor == 3) * count + j))
@@ -138,7 +138,7 @@ fn unsigned(access: &Access<'_>, row: usize, axis: usize, size: usize) -> Result
                 .ok_or("Truncated accessor")?;
             Ok(u32::from(u16::from_le_bytes([bytes[0], bytes[1]])))
         }
-        4 => u32_at(access.data, offset),
+        4 => u32_at(&access.data, offset),
         _ => Err("Invalid component size".into()),
     }
 }
@@ -251,7 +251,7 @@ fn character(
                     if let Some(access) = channel {
                         for (axis, value) in delta[i].iter_mut().enumerate() {
                             *value = f32::from_bits(u32_at(
-                                access.data,
+                                &access.data,
                                 row * access.stride + axis * 4,
                             )?);
                         }

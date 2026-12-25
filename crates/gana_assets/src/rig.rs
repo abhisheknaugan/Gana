@@ -17,7 +17,7 @@ pub struct ImportedRig {
 fn float_vector(access: &Access<'_>, index: usize, components: usize) -> Result<[f32; 4], String> {
     let mut result = [0.; 4];
     for (axis, value) in result.iter_mut().enumerate().take(components) {
-        *value = f32::from_bits(u32_at(access.data, index * access.stride + axis * 4)?);
+        *value = f32::from_bits(u32_at(&access.data, index * access.stride + axis * 4)?);
         if !value.is_finite() {
             return Err("Non-finite animation accessor".into());
         }
@@ -28,7 +28,7 @@ fn float_vector(access: &Access<'_>, index: usize, components: usize) -> Result<
 fn matrix(access: &Access<'_>, index: usize) -> Result<Affine, String> {
     let mut m = [0.; 16];
     for (i, v) in m.iter_mut().enumerate() {
-        *v = f32::from_bits(u32_at(access.data, index * access.stride + i * 4)?);
+        *v = f32::from_bits(u32_at(&access.data, index * access.stride + i * 4)?);
     }
     if !m.iter().all(|v| v.is_finite())
         || m[3].abs() > 1e-5
@@ -45,7 +45,7 @@ fn matrix(access: &Access<'_>, index: usize) -> Result<Affine, String> {
 }
 
 /// Import a skin and the animation channels affecting its joints and ancestors.
-/// Mesh geometry is imported separately. Compressed and sparse accessors are rejected.
+/// Mesh geometry is imported separately. Compressed buffer views are rejected.
 pub fn import_gltf_rig(path: &Path, skin_index: usize) -> Result<ImportedRig, String> {
     let bytes = read_file(path, MAX_FILE)?;
     let (doc, bin) = source_document(&bytes, path)?;

@@ -1,6 +1,75 @@
 use super::*;
 
 #[test]
+fn gltf_sparse_accessors_apply_overrides_and_validate_indices() {
+    let doc = json::parse(r#"{
+        "bufferViews":[
+            {"buffer":0,"byteOffset":0,"byteLength":12,"byteStride":4},
+            {"buffer":0,"byteOffset":12,"byteLength":2},
+            {"buffer":0,"byteOffset":16,"byteLength":8}
+        ],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":3,"type":"SCALAR",
+             "sparse":{"count":2,"indices":{"bufferView":1,"componentType":5121},"values":{"bufferView":2}}},
+            {"componentType":5126,"count":3,"type":"SCALAR",
+             "sparse":{"count":2,"indices":{"bufferView":1,"componentType":5121},"values":{"bufferView":2}}}
+        ]
+    }"#).unwrap();
+    let mut bytes = Vec::new();
+    for value in [1f32, 2., 3.] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0, 2, 0, 0]);
+    for value in [4f32, 6.] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for (index, expected) in [(0, [4f32, 2., 6.]), (1, [4f32, 0., 6.])] {
+        let buffers = [bytes.clone()];
+        let (access, _) = accessor(&doc, &buffers, index, "SCALAR", 1, &[5126]).unwrap();
+        for (i, value) in expected.iter().enumerate() {
+            assert_eq!(
+                f32::from_bits(u32_at(&access.data, i * access.stride).unwrap()),
+                *value
+            );
+        }
+    }
+    for indices in [[2, 1], [1, 1], [0, 3]] {
+        let mut invalid = bytes.clone();
+        invalid[12..14].copy_from_slice(&indices);
+        assert!(accessor(&doc, &[invalid], 0, "SCALAR", 1, &[5126]).is_err());
+    }
+    bytes.truncate(20);
+    assert!(accessor(&doc, &[bytes], 0, "SCALAR", 1, &[5126]).is_err());
+}
+
+#[test]
+fn gltf_sparse_positions_import_as_mesh() {
+    let doc = json::parse(r#"{
+        "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+        "nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "bufferViews":[{"buffer":0,"byteLength":2},{"buffer":0,"byteOffset":4,"byteLength":24}],
+        "accessors":[{"componentType":5126,"count":3,"type":"VEC3",
+            "sparse":{"count":2,"indices":{"bufferView":0,"componentType":5121},"values":{"bufferView":1}}}]
+    }"#).unwrap();
+    let mut bytes = vec![1, 2, 0, 0];
+    for value in [1f32, 0., 0., 0., 1., 0.] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    let asset = convert(
+        &doc,
+        &[bytes],
+        "Sparse triangle".into(),
+        SourceFiles::Live(Path::new(".")),
+    )
+    .unwrap();
+    assert_eq!(
+        asset.mesh.vertices(),
+        &[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
+    );
+    assert_eq!(asset.mesh.triangles(), &[[0, 1, 2]]);
+}
+
+#[test]
 fn gltf_material_alpha_respects_alpha_mode() {
     let primitive = json::parse(r#"{"material":0}"#).unwrap();
     let material_for = |mode: &str, alpha: f32| {

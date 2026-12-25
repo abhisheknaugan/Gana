@@ -458,9 +458,30 @@ fn load_buffers(
 }
 
 struct Access<'a> {
-    data: &'a [u8],
+    data: std::borrow::Cow<'a, [u8]>,
     stride: usize,
     count: usize,
+}
+
+fn buffer_view_data<'a>(
+    doc: &JsonValue,
+    buffers: &'a [Vec<u8>],
+    index: usize,
+) -> Result<&'a [u8], String> {
+    let view = &doc["bufferViews"][index];
+    if view.is_null() || !view["extensions"]["EXT_meshopt_compression"].is_null() {
+        return Err("Missing or compressed buffer view".into());
+    }
+    let buffer = buffers
+        .get(number(&view["buffer"], "buffer index")?)
+        .ok_or("Missing buffer")?;
+    let offset = opt_num(&view["byteOffset"], "buffer view offset", 0)?;
+    let end = offset
+        .checked_add(number(&view["byteLength"], "buffer view length")?)
+        .ok_or("Buffer view overflow")?;
+    buffer
+        .get(offset..end)
+        .ok_or_else(|| "Buffer view outside buffer".into())
 }
 fn accessor<'a>(
     doc: &JsonValue,
@@ -471,7 +492,7 @@ fn accessor<'a>(
     allowed: &[usize],
 ) -> Result<(Access<'a>, usize), String> {
     let a = &doc["accessors"][index];
-    if a.is_null() || !a["sparse"].is_null() || a["type"].as_str() != Some(kind) {
+    if a.is_null() || a["type"].as_str() != Some(kind) {
         return Err("Unsupported or missing accessor".into());
     }
     let component = number(&a["componentType"], "componentType")?;
@@ -489,36 +510,109 @@ fn accessor<'a>(
     if count == 0 || count > MAX_TRIANGLES * 3 {
         return Err("Accessor count exceeds the import limit".into());
     }
-    let view_index = number(&a["bufferView"], "bufferView")?;
-    let view = &doc["bufferViews"][view_index];
-    if view.is_null() || !view["extensions"]["EXT_meshopt_compression"].is_null() {
-        return Err("Missing or compressed buffer view".into());
+    let base = if a["bufferView"].is_null() {
+        if opt_num(&a["byteOffset"], "accessor offset", 0)? != 0 || a["sparse"].is_null() {
+            return Err("Accessor has no buffer view".into());
+        }
+        None
+    } else {
+        let index = number(&a["bufferView"], "bufferView")?;
+        let data = buffer_view_data(doc, buffers, index)?;
+        let start = opt_num(&a["byteOffset"], "accessor offset", 0)?;
+        let stride = opt_num(
+            &doc["bufferViews"][index]["byteStride"],
+            "byteStride",
+            element,
+        )?;
+        if stride < element || stride % size != 0 || start % size != 0 {
+            return Err("Invalid accessor stride or offset".into());
+        }
+        let end = (count - 1)
+            .checked_mul(stride)
+            .and_then(|v| v.checked_add(element))
+            .and_then(|v| v.checked_add(start))
+            .ok_or("Accessor overflow")?;
+        Some((
+            data.get(start..end).ok_or("Accessor outside buffer view")?,
+            stride,
+        ))
+    };
+    if a["sparse"].is_null() {
+        let (data, stride) = base.ok_or("Accessor has no buffer view")?;
+        return Ok((
+            Access {
+                data: data.into(),
+                stride,
+                count,
+            },
+            size,
+        ));
     }
-    let buffer_index = number(&view["buffer"], "buffer index")?;
-    let buffer = buffers.get(buffer_index).ok_or("Missing buffer")?;
-    let offset = opt_num(&view["byteOffset"], "buffer view offset", 0)?;
-    let length = number(&view["byteLength"], "buffer view length")?;
-    let end = offset.checked_add(length).ok_or("Buffer view overflow")?;
-    let data = buffer
-        .get(offset..end)
-        .ok_or("Buffer view outside buffer")?;
-    let start = opt_num(&a["byteOffset"], "accessor offset", 0)?;
-    let stride = opt_num(&view["byteStride"], "byteStride", element)?;
-    if stride < element || stride % size != 0 {
-        return Err("Invalid accessor stride".into());
+
+    let sparse = &a["sparse"];
+    let sparse_count = number(&sparse["count"], "sparse count")?;
+    if sparse_count == 0 || sparse_count > count {
+        return Err("Invalid sparse accessor count".into());
     }
-    let needed = (count - 1)
-        .checked_mul(stride)
-        .and_then(|v| v.checked_add(element))
-        .and_then(|v| v.checked_add(start))
-        .ok_or("Accessor overflow")?;
-    if needed > data.len() {
-        return Err("Accessor outside buffer view".into());
+    let indices = &sparse["indices"];
+    let index_size = match number(&indices["componentType"], "sparse index type")? {
+        5121 => 1,
+        5123 => 2,
+        5125 => 4,
+        _ => return Err("Invalid sparse index type".into()),
+    };
+    let values = &sparse["values"];
+    let sparse_view = |part: &JsonValue, width: usize, alignment: usize| -> Result<&[u8], String> {
+        let index = number(&part["bufferView"], "sparse buffer view")?;
+        if !doc["bufferViews"][index]["byteStride"].is_null() {
+            return Err("Sparse buffer view cannot have a stride".into());
+        }
+        let data = buffer_view_data(doc, buffers, index)?;
+        let start = opt_num(&part["byteOffset"], "sparse offset", 0)?;
+        if start % alignment != 0 {
+            return Err("Invalid sparse offset alignment".into());
+        }
+        let end = sparse_count
+            .checked_mul(width)
+            .and_then(|n| n.checked_add(start))
+            .ok_or("Sparse accessor overflow")?;
+        data.get(start..end)
+            .ok_or_else(|| "Sparse accessor outside buffer view".into())
+    };
+    let index_data = sparse_view(indices, index_size, index_size)?;
+    let value_data = sparse_view(values, element, size)?;
+    let length = count
+        .checked_mul(element)
+        .filter(|&n| n <= MAX_TOTAL_BUFFERS)
+        .ok_or("Sparse accessor exceeds import limit")?;
+    let mut packed = vec![0; length];
+    if let Some((data, stride)) = base {
+        for row in 0..count {
+            packed[row * element..(row + 1) * element]
+                .copy_from_slice(&data[row * stride..row * stride + element]);
+        }
+    }
+    let mut previous = None;
+    for row in 0..sparse_count {
+        let offset = row * index_size;
+        let index = match index_size {
+            1 => usize::from(index_data[offset]),
+            2 => usize::from(u16::from_le_bytes(
+                index_data[offset..offset + 2].try_into().unwrap(),
+            )),
+            _ => u32::from_le_bytes(index_data[offset..offset + 4].try_into().unwrap()) as usize,
+        };
+        if index >= count || previous.is_some_and(|last| index <= last) {
+            return Err("Invalid sparse accessor indices".into());
+        }
+        previous = Some(index);
+        packed[index * element..(index + 1) * element]
+            .copy_from_slice(&value_data[row * element..(row + 1) * element]);
     }
     Ok((
         Access {
-            data: &data[start..needed],
-            stride,
+            data: packed.into(),
+            stride: element,
             count,
         },
         size,
@@ -892,7 +986,7 @@ fn append_mesh(
         for i in 0..positions.count {
             let offset = i * positions.stride;
             let p = std::array::from_fn(|a| {
-                f32::from_bits(u32_at(positions.data, offset + a * 4).unwrap_or(u32::MAX))
+                f32::from_bits(u32_at(&positions.data, offset + a * 4).unwrap_or(u32::MAX))
             });
             let p = world.point(p);
             if !p.iter().all(|v| v.is_finite()) {
@@ -904,7 +998,7 @@ fn append_mesh(
                 let start = i * access.stride;
                 let mut source = [0.; 3];
                 for (axis, value) in source.iter_mut().enumerate() {
-                    *value = f32::from_bits(u32_at(access.data, start + axis * 4)?);
+                    *value = f32::from_bits(u32_at(&access.data, start + axis * 4)?);
                 }
                 let transformed = transform.vector(source);
                 let length = transformed.iter().map(|v| v * v).sum::<f32>().sqrt();
@@ -928,7 +1022,7 @@ fn append_mesh(
                                 access.data[start + 1],
                             ])) / 65535.
                         }
-                        _ => f32::from_bits(u32_at(access.data, start)?),
+                        _ => f32::from_bits(u32_at(&access.data, start)?),
                     };
                 }
                 if !coord.iter().all(|v| v.is_finite()) {
@@ -952,7 +1046,7 @@ fn append_mesh(
                             .try_into()
                             .map_err(|_| "Invalid index")?,
                     ) as u32,
-                    _ => u32_at(access.data, offset)?,
+                    _ => u32_at(&access.data, offset)?,
                 };
                 indices.push(value);
             }
