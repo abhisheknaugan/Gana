@@ -74,12 +74,37 @@ impl TextureProjection {
         viewport: [u32; 2],
         max_triangles: usize,
     ) -> Result<(), String> {
+        self.update_detailed_batches(scene, batches.iter(), matrix, viewport, max_triangles)
+    }
+
+    /// Project both passes while charging each mesh instance only once. A mixed
+    /// material instance can appear in both opaque and transparent passes.
+    pub fn update_ordered_detailed(
+        &mut self,
+        scene: &Scene,
+        plan: &crate::RenderPassPlan,
+        matrix: [f32; 16],
+        viewport: [u32; 2],
+        max_triangles: usize,
+    ) -> Result<(), String> {
+        self.update_detailed_batches(scene, plan.batches(), matrix, viewport, max_triangles)
+    }
+
+    fn update_detailed_batches<'a>(
+        &mut self,
+        scene: &Scene,
+        batches: impl Iterator<Item = &'a RenderBatch>,
+        matrix: [f32; 16],
+        viewport: [u32; 2],
+        max_triangles: usize,
+    ) -> Result<(), String> {
         if viewport.contains(&0) || !matrix.iter().all(|v| v.is_finite()) {
             return Err("Invalid texture projection viewport or matrix".into());
         }
         let assets: BTreeMap<_, _> = scene.assets.iter().map(|a| (a.id, &a.mesh)).collect();
         let mut pixels = BTreeMap::<u64, [f32; 2]>::new();
         let mut remaining = max_triangles;
+        let mut seen = std::collections::HashSet::new();
         let full = full_detail(viewport);
         for batch in batches {
             let mesh = assets
@@ -87,6 +112,13 @@ impl TextureProjection {
                 .ok_or("Missing texture projection mesh")?;
             let entry = pixels.entry(batch.mesh).or_insert([1.; 2]);
             for instance in &batch.instances {
+                let transform = (
+                    instance.world.basis.map(|column| column.map(f32::to_bits)),
+                    instance.world.translation.map(f32::to_bits),
+                );
+                if !seen.insert((batch.mesh, instance.object, transform)) {
+                    continue;
+                }
                 if *entry == full {
                     break;
                 }
@@ -331,6 +363,25 @@ mod tests {
         let estimate = projection.pixels(id).unwrap();
         assert!((estimate[0] - 332.8201).abs() < 0.01);
         assert!((estimate[1] - 300.).abs() < 0.01);
+        let duplicate = || RenderBatch {
+            mesh: id,
+            material: None,
+            mirrored: false,
+            instances: batches[0].instances.clone(),
+        };
+        let mut plan = crate::RenderPassPlan {
+            opaque: vec![duplicate()],
+            transparent: vec![duplicate()],
+        };
+        projection
+            .update_ordered_detailed(&scene, &plan, IDENTITY, [800, 600], 1)
+            .unwrap();
+        assert_eq!(projection.pixels(id), Some(estimate));
+        plan.transparent[0].instances[0].world.translation[0] = 0.1;
+        projection
+            .update_ordered_detailed(&scene, &plan, IDENTITY, [800, 600], 1)
+            .unwrap();
+        assert_eq!(projection.pixels(id), Some([1024.; 2]));
         projection
             .update_detailed(&scene, &batches, IDENTITY, [800, 600], 0)
             .unwrap();

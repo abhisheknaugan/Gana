@@ -9,6 +9,13 @@ pub struct RenderPassPlan {
     pub transparent: Vec<RenderBatch>,
 }
 
+impl RenderPassPlan {
+    /// Iterate both passes for resource preparation. Mixed meshes may occur in both.
+    pub fn batches(&self) -> impl Iterator<Item = &RenderBatch> {
+        self.opaque.iter().chain(&self.transparent)
+    }
+}
+
 /// Preserve opaque instancing and sort transparent instances back to front.
 /// This uses mesh-bound centers and cannot resolve intersecting transparent faces.
 pub fn plan_render_passes(
