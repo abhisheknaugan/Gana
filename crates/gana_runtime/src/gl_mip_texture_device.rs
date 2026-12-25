@@ -144,6 +144,31 @@ impl GlMipTextureDevice {
         surface: RenderSurface,
         levels: [u8; 5],
     ) -> Result<SurfaceTextureSet, String> {
+        let (keys, names) = self.resolve_surface(stream, mesh, surface, levels)?;
+        self.bind_units(names)?;
+        Ok(keys)
+    }
+
+    /// Check that every requested texture has an uploaded matching fallback.
+    /// This performs no OpenGL calls.
+    pub fn validate_surface(
+        &self,
+        stream: &SurfaceMipStream,
+        mesh: &Mesh,
+        surface: RenderSurface,
+        levels: [u8; 5],
+    ) -> Result<(), String> {
+        self.resolve_surface(stream, mesh, surface, levels)
+            .map(|_| ())
+    }
+
+    fn resolve_surface(
+        &self,
+        stream: &SurfaceMipStream,
+        mesh: &Mesh,
+        surface: RenderSurface,
+        levels: [u8; 5],
+    ) -> Result<(SurfaceTextureSet, [u32; 5]), String> {
         let keys = SurfaceTextureSet::resolve(mesh, surface)?;
         let mut names = [0; 5];
         for ((name, key), level) in names.iter_mut().zip(keys.units()).zip(levels) {
@@ -163,8 +188,7 @@ impl GlMipTextureDevice {
                 }
             }
         }
-        self.bind_units(names)?;
-        Ok(keys)
+        Ok((keys, names))
     }
 
     pub fn unbind_surface(&self) -> Result<(), String> {

@@ -81,7 +81,15 @@ pub struct GlWorldMipStreaming<'a> {
     pub textures: &'a mut crate::GlSurfaceMipStream,
     pub projection: &'a mut TextureProjection,
     pub limits: GlWorldMipLimits,
+    /// Optional provider for file-backed or otherwise shared mip sources.
+    pub sources: Option<&'a mut GlWorldMipSourceResolver<'a>>,
 }
+
+pub type GlWorldMipSourceResolver<'a> = dyn FnMut(
+        crate::SurfaceTextureKey,
+        &gana_core::Texture,
+    ) -> Result<std::sync::Arc<dyn gana_core::TextureMipSource>, String>
+    + 'a;
 
 fn render_passes(
     mut state: impl FnMut(GlScenePass) -> Result<(), String>,
@@ -271,14 +279,29 @@ impl GlSceneRenderer {
             limits.viewport,
             limits.max_triangles,
         )?;
-        streaming.textures.prepare_ordered_projected(
-            &prepared.scene,
-            &prepared.passes,
-            streaming.projection,
-        )?;
+        if let Some(sources) = streaming.sources {
+            streaming.textures.prepare_ordered_projected_with_sources(
+                &prepared.scene,
+                &prepared.passes,
+                streaming.projection,
+                sources,
+            )?;
+        } else {
+            streaming.textures.prepare_ordered_projected(
+                &prepared.scene,
+                &prepared.passes,
+                streaming.projection,
+            )?;
+        }
         let uploads = streaming
             .textures
             .update_budgeted(limits.max_uploads, limits.max_upload_bytes)?;
+        streaming
+            .textures
+            .validate_ordered_projected(&prepared.scene, &prepared.passes, streaming.projection)
+            .map_err(|error| {
+                format!("World mip uploads are not ready, retry with upload budget: {error}")
+            })?;
         let rendered = self.render_ordered_projected(
             &prepared.scene,
             &prepared.passes,

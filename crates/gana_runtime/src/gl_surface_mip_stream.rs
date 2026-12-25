@@ -165,6 +165,44 @@ impl GlSurfaceMipStream {
         Ok(())
     }
 
+    /// Verify that all ordered surfaces can bind after the current uploads.
+    /// No GL state is changed. A later upload can make this check succeed.
+    pub fn validate_ordered_projected(
+        &self,
+        scene: &Scene,
+        plan: &crate::RenderPassPlan,
+        projection: &TextureProjection,
+    ) -> Result<(), String> {
+        let assets: std::collections::BTreeMap<_, _> = scene
+            .assets
+            .iter()
+            .map(|asset| (asset.id, &asset.mesh))
+            .collect();
+        let mut checked = std::collections::HashSet::new();
+        for batch in plan.batches() {
+            let key = (
+                batch.mesh,
+                batch.material.map(|m| m.all_factors().map(f32::to_bits)),
+            );
+            if !checked.insert(key) {
+                continue;
+            }
+            let mesh = assets.get(&batch.mesh).ok_or("Missing projected mesh")?;
+            let pixels = projection
+                .pixels(batch.mesh)
+                .ok_or("Missing texture projection")?;
+            let slots: std::collections::BTreeSet<_> =
+                mesh.triangle_materials().iter().copied().collect();
+            for slot in slots {
+                let surface = crate::resolve_render_surface(mesh, Some(slot), batch.material);
+                let levels = SurfaceMipStream::projected_levels(mesh, surface, pixels)?;
+                self.device
+                    .validate_surface(&self.stream, mesh, surface, levels)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Install up to max_uploads in order. A failed upload remains at the
     /// front of the queue for a later retry.
     pub fn update(&mut self, max_uploads: usize) -> Result<usize, String> {
