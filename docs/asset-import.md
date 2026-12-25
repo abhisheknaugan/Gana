@@ -207,6 +207,21 @@ in the bundle for reference safety, so repeated edits can reach the terrain
 asset limit. The core API offers explicit cleanup with protected mesh IDs.
 These commands do not repair normal or paint discontinuities.
 
+The paint commands below operate on shared layer weights. The Rust commands
+await toolchain verification.
+
+```text
+cargo run -p gana_runtime --bin gana_terrain_seams -- paint-inspect input_bundle 1 2
+cargo run -p gana_runtime --bin gana_terrain_seams -- paint-stitch input_bundle repaired_bundle average 1 2
+cargo run -p gana_runtime --bin gana_terrain_seams -- paint repaired_bundle painted_bundle 0 0 5 0.5 1 1 2
+cargo run -p gana_runtime --bin gana_terrain_seams -- paint-check painted_bundle 1 2
+```
+
+Paint requires the same layer maps and tiling across the selection. Layer
+indices range from 0 to 3. Each output directory must be new. The offline
+checker can inspect weight seams with `--seams --paint`. It does not compare
+layer images or validate rendered appearance.
+
 The ignored `benchmark_terrain_seam_inspection_and_stroke` test measures
 100 inspections and one smooth stroke on a synthetic 257 by 257 heightmap
 split into 16 tiles. The stroke timing includes mesh regeneration. Run it with

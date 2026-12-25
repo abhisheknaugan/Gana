@@ -2368,3 +2368,12 @@ matching spacing and aligned sample grids. Overlapping interiors are rejected.
 Only selected tiles participate. Matching heights do not guarantee matching
 normals or paint across borders. The editor does not yet expose these
 multi-tile operations.
+
+The multi-tile paint implementation compares normalized four-channel weights
+on shared samples. Painting uses one world-space falloff across selected tiles.
+Repair can average weights with deterministic integer rounding or use the
+lowest object ID. Paint operations require matching layer maps and tiling,
+and painting rejects existing weight seams until repaired. The same staged
+asset installation and explicit cleanup rules apply as for sculpting. Rust
+compilation and integration tests for this addition remain unverified because
+the Windows build was blocked by automatic review.

@@ -824,6 +824,11 @@ command has an integration test awaiting Windows toolchain verification.
 Cross-tile normal continuity and editor controls for these operations remain
 open.
 
+Synchronized paint and paint seam repair are implemented in the Rust source
+with tests and headless commands. Compilation and runtime verification remain
+open after the Windows toolchain approval block. Offline weight-seam checks
+and suite configuration have passing Python tests.
+
 Read-only Python checks can audit terrain document fingerprints, report seam
 locations and coverage gaps, compare terrain revisions and placements, and
 run declared bundle checks against byte budgets. Full mesh validation and

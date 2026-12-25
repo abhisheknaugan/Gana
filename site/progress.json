@@ -2546,6 +2546,15 @@
       {
         "name": "Terrain painting",
         "checks": [
+            {
+              "name": "Check shared paint weights in offline terrain suites",
+              "status": "done",
+              "evidence": "tools/test_terrain_bundle_audit.py#test_paint_seams_and_invalid_weights"
+            },
+            {
+              "name": "Verify synchronized Rust paint and seam repair on the toolchain",
+              "status": "todo"
+            },
           {
             "name": "Blend four terrain color layers with normalized weights",
             "status": "done",
