@@ -2268,3 +2268,8 @@ Navigation reachability queries return polygons ordered by accumulated traversal
 cost, with a cost budget and a result limit. The result indicates truncation.
 Costs use polygon-center edges and the same filters as pathfinding, so they
 are estimates of corridor cost rather than exact surface travel distances.
+
+Reachability results can be sampled by horizontal polygon area using three
+caller-supplied random values. Samples follow the polygon triangle surface.
+The cost budget applies to polygon centers, so it does not guarantee an exact
+travel distance to each sampled point.

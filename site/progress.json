@@ -5564,6 +5564,11 @@
         "name": "Pathfinding",
         "checks": [
           {
+            "name": "Sample reachable polygons by horizontal surface area",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation.rs#reachable_samples_are_area_weighted_and_follow_surface_height"
+          },
+          {
             "name": "Query reachable polygons within cost and result limits",
             "status": "done",
             "evidence": "crates/gana_runtime/src/navigation.rs#reachability_respects_costs_limits_and_dynamic_obstacles"
