@@ -796,6 +796,9 @@ documents remains open.
 The terrain cache reports estimated decoded field storage alongside serialized
 bytes. Its budget can be changed on the streaming worker before the next load,
 with least-recently-used eviction when the budget shrinks.
+An optional decoded-field limit also bounds retained cache entries. Oversized
+cells bypass the cache and still load for their caller. Temporary decoding and
+installed scene memory remain outside this cache limit.
 
 A synthetic release benchmark compares ordinary bundle loads with terrain
 cache reuse. Scene decoding avoids repeating terrain validation when the

@@ -4219,6 +4219,16 @@
             "evidence": "crates/gana_runtime/src/world_store.rs#terrain_cell_bundles_stream_with_actual_serialized_budgets"
           },
           {
+            "name": "Bypass terrain caching for oversized decoded fields",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_terrain_cache.rs#oversized_field_bypasses_cache_without_evicting_other_cells"
+          },
+          {
+            "name": "Preserve cached terrain snapshots when loads are cancelled",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_terrain_cache.rs#cancelled_load_preserves_unrelated_cached_cells"
+          },
+          {
             "name": "Rebalance terrain residency after budget changes",
             "status": "done",
             "evidence": "crates/gana_runtime/src/terrain_residency.rs#budget_changes_reconsider_original_priority_without_losing_state_on_error"

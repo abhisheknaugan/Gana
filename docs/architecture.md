@@ -2408,3 +2408,13 @@ GPU resources, allocator overhead, temporary buffers and caller-owned scenes.
 `StreamedWorld::set_terrain_cache_budget` requests a change on the existing
 worker. The worker applies it before its next cell load. The reported budget
 reflects the last applied value. Loaded scenes remain owned by the world.
+
+An optional decoded-field budget adds a second cache admission limit.
+`WorldTerrainCache::set_field_budget` evicts least-recently-used cells when
+needed. A cell whose fields alone exceed the limit still loads for the caller
+and bypasses the cache. `StreamedWorld::set_terrain_field_budget` applies the
+limit before the next worker load. `None` removes the field limit. The limit
+covers retained field storage, excluding temporary decoding and loaded scenes.
+Cache replacement keeps the previous verified snapshot until the new scene
+finishes validation. Cancelled or failed loads preserve the previous entry and
+its LRU position. Cloned terrain fields share their backing storage.
