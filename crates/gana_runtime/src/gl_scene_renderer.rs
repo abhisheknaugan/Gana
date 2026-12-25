@@ -15,6 +15,16 @@ pub struct GlSceneMemory {
     pub resident_meshes: usize,
 }
 
+/// Controls GPU mesh eviction as visibility changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlSceneMeshRetention {
+    #[default]
+    SceneAssets,
+    /// Keep only meshes used by the current draw plan. This can increase uploads
+    /// when objects move repeatedly across the visibility boundary.
+    VisibleBatches,
+}
+
 /// Results and memory after one visible scene batch has been submitted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GlSceneFrame {
@@ -135,6 +145,23 @@ fn finish_surface_render<T>(
     }
 }
 
+fn record_ordered_uploads(
+    mut frames: (GlSceneFrame, GlSceneFrame),
+    plan: &crate::RenderPassPlan,
+    mut uploaded: std::collections::BTreeSet<u64>,
+) -> (GlSceneFrame, GlSceneFrame) {
+    for (frame, batches) in [
+        (&mut frames.0, &plan.opaque),
+        (&mut frames.1, &plan.transparent),
+    ] {
+        let ids: std::collections::BTreeSet<_> = batches.iter().map(|batch| batch.mesh).collect();
+        let count = ids.iter().filter(|id| uploaded.remove(id)).count();
+        frame.meshes.uploaded += count;
+        frame.meshes.reused = frame.meshes.reused.saturating_sub(count);
+    }
+    frames
+}
+
 /// Owns mesh and instance buffers while callers provide batching, textures,
 /// camera, lighting, and the destination framebuffer.
 pub struct GlSceneRenderer {
@@ -142,6 +169,7 @@ pub struct GlSceneRenderer {
     instances: InstancePresentation<GlInstanceDevice>,
     draw: GlInstancedDraw,
     batcher: RenderBatcher,
+    mesh_retention: GlSceneMeshRetention,
 }
 
 impl GlSceneRenderer {
@@ -156,6 +184,7 @@ impl GlSceneRenderer {
         frame: &MaterialFrame,
         state: impl FnMut(GlScenePass) -> Result<(), String>,
     ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
+        let uploaded = self.prepare_ordered_meshes(scene, plan)?;
         render_passes(state, |transparent| {
             let batches = if transparent {
                 &plan.transparent
@@ -164,6 +193,7 @@ impl GlSceneRenderer {
             };
             self.render_selected(scene, batches, textures, program, frame, Some(transparent))
         })
+        .map(|frames| record_ordered_uploads(frames, plan, uploaded))
     }
 
     /// # Safety
@@ -183,7 +213,35 @@ impl GlSceneRenderer {
             }),
             draw,
             batcher: RenderBatcher::default(),
+            mesh_retention: GlSceneMeshRetention::default(),
         })
+    }
+
+    pub fn set_mesh_retention(&mut self, retention: GlSceneMeshRetention) {
+        self.mesh_retention = retention;
+    }
+
+    /// Upload the union of both passes before changing render state. On an
+    /// upload failure, completed uploads remain cached for a retry.
+    fn prepare_ordered_meshes(
+        &mut self,
+        scene: &Scene,
+        plan: &crate::RenderPassPlan,
+    ) -> Result<std::collections::BTreeSet<u64>, String> {
+        if self.mesh_retention == GlSceneMeshRetention::VisibleBatches {
+            self.meshes.retain(plan.batches().map(|batch| batch.mesh));
+        } else {
+            self.meshes
+                .retain(scene.assets.iter().map(|asset| asset.id));
+        }
+        let ids: std::collections::BTreeSet<_> = plan.batches().map(|batch| batch.mesh).collect();
+        let uploaded = ids
+            .iter()
+            .copied()
+            .filter(|&id| !self.meshes.contains(id))
+            .collect();
+        self.meshes.sync(scene, ids)?;
+        Ok(uploaded)
     }
 
     /// Select LODs, cull static scene meshes against the caller's OpenGL view
@@ -413,6 +471,7 @@ impl GlSceneRenderer {
         frame: &MaterialFrame,
         state: impl FnMut(GlScenePass) -> Result<(), String>,
     ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
+        let uploaded = self.prepare_ordered_meshes(scene, plan)?;
         render_passes(state, |transparent| {
             let batches = if transparent {
                 &plan.transparent
@@ -428,6 +487,7 @@ impl GlSceneRenderer {
                 Some(transparent),
             )
         })
+        .map(|frames| record_ordered_uploads(frames, plan, uploaded))
     }
 
     fn render_streamed_selected(
@@ -493,6 +553,7 @@ impl GlSceneRenderer {
         frame: &MaterialFrame,
         state: impl FnMut(GlScenePass) -> Result<(), String>,
     ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
+        let uploaded = self.prepare_ordered_meshes(scene, plan)?;
         render_passes(state, |transparent| {
             let batches = if transparent {
                 &plan.transparent
@@ -508,6 +569,7 @@ impl GlSceneRenderer {
                 Some(transparent),
             )
         })
+        .map(|frames| record_ordered_uploads(frames, plan, uploaded))
     }
 
     fn render_projected_selected(
@@ -549,8 +611,13 @@ impl GlSceneRenderer {
         mut bind: impl FnMut(u64, &Mesh, RenderSurface) -> Result<SurfaceTextureSet, String>,
     ) -> Result<GlSceneFrame, String> {
         let result = (|| {
-            self.meshes
-                .retain(scene.assets.iter().map(|asset| asset.id));
+            if self.mesh_retention == GlSceneMeshRetention::VisibleBatches && transparent.is_none()
+            {
+                self.meshes.retain(batches.iter().map(|batch| batch.mesh));
+            } else {
+                self.meshes
+                    .retain(scene.assets.iter().map(|asset| asset.id));
+            }
             let mesh_stats = self
                 .meshes
                 .sync(scene, batches.iter().map(|batch| batch.mesh))?;

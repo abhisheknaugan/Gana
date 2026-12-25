@@ -56,6 +56,10 @@ impl<D: MeshBufferDevice> SceneMeshCache<D> {
         self.sources.is_empty()
     }
 
+    pub fn contains(&self, id: u64) -> bool {
+        self.sources.contains_key(&id)
+    }
+
     /// Validate all requested IDs before uploading. Unrequested meshes stay
     /// resident until explicitly evicted, avoiding streaming boundary churn.
     pub fn sync(
