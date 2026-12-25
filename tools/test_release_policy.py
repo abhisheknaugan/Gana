@@ -1,5 +1,7 @@
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -56,6 +58,32 @@ class ReleasePolicyTests(unittest.TestCase):
         self.zip.write_bytes(b"not a zip")
         with self.assertRaises(Exception):
             check_policy(self.zip, self.policy())
+
+    def test_baseline_growth_and_platform(self):
+        policy = self.policy(max_growth_bytes=2)
+        self.assertFalse(check_policy(self.zip, policy)["passed"])
+        self.exe.write_bytes(b"game-v2")
+        next_zip = self.root / "next.zip"
+        package(self.exe, self.assets, next_zip, "windows")
+        result = check_policy(next_zip, policy, self.zip)
+        self.assertEqual(result["growth_bytes"], 3)
+        self.assertFalse(result["passed"])
+        self.assertTrue(check_policy(next_zip, self.policy(max_growth_bytes=3), self.zip)["passed"])
+        other = self.root / "linux.zip"
+        package(self.exe, self.assets, other, "linux")
+        self.assertFalse(check_policy(next_zip, policy, other)["passed"])
+
+    def test_cli_exit_codes(self):
+        self.policy()
+        script = str(Path(__file__).with_name("check_release_package.py"))
+        command = [sys.executable, script, str(self.zip), str(self.policy_path)]
+        success = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(success.returncode, 0)
+        self.assertTrue(json.loads(success.stdout)["passed"])
+        self.policy(max_total_bytes=0)
+        self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
+        self.zip.write_bytes(b"invalid")
+        self.assertEqual(subprocess.run(command, capture_output=True).returncode, 2)
 
 
 if __name__ == "__main__":

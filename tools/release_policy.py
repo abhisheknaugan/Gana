@@ -9,7 +9,7 @@ def load_policy(path: Path) -> dict:
     """Read a strict, versioned policy. Unknown fields are usually spelling errors."""
     policy = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
     fields = {"format", "platform", "require_player", "max_total_bytes",
-              "max_file_bytes", "max_file_count", "required_files", "forbidden_dirs"}
+              "max_file_bytes", "max_file_count", "max_growth_bytes", "required_files", "forbidden_dirs"}
     if not isinstance(policy, dict) or set(policy) - fields:
         raise ValueError("Unknown release policy fields")
     if type(policy.get("format")) is not int or policy["format"] != 1:
@@ -18,7 +18,7 @@ def load_policy(path: Path) -> dict:
         raise ValueError("Invalid policy platform")
     if type(policy.get("require_player", False)) is not bool:
         raise ValueError("require_player must be a boolean")
-    for key in ("max_total_bytes", "max_file_bytes", "max_file_count"):
+    for key in ("max_total_bytes", "max_file_bytes", "max_file_count", "max_growth_bytes"):
         if key in policy and (type(policy[key]) is not int or policy[key] < 0):
             raise ValueError(f"{key} must be a nonnegative integer")
     for key in ("required_files", "forbidden_dirs"):
@@ -29,12 +29,14 @@ def load_policy(path: Path) -> dict:
             safe_name(value)
             if not value.startswith(("assets/", "bin/")) and value not in ("assets", "bin"):
                 raise ValueError(f"Invalid policy path: {value}")
+            if key == "required_files" and value in ("assets", "bin"):
+                raise ValueError(f"Expected a file path: {value}")
         if len(set(values)) != len(values):
             raise ValueError(f"Duplicate {key} paths")
     return policy
 
 
-def check_policy(package: Path, policy: dict) -> dict:
+def check_policy(package: Path, policy: dict, baseline: Path | None = None) -> dict:
     """Check an already validated policy. Verification never executes package contents."""
     manifest = verify(package)
     files = manifest["files"]
@@ -57,5 +59,16 @@ def check_policy(package: Path, policy: dict) -> dict:
             if name.startswith(directory + "/"):
                 errors.append(f"Forbidden file: {name}")
                 break
+    growth = None
+    if baseline is not None:
+        previous = verify(baseline)
+        if previous["platform"] != manifest["platform"]:
+            errors.append("Baseline platform differs from package platform")
+        else:
+            growth = total - sum(record["size"] for record in previous["files"].values())
+            if "max_growth_bytes" in policy and growth > policy["max_growth_bytes"]:
+                errors.append(f"max_growth_bytes exceeded: {growth} > {policy['max_growth_bytes']}")
+    elif "max_growth_bytes" in policy:
+        errors.append("A baseline package is required for max_growth_bytes")
     return {"passed": not errors, "platform": manifest["platform"], "file_count": len(files),
-            "total_bytes": total, "errors": errors}
+            "total_bytes": total, "growth_bytes": growth, "errors": errors}
