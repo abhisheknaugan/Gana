@@ -5774,6 +5774,21 @@
             "evidence": "crates/gana_runtime/src/navigation.rs#query_filters_prefer_cheaper_routes_and_combine_with_obstacles"
           },
           {
+            "name": "Persist and filter authored navigation areas",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation_io.rs#navigation_area_records_round_trip_and_reject_invalid_tags"
+          },
+          {
+            "name": "Replan crowd members with independent area filters",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation_crowd.rs#crowd_area_filters_replan_only_selected_members"
+          },
+          {
+            "name": "Inspect and assign navigation areas without overwriting files",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/nav_areas_cli.rs#navigation_area_cli_validates_before_writing_and_never_overwrites"
+          },
+          {
             "name": "Replan individual agents and crowd members when route filters change",
             "status": "done",
             "evidence": "crates/gana_runtime/src/navigation_crowd.rs#crowd_filters_are_independent"

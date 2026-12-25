@@ -2264,6 +2264,26 @@ combined for each query. Agents, crowd members and behavior-host agents can
 change filters independently and replan immediately. An excluded starting
 surface must have an eligible surface within the agent's snap distance.
 
+Navigation polygons can be assigned area IDs from 0 through 31. Area 0 is
+the default. Query filters can exclude an area or apply a cost multiplier
+that combines with the polygon multiplier. Area assignments survive origin
+shifts and are stored in `gana-nav 2` files. Untagged meshes retain the
+`gana-nav 1` format. Automatic area classification remains open.
+
+The headless tool inspects or writes a new navigation file without replacing
+the input or an existing output.
+
+```text
+cargo run -p gana_runtime --bin gana_nav_areas -- inspect input.nav
+cargo run -p gana_runtime --bin gana_nav_areas -- assign input.nav new.nav 2 7 3 1
+```
+
+The runtime indexes nondefault areas for sparse exclusions. A synthetic debug
+test with 10,000 polygons and 100 filters measured 11.0 ms for full scans and
+2.85 ms for indexed filtering on one local run. This measures exclusion-set
+construction only. Run `benchmark_sparse_area_exclusions` with
+`--ignored --nocapture` in the runtime library tests to repeat it.
+
 Navigation reachability queries return polygons ordered by accumulated traversal
 cost, with a cost budget and a result limit. The result indicates truncation.
 Costs use polygon-center edges and the same filters as pathfinding, so they
