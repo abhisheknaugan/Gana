@@ -231,10 +231,10 @@ pub fn inspect_obj_compatibility(path: &Path) -> Result<Vec<ImportNotice>, Strin
                 "vertex-extra".into(),
                 "Vertex weights and colors are unsupported".into(),
             ),
-            "vt" if arg.split_whitespace().count() != 2 => add(
+            "vt" if !(1..=2).contains(&arg.split_whitespace().count()) => add(
                 location,
                 "uv-size".into(),
-                "Texture coordinates must have exactly two components".into(),
+                "Texture coordinates must have one or two components".into(),
             ),
             "p" | "l" | "curv" | "curv2" | "surf" | "vp" => add(
                 location,
@@ -655,7 +655,12 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
                     if uvs.len() >= MAX_VERTICES {
                         return Err("Too many OBJ UVs".into());
                     }
-                    let [u, v] = values(arg)?;
+                    let [u, v] = if arg.split_whitespace().count() == 1 {
+                        let [u] = values(arg)?;
+                        [u, 0.]
+                    } else {
+                        values(arg)?
+                    };
                     uvs.push([u, 1. - v]);
                 }
                 "vn" => {
@@ -819,6 +824,24 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn single_component_obj_uv_defaults_v_to_zero() {
+        let dir = Temp::new();
+        let path = dir.write("mtllib model.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.25\nvt 0.5 0.5\nvt 1\nusemtl Paint\nf 1/1 2/2 3/3\n");
+        std::fs::write(dir.0.join("model.mtl"), "newmtl Paint\nmap_Kd color.png\n").unwrap();
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/paving.png"),
+            dir.0.join("color.png"),
+        )
+        .unwrap();
+        let asset = import_obj(&path).unwrap();
+        assert_eq!(asset.mesh.texcoords(), &[[0.25, 1.], [0.5, 0.5], [1., 1.]]);
+        assert!(inspect_obj_compatibility(&path).unwrap().is_empty());
+        assert!(
+            import_obj(&dir.write("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 1 2 3\nf 1/1 2/1 3/1")).is_err()
+        );
     }
 
     #[test]
