@@ -351,6 +351,57 @@ impl Ord for Open {
 }
 
 impl NavMesh {
+    /// Sample a point from a reachability result, weighted by horizontal polygon area.
+    /// Supply three independent values in [0, 1). The budget applies to polygon
+    /// center costs, so the sampled point can lie beyond the exact travel budget.
+    pub fn sample_reachable(
+        &self,
+        reachable: &NavReachability,
+        random: [f32; 3],
+    ) -> Result<Option<NavPoint>, String> {
+        if random.iter().any(|v| !(0.0..1.0).contains(v)) {
+            return Err("Navigation sample values must be in [0, 1)".into());
+        }
+        let mut seen = BTreeSet::new();
+        let mut triangles = Vec::new();
+        let mut total = 0f64;
+        for entry in &reachable.polygons {
+            let polygon = self
+                .polygons
+                .get(entry.polygon)
+                .ok_or("Navigation sample polygon is out of range")?;
+            if !seen.insert(entry.polygon) {
+                return Err("Duplicate navigation sample polygon".into());
+            }
+            let a = self.vertices[polygon[0] as usize];
+            for i in 1..polygon.len() - 1 {
+                let b = self.vertices[polygon[i] as usize];
+                let c = self.vertices[polygon[i + 1] as usize];
+                let dx = |p: Point| f64::from(p[0]) - f64::from(a[0]);
+                let dz = |p: Point| f64::from(p[2]) - f64::from(a[2]);
+                let area = (dx(b) * dz(c) - dz(b) * dx(c)).abs();
+                if area > 0. {
+                    total += area;
+                    triangles.push((total, entry.polygon, [a, b, c]));
+                }
+            }
+        }
+        if triangles.is_empty() {
+            return Ok(None);
+        }
+        let selection = f64::from(random[0]) * total;
+        let index = triangles
+            .partition_point(|(limit, _, _)| *limit <= selection)
+            .min(triangles.len() - 1);
+        let (_, polygon, [a, b, c]) = triangles[index];
+        let root = random[1].sqrt();
+        let weights = [1. - root, root * (1. - random[2]), root * random[2]];
+        let position = std::array::from_fn(|axis| {
+            a[axis] * weights[0] + b[axis] * weights[1] + c[axis] * weights[2]
+        });
+        Ok(Some(NavPoint { polygon, position }))
+    }
+
     pub fn polygons(&self) -> impl Iterator<Item = &[u32]> {
         self.polygons.iter().map(Vec::as_slice)
     }
@@ -937,6 +988,54 @@ mod tests {
                 .unwrap();
             assert!((p.position[1] - y).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn reachable_samples_are_area_weighted_and_follow_surface_height() {
+        let mesh = NavMesh::new(
+            vec![
+                [0., 0., 0.],
+                [1., 0.5, 0.],
+                [4., 2., 0.],
+                [0., 0., 1.],
+                [1., 0.5, 1.],
+                [4., 2., 1.],
+            ],
+            vec![vec![0, 1, 4, 3], vec![1, 2, 5, 4]],
+        )
+        .unwrap();
+        let reachable = mesh
+            .reachable(
+                [0.5, 0.25, 0.5],
+                0.01,
+                10.,
+                10,
+                &BTreeSet::new(),
+                &NavQueryFilter::default(),
+            )
+            .unwrap()
+            .unwrap();
+        let mut counts = [0; 2];
+        for i in 0..1000 {
+            let p = mesh
+                .sample_reachable(&reachable, [(i as f32 + 0.5) / 1000., 0.36, 0.7])
+                .unwrap()
+                .unwrap();
+            counts[p.polygon] += 1;
+            assert!((p.position[1] - p.position[0] * 0.5).abs() < 1e-5);
+            assert!(mesh
+                .nearest(p.position, 0.001, &BTreeSet::new())
+                .unwrap()
+                .is_some());
+        }
+        assert_eq!(counts, [250, 750]);
+        assert!(mesh.sample_reachable(&reachable, [1., 0., 0.]).is_err());
+        assert!(mesh
+            .sample_reachable(&reachable, [f32::NAN, 0., 0.])
+            .is_err());
+        let mut invalid = reachable.clone();
+        invalid.polygons.push(invalid.polygons[0]);
+        assert!(mesh.sample_reachable(&invalid, [0.; 3]).is_err());
     }
 
     #[test]
