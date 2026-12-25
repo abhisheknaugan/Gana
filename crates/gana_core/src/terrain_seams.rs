@@ -179,6 +179,52 @@ fn report(tiles: &[Tile<'_>], points: &Boundary) -> TerrainSeamReport {
 }
 
 impl crate::Scene {
+    /// Find connected groups of aligned terrain objects sharing an edge or corner.
+    /// Isolated objects are omitted. Heights may differ and can be repaired separately.
+    pub fn terrain_seam_groups(&self, objects: &[u64]) -> Result<Vec<Vec<u64>>, String> {
+        let tiles = layout(self, objects)?;
+        let mut visited = vec![false; tiles.len()];
+        let mut groups = Vec::new();
+        for start in 0..tiles.len() {
+            if visited[start] {
+                continue;
+            }
+            visited[start] = true;
+            let mut pending = vec![start];
+            let mut group = Vec::new();
+            while let Some(index) = pending.pop() {
+                let tile = &tiles[index];
+                group.push(tile.id);
+                let (width, depth, _) = tile.field.dimensions();
+                let end = [
+                    tile.grid[0] + width as i64 - 1,
+                    tile.grid[1] + depth as i64 - 1,
+                ];
+                for (other_index, other) in tiles.iter().enumerate() {
+                    if visited[other_index] {
+                        continue;
+                    }
+                    let (other_width, other_depth, _) = other.field.dimensions();
+                    let other_end = [
+                        other.grid[0] + other_width as i64 - 1,
+                        other.grid[1] + other_depth as i64 - 1,
+                    ];
+                    if (0..2).all(|axis| {
+                        tile.grid[axis] <= other_end[axis] && other.grid[axis] <= end[axis]
+                    }) {
+                        visited[other_index] = true;
+                        pending.push(other_index);
+                    }
+                }
+            }
+            if group.len() > 1 {
+                group.sort_unstable();
+                groups.push(group);
+            }
+        }
+        Ok(groups)
+    }
+
     /// Inspect shared border heights without changing the scene.
     pub fn inspect_terrain_seams(&self, objects: &[u64]) -> Result<TerrainSeamReport, String> {
         let tiles = layout(self, objects)?;
@@ -451,6 +497,31 @@ mod tests {
             .stitch_terrain_seams(&ids, TerrainSeamPolicy::Average)
             .unwrap();
         assert!(scene.terrain_seam_normals(&ids).is_ok());
+    }
+
+    #[test]
+    fn discovers_connected_tiles_including_corners_and_omits_isolated_tiles() {
+        let (mut scene, ids) = scene_with_changed_tile();
+        // Moving the last tile away leaves the other three connected.
+        scene.objects[3].transform.position[0] += 20.;
+        let mut reversed = ids.clone();
+        reversed.reverse();
+        assert_eq!(
+            scene.terrain_seam_groups(&reversed).unwrap(),
+            vec![ids[..3].to_vec()]
+        );
+        // Only diagonal contact remains between the first and last tiles.
+        scene.objects[1].transform.position[0] += 40.;
+        scene.objects[2].transform.position[0] += 60.;
+        assert!(scene.terrain_seam_groups(&ids).unwrap().is_empty());
+        scene.objects[3].transform.position[0] -= 20.;
+        assert_eq!(
+            scene.terrain_seam_groups(&ids).unwrap(),
+            vec![vec![ids[0], ids[3]]]
+        );
+        assert!(scene.terrain_seam_groups(&[ids[0], ids[0]]).is_err());
+        scene.objects[3].transform.position = scene.objects[0].transform.position;
+        assert!(scene.terrain_seam_groups(&ids).is_err());
     }
 
     #[test]
