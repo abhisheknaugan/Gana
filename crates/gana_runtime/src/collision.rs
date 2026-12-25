@@ -3,6 +3,10 @@ use gana_core::{Affine, Scene};
 use std::collections::{HashMap, HashSet};
 
 type V = [f32; 3];
+struct QueryFilter {
+    include_triggers: bool,
+    exclude: Option<u64>,
+}
 fn sub(a: V, b: V) -> V {
     std::array::from_fn(|i| a[i] - b[i])
 }
@@ -833,6 +837,62 @@ impl CollisionWorld {
         include_triggers: bool,
         exclude: Option<u64>,
     ) -> Result<Option<SphereCastHit>, String> {
+        self.cast_sphere_impl(
+            center,
+            radius,
+            direction,
+            max_distance,
+            QueryFilter {
+                include_triggers,
+                exclude,
+            },
+            None,
+        )
+    }
+
+    /// Return the first sphere contact per box in distance and ID order.
+    pub fn cast_sphere_all(
+        &self,
+        center: V,
+        radius: f32,
+        direction: V,
+        max_distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Vec<SphereCastHit>, String> {
+        let mut hits = Vec::new();
+        self.cast_sphere_impl(
+            center,
+            radius,
+            direction,
+            max_distance,
+            QueryFilter {
+                include_triggers,
+                exclude,
+            },
+            Some(&mut hits),
+        )?;
+        hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+        });
+        Ok(hits)
+    }
+
+    fn cast_sphere_impl(
+        &self,
+        center: V,
+        radius: f32,
+        direction: V,
+        max_distance: f32,
+        filter: QueryFilter,
+        mut hits: Option<&mut Vec<SphereCastHit>>,
+    ) -> Result<Option<SphereCastHit>, String> {
+        let QueryFilter {
+            include_triggers,
+            exclude,
+        } = filter;
         let length = dot(direction, direction).sqrt();
         if !center.iter().chain(&direction).all(|v| v.is_finite())
             || !length.is_finite()
@@ -853,6 +913,7 @@ impl CollisionWorld {
             if (!include_triggers && shape.spec.trigger) || exclude == Some(shape.spec.object) {
                 continue;
             }
+            let mut shape_best = None;
             let triangles = shape.triangles();
             if shape.overlaps_sphere(center, radius) {
                 let position = triangles
@@ -869,14 +930,17 @@ impl CollisionWorld {
                     sub(center, position)
                 };
                 let normal = unit(delta).unwrap_or(direction.map(|v| -v));
-                if best.is_none_or(|h| h.distance > 0. || shape.spec.object < h.object) {
-                    best = Some(SphereCastHit {
-                        object: shape.spec.object,
-                        center,
-                        position,
-                        normal,
-                        distance: 0.,
-                    });
+                let hit = SphereCastHit {
+                    object: shape.spec.object,
+                    center,
+                    position,
+                    normal,
+                    distance: 0.,
+                };
+                if let Some(hits) = hits.as_deref_mut() {
+                    hits.push(hit);
+                } else if best.is_none_or(|h| h.distance > 0. || shape.spec.object < h.object) {
+                    best = Some(hit);
                 }
                 continue;
             }
@@ -886,13 +950,17 @@ impl CollisionWorld {
                     direction,
                     radius,
                     triangle,
-                    best.map_or(max_distance, |h| h.distance),
+                    shape_best
+                        .or(best)
+                        .map_or(max_distance, |h: SphereCastHit| h.distance),
                 ) {
-                    if best.is_none_or(|h| {
-                        distance < h.distance
-                            || (distance == h.distance && shape.spec.object < h.object)
-                    }) {
-                        best = Some(SphereCastHit {
+                    if shape_best.is_none_or(|h: SphereCastHit| distance < h.distance)
+                        && best.is_none_or(|h| {
+                            distance < h.distance
+                                || (distance == h.distance && shape.spec.object < h.object)
+                        })
+                    {
+                        shape_best = Some(SphereCastHit {
                             object: shape.spec.object,
                             position,
                             normal,
@@ -900,6 +968,13 @@ impl CollisionWorld {
                             center: add_scaled(center, direction, distance),
                         });
                     }
+                }
+            }
+            if let Some(hit) = shape_best {
+                if let Some(hits) = hits.as_deref_mut() {
+                    hits.push(hit);
+                } else {
+                    best = Some(hit);
                 }
             }
         }
@@ -973,6 +1048,62 @@ impl CollisionWorld {
         include_triggers: bool,
         exclude: Option<u64>,
     ) -> Result<Option<BoxCastHit>, String> {
+        self.cast_box_impl(
+            center,
+            half_extents,
+            direction,
+            max_distance,
+            QueryFilter {
+                include_triggers,
+                exclude,
+            },
+            None,
+        )
+    }
+
+    /// Return the first box contact per collider in distance and ID order.
+    pub fn cast_box_all(
+        &self,
+        center: V,
+        half_extents: V,
+        direction: V,
+        max_distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Vec<BoxCastHit>, String> {
+        let mut hits = Vec::new();
+        self.cast_box_impl(
+            center,
+            half_extents,
+            direction,
+            max_distance,
+            QueryFilter {
+                include_triggers,
+                exclude,
+            },
+            Some(&mut hits),
+        )?;
+        hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+        });
+        Ok(hits)
+    }
+
+    fn cast_box_impl(
+        &self,
+        center: V,
+        half_extents: V,
+        direction: V,
+        max_distance: f32,
+        filter: QueryFilter,
+        mut hits: Option<&mut Vec<BoxCastHit>>,
+    ) -> Result<Option<BoxCastHit>, String> {
+        let QueryFilter {
+            include_triggers,
+            exclude,
+        } = filter;
         let length = dot(direction, direction).sqrt();
         if !center.iter().chain(&direction).all(|v| v.is_finite())
             || !length.is_finite()
@@ -1056,12 +1187,17 @@ impl CollisionWorld {
                     enter < h.distance || (enter == h.distance && shape.spec.object < h.object)
                 })
             {
-                best = Some(BoxCastHit {
+                let hit = BoxCastHit {
                     object: shape.spec.object,
                     distance: enter,
                     normal,
                     center: std::array::from_fn(|i| center[i] + direction[i] * enter),
-                });
+                };
+                if let Some(hits) = hits.as_deref_mut() {
+                    hits.push(hit);
+                } else {
+                    best = Some(hit);
+                }
             }
         }
         Ok(best)
@@ -1074,6 +1210,51 @@ impl CollisionWorld {
         max_distance: f32,
         include_triggers: bool,
         exclude: Option<u64>,
+    ) -> Result<Option<ColliderHit>, String> {
+        self.raycast_impl(
+            origin,
+            direction,
+            max_distance,
+            include_triggers,
+            exclude,
+            None,
+        )
+    }
+
+    /// Return the first surface hit per box, ordered by distance and object ID.
+    pub fn raycast_all(
+        &self,
+        origin: V,
+        direction: V,
+        max_distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Vec<ColliderHit>, String> {
+        let mut hits = Vec::new();
+        self.raycast_impl(
+            origin,
+            direction,
+            max_distance,
+            include_triggers,
+            exclude,
+            Some(&mut hits),
+        )?;
+        hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+        });
+        Ok(hits)
+    }
+
+    fn raycast_impl(
+        &self,
+        origin: V,
+        direction: V,
+        max_distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+        mut hits: Option<&mut Vec<ColliderHit>>,
     ) -> Result<Option<ColliderHit>, String> {
         let length = dot(direction, direction).sqrt();
         if !origin.iter().chain(&direction).all(|v| v.is_finite())
@@ -1128,12 +1309,17 @@ impl CollisionWorld {
                     enter < h.distance || (enter == h.distance && shape.spec.object < h.object)
                 })
             {
-                best = Some(ColliderHit {
+                let hit = ColliderHit {
                     object: shape.spec.object,
                     distance: enter,
                     normal,
                     position: std::array::from_fn(|i| origin[i] + direction[i] * enter),
-                });
+                };
+                if let Some(hits) = hits.as_deref_mut() {
+                    hits.push(hit);
+                } else {
+                    best = Some(hit);
+                }
             }
         }
         Ok(best)

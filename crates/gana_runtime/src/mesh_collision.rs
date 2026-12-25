@@ -387,6 +387,37 @@ impl MeshCollision {
         max: f32,
         exclude: Option<u64>,
     ) -> Result<Option<BoxCastHit>, String> {
+        self.cast_box_impl(origin, half, direction, max, exclude, None)
+    }
+
+    /// Return the first box contact per mesh instance in distance and ID order.
+    pub fn cast_box_all(
+        &self,
+        origin: V,
+        half: V,
+        direction: V,
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Vec<BoxCastHit>, String> {
+        let mut hits = Vec::new();
+        self.cast_box_impl(origin, half, direction, max, exclude, Some(&mut hits))?;
+        hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+        });
+        Ok(hits)
+    }
+
+    fn cast_box_impl(
+        &self,
+        origin: V,
+        half: V,
+        direction: V,
+        max: f32,
+        exclude: Option<u64>,
+        mut hits: Option<&mut Vec<BoxCastHit>>,
+    ) -> Result<Option<BoxCastHit>, String> {
         let length = dot(direction, direction).sqrt();
         if !origin.iter().chain(&direction).all(|v| v.is_finite())
             || !length.is_finite()
@@ -413,12 +444,17 @@ impl MeshCollision {
                 continue;
             };
             if best.is_none_or(|h| (distance, instance.object) < (h.distance, h.object)) {
-                best = Some(BoxCastHit {
+                let hit = BoxCastHit {
                     object: instance.object,
                     distance,
                     normal,
                     center: std::array::from_fn(|i| origin[i] + direction[i] * distance),
-                });
+                };
+                if let Some(hits) = hits.as_deref_mut() {
+                    hits.push(hit);
+                } else {
+                    best = Some(hit);
+                }
             }
         }
         Ok(best)
@@ -432,6 +468,37 @@ impl MeshCollision {
         direction: V,
         max: f32,
         exclude: Option<u64>,
+    ) -> Result<Option<SphereCastHit>, String> {
+        self.cast_sphere_impl(origin, radius, direction, max, exclude, None)
+    }
+
+    /// Return the first sphere contact per mesh instance in distance and ID order.
+    pub fn cast_sphere_all(
+        &self,
+        origin: V,
+        radius: f32,
+        direction: V,
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Vec<SphereCastHit>, String> {
+        let mut hits = Vec::new();
+        self.cast_sphere_impl(origin, radius, direction, max, exclude, Some(&mut hits))?;
+        hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+        });
+        Ok(hits)
+    }
+
+    fn cast_sphere_impl(
+        &self,
+        origin: V,
+        radius: f32,
+        direction: V,
+        max: f32,
+        exclude: Option<u64>,
+        mut hits: Option<&mut Vec<SphereCastHit>>,
     ) -> Result<Option<SphereCastHit>, String> {
         let length = dot(direction, direction).sqrt();
         if !origin.iter().chain(&direction).all(|v| v.is_finite())
@@ -461,13 +528,18 @@ impl MeshCollision {
             if best.is_none_or(|h| {
                 distance < h.distance || (distance == h.distance && instance.object < h.object)
             }) {
-                best = Some(SphereCastHit {
+                let hit = SphereCastHit {
                     object: instance.object,
                     distance,
                     position,
                     normal,
                     center: std::array::from_fn(|i| origin[i] + direction[i] * distance),
-                });
+                };
+                if let Some(hits) = hits.as_deref_mut() {
+                    hits.push(hit);
+                } else {
+                    best = Some(hit);
+                }
             }
         }
         Ok(best)
@@ -480,6 +552,35 @@ impl MeshCollision {
         direction: V,
         max: f32,
         exclude: Option<u64>,
+    ) -> Result<Option<ColliderHit>, String> {
+        self.raycast_impl(origin, direction, max, exclude, None)
+    }
+
+    /// Return the nearest surface per mesh instance in distance and ID order.
+    pub fn raycast_all(
+        &self,
+        origin: V,
+        direction: V,
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Vec<ColliderHit>, String> {
+        let mut hits = Vec::new();
+        self.raycast_impl(origin, direction, max, exclude, Some(&mut hits))?;
+        hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+        });
+        Ok(hits)
+    }
+
+    fn raycast_impl(
+        &self,
+        origin: V,
+        direction: V,
+        max: f32,
+        exclude: Option<u64>,
+        mut hits: Option<&mut Vec<ColliderHit>>,
     ) -> Result<Option<ColliderHit>, String> {
         let length = dot(direction, direction).sqrt();
         if !origin.iter().chain(&direction).all(|v| v.is_finite())
@@ -515,12 +616,17 @@ impl MeshCollision {
             if dot(normal, direction) > 0.0 {
                 normal = normal.map(|v| -v);
             }
-            best = Some(ColliderHit {
+            let hit = ColliderHit {
                 object: instance.object,
                 distance,
                 normal,
                 position: std::array::from_fn(|i| origin[i] + direction[i] * distance),
-            });
+            };
+            if let Some(hits) = hits.as_deref_mut() {
+                hits.push(hit);
+            } else {
+                best = Some(hit);
+            }
         }
         Ok(best)
     }

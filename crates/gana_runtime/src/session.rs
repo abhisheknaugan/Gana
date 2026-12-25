@@ -786,6 +786,54 @@ impl PlaySession {
         Ok(best)
     }
 
+    /// Return the first box contact per object, sorted by distance and ID.
+    /// Multiple collider representations of one object are collapsed.
+    pub fn boxcast_scene_all(
+        &self,
+        center: [f32; 3],
+        half: [f32; 3],
+        direction: [f32; 3],
+        distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::BoxCastHit>, String> {
+        let mut hits = self
+            .mesh_collision
+            .cast_box_all(center, half, direction, distance, exclude)?;
+        if let Some(world) = &self.colliders {
+            hits.extend(world.cast_box_all(
+                center,
+                half,
+                direction,
+                distance,
+                include_triggers,
+                exclude,
+            )?);
+        }
+        if let Some(bodies) = &self.dynamics {
+            hits.extend(CollisionWorld::dynamic_queries(bodies).cast_box_all(
+                center,
+                half,
+                direction,
+                distance,
+                include_triggers,
+                exclude,
+            )?);
+        }
+        hits.extend(
+            self.terrain
+                .cast_box_all(center, half, direction, distance, exclude)?,
+        );
+        hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+        });
+        let mut seen = std::collections::HashSet::new();
+        hits.retain(|hit| seen.insert(hit.object));
+        Ok(hits)
+    }
+
     /// Sweep against boxes and registered static meshes. Terrain is queried separately.
     /// Initial box or mesh surface penetration returns distance zero.
     pub fn spherecast_colliders(
@@ -855,6 +903,55 @@ impl PlaySession {
         })
     }
 
+    /// Return the first sphere contact per object across the scene.
+    /// Results are sorted by distance and object ID, with duplicate objects
+    /// collapsed to their nearest contact.
+    pub fn spherecast_scene_all(
+        &self,
+        center: [f32; 3],
+        radius: f32,
+        direction: [f32; 3],
+        distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::SphereCastHit>, String> {
+        let mut hits = self
+            .mesh_collision
+            .cast_sphere_all(center, radius, direction, distance, exclude)?;
+        if let Some(world) = &self.colliders {
+            hits.extend(world.cast_sphere_all(
+                center,
+                radius,
+                direction,
+                distance,
+                include_triggers,
+                exclude,
+            )?);
+        }
+        if let Some(bodies) = &self.dynamics {
+            hits.extend(CollisionWorld::dynamic_queries(bodies).cast_sphere_all(
+                center,
+                radius,
+                direction,
+                distance,
+                include_triggers,
+                exclude,
+            )?);
+        }
+        hits.extend(
+            self.terrain
+                .cast_sphere_all(center, radius, direction, distance, exclude)?,
+        );
+        hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+        });
+        let mut seen = std::collections::HashSet::new();
+        hits.retain(|hit| seen.insert(hit.object));
+        Ok(hits)
+    }
+
     /// Raycast boxes, registered meshes and terrain in world space.
     pub fn raycast_scene(
         &self,
@@ -875,6 +972,52 @@ impl PlaySession {
             }),
             (a, b) => a.or(b),
         })
+    }
+
+    /// Return the nearest hit per object across boxes, meshes and terrain.
+    /// Results are sorted by distance, then object ID. Objects represented by
+    /// multiple collider types appear only once.
+    pub fn raycast_scene_all(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        distance: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::ColliderHit>, String> {
+        let mut hits = self
+            .mesh_collision
+            .raycast_all(origin, direction, distance, exclude)?;
+        if let Some(world) = &self.colliders {
+            hits.extend(world.raycast_all(
+                origin,
+                direction,
+                distance,
+                include_triggers,
+                exclude,
+            )?);
+        }
+        if let Some(bodies) = &self.dynamics {
+            hits.extend(CollisionWorld::dynamic_queries(bodies).raycast_all(
+                origin,
+                direction,
+                distance,
+                include_triggers,
+                exclude,
+            )?);
+        }
+        hits.extend(
+            self.terrain
+                .raycast_all(origin, direction, distance, exclude)?,
+        );
+        hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+        });
+        let mut seen = std::collections::HashSet::new();
+        hits.retain(|hit| seen.insert(hit.object));
+        Ok(hits)
     }
 
     /// Events are ordered by simulation tick, then by trigger and object ID.
@@ -4603,6 +4746,163 @@ mod tests {
             play.advance(1. / 60.).unwrap();
         }
         assert!((play.scene().objects[1].transform.position[1] - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn scene_raycast_all_orders_sources_and_deduplicates_objects() {
+        use gana_core::{
+            BoxBody, BoxCollider, HeightField, Mesh, MeshAsset, SceneObject, TerrainAsset,
+            Transform,
+        };
+        let mut scene = Scene::default();
+        let field = HeightField::flat(5, 5, 1., 0.).unwrap();
+        let terrain = scene
+            .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset {
+            mesh: terrain,
+            field,
+        });
+        let plane = Mesh::new(
+            vec![[-2., 0., -2.], [-2., 0., 2.], [2., 0., -2.], [2., 0., 2.]],
+            vec![[0, 1, 2], [2, 1, 3]],
+        )
+        .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Plane".into(), plane).unwrap())
+            .unwrap();
+        for (id, asset, y) in [
+            (1, Some(terrain), 0.),
+            (2, Some(mesh), 2.),
+            (3, None, 4.),
+            (4, None, 3.),
+            (5, None, 6.),
+            (6, None, 4.),
+        ] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: asset,
+                material: None,
+                name: format!("Object {id}"),
+                transform: Transform {
+                    position: [0., y, 0.],
+                    ..Default::default()
+                },
+            });
+        }
+        scene.box_colliders = vec![
+            BoxCollider {
+                object: 2,
+                half_extents: [0.2; 3],
+                trigger: false,
+                body: None,
+            },
+            BoxCollider {
+                object: 3,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: None,
+            },
+            BoxCollider {
+                object: 4,
+                half_extents: [0.5; 3],
+                trigger: true,
+                body: None,
+            },
+            BoxCollider {
+                object: 5,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: Some(BoxBody::default()),
+            },
+            BoxCollider {
+                object: 6,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: None,
+            },
+        ];
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [10.; 3], &scene.box_colliders).unwrap();
+        play.set_mesh_colliders(&[2]).unwrap();
+        let origin = [0.1, 10., 0.1];
+        let direction = [0., -2., 0.];
+        let hits = play
+            .raycast_scene_all(origin, direction, 12., true, None)
+            .unwrap();
+        assert_eq!(
+            hits.iter().map(|h| h.object).collect::<Vec<_>>(),
+            [5, 3, 6, 4, 2, 1]
+        );
+        assert_eq!(
+            play.raycast_scene(origin, direction, 12., true, None)
+                .unwrap(),
+            hits.first().copied()
+        );
+        let filtered = play
+            .raycast_scene_all(origin, direction, 12., false, Some(5))
+            .unwrap();
+        assert_eq!(
+            filtered.iter().map(|h| h.object).collect::<Vec<_>>(),
+            [3, 6, 2, 1]
+        );
+        assert!(play
+            .raycast_scene_all(origin, [0.; 3], 12., false, None)
+            .is_err());
+        assert!(play
+            .raycast_scene_all(origin, direction, 0.1, false, None)
+            .unwrap()
+            .is_empty());
+        let spheres = play
+            .spherecast_scene_all(origin, 0.1, direction, 12., true, None)
+            .unwrap();
+        assert_eq!(
+            spheres.iter().map(|h| h.object).collect::<Vec<_>>(),
+            [5, 3, 6, 4, 2, 1]
+        );
+        assert_eq!(
+            play.spherecast_scene(origin, 0.1, direction, 12., true, None)
+                .unwrap(),
+            spheres.first().copied()
+        );
+        let filtered = play
+            .spherecast_scene_all(origin, 0.1, direction, 12., false, Some(5))
+            .unwrap();
+        assert_eq!(
+            filtered.iter().map(|h| h.object).collect::<Vec<_>>(),
+            [3, 6, 2, 1]
+        );
+        let overlap = play
+            .spherecast_scene_all([0., 6., 0.], 0.1, direction, 0., false, None)
+            .unwrap();
+        assert_eq!(overlap[0].object, 5);
+        assert_eq!(overlap[0].distance, 0.);
+        assert!(play
+            .spherecast_scene_all(origin, -1., direction, 12., false, None)
+            .is_err());
+        let boxes = play
+            .boxcast_scene_all(origin, [0.1; 3], direction, 12., true, None)
+            .unwrap();
+        assert_eq!(
+            boxes.iter().map(|h| h.object).collect::<Vec<_>>(),
+            [5, 3, 6, 4, 2, 1]
+        );
+        assert_eq!(
+            play.boxcast_scene(origin, [0.1; 3], direction, 12., true, None)
+                .unwrap(),
+            boxes.first().copied()
+        );
+        let filtered = play
+            .boxcast_scene_all(origin, [0.1; 3], direction, 12., false, Some(5))
+            .unwrap();
+        assert_eq!(
+            filtered.iter().map(|h| h.object).collect::<Vec<_>>(),
+            [3, 6, 2, 1]
+        );
+        assert!(play
+            .boxcast_scene_all(origin, [0.; 3], direction, 12., false, None)
+            .is_err());
     }
 
     #[test]

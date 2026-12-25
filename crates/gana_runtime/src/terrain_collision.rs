@@ -53,6 +53,38 @@ impl TerrainCollision {
         max: f32,
         exclude: Option<u64>,
     ) -> Result<Option<crate::BoxCastHit>, String> {
+        self.cast_box_impl(center, half, direction, max, exclude, None)
+    }
+
+    /// Return the first box contact per terrain object in distance and ID order.
+    pub fn cast_box_all(
+        &self,
+        center: [f32; 3],
+        half: [f32; 3],
+        direction: [f32; 3],
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::BoxCastHit>, String> {
+        let mut hits = std::collections::BTreeMap::new();
+        self.cast_box_impl(center, half, direction, max, exclude, Some(&mut hits))?;
+        let mut hits: Vec<_> = hits.into_values().collect();
+        hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+        });
+        Ok(hits)
+    }
+
+    fn cast_box_impl(
+        &self,
+        center: [f32; 3],
+        half: [f32; 3],
+        direction: [f32; 3],
+        max: f32,
+        exclude: Option<u64>,
+        mut hits: Option<&mut std::collections::BTreeMap<u64, crate::BoxCastHit>>,
+    ) -> Result<Option<crate::BoxCastHit>, String> {
         let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
         if !center.iter().chain(&direction).all(|v| v.is_finite())
             || !length.is_finite()
@@ -70,20 +102,29 @@ impl TerrainCollision {
         }
         let mut best: Option<crate::BoxCastHit> = None;
         self.visit_box_triangles(center, half, end, exclude, |object, triangle| {
+            let previous = hits
+                .as_deref()
+                .and_then(|map| map.get(&object).copied())
+                .or(best);
             if let Some((distance, normal)) = sweep_box_triangle(
                 center,
                 half,
                 direction,
                 triangle,
-                best.map_or(max, |h| h.distance),
+                previous.map_or(max, |h| h.distance),
             ) {
-                if best.is_none_or(|h| (distance, object) < (h.distance, h.object)) {
-                    best = Some(crate::BoxCastHit {
+                if previous.is_none_or(|h| (distance, object) < (h.distance, h.object)) {
+                    let hit = crate::BoxCastHit {
                         object,
                         distance,
                         normal,
                         center: std::array::from_fn(|i| center[i] + direction[i] * distance),
-                    });
+                    };
+                    if let Some(hits) = hits.as_deref_mut() {
+                        hits.insert(object, hit);
+                    } else {
+                        best = Some(hit);
+                    }
                 }
             }
         })?;
@@ -219,6 +260,37 @@ impl TerrainCollision {
         max: f32,
         exclude: Option<u64>,
     ) -> Result<Option<SphereCastHit>, String> {
+        self.cast_sphere_impl(origin, radius, direction, max, exclude, None)
+    }
+
+    /// Return the first sphere contact per terrain object in distance and ID order.
+    pub fn cast_sphere_all(
+        &self,
+        origin: [f32; 3],
+        radius: f32,
+        direction: [f32; 3],
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Vec<SphereCastHit>, String> {
+        let mut hits = Vec::new();
+        self.cast_sphere_impl(origin, radius, direction, max, exclude, Some(&mut hits))?;
+        hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+        });
+        Ok(hits)
+    }
+
+    fn cast_sphere_impl(
+        &self,
+        origin: [f32; 3],
+        radius: f32,
+        direction: [f32; 3],
+        max: f32,
+        exclude: Option<u64>,
+        mut hits: Option<&mut Vec<SphereCastHit>>,
+    ) -> Result<Option<SphereCastHit>, String> {
         let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
         if !origin.iter().chain(&direction).all(|v| v.is_finite())
             || !length.is_finite()
@@ -244,6 +316,7 @@ impl TerrainCollision {
             {
                 continue;
             }
+            let mut object_best: Option<SphereCastHit> = None;
             let a = terrain.inverse.point(origin);
             let b = terrain.inverse.point(end);
             let axes =
@@ -327,14 +400,16 @@ impl TerrainCollision {
                                 direction,
                                 radius,
                                 triangle,
-                                best.map_or(max, |h| h.distance),
+                                object_best.or(best).map_or(max, |h| h.distance),
                             )
                         };
                         if let Some((distance, position, normal)) = hit {
-                            if best
-                                .is_none_or(|h| (distance, terrain.object) < (h.distance, h.object))
+                            if object_best.is_none_or(|h| distance < h.distance)
+                                && best.is_none_or(|h| {
+                                    (distance, terrain.object) < (h.distance, h.object)
+                                })
                             {
-                                best = Some(SphereCastHit {
+                                object_best = Some(SphereCastHit {
                                     object: terrain.object,
                                     distance,
                                     position,
@@ -346,6 +421,13 @@ impl TerrainCollision {
                             }
                         }
                     }
+                }
+            }
+            if let Some(hit) = object_best {
+                if let Some(hits) = hits.as_deref_mut() {
+                    hits.push(hit);
+                } else {
+                    best = Some(hit);
                 }
             }
         }
@@ -409,6 +491,35 @@ impl TerrainCollision {
         max: f32,
         exclude: Option<u64>,
     ) -> Result<Option<crate::ColliderHit>, String> {
+        self.raycast_impl(origin, direction, max, exclude, None)
+    }
+
+    /// Return the first surface hit per terrain object in distance and ID order.
+    pub fn raycast_all(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::ColliderHit>, String> {
+        let mut hits = Vec::new();
+        self.raycast_impl(origin, direction, max, exclude, Some(&mut hits))?;
+        hits.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then(a.object.cmp(&b.object))
+        });
+        Ok(hits)
+    }
+
+    fn raycast_impl(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max: f32,
+        exclude: Option<u64>,
+        mut hits: Option<&mut Vec<crate::ColliderHit>>,
+    ) -> Result<Option<crate::ColliderHit>, String> {
         let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
         if !origin.iter().chain(&direction).all(|v| v.is_finite())
             || !length.is_finite()
@@ -449,12 +560,17 @@ impl TerrainCollision {
                 continue;
             }
             let normal = n.map(|v| v / length);
-            best = Some(crate::ColliderHit {
+            let hit = crate::ColliderHit {
                 object: terrain.object,
                 position,
                 normal,
                 distance,
-            });
+            };
+            if let Some(hits) = hits.as_deref_mut() {
+                hits.push(hit);
+            } else {
+                best = Some(hit);
+            }
         }
         Ok(best)
     }
