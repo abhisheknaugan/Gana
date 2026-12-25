@@ -2494,6 +2494,11 @@
         "name": "Terrain sculpting",
         "checks": [
             {
+              "name": "Estimate shared terrain normal differences in offline audits",
+              "status": "done",
+              "evidence": "tools/test_terrain_bundle_audit.py#test_normal_estimates_detect_border_slope_changes"
+            },
+            {
               "name": "Audit terrain bundle seams and declared acceptance limits offline",
               "status": "done",
               "evidence": "tools/test_check_terrain_suite.py#test_checks_all_bundles_and_byte_limits"

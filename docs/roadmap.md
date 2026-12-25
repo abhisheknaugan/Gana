@@ -838,3 +838,8 @@ Deterministic PGM fixture generation now covers ridge, basin, saddle and
 stepped maps. Offline verification checks corpus hashes, sampling metadata
 and optional regeneration from the seed. Importing those fixtures through
 the engine remains a separate acceptance step.
+
+Offline checks now compare layer map definitions and estimate tile-local
+normal differences. Terrain suites can enforce a normal-angle tolerance, and
+bundle comparisons can flag increases in seam or coverage metrics. These
+checks do not establish rendered normal continuity.

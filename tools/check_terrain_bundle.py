@@ -14,7 +14,7 @@ def main(argv=None):
     parser.add_argument("--seams", action="store_true", help="Inspect aligned terrain height borders")
     parser.add_argument("--paint", action="store_true", help="Also inspect shared layer weights")
     parser.add_argument("--normals", action="store_true", help="Estimate tile-local normal differences")
-    parser.add_argument("--normal-tolerance", type=float, default=0.01, help="Allowed normal difference in degrees")
+    parser.add_argument("--normal-tolerance", type=float, help="Allowed normal difference in degrees, default 0.01")
     parser.add_argument("--object", type=int, action="append", help="Terrain object ID for seam inspection")
     parser.add_argument("--require-rectangle", action="store_true", help="Fail if the selected tiles leave gaps")
     parser.add_argument("--max-findings", type=int, default=0, help="Include up to 1000 mismatched sample locations")
@@ -24,12 +24,15 @@ def main(argv=None):
         parser.error("--max-findings must be between 0 and 1000")
     if (args.object or args.require_rectangle or args.max_findings or args.paint or args.normals) and not args.seams:
         parser.error("--object, --require-rectangle, --max-findings, --paint and --normals require --seams")
-    if not 0 <= args.normal_tolerance <= 180:
+    if args.normal_tolerance is not None and not args.normals:
+        parser.error("--normal-tolerance requires --normals")
+    if args.normal_tolerance is not None and not 0 <= args.normal_tolerance <= 180:
         parser.error("--normal-tolerance must be between 0 and 180")
     try:
         audit = audit_bundle(args.bundle)
         seams = (inspect_seams(args.bundle, args.object, audit, args.max_findings, args.paint,
-                               args.normals, args.normal_tolerance) if args.seams else None)
+                               args.normals, 0.01 if args.normal_tolerance is None else args.normal_tolerance)
+                 if args.seams else None)
     except (OSError, ValueError, OverflowError) as error:
         print(f"Terrain bundle audit failed: {error}", file=sys.stderr)
         return 2

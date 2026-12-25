@@ -219,8 +219,28 @@ cargo run -p gana_runtime --bin gana_terrain_seams -- paint-check painted_bundle
 
 Paint requires the same layer maps and tiling across the selection. Layer
 indices range from 0 to 3. Each output directory must be new. The offline
-checker can inspect weight seams with `--seams --paint`. It does not compare
-layer images or validate rendered appearance.
+checker can inspect weight seams and layer compatibility with `--seams --paint`.
+It does not validate rendered appearance.
+
+## Terrain normal and regression checks
+
+Estimate differences between tile-local heightfield normals at shared samples:
+
+```text
+python tools/check_terrain_bundle.py bundle --seams --normals --normal-tolerance 1 --max-findings 20
+python tools/compare_terrain_bundles.py before_bundle after_bundle --seams --paint --normals --fail-on-regression
+```
+
+Normal estimates use the heightfield's local finite differences. They do not
+include normal maps, transforms outside the supported aligned layout, or GPU
+shading. The tolerance is in degrees. The checker returns status 1 for
+differences above the tolerance. A regression comparison reports increases in
+raw seam counts, maximum differences, missing cells and connected-group count.
+Use `--object` to compare the same IDs in both bundles. Counts can increase
+when the selection grows, so compare like workloads.
+
+Add `"paint": true` and `"normal_tolerance_degrees": 1` to a suite entry
+with `"seams": true` to enforce these checks in a terrain suite.
 
 The ignored `benchmark_terrain_seam_inspection_and_stroke` test measures
 100 inspections and one smooth stroke on a synthetic 257 by 257 heightmap
