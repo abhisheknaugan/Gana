@@ -1094,6 +1094,7 @@ impl PlaySession {
     /// Compile and start a graph before replacing the active graph.
     pub fn attach_graph(&mut self, graph: &Graph) -> Result<(), String> {
         let program = graph.compile()?;
+        graph.validate_scene_objects(&self.scene)?;
         for node in &graph.nodes {
             if let crate::NodeKind::SetLocale(id) = node.kind {
                 self.localization
@@ -1112,12 +1113,6 @@ impl PlaySession {
             if let crate::NodeKind::UiClick(id) = node.kind {
                 if !self.ui.as_ref().is_some_and(|ui| ui.has_button(id)) {
                     return Err(format!("Graph references missing UI button {id}"));
-                }
-            }
-            if let crate::NodeKind::SetVisible(id) | crate::NodeKind::InteractObject(id) = node.kind
-            {
-                if !self.scene.objects.iter().any(|object| object.id == id) {
-                    return Err(format!("Graph references missing object {id}"));
                 }
             }
         }

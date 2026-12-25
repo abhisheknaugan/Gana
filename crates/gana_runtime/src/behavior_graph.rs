@@ -127,6 +127,13 @@ impl GraphBehaviorBindings {
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.conditions.keys().map(String::as_str)
     }
+
+    /// Numeric slots read by authored conditions, in condition-name order.
+    pub fn slots(&self) -> impl Iterator<Item = (&str, u16)> {
+        self.conditions
+            .iter()
+            .map(|(name, condition)| (name.as_str(), condition.slot))
+    }
 }
 
 /// Reads a graph state snapshot and delegates other behavior callbacks.

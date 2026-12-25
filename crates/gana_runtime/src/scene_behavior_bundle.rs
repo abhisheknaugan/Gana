@@ -6,6 +6,21 @@ const HEADER_V1: &str = "gana-scene-behavior-bundle 1";
 const HEADER_V2: &str = "gana-scene-behavior-bundle 2";
 const MAX_BYTES: usize = 50 * 1024 * 1024;
 
+/// Advisory findings. External hosts may initialize slots or consume conditions
+/// outside the scene's visual graph.
+#[derive(Debug, PartialEq, Eq)]
+pub enum GraphBindingFinding {
+    UnusedCondition {
+        entity: u64,
+        condition: String,
+    },
+    SlotNotWritten {
+        entity: u64,
+        condition: String,
+        slot: u16,
+    },
+}
+
 /// Authored behaviors and their visual-script bindings, stored together.
 #[derive(Clone, Default)]
 pub struct SceneBehaviorBundle {
@@ -15,6 +30,56 @@ pub struct SceneBehaviorBundle {
 }
 
 impl SceneBehaviorBundle {
+    /// Audit authored bindings without executing the graph. Conditions supplied
+    /// by an external host are permitted and are not treated as errors.
+    pub fn graph_binding_findings(
+        &self,
+        scene: &Scene,
+    ) -> Result<Vec<GraphBindingFinding>, String> {
+        self.validate(scene)?;
+        if self.graph.bindings().is_empty() {
+            return Ok(Vec::new());
+        }
+        let graph = crate::Graph::decode(
+            scene
+                .visual_graph
+                .as_deref()
+                .ok_or("Missing visual graph")?,
+        )?;
+        let analysis = graph.analyze()?;
+        let mut findings = Vec::new();
+        for (&entity, bindings) in self.graph.bindings() {
+            let machine = &self.behaviors.bindings()[&entity];
+            let mut used = std::collections::BTreeSet::new();
+            for state in machine.states() {
+                for node in state.behavior.nodes() {
+                    if let crate::BehaviorNode::Condition(name) = node {
+                        used.insert(name.as_str());
+                    }
+                }
+            }
+            for transition in machine.transitions() {
+                used.insert(transition.condition.as_str());
+            }
+            for (condition, slot) in bindings.slots() {
+                if !used.contains(condition) {
+                    findings.push(GraphBindingFinding::UnusedCondition {
+                        entity,
+                        condition: condition.into(),
+                    });
+                }
+                if analysis.written_slots.binary_search(&slot).is_err() {
+                    findings.push(GraphBindingFinding::SlotNotWritten {
+                        entity,
+                        condition: condition.into(),
+                        slot,
+                    });
+                }
+            }
+        }
+        Ok(findings)
+    }
+
     /// Copy a behavior and any associated graph bindings as one edit.
     pub fn copy_binding(&mut self, source: u64, destination: u64) -> Result<(), String> {
         self.graph.validate(&self.behaviors)?;
@@ -51,12 +116,12 @@ impl SceneBehaviorBundle {
     pub fn validate(&self, scene: &Scene) -> Result<(), String> {
         self.behaviors.validate_scene(scene)?;
         self.graph.validate(&self.behaviors)?;
-        if !self.graph.bindings().is_empty() {
-            let graph = scene
-                .visual_graph
-                .as_deref()
-                .ok_or("Scene behavior bindings require a visual graph")?;
-            crate::Graph::decode(graph)?.compile()?;
+        if let Some(graph) = scene.visual_graph.as_deref() {
+            let graph = crate::Graph::decode(graph)?;
+            graph.compile()?;
+            graph.validate_scene_references(scene)?;
+        } else if !self.graph.bindings().is_empty() {
+            return Err("Scene behavior bindings require a visual graph".into());
         }
         Ok(())
     }
@@ -156,6 +221,110 @@ mod tests {
         GraphComparison, MachineDocumentState, PlaySession, SimulationLodConfig,
     };
     use gana_core::{SceneObject, Transform};
+
+    #[test]
+    fn binding_audit_distinguishes_unused_conditions_and_external_slots() {
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Actor".into(),
+            transform: Transform::default(),
+        });
+        let graph = crate::Graph {
+            nodes: vec![
+                crate::GraphNode {
+                    id: 1,
+                    kind: crate::NodeKind::Tick,
+                },
+                crate::GraphNode {
+                    id: 2,
+                    kind: crate::NodeKind::Number(1.0),
+                },
+                crate::GraphNode {
+                    id: 3,
+                    kind: crate::NodeKind::SetNumber(2),
+                },
+            ],
+            exec: vec![crate::ExecLink {
+                from: 1,
+                port: crate::ExecPort::Next,
+                to: 3,
+            }],
+            data: vec![crate::DataLink {
+                from: 2,
+                to: 3,
+                input: 0,
+            }],
+        };
+        scene.visual_graph = Some(graph.encode().unwrap());
+        let machine = BehaviorMachineDocument::new(
+            vec![MachineDocumentState {
+                name: "idle".into(),
+                behavior: BehaviorDocument::new(vec![BehaviorNode::Condition("ready".into())])
+                    .unwrap(),
+            }],
+            vec![],
+            0,
+        )
+        .unwrap();
+        let mut bundle = SceneBehaviorBundle::default();
+        bundle.behaviors.set(1, machine).unwrap();
+        let mut bindings = GraphBehaviorBindings::default();
+        bindings
+            .bind_condition("ready", 2, GraphComparison::Greater, 0.0)
+            .unwrap();
+        bindings
+            .bind_condition("typo", 3, GraphComparison::Equal, 1.0)
+            .unwrap();
+        bundle.graph.set(1, bindings).unwrap();
+        assert_eq!(
+            bundle.graph_binding_findings(&scene).unwrap(),
+            vec![
+                GraphBindingFinding::UnusedCondition {
+                    entity: 1,
+                    condition: "typo".into()
+                },
+                GraphBindingFinding::SlotNotWritten {
+                    entity: 1,
+                    condition: "typo".into(),
+                    slot: 3
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn bundle_rejects_missing_graph_object_before_runtime_attachment() {
+        let graph = crate::Graph {
+            nodes: vec![crate::GraphNode {
+                id: 12,
+                kind: crate::NodeKind::InteractObject(42),
+            }],
+            ..Default::default()
+        };
+        let mut scene = Scene {
+            visual_graph: Some(graph.encode().unwrap()),
+            ..Default::default()
+        };
+        let bundle = SceneBehaviorBundle::default();
+        assert!(bundle.validate(&scene).unwrap_err().contains("42"));
+        scene.objects.push(SceneObject {
+            id: 42,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Target".into(),
+            transform: Transform::default(),
+        });
+        bundle.validate(&scene).unwrap();
+        PlaySession::new(&scene, [0.; 3])
+            .unwrap()
+            .attach_graph(&graph)
+            .unwrap();
+    }
 
     #[test]
     fn behavior_bundle_validates_and_attaches_as_a_unit() {

@@ -3788,6 +3788,26 @@
             "evidence": "crates/gana_core/src/scene_io.rs#scene_graph_round_trips_and_legacy_scenes_have_none"
           },
           {
+            "name": "Analyze reachable graph nodes and numeric slots",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph.rs#analysis_follows_both_branches_and_data_dependencies"
+          },
+          {
+            "name": "Validate authored UI and locale graph references",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph.rs#authored_resource_validation_checks_ui_and_locale"
+          },
+          {
+            "name": "Check scene behavior graph object references",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_behavior_bundle.rs#bundle_rejects_missing_graph_object_before_runtime_attachment"
+          },
+          {
+            "name": "Report advisory behavior graph binding findings",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_behavior_bundle.rs#binding_audit_distinguishes_unused_conditions_and_external_slots"
+          },
+          {
             "name": "Reject cycles and missing or incompatible inputs",
             "status": "done",
             "evidence": "crates/gana_runtime/src/graph.rs#graph_rejects_wrong_types_cycles_and_missing_inputs"

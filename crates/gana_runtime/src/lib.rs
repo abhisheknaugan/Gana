@@ -201,8 +201,8 @@ pub use gl_texture_device::{GlMipTextureDevice, GlTextureApi, GlTextureDevice};
 pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
 pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};
 pub use graph::{
-    DataLink, ExecLink, ExecPort, Graph, GraphEvent, GraphNode, GraphState, NodeKind, Program,
-    Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
+    DataLink, ExecLink, ExecPort, Graph, GraphAnalysis, GraphEvent, GraphNode, GraphState,
+    NodeKind, Program, Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
 };
 pub use headless::{run_headless, HeadlessReport, MAX_HEADLESS_TICKS};
 pub use hierarchical_lod::{HlodGroup, HlodProxy, HlodSelection, HlodTree};
@@ -289,7 +289,7 @@ pub use route_navigation::RouteNavigator;
 pub use save_game::{migrate_save, SaveStore};
 pub use scene_audio::SceneAudio;
 pub use scene_behavior::SceneBehaviorMachines;
-pub use scene_behavior_bundle::SceneBehaviorBundle;
+pub use scene_behavior_bundle::{GraphBindingFinding, SceneBehaviorBundle};
 pub use scene_behavior_document::SceneBehaviorDocument;
 pub use scene_behavior_graph_document::SceneBehaviorGraphDocument;
 pub use scene_behavior_mailbox::{BehaviorActionEvent, SceneBehaviorMailbox};

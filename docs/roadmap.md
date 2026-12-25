@@ -794,3 +794,9 @@ terrain-mesh record already establishes the same identity.
 Navigation meshes, obstacle sets, live agents, crowds and navigation behavior
 hosts support explicit origin-frame rebinding. Runtime-wide automatic rebasing
 remains open.
+
+Visual graph inspection reports reachable and unused nodes and numeric slot
+usage. Scene behavior bundle validation checks authored resource references.
+The read-only `gana_graph_inspect SCENE_OR_BUNDLE [BEHAVIOR_BUNDLE]` command
+reports this information and optional advisory binding findings. Full runtime
+debugging and reusable functions remain open.

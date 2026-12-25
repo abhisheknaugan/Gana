@@ -147,6 +147,17 @@ pub struct Graph {
     pub data: Vec<DataLink>,
 }
 
+/// Static graph information for authoring and production checks. Reachability
+/// follows execution links from event roots and the data inputs of reached nodes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct GraphAnalysis {
+    pub event_roots: Vec<u32>,
+    pub reachable_nodes: Vec<u32>,
+    pub unused_nodes: Vec<u32>,
+    pub read_slots: Vec<u16>,
+    pub written_slots: Vec<u16>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphEvent {
     Start,
@@ -251,6 +262,165 @@ fn check_cycles(
 }
 
 impl Graph {
+    /// Validate authored scene resources without constructing a play session.
+    /// Runtime attachment still checks its live resource instances separately.
+    pub fn validate_scene_references(&self, scene: &gana_core::Scene) -> Result<(), String> {
+        self.validate_scene_objects(scene)?;
+        let needs_ui = self
+            .nodes
+            .iter()
+            .any(|node| matches!(node.kind, NodeKind::SetUiVisible(_) | NodeKind::UiClick(_)));
+        let ui = if needs_ui {
+            Some(
+                crate::UiDocument::decode(
+                    scene
+                        .visual_ui
+                        .as_deref()
+                        .ok_or("Graph requires a UI document")?,
+                )?
+                .tree()?,
+            )
+        } else {
+            None
+        };
+        let needs_locale = self
+            .nodes
+            .iter()
+            .any(|node| matches!(node.kind, NodeKind::SetLocale(_)));
+        let catalog = if needs_locale {
+            Some(crate::LocalizationCatalog::decode(
+                scene
+                    .localization_catalog
+                    .as_deref()
+                    .ok_or("Graph requires a localization catalog")?,
+            )?)
+        } else {
+            None
+        };
+        if self
+            .nodes
+            .iter()
+            .any(|node| node.kind == NodeKind::PlaySceneCinematic)
+        {
+            crate::CinematicTimeline::decode(
+                scene
+                    .cinematic_timeline
+                    .as_deref()
+                    .ok_or("Graph requires a scene cinematic")?,
+            )?;
+        }
+        for node in &self.nodes {
+            match node.kind {
+                NodeKind::SetUiVisible(id)
+                    if !ui.as_ref().is_some_and(|tree| tree.has_node(id)) =>
+                {
+                    return Err(format!(
+                        "Graph node {} references missing UI node {id}",
+                        node.id
+                    ))
+                }
+                NodeKind::UiClick(id) if !ui.as_ref().is_some_and(|tree| tree.has_button(id)) => {
+                    return Err(format!(
+                        "Graph node {} references missing UI button {id}",
+                        node.id
+                    ))
+                }
+                NodeKind::SetLocale(id) => {
+                    catalog.as_ref().unwrap().locale_for_id(id)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Check object references against the scene before attaching or exporting.
+    pub fn validate_scene_objects(&self, scene: &gana_core::Scene) -> Result<(), String> {
+        let objects: HashSet<_> = scene.objects.iter().map(|object| object.id).collect();
+        for node in &self.nodes {
+            if let NodeKind::SetVisible(id) | NodeKind::InteractObject(id) = node.kind {
+                if !objects.contains(&id) {
+                    return Err(format!(
+                        "Graph node {} references missing object {id}",
+                        node.id
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Analyze a valid graph without executing it or changing runtime state.
+    /// Slot lists describe reachable operations, not guaranteed execution paths.
+    pub fn analyze(&self) -> Result<GraphAnalysis, String> {
+        self.compile()?;
+        let roots: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|node| {
+                matches!(
+                    node.kind,
+                    NodeKind::Start
+                        | NodeKind::Tick
+                        | NodeKind::Interact
+                        | NodeKind::InteractObject(_)
+                        | NodeKind::UiClick(_)
+                        | NodeKind::CinematicMarker
+                        | NodeKind::NamedCinematicMarker(_)
+                )
+            })
+            .map(|node| node.id)
+            .collect();
+        let mut exec = BTreeMap::<u32, Vec<u32>>::new();
+        let mut inputs = BTreeMap::<u32, Vec<u32>>::new();
+        for link in &self.exec {
+            exec.entry(link.from).or_default().push(link.to);
+        }
+        for link in &self.data {
+            inputs.entry(link.to).or_default().push(link.from);
+        }
+        let mut reachable = std::collections::BTreeSet::new();
+        let mut pending = roots.clone();
+        while let Some(id) = pending.pop() {
+            if reachable.insert(id) {
+                if let Some(next) = exec.get(&id) {
+                    pending.extend(next);
+                }
+                if let Some(next) = inputs.get(&id) {
+                    pending.extend(next);
+                }
+            }
+        }
+        let mut reads = std::collections::BTreeSet::new();
+        let mut writes = std::collections::BTreeSet::new();
+        let mut unused = Vec::new();
+        for node in &self.nodes {
+            if !reachable.contains(&node.id) {
+                unused.push(node.id);
+                continue;
+            }
+            match node.kind {
+                NodeKind::GetNumber(slot) => {
+                    reads.insert(slot);
+                }
+                NodeKind::SetNumber(slot) => {
+                    writes.insert(slot);
+                }
+                _ => {}
+            }
+        }
+        let mut roots = roots;
+        roots.sort_unstable();
+        unused.sort_unstable();
+        Ok(GraphAnalysis {
+            event_roots: roots,
+            reachable_nodes: reachable.into_iter().collect(),
+            unused_nodes: unused,
+            read_slots: reads.into_iter().collect(),
+            written_slots: writes.into_iter().collect(),
+        })
+    }
+
     pub fn compile(&self) -> Result<Program, String> {
         if self.nodes.len() > MAX_GRAPH_NODES
             || self.exec.len() > MAX_GRAPH_NODES * 2
@@ -507,6 +677,125 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authored_resource_validation_checks_ui_and_locale() {
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::UiClick(2),
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::SetLocale(crate::locale_id("en").unwrap()),
+                },
+            ],
+            ..Default::default()
+        };
+        let mut scene = gana_core::Scene::default();
+        assert!(graph.validate_scene_references(&scene).is_err());
+        let mut button = crate::UiNode::panel(2, Some(1));
+        button.content = crate::UiContent::Button("Play".into());
+        scene.visual_ui = Some(
+            crate::UiDocument {
+                nodes: vec![crate::UiNode::panel(1, None), button],
+            }
+            .encode()
+            .unwrap(),
+        );
+        assert!(graph.validate_scene_references(&scene).is_err());
+        scene.localization_catalog = Some(
+            crate::LocalizationCatalog::new("en")
+                .unwrap()
+                .encode()
+                .unwrap(),
+        );
+        graph.validate_scene_references(&scene).unwrap();
+        scene.visual_ui = Some(
+            crate::UiDocument {
+                nodes: vec![crate::UiNode::panel(2, None)],
+            }
+            .encode()
+            .unwrap(),
+        );
+        assert!(graph
+            .validate_scene_references(&scene)
+            .unwrap_err()
+            .contains("button"));
+    }
+
+    #[test]
+    fn analysis_follows_both_branches_and_data_dependencies() {
+        let graph = Graph {
+            nodes: [
+                NodeKind::Start,
+                NodeKind::Branch,
+                NodeKind::Greater,
+                NodeKind::GetNumber(3),
+                NodeKind::Number(1.0),
+                NodeKind::SetNumber(4),
+                NodeKind::Number(2.0),
+                NodeKind::Emit(9),
+                NodeKind::GetNumber(8),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| GraphNode {
+                id: i as u32 + 1,
+                kind,
+            })
+            .collect(),
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 2,
+                },
+                ExecLink {
+                    from: 2,
+                    port: ExecPort::True,
+                    to: 6,
+                },
+                ExecLink {
+                    from: 2,
+                    port: ExecPort::False,
+                    to: 8,
+                },
+            ],
+            data: vec![
+                DataLink {
+                    from: 3,
+                    to: 2,
+                    input: 0,
+                },
+                DataLink {
+                    from: 4,
+                    to: 3,
+                    input: 0,
+                },
+                DataLink {
+                    from: 5,
+                    to: 3,
+                    input: 1,
+                },
+                DataLink {
+                    from: 7,
+                    to: 6,
+                    input: 0,
+                },
+            ],
+        };
+        let analysis = graph.analyze().unwrap();
+        assert_eq!(analysis.event_roots, vec![1]);
+        assert_eq!(analysis.reachable_nodes, (1..=8).collect::<Vec<_>>());
+        assert_eq!(analysis.unused_nodes, vec![9]);
+        assert_eq!(analysis.read_slots, vec![3]);
+        assert_eq!(analysis.written_slots, vec![4]);
+        let mut invalid = graph;
+        invalid.data.pop();
+        assert!(invalid.analyze().is_err());
+    }
 
     fn binary_graph(a: NodeKind, b: NodeKind, operation: NodeKind, sink: NodeKind) -> Graph {
         Graph {

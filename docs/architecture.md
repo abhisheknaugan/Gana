@@ -2310,3 +2310,13 @@ streamed world or all runtime systems.
 
 Waypoint routes and route navigators can be rebound to a shifted navigation
 frame. Wait timers, pause state and current goals are preserved.
+
+Visual graph analysis follows event execution links and their data dependencies.
+It reports potentially reachable nodes and numeric slots without running the
+graph. Both branch paths are included, so reachability does not prove execution.
+
+Scene behavior bundle validation checks graph references to scene objects, UI
+nodes and buttons, localization catalogs and cinematic timelines. Live session
+attachment also checks its current resources. Binding findings identify unused
+condition names and slots without reachable graph writes. These are advisory
+because an external host can initialize slots or use additional conditions.
