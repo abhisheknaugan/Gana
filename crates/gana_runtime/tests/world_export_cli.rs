@@ -133,7 +133,11 @@ fn world_export_accepts_scene_bundles_and_terrain_cell_storage() {
         .success());
     assert!(!root.join("invalid").exists());
     let audit = || Command::new(env!("CARGO_BIN_EXE_gana_world_audit"));
-    let checked = audit().arg(&output).arg("--json").output().unwrap();
+    let checked = audit()
+        .arg(&output)
+        .args(["--json", "--shared-resources"])
+        .output()
+        .unwrap();
     assert!(
         checked.status.success(),
         "{}",

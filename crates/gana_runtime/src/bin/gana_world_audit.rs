@@ -1,16 +1,20 @@
 //! Audit exported world cells without modifying the world.
-use gana_runtime::WorldBundle;
+use gana_runtime::{WorldAuditOptions, WorldBundle};
 use json::JsonValue;
 use std::path::Path;
 
 fn run() -> Result<bool, String> {
-    const USAGE: &str = "Usage: gana_world_audit DIRECTORY [--json] [--max-cell-bytes N]";
+    const USAGE: &str =
+        "Usage: gana_world_audit DIRECTORY [--json] [--max-cell-bytes N] [--shared-resources]";
     let mut args = std::env::args_os().skip(1);
     let root = args.next().ok_or(USAGE)?;
     let (mut json_output, mut budget) = (false, None);
+    let mut shared_resources = false;
     while let Some(flag) = args.next() {
         if flag == "--json" && !json_output {
             json_output = true;
+        } else if flag == "--shared-resources" && !shared_resources {
+            shared_resources = true;
         } else if flag == "--max-cell-bytes" && budget.is_none() {
             budget = Some(
                 args.next()
@@ -23,7 +27,10 @@ fn run() -> Result<bool, String> {
         }
     }
     let world = WorldBundle::open(Path::new(&root))?;
-    let audit = world.audit(budget)?;
+    let audit = world.audit_with_options(WorldAuditOptions {
+        max_cell_bytes: budget,
+        check_shared_resources: shared_resources,
+    })?;
     let mut cells = JsonValue::new_array();
     let mut failures = 0;
     for cell in &audit.cells {
