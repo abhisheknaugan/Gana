@@ -1421,6 +1421,21 @@
             "evidence": "crates/gana_editor/src/windows.rs#--lighting-smoke-test"
           },
           {
+            "name": "Deduplicate texture projection across ordered passes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/texture_projection.rs#detailed_projection_uses_local_gradients_and_respects_budget"
+          },
+          {
+            "name": "Report draw and state restoration failures together",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_scene_renderer.rs#ordered_passes_report_both_draw_and_restore_failures"
+          },
+          {
+            "name": "Compare ordered full and streamed texture rendering on GPU",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
+          },
+          {
             "name": "Production graphics backend",
             "status": "todo"
           }
