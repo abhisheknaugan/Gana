@@ -581,6 +581,11 @@
         "name": "Static Wavefront OBJ",
         "checks": [
           {
+            "name": "Index multiple MTL libraries and invalidate changed dependencies",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#multiple_material_libraries_are_indexed_and_invalidate_cache"
+          },
+          {
             "name": "Import continued OBJ and MTL statements in cached models",
             "status": "done",
             "evidence": "crates/gana_assets/src/obj.rs#continued_obj_and_mtl_statements_work_in_cached_imports"

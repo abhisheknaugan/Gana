@@ -15,7 +15,8 @@ coordinates accept one or two components. Mirrored glTF node transforms
 preserve triangle facing.
 Compatibility inspection reports omitted vertex colors and texture coordinate
 requirements for material maps.
-OBJ and MTL imports support continued statements and MTL transparency.
+OBJ and MTL imports support continued statements, multiple material libraries
+and MTL transparency.
 
 Static glTF materials preserve emissive RGB factors and emissive and occlusion textures. Edit Emission R, G and B in the material inspector. Emission appears in the viewport without direct lighting. Occlusion attenuates ambient lighting. LODs and HLOD proxies retain both maps. The Windows viewport adds HDR bloom, tone mapping, FXAA and internal render scaling with saved settings and quality presets. A session-only diagnostics overlay reports CPU submission timings, internal resolution and estimated target memory. GPU timestamp queries report world and post-processing times on supported OpenGL contexts. A conservative editor occlusion grid removes fully hidden objects behind large opaque cubes. The runtime static-mesh batcher also supports conservative CPU frustum culling from a caller-supplied OpenGL projection matrix and selected LOD bounds. Imported mesh occluders and GPU-driven culling remain open. A synthetic mixed scene supports repeatable CPU and GPU profiling across three views. Profiling real production scenes and other antialiasing methods remain open. Editable procedural sky and ground lighting supplies roughness-dependent reflections and an optional sky background. Image-based lighting, local reflections and reflection probes remain open. A session-only screen-space contact-shading preview with adjustable radius and strength is available in the Windows editor. Production ambient occlusion, illumination of nearby surfaces and runtime post-processing remain open.
 

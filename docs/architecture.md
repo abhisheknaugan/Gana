@@ -2238,3 +2238,7 @@ continuations. Dependency inspection, cache snapshots and live conversion
 use the same statements and retain physical source line numbers for errors.
 MTL dissolve and transparency set opacity in source order, with values
 restricted to the range from zero to one.
+An OBJ material-library statement may list multiple whitespace-separated
+MTL filenames. A single filename containing spaces remains supported.
+Repeated libraries are loaded once, and every library participates in
+dependency tracking and cache invalidation.
