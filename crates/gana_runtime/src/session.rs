@@ -4903,6 +4903,43 @@ mod tests {
         assert!(play
             .boxcast_scene_all(origin, [0.; 3], direction, 12., false, None)
             .is_err());
+        for i in 0..80 {
+            let origin = [
+                ((i * 17 % 23) as f32 - 11.) * 0.13,
+                10.,
+                ((i * 7 % 19) as f32 - 9.) * 0.12,
+            ];
+            let direction = [((i * 3 % 11) as f32 - 5.) * 0.025, -1., 0.01];
+            let triggers = i % 2 == 0;
+            let exclude = if i % 3 == 0 { Some(3) } else { None };
+            let rays = play
+                .raycast_scene_all(origin, direction, 15., triggers, exclude)
+                .unwrap();
+            let spheres = play
+                .spherecast_scene_all(origin, 0.15, direction, 15., triggers, exclude)
+                .unwrap();
+            let boxes = play
+                .boxcast_scene_all(origin, [0.15; 3], direction, 15., triggers, exclude)
+                .unwrap();
+            assert_eq!(
+                play.raycast_scene(origin, direction, 15., triggers, exclude)
+                    .unwrap()
+                    .map(|h| h.object),
+                rays.first().map(|h| h.object)
+            );
+            assert_eq!(
+                play.spherecast_scene(origin, 0.15, direction, 15., triggers, exclude)
+                    .unwrap()
+                    .map(|h| h.object),
+                spheres.first().map(|h| h.object)
+            );
+            assert_eq!(
+                play.boxcast_scene(origin, [0.15; 3], direction, 15., triggers, exclude)
+                    .unwrap()
+                    .map(|h| h.object),
+                boxes.first().map(|h| h.object)
+            );
+        }
     }
 
     #[test]
