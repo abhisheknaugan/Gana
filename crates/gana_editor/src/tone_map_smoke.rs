@@ -1160,6 +1160,11 @@ unsafe fn mesh_to_hdr_smoke(
             "Projected world mismatch: {ordered_pixel:?} vs {world_pixel:?}, {uploads:?}"
         ));
     }
+    let demand = world_stream.demand();
+    if demand.requested == 0 || demand.requested != demand.resident + demand.waiting + demand.failed
+    {
+        return Err(format!("Invalid world mip demand counters: {demand:?}"));
+    }
     drop(world_stream);
     // Compare ordered full, streamed and projected textures on the same mesh.
     let ordered_batches: Vec<_> = batches
