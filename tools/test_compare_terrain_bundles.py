@@ -1,0 +1,65 @@
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from compare_terrain_bundles import compare
+from terrain_bundle_audit import fingerprint
+
+
+class TerrainComparisonTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.before = self.root / "before"
+        self.before.mkdir()
+        data = b"gana-terrain 1\nterrain 1 2 2 1 rle 0000000400000000\n"
+        digest = fingerprint(data)
+        (self.before / f"terrain-1-{digest}.gana-terrain").write_bytes(data)
+        (self.before / "scene.gana-scene").write_text(
+            f"gana-scene 54\nterrain-external 1 {digest}\nobject 7 0 1 61 0 0 0 0 0 0 1 1 1\n",
+            encoding="utf-8",
+        )
+        self.after = self.root / "after"
+        shutil.copytree(self.before, self.after)
+
+    def test_identical_and_placement_changes(self):
+        same = compare(self.before, self.after)
+        self.assertFalse(any(same["terrain_revisions"].values()))
+        self.assertFalse(any(same["terrain_placements"].values()))
+        manifest = self.after / "scene.gana-scene"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace("61 0 0 0", "61 2 0 0"),
+                            encoding="utf-8")
+        result = compare(self.before, self.after)
+        self.assertEqual(result["terrain_placements"]["changed"][0]["id"], 7)
+        self.assertEqual(result["terrain_placements"]["changed"][0]["after"]["transform"][0], 2.0)
+        script = Path(__file__).with_name("compare_terrain_bundles.py")
+        run = subprocess.run([sys.executable, str(script), str(self.before), str(self.after), "--fail-on-change"],
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertEqual(json.loads(run.stdout)["terrain_placements"]["changed"][0]["id"], 7)
+
+    def test_revision_and_retained_storage_changes(self):
+        manifest = self.after / "scene.gana-scene"
+        old = next(self.after.glob("*.gana-terrain"))
+        old_digest = old.name.split("-")[2].split(".")[0]
+        data = old.read_bytes().replace(b"00000000\n", b"3f800000\n")
+        digest = fingerprint(data)
+        (self.after / f"terrain-1-{digest}.gana-terrain").write_bytes(data)
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(old_digest, str(digest)), encoding="utf-8")
+        result = compare(self.before, self.after)
+        self.assertEqual(result["terrain_revisions"]["changed"][0]["id"], 1)
+        self.assertEqual(result["retained_bytes_delta"], old.stat().st_size)
+
+    def test_rejects_corrupt_bundle(self):
+        next(self.after.glob("*.gana-terrain")).write_bytes(b"broken")
+        with self.assertRaisesRegex(ValueError, "fingerprint"):
+            compare(self.before, self.after)
+
+
+if __name__ == "__main__":
+    unittest.main()
