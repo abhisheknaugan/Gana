@@ -16,6 +16,21 @@ writes a scene or cache product. Notices are advisory and conversion can still f
 errors, and an optional conversion result. Mesh IDs are hexadecimal strings.
 Source parsing errors are printed to stderr and may prevent report generation.
 
+To validate supported sources across a folder, run the read-only project audit.
+
+```text
+cargo run -p gana_assets --bin gana_asset_audit -- examples/assets --json
+cargo run -p gana_assets --bin gana_asset_audit -- PATH_TO_CONTENT --strict
+```
+
+The audit scans models, textures and WAV audio recursively, skipping symlinks.
+It decodes each source and reports failures and import notices. The JSON report
+uses relative paths and a version field. Exit status 1 indicates source failures
+or advisory notices in strict mode. Status 2 indicates invalid arguments or a
+scan failure. Other file types are ignored. The scan is bounded to 50,000 entries
+and the audit runs synchronously. This check does not validate scene references
+or runtime behavior.
+
 Terrain layer images currently have a 256 by 256 pixel limit. The strict
 `import_terrain_texture` API rejects larger decoded images. The optional
 `import_terrain_texture_fitted` API downsamples within that limit, preserving

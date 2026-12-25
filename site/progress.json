@@ -1245,6 +1245,16 @@
         "name": "Asset conversion pipeline",
         "checks": [
           {
+            "name": "Audit project sources without modifying files",
+            "status": "done",
+            "evidence": "crates/gana_assets/tests/asset_audit_cli.rs#folder_audit_reports_valid_and_broken_sources_without_writing"
+          },
+          {
+            "name": "Fail strict asset audits on advisory import notices",
+            "status": "done",
+            "evidence": "crates/gana_assets/tests/asset_audit_cli.rs#strict_mode_fails_on_advisory_static_import_notices"
+          },
+          {
             "name": "Emit versioned JSON for model preflight reports",
             "status": "done",
             "evidence": "crates/gana_assets/tests/asset_inspect_cli.rs#json_reports_conversion_and_preserves_large_ids_as_strings"

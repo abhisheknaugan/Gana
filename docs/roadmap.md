@@ -8,6 +8,11 @@ The dashboard percentage is the share of currently listed checks marked verified
 
 ## Current progress
 
+The read-only `gana_asset_audit` command validates supported model, texture and
+WAV sources across a project folder. It offers JSON output and a strict mode
+for advisory import notices. Scene references and runtime behavior require
+separate validation.
+
 glTF imports support sparse accessor overrides, including sparse vertex
 positions. Compressed buffer views remain unsupported.
 Triangle strips and fans are converted to triangle lists. OBJ texture
