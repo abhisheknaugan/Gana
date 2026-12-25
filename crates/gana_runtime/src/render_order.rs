@@ -62,7 +62,7 @@ pub fn plan_render_passes(
             *mesh_passes.entry(batch.mesh).or_insert_with(|| {
                 let mut opaque = false;
                 let mut transparent = false;
-                let slots = asset.mesh.triangle_materials();
+                let slots = asset.mesh.used_material_slots();
                 for slot in slots
                     .iter()
                     .copied()
@@ -158,7 +158,7 @@ pub fn is_transparent_object(object: &SceneObject, asset: Option<&MeshAsset>) ->
     asset.is_some_and(|a| {
         a.mesh.materials().iter().any(|m| m.base_color[3] < 1.)
             && a.mesh
-                .triangle_materials()
+                .used_material_slots()
                 .iter()
                 .any(|&slot| transparent_range(a.id, &a.mesh, Some(slot), None))
     })

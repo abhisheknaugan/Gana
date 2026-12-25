@@ -157,9 +157,7 @@ impl GlSurfaceMipStream {
                 .pixels(batch.mesh)
                 .ok_or("Missing texture projection")?;
             let priority = pixels[0] * pixels[1];
-            let slots: std::collections::BTreeSet<_> =
-                mesh.triangle_materials().iter().copied().collect();
-            for slot in slots {
+            for &slot in mesh.used_material_slots() {
                 let surface = crate::resolve_render_surface(mesh, Some(slot), batch.material);
                 self.register_with_sources(mesh, surface, &mut resolve)?;
                 self.request(mesh, surface, pixels, priority)?;
@@ -194,9 +192,7 @@ impl GlSurfaceMipStream {
             let pixels = projection
                 .pixels(batch.mesh)
                 .ok_or("Missing texture projection")?;
-            let slots: std::collections::BTreeSet<_> =
-                mesh.triangle_materials().iter().copied().collect();
-            for slot in slots {
+            for &slot in mesh.used_material_slots() {
                 let surface = crate::resolve_render_surface(mesh, Some(slot), batch.material);
                 let levels = SurfaceMipStream::projected_levels(mesh, surface, pixels)?;
                 self.device
@@ -377,9 +373,7 @@ impl GlSurfaceMipStream {
                 continue;
             }
             let mesh = assets.get(&batch.mesh).ok_or("Missing retained mesh")?;
-            let slots: std::collections::BTreeSet<_> =
-                mesh.triangle_materials().iter().copied().collect();
-            for slot in slots {
+            for &slot in mesh.used_material_slots() {
                 let surface = crate::resolve_render_surface(mesh, Some(slot), batch.material);
                 live.extend(
                     crate::SurfaceTextureSet::resolve(mesh, surface)?
