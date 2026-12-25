@@ -339,10 +339,7 @@ pub fn inspect_obj_compatibility(path: &Path) -> Result<Vec<ImportNotice>, Strin
                 );
             } else if (op.starts_with("map_")
                 && !matches!(op, "map_Kd" | "map_Ke" | "map_Pr" | "map_Pm"))
-                || matches!(
-                    op,
-                    "bump" | "disp" | "decal" | "refl" | "Tr" | "Tf" | "Ni" | "Ks"
-                )
+                || matches!(op, "bump" | "disp" | "decal" | "refl" | "Tf" | "Ni" | "Ks")
             {
                 add(
                     location,
@@ -953,6 +950,7 @@ mod tests {
             std::fs::write(&library, format!("newmtl Paint\n{fields}\n")).unwrap();
             let asset = import_obj(&path).unwrap();
             assert_eq!(asset.mesh.materials()[1].base_color[3], opacity);
+            assert!(inspect_obj_compatibility(&path).unwrap().is_empty());
         }
         for field in ["Tr -0.1", "d 1.1", "Tr NaN"] {
             std::fs::write(&library, format!("newmtl Paint\n{field}\n")).unwrap();
