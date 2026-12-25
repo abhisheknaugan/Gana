@@ -95,6 +95,38 @@ impl GlSurfaceMipStream {
         scene: &Scene,
         batches: &[RenderBatch],
         projection: &TextureProjection,
+        resolve: impl FnMut(SurfaceTextureKey, &Texture) -> Result<Arc<dyn TextureMipSource>, String>,
+    ) -> Result<(), String> {
+        self.prepare_projected_batches(scene, batches.iter(), projection, resolve)
+    }
+
+    /// Prepare textures for both ordered passes using one projection.
+    pub fn prepare_ordered_projected(
+        &mut self,
+        scene: &Scene,
+        plan: &crate::RenderPassPlan,
+        projection: &TextureProjection,
+    ) -> Result<(), String> {
+        self.prepare_ordered_projected_with_sources(scene, plan, projection, |_, image| {
+            Ok(Arc::new(image.clone()))
+        })
+    }
+
+    pub fn prepare_ordered_projected_with_sources(
+        &mut self,
+        scene: &Scene,
+        plan: &crate::RenderPassPlan,
+        projection: &TextureProjection,
+        resolve: impl FnMut(SurfaceTextureKey, &Texture) -> Result<Arc<dyn TextureMipSource>, String>,
+    ) -> Result<(), String> {
+        self.prepare_projected_batches(scene, plan.batches(), projection, resolve)
+    }
+
+    fn prepare_projected_batches<'a>(
+        &mut self,
+        scene: &Scene,
+        batches: impl Iterator<Item = &'a RenderBatch>,
+        projection: &TextureProjection,
         mut resolve: impl FnMut(
             SurfaceTextureKey,
             &Texture,
@@ -106,7 +138,17 @@ impl GlSurfaceMipStream {
             .iter()
             .map(|asset| (asset.id, &asset.mesh))
             .collect();
+        let mut prepared = std::collections::HashSet::new();
         for batch in batches {
+            // A mixed-material mesh can occur in both ordered passes.
+            // Its projected mip request is shared unless the override differs.
+            let key = (
+                batch.mesh,
+                batch.material.map(|m| m.all_factors().map(f32::to_bits)),
+            );
+            if !prepared.insert(key) {
+                continue;
+            }
             let mesh = assets.get(&batch.mesh).ok_or("Missing projected mesh")?;
             let pixels = projection
                 .pixels(batch.mesh)
