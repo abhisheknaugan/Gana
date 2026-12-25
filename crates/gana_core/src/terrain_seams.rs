@@ -2,10 +2,13 @@
 use super::HeightField;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "terrain_seam_normals.rs"]
+mod normals;
 #[path = "terrain_seam_paint.rs"]
 mod paint;
 #[path = "terrain_seam_sculpt.rs"]
 mod sculpt;
+pub use normals::{TerrainEdgeNormals, TerrainSeamNormals};
 pub use paint::{TerrainPaintResult, TerrainPaintSeamReport};
 pub use sculpt::TerrainSculptResult;
 
@@ -438,6 +441,16 @@ mod tests {
                 .mismatched_samples,
             0
         );
+    }
+
+    #[test]
+    fn seam_normals_require_matching_heights() {
+        let (mut scene, ids) = scene_with_changed_tile();
+        assert!(scene.terrain_seam_normals(&ids).is_err());
+        scene
+            .stitch_terrain_seams(&ids, TerrainSeamPolicy::Average)
+            .unwrap();
+        assert!(scene.terrain_seam_normals(&ids).is_ok());
     }
 
     #[test]

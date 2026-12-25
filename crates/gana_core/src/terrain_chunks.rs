@@ -1,5 +1,5 @@
 //! CPU-side terrain tiles for a future streaming renderer.
-use super::HeightField;
+use super::{HeightField, TerrainEdgeNormals};
 use crate::{Material, Mesh, MeshAsset, NormalTexture, Texture};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -63,6 +63,15 @@ impl TerrainRenderCache {
         self.meshes
             .iter()
             .map(|(&coord, (_, asset))| (coord, asset))
+    }
+
+    /// Replace shared-border normals and invalidate rendered chunks if they changed.
+    pub fn set_edge_normals(&mut self, normals: TerrainEdgeNormals) -> Result<bool, String> {
+        let changed = self.chunks.set_edge_normals(normals)?;
+        if changed {
+            self.meshes.clear();
+        }
+        Ok(changed)
     }
 
     /// Set surface_changed after painting or changing layer textures.
@@ -208,6 +217,7 @@ pub struct TerrainChunkCache {
     grid: TerrainChunkGrid,
     chunks: HashMap<[usize; 2], TerrainChunk>,
     errors: HashMap<[usize; 2], TerrainLodError>,
+    edge_normals: TerrainEdgeNormals,
 }
 
 /// Projection settings for terrain screen-error selection.
@@ -238,7 +248,30 @@ impl TerrainChunkCache {
             grid: TerrainChunkGrid::new(field, cells)?,
             chunks: HashMap::new(),
             errors: HashMap::new(),
+            edge_normals: TerrainEdgeNormals::new(),
         })
+    }
+
+    /// Override border normals. Rebuild resident chunks when the neighbors change.
+    pub fn set_edge_normals(&mut self, normals: TerrainEdgeNormals) -> Result<bool, String> {
+        let (width, depth) = (self.grid.width, self.grid.depth);
+        for (&[x, z], normal) in &normals {
+            let length_squared: f32 = normal.iter().map(|v| v * v).sum();
+            if x >= width
+                || z >= depth
+                || (x != 0 && z != 0 && x != width - 1 && z != depth - 1)
+                || !length_squared.is_finite()
+                || (length_squared - 1.).abs() > 0.001
+            {
+                return Err("Invalid terrain border normal".into());
+            }
+        }
+        if self.edge_normals == normals {
+            return Ok(false);
+        }
+        self.edge_normals = normals;
+        self.chunks.clear();
+        Ok(true)
     }
 
     pub fn grid(&self) -> &TerrainChunkGrid {
@@ -400,7 +433,11 @@ impl TerrainChunkCache {
                 self.grid.distance_lod(distance, spacing, previous_lod)
             };
             if previous.is_none_or(|c| c.lod != lod) || dirty.contains(&coord) {
-                rebuilt.push((coord, self.grid.build(field, coord, lod)?));
+                rebuilt.push((
+                    coord,
+                    self.grid
+                        .build_with_edge_normals(field, coord, lod, &self.edge_normals)?,
+                ));
             }
         }
         let old_count = self.chunks.len();
@@ -689,6 +726,16 @@ impl TerrainChunkGrid {
         coordinate: [usize; 2],
         lod: u32,
     ) -> Result<TerrainChunk, String> {
+        self.build_with_edge_normals(field, coordinate, lod, &TerrainEdgeNormals::new())
+    }
+
+    fn build_with_edge_normals(
+        &self,
+        field: &HeightField,
+        coordinate: [usize; 2],
+        lod: u32,
+        edge_normals: &TerrainEdgeNormals,
+    ) -> Result<TerrainChunk, String> {
         let (width, depth, spacing) = field.dimensions();
         if (width, depth, spacing) != (self.width, self.depth, self.spacing) || lod > self.max_lod()
         {
@@ -722,7 +769,11 @@ impl TerrainChunkGrid {
                 let length = (dx * dx + 1. + dz * dz).sqrt();
                 chunk
                     .normals
-                    .push([-dx / length, 1. / length, -dz / length]);
+                    .push(edge_normals.get(&[x, z]).copied().unwrap_or([
+                        -dx / length,
+                        1. / length,
+                        -dz / length,
+                    ]));
                 let uv = if layered {
                     [
                         (x as f32 * 255. / (width - 1) as f32 + 0.5) / 256.,
@@ -777,6 +828,25 @@ impl TerrainChunkGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn border_normals_invalidate_rendered_chunks_and_preserve_skirts() {
+        let field = HeightField::flat(9, 9, 1., 0.).unwrap();
+        let mut cache = TerrainRenderCache::new(&field, 8).unwrap();
+        cache.update(&field, [0.; 3], 100., None, false).unwrap();
+        let mut normals = TerrainEdgeNormals::new();
+        normals.insert([0, 0], [1., 0., 0.]);
+        assert!(cache.set_edge_normals(normals.clone()).unwrap());
+        assert_eq!(cache.assets().count(), 0);
+        assert!(!cache.set_edge_normals(normals.clone()).unwrap());
+        cache.update(&field, [0.; 3], 100., None, false).unwrap();
+        let chunk = cache.chunks.chunks().next().unwrap();
+        assert_eq!(chunk.normals[0], [1., 0., 0.]);
+        assert_eq!(chunk.normals[81], [1., 0., 0.]);
+        normals.insert([4, 4], [0., 1., 0.]);
+        assert!(cache.set_edge_normals(normals).is_err());
+        assert_eq!(cache.assets().count(), 1);
+    }
 
     #[test]
     fn skirts_cover_steep_mixed_lod_edges() {
