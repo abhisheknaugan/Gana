@@ -962,3 +962,6 @@ opaque and transparent meshes also verify per-pass upload accounting.
 
 Retained mesh synchronization tests verify that an invalid request leaves
 existing buffers intact and that requested meshes survive retention.
+
+GPU smoke coverage increases the mesh budget after a failed ordered upload,
+reuses the prior successful buffer, then trims and lowers the budget.

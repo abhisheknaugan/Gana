@@ -2609,3 +2609,7 @@ Retained mesh synchronization validates all requested IDs and source
 collisions before evicting cached buffers. Requested IDs are always included
 in the retained set. Device upload failures can still leave successful
 uploads cached for retry.
+
+The renderer can change its mesh payload budget when current residency fits.
+Callers may explicitly retain a live mesh set before reducing the budget.
+Budget changes never evict buffers implicitly.
