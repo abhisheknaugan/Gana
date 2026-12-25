@@ -1,6 +1,7 @@
 """Check a declared set of local terrain bundles against explicit limits."""
 import argparse
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -18,7 +19,8 @@ def load_suite(path):
     if not isinstance(bundles, list) or not 1 <= len(bundles) <= 256:
         raise ValueError("Expected between 1 and 256 bundles")
     names = set()
-    allowed = {"name", "path", "seams", "paint", "require_rectangle", "objects", "max_referenced_bytes", "max_retained_bytes"}
+    allowed = {"name", "path", "seams", "paint", "normal_tolerance_degrees", "require_rectangle", "objects",
+               "max_referenced_bytes", "max_retained_bytes"}
     for bundle in bundles:
         if not isinstance(bundle, dict) or set(bundle) - allowed:
             raise ValueError("Invalid bundle configuration")
@@ -34,8 +36,13 @@ def load_suite(path):
         for key in ("seams", "paint", "require_rectangle"):
             if key in bundle and type(bundle[key]) is not bool:
                 raise ValueError(f"Invalid {key}: {name}")
-        if (bundle.get("require_rectangle") or bundle.get("paint") or "objects" in bundle) and not bundle.get("seams"):
+        if (bundle.get("require_rectangle") or bundle.get("paint") or "objects" in bundle
+                or "normal_tolerance_degrees" in bundle) and not bundle.get("seams"):
             raise ValueError(f"Seam options require seams: {name}")
+        if "normal_tolerance_degrees" in bundle:
+            value = bundle["normal_tolerance_degrees"]
+            if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 180:
+                raise ValueError(f"Invalid normal tolerance: {name}")
         if "objects" in bundle:
             ids = bundle["objects"]
             if (not isinstance(ids, list) or not ids or len(ids) > 256
@@ -65,12 +72,16 @@ def check_suite(path):
                 if limit is not None and result[key] > limit:
                     result["failures"].append(f"{key} exceeds {limit}")
             if bundle.get("seams"):
-                seams = inspect_seams(target, bundle.get("objects"), audit, include_paint=bundle.get("paint", False))
+                seams = inspect_seams(target, bundle.get("objects"), audit, include_paint=bundle.get("paint", False),
+                                      include_normals="normal_tolerance_degrees" in bundle,
+                                      normal_tolerance=bundle.get("normal_tolerance_degrees", 0.01))
                 result["seams"] = seams
                 if seams["mismatched_samples"]:
                     result["failures"].append("Shared terrain heights differ")
                 if seams.get("paint", {}).get("mismatched_samples"):
                     result["failures"].append("Shared terrain paint weights differ")
+                if seams.get("normals", {}).get("mismatched_samples"):
+                    result["failures"].append("Tile-local terrain normals exceed tolerance")
                 if bundle.get("require_rectangle") and seams["missing_cells"]:
                     result["failures"].append("Terrain selection has missing grid cells")
         except (OSError, ValueError, OverflowError) as error:
