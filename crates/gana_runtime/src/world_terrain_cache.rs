@@ -8,6 +8,8 @@ pub struct WorldTerrainCacheStats {
     pub resident_cells: usize,
     /// Serialized-byte budget currently applied by the cache worker.
     pub budget_bytes: u64,
+    /// Optional limit on estimated decoded field backing storage.
+    pub field_budget_bytes: Option<u64>,
     pub serialized_bytes: u64,
     /// Estimated decoded field backing storage, deduplicated across cached cells.
     /// Excludes meshes, GPU resources and scenes retained by callers.
@@ -16,12 +18,15 @@ pub struct WorldTerrainCacheStats {
     /// Documents read into the cache, excluding uncached scene staging.
     pub documents_read: u64,
     pub evicted_cells: u64,
+    /// Loaded cells skipped because their decoded fields exceed the limit.
+    pub field_budget_bypasses: u64,
 }
 
 /// Reuses verified terrain documents across cell loads. The budget covers
 /// serialized bytes retained by the cache, excluding scenes held by callers.
 pub struct WorldTerrainCache {
     budget: u64,
+    field_budget: Option<u64>,
     cells: BTreeMap<CellCoord, BundleTerrainResidency>,
     order: VecDeque<CellCoord>,
     stats: WorldTerrainCacheStats,
@@ -34,6 +39,7 @@ impl WorldTerrainCache {
         }
         Ok(Self {
             budget,
+            field_budget: None,
             cells: BTreeMap::new(),
             order: VecDeque::new(),
             stats: WorldTerrainCacheStats::default(),
@@ -44,6 +50,7 @@ impl WorldTerrainCache {
         WorldTerrainCacheStats {
             resident_cells: self.cells.len(),
             budget_bytes: self.budget,
+            field_budget_bytes: self.field_budget,
             serialized_bytes: self.cells.values().map(|cell| cell.resident_bytes()).sum(),
             estimated_field_heap_bytes: TerrainAsset::estimated_shared_field_heap_bytes(
                 self.cells
@@ -52,6 +59,41 @@ impl WorldTerrainCache {
             ),
             ..self.stats
         }
+    }
+
+    fn field_bytes_with(&self, candidate: Option<&BundleTerrainResidency>) -> u64 {
+        TerrainAsset::estimated_shared_field_heap_bytes(
+            self.cells
+                .values()
+                .chain(candidate)
+                .flat_map(|cell| cell.residents().map(|(_, terrain)| terrain)),
+        )
+    }
+
+    fn evict_oldest(&mut self) -> Result<CellCoord, String> {
+        let cell = self
+            .order
+            .pop_front()
+            .ok_or("World terrain cache accounting mismatch")?;
+        self.cells
+            .remove(&cell)
+            .ok_or("World terrain cache accounting mismatch")?;
+        self.stats.evicted_cells = self.stats.evicted_cells.saturating_add(1);
+        Ok(cell)
+    }
+
+    /// Limit estimated decoded field storage. `None` removes the limit.
+    /// Evicts least-recently-used cells immediately and returns their IDs.
+    pub fn set_field_budget(&mut self, budget: Option<u64>) -> Result<Vec<CellCoord>, String> {
+        if budget == Some(0) {
+            return Err("World terrain field budget must be positive".into());
+        }
+        let mut evicted = Vec::new();
+        while budget.is_some_and(|limit| self.field_bytes_with(None) > limit) {
+            evicted.push(self.evict_oldest()?);
+        }
+        self.field_budget = budget;
+        Ok(evicted)
     }
 
     /// Change the serialized-byte cache budget and evict least recently used
@@ -78,7 +120,7 @@ impl WorldTerrainCache {
     }
 
     /// Load a complete cell, retaining only terrain that fits the cache.
-    /// Cancellation discards the current cache entry and never returns a scene.
+    /// Cancellation or failure retains the previous cache entry and returns no scene.
     pub fn load(
         &mut self,
         store: &WorldCellStore,
@@ -88,13 +130,18 @@ impl WorldTerrainCache {
         if cancelled() {
             return Err("World cell load cancelled".into());
         }
-        let previous = self.cells.remove(&cell);
-        self.order.retain(|key| *key != cell);
+        // Field storage is shared on clone. Keep the old snapshot and LRU
+        // position until the replacement scene has been validated successfully.
+        let previous = self.cells.get(&cell).cloned();
         let Some(reader) = store.terrain_reader(cell)? else {
-            return store.load_with_size_cancellable(cell, cancelled);
+            let result = store.load_with_size_cancellable(cell, cancelled)?;
+            self.cells.remove(&cell);
+            self.order.retain(|key| *key != cell);
+            return Ok(result);
         };
         let ids: Vec<_> = reader.terrain_ids().collect();
         let mut residency = if let Some(mut previous) = previous {
+            previous.set_budget(self.budget)?;
             let refresh = previous.refresh(reader, &ids)?;
             self.stats.reused_documents = self
                 .stats
@@ -108,19 +155,6 @@ impl WorldTerrainCache {
         };
         let status = residency.status();
         let required = status.resident_bytes + status.pending_bytes;
-        let mut retained: u64 = self.cells.values().map(|cell| cell.resident_bytes()).sum();
-        while retained > self.budget - required {
-            let oldest = self
-                .order
-                .pop_front()
-                .ok_or("World terrain cache accounting mismatch")?;
-            retained -= self
-                .cells
-                .remove(&oldest)
-                .ok_or("World terrain cache accounting mismatch")?
-                .resident_bytes();
-            self.stats.evicted_cells = self.stats.evicted_cells.saturating_add(1);
-        }
         while residency.status().pending_documents != 0 {
             let step = residency.step_cancellable(1, u64::MAX, cancelled)?;
             self.stats.documents_read = self
@@ -143,7 +177,34 @@ impl WorldTerrainCache {
         if cancelled() {
             return Err("World cell load cancelled".into());
         }
-        if residency.resident_bytes() != 0 {
+        self.cells.remove(&cell);
+        self.order.retain(|key| *key != cell);
+        let candidate_fits = self.field_budget.is_none_or(|limit| {
+            TerrainAsset::estimated_shared_field_heap_bytes(
+                residency.residents().map(|(_, terrain)| terrain),
+            ) <= limit
+        });
+        if residency.resident_bytes() != 0 && !candidate_fits {
+            self.stats.field_budget_bypasses = self.stats.field_budget_bypasses.saturating_add(1);
+        }
+        if residency.resident_bytes() != 0 && candidate_fits {
+            let mut retained: u64 = self.cells.values().map(|cell| cell.resident_bytes()).sum();
+            while retained > self.budget - required
+                || self
+                    .field_budget
+                    .is_some_and(|limit| self.field_bytes_with(Some(&residency)) > limit)
+            {
+                let oldest = *self
+                    .order
+                    .front()
+                    .ok_or("World terrain cache accounting mismatch")?;
+                retained -= self
+                    .cells
+                    .get(&oldest)
+                    .ok_or("World terrain cache accounting mismatch")?
+                    .resident_bytes();
+                self.evict_oldest()?;
+            }
             self.cells.insert(cell, residency);
             self.order.push_back(cell);
         }
@@ -270,5 +331,102 @@ mod tests {
         assert!(cache.set_budget(size(a) + size(b)).unwrap().is_empty());
         cache.load(&store, b, &|| false).unwrap();
         assert_eq!(cache.stats().resident_cells, 2);
+        let field_bytes = 9 * 9 * 4;
+        let before = cache.stats();
+        assert!(cache.set_field_budget(Some(0)).is_err());
+        assert_eq!(cache.stats(), before);
+        assert_eq!(cache.set_field_budget(Some(field_bytes)).unwrap(), vec![a]);
+        assert_eq!(cache.stats().estimated_field_heap_bytes, field_bytes);
+        cache.load(&store, a, &|| false).unwrap();
+        assert_eq!(cache.stats().resident_cells, 1);
+        assert!(cache.set_field_budget(Some(1)).unwrap().contains(&a));
+        assert_eq!(cache.load(&store, b, &|| false).unwrap().0, second);
+        assert_eq!(cache.stats().resident_cells, 0);
+        assert!(cache.set_field_budget(None).unwrap().is_empty());
+        cache.load(&store, b, &|| false).unwrap();
+        assert_eq!(cache.stats().resident_cells, 1);
+    }
+
+    #[test]
+    fn oversized_field_bypasses_cache_without_evicting_other_cells() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = Directory(std::env::temp_dir().join(format!(
+            "gana-world-terrain-field-limit-{}-{nonce}",
+            std::process::id()
+        )));
+        let store = WorldCellStore::create(&directory.0).unwrap();
+        let small = CellCoord { x: 0, z: 0 };
+        let large = CellCoord { x: 1, z: 0 };
+        let first = scene(0.);
+        let field = HeightField::flat(17, 17, 1., 2.).unwrap();
+        let mesh = field.to_mesh().unwrap().content_id();
+        let mut second = Scene::default();
+        second
+            .add_terrain_asset("Large".into(), TerrainAsset { mesh, field })
+            .unwrap();
+        store.save_bundle_new(small, &first).unwrap();
+        store.save_bundle_new(large, &second).unwrap();
+        let mut cache = WorldTerrainCache::new(u64::MAX).unwrap();
+        cache.set_field_budget(Some(9 * 9 * 4)).unwrap();
+        cache.load(&store, small, &|| false).unwrap();
+        let before = cache.stats();
+        assert_eq!(cache.load(&store, large, &|| false).unwrap().0, second);
+        let after = cache.stats();
+        assert_eq!(after.resident_cells, before.resident_cells);
+        assert_eq!(after.serialized_bytes, before.serialized_bytes);
+        assert_eq!(
+            after.estimated_field_heap_bytes,
+            before.estimated_field_heap_bytes
+        );
+        assert_eq!(after.evicted_cells, before.evicted_cells);
+        assert_eq!(
+            after.field_budget_bypasses,
+            before.field_budget_bypasses + 1
+        );
+        cache.load(&store, small, &|| false).unwrap();
+        assert_eq!(cache.stats().reused_documents, 1);
+    }
+
+    #[test]
+    fn cancelled_load_preserves_unrelated_cached_cells() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = Directory(std::env::temp_dir().join(format!(
+            "gana-world-terrain-cancel-{}-{nonce}",
+            std::process::id()
+        )));
+        let store = WorldCellStore::create(&directory.0).unwrap();
+        let a = CellCoord { x: 0, z: 0 };
+        let b = CellCoord { x: 1, z: 0 };
+        store.save_bundle_new(a, &scene(0.)).unwrap();
+        store.save_bundle_new(b, &scene(1.)).unwrap();
+        let mut cache = WorldTerrainCache::new(u64::MAX).unwrap();
+        cache.load(&store, a, &|| false).unwrap();
+        let before = cache.stats();
+        let checks = std::cell::Cell::new(0);
+        assert!(cache
+            .load(&store, a, &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= 3
+            })
+            .is_err());
+        assert_eq!(cache.stats().resident_cells, before.resident_cells);
+        assert_eq!(cache.stats().serialized_bytes, before.serialized_bytes);
+        checks.set(0);
+        assert!(cache
+            .load(&store, b, &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= 3
+            })
+            .is_err());
+        assert_eq!(cache.stats().resident_cells, before.resident_cells);
+        assert_eq!(cache.stats().serialized_bytes, before.serialized_bytes);
+        cache.load(&store, a, &|| false).unwrap();
+        assert!(cache.stats().reused_documents >= 1);
     }
 }

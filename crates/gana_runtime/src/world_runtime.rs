@@ -124,6 +124,7 @@ pub struct StreamedWorld {
     byte_budget: Option<u64>,
     memory_budget: Option<u64>,
     terrain_cache_budget: Option<Arc<AtomicU64>>,
+    terrain_field_budget: Option<Arc<AtomicU64>>,
     terrain_cache_stats: Option<TerrainCacheStatsHandle>,
     file_sizes: BTreeMap<CellCoord, u64>,
     memory_sizes: BTreeMap<CellCoord, u64>,
@@ -252,12 +253,15 @@ impl StreamedWorld {
         let store = bundle.store;
         let changes = changes.map(Arc::new);
         let terrain_cache = terrain_cache.map(|budget| Arc::new(AtomicU64::new(budget)));
+        // Zero represents an unlimited decoded-field budget.
+        let terrain_field_budget = terrain_cache.as_ref().map(|_| Arc::new(AtomicU64::new(0)));
         let (loader, terrain_cache_stats) = Self::make_loader(
             &store,
             &bundle.catalog,
             changes.clone(),
             config.max_in_flight,
             terrain_cache.clone(),
+            terrain_field_budget.clone(),
         )?;
         Ok(Self {
             global: bundle.global,
@@ -269,6 +273,7 @@ impl StreamedWorld {
             byte_budget,
             memory_budget,
             terrain_cache_budget: terrain_cache,
+            terrain_field_budget,
             terrain_cache_stats,
             file_sizes: BTreeMap::new(),
             memory_sizes: BTreeMap::new(),
@@ -291,6 +296,7 @@ impl StreamedWorld {
         changes: Option<Arc<crate::WorldChanges>>,
         capacity: usize,
         terrain_budget: Option<Arc<AtomicU64>>,
+        field_budget: Option<Arc<AtomicU64>>,
     ) -> Result<LoaderWithCacheStats, String> {
         let store = store.clone();
         let catalog = catalog.clone();
@@ -300,6 +306,12 @@ impl StreamedWorld {
         let mut terrain_cache = applied_budget
             .map(crate::WorldTerrainCache::new)
             .transpose()?;
+        let mut applied_field_budget = field_budget
+            .as_ref()
+            .map_or(0, |budget| budget.load(Ordering::Acquire));
+        if let Some(cache) = &mut terrain_cache {
+            cache.set_field_budget((applied_field_budget != 0).then_some(applied_field_budget))?;
+        }
         let stats = terrain_cache
             .as_ref()
             .map(|cache| Arc::new(Mutex::new(cache.stats())));
@@ -311,6 +323,13 @@ impl StreamedWorld {
                     if Some(requested) != applied_budget {
                         cache.set_budget(requested)?;
                         applied_budget = Some(requested);
+                    }
+                }
+                if let Some(budget) = &field_budget {
+                    let requested = budget.load(Ordering::Acquire);
+                    if requested != applied_field_budget {
+                        cache.set_field_budget((requested != 0).then_some(requested))?;
+                        applied_field_budget = requested;
                     }
                 }
                 let result = cache.load(&store, request.cell, cancelled);
@@ -370,6 +389,20 @@ impl StreamedWorld {
             .as_ref()
             .ok_or("World terrain cache is disabled")?;
         budget.store(bytes, Ordering::Release);
+        Ok(())
+    }
+
+    /// Request an estimated decoded-field cache limit before the next load.
+    /// `None` removes the limit. The serialized cache limit remains in force.
+    pub fn set_terrain_field_budget(&self, bytes: Option<u64>) -> Result<(), String> {
+        if bytes == Some(0) {
+            return Err("World terrain field budget must be positive".into());
+        }
+        let budget = self
+            .terrain_field_budget
+            .as_ref()
+            .ok_or("World terrain cache is disabled")?;
+        budget.store(bytes.unwrap_or(0), Ordering::Release);
         Ok(())
     }
 
