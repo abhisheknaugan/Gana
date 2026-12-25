@@ -542,6 +542,78 @@ impl NavMesh {
         Ok(())
     }
 
+    /// Assign an area using horizontal polygon overlap and the polygon's height range.
+    /// Boundaries count. Height overlap is conservative on sloped polygons.
+    /// Returns the number whose area changed.
+    pub fn assign_area_in_box(
+        &mut self,
+        min: Point,
+        max: Point,
+        area: u8,
+    ) -> Result<usize, String> {
+        if area >= 32 {
+            return Err("Navigation area must be between 0 and 31".into());
+        }
+        let bounds = NavObstacle::new(min, max)?;
+        let assignments: Vec<_> = self
+            .overlapping(bounds)
+            .into_iter()
+            .filter(|&polygon| self.areas[polygon] != area)
+            .map(|polygon| (polygon, area))
+            .collect();
+        self.set_polygon_areas(&assignments)?;
+        Ok(assignments.len())
+    }
+
+    /// Assign an area by the maximum slope of each polygon's triangle fan.
+    /// The inclusive range is in degrees from horizontal. Unmatched polygons stay unchanged.
+    pub fn assign_areas_by_slope(
+        &mut self,
+        min_degrees: f32,
+        max_degrees: f32,
+        area: u8,
+    ) -> Result<usize, String> {
+        if area >= 32
+            || !min_degrees.is_finite()
+            || !max_degrees.is_finite()
+            || min_degrees < 0.
+            || max_degrees > 90.
+            || min_degrees > max_degrees
+        {
+            return Err("Invalid navigation slope range or area".into());
+        }
+        let mut assignments = Vec::new();
+        for (index, polygon) in self.polygons.iter().enumerate() {
+            if self.areas[index] == area {
+                continue;
+            }
+            let a = self.vertices[polygon[0] as usize];
+            let mut slope = 0.0f32;
+            for i in 1..polygon.len() - 1 {
+                let b = self.vertices[polygon[i] as usize];
+                let c = self.vertices[polygon[i + 1] as usize];
+                let u: Point = std::array::from_fn(|axis| b[axis] - a[axis]);
+                let v: Point = std::array::from_fn(|axis| c[axis] - a[axis]);
+                let normal = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                slope = slope.max(
+                    normal[0]
+                        .hypot(normal[2])
+                        .atan2(normal[1].abs())
+                        .to_degrees(),
+                );
+            }
+            if (min_degrees..=max_degrees).contains(&slope) {
+                assignments.push((index, area));
+            }
+        }
+        self.set_polygon_areas(&assignments)?;
+        Ok(assignments.len())
+    }
+
     pub fn vertices(&self) -> &[Point] {
         &self.vertices
     }
@@ -1139,6 +1211,46 @@ mod tests {
             *mesh.filtered_blocked(&BTreeSet::new(), &filter).unwrap(),
             BTreeSet::from([0, 1, 4, 5, 6, 7, 8])
         );
+    }
+
+    #[test]
+    fn box_area_assignment_is_bounded_and_atomic() {
+        let mut mesh = grid();
+        let min = [1.2, -0.1, 1.2];
+        let max = [1.8, 0.1, 1.8];
+        assert_eq!(mesh.assign_area_in_box(min, max, 7).unwrap(), 1);
+        assert_eq!(mesh.polygon_area(4), Some(7));
+        assert_eq!(mesh.assign_area_in_box(min, max, 7).unwrap(), 0);
+        assert_eq!(
+            mesh.assign_area_in_box([1.2, 2., 1.2], [1.8, 3., 1.8], 2)
+                .unwrap(),
+            0
+        );
+        assert!(mesh.assign_area_in_box(max, min, 2).is_err());
+        assert!(mesh.assign_area_in_box(min, max, 32).is_err());
+        assert_eq!(mesh.polygon_area(4), Some(7));
+    }
+
+    #[test]
+    fn slope_area_assignment_preserves_unmatched_polygons() {
+        let vertices = vec![
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [2., 1., 0.],
+            [0., 0., 1.],
+            [1., 0., 1.],
+            [2., 1., 1.],
+        ];
+        let mut mesh = NavMesh::new(vertices, vec![vec![0, 1, 4, 3], vec![1, 2, 5, 4]]).unwrap();
+        assert_eq!(mesh.assign_areas_by_slope(40., 50., 3).unwrap(), 1);
+        assert_eq!(mesh.polygon_area(0), Some(0));
+        assert_eq!(mesh.polygon_area(1), Some(3));
+        assert_eq!(mesh.assign_areas_by_slope(0., 1., 2).unwrap(), 1);
+        assert!(mesh.assign_areas_by_slope(f32::NAN, 90., 0).is_err());
+        assert!(mesh.assign_areas_by_slope(50., 40., 0).is_err());
+        assert!(mesh.assign_areas_by_slope(0., 91., 0).is_err());
+        assert_eq!(mesh.polygon_area(0), Some(2));
+        assert_eq!(mesh.polygon_area(1), Some(3));
     }
 
     #[test]
