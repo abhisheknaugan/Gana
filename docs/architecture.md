@@ -2242,3 +2242,10 @@ An OBJ material-library statement may list multiple whitespace-separated
 MTL filenames. A single filename containing spaces remains supported.
 Repeated libraries are loaded once, and every library participates in
 dependency tracking and cache invalidation.
+
+Play sessions expose all-hit ray, sphere and world-aligned box queries.
+Each query returns the nearest contact per object across static boxes,
+dynamic boxes, registered meshes and terrain. Results are ordered by distance
+and then object ID. When an object has multiple collision representations,
+only its nearest contact is returned. Box casts retain the existing
+motion-into-contact rule for initial overlaps.

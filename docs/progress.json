@@ -3476,6 +3476,21 @@
         "name": "Raycasts and shape casts",
         "checks": [
           {
+            "name": "Collect ordered scene ray hits across collision sources",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#scene_raycast_all_orders_sources_and_deduplicates_objects"
+          },
+          {
+            "name": "Collect ordered scene sphere contacts across collision sources",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#scene_raycast_all_orders_sources_and_deduplicates_objects"
+          },
+          {
+            "name": "Collect ordered scene box contacts across collision sources",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#scene_raycast_all_orders_sources_and_deduplicates_objects"
+          },
+          {
             "name": "Authored static mesh ray colliders",
             "status": "done",
             "evidence": "crates/gana_runtime/src/mesh_collision.rs#authored_mesh_ray_colliders_round_trip_and_load_into_play"
