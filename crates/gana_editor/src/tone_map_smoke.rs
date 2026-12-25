@@ -673,7 +673,6 @@ unsafe fn mesh_to_hdr_smoke(
         "Runtime streamed mip smoke passed with {} GPU payload bytes",
         streamed_gpu.bytes()
     );
-    drop(streamed_gpu);
     let mut projection = TextureProjection::default();
     projection.update_detailed(
         &scene,
@@ -990,7 +989,115 @@ unsafe fn mesh_to_hdr_smoke(
     {
         return Err("Ordered world failure did not restore the caller state".into());
     }
-    println!("Runtime ordered terrain and transparency smoke passed");
+    // Compare ordered full, streamed and projected textures on the same mesh.
+    let ordered_batches: Vec<_> = batches
+        .iter()
+        .flat_map(|batch| {
+            batch
+                .instances
+                .iter()
+                .map(move |instance| gana_runtime::RenderBatch {
+                    mesh: batch.mesh,
+                    material: if instance.object == 1 {
+                        Some(Material {
+                            base_color: [1., 1., 1., 0.5],
+                            emissive: [1., 1., 1.],
+                            ..Default::default()
+                        })
+                    } else {
+                        batch.material
+                    },
+                    mirrored: batch.mirrored,
+                    instances: vec![*instance],
+                })
+        })
+        .collect();
+    let plan = gana_runtime::plan_render_passes(&scene, ordered_batches, frame.eye, [0., 0., 1.])?;
+    let mut ordered_projection = TextureProjection::default();
+    ordered_projection.update_ordered_detailed(
+        &scene,
+        &plan,
+        frame.view_projection,
+        [width as u32, height as u32],
+        32,
+    )?;
+    coordinated.prepare_ordered_projected(&scene, &plan, &ordered_projection)?;
+    coordinated.update(16)?;
+    let mut reference = None;
+    for mode in 0..3 {
+        target.begin()?;
+        let mut state = unsafe { GlSceneState::capture(state_api)? };
+        state.apply(gana_runtime::GlScenePass::Opaque)?;
+        unsafe {
+            let clear: unsafe extern "system" fn(u32, i32, *const f32) =
+                load(b"glClearBufferfv\0")?;
+            clear(0x1800, 0, [0.0_f32; 4].as_ptr());
+            crate::native::glClear(0x00000100);
+        }
+        let mut projected_pixels = |_: &Mesh, _: gana_runtime::RenderSurface| [4., 4.];
+        let (opaque, transparent) = match mode {
+            0 => renderer.render_ordered(
+                &scene,
+                &plan,
+                &mut textures,
+                &material_program,
+                &frame,
+                |pass| state.apply(pass),
+            )?,
+            1 => renderer.render_ordered_streamed(
+                &scene,
+                &plan,
+                &mut GlStreamedSurfaceBindings {
+                    device: &streamed_gpu,
+                    stream: &stream,
+                    projected_pixels: &mut projected_pixels,
+                },
+                &material_program,
+                &frame,
+                |pass| state.apply(pass),
+            )?,
+            _ => renderer.render_ordered_projected(
+                &scene,
+                &plan,
+                gana_runtime::GlProjectedSurfaceBindings {
+                    textures: &coordinated,
+                    projection: &ordered_projection,
+                },
+                &material_program,
+                &frame,
+                |pass| state.apply(pass),
+            )?,
+        };
+        drop(state);
+        target.end([width as u32, height as u32])?;
+        mapper.composite(target, tone, true)?;
+        unsafe { glFinish() };
+        let mut pixels = [[0u8; 4]; 2];
+        for (pixel, x) in pixels.iter_mut().zip([width * 3 / 10, width * 7 / 10]) {
+            unsafe {
+                glReadPixels(
+                    x,
+                    height / 2,
+                    1,
+                    1,
+                    0x1908,
+                    0x1401,
+                    pixel.as_mut_ptr().cast(),
+                );
+            }
+        }
+        if opaque.draws.draw_calls == 0
+            || transparent.draws.draw_calls == 0
+            || reference.is_some_and(|expected| expected != pixels)
+        {
+            return Err(format!(
+                "Ordered mip rendering differs in mode {mode}: {pixels:?}"
+            ));
+        }
+        reference = Some(pixels);
+    }
+    drop(streamed_gpu);
+    println!("Runtime ordered terrain, transparency and streamed mip smoke passed");
     drop(coordinated);
     renderer.release()?;
     if renderer.memory().mesh_bytes != 0
