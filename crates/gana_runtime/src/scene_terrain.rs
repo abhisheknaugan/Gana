@@ -107,6 +107,24 @@ impl SceneTerrain {
         Ok(())
     }
 
+    /// Discover connected tiles in the supplied selection and enable their shared
+    /// normals. Reject mismatched heights before replacing the current groups.
+    pub fn discover_seam_groups(
+        &mut self,
+        scene: &Scene,
+        objects: &[u64],
+    ) -> Result<usize, String> {
+        let groups = scene.terrain_seam_groups(objects)?;
+        for group in &groups {
+            if scene.inspect_terrain_seams(group)?.mismatched_samples != 0 {
+                return Err("Repair terrain height seams before enabling shared normals".into());
+            }
+        }
+        let count = groups.len();
+        self.set_seam_groups(groups)?;
+        Ok(count)
+    }
+
     fn refresh_seam_normals(&mut self, scene: &Scene) -> Result<bool, String> {
         let mut signature = Vec::new();
         for &id in self.seam_groups.iter().flatten() {
@@ -466,6 +484,31 @@ mod tests {
         let frame = terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
         assert!(frame.rebuilt_chunks > 0);
         assert!(terrain.seam_normals.is_empty());
+    }
+
+    #[test]
+    fn discovered_groups_are_enabled_atomically() {
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend([0; 15]);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        assert_eq!(terrain.discover_seam_groups(&scene, &ids).unwrap(), 1);
+        terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
+        scene
+            .sculpt_terrain_tiles(
+                &ids[..1],
+                [0., 0.],
+                gana_core::Brush {
+                    mode: gana_core::BrushMode::Raise,
+                    radius: 1.,
+                    strength: 2.,
+                },
+            )
+            .unwrap();
+        assert!(terrain.discover_seam_groups(&scene, &ids).is_err());
+        assert_eq!(terrain.seam_groups, vec![ids]);
     }
 
     #[test]

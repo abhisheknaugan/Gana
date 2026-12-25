@@ -7,7 +7,7 @@ use std::{
     str::FromStr,
 };
 
-const USAGE: &str = "Usage: gana_terrain_seams list INPUT | inspect|check|paint-inspect|paint-check INPUT [OBJECT_ID ...] | normals INPUT NEW_CSV [OBJECT_ID ...] | stitch|paint-stitch INPUT NEW_BUNDLE average|lowest [OBJECT_ID ...] | sculpt INPUT NEW_BUNDLE raise|lower|smooth|flatten X Z RADIUS STRENGTH [OBJECT_ID ...] | paint INPUT NEW_BUNDLE X Z RADIUS STRENGTH LAYER [OBJECT_ID ...]";
+const USAGE: &str = "Usage: gana_terrain_seams list INPUT | groups|inspect|check|paint-inspect|paint-check INPUT [OBJECT_ID ...] | normals INPUT NEW_CSV [OBJECT_ID ...] | stitch|paint-stitch INPUT NEW_BUNDLE average|lowest [OBJECT_ID ...] | sculpt INPUT NEW_BUNDLE raise|lower|smooth|flatten X Z RADIUS STRENGTH [OBJECT_ID ...] | paint INPUT NEW_BUNDLE X Z RADIUS STRENGTH LAYER [OBJECT_ID ...]";
 
 fn read_scene(path: &Path) -> Result<Scene, String> {
     if path.is_dir() {
@@ -65,6 +65,21 @@ fn run() -> Result<(), String> {
             if *command == "check" && report.mismatched_samples != 0 {
                 return Err("Terrain seams differ".into());
             }
+        }
+        [command, input, rest @ ..] if *command == "groups" => {
+            let scene = read_scene(Path::new(input))?;
+            let ids = terrain_objects(&scene, rest)?;
+            let groups = scene.terrain_seam_groups(&ids)?;
+            for (index, group) in groups.iter().enumerate() {
+                let report = scene.inspect_terrain_seams(group)?;
+                println!(
+                    "Group {}: {:?}, mismatched samples: {}",
+                    index + 1,
+                    group,
+                    report.mismatched_samples
+                );
+            }
+            println!("Connected groups: {}", groups.len());
         }
         [command, input, rest @ ..] if *command == "paint-inspect" || *command == "paint-check" => {
             let scene = read_scene(Path::new(input))?;

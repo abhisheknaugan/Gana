@@ -31,6 +31,11 @@ fn terrain_seams_cli_repairs_and_sculpts_without_overwriting_inputs() {
     let sculpted = root.join("sculpted");
     std::fs::write(&input, &original).unwrap();
     let run = || Command::new(env!("CARGO_BIN_EXE_gana_terrain_seams"));
+    let groups = run().arg("groups").arg(&input).output().unwrap();
+    assert!(groups.status.success());
+    let groups = String::from_utf8(groups.stdout).unwrap();
+    assert!(groups.contains("Connected groups: 1"));
+    assert!(groups.contains("mismatched samples:"));
     assert!(!run()
         .arg("check")
         .arg(&input)
