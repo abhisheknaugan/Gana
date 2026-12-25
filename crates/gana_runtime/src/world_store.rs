@@ -123,6 +123,21 @@ impl WorldCellStore {
         }
     }
 
+    /// Open a bundled cell and reuse matching resident terrain revisions.
+    /// A stale or unrelated residency snapshot is rejected before staging.
+    /// Inline cells return None, as with bundle_load.
+    pub fn bundle_load_reusing(
+        &self,
+        cell: CellCoord,
+        residency: &crate::BundleTerrainResidency,
+    ) -> Result<Option<scene_io::BundleSceneLoad>, String> {
+        let Some(mut load) = self.bundle_load(cell)? else {
+            return Ok(None);
+        };
+        residency.stage_residents(&mut load)?;
+        Ok(Some(load))
+    }
+
     /// The size of the serialized file, not the decoded scene's heap usage.
     pub fn serialized_size(&self, cell: CellCoord) -> Result<u64, String> {
         if self.is_bundle(cell)? {
@@ -228,6 +243,21 @@ impl WorldCellStore {
     pub fn loader(self, capacity: usize) -> Result<WorldLoader<Scene>, String> {
         WorldLoader::new_cancellable(capacity, move |request, cancelled| {
             self.load_with_size_cancellable(request.cell, cancelled)
+                .map(|(scene, _)| scene)
+        })
+    }
+
+    /// Load cells on the world worker with a shared serialized terrain cache.
+    /// The cache budget excludes decoded scenes returned to the caller.
+    pub fn loader_with_terrain_cache(
+        self,
+        capacity: usize,
+        terrain_bytes: u64,
+    ) -> Result<WorldLoader<Scene>, String> {
+        let mut cache = crate::WorldTerrainCache::new(terrain_bytes)?;
+        WorldLoader::new_cancellable(capacity, move |request, cancelled| {
+            cache
+                .load(&self, request.cell, cancelled)
                 .map(|(scene, _)| scene)
         })
     }
@@ -367,6 +397,13 @@ mod tests {
         residency.request(&[mesh]).unwrap();
         residency.step(1, u64::MAX).unwrap();
         assert_eq!(residency.get(mesh).unwrap(), &scene.terrains[0]);
+        let mut staged = bundle
+            .store
+            .bundle_load_reusing(cell, &residency)
+            .unwrap()
+            .unwrap();
+        assert_eq!(staged.step(1, 1).unwrap().documents_read, 0);
+        assert_eq!(staged.finish().unwrap(), bundle.store.load(cell).unwrap());
         assert!(bundle
             .store
             .terrain_reader(CellCoord { x: 100, z: 100 })
@@ -426,6 +463,24 @@ mod tests {
             std::thread::yield_now();
         }
         world.shutdown().unwrap();
+        let mut cached =
+            StreamedWorld::with_terrain_cache(WorldBundle::open(&root).unwrap(), config, size)
+                .unwrap();
+        for _ in 0..2 {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let update = cached.update([1., 1.]).unwrap();
+                assert!(update.failed.is_empty());
+                if cached.cells().contains_key(&cell) {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            cached.update([1000., 1000.]).unwrap();
+            assert!(!cached.cells().contains_key(&cell));
+        }
+        cached.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 

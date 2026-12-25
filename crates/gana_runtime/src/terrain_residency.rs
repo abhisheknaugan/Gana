@@ -1,5 +1,8 @@
 //! Incremental residency for immutable terrain documents in a scene bundle.
-use gana_core::{scene_io::BundleTerrainReader, TerrainAsset};
+use gana_core::{
+    scene_io::{BundleSceneLoad, BundleTerrainReader, VerifiedBundleTerrain},
+    TerrainAsset,
+};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Work performed by one synchronous, document-bounded residency step.
@@ -36,7 +39,7 @@ pub struct TerrainResidencyStatus {
 pub struct BundleTerrainResidency {
     reader: BundleTerrainReader,
     sizes: BTreeMap<u64, u64>,
-    resident: BTreeMap<u64, TerrainAsset>,
+    resident: BTreeMap<u64, VerifiedBundleTerrain>,
     pending: VecDeque<u64>,
     requested: Vec<u64>,
     budget: u64,
@@ -146,11 +149,11 @@ impl BundleTerrainResidency {
             if size > max_bytes - bytes {
                 break;
             }
-            let (terrain, actual) = self.reader.load_with_size_cancellable(id, cancelled)?;
+            let terrain = self.reader.load_verified_cancellable(id, cancelled)?;
             if cancelled() {
                 return Err("Terrain residency step cancelled".into());
             }
-            if actual as u64 != size {
+            if terrain.entry().serialized_bytes != size {
                 return Err("Terrain document size changed".into());
             }
             bytes += size;
@@ -175,12 +178,22 @@ impl BundleTerrainResidency {
     }
 
     pub fn get(&self, id: u64) -> Option<&TerrainAsset> {
-        self.resident.get(&id)
+        self.resident.get(&id).map(VerifiedBundleTerrain::terrain)
     }
 
     /// Iterate resident documents in stable mesh-ID order.
     pub fn residents(&self) -> impl ExactSizeIterator<Item = (&u64, &TerrainAsset)> {
-        self.resident.iter()
+        self.resident
+            .iter()
+            .map(|(id, document)| (id, document.terrain()))
+    }
+
+    /// Share resident revisions with a matching scene load. A mismatched
+    /// snapshot or already staged document leaves the load unchanged.
+    pub fn stage_residents(&self, load: &mut BundleSceneLoad) -> Result<usize, String> {
+        let documents: Vec<_> = self.resident.values().collect();
+        load.stage_verified(&documents)?;
+        Ok(documents.len())
     }
 
     /// Pending mesh IDs and serialized sizes in the requested priority order.
@@ -279,6 +292,55 @@ mod tests {
         let directory = BundleFixture(path);
         let reader = BundleTerrainReader::open(&directory.0).unwrap();
         (directory, reader, ids)
+    }
+
+    #[test]
+    fn resident_revisions_stage_without_rereading_and_reject_stale_snapshots() {
+        let (directory, reader, ids) = fixture();
+        let original = scene_io::load_bundle(&directory.0).unwrap();
+        let verify = BundleTerrainReader::open(&directory.0).unwrap();
+        let first = verify.load_verified_cancellable(ids[0], &|| false).unwrap();
+        let second = verify.load_verified_cancellable(ids[1], &|| false).unwrap();
+        let mut priority = BundleSceneLoad::open(&directory.0).unwrap();
+        priority.prioritize(&[ids[1]]).unwrap();
+        assert_eq!(priority.step(1, u64::MAX).unwrap().remaining, 1);
+        assert!(priority.stage_verified(&[&second]).is_err());
+        priority.stage_verified(&[&first]).unwrap();
+        assert_eq!(priority.finish().unwrap(), original);
+        let mut residency = BundleTerrainResidency::new(reader, u64::MAX).unwrap();
+        residency.request(&ids).unwrap();
+        residency.step(2, u64::MAX).unwrap();
+        let mut load = BundleSceneLoad::open(&directory.0).unwrap();
+        assert!(load.prioritize(&[ids[1], ids[1]]).is_err());
+        load.prioritize(&[ids[1]]).unwrap();
+        assert_eq!(residency.stage_residents(&mut load).unwrap(), 2);
+        assert!(residency.stage_residents(&mut load).is_err());
+        assert_eq!(load.step(1, u64::MAX).unwrap().documents_read, 0);
+        let staged = load.finish().unwrap();
+        assert_eq!(staged, original);
+        assert!(staged
+            .terrain(ids[0])
+            .unwrap()
+            .shares_storage(&residency.get(ids[0]).unwrap().field));
+
+        let mut edited = original;
+        let terrain = edited
+            .terrains
+            .iter_mut()
+            .find(|t| t.mesh == ids[1])
+            .unwrap();
+        terrain.field.paint([1., 1.], 2., 1., 1).unwrap();
+        let mesh = terrain.field.to_mesh().unwrap();
+        terrain.mesh = mesh.content_id();
+        edited
+            .add_asset(gana_core::MeshAsset::new("Ground".into(), mesh).unwrap())
+            .unwrap();
+        scene_io::update_bundle(&directory.0, &edited).unwrap();
+        let mut changed = BundleSceneLoad::open(&directory.0).unwrap();
+        assert!(residency.stage_residents(&mut changed).is_err());
+        let step = changed.step(2, u64::MAX).unwrap();
+        assert_eq!(step.documents_read, 2);
+        assert_eq!(changed.finish().unwrap(), edited);
     }
 
     #[test]

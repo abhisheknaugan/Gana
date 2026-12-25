@@ -1,0 +1,192 @@
+//! Optional serialized-byte-bounded terrain reuse for world cell loading.
+use crate::{BundleTerrainResidency, WorldCellStore};
+use gana_core::{CellCoord, Scene};
+use std::collections::{BTreeMap, VecDeque};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorldTerrainCacheStats {
+    pub resident_cells: usize,
+    pub serialized_bytes: u64,
+    pub reused_documents: u64,
+    /// Documents read into the cache, excluding uncached scene staging.
+    pub documents_read: u64,
+    pub evicted_cells: u64,
+}
+
+/// Reuses verified terrain documents across cell loads. The budget covers
+/// serialized bytes retained by the cache, excluding scenes held by callers.
+pub struct WorldTerrainCache {
+    budget: u64,
+    cells: BTreeMap<CellCoord, BundleTerrainResidency>,
+    order: VecDeque<CellCoord>,
+    stats: WorldTerrainCacheStats,
+}
+
+impl WorldTerrainCache {
+    pub fn new(budget: u64) -> Result<Self, String> {
+        if budget == 0 {
+            return Err("World terrain cache budget must be nonzero".into());
+        }
+        Ok(Self {
+            budget,
+            cells: BTreeMap::new(),
+            order: VecDeque::new(),
+            stats: WorldTerrainCacheStats::default(),
+        })
+    }
+
+    pub fn stats(&self) -> WorldTerrainCacheStats {
+        WorldTerrainCacheStats {
+            resident_cells: self.cells.len(),
+            serialized_bytes: self.cells.values().map(|cell| cell.resident_bytes()).sum(),
+            ..self.stats
+        }
+    }
+
+    /// Load a complete cell, retaining only terrain that fits the cache.
+    /// Cancellation discards the current cache entry and never returns a scene.
+    pub fn load(
+        &mut self,
+        store: &WorldCellStore,
+        cell: CellCoord,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(Scene, u64), String> {
+        if cancelled() {
+            return Err("World cell load cancelled".into());
+        }
+        let previous = self.cells.remove(&cell);
+        self.order.retain(|key| *key != cell);
+        let Some(reader) = store.terrain_reader(cell)? else {
+            return store.load_with_size_cancellable(cell, cancelled);
+        };
+        let ids: Vec<_> = reader.terrain_ids().collect();
+        let mut residency = if let Some(mut previous) = previous {
+            let refresh = previous.refresh(reader, &ids)?;
+            self.stats.reused_documents = self
+                .stats
+                .reused_documents
+                .saturating_add(refresh.reused_documents as u64);
+            previous
+        } else {
+            let mut residency = BundleTerrainResidency::new(reader, self.budget)?;
+            residency.request(&ids)?;
+            residency
+        };
+        let status = residency.status();
+        let required = status.resident_bytes + status.pending_bytes;
+        let mut retained = self.stats().serialized_bytes;
+        while retained > self.budget - required {
+            let oldest = self
+                .order
+                .pop_front()
+                .ok_or("World terrain cache accounting mismatch")?;
+            retained -= self
+                .cells
+                .remove(&oldest)
+                .ok_or("World terrain cache accounting mismatch")?
+                .resident_bytes();
+            self.stats.evicted_cells = self.stats.evicted_cells.saturating_add(1);
+        }
+        while residency.status().pending_documents != 0 {
+            let step = residency.step_cancellable(1, u64::MAX, cancelled)?;
+            self.stats.documents_read = self
+                .stats
+                .documents_read
+                .saturating_add(step.loaded_documents as u64);
+        }
+        let mut load = store
+            .bundle_load_reusing(cell, &residency)?
+            .ok_or("World cell storage changed")?;
+        loop {
+            if cancelled() {
+                return Err("World cell load cancelled".into());
+            }
+            if load.step_cancellable(1, u64::MAX, cancelled)?.remaining == 0 {
+                break;
+            }
+        }
+        let result = load.finish_with_size()?;
+        if cancelled() {
+            return Err("World cell load cancelled".into());
+        }
+        if residency.resident_bytes() != 0 {
+            self.cells.insert(cell, residency);
+            self.order.push_back(cell);
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::{HeightField, TerrainAsset};
+    use std::path::PathBuf;
+
+    struct Directory(PathBuf);
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scene(height: f32) -> Scene {
+        let field = HeightField::flat(9, 9, 1., height).unwrap();
+        let mesh = field.to_mesh().unwrap().content_id();
+        let mut scene = Scene::default();
+        scene
+            .add_terrain_asset("Ground".into(), TerrainAsset { mesh, field })
+            .unwrap();
+        scene
+    }
+
+    #[test]
+    fn cache_reuses_revisions_evicts_and_respects_cancellation() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = Directory(std::env::temp_dir().join(format!(
+            "gana-world-terrain-cache-{}-{nonce}",
+            std::process::id()
+        )));
+        let store = WorldCellStore::create(&directory.0).unwrap();
+        let a = CellCoord { x: 0, z: 0 };
+        let b = CellCoord { x: 1, z: 0 };
+        let first = scene(0.);
+        let second = scene(1.);
+        store.save_bundle_new(a, &first).unwrap();
+        store.save_bundle_new(b, &second).unwrap();
+        let size = |cell| {
+            store
+                .terrain_reader(cell)
+                .unwrap()
+                .unwrap()
+                .entries()
+                .next()
+                .unwrap()
+                .serialized_bytes
+        };
+        let budget = size(a).max(size(b));
+        assert!(budget < size(a) + size(b));
+        assert!(WorldTerrainCache::new(0).is_err());
+        let mut cache = WorldTerrainCache::new(budget).unwrap();
+        assert_eq!(cache.load(&store, a, &|| false).unwrap().0, first);
+        assert_eq!(cache.load(&store, a, &|| false).unwrap().0, first);
+        assert_eq!(cache.stats().reused_documents, 1);
+        assert_eq!(cache.stats().documents_read, 1);
+        assert!(cache.load(&store, b, &|| true).is_err());
+        assert_eq!(cache.load(&store, b, &|| false).unwrap().0, second);
+        assert_eq!(cache.stats().evicted_cells, 1);
+        assert!(cache.stats().serialized_bytes <= budget);
+        assert_eq!(cache.load(&store, a, &|| false).unwrap().0, first);
+        let changed = scene(2.);
+        store.save(a, &changed).unwrap();
+        assert_eq!(cache.load(&store, a, &|| false).unwrap().0, changed);
+        assert_eq!(cache.stats().reused_documents, 1);
+        assert!(cache.stats().serialized_bytes <= budget);
+        let mut tiny = WorldTerrainCache::new(1).unwrap();
+        assert_eq!(tiny.load(&store, a, &|| false).unwrap().0, changed);
+        assert_eq!(tiny.stats().resident_cells, 0);
+    }
+}

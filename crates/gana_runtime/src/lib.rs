@@ -135,6 +135,7 @@ mod world_runtime;
 mod world_store;
 mod world_stream;
 mod world_stream_metrics;
+mod world_terrain_cache;
 
 pub use animated_character::{
     AnimatedCharacter, AnimatedCharacterFrame, CharacterFootPlantConfig, PlantedCharacterFrame,
@@ -345,6 +346,7 @@ pub use world_runtime::{StreamedWorld, WorldBudgetExclusion, WorldDiagnostics, W
 pub use world_store::{WorldBundle, WorldCellStore};
 pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, WorldStreamer};
 pub use world_stream_metrics::WorldStreamMetrics;
+pub use world_terrain_cache::{WorldTerrainCache, WorldTerrainCacheStats};
 
 // Resource revisions distinguish recycled OpenGL names across device lifetimes.
 fn gl_resource_revision() -> u64 {

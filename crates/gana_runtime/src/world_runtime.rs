@@ -110,6 +110,7 @@ pub struct StreamedWorld {
     config: StreamConfig,
     byte_budget: Option<u64>,
     memory_budget: Option<u64>,
+    terrain_cache_budget: Option<u64>,
     file_sizes: BTreeMap<CellCoord, u64>,
     memory_sizes: BTreeMap<CellCoord, u64>,
     resident_sizes: BTreeMap<CellCoord, u64>,
@@ -126,7 +127,7 @@ pub struct StreamedWorld {
 
 impl StreamedWorld {
     pub fn new(bundle: WorldBundle, config: StreamConfig) -> Result<Self, String> {
-        Self::with_budget(bundle, config, None, None, None)
+        Self::with_budget(bundle, config, None, None, None, None)
     }
 
     /// Limit resident serialized cell bytes. Decoded scene and GPU memory are separate.
@@ -138,7 +139,7 @@ impl StreamedWorld {
         if max_bytes == 0 {
             return Err("World byte budget must be positive".into());
         }
-        Self::with_budget(bundle, config, Some(max_bytes), None, None)
+        Self::with_budget(bundle, config, Some(max_bytes), None, None, None)
     }
 
     /// Limit estimated decoded cell heap bytes. Global, GPU and transient IO memory are excluded.
@@ -150,7 +151,7 @@ impl StreamedWorld {
         if max_bytes == 0 {
             return Err("World memory budget must be positive".into());
         }
-        Self::with_budget(bundle, config, None, Some(max_bytes), None)
+        Self::with_budget(bundle, config, None, Some(max_bytes), None, None)
     }
 
     /// Stream cells with a fixed set of validated persistent transform overrides.
@@ -159,7 +160,7 @@ impl StreamedWorld {
         config: StreamConfig,
         changes: crate::WorldChanges,
     ) -> Result<Self, String> {
-        Self::with_budget(bundle, config, None, None, Some(changes))
+        Self::with_budget(bundle, config, None, None, Some(changes), None)
     }
 
     /// Combine persistent overrides with serialized and decoded memory limits.
@@ -173,7 +174,27 @@ impl StreamedWorld {
         if byte_budget == Some(0) || memory_budget == Some(0) {
             return Err("World budgets must be positive".into());
         }
-        Self::with_budget(bundle, config, byte_budget, memory_budget, Some(changes))
+        Self::with_budget(
+            bundle,
+            config,
+            byte_budget,
+            memory_budget,
+            Some(changes),
+            None,
+        )
+    }
+
+    /// Retain verified terrain between cell loads within a serialized-byte budget.
+    /// This cache is separate from the resident cell and decoded-memory budgets.
+    pub fn with_terrain_cache(
+        bundle: WorldBundle,
+        config: StreamConfig,
+        terrain_bytes: u64,
+    ) -> Result<Self, String> {
+        if terrain_bytes == 0 {
+            return Err("World terrain cache budget must be positive".into());
+        }
+        Self::with_budget(bundle, config, None, None, None, Some(terrain_bytes))
     }
 
     fn with_budget(
@@ -182,6 +203,7 @@ impl StreamedWorld {
         byte_budget: Option<u64>,
         memory_budget: Option<u64>,
         changes: Option<crate::WorldChanges>,
+        terrain_cache: Option<u64>,
     ) -> Result<Self, String> {
         if let Some(changes) = &changes {
             changes.validate_catalog(&bundle.catalog)?;
@@ -194,6 +216,7 @@ impl StreamedWorld {
             &bundle.catalog,
             changes.clone(),
             config.max_in_flight,
+            terrain_cache,
         )?;
         Ok(Self {
             global: bundle.global,
@@ -204,6 +227,7 @@ impl StreamedWorld {
             config,
             byte_budget,
             memory_budget,
+            terrain_cache_budget: terrain_cache,
             file_sizes: BTreeMap::new(),
             memory_sizes: BTreeMap::new(),
             resident_sizes: BTreeMap::new(),
@@ -224,11 +248,19 @@ impl StreamedWorld {
         catalog: &WorldCellCatalog,
         changes: Option<Arc<crate::WorldChanges>>,
         capacity: usize,
+        terrain_cache: Option<u64>,
     ) -> Result<WorldLoader<(Scene, u64)>, String> {
         let store = store.clone();
         let catalog = catalog.clone();
+        let mut terrain_cache = terrain_cache
+            .map(crate::WorldTerrainCache::new)
+            .transpose()?;
         WorldLoader::new_cancellable(capacity, move |request, cancelled| {
-            let (mut scene, size) = store.load_with_size_cancellable(request.cell, cancelled)?;
+            let (mut scene, size) = if let Some(cache) = &mut terrain_cache {
+                cache.load(&store, request.cell, cancelled)?
+            } else {
+                store.load_with_size_cancellable(request.cell, cancelled)?
+            };
             if cancelled() {
                 return Err("World cell load cancelled".into());
             }
