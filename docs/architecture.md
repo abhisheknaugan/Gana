@@ -2450,3 +2450,15 @@ covers retained field storage, excluding temporary decoding and loaded scenes.
 Cache replacement keeps the previous verified snapshot until the new scene
 finishes validation. Cancelled or failed loads preserve the previous entry and
 its LRU position. Cloned terrain fields share their backing storage.
+
+The world terrain cache can reuse a verified document from another cached cell
+when mesh ID, document fingerprint and serialized size all match the receiving
+snapshot. This shares decoded field storage across cells. Serialized admission
+still counts each cell's documents independently. Reuse counts are recorded
+after a successful load. Cache eviction leaves caller-owned scenes intact.
+
+An ignored synthetic Windows debug test loaded 12 cells sharing one 33 by 33
+field in 59.7 ms with independent caches and 39.0 ms with a shared cache on one
+local run. The shared run read one terrain document instead of 12. Timings
+include scene loading and validation. Run `benchmark_shared_terrain_revisions`
+with `--ignored --nocapture` in the runtime library tests to repeat it.

@@ -796,6 +796,10 @@ loads with a shared serialized-byte cache budget. Cache eviction does not
 unload installed scenes. Incremental installation of individual terrain
 documents remains open.
 
+Cached cells can share decoded terrain revisions when their mesh ID, document
+fingerprint and serialized size match. Serialized cache admission remains
+per-cell, and cancelled loads do not count as successful reuse.
+
 The terrain cache reports estimated decoded field storage alongside serialized
 bytes. Its budget can be changed on the streaming worker before the next load,
 with least-recently-used eviction when the budget shrinks.
