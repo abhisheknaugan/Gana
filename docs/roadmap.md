@@ -189,7 +189,8 @@ Budget-rejected decoded loads are reported and counted separately from IO errors
 - Documentation, examples, contribution guidance and release automation
 
 Optional package policies can check verified payload sizes, required files,
-asset hashes and growth against a previous release. See
+asset hashes and growth against a previous release. Archive comparisons and
+package-bound operator acceptance reports are also available. See
 [release package checks](release-package-checks.md). Clean-machine execution
 and gameplay validation remain separate release checks.
 

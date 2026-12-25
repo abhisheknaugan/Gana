@@ -8,6 +8,7 @@ the policy. It does not run the executable or establish that a game plays correc
 python tools/package_game.py build player.exe candidate.zip --scene main.gana-scene --assets game-assets --platform windows
 python tools/check_release_package.py candidate.zip release-policy.json
 python tools/check_release_package.py candidate.zip release-policy.json --baseline previous.zip --explain-growth
+python tools/package_game.py compare first-build.zip second-build.zip --require-identical
 ```
 
 The following is an example policy. Set budgets from measured releases and the
@@ -31,7 +32,31 @@ All fields except `format` and `platform` are optional. `max_growth_bytes`
 requires a verified baseline for the same platform and uses uncompressed payload
 sizes. `--explain-growth` lists files with changed sizes, including additions
 and removals. `required_sha256` can map package paths to lowercase SHA-256
-digests for critical assets. Paths use forward slashes and are case sensitive.
+digests for critical assets. Paths use forward slashes. Required files and hashes
+use exact spelling. Forbidden directories are matched without case distinctions
+and with Unicode normalization for portability.
+
+The archive comparison checks complete ZIP bytes when `--require-identical` is
+supplied. It exits with 1 if the archives differ. Identical payloads may still
+have different ZIP bytes across compression implementations.
+
+## Operator acceptance reports
+
+Add `"required_checks": ["clean_launch", "save_reload"]` to the policy to
+require reported results. Generate a blank report for the exact package.
+
+```powershell
+python tools/create_release_evidence.py candidate.zip release-policy.json evidence.json --machine clean-windows-pc
+python tools/check_release_package.py candidate.zip release-policy.json --evidence evidence.json
+```
+
+The report starts with every check set to `not_run`. After performing each
+check, record `pass`, `fail` or `not_run` in the JSON. The checker requires
+all requested checks to be `pass` and verifies the report's platform and
+archive SHA-256 against the package. A changed archive requires a new report.
+The machine label and outcomes are operator supplied. These checks validate
+report consistency and package identity and cannot independently prove that
+the game ran. Keep supporting logs and performance measurements separately.
 
 Exit codes are 0 for a passing policy, 1 for policy violations, and 2 for invalid
 input or an unreadable package. Successful checks and policy violations produce
