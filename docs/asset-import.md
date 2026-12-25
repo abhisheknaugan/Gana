@@ -206,3 +206,9 @@ the brush center. Each output directory must be new. Replaced assets remain
 in the bundle for reference safety, so repeated edits can reach the terrain
 asset limit. The core API offers explicit cleanup with protected mesh IDs.
 These commands do not repair normal or paint discontinuities.
+
+The ignored `benchmark_terrain_seam_inspection_and_stroke` test measures
+100 inspections and one smooth stroke on a synthetic 257 by 257 heightmap
+split into 16 tiles. The stroke timing includes mesh regeneration. Run it with
+`cargo test -p gana_core --lib --release benchmark_terrain_seam_inspection_and_stroke -- --ignored --nocapture`.
+No timing baseline has been recorded yet.

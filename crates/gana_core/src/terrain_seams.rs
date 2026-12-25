@@ -330,6 +330,55 @@ fn install_fields(
 mod tests {
     use super::*;
 
+    /// Synthetic CPU benchmark. Includes mesh regeneration for the stroke.
+    #[test]
+    #[ignore = "Run explicitly in release mode with --nocapture"]
+    fn benchmark_terrain_seam_inspection_and_stroke() {
+        use std::{hint::black_box, time::Instant};
+
+        let mut bytes = b"P5\n257 257\n255\n".to_vec();
+        for z in 0..257 {
+            for x in 0..257 {
+                bytes.push(((x * 3 + z * 5) % 256) as u8);
+            }
+        }
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Benchmark", &map, 65).unwrap();
+        let start = Instant::now();
+        for _ in 0..100 {
+            black_box(scene.inspect_terrain_seams(&ids).unwrap());
+        }
+        let inspect_time = start.elapsed();
+        let start = Instant::now();
+        let result = scene
+            .sculpt_terrain_tiles(
+                &ids,
+                [0., 0.],
+                crate::Brush {
+                    mode: crate::BrushMode::Smooth,
+                    radius: 8.,
+                    strength: 0.5,
+                },
+            )
+            .unwrap();
+        let stroke_time = start.elapsed();
+        assert!(!result.changed_objects.is_empty());
+        assert_eq!(
+            scene
+                .inspect_terrain_seams(&ids)
+                .unwrap()
+                .mismatched_samples,
+            0
+        );
+        eprintln!(
+            "{} tiles, 100 inspections {:?}, one smooth stroke with mesh rebuild {:?}",
+            ids.len(),
+            inspect_time,
+            stroke_time
+        );
+    }
+
     fn scene_with_changed_tile() -> (crate::Scene, Vec<u64>) {
         let mut bytes = b"P5\n5 5\n255\n".to_vec();
         bytes.extend([0; 25]);
