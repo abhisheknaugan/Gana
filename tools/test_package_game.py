@@ -12,6 +12,27 @@ from package_game import compare_packages, inspect_package, package, safe_name, 
 
 
 class PackageTests(unittest.TestCase):
+    def test_reproducible_archive_check(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            exe = root / "game.exe"
+            exe.write_bytes(b"game")
+            first, second, third = (root / name for name in ("a.zip", "b.zip", "c.zip"))
+            package(exe, None, first, "windows")
+            package(exe, None, second, "windows")
+            script = Path(__file__).with_name("package_game.py")
+            command = [sys.executable, str(script), "compare", str(first), str(second),
+                       "--require-identical"]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertTrue(json.loads(result.stdout)["archive_identical"])
+            exe.write_bytes(b"changed")
+            package(exe, None, third, "windows")
+            command[4] = str(third)
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(json.loads(result.stdout)["archive_identical"])
+
     def test_portable_unicode_and_reserved_names(self):
         for name in ("assets/CON .txt", "assets/LPT².txt"):
             with self.assertRaises(ValueError):

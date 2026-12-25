@@ -255,6 +255,15 @@ def compare_packages(before: Path, after: Path) -> dict:
     }
 
 
+def archive_sha256(path: Path) -> str:
+    """Hash the complete ZIP bytes in bounded chunks."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while block := stream.read(BLOCK):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -274,12 +283,22 @@ def main() -> None:
     diff = commands.add_parser("compare")
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
+    diff.add_argument("--require-identical", action="store_true",
+                      help="Also compare complete ZIP bytes and fail if they differ")
     args = parser.parse_args()
     try:
         if args.command == "build":
             package(args.executable, args.assets, args.output, args.platform, args.scene)
         elif args.command == "compare":
-            print(json.dumps(compare_packages(args.before, args.after), indent=2, sort_keys=True))
+            result = compare_packages(args.before, args.after)
+            if args.require_identical:
+                before = archive_sha256(args.before)
+                after = archive_sha256(args.after)
+                result["archive_sha256"] = {"before": before, "after": after}
+                result["archive_identical"] = before == after
+            print(json.dumps(result, indent=2, sort_keys=True))
+            if args.require_identical and not result["archive_identical"]:
+                raise SystemExit(1)
         elif args.command == "unpack":
             unpack_package(args.package, args.destination)
         elif args.command == "inspect":
