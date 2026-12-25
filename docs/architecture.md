@@ -2249,3 +2249,9 @@ dynamic boxes, registered meshes and terrain. Results are ordered by distance
 and then object ID. When an object has multiple collision representations,
 only its nearest contact is returned. Box casts retain the existing
 motion-into-contact rule for initial overlaps.
+
+Scene overlap queries return the deepest penetration per object, ordered by
+depth then ID. Sphere overlaps include contact position and separation normal.
+Boxes are treated as solids, while mesh and terrain triangles are two-sided
+surfaces. Exact tangency is excluded. Box overlaps exclude triggers and sphere
+overlaps allow the caller to include them.

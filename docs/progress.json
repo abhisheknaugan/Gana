@@ -3417,6 +3417,21 @@
         "name": "Collision and triggers",
         "checks": [
           {
+            "name": "Collect deepest scene box overlaps per object",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#scene_raycast_all_orders_sources_and_deduplicates_objects"
+          },
+          {
+            "name": "Collect scene sphere penetrations across collision sources",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#scene_raycast_all_orders_sources_and_deduplicates_objects"
+          },
+          {
+            "name": "Resolve sphere overlap against triangle faces, edges and vertices",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/collision.rs#sphere_triangle_overlap_handles_faces_edges_and_vertices"
+          },
+          {
             "name": "Sweep transformed trigger volumes with box intervals",
             "status": "done",
             "evidence": "crates/gana_runtime/src/collision.rs#trigger_sweeps_report_ordered_intervals_for_transformed_volumes"
