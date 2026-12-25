@@ -2589,3 +2589,8 @@ mips. Retention is opt-in because other consumers may still need those keys.
 
 World mip upload statistics include the number of released texture sources.
 Surface rendering preserves both draw and texture cleanup errors when both fail.
+
+Meshes cache sorted unique explicit material slots when assignments change.
+Render ordering and mip preparation reuse those slots without scanning every
+triangle each frame. The cache is copied for deformed meshes and included in
+heap estimates.
