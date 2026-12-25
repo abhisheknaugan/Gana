@@ -790,3 +790,7 @@ documents remains open.
 A synthetic release benchmark compares ordinary bundle loads with terrain
 cache reuse. Scene decoding avoids repeating terrain validation when the
 terrain-mesh record already establishes the same identity.
+
+Navigation meshes, obstacle sets, live agents, crowds and navigation behavior
+hosts support explicit origin-frame rebinding. Runtime-wide automatic rebasing
+remains open.

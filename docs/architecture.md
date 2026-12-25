@@ -2300,3 +2300,10 @@ ten passes produced median totals of 143.274 ms ordinary and 101.214 ms cached
 across three runs. Median cache fill was 17.320 ms, measured separately. The
 OS file cache was warm, and the workload excludes rendering and GPU uploads.
 These timings are diagnostic and need representative project measurements.
+
+Navigation meshes can be copied into a shifted local frame while preserving
+polygon IDs. Rebind obstacle exclusions, agents, crowds and behavior hosts to
+the new mesh before switching frames. Rebinding validates geometry and obstacle
+revisions. External obstacle bounds and future targets must use the new frame.
+This is an explicit navigation operation and does not automatically rebase the
+streamed world or all runtime systems.

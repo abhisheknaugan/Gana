@@ -5584,6 +5584,16 @@
         "name": "Pathfinding",
         "checks": [
           {
+            "name": "Rebind navigation agents and crowds after an origin shift",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation_agent.rs#shifted_agents_preserve_routes_and_reject_unrelated_obstacles"
+          },
+          {
+            "name": "Preserve behavior actions when rebinding navigation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/navigation_behavior_host.rs#shifted_host_preserves_pending_action_and_target"
+          },
+          {
             "name": "Sample reachable polygons by horizontal surface area",
             "status": "done",
             "evidence": "crates/gana_runtime/src/navigation.rs#reachable_samples_are_area_weighted_and_follow_surface_height"
