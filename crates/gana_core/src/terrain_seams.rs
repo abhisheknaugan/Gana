@@ -1,0 +1,424 @@
+//! Inspect and repair height samples shared by aligned terrain objects.
+use super::HeightField;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How to resolve different heights at the same grid sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerrainSeamPolicy {
+    Average,
+    LowestObjectId,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct TerrainSeamReport {
+    /// Distinct positions shared by two or more selected objects.
+    pub shared_samples: usize,
+    pub mismatched_samples: usize,
+    pub max_height_difference: f32,
+    pub affected_objects: Vec<u64>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct TerrainStitchResult {
+    pub before: TerrainSeamReport,
+    pub changed_objects: Vec<u64>,
+    /// Previous mesh IDs remain in the scene for other references and undo.
+    pub previous_meshes: Vec<u64>,
+    /// Unreferenced old meshes removed only when cleanup was explicitly requested.
+    pub removed_meshes: Vec<u64>,
+}
+
+struct Tile<'a> {
+    id: u64,
+    field: &'a HeightField,
+    origin: [f64; 2],
+    grid: [i64; 2],
+}
+
+fn layout<'a>(scene: &'a crate::Scene, ids: &[u64]) -> Result<Vec<Tile<'a>>, String> {
+    if ids.is_empty() || ids.len() > super::MAX_TERRAINS {
+        return Err("Select between 1 and 256 terrain objects".into());
+    }
+    let mut unique = BTreeSet::new();
+    let mut tiles = Vec::with_capacity(ids.len());
+    let mut spacing = None;
+    let mut minimum = [f64::INFINITY; 2];
+    for &id in ids {
+        if !unique.insert(id) {
+            return Err("Duplicate terrain object".into());
+        }
+        let object = scene
+            .objects
+            .iter()
+            .find(|o| o.id == id)
+            .ok_or("Unknown terrain object")?;
+        let transform = &object.transform;
+        if object.parent.is_some()
+            || transform.rotation != [0.0; 3]
+            || transform.scale != [1.0; 3]
+            || transform.position[1] != 0.0
+            || !transform.position.iter().all(|v| v.is_finite())
+        {
+            return Err(
+                "Terrain seams require unparented, unrotated, unit-scale objects at Y=0".into(),
+            );
+        }
+        let field = object
+            .mesh
+            .and_then(|id| scene.terrain(id))
+            .ok_or("Object is not terrain")?;
+        let (width, depth, step) = field.dimensions();
+        if spacing.is_some_and(|s| s != step) {
+            return Err("Terrain spacing differs".into());
+        }
+        spacing = Some(step);
+        let origin = [
+            f64::from(transform.position[0]) - (width - 1) as f64 * f64::from(step) * 0.5,
+            f64::from(transform.position[2]) - (depth - 1) as f64 * f64::from(step) * 0.5,
+        ];
+        for axis in 0..2 {
+            minimum[axis] = minimum[axis].min(origin[axis]);
+        }
+        tiles.push(Tile {
+            id,
+            field,
+            origin,
+            grid: [0; 2],
+        });
+    }
+    let step = f64::from(spacing.unwrap());
+    tiles.sort_by_key(|tile| tile.id);
+    for tile in &mut tiles {
+        for axis in 0..2 {
+            let coordinate = (tile.origin[axis] - minimum[axis]) / step;
+            if !coordinate.is_finite()
+                || coordinate > 1_000_000_000.0
+                || (coordinate - coordinate.round()).abs() > 0.001
+            {
+                return Err("Terrain objects do not align to a common sample grid".into());
+            }
+            tile.grid[axis] = coordinate.round() as i64;
+        }
+    }
+    // Shared edges and corners are allowed. Overlapping interiors are ambiguous.
+    for (i, a) in tiles.iter().enumerate() {
+        let (aw, ad, _) = a.field.dimensions();
+        for b in &tiles[i + 1..] {
+            let (bw, bd, _) = b.field.dimensions();
+            let overlap = |axis: usize, a_size: usize, b_size: usize| {
+                a.grid[axis] < b.grid[axis] + (b_size - 1) as i64
+                    && b.grid[axis] < a.grid[axis] + (a_size - 1) as i64
+            };
+            if overlap(0, aw, bw) && overlap(1, ad, bd) {
+                return Err("Terrain objects overlap in their interiors".into());
+            }
+        }
+    }
+    Ok(tiles)
+}
+
+type Boundary = BTreeMap<(i64, i64), Vec<(usize, usize)>>;
+
+fn boundaries(tiles: &[Tile<'_>]) -> Boundary {
+    let mut points = BTreeMap::<_, Vec<_>>::new();
+    for (index, tile) in tiles.iter().enumerate() {
+        let (width, depth, _) = tile.field.dimensions();
+        let mut add = |x: usize, z: usize| {
+            points
+                .entry((tile.grid[0] + x as i64, tile.grid[1] + z as i64))
+                .or_default()
+                .push((index, z * width + x));
+        };
+        for x in 0..width {
+            add(x, 0);
+            add(x, depth - 1);
+        }
+        for z in 1..depth - 1 {
+            add(0, z);
+            add(width - 1, z);
+        }
+    }
+    points.retain(|_, members| members.len() > 1);
+    points
+}
+
+fn report(tiles: &[Tile<'_>], points: &Boundary) -> TerrainSeamReport {
+    let mut result = TerrainSeamReport {
+        shared_samples: points.len(),
+        ..Default::default()
+    };
+    let mut affected = BTreeSet::new();
+    for members in points.values() {
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        for &(tile, sample) in members {
+            let height = tiles[tile].field.heights()[sample];
+            min = min.min(height);
+            max = max.max(height);
+        }
+        if max != min {
+            result.mismatched_samples += 1;
+            result.max_height_difference = result.max_height_difference.max(max - min);
+            for &(tile, _) in members {
+                affected.insert(tiles[tile].id);
+            }
+        }
+    }
+    result.affected_objects = affected.into_iter().collect();
+    result
+}
+
+impl crate::Scene {
+    /// Inspect shared border heights without changing the scene.
+    pub fn inspect_terrain_seams(&self, objects: &[u64]) -> Result<TerrainSeamReport, String> {
+        let tiles = layout(self, objects)?;
+        Ok(report(&tiles, &boundaries(&tiles)))
+    }
+
+    /// Repair shared samples atomically. Other instances of the same mesh keep
+    /// their original fields. Old assets remain available for external references.
+    pub fn stitch_terrain_seams(
+        &mut self,
+        objects: &[u64],
+        policy: TerrainSeamPolicy,
+    ) -> Result<TerrainStitchResult, String> {
+        self.stitch_terrain_seams_inner(objects, policy, None)
+    }
+
+    /// Repair seams and remove replaced terrain assets that have no remaining
+    /// scene references. Include mesh IDs used by external documents in
+    /// `protected_meshes`. Source registrations and LODs are always retained.
+    pub fn stitch_terrain_seams_with_cleanup(
+        &mut self,
+        objects: &[u64],
+        policy: TerrainSeamPolicy,
+        protected_meshes: &[u64],
+    ) -> Result<TerrainStitchResult, String> {
+        self.stitch_terrain_seams_inner(objects, policy, Some(protected_meshes))
+    }
+
+    fn stitch_terrain_seams_inner(
+        &mut self,
+        objects: &[u64],
+        policy: TerrainSeamPolicy,
+        cleanup: Option<&[u64]>,
+    ) -> Result<TerrainStitchResult, String> {
+        let tiles = layout(self, objects)?;
+        let points = boundaries(&tiles);
+        let before = report(&tiles, &points);
+        if before.mismatched_samples == 0 {
+            return Ok(TerrainStitchResult {
+                before,
+                ..Default::default()
+            });
+        }
+        let mut fields: Vec<_> = tiles.iter().map(|tile| tile.field.clone()).collect();
+        let mut changed = BTreeSet::new();
+        for members in points.values() {
+            let height = match policy {
+                TerrainSeamPolicy::LowestObjectId => {
+                    tiles[members[0].0].field.heights()[members[0].1]
+                }
+                TerrainSeamPolicy::Average => {
+                    (members
+                        .iter()
+                        .map(|&(i, s)| f64::from(tiles[i].field.heights()[s]))
+                        .sum::<f64>()
+                        / members.len() as f64) as f32
+                }
+            };
+            for &(tile, sample) in members {
+                if fields[tile].heights()[sample] != height {
+                    std::sync::Arc::make_mut(&mut fields[tile].heights)[sample] = height;
+                    changed.insert(tile);
+                }
+            }
+        }
+        let mut next = self.clone();
+        let mut changed_objects = Vec::new();
+        let mut previous_meshes = BTreeSet::new();
+        for index in changed {
+            let id = tiles[index].id;
+            let object = next
+                .objects
+                .iter()
+                .position(|o| o.id == id)
+                .ok_or("Missing terrain object")?;
+            let old = next.objects[object].mesh.ok_or("Missing terrain mesh")?;
+            let field = fields[index].clone();
+            let asset = crate::MeshAsset::new("Stitched terrain".into(), field.to_mesh()?)?;
+            let mesh = asset.id;
+            if next
+                .terrains
+                .iter()
+                .any(|t| t.mesh == mesh && t.field != field)
+            {
+                return Err("Stitched terrain conflicts with an existing asset".into());
+            }
+            if next.terrain(mesh).is_none() {
+                next.terrains.push(crate::TerrainAsset { mesh, field });
+            }
+            next.add_asset(asset)?;
+            next.objects[object].mesh = Some(mesh);
+            changed_objects.push(id);
+            previous_meshes.insert(old);
+        }
+        let mut removed_meshes = Vec::new();
+        if let Some(protected) = cleanup {
+            for &mesh in &previous_meshes {
+                let used = protected.contains(&mesh)
+                    || next.objects.iter().any(|o| o.mesh == Some(mesh))
+                    || next.asset_sources.iter().any(|s| s.mesh == mesh)
+                    || next.vegetation_mesh_bindings.iter().any(|b| b.mesh == mesh)
+                    || next
+                        .lod_chains
+                        .iter()
+                        .any(|c| c.base == mesh || c.levels.iter().any(|l| l.mesh == mesh));
+                if !used {
+                    next.terrains.retain(|t| t.mesh != mesh);
+                    next.assets.retain(|a| a.id != mesh);
+                    removed_meshes.push(mesh);
+                }
+            }
+        }
+        if next.terrains.len() > super::MAX_TERRAINS {
+            return Err("Terrain asset limit reached; protect external references and remove unused terrain assets".into());
+        }
+        *self = next;
+        Ok(TerrainStitchResult {
+            before,
+            changed_objects,
+            previous_meshes: previous_meshes.into_iter().collect(),
+            removed_meshes,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene_with_changed_tile() -> (crate::Scene, Vec<u64>) {
+        let mut bytes = b"P5\n5 5\n255\n".to_vec();
+        bytes.extend([0; 25]);
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut field = scene
+            .terrain(scene.objects[0].mesh.unwrap())
+            .unwrap()
+            .clone();
+        std::sync::Arc::make_mut(&mut field.heights).fill(4.0);
+        let asset = crate::MeshAsset::new("Edited".into(), field.to_mesh().unwrap()).unwrap();
+        let mesh = scene.add_asset(asset).unwrap();
+        scene.terrains.push(crate::TerrainAsset { mesh, field });
+        scene.objects[0].mesh = Some(mesh);
+        (scene, ids)
+    }
+
+    #[test]
+    fn stitches_shared_edges_and_corners_without_changing_other_instances() {
+        let (mut scene, ids) = scene_with_changed_tile();
+        let other = scene.objects[3].mesh;
+        let before = scene.inspect_terrain_seams(&ids).unwrap();
+        assert_eq!(before.mismatched_samples, 5);
+        assert_eq!(before.max_height_difference, 4.0);
+        let result = scene
+            .stitch_terrain_seams(&ids, TerrainSeamPolicy::Average)
+            .unwrap();
+        assert_eq!(result.changed_objects.len(), 4);
+        assert_ne!(scene.objects[3].mesh, other);
+        let first = scene.terrain(scene.objects[0].mesh.unwrap()).unwrap();
+        assert_eq!(first.heights()[8], 1.0);
+        let last = scene.terrain(scene.objects[3].mesh.unwrap()).unwrap();
+        assert_eq!(last.heights()[0], 1.0);
+        assert_eq!(
+            scene
+                .inspect_terrain_seams(&ids)
+                .unwrap()
+                .mismatched_samples,
+            0
+        );
+        assert!(scene.terrain(other.unwrap()).is_some());
+        assert!(scene
+            .stitch_terrain_seams(&ids, TerrainSeamPolicy::Average)
+            .unwrap()
+            .changed_objects
+            .is_empty());
+        let encoded = crate::scene_io::encode(&scene).unwrap();
+        let restored = crate::scene_io::decode(&encoded).unwrap();
+        assert_eq!(
+            restored
+                .inspect_terrain_seams(&ids)
+                .unwrap()
+                .mismatched_samples,
+            0
+        );
+    }
+
+    #[test]
+    fn lowest_id_is_deterministic_and_invalid_layout_is_atomic() {
+        let (mut scene, mut ids) = scene_with_changed_tile();
+        let original = scene.clone();
+        scene.objects[1].transform.position[0] += 0.5;
+        let invalid = scene.clone();
+        assert!(scene
+            .stitch_terrain_seams(&ids, TerrainSeamPolicy::Average)
+            .is_err());
+        assert_eq!(scene, invalid);
+        scene = original;
+        ids.reverse();
+        let result = scene
+            .stitch_terrain_seams(&ids, TerrainSeamPolicy::LowestObjectId)
+            .unwrap();
+        assert!(!result.changed_objects.contains(&1));
+        assert_eq!(
+            scene
+                .inspect_terrain_seams(&ids)
+                .unwrap()
+                .mismatched_samples,
+            0
+        );
+        assert!(scene.inspect_terrain_seams(&[1, 1]).is_err());
+        scene.objects[1].transform.position[0] = scene.objects[0].transform.position[0];
+        scene.objects[1].transform.position[2] = scene.objects[0].transform.position[2];
+        assert!(scene.inspect_terrain_seams(&ids).is_err());
+    }
+
+    #[test]
+    fn cleanup_respects_external_and_source_references_at_the_asset_limit() {
+        let (mut scene, ids) = scene_with_changed_tile();
+        for height in 10..262 {
+            let field = HeightField::flat(2, 2, 1.0, height as f32).unwrap();
+            let asset = crate::MeshAsset::new("Other".into(), field.to_mesh().unwrap()).unwrap();
+            let mesh = scene.add_asset(asset).unwrap();
+            scene.terrains.push(crate::TerrainAsset { mesh, field });
+        }
+        assert_eq!(scene.terrains.len(), 254);
+        let old = scene.objects[0].mesh.unwrap();
+        let original = scene.clone();
+        assert!(scene
+            .stitch_terrain_seams(&ids, TerrainSeamPolicy::Average)
+            .is_err());
+        assert_eq!(scene, original);
+        assert!(scene
+            .stitch_terrain_seams_with_cleanup(&ids, TerrainSeamPolicy::Average, &[old])
+            .is_err());
+        assert_eq!(scene, original);
+        let result = scene
+            .stitch_terrain_seams_with_cleanup(&ids, TerrainSeamPolicy::Average, &[])
+            .unwrap();
+        assert!(result.removed_meshes.contains(&old));
+        assert!(scene.terrains.len() <= super::super::MAX_TERRAINS);
+        assert!(scene.asset(old).is_none());
+
+        let (mut scene, ids) = scene_with_changed_tile();
+        let old = scene.objects[0].mesh.unwrap();
+        scene.register_source(old, "ground.pgm".into()).unwrap();
+        let result = scene
+            .stitch_terrain_seams_with_cleanup(&ids, TerrainSeamPolicy::Average, &[])
+            .unwrap();
+        assert!(!result.removed_meshes.contains(&old));
+        assert!(scene.asset(old).is_some());
+    }
+}

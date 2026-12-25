@@ -14,12 +14,15 @@ mod maps;
 mod paths;
 #[path = "terrain_pgm.rs"]
 mod pgm;
+#[path = "terrain_seams.rs"]
+mod seams;
 pub use chunks::{
     TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate, TerrainLodView,
     TerrainRenderCache, TerrainStreamView, TerrainSurface,
 };
 pub use generation::TerrainNoise;
 pub use pgm::{TerrainHeightTile, TiledHeightmap};
+pub use seams::{TerrainSeamPolicy, TerrainSeamReport, TerrainStitchResult};
 
 pub const MAX_TERRAIN_SIDE: usize = 257;
 pub const MAX_TERRAIN_LAYER_SIDE: u32 = 256;
