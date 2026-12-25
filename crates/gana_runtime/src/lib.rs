@@ -196,8 +196,8 @@ pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
 pub use gl_material_program::{GlMaterialApi, GlMaterialProgram, MaterialFrame};
 pub use gl_mesh_device::GlMeshDevice;
 pub use gl_scene_renderer::{
-    GlCulledSceneFrame, GlOrderedWorldView, GlSceneFrame, GlSceneMemory, GlScenePass,
-    GlSceneRenderer, GlSceneView, GlStreamedSurfaceBindings,
+    GlCulledSceneFrame, GlOrderedWorldView, GlProjectedSurfaceBindings, GlSceneFrame,
+    GlSceneMemory, GlScenePass, GlSceneRenderer, GlSceneView, GlStreamedSurfaceBindings,
 };
 pub use gl_scene_state::{GlSceneState, GlSceneStateApi};
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};

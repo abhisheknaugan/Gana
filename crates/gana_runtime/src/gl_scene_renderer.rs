@@ -61,6 +61,34 @@ pub struct GlStreamedSurfaceBindings<'a> {
     pub projected_pixels: &'a mut dyn FnMut(&Mesh, RenderSurface) -> [f32; 2],
 }
 
+/// Coordinated GPU mip storage and the projection used to request its levels.
+pub struct GlProjectedSurfaceBindings<'a> {
+    pub textures: &'a crate::GlSurfaceMipStream,
+    pub projection: &'a TextureProjection,
+}
+
+fn render_passes(
+    mut state: impl FnMut(GlScenePass) -> Result<(), String>,
+    mut draw: impl FnMut(bool) -> Result<GlSceneFrame, String>,
+) -> Result<(GlSceneFrame, GlSceneFrame), String> {
+    let result = (|| {
+        state(GlScenePass::Opaque)?;
+        let opaque = draw(false)?;
+        state(GlScenePass::Transparent)?;
+        let transparent = draw(true)?;
+        Ok((opaque, transparent))
+    })();
+    let restore = state(GlScenePass::Restore);
+    match (result, restore) {
+        (Err(error), Err(restore)) => Err(format!(
+            "{error}\nScene state restoration failed: {restore}"
+        )),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Ok(frames), Ok(())) => Ok(frames),
+    }
+}
+
 /// Owns mesh and instance buffers while callers provide batching, textures,
 /// camera, lighting, and the destination framebuffer.
 pub struct GlSceneRenderer {
@@ -80,29 +108,16 @@ impl GlSceneRenderer {
         textures: &mut GlTextureDevice,
         program: &crate::GlMaterialProgram,
         frame: &MaterialFrame,
-        mut state: impl FnMut(GlScenePass) -> Result<(), String>,
+        state: impl FnMut(GlScenePass) -> Result<(), String>,
     ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
-        let result = (|| {
-            state(GlScenePass::Opaque)?;
-            let opaque =
-                self.render_selected(scene, &plan.opaque, textures, program, frame, Some(false))?;
-            state(GlScenePass::Transparent)?;
-            let transparent = self.render_selected(
-                scene,
-                &plan.transparent,
-                textures,
-                program,
-                frame,
-                Some(true),
-            )?;
-            Ok((opaque, transparent))
-        })();
-        let restore = state(GlScenePass::Restore);
-        match (result, restore) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(frames), Ok(())) => Ok(frames),
-        }
+        render_passes(state, |transparent| {
+            let batches = if transparent {
+                &plan.transparent
+            } else {
+                &plan.opaque
+            };
+            self.render_selected(scene, batches, textures, program, frame, Some(transparent))
+        })
     }
 
     /// # Safety
@@ -250,16 +265,62 @@ impl GlSceneRenderer {
         program: &crate::GlMaterialProgram,
         frame: &MaterialFrame,
     ) -> Result<GlSceneFrame, String> {
-        let result = self.render_with(scene, batches, program, frame, None, |_, mesh, surface| {
-            let levels = SurfaceMipStream::projected_levels(
-                mesh,
-                surface,
-                (textures.projected_pixels)(mesh, surface),
-            )?;
-            textures
-                .device
-                .bind_surface(textures.stream, mesh, surface, levels)
-        });
+        self.render_streamed_selected(scene, batches, textures, program, frame, None)
+    }
+
+    /// Draw ordered passes with separately uploaded material mips.
+    pub fn render_ordered_streamed(
+        &mut self,
+        scene: &Scene,
+        plan: &crate::RenderPassPlan,
+        textures: &mut GlStreamedSurfaceBindings<'_>,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+        state: impl FnMut(GlScenePass) -> Result<(), String>,
+    ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
+        render_passes(state, |transparent| {
+            let batches = if transparent {
+                &plan.transparent
+            } else {
+                &plan.opaque
+            };
+            self.render_streamed_selected(
+                scene,
+                batches,
+                textures,
+                program,
+                frame,
+                Some(transparent),
+            )
+        })
+    }
+
+    fn render_streamed_selected(
+        &mut self,
+        scene: &Scene,
+        batches: &[RenderBatch],
+        textures: &mut GlStreamedSurfaceBindings<'_>,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+        transparent: Option<bool>,
+    ) -> Result<GlSceneFrame, String> {
+        let result = self.render_with(
+            scene,
+            batches,
+            program,
+            frame,
+            transparent,
+            |_, mesh, surface| {
+                let levels = SurfaceMipStream::projected_levels(
+                    mesh,
+                    surface,
+                    (textures.projected_pixels)(mesh, surface),
+                )?;
+                textures
+                    .device
+                    .bind_surface(textures.stream, mesh, surface, levels)
+            },
+        );
         let cleanup = textures.device.unbind_surface();
         match (result, cleanup) {
             (Err(error), _) => Err(error),
@@ -278,12 +339,71 @@ impl GlSceneRenderer {
         program: &crate::GlMaterialProgram,
         frame: &MaterialFrame,
     ) -> Result<GlSceneFrame, String> {
-        let (device, stream) = textures.bindings();
-        let result = self.render_with(scene, batches, program, frame, None, |id, mesh, surface| {
-            let pixels = projection.pixels(id).ok_or("Missing texture projection")?;
-            let levels = SurfaceMipStream::projected_levels(mesh, surface, pixels)?;
-            device.bind_surface(stream, mesh, surface, levels)
-        });
+        self.render_projected_selected(
+            scene,
+            batches,
+            &GlProjectedSurfaceBindings {
+                textures,
+                projection,
+            },
+            program,
+            frame,
+            None,
+        )
+    }
+
+    /// Draw ordered passes using the same projected mip requests as the stream.
+    pub fn render_ordered_projected(
+        &mut self,
+        scene: &Scene,
+        plan: &crate::RenderPassPlan,
+        surfaces: GlProjectedSurfaceBindings<'_>,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+        state: impl FnMut(GlScenePass) -> Result<(), String>,
+    ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
+        render_passes(state, |transparent| {
+            let batches = if transparent {
+                &plan.transparent
+            } else {
+                &plan.opaque
+            };
+            self.render_projected_selected(
+                scene,
+                batches,
+                &surfaces,
+                program,
+                frame,
+                Some(transparent),
+            )
+        })
+    }
+
+    fn render_projected_selected(
+        &mut self,
+        scene: &Scene,
+        batches: &[RenderBatch],
+        surfaces: &GlProjectedSurfaceBindings<'_>,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+        transparent: Option<bool>,
+    ) -> Result<GlSceneFrame, String> {
+        let (device, stream) = surfaces.textures.bindings();
+        let result = self.render_with(
+            scene,
+            batches,
+            program,
+            frame,
+            transparent,
+            |id, mesh, surface| {
+                let pixels = surfaces
+                    .projection
+                    .pixels(id)
+                    .ok_or("Missing texture projection")?;
+                let levels = SurfaceMipStream::projected_levels(mesh, surface, pixels)?;
+                device.bind_surface(stream, mesh, surface, levels)
+            },
+        );
         let cleanup = device.unbind_surface();
         match (result, cleanup) {
             (Err(error), _) => Err(error),
@@ -360,5 +480,54 @@ impl GlSceneRenderer {
         self.meshes.clear();
         self.batcher.clear();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_passes_restore_after_state_or_draw_errors() {
+        for failure in 0..5 {
+            let mut events = Vec::new();
+            let result = render_passes(
+                |pass| {
+                    events.push(pass);
+                    if (failure == 0 && pass == GlScenePass::Opaque)
+                        || (failure == 1 && pass == GlScenePass::Transparent)
+                        || (failure == 4 && pass == GlScenePass::Restore)
+                    {
+                        return Err("state failure".into());
+                    }
+                    Ok(())
+                },
+                |transparent| {
+                    if (failure == 2 && !transparent) || (failure == 3 && transparent) {
+                        Err("draw failure".into())
+                    } else {
+                        Ok(GlSceneFrame::default())
+                    }
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(events.last(), Some(&GlScenePass::Restore));
+        }
+    }
+
+    #[test]
+    fn ordered_passes_report_both_draw_and_restore_failures() {
+        let error = render_passes(
+            |pass| {
+                if pass == GlScenePass::Restore {
+                    Err("restore".into())
+                } else {
+                    Ok(())
+                }
+            },
+            |_| Err("draw".into()),
+        )
+        .unwrap_err();
+        assert!(error.contains("draw") && error.contains("restore"));
     }
 }
