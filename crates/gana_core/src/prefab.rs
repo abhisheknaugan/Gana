@@ -229,6 +229,7 @@ pub(crate) fn mesh_ray_hash(enabled: bool) -> u64 {
     hash([u8::from(enabled)])
 }
 
+#[cfg(test)]
 fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 9] {
     let [name, transform, mesh, material, collider, particle] = property_hashes(
         object,
@@ -249,6 +250,44 @@ fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 9] {
         audio_zone_hash(scene.audio_zones.iter().find(|z| z.object == object.id)),
         mesh_ray_hash(scene.mesh_ray_colliders.contains(&object.id)),
     ]
+}
+
+/// Index components once for operations that inspect many prefab members.
+fn indexed_scene_hashes(scene: &Scene) -> HashMap<u64, [u64; 9]> {
+    let boxes: HashMap<_, _> = scene.box_colliders.iter().map(|c| (c.object, c)).collect();
+    let particles: HashMap<_, _> = scene
+        .particle_emitters
+        .iter()
+        .map(|c| (c.object, c))
+        .collect();
+    let audio: HashMap<_, _> = scene.audio_emitters.iter().map(|c| (c.object, c)).collect();
+    let zones: HashMap<_, _> = scene.audio_zones.iter().map(|c| (c.object, c)).collect();
+    let rays: HashSet<_> = scene.mesh_ray_colliders.iter().copied().collect();
+    scene
+        .objects
+        .iter()
+        .map(|object| {
+            let [name, transform, mesh, material, collider, particle] = property_hashes(
+                object,
+                boxes.get(&object.id).copied(),
+                particles.get(&object.id).copied(),
+            );
+            (
+                object.id,
+                [
+                    name,
+                    transform,
+                    mesh,
+                    material,
+                    collider,
+                    particle,
+                    audio_emitter_hash(audio.get(&object.id).copied()),
+                    audio_zone_hash(zones.get(&object.id).copied()),
+                    mesh_ray_hash(rays.contains(&object.id)),
+                ],
+            )
+        })
+        .collect()
 }
 
 fn merge_audio_clip(scene: &mut Scene, clip: &crate::SceneAudioClip) -> Result<(), String> {
@@ -321,13 +360,10 @@ impl Scene {
             .iter()
             .find(|l| l.root == root)
             .ok_or("Missing prefab link")?;
-        let objects: HashMap<_, _> = self.objects.iter().map(|o| (o.id, o)).collect();
+        let indexed = indexed_scene_hashes(self);
         let mut count = 0;
         for member in &link.members {
-            let hashes = scene_hashes(
-                objects.get(&member.object).ok_or("Missing prefab object")?,
-                self,
-            );
+            let hashes = indexed.get(&member.object).ok_or("Missing prefab object")?;
             count += (0..9)
                 .filter(|&i| !(member.object == root && i == 1) && hashes[i] != member.baseline[i])
                 .count();
@@ -562,6 +598,7 @@ impl Prefab {
         let first = next.next_id().ok_or("No object IDs available")?;
         let root = self.instantiate(&mut next, transform)?;
         let order = self.scene.hierarchy_order()?;
+        let hashes = indexed_scene_hashes(&self.scene);
         let members = order
             .into_iter()
             .map(|(i, _)| {
@@ -570,7 +607,7 @@ impl Prefab {
                     template: object.id,
                     object: first + i as u64,
                     parent: object.parent,
-                    baseline: scene_hashes(object, &self.scene),
+                    baseline: hashes[&object.id],
                 }
             })
             .collect();
@@ -620,19 +657,17 @@ impl Prefab {
         preview.removed.sort_unstable();
         let mut next = scene.clone();
         preview.preserved_overrides = self.sync_linked(&mut next, root, revert)?;
-        let old_objects: HashMap<_, _> = scene.objects.iter().map(|o| (o.id, o)).collect();
-        let new_objects: HashMap<_, _> = next.objects.iter().map(|o| (o.id, o)).collect();
+        let old_hashes = indexed_scene_hashes(scene);
+        let new_hashes = indexed_scene_hashes(&next);
         let mut members = link.members.iter().collect::<Vec<_>>();
         members.sort_by_key(|m| m.template);
         for member in members {
-            let (Some(before), Some(after)) = (
-                old_objects.get(&member.object),
-                new_objects.get(&member.object),
+            let (Some(current), Some(result)) = (
+                old_hashes.get(&member.object),
+                new_hashes.get(&member.object),
             ) else {
                 continue;
             };
-            let current = scene_hashes(before, scene);
-            let result = scene_hashes(after, &next);
             for (index, property) in PrefabProperty::ALL.into_iter().enumerate() {
                 if member.object == root && index == 1 {
                     continue;
@@ -661,6 +696,8 @@ impl Prefab {
             .position(|l| l.root == root)
             .ok_or("Missing prefab link")?;
         let link = &scene.prefab_links[link_index];
+        let current_hashes = indexed_scene_hashes(scene);
+        let template_hashes = indexed_scene_hashes(&self.scene);
         let templates: HashMap<_, _> = self.scene.objects.iter().map(|o| (o.id, o)).collect();
         if !templates.contains_key(&link.members[0].template)
             || templates[&link.members[0].template].parent.is_some()
@@ -707,7 +744,7 @@ impl Prefab {
                 if object.parent != member.parent.and_then(|p| old_mapping.get(&p).copied()) {
                     return Err("Removed prefab member was locally reparented".into());
                 }
-                if !revert && scene_hashes(object, scene) != member.baseline {
+                if !revert && current_hashes[&member.object] != member.baseline {
                     return Err(
                         "Removed prefab member has local overrides -- revert before syncing".into(),
                     );
@@ -759,7 +796,7 @@ impl Prefab {
             }
             if templates[&member.template].parent != member.parent
                 && !revert
-                && scene_hashes(object, &next)[1] != member.baseline[1]
+                && current_hashes[&member.object][1] != member.baseline[1]
             {
                 return Err("Reparented prefab member has a local transform override -- revert before syncing".into());
             }
@@ -783,7 +820,7 @@ impl Prefab {
         for member_index in 0..next.prefab_links[link_index].members.len() {
             let member = next.prefab_links[link_index].members[member_index].clone();
             let template = templates[&member.template];
-            let current = scene_hashes(&next.objects[indices[&member.object]], &next);
+            let current = current_hashes[&member.object];
             let object = &mut next.objects[indices[&member.object]];
             let keep = |i: usize| !revert && current[i] != member.baseline[i];
             if keep(0) {
@@ -881,7 +918,7 @@ impl Prefab {
                 }
             }
             next.prefab_links[link_index].members[member_index].baseline =
-                scene_hashes(template, &self.scene);
+                template_hashes[&template.id];
         }
         // Add new members in parent-first order without changing existing IDs.
         let order = self.scene.hierarchy_order()?;
@@ -966,7 +1003,7 @@ impl Prefab {
                     template: template.id,
                     object: id,
                     parent: template.parent,
-                    baseline: scene_hashes(template, &self.scene),
+                    baseline: template_hashes[&template.id],
                 });
                 mapping.insert(template.id, id);
             }
@@ -1020,11 +1057,12 @@ impl Prefab {
             .find(|l| l.root == root)
             .ok_or("Missing prefab link")?;
         let templates: HashMap<_, _> = self.scene.objects.iter().map(|o| (o.id, o)).collect();
+        let hashes = indexed_scene_hashes(&self.scene);
         if templates.len() != link.members.len()
             || link.members.iter().any(|m| {
-                templates.get(&m.template).is_none_or(|o| {
-                    o.parent != m.parent || scene_hashes(o, &self.scene) != m.baseline
-                })
+                templates
+                    .get(&m.template)
+                    .is_none_or(|o| o.parent != m.parent || hashes[&o.id] != m.baseline)
             })
         {
             return Err("Prefab source changed -- sync before applying overrides".into());
@@ -1136,6 +1174,12 @@ impl Prefab {
 mod tests {
     use super::*;
     use crate::SceneObject;
+    fn assert_index_matches_scan(scene: &Scene) {
+        let indexed = indexed_scene_hashes(scene);
+        for object in &scene.objects {
+            assert_eq!(indexed[&object.id], scene_hashes(object, scene));
+        }
+    }
     fn object(id: u64, parent: Option<u64>, x: f32) -> SceneObject {
         SceneObject {
             id,
@@ -1349,6 +1393,7 @@ mod tests {
             autostart: true,
             settings: Default::default(),
         });
+        assert_index_matches_scan(&source);
         let prefab = Prefab::from_scene(&source, 7).unwrap();
         let prefab = Prefab::decode(&prefab.encode().unwrap()).unwrap();
         let mut scene = Scene::default();
@@ -1434,6 +1479,7 @@ mod tests {
             wet: 0.3,
             feedback: 0.4,
         });
+        assert_index_matches_scan(&source);
         let prefab = Prefab::from_scene(&source, 7).unwrap();
         let prefab = Prefab::decode(&prefab.encode().unwrap()).unwrap();
         let mut scene = Scene::default();
@@ -1551,6 +1597,7 @@ mod tests {
             .unwrap();
         source.objects[0].mesh = Some(mesh_id);
         source.mesh_ray_colliders.push(1);
+        assert_index_matches_scan(&source);
         let prefab =
             Prefab::decode(&Prefab::from_scene(&source, 1).unwrap().encode().unwrap()).unwrap();
         let mut scene = Scene::default();
