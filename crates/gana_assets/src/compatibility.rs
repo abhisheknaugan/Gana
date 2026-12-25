@@ -1,4 +1,4 @@
-use super::{opt_num, optional_array, read_file, source_document, MAX_FILE};
+use super::{number, opt_num, optional_array, read_file, source_document, MAX_FILE};
 use json::JsonValue;
 use std::{collections::BTreeSet, path::Path};
 
@@ -71,7 +71,33 @@ fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
                 );
             }
             if !primitive["targets"].is_null() {
-                add(location, "Morph targets require character import".into());
+                add(
+                    location.clone(),
+                    "Morph targets require character import".into(),
+                );
+            }
+            if !primitive["attributes"]["COLOR_0"].is_null() {
+                add(
+                    location.clone(),
+                    "Vertex colors are omitted by static import".into(),
+                );
+            }
+            if !primitive["material"].is_null() {
+                let index = number(&primitive["material"], "material index")?;
+                let material = &doc["materials"][index];
+                let pbr = &material["pbrMetallicRoughness"];
+                let textured = [
+                    &pbr["baseColorTexture"],
+                    &pbr["metallicRoughnessTexture"],
+                    &material["normalTexture"],
+                    &material["emissiveTexture"],
+                    &material["occlusionTexture"],
+                ]
+                .iter()
+                .any(|info| !info.is_null());
+                if textured && primitive["attributes"]["TEXCOORD_0"].is_null() {
+                    add(location, "Textured primitives require TEXCOORD_0".into());
+                }
             }
         }
     }
@@ -80,11 +106,14 @@ fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
         .enumerate()
     {
         let location = format!("Material {i}");
-        for (name, key) in [
-            ("Emissive", "emissiveTexture"),
-            ("Occlusion", "occlusionTexture"),
+        let pbr = &material["pbrMetallicRoughness"];
+        for (name, info) in [
+            ("Base color", &pbr["baseColorTexture"]),
+            ("Metallic roughness", &pbr["metallicRoughnessTexture"]),
+            ("Normal", &material["normalTexture"]),
+            ("Emissive", &material["emissiveTexture"]),
+            ("Occlusion", &material["occlusionTexture"]),
         ] {
-            let info = &material[key];
             if !info.is_null()
                 && (super::opt_num(&info["texCoord"], "texture coordinate set", 0)? != 0
                     || !info["extensions"].is_null())
@@ -120,6 +149,23 @@ fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_vertex_colors_and_missing_texture_coordinates() {
+        let doc = json::parse(
+            r#"{
+            "asset":{"version":"2.0"},
+            "meshes":[{"primitives":[{"material":0,"attributes":{"COLOR_0":1}}]}],
+            "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":1}}}]
+        }"#,
+        )
+        .unwrap();
+        let notices = inspect(&doc).unwrap();
+        assert_eq!(notices.len(), 3);
+        assert!(notices.iter().any(|n| n.message.contains("Vertex colors")));
+        assert!(notices.iter().any(|n| n.message.contains("TEXCOORD_0")));
+        assert!(notices.iter().any(|n| n.message.contains("Base color")));
+    }
 
     #[test]
     fn alpha_notices_distinguish_factor_blending_from_texture_and_mask() {
