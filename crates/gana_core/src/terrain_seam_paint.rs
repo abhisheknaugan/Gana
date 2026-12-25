@@ -5,6 +5,25 @@ use std::{collections::BTreeSet, sync::Arc};
 
 const BASE: [u8; 4] = [255, 0, 0, 0];
 
+fn paint_layout<'a>(scene: &'a crate::Scene, objects: &[u64]) -> Result<Vec<Tile<'a>>, String> {
+    let tiles = layout(scene, objects)?;
+    let first = tiles[0].field;
+    for tile in &tiles[1..] {
+        let field = tile.field;
+        if field.layers != first.layers
+            || field.normal_layers != first.normal_layers
+            || field.roughness_layers != first.roughness_layers
+            || (field.has_layer_maps() && field.layer_tiles != first.layer_tiles)
+        {
+            return Err(format!(
+                "Terrain object {} has different layer maps or tiling",
+                tile.id
+            ));
+        }
+    }
+    Ok(tiles)
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct TerrainPaintSeamReport {
     pub shared_samples: usize,
@@ -78,7 +97,7 @@ impl crate::Scene {
         &self,
         objects: &[u64],
     ) -> Result<TerrainPaintSeamReport, String> {
-        let tiles = layout(self, objects)?;
+        let tiles = paint_layout(self, objects)?;
         Ok(report(&tiles, &boundaries(&tiles)))
     }
 
@@ -107,7 +126,7 @@ impl crate::Scene {
         policy: TerrainSeamPolicy,
         cleanup: Option<&[u64]>,
     ) -> Result<TerrainPaintResult, String> {
-        let tiles = layout(self, objects)?;
+        let tiles = paint_layout(self, objects)?;
         let points = boundaries(&tiles);
         let before = report(&tiles, &points);
         if before.mismatched_samples == 0 {
@@ -194,7 +213,7 @@ impl crate::Scene {
         {
             return Err("Invalid terrain paint brush".into());
         }
-        let tiles = layout(self, objects)?;
+        let tiles = paint_layout(self, objects)?;
         let before = report(&tiles, &boundaries(&tiles));
         if before.mismatched_samples != 0 {
             return Err("Repair terrain paint seams before painting".into());
@@ -344,5 +363,28 @@ mod tests {
             }
         }
         assert!(scene.terrain(original_mesh).is_some());
+    }
+
+    #[test]
+    fn rejects_different_layer_definitions_before_editing() {
+        let (mut scene, ids, _) = fixture();
+        let old = scene.objects[0].mesh.unwrap();
+        let mut field = scene.terrain(old).unwrap().clone();
+        let texture = crate::Texture::new(1, 1, vec![12, 34, 56, 255]).unwrap();
+        field.set_layer_texture(1, Some(texture)).unwrap();
+        let mesh = scene
+            .add_asset(crate::MeshAsset::new("Layered".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(crate::TerrainAsset { mesh, field });
+        scene.objects[0].mesh = Some(mesh);
+        let before = scene.clone();
+        assert!(scene.inspect_terrain_paint_seams(&ids).is_err());
+        assert!(scene
+            .paint_terrain_tiles(&ids, [0., 0.], 2., 1., 1)
+            .is_err());
+        assert!(scene
+            .stitch_terrain_paint_seams(&ids, TerrainSeamPolicy::Average)
+            .is_err());
+        assert_eq!(scene, before);
     }
 }
