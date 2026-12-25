@@ -68,6 +68,29 @@ impl<D: MeshBufferDevice> SceneMeshCache<D> {
         ids: impl IntoIterator<Item = u64>,
     ) -> Result<MeshSyncStats, String> {
         let ids: BTreeSet<_> = ids.into_iter().collect();
+        let sources = self.resolve_sources(scene, &ids)?;
+        self.upload_sources(sources)
+    }
+
+    /// Validate requested meshes before evicting anything. Requested IDs are
+    /// always retained, even if omitted from the caller's keep set.
+    pub fn sync_retained(
+        &mut self,
+        scene: &Scene,
+        ids: impl IntoIterator<Item = u64>,
+        keep: impl IntoIterator<Item = u64>,
+    ) -> Result<MeshSyncStats, String> {
+        let ids: BTreeSet<_> = ids.into_iter().collect();
+        let sources = self.resolve_sources(scene, &ids)?;
+        self.retain(keep.into_iter().chain(ids));
+        self.upload_sources(sources)
+    }
+
+    fn resolve_sources(
+        &self,
+        scene: &Scene,
+        ids: &BTreeSet<u64>,
+    ) -> Result<Vec<(u64, Arc<Mesh>)>, String> {
         // Resolve requested assets in one scene pass. Reject ambiguous IDs
         // before issuing any device calls.
         let mut assets = BTreeMap::new();
@@ -77,7 +100,7 @@ impl<D: MeshBufferDevice> SceneMeshCache<D> {
             }
         }
         let mut sources = Vec::with_capacity(ids.len());
-        for id in ids {
+        for &id in ids {
             let mesh = *assets.get(&id).ok_or("Missing scene mesh")?;
             if !self
                 .sources
@@ -97,6 +120,10 @@ impl<D: MeshBufferDevice> SceneMeshCache<D> {
             }
             sources.push((id, Arc::clone(mesh)));
         }
+        Ok(sources)
+    }
+
+    fn upload_sources(&mut self, sources: Vec<(u64, Arc<Mesh>)>) -> Result<MeshSyncStats, String> {
         let mut stats = MeshSyncStats::default();
         for (id, mesh) in sources {
             if self.sources.contains_key(&id) {
@@ -201,6 +228,26 @@ mod tests {
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.device().removed, [ids[0]]);
         assert_eq!(cache.sync(&scene, [ids[1]]).unwrap().reused, 1);
+    }
+
+    #[test]
+    fn retained_sync_validates_before_evicting_and_keeps_requested_ids() {
+        let (scene, ids) = scene();
+        let mut cache = SceneMeshCache::new(Device::default());
+        cache.sync(&scene, ids).unwrap();
+        assert!(cache.sync_retained(&scene, [u64::MAX], []).is_err());
+        assert!(cache.device().removed.is_empty());
+        assert_eq!(cache.len(), 2);
+        let stats = cache.sync_retained(&scene, [ids[1]], []).unwrap();
+        assert_eq!(
+            stats,
+            MeshSyncStats {
+                uploaded: 0,
+                reused: 1
+            }
+        );
+        assert_eq!(cache.device().removed, [ids[0]]);
+        assert!(cache.contains(ids[1]));
     }
 
     #[test]

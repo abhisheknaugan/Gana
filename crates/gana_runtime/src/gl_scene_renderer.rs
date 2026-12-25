@@ -228,19 +228,18 @@ impl GlSceneRenderer {
         scene: &Scene,
         plan: &crate::RenderPassPlan,
     ) -> Result<std::collections::BTreeSet<u64>, String> {
-        if self.mesh_retention == GlSceneMeshRetention::VisibleBatches {
-            self.meshes.retain(plan.batches().map(|batch| batch.mesh));
-        } else {
-            self.meshes
-                .retain(scene.assets.iter().map(|asset| asset.id));
-        }
         let ids: std::collections::BTreeSet<_> = plan.batches().map(|batch| batch.mesh).collect();
         let uploaded = ids
             .iter()
             .copied()
             .filter(|&id| !self.meshes.contains(id))
             .collect();
-        self.meshes.sync(scene, ids)?;
+        let keep: Vec<_> = if self.mesh_retention == GlSceneMeshRetention::VisibleBatches {
+            Vec::new()
+        } else {
+            scene.assets.iter().map(|asset| asset.id).collect()
+        };
+        self.meshes.sync_retained(scene, ids, keep)?;
         Ok(uploaded)
     }
 
@@ -611,16 +610,16 @@ impl GlSceneRenderer {
         mut bind: impl FnMut(u64, &Mesh, RenderSurface) -> Result<SurfaceTextureSet, String>,
     ) -> Result<GlSceneFrame, String> {
         let result = (|| {
-            if self.mesh_retention == GlSceneMeshRetention::VisibleBatches && transparent.is_none()
+            let keep: Vec<_> = if self.mesh_retention == GlSceneMeshRetention::VisibleBatches
+                && transparent.is_none()
             {
-                self.meshes.retain(batches.iter().map(|batch| batch.mesh));
+                Vec::new()
             } else {
+                scene.assets.iter().map(|asset| asset.id).collect()
+            };
+            let mesh_stats =
                 self.meshes
-                    .retain(scene.assets.iter().map(|asset| asset.id));
-            }
-            let mesh_stats = self
-                .meshes
-                .sync(scene, batches.iter().map(|batch| batch.mesh))?;
+                    .sync_retained(scene, batches.iter().map(|batch| batch.mesh), keep)?;
             self.instances.submit(batches)?;
             program.bind_frame(frame)?;
             let sources = &self.meshes;
