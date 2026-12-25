@@ -12,6 +12,17 @@ pub enum GraphDebugStop {
     Complete,
 }
 
+/// One successfully executed node in a staged graph event.
+#[derive(Debug, PartialEq)]
+pub struct GraphDebugStep {
+    pub node: u32,
+    pub kind: NodeKind,
+    pub inputs: Vec<Value>,
+    pub next: Option<u32>,
+    pub emitted: Option<u32>,
+    pub tick: u64,
+}
+
 /// A staged graph event. Inspect or step it without modifying the caller's state.
 /// Dropping the session discards all staged changes and signals.
 pub struct GraphDebugSession<'a> {
@@ -144,6 +155,35 @@ impl GraphDebugSession<'_> {
     /// Read the staged state. It is not installed in the caller's state.
     pub fn state(&self) -> &GraphState {
         &self.state
+    }
+
+    /// Execute one node and report its inputs and resulting control flow.
+    /// The trace is returned only after the step succeeds.
+    pub fn step_traced(&mut self) -> Result<Option<GraphDebugStep>, String> {
+        if self.failed {
+            return Err("Graph debug session failed".into());
+        }
+        let Some(node) = self.next else {
+            return Ok(None);
+        };
+        let inputs = match self.inspect_inputs(node) {
+            Ok(inputs) => inputs,
+            Err(error) => {
+                self.failed = true;
+                return Err(error);
+            }
+        };
+        let kind = self.program.nodes[&node];
+        let signals_before = self.signals.len();
+        self.step()?;
+        Ok(Some(GraphDebugStep {
+            node,
+            kind,
+            inputs,
+            next: self.next,
+            emitted: self.signals.get(signals_before).copied(),
+            tick: self.state.ticks,
+        }))
     }
 
     /// Execute one node. Errors permanently invalidate this session.
@@ -288,6 +328,90 @@ mod tests {
         assert_eq!(program.run(GraphEvent::Tick, &mut normal).unwrap(), signals);
         assert_eq!(normal, result);
         assert_eq!(signals, vec![42]);
+    }
+
+    #[test]
+    fn traced_steps_report_inputs_branches_and_signals_without_committing() {
+        let good = program(2.0);
+        let original = GraphState::default();
+        let mut debug = good.debug_session(GraphEvent::Tick, &original).unwrap();
+        let root = debug.step_traced().unwrap().unwrap();
+        assert_eq!(root.node, 1);
+        assert_eq!(root.next, Some(3));
+        assert_eq!(root.tick, 1);
+        let assignment = debug.step_traced().unwrap().unwrap();
+        assert_eq!(assignment.inputs, vec![Value::Number(6.)]);
+        assert_eq!(assignment.next, Some(6));
+        debug.step_traced().unwrap();
+        let signal = debug.step_traced().unwrap().unwrap();
+        assert_eq!(signal.emitted, Some(42));
+        assert_eq!(signal.next, None);
+        assert!(debug.step_traced().unwrap().is_none());
+        assert_eq!(original, GraphState::default());
+        assert_eq!(debug.finish().unwrap().1, vec![42]);
+
+        let broken = program(0.0);
+        let mut debug = broken.debug_session(GraphEvent::Tick, &original).unwrap();
+        debug.step_traced().unwrap();
+        debug.step_traced().unwrap();
+        assert!(debug
+            .step_traced()
+            .unwrap_err()
+            .contains("division by zero"));
+        assert!(debug.finish().is_err());
+    }
+
+    #[test]
+    fn traced_branch_reports_the_taken_edge() {
+        let program = Graph {
+            nodes: [
+                NodeKind::Start,
+                NodeKind::Bool(false),
+                NodeKind::Branch,
+                NodeKind::Emit(1),
+                NodeKind::Emit(2),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| GraphNode {
+                id: i as u32 + 1,
+                kind,
+            })
+            .collect(),
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 3,
+                },
+                ExecLink {
+                    from: 3,
+                    port: ExecPort::True,
+                    to: 4,
+                },
+                ExecLink {
+                    from: 3,
+                    port: ExecPort::False,
+                    to: 5,
+                },
+            ],
+            data: vec![DataLink {
+                from: 2,
+                to: 3,
+                input: 0,
+            }],
+        }
+        .compile()
+        .unwrap();
+        let mut debug = program
+            .debug_session(GraphEvent::Start, &GraphState::default())
+            .unwrap();
+        debug.step_traced().unwrap();
+        let branch = debug.step_traced().unwrap().unwrap();
+        assert_eq!(branch.inputs, vec![Value::Bool(false)]);
+        assert_eq!(branch.next, Some(5));
+        assert_eq!(debug.step_traced().unwrap().unwrap().emitted, Some(2));
+        assert_eq!(debug.finish().unwrap().1, vec![2]);
     }
 
     #[test]

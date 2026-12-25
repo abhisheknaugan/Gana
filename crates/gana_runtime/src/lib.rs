@@ -201,9 +201,9 @@ pub use gl_texture_device::{GlMipTextureDevice, GlTextureApi, GlTextureDevice};
 pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
 pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};
 pub use graph::{
-    DataLink, ExecLink, ExecPort, Graph, GraphAnalysis, GraphDebugSession, GraphDebugStop,
-    GraphEvent, GraphNode, GraphState, NodeKind, Program, Value, ValueType, GRAPH_VARIABLES,
-    MAX_GRAPH_NODES,
+    DataLink, ExecLink, ExecPort, Graph, GraphAnalysis, GraphDebugSession, GraphDebugStep,
+    GraphDebugStop, GraphEvent, GraphNode, GraphState, NodeKind, Program, Value, ValueType,
+    GRAPH_VARIABLES, MAX_GRAPH_NODES,
 };
 pub use headless::{run_headless, HeadlessReport, MAX_HEADLESS_TICKS};
 pub use hierarchical_lod::{HlodGroup, HlodProxy, HlodSelection, HlodTree};

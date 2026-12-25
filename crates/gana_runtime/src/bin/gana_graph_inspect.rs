@@ -23,10 +23,14 @@ fn trace_tick(
     program: &Program,
     tick: u32,
     breakpoints: &BTreeSet<u32>,
+    max_steps: usize,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     if !(1..=10_000).contains(&tick) {
         return Err("Trace tick must be between 1 and 10000".into());
+    }
+    if !(1..=1024).contains(&max_steps) {
+        return Err("Trace step limit must be between 1 and 1024".into());
     }
     let mut state = GraphState::default();
     program.run(GraphEvent::Start, &mut state)?;
@@ -34,14 +38,25 @@ fn trace_tick(
         program.run(GraphEvent::Tick, &mut state)?;
     }
     let mut debug = program.debug_session(GraphEvent::Tick, &state)?;
+    let mut steps = 0;
     while let Some(node) = debug.next_node() {
+        if steps == max_steps {
+            writeln!(out, "Stopped at step limit {max_steps}, next node {node}")
+                .map_err(|e| e.to_string())?;
+            return Ok(());
+        }
         if breakpoints.contains(&node) {
             writeln!(out, "Stopped before breakpoint {node}").map_err(|e| e.to_string())?;
             return Ok(());
         }
-        let inputs = debug.inspect_inputs(node)?;
-        writeln!(out, "Node {node}, inputs {inputs:?}").map_err(|e| e.to_string())?;
-        debug.step()?;
+        let step = debug.step_traced()?.ok_or("Missing graph step")?;
+        writeln!(
+            out,
+            "Node {node}, {:?}, inputs {:?}, next {:?}, emitted {:?}",
+            step.kind, step.inputs, step.next, step.emitted
+        )
+        .map_err(|e| e.to_string())?;
+        steps += 1;
     }
     let (state, signals) = debug.finish()?;
     writeln!(out, "Completed tick {}, signals {signals:?}", state.ticks())
@@ -50,17 +65,25 @@ fn trace_tick(
 }
 
 fn run() -> Result<(), String> {
-    const USAGE: &str = "Usage: gana_graph_inspect SCENE_OR_BUNDLE [BEHAVIOR_BUNDLE] [--trace-tick N] [--break NODE]";
+    const USAGE: &str = "Usage: gana_graph_inspect SCENE_OR_BUNDLE [BEHAVIOR_BUNDLE] [--trace-tick N] [--break NODE] [--max-steps N]";
     let mut args = std::env::args_os().skip(1);
     let scene_path = args.next().ok_or(USAGE)?;
     let mut behavior_path = None;
     let mut tick = None;
+    let mut max_steps = None;
     let mut breakpoints = BTreeSet::new();
     while let Some(arg) = args.next() {
         if arg == "--trace-tick" && tick.is_none() {
             tick = Some(
                 args.next()
                     .and_then(|n| n.to_str().and_then(|s| s.parse::<u32>().ok()))
+                    .ok_or(USAGE)?,
+            );
+        } else if arg == "--max-steps" && max_steps.is_none() {
+            max_steps = Some(
+                args.next()
+                    .and_then(|n| n.to_str().and_then(|s| s.parse::<usize>().ok()))
+                    .filter(|n| (1..=1024).contains(n))
                     .ok_or(USAGE)?,
             );
         } else if arg == "--break" {
@@ -78,7 +101,7 @@ fn run() -> Result<(), String> {
             return Err(USAGE.into());
         }
     }
-    if tick.is_none() && !breakpoints.is_empty() {
+    if tick.is_none() && (!breakpoints.is_empty() || max_steps.is_some()) {
         return Err(USAGE.into());
     }
     let scene = read_scene(Path::new(&scene_path))?;
@@ -108,6 +131,7 @@ fn run() -> Result<(), String> {
             &graph.compile()?,
             tick,
             &breakpoints,
+            max_steps.unwrap_or(1024),
             &mut std::io::stdout().lock(),
         )?;
     }
@@ -149,11 +173,17 @@ mod tests {
         .compile()
         .unwrap();
         let mut output = Vec::new();
-        trace_tick(&graph, 2, &BTreeSet::from([2]), &mut output).unwrap();
+        trace_tick(&graph, 2, &BTreeSet::from([2]), 1024, &mut output).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("Stopped before breakpoint 2"));
         assert!(!output.contains("Completed"));
-        assert!(trace_tick(&graph, 0, &BTreeSet::new(), &mut Vec::new()).is_err());
-        trace_tick(&graph, 3, &BTreeSet::new(), &mut Vec::new()).unwrap();
+        assert!(trace_tick(&graph, 0, &BTreeSet::new(), 1024, &mut Vec::new()).is_err());
+        trace_tick(&graph, 3, &BTreeSet::new(), 1024, &mut Vec::new()).unwrap();
+        let mut limited = Vec::new();
+        trace_tick(&graph, 1, &BTreeSet::new(), 1, &mut limited).unwrap();
+        let limited = String::from_utf8(limited).unwrap();
+        assert!(limited.contains("Stopped at step limit 1, next node 2"));
+        assert!(!limited.contains("Completed"));
+        assert!(trace_tick(&graph, 1, &BTreeSet::new(), 0, &mut Vec::new()).is_err());
     }
 }
