@@ -9,6 +9,7 @@ from terrain_bundle_audit import (
     MAX_DOCUMENT_BYTES, MAX_MANIFEST_BYTES, audit_bundle, fingerprint,
     inspect_document, read_regular, unsigned,
 )
+from terrain_bundle_layers import layer_signature
 
 
 def f32(value):
@@ -125,6 +126,7 @@ def inspect_seams(directory, selected=None, audit=None, max_findings=0, include_
         raise ValueError("Select between 1 and 256 terrain objects")
     tiles = []
     samples = {}
+    layer_definitions = {}
     for object_id, mesh, x, z in sorted(objects):
         entry = entries[mesh]
         spacing = f32(entry.spacing)
@@ -132,9 +134,16 @@ def inspect_seams(directory, selected=None, audit=None, max_findings=0, include_
             data = read_regular(directory / entry.filename, MAX_DOCUMENT_BYTES)
             inspect_document(data, mesh, entry.fingerprint)
             samples[mesh] = (decode_heights(data, entry), decode_paint(data, entry) if include_paint else None)
+            if include_paint:
+                layer_definitions[mesh] = layer_signature(data)
         origin = (x - (entry.width - 1) * spacing * 0.5, z - (entry.depth - 1) * spacing * 0.5)
         heights, paint = samples[mesh]
         tiles.append(Tile(object_id, mesh, origin, entry.width, entry.depth, spacing, heights, paint))
+    if include_paint:
+        first = layer_definitions[tiles[0].mesh]
+        for tile in tiles[1:]:
+            if layer_definitions[tile.mesh] != first:
+                raise ValueError(f"Terrain object {tile.object_id} has different layer maps or tiling")
     spacing = tiles[0].spacing
     minimum = tuple(min(tile.origin[a] for tile in tiles) for a in range(2))
     for tile in tiles:

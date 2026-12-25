@@ -157,6 +157,32 @@ class TerrainBundleAuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode_paint(original.rstrip(b"\n") + b" " + bad + b"\n", entry)
 
+    def test_paint_rejects_incompatible_layer_maps(self):
+        self.bundle()
+        entry = audit_bundle(self.root).terrains[1]
+        path = self.root / entry.filename
+        data = path.read_bytes().rstrip(b"\n") + b" tiling 2 layers 1 0 1 1 112233ff\n"
+        digest = fingerprint(data)
+        (self.root / f"terrain-2-{digest}.gana-terrain").write_bytes(data)
+        manifest = self.root / "scene.gana-scene"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(str(entry.fingerprint), str(digest)),
+                            encoding="utf-8")
+        self.assertEqual(inspect_seams(self.root)["mismatched_samples"], 0)
+        with self.assertRaisesRegex(ValueError, "different layer maps"):
+            inspect_seams(self.root, include_paint=True)
+
+    def test_layer_signatures_validate_and_ignore_record_order(self):
+        from terrain_bundle_layers import layer_signature
+        prefix = b"gana-terrain 1\nterrain 1 2 2 1 rle 0000000400000000 "
+        first = prefix + b"tiling 2 layers 2 0 1 1 112233ff 2 1 1 445566ff normal-layers 1 0 1 1 8080ffff\n"
+        second = prefix + b"tiling 2 normal-layers 1 0 1 1 8080ffff layers 2 2 1 1 445566ff 0 1 1 112233ff\n"
+        self.assertEqual(layer_signature(first), layer_signature(second))
+        self.assertNotEqual(layer_signature(first), layer_signature(first.replace(b"tiling 2", b"tiling 3")))
+        for bad in (b"layers 1 4 1 1 112233ff", b"layers 2 0 1 1 112233ff 0 1 1 112233ff",
+                    b"layers 1 0 1 1 zzzzzzzz", b"tiling 0", b"layers 1 0 257 1 00"):
+            with self.assertRaises(ValueError):
+                layer_signature(prefix + bad + b"\n")
+
 
 if __name__ == "__main__":
     unittest.main()
