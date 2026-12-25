@@ -1088,7 +1088,7 @@ impl CollisionWorld {
         half: V,
         exclude: Option<u64>,
     ) -> Result<Option<BoxOverlap>, String> {
-        self.overlap_box_impl(center, half, exclude, None)
+        self.overlap_box_impl(center, half, false, exclude, None)
     }
 
     /// Return the deepest overlap per non-trigger box, deepest first.
@@ -1098,8 +1098,19 @@ impl CollisionWorld {
         half: V,
         exclude: Option<u64>,
     ) -> Result<Vec<BoxOverlap>, String> {
+        self.overlap_box_all_filtered(center, half, false, exclude)
+    }
+
+    /// Return box overlaps, optionally including trigger colliders.
+    pub fn overlap_box_all_filtered(
+        &self,
+        center: V,
+        half: V,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Vec<BoxOverlap>, String> {
         let mut hits = Vec::new();
-        self.overlap_box_impl(center, half, exclude, Some(&mut hits))?;
+        self.overlap_box_impl(center, half, include_triggers, exclude, Some(&mut hits))?;
         hits.sort_by(|a, b| b.depth.total_cmp(&a.depth).then(a.object.cmp(&b.object)));
         Ok(hits)
     }
@@ -1108,6 +1119,7 @@ impl CollisionWorld {
         &self,
         center: V,
         half: V,
+        include_triggers: bool,
         exclude: Option<u64>,
         mut hits: Option<&mut Vec<BoxOverlap>>,
     ) -> Result<Option<BoxOverlap>, String> {
@@ -1120,7 +1132,7 @@ impl CollisionWorld {
         let bounds = Self::sweep_bounds(center, half, [0.; 3], 0.);
         let mut best: Option<BoxOverlap> = None;
         for shape in self.candidates(bounds) {
-            if shape.spec.trigger || exclude == Some(shape.spec.object) {
+            if (!include_triggers && shape.spec.trigger) || exclude == Some(shape.spec.object) {
                 continue;
             }
             let e = shape.edges;

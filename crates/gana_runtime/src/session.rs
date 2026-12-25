@@ -748,9 +748,20 @@ impl PlaySession {
         half: [f32; 3],
         exclude: Option<u64>,
     ) -> Result<Vec<crate::BoxOverlap>, String> {
+        self.overlap_box_scene_all_filtered(center, half, false, exclude)
+    }
+
+    /// Collect scene box overlaps with optional trigger inclusion.
+    pub fn overlap_box_scene_all_filtered(
+        &self,
+        center: [f32; 3],
+        half: [f32; 3],
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::BoxOverlap>, String> {
         let mut hits = self.mesh_collision.overlap_box_all(center, half, exclude)?;
         if let Some(world) = &self.colliders {
-            hits.extend(world.overlap_box_all(center, half, exclude)?);
+            hits.extend(world.overlap_box_all_filtered(center, half, include_triggers, exclude)?);
         }
         if let Some(bodies) = &self.dynamics {
             hits.extend(
@@ -4977,6 +4988,15 @@ mod tests {
             .overlap_box_scene_all([0., 3., 0.], [0.15, 3.1, 0.15], Some(2))
             .unwrap();
         assert!(excluded.iter().all(|hit| hit.object != 2));
+        let with_triggers = play
+            .overlap_box_scene_all_filtered([0., 3., 0.], [0.15, 3.1, 0.15], true, None)
+            .unwrap();
+        assert!(with_triggers.iter().any(|hit| hit.object == 4));
+        assert!(play
+            .overlap_box_scene_all_filtered([0., 3., 0.], [0.15, 3.1, 0.15], true, Some(4))
+            .unwrap()
+            .iter()
+            .all(|hit| hit.object != 4));
         assert!(play.overlap_box_scene_all([0.; 3], [0.; 3], None).is_err());
         let spheres = play
             .overlap_sphere_scene_all([0., 3., 0.], 4., true, None)
