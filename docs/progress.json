@@ -641,6 +641,11 @@
         "name": "Static glTF and GLB",
         "checks": [
           {
+            "name": "Preserve winding under mirrored glTF node transforms",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#gltf_mirrored_nodes_reverse_winding_after_composition"
+          },
+          {
             "name": "Import glTF triangle strips and fans",
             "status": "done",
             "evidence": "crates/gana_assets/src/tests.rs#gltf_triangle_strips_and_fans_preserve_winding"

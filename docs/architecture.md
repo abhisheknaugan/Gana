@@ -2227,3 +2227,5 @@ and fans. Accessors without buffer views are initialized to zero within the
 same allocation limit used for sparse expansion. OBJ texture coordinates may
 contain one or two components. An omitted V component defaults to zero before
 the importer's vertical coordinate conversion.
+The importer reverses triangle winding when the composed node transform
+reflects the mesh. Two inherited reflections cancel.
