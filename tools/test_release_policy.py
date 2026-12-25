@@ -1,4 +1,5 @@
 import json
+import hashlib
 from pathlib import Path
 import subprocess
 import sys
@@ -84,6 +85,17 @@ class ReleasePolicyTests(unittest.TestCase):
         self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
         self.zip.write_bytes(b"invalid")
         self.assertEqual(subprocess.run(command, capture_output=True).returncode, 2)
+
+    def test_pinned_assets(self):
+        digest = hashlib.sha256(b"texture").hexdigest()
+        policy = self.policy(required_sha256={"assets/texture.bin": digest})
+        self.assertTrue(check_policy(self.zip, policy)["passed"])
+        policy = self.policy(required_sha256={"assets/texture.bin": "0" * 64,
+                                              "assets/missing": digest})
+        self.assertEqual(len(check_policy(self.zip, policy)["errors"]), 2)
+        for value in ({"assets/a": "bad"}, {"../a": digest}, {"assets/a": 123}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.policy(required_sha256=value)
 
 
 if __name__ == "__main__":

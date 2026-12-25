@@ -9,7 +9,8 @@ def load_policy(path: Path) -> dict:
     """Read a strict, versioned policy. Unknown fields are usually spelling errors."""
     policy = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
     fields = {"format", "platform", "require_player", "max_total_bytes",
-              "max_file_bytes", "max_file_count", "max_growth_bytes", "required_files", "forbidden_dirs"}
+              "max_file_bytes", "max_file_count", "max_growth_bytes", "required_files",
+              "forbidden_dirs", "required_sha256"}
     if not isinstance(policy, dict) or set(policy) - fields:
         raise ValueError("Unknown release policy fields")
     if type(policy.get("format")) is not int or policy["format"] != 1:
@@ -33,6 +34,16 @@ def load_policy(path: Path) -> dict:
                 raise ValueError(f"Expected a file path: {value}")
         if len(set(values)) != len(values):
             raise ValueError(f"Duplicate {key} paths")
+    hashes = policy.get("required_sha256", {})
+    if not isinstance(hashes, dict):
+        raise ValueError("required_sha256 must map package paths to SHA-256 hashes")
+    for name, digest in hashes.items():
+        safe_name(name)
+        if not name.startswith(("assets/", "bin/")):
+            raise ValueError(f"Invalid policy path: {name}")
+        if (not isinstance(digest, str) or len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest)):
+            raise ValueError(f"Invalid SHA-256 for {name}")
     return policy
 
 
@@ -52,6 +63,11 @@ def check_policy(package: Path, policy: dict, baseline: Path | None = None) -> d
     for name in sorted(policy.get("required_files", [])):
         if name not in files:
             errors.append(f"Missing required file: {name}")
+    for name, digest in sorted(policy.get("required_sha256", {}).items()):
+        if name not in files:
+            errors.append(f"Missing pinned file: {name}")
+        elif files[name]["sha256"] != digest:
+            errors.append(f"SHA-256 differs for pinned file: {name}")
     for name, record in sorted(files.items()):
         if "max_file_bytes" in policy and record["size"] > policy["max_file_bytes"]:
             errors.append(f"File exceeds size limit: {name}")
