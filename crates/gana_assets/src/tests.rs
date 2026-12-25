@@ -85,6 +85,47 @@ fn gltf_sparse_positions_import_as_mesh() {
 }
 
 #[test]
+fn gltf_mirrored_nodes_reverse_winding_after_composition() {
+    let doc = json::parse(
+        r#"{
+        "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+        "nodes":[{"mesh":0,"scale":[-1,1,1],"children":[1]},{"mesh":0,"scale":[-1,1,1]}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}],
+        "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                     {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}]
+    }"#,
+    )
+    .unwrap();
+    let mut bytes = Vec::new();
+    for point in [
+        [0f32, 0., 0.],
+        [1., 0., 0.],
+        [0., 1., 0.],
+        [0., 0., 1.],
+        [0., 0., 1.],
+        [0., 0., 1.],
+    ] {
+        for value in point {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    let asset = convert(
+        &doc,
+        &[bytes],
+        "Mirrored".into(),
+        SourceFiles::Live(Path::new(".")),
+    )
+    .unwrap();
+    assert_eq!(asset.mesh.triangles(), &[[0, 2, 1], [3, 4, 5]]);
+    assert!(asset
+        .mesh
+        .vertex_normals()
+        .iter()
+        .all(|n| *n == [0., 0., 1.]));
+}
+
+#[test]
 fn gltf_triangle_strips_and_fans_preserve_winding() {
     let mut bytes = Vec::new();
     for point in [[0f32, 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]] {

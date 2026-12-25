@@ -867,6 +867,11 @@ fn append_mesh(
     base_path: SourceFiles<'_>,
     allow_morphs: bool,
 ) -> Result<(), String> {
+    let [a, b, c] = world.basis.map(|v| v.map(f64::from));
+    let reflected = a[0] * (b[1] * c[2] - b[2] * c[1])
+        + a[1] * (b[2] * c[0] - b[0] * c[2])
+        + a[2] * (b[0] * c[1] - b[1] * c[0])
+        < 0.;
     let mesh = &doc["meshes"][index];
     if mesh.is_null() {
         return Err("Missing mesh".into());
@@ -1103,7 +1108,11 @@ fn append_mesh(
             if mode != 4 && (t[0] == t[1] || t[1] == t[2] || t[0] == t[2]) {
                 continue;
             }
-            geometry.triangles.push(t.map(|index| base + index));
+            let mut t = t.map(|index| base + index);
+            if reflected {
+                t.swap(1, 2);
+            }
+            geometry.triangles.push(t);
             geometry.slots.push(slot as u32);
         }
     }

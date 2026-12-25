@@ -12,7 +12,7 @@ use std::{
 };
 
 // Change this whenever conversion semantics or the cache envelope changes.
-const VERSION: &str = "gana-gltf-conversion-10";
+const VERSION: &str = "gana-gltf-conversion-11";
 const MAX_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
