@@ -2559,3 +2559,10 @@ field in 59.7 ms with independent caches and 39.0 ms with a shared cache on one
 local run. The shared run read one terrain document instead of 12. Timings
 include scene loading and validation. Run `benchmark_shared_terrain_revisions`
 with `--ignored --nocapture` in the runtime library tests to repeat it.
+
+Ordered OpenGL scene rendering supports full textures, streamed mips and
+projection-coordinated mip storage. The projection accounts for a mixed
+material instance once across the opaque and transparent passes. The mip
+preparation path also deduplicates repeated mesh and material overrides.
+Pass state restoration is attempted after errors, and both errors are
+reported if drawing and restoration fail.

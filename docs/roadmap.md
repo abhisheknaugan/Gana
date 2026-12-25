@@ -918,3 +918,9 @@ can prepare and submit ordered opaque and transparent passes with terrain.
 CPU tests cover the combined plan and sorting. The Windows runtime tone-map
 smoke test also checks a transparent foreground pixel and restored GL state.
 Broader visual acceptance remains open. Automatic scheduling remains opt-in.
+
+The Windows GPU tone-map smoke test compares ordered mixed-material rendering
+with full textures, streamed mips and projection-coordinated mips. Runtime
+tests cover projection budget deduplication and pass restoration failures.
+These checks cover the shared path and do not establish full editor/runtime
+visual parity.
