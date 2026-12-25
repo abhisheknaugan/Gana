@@ -4,8 +4,48 @@ use super::{
     ImportNotice, MAX_FILE, MAX_TRIANGLES, MAX_VERTICES,
 };
 use gana_core::{Material, Mesh, MeshAsset, NormalTexture, SurfaceTextures, Texture};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
+
+// Keep diagnostics tied to the first physical line of a continued statement.
+fn logical_lines(source: &str) -> impl Iterator<Item = Result<(usize, Cow<'_, str>), String>> {
+    fn content(line: &str) -> &str {
+        line.split('#').next().unwrap_or("").trim_end()
+    }
+    let mut lines = source.lines().enumerate();
+    std::iter::from_fn(move || {
+        let (index, first) = lines.next()?;
+        let line_no = index + 1;
+        let Some(prefix) = content(first).strip_suffix('\\') else {
+            return Some(Ok((line_no, Cow::Borrowed(first))));
+        };
+        if prefix.len() > 1024 * 1024 {
+            return Some(Err(format!(
+                "Line {line_no}: continued statement exceeds 1 MiB"
+            )));
+        }
+        let mut joined = prefix.to_owned();
+        loop {
+            let Some((_, next)) = lines.next() else {
+                return Some(Err(format!("Line {line_no}: unterminated continuation")));
+            };
+            let next = content(next).trim_start();
+            let continuation = next.strip_suffix('\\');
+            let part = continuation.unwrap_or(next);
+            if joined.len().saturating_add(part.len()).saturating_add(1) > 1024 * 1024 {
+                return Some(Err(format!(
+                    "Line {line_no}: continued statement exceeds 1 MiB"
+                )));
+            }
+            joined.push(' ');
+            joined.push_str(part);
+            if continuation.is_none() {
+                return Some(Ok((line_no, Cow::Owned(joined))));
+            }
+        }
+    })
+}
 
 fn text(path: &Path, limit: usize) -> Result<String, String> {
     String::from_utf8(read_file(path, limit)?).map_err(|_| "Expected UTF-8 Wavefront source".into())
@@ -36,8 +76,9 @@ pub fn inspect_obj_dependencies(path: &Path) -> Result<Vec<DependencyInspection>
     let data = text(path, MAX_FILE)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let mut libraries = std::collections::BTreeSet::new();
-    for line in data.lines() {
-        let (op, arg) = statement(line);
+    for line in logical_lines(&data) {
+        let (_, line) = line?;
+        let (op, arg) = statement(&line);
         if op == "mtllib" {
             relative(arg)?;
             libraries.insert(arg.to_owned());
@@ -56,8 +97,9 @@ pub fn inspect_obj_dependencies(path: &Path) -> Result<Vec<DependencyInspection>
             continue;
         };
         let prefix = library.rsplit_once('/').map(|(dir, _)| dir);
-        for line in data.lines() {
-            let (op, arg) = statement(line);
+        for line in logical_lines(&data) {
+            let (_, line) = line?;
+            let (op, arg) = statement(&line);
             if matches!(op, "map_Kd" | "map_Ke" | "norm" | "map_Pr" | "map_Pm") {
                 relative(arg)?;
                 let name = prefix.map_or_else(|| arg.to_owned(), |dir| format!("{dir}/{arg}"));
@@ -150,8 +192,9 @@ pub(super) fn snapshot_obj(bytes: &[u8], base: &Path) -> Result<BTreeMap<String,
         Ok(())
     };
     let mut libraries = std::collections::BTreeSet::new();
-    for line in source.lines() {
-        let (op, arg) = statement(line);
+    for line in logical_lines(source) {
+        let (_, line) = line?;
+        let (op, arg) = statement(&line);
         if op == "mtllib" {
             relative(arg)?;
             libraries.insert(arg.to_owned());
@@ -163,14 +206,14 @@ pub(super) fn snapshot_obj(bytes: &[u8], base: &Path) -> Result<BTreeMap<String,
     for library in libraries {
         add(&library, 4 * 1024 * 1024, &mut files)?;
         let data = std::str::from_utf8(&files[&library]).map_err(|_| "Expected UTF-8 MTL")?;
-        let maps: Vec<_> = data
-            .lines()
-            .filter_map(|line| {
-                let (op, arg) = statement(line);
-                matches!(op, "map_Kd" | "map_Ke" | "norm" | "map_Pr" | "map_Pm")
-                    .then(|| arg.to_owned())
-            })
-            .collect();
+        let mut maps = Vec::new();
+        for line in logical_lines(data) {
+            let (_, line) = line?;
+            let (op, arg) = statement(&line);
+            if matches!(op, "map_Kd" | "map_Ke" | "norm" | "map_Pr" | "map_Pm") {
+                maps.push(arg.to_owned());
+            }
+        }
         for map in maps {
             add(&child_name(&library, &map)?, MAX_FILE, &mut files)?;
         }
@@ -215,9 +258,10 @@ pub fn inspect_obj_compatibility(path: &Path) -> Result<Vec<ImportNotice>, Strin
             notices.push(ImportNotice { location, message });
         }
     };
-    for (i, line) in source.lines().enumerate() {
-        let (op, arg) = statement(line);
-        let location = format!("OBJ line {}", i + 1);
+    for line in logical_lines(&source) {
+        let (i, line) = line?;
+        let (op, arg) = statement(&line);
+        let location = format!("OBJ line {i}");
         match op {
             "mtllib" => {
                 relative(arg)?;
@@ -258,9 +302,10 @@ pub fn inspect_obj_compatibility(path: &Path) -> Result<Vec<ImportNotice>, Strin
         if total > 256 * 1024 * 1024 {
             return Err("MTL inspection exceeds 256 MB".into());
         }
-        for (i, line) in data.lines().enumerate() {
-            let (op, arg) = statement(line);
-            let location = format!("{library}, line {}", i + 1);
+        for line in logical_lines(&data) {
+            let (i, line) = line?;
+            let (op, arg) = statement(&line);
+            let location = format!("{library}, line {i}");
             if matches!(op, "map_Kd" | "map_Ke" | "norm" | "map_Pr" | "map_Pm")
                 && arg.starts_with('-')
             {
@@ -474,8 +519,9 @@ impl ObjMaterials {
         let data = String::from_utf8(files.read(library, 4 * 1024 * 1024)?)
             .map_err(|_| "Expected UTF-8 MTL")?;
         let mut current = None;
-        for line in data.lines() {
-            let (op, arg) = statement(line);
+        for line in logical_lines(&data) {
+            let (_, line) = line?;
+            let (op, arg) = statement(&line);
             if op == "newmtl" {
                 if arg.is_empty() || self.names.contains_key(arg) || self.materials.len() >= 4096 {
                     return Err("Invalid or duplicate MTL material".into());
@@ -512,7 +558,17 @@ impl ObjMaterials {
                     }
                     "d" => {
                         let [v] = values(arg)?;
+                        if !(0.0..=1.0).contains(&v) {
+                            return Err("Invalid MTL opacity".into());
+                        }
                         self.materials[i].base_color[3] = v;
+                    }
+                    "Tr" => {
+                        let [v] = values(arg)?;
+                        if !(0.0..=1.0).contains(&v) {
+                            return Err("Invalid MTL transparency".into());
+                        }
+                        self.materials[i].base_color[3] = 1. - v;
                     }
                     "map_Kd" => self.slots[i] = Some(self.texture(files, library, arg)?),
                     "map_Ke" => self.emissive[i] = Some(self.texture(files, library, arg)?),
@@ -641,8 +697,9 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
     let mut smoothing = None;
     let mut has_normals = false;
     let mut missing_uv_materials = std::collections::BTreeSet::new();
-    for (line_no, line) in data.lines().enumerate() {
-        let (op, arg) = statement(line);
+    for line in logical_lines(data) {
+        let (line_no, line) = line?;
+        let (op, arg) = statement(&line);
         let mut parse = || -> Result<(), String> {
             match op {
                 "v" => {
@@ -734,7 +791,7 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
             }
             Ok(())
         };
-        parse().map_err(|e| format!("OBJ line {}: {e}", line_no + 1))?;
+        parse().map_err(|e| format!("OBJ line {line_no}: {e}"))?;
     }
     if missing_uv_materials.iter().any(|&i| {
         materials.slots[i].is_some()
@@ -824,6 +881,59 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn mtl_transparency_and_dissolve_follow_source_order() {
+        let dir = Temp::new();
+        let path =
+            dir.write("mtllib model.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Paint\nf 1 2 3\n");
+        let library = dir.0.join("model.mtl");
+        for (fields, opacity) in [("d 0.9\nTr 0.25", 0.75), ("Tr 0.25\nd 0.5", 0.5)] {
+            std::fs::write(&library, format!("newmtl Paint\n{fields}\n")).unwrap();
+            let asset = import_obj(&path).unwrap();
+            assert_eq!(asset.mesh.materials()[1].base_color[3], opacity);
+        }
+        for field in ["Tr -0.1", "d 1.1", "Tr NaN"] {
+            std::fs::write(&library, format!("newmtl Paint\n{field}\n")).unwrap();
+            assert!(import_obj(&path).is_err());
+        }
+    }
+
+    #[test]
+    fn continued_obj_and_mtl_statements_work_in_cached_imports() {
+        let dir = Temp::new();
+        let path = dir.write("mtllib \\\n model.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Paint\nf 1/1 2/2 \\\n 3/3\n");
+        std::fs::write(
+            dir.0.join("model.mtl"),
+            "newmtl Paint\nmap_Kd \\\n color.png\n",
+        )
+        .unwrap();
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/paving.png"),
+            dir.0.join("color.png"),
+        )
+        .unwrap();
+        let live = import_obj(&path).unwrap();
+        assert_eq!(live.mesh.triangles(), &[[0, 1, 2]]);
+        assert_eq!(live.mesh.textures().len(), 1);
+        assert_eq!(inspect_obj_dependencies(&path).unwrap().len(), 2);
+        let cached = super::super::import_obj_cached(&path, &dir.0.join("cache")).unwrap();
+        assert_eq!(cached.asset, live);
+        assert!(inspect_obj_compatibility(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn continued_statements_reject_truncation_and_report_source_lines() {
+        let lines: Vec<_> = logical_lines("v 0 0 0\nf 1 \\\n 2 3\n# comment \\\n")
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(lines[1].0, 2);
+        assert_eq!(lines[1].1, "f 1  2 3");
+        assert_eq!(lines[2].0, 4);
+        assert!(logical_lines("f 1 \\\n").next().unwrap().is_err());
+        let large = format!("f {}\\\n 3", "1 ".repeat(600_000));
+        assert!(logical_lines(&large).next().unwrap().is_err());
     }
 
     #[test]
