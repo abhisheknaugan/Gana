@@ -804,3 +804,7 @@ debugging and reusable functions remain open.
 The graph executor supports staged stepping and bounded breakpoints, including
 read-only previews against a play session. Editor debugger controls and broader
 production debugging remain open.
+
+Use `gana_graph_inspect SCENE_OR_BUNDLE --trace-tick N --break NODE` to
+inspect a simulated tick. Tick replay is limited to 10,000 ticks and starts
+from default graph state. The optional behavior bundle reports binding findings.

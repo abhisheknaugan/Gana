@@ -2331,3 +2331,8 @@ A synthetic Windows release test ran 50,000 small tick events in 13.228 ms
 through normal execution and 12.454 ms through explicit stepping in one run.
 This single run is sensitive to noise and does not measure a prior version or
 a production scene.
+
+Graph debug probes evaluate pure data nodes and input ports against staged
+state. They do not execute actions. Compiler errors identify affected nodes
+and links. The graph inspection command can replay bounded ticks in isolation
+and stop before a requested node. It does not simulate external gameplay hosts.

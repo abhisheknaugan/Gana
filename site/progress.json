@@ -3886,6 +3886,21 @@
             "evidence": "crates/gana_runtime/src/session.rs#graph_debug_preview_does_not_change_live_session"
           },
           {
+            "name": "Inspect pure graph data and staged input values",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph_debug.rs#data_probes_read_staged_values_without_executing_actions"
+          },
+          {
+            "name": "Identify nodes and links in graph compile errors",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph.rs#compile_errors_identify_nodes_and_connection_ports"
+          },
+          {
+            "name": "Trace bounded graph ticks from the command line",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/bin/gana_graph_inspect.rs#trace_stops_before_breakpoint_and_bounds_tick_replay"
+          },
+          {
             "name": "Implement, test and document Graph debugging",
             "status": "todo"
           }
