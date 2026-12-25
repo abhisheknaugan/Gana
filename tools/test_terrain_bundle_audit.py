@@ -116,6 +116,17 @@ class TerrainBundleAuditTests(unittest.TestCase):
                                 capture_output=True, check=False)
         self.assertEqual(result.returncode, 1)
 
+    def test_reports_world_locations_and_caps_findings(self):
+        self.bundle(mismatch=True)
+        result = inspect_seams(self.root, max_findings=1)
+        self.assertEqual(result["findings"][0]["world_xz"], [0.0, 0.0])
+        self.assertEqual(result["findings"][0]["heights"], [
+            {"object": 1, "height": 0.0}, {"object": 2, "height": 2.0},
+        ])
+        self.assertFalse(result["findings_truncated"])
+        with self.assertRaises(ValueError):
+            inspect_seams(self.root, max_findings=1001)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,13 +14,16 @@ def main(argv=None):
     parser.add_argument("--seams", action="store_true", help="Inspect aligned terrain height borders")
     parser.add_argument("--object", type=int, action="append", help="Terrain object ID for seam inspection")
     parser.add_argument("--require-rectangle", action="store_true", help="Fail if the selected tiles leave gaps")
+    parser.add_argument("--max-findings", type=int, default=0, help="Include up to 1000 mismatched sample locations")
     parser.add_argument("--json", action="store_true", help="Print a machine-readable report")
     args = parser.parse_args(argv)
-    if (args.object or args.require_rectangle) and not args.seams:
-        parser.error("--object and --require-rectangle require --seams")
+    if not 0 <= args.max_findings <= 1000:
+        parser.error("--max-findings must be between 0 and 1000")
+    if (args.object or args.require_rectangle or args.max_findings) and not args.seams:
+        parser.error("--object, --require-rectangle and --max-findings require --seams")
     try:
         audit = audit_bundle(args.bundle)
-        seams = inspect_seams(args.bundle, args.object, audit) if args.seams else None
+        seams = inspect_seams(args.bundle, args.object, audit, args.max_findings) if args.seams else None
     except (OSError, ValueError, OverflowError) as error:
         print(f"Terrain bundle audit failed: {error}", file=sys.stderr)
         return 2
@@ -37,6 +40,10 @@ def main(argv=None):
             print(f"Affected objects: {seams['affected_objects']}")
             print(f"Missing grid cells: {seams['missing_cells']} of {seams['bounding_cells']}")
             print(f"Edge-connected groups: {seams['edge_connected_groups']}")
+            for finding in seams.get("findings", []):
+                print(f"Mismatch at {finding['world_xz']}: {finding['heights']}")
+            if seams.get("findings_truncated"):
+                print("Additional mismatches omitted.")
     return 1 if seams and (seams["mismatched_samples"] or (args.require_rectangle and seams["missing_cells"])) else 0
 
 

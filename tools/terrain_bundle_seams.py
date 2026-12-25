@@ -59,7 +59,9 @@ class Tile:
     grid: tuple = (0, 0)
 
 
-def inspect_seams(directory, selected=None, audit=None):
+def inspect_seams(directory, selected=None, audit=None, max_findings=0):
+    if not 0 <= max_findings <= 1000:
+        raise ValueError("Maximum findings must be between 0 and 1000")
     directory = Path(directory)
     audit = audit if audit is not None else audit_bundle(directory)
     entries = {entry.mesh: entry for entry in audit.terrains}
@@ -148,15 +150,25 @@ def inspect_seams(directory, selected=None, audit=None):
                 key = (tile.grid[0] + x, tile.grid[1] + z)
                 borders.setdefault(key, []).append((tile.object_id, tile.heights[z * tile.width + x]))
     shared = [values for values in borders.values() if len(values) > 1]
-    mismatched = [values for values in shared if min(v[1] for v in values) != max(v[1] for v in values)]
-    affected = sorted({obj for values in mismatched for obj, _ in values})
-    return {
+    mismatched = [(key, values) for key, values in borders.items()
+                  if len(values) > 1 and min(v[1] for v in values) != max(v[1] for v in values)]
+    affected = sorted({obj for _, values in mismatched for obj, _ in values})
+    result = {
         "shared_samples": len(shared),
         "mismatched_samples": len(mismatched),
         "max_height_difference": max((max(v[1] for v in values) - min(v[1] for v in values)
-                                      for values in mismatched), default=0.0),
+                                      for _, values in mismatched), default=0.0),
         "affected_objects": affected,
         "bounding_cells": span_x * span_z,
         "missing_cells": missing_cells,
         "edge_connected_groups": groups,
     }
+    if max_findings:
+        base = tuple(tiles[0].origin[a] - tiles[0].grid[a] * spacing for a in range(2))
+        result["findings"] = [
+            {"grid": list(key), "world_xz": [base[a] + key[a] * spacing for a in range(2)],
+             "heights": [{"object": obj, "height": height} for obj, height in sorted(values)]}
+            for key, values in sorted(mismatched)[:max_findings]
+        ]
+        result["findings_truncated"] = len(mismatched) > max_findings
+    return result
