@@ -61,5 +61,44 @@ fn navigation_area_cli_validates_before_writing_and_never_overwrites() {
         .status
         .success());
     assert!(!rejected.exists());
+    let boxed = root.join("boxed.nav");
+    assert!(run()
+        .arg("box")
+        .arg(&input)
+        .arg(&boxed)
+        .args(["5", "-0.1", "-0.1", "-0.1", "0.1", "0.1", "0.1"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let boxed_mesh = NavMesh::load(&boxed).unwrap();
+    assert_eq!(
+        (0..boxed_mesh.polygons().count())
+            .filter(|&p| boxed_mesh.polygon_area(p) == Some(5))
+            .count(),
+        1
+    );
+    let sloped = root.join("sloped.nav");
+    assert!(run()
+        .arg("slope")
+        .arg(&input)
+        .arg(&sloped)
+        .args(["6", "0", "1"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let slope_mesh = NavMesh::load(&sloped).unwrap();
+    assert!((0..slope_mesh.polygons().count()).all(|p| slope_mesh.polygon_area(p) == Some(6)));
+    assert!(!run()
+        .arg("slope")
+        .arg(&input)
+        .arg(&rejected)
+        .args(["6", "NaN", "1"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(!rejected.exists());
     std::fs::remove_dir_all(root).unwrap();
 }
