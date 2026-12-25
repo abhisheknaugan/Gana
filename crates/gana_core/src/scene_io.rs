@@ -231,6 +231,23 @@ pub struct BundleTerrainEntry {
     pub serialized_bytes: u64,
 }
 
+/// A terrain document verified against a bundle reference. Its contents cannot
+/// be modified independently of the captured revision.
+#[derive(Clone)]
+pub struct VerifiedBundleTerrain {
+    entry: BundleTerrainEntry,
+    terrain: crate::TerrainAsset,
+}
+
+impl VerifiedBundleTerrain {
+    pub fn entry(&self) -> BundleTerrainEntry {
+        self.entry
+    }
+    pub fn terrain(&self) -> &crate::TerrainAsset {
+        &self.terrain
+    }
+}
+
 impl BundleTerrainReader {
     pub fn open(directory: &Path) -> Result<Self, String> {
         let manifest = read_bundle_manifest(directory)?;
@@ -274,6 +291,28 @@ impl BundleTerrainReader {
     /// Read and validate only the requested document, using the captured revision.
     pub fn load(&self, id: u64) -> Result<crate::TerrainAsset, String> {
         self.load_with_size(id).map(|(terrain, _)| terrain)
+    }
+
+    /// Load a revision that can safely be reused by another matching snapshot.
+    pub fn load_verified_cancellable(
+        &self,
+        id: u64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<VerifiedBundleTerrain, String> {
+        let &(fingerprint, serialized_bytes) =
+            self.references.get(&id).ok_or("Terrain mesh not found")?;
+        let (terrain, actual) = self.load_with_size_cancellable(id, cancelled)?;
+        if actual as u64 != serialized_bytes {
+            return Err("Terrain document size changed".into());
+        }
+        Ok(VerifiedBundleTerrain {
+            entry: BundleTerrainEntry {
+                mesh: id,
+                fingerprint,
+                serialized_bytes,
+            },
+            terrain,
+        })
     }
 
     /// Return actual bytes read so callers can reconcile a preflight budget.
@@ -332,6 +371,53 @@ impl BundleSceneLoad {
             pending,
             loaded: std::collections::HashMap::new(),
         })
+    }
+
+    /// Move pending documents to the front in the supplied order. Unlisted
+    /// documents retain their relative order. Invalid requests change nothing.
+    pub fn prioritize(&mut self, ids: &[u64]) -> Result<(), String> {
+        let entries: std::collections::HashMap<_, _> =
+            self.pending.iter().map(|e| (e.mesh, *e)).collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut ordered = std::collections::VecDeque::new();
+        for &id in ids {
+            if !seen.insert(id) {
+                return Err("Duplicate terrain priority".into());
+            }
+            ordered.push_back(*entries.get(&id).ok_or("Terrain is not pending")?);
+        }
+        ordered.extend(
+            self.pending
+                .iter()
+                .filter(|entry| !seen.contains(&entry.mesh))
+                .copied(),
+        );
+        self.pending = ordered;
+        Ok(())
+    }
+
+    /// Reuse verified resident revisions without reading their files again.
+    /// All entries must match this snapshot and still be pending. Failure leaves
+    /// the staging state unchanged. Terrain backing storage is shared on clone.
+    pub fn stage_verified(&mut self, documents: &[&VerifiedBundleTerrain]) -> Result<(), String> {
+        let pending: std::collections::HashMap<_, _> =
+            self.pending.iter().map(|e| (e.mesh, *e)).collect();
+        let mut seen = std::collections::HashSet::new();
+        for document in documents {
+            let entry = document.entry();
+            if !seen.insert(entry.mesh) || pending.get(&entry.mesh) != Some(&entry) {
+                return Err("Verified terrain does not match a pending revision".into());
+            }
+        }
+        for document in documents {
+            let entry = document.entry();
+            self.loaded.insert(
+                entry.mesh,
+                (document.terrain().clone(), entry.serialized_bytes as usize),
+            );
+        }
+        self.pending.retain(|entry| !seen.contains(&entry.mesh));
+        Ok(())
     }
 
     /// Read up to both limits. Failed steps leave the staging state unchanged.
