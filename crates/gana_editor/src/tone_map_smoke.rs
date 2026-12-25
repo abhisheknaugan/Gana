@@ -1016,8 +1016,7 @@ unsafe fn mesh_to_hdr_smoke(
         clear(0x1800, 0, [0.0_f32; 4].as_ptr());
         crate::native::glClear(0x00000100);
     }
-    let mut world_stream =
-        unsafe { gana_runtime::GlSurfaceMipStream::new(texture_api, 8) };
+    let mut world_stream = unsafe { gana_runtime::GlSurfaceMipStream::new(texture_api, 8) };
     let mut world_projection = TextureProjection::default();
     let invalid_view = renderer.render_world_ordered_projected(
         &terrain_scene,
@@ -1161,6 +1160,7 @@ unsafe fn mesh_to_hdr_smoke(
     if world_opaque.draws.draw_calls == 0
         || world_transparent.draws.draw_calls == 0
         || uploads.uploads < 2
+        || uploads.released_textures != 1
         || source_calls.get() != 1
         || world_pixel != ordered_pixel
     {
