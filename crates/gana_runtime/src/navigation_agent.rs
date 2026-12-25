@@ -475,7 +475,7 @@ mod tests {
         let obstacles = NavObstacles::new(&mesh);
         let mut agent = NavAgent::new(&obstacles, [-1., 0., 0.], 1., 0.01).unwrap();
         agent.set_target([1., 0., 0.], &obstacles).unwrap();
-        let center = *agent.path().unwrap().polygons.iter().nth(1).unwrap();
+        let center = *agent.path().unwrap().polygons.get(1).unwrap();
         let mut filter = NavQueryFilter::default();
         filter.set_excluded(center, true);
         assert!(agent.set_filter(filter.clone(), &obstacles).unwrap());
