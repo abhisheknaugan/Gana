@@ -1,5 +1,6 @@
 use crate::collision::{
-    box_triangle_overlap, closest_triangle, sweep_box_triangle, sweep_triangle, unit,
+    box_triangle_overlap, closest_triangle, sphere_triangle_overlap, sweep_box_triangle,
+    sweep_triangle, unit,
 };
 use crate::SphereCastHit;
 use gana_core::{Affine, HeightField, Scene};
@@ -138,6 +139,30 @@ impl TerrainCollision {
         half: [f32; 3],
         exclude: Option<u64>,
     ) -> Result<Option<crate::BoxOverlap>, String> {
+        self.overlap_box_impl(center, half, exclude, None)
+    }
+
+    /// Return the deepest overlap per terrain object, deepest first.
+    pub fn overlap_box_all(
+        &self,
+        center: [f32; 3],
+        half: [f32; 3],
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::BoxOverlap>, String> {
+        let mut hits = std::collections::BTreeMap::new();
+        self.overlap_box_impl(center, half, exclude, Some(&mut hits))?;
+        let mut hits: Vec<_> = hits.into_values().collect();
+        hits.sort_by(|a, b| b.depth.total_cmp(&a.depth).then(a.object.cmp(&b.object)));
+        Ok(hits)
+    }
+
+    fn overlap_box_impl(
+        &self,
+        center: [f32; 3],
+        half: [f32; 3],
+        exclude: Option<u64>,
+        mut hits: Option<&mut std::collections::BTreeMap<u64, crate::BoxOverlap>>,
+    ) -> Result<Option<crate::BoxOverlap>, String> {
         if !center.iter().all(|v| v.is_finite())
             || half.iter().any(|v| !(0.001..=1000.).contains(v))
         {
@@ -146,16 +171,60 @@ impl TerrainCollision {
         let mut best: Option<crate::BoxOverlap> = None;
         self.visit_box_triangles(center, half, center, exclude, |object, triangle| {
             if let Some((depth, normal)) = box_triangle_overlap(center, half, triangle) {
-                if best.is_none_or(|h| depth > h.depth || (depth == h.depth && object < h.object)) {
-                    best = Some(crate::BoxOverlap {
+                let previous = hits
+                    .as_deref()
+                    .and_then(|map| map.get(&object).copied())
+                    .or(best);
+                if previous
+                    .is_none_or(|h| depth > h.depth || (depth == h.depth && object < h.object))
+                {
+                    let hit = crate::BoxOverlap {
                         object,
                         depth,
                         normal,
-                    });
+                    };
+                    if let Some(hits) = hits.as_deref_mut() {
+                        hits.insert(object, hit);
+                    } else {
+                        best = Some(hit);
+                    }
                 }
             }
         })?;
         Ok(best)
+    }
+
+    /// Return the deepest sphere overlap per terrain object, deepest first.
+    pub fn overlap_sphere_all(
+        &self,
+        center: [f32; 3],
+        radius: f32,
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::SphereOverlap>, String> {
+        if !center.iter().all(|v| v.is_finite()) || !(0.001..=1000.).contains(&radius) {
+            return Err("Invalid terrain sphere overlap".into());
+        }
+        let mut hits = std::collections::BTreeMap::<u64, crate::SphereOverlap>::new();
+        self.visit_box_triangles(center, [radius; 3], center, exclude, |object, triangle| {
+            if let Some((depth, position, normal)) =
+                sphere_triangle_overlap(center, radius, triangle)
+            {
+                if hits.get(&object).is_none_or(|hit| depth > hit.depth) {
+                    hits.insert(
+                        object,
+                        crate::SphereOverlap {
+                            object,
+                            position,
+                            normal,
+                            depth,
+                        },
+                    );
+                }
+            }
+        })?;
+        let mut hits: Vec<_> = hits.into_values().collect();
+        hits.sort_by(|a, b| b.depth.total_cmp(&a.depth).then(a.object.cmp(&b.object)));
+        Ok(hits)
     }
 
     fn visit_box_triangles(

@@ -1,6 +1,7 @@
 //! Static triangle mesh ray queries with shared local-space bounds hierarchies.
 use crate::collision::{
-    box_triangle_overlap, closest_triangle, sweep_box_triangle, sweep_triangle, unit,
+    box_triangle_overlap, closest_triangle, sphere_triangle_overlap, sweep_box_triangle,
+    sweep_triangle, unit,
 };
 use crate::{BoxCastHit, ColliderHit, SphereCastHit};
 use gana_core::{Affine, Scene};
@@ -349,6 +350,29 @@ impl MeshCollision {
         half: V,
         exclude: Option<u64>,
     ) -> Result<Option<crate::BoxOverlap>, String> {
+        self.overlap_box_impl(center, half, exclude, None)
+    }
+
+    /// Return the deepest overlap per mesh instance, deepest first.
+    pub fn overlap_box_all(
+        &self,
+        center: V,
+        half: V,
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::BoxOverlap>, String> {
+        let mut hits = Vec::new();
+        self.overlap_box_impl(center, half, exclude, Some(&mut hits))?;
+        hits.sort_by(|a, b| b.depth.total_cmp(&a.depth).then(a.object.cmp(&b.object)));
+        Ok(hits)
+    }
+
+    fn overlap_box_impl(
+        &self,
+        center: V,
+        half: V,
+        exclude: Option<u64>,
+        mut hits: Option<&mut Vec<crate::BoxOverlap>>,
+    ) -> Result<Option<crate::BoxOverlap>, String> {
         if !center.iter().all(|v| v.is_finite())
             || half.iter().any(|v| !(0.001..=1000.).contains(v))
         {
@@ -359,14 +383,17 @@ impl MeshCollision {
             if exclude == Some(instance.object) {
                 continue;
             }
+            let mut object_best: Option<crate::BoxOverlap> = None;
             instance
                 .tree
                 .visit_box_triangles(instance, center, half, [0.; 3], 0., |triangle| {
                     if let Some((depth, normal)) = box_triangle_overlap(center, half, triangle) {
-                        if best.is_none_or(|h| {
-                            depth > h.depth || (depth == h.depth && instance.object < h.object)
-                        }) {
-                            best = Some(crate::BoxOverlap {
+                        if object_best.is_none_or(|h| depth > h.depth)
+                            && best.is_none_or(|h| {
+                                depth > h.depth || (depth == h.depth && instance.object < h.object)
+                            })
+                        {
+                            object_best = Some(crate::BoxOverlap {
                                 object: instance.object,
                                 depth,
                                 normal,
@@ -374,8 +401,60 @@ impl MeshCollision {
                         }
                     }
                 });
+            if let Some(hit) = object_best {
+                if let Some(hits) = hits.as_deref_mut() {
+                    hits.push(hit);
+                } else {
+                    best = Some(hit);
+                }
+            }
         }
         Ok(best)
+    }
+
+    /// Return the deepest sphere overlap per mesh instance, deepest first.
+    pub fn overlap_sphere_all(
+        &self,
+        center: V,
+        radius: f32,
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::SphereOverlap>, String> {
+        if !center.iter().all(|v| v.is_finite()) || !(0.001..=1000.).contains(&radius) {
+            return Err("Invalid mesh sphere overlap".into());
+        }
+        let mut hits = Vec::new();
+        for instance in &self.instances {
+            if exclude == Some(instance.object) {
+                continue;
+            }
+            let mut best: Option<crate::SphereOverlap> = None;
+            instance.tree.visit_box_triangles(
+                instance,
+                center,
+                [radius; 3],
+                [0.; 3],
+                0.,
+                |triangle| {
+                    if let Some((depth, position, normal)) =
+                        sphere_triangle_overlap(center, radius, triangle)
+                    {
+                        if best.is_none_or(|hit| depth > hit.depth) {
+                            best = Some(crate::SphereOverlap {
+                                object: instance.object,
+                                position,
+                                normal,
+                                depth,
+                            });
+                        }
+                    }
+                },
+            );
+            if let Some(hit) = best {
+                hits.push(hit);
+            }
+        }
+        hits.sort_by(|a, b| b.depth.total_cmp(&a.depth).then(a.object.cmp(&b.object)));
+        Ok(hits)
     }
 
     /// Sweep a world-axis-aligned box against explicitly registered mesh surfaces.

@@ -60,6 +60,36 @@ pub struct BoxOverlap {
     pub depth: f32,
 }
 
+/// Penetration of a sphere against one collision object.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SphereOverlap {
+    pub object: u64,
+    pub position: V,
+    /// Direction to move the sphere out of the surface.
+    pub normal: V,
+    pub depth: f32,
+}
+
+pub(crate) fn sphere_triangle_overlap(
+    center: V,
+    radius: f32,
+    triangle: [V; 3],
+) -> Option<(f32, V, V)> {
+    let position = closest_triangle(center, triangle);
+    let delta = sub(center, position);
+    let distance = dot(delta, delta).sqrt();
+    if !distance.is_finite() || distance >= radius {
+        return None;
+    }
+    let normal = unit(delta).or_else(|| {
+        unit(cross(
+            sub(triangle[1], triangle[0]),
+            sub(triangle[2], triangle[0]),
+        ))
+    })?;
+    Some((radius - distance, position, normal))
+}
+
 pub(crate) fn box_triangle_overlap(center: V, half: V, triangle: [V; 3]) -> Option<(f32, V)> {
     let basis = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
     let edges = std::array::from_fn::<_, 3, _>(|i| sub(triangle[(i + 1) % 3], triangle[i]));
@@ -368,6 +398,49 @@ impl Shape {
                 let delta = sub(center, closest_triangle(center, triangle));
                 dot(delta, delta) < radius * radius
             })
+    }
+
+    fn sphere_overlap(&self, center: V, radius: f32) -> Option<SphereOverlap> {
+        let inside = self.contains_point(center);
+        let (position, triangle, distance) = self
+            .triangles()
+            .into_iter()
+            .map(|triangle| {
+                let position = closest_triangle(center, triangle);
+                let delta = sub(center, position);
+                (position, triangle, dot(delta, delta).sqrt())
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))?;
+        if !distance.is_finite() || (!inside && distance >= radius) {
+            return None;
+        }
+        let normal = if distance > 1e-8 {
+            unit(if inside {
+                sub(position, center)
+            } else {
+                sub(center, position)
+            })?
+        } else {
+            let normal = unit(cross(
+                sub(triangle[1], triangle[0]),
+                sub(triangle[2], triangle[0]),
+            ))?;
+            if dot(normal, sub(position, self.world.translation)) < 0. {
+                normal.map(|v| -v)
+            } else {
+                normal
+            }
+        };
+        Some(SphereOverlap {
+            object: self.spec.object,
+            position,
+            normal,
+            depth: if inside {
+                radius + distance
+            } else {
+                radius - distance
+            },
+        })
     }
 
     fn overlaps(&self, other: &Self) -> bool {
@@ -827,6 +900,32 @@ impl CollisionWorld {
         }))
     }
 
+    /// Return the deepest sphere overlap per box, deepest first.
+    pub fn overlap_sphere_all(
+        &self,
+        center: V,
+        radius: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Vec<SphereOverlap>, String> {
+        if !center.iter().all(|v| v.is_finite()) || !(0.001..=1000.).contains(&radius) {
+            return Err("Invalid sphere overlap".into());
+        }
+        let bounds = [center.map(|v| v - radius), center.map(|v| v + radius)];
+        if !bounds.iter().flatten().all(|v| v.is_finite()) {
+            return Err("Sphere overlap bounds overflow".into());
+        }
+        let mut hits: Vec<_> = self
+            .candidates(bounds)
+            .filter(|shape| {
+                (include_triggers || !shape.spec.trigger) && exclude != Some(shape.spec.object)
+            })
+            .filter_map(|shape| shape.sphere_overlap(center, radius))
+            .collect();
+        hits.sort_by(|a, b| b.depth.total_cmp(&a.depth).then(a.object.cmp(&b.object)));
+        Ok(hits)
+    }
+
     /// Sweep a sphere against transformed boxes. Initial penetration returns distance zero.
     pub fn cast_sphere(
         &self,
@@ -989,6 +1088,29 @@ impl CollisionWorld {
         half: V,
         exclude: Option<u64>,
     ) -> Result<Option<BoxOverlap>, String> {
+        self.overlap_box_impl(center, half, exclude, None)
+    }
+
+    /// Return the deepest overlap per non-trigger box, deepest first.
+    pub fn overlap_box_all(
+        &self,
+        center: V,
+        half: V,
+        exclude: Option<u64>,
+    ) -> Result<Vec<BoxOverlap>, String> {
+        let mut hits = Vec::new();
+        self.overlap_box_impl(center, half, exclude, Some(&mut hits))?;
+        hits.sort_by(|a, b| b.depth.total_cmp(&a.depth).then(a.object.cmp(&b.object)));
+        Ok(hits)
+    }
+
+    fn overlap_box_impl(
+        &self,
+        center: V,
+        half: V,
+        exclude: Option<u64>,
+        mut hits: Option<&mut Vec<BoxOverlap>>,
+    ) -> Result<Option<BoxOverlap>, String> {
         if !center.iter().all(|v| v.is_finite())
             || half.iter().any(|v| !(0.001..=1000.).contains(v))
         {
@@ -1029,11 +1151,16 @@ impl CollisionWorld {
                     depth > h.depth || (depth == h.depth && shape.spec.object < h.object)
                 })
             {
-                best = Some(BoxOverlap {
+                let hit = BoxOverlap {
                     object: shape.spec.object,
                     depth,
                     normal,
-                });
+                };
+                if let Some(hits) = hits.as_deref_mut() {
+                    hits.push(hit);
+                } else {
+                    best = Some(hit);
+                }
             }
         }
         Ok(best)
@@ -1330,6 +1457,31 @@ impl CollisionWorld {
 mod tests {
     use super::*;
     use gana_core::{SceneObject, Transform};
+
+    #[test]
+    fn sphere_triangle_overlap_handles_faces_edges_and_vertices() {
+        let triangle = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        for (center, expected_normal) in [
+            ([0.25, 0.25, 0.1], [0., 0., 1.]),
+            ([0.5, -0.1, 0.], [0., -1., 0.]),
+            ([-0.1, 0., 0.], [-1., 0., 0.]),
+        ] {
+            let (depth, _, normal) = sphere_triangle_overlap(center, 0.2, triangle).unwrap();
+            assert!((depth - 0.1).abs() < 1e-5);
+            assert!(normal
+                .iter()
+                .zip(expected_normal)
+                .all(|(a, b)| (a - b).abs() < 1e-5));
+        }
+        assert!(sphere_triangle_overlap([0.25, 0.25, 0.2], 0.2, triangle).is_none());
+        assert!(sphere_triangle_overlap([0.; 3], 0.2, [[0.; 3]; 3]).is_none());
+        assert_eq!(
+            sphere_triangle_overlap([0.25, 0.25, 0.], 0.2, triangle)
+                .unwrap()
+                .2,
+            [0., 0., 1.]
+        );
+    }
 
     fn scene() -> Scene {
         let mut scene = Scene::default();

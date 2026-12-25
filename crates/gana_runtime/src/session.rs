@@ -739,6 +739,61 @@ impl PlaySession {
         Ok(best)
     }
 
+    /// Return the deepest overlap per object, ordered by depth then ID.
+    /// Triggers are excluded, and multiple collision representations of an
+    /// object are reduced to their deepest overlap.
+    pub fn overlap_box_scene_all(
+        &self,
+        center: [f32; 3],
+        half: [f32; 3],
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::BoxOverlap>, String> {
+        let mut hits = self.mesh_collision.overlap_box_all(center, half, exclude)?;
+        if let Some(world) = &self.colliders {
+            hits.extend(world.overlap_box_all(center, half, exclude)?);
+        }
+        if let Some(bodies) = &self.dynamics {
+            hits.extend(
+                CollisionWorld::dynamic_queries(bodies).overlap_box_all(center, half, exclude)?,
+            );
+        }
+        hits.extend(self.terrain.overlap_box_all(center, half, exclude)?);
+        hits.sort_by(|a, b| b.depth.total_cmp(&a.depth).then(a.object.cmp(&b.object)));
+        let mut seen = std::collections::HashSet::new();
+        hits.retain(|hit| seen.insert(hit.object));
+        Ok(hits)
+    }
+
+    /// Return the deepest sphere penetration per object, ordered by depth and ID.
+    /// Meshes and terrain are treated as two-sided surfaces.
+    pub fn overlap_sphere_scene_all(
+        &self,
+        center: [f32; 3],
+        radius: f32,
+        include_triggers: bool,
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::SphereOverlap>, String> {
+        let mut hits = self
+            .mesh_collision
+            .overlap_sphere_all(center, radius, exclude)?;
+        if let Some(world) = &self.colliders {
+            hits.extend(world.overlap_sphere_all(center, radius, include_triggers, exclude)?);
+        }
+        if let Some(bodies) = &self.dynamics {
+            hits.extend(CollisionWorld::dynamic_queries(bodies).overlap_sphere_all(
+                center,
+                radius,
+                include_triggers,
+                exclude,
+            )?);
+        }
+        hits.extend(self.terrain.overlap_sphere_all(center, radius, exclude)?);
+        hits.sort_by(|a, b| b.depth.total_cmp(&a.depth).then(a.object.cmp(&b.object)));
+        let mut seen = std::collections::HashSet::new();
+        hits.retain(|hit| seen.insert(hit.object));
+        Ok(hits)
+    }
+
     /// Sweep against boxes, registered static meshes and terrain.
     pub fn boxcast_scene(
         &self,
@@ -4902,6 +4957,49 @@ mod tests {
         );
         assert!(play
             .boxcast_scene_all(origin, [0.; 3], direction, 12., false, None)
+            .is_err());
+        let overlaps = play
+            .overlap_box_scene_all([0., 3., 0.], [0.15, 3.1, 0.15], None)
+            .unwrap();
+        let mut objects: Vec<_> = overlaps.iter().map(|hit| hit.object).collect();
+        objects.sort_unstable();
+        assert_eq!(objects, [1, 2, 3, 5, 6]);
+        assert!(overlaps
+            .windows(2)
+            .all(|p| p[0].depth > p[1].depth
+                || (p[0].depth == p[1].depth && p[0].object < p[1].object)));
+        assert_eq!(
+            play.overlap_box_scene([0., 3., 0.], [0.15, 3.1, 0.15], None)
+                .unwrap(),
+            overlaps.first().copied()
+        );
+        let excluded = play
+            .overlap_box_scene_all([0., 3., 0.], [0.15, 3.1, 0.15], Some(2))
+            .unwrap();
+        assert!(excluded.iter().all(|hit| hit.object != 2));
+        assert!(play.overlap_box_scene_all([0.; 3], [0.; 3], None).is_err());
+        let spheres = play
+            .overlap_sphere_scene_all([0., 3., 0.], 4., true, None)
+            .unwrap();
+        assert_eq!(
+            spheres.iter().map(|h| h.object).collect::<Vec<_>>(),
+            [4, 3, 6, 2, 5, 1]
+        );
+        assert!(spheres
+            .windows(2)
+            .all(|p| p[0].depth > p[1].depth
+                || (p[0].depth == p[1].depth && p[0].object < p[1].object)));
+        let filtered = play
+            .overlap_sphere_scene_all([0., 3., 0.], 4., false, Some(2))
+            .unwrap();
+        assert!(filtered.iter().all(|h| h.object != 2 && h.object != 4));
+        let inside = play
+            .overlap_sphere_scene_all([0., 6., 0.], 0.1, false, None)
+            .unwrap();
+        assert_eq!(inside[0].object, 5);
+        assert!((inside[0].depth - 0.6).abs() < 0.0001);
+        assert!(play
+            .overlap_sphere_scene_all([0.; 3], f32::NAN, false, None)
             .is_err());
         for i in 0..80 {
             let origin = [
