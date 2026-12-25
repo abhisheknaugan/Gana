@@ -1,5 +1,17 @@
 # Asset import
 
+Inspect a local static model before importing it into a scene.
+
+```text
+cargo run -p gana_assets --bin gana_asset_inspect -- examples/assets/courtyard.obj
+cargo run -p gana_assets --bin gana_asset_inspect -- examples/assets/pyramid.gltf --convert
+```
+
+The inspector reports compatibility notices and external dependency fingerprints.
+It exits with an error when a dependency is unavailable. `--convert` also runs
+the static importer in memory and reports mesh counts and bounds. Neither mode
+writes a scene or cache product. Notices are advisory and conversion can still fail.
+
 Terrain layer images currently have a 256 by 256 pixel limit. The strict
 `import_terrain_texture` API rejects larger decoded images. The optional
 `import_terrain_texture_fitted` API downsamples within that limit, preserving

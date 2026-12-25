@@ -829,6 +829,8 @@ production debugging remain open.
 Structured step traces report inputs, control flow and emitted signals. The
 headless inspector can stop after a specified number of steps and trace start,
 interaction, UI and cinematic marker events.
+Read-only watches report staged data values before each step. Traces also
+report changes to action targets, including explicit visibility overrides.
 
 Use `gana_graph_inspect SCENE_OR_BUNDLE --trace-tick N --break NODE` to
 inspect a simulated tick. Tick replay is limited to 10,000 ticks and starts
@@ -859,6 +861,10 @@ Read-only Python checks can audit terrain document fingerprints, report seam
 locations and coverage gaps, compare terrain revisions and placements, and
 run declared bundle checks against byte budgets. Full mesh validation and
 runtime acceptance still require the engine.
+
+The headless asset inspector reports static glTF, GLB and OBJ compatibility
+notices and dependency availability. Optional in-memory conversion reports mesh
+counts and bounds without writing scene or cache products.
 
 Deterministic PGM fixture generation now covers ridge, basin, saddle and
 stepped maps. Offline verification checks corpus hashes, sampling metadata

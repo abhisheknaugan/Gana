@@ -1245,6 +1245,16 @@
         "name": "Asset conversion pipeline",
         "checks": [
           {
+            "name": "Inspect static model dependencies and conversion without writing products",
+            "status": "done",
+            "evidence": "crates/gana_assets/tests/asset_inspect_cli.rs#inspect_static_models_and_convert_without_writing_products"
+          },
+          {
+            "name": "Report unavailable model dependencies during preflight",
+            "status": "done",
+            "evidence": "crates/gana_assets/tests/asset_inspect_cli.rs#missing_dependency_is_reported_and_fails_without_creating_products"
+          },
+          {
             "name": "Implement, test and document Asset conversion pipeline",
             "status": "todo"
           }
@@ -5807,6 +5817,16 @@
             "name": "Assign navigation areas by polygon slope",
             "status": "done",
             "evidence": "crates/gana_runtime/src/navigation.rs#slope_area_assignment_preserves_unmatched_polygons"
+          },
+          {
+            "name": "Watch staged graph data without executing actions",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/bin/gana_graph_inspect.rs#watches_follow_staged_values_without_interrupting_execution"
+          },
+          {
+            "name": "Report graph action state changes during tracing",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph_debug.rs#traced_actions_report_only_changed_values"
           },
           {
             "name": "Trace named interaction, UI and cinematic graph events",
