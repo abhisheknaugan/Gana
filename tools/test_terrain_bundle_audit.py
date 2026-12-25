@@ -183,6 +183,35 @@ class TerrainBundleAuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 layer_signature(prefix + bad + b"\n")
 
+    def test_normal_estimates_detect_border_slope_changes(self):
+        from terrain_bundle_seams import normal_angle, surface_normal, Tile
+        from array import array
+        a = Tile(1, 1, (0, 0), 3, 3, 1, array("f", [0, 1, 2] * 3))
+        b = Tile(2, 2, (2, 0), 3, 3, 1, array("f", [2, 3, 4] * 3))
+        self.assertAlmostEqual(normal_angle(surface_normal(a, 5), surface_normal(b, 3)), 0)
+        self.bundle()
+        entry = audit_bundle(self.root).terrains[1]
+        original = (self.root / entry.filename).read_bytes()
+        heights = b"".join(bits(v).encode() for v in [0, 1, 2] * 3)
+        data = original.replace(bits(0).encode() * 9, heights)
+        digest = fingerprint(data)
+        (self.root / f"terrain-2-{digest}.gana-terrain").write_bytes(data)
+        manifest = self.root / "scene.gana-scene"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(str(entry.fingerprint), str(digest)),
+                            encoding="utf-8")
+        report = inspect_seams(self.root, max_findings=2, include_normals=True, normal_tolerance=1)
+        self.assertEqual(report["mismatched_samples"], 0)
+        self.assertEqual(report["normals"]["mismatched_samples"], 3)
+        self.assertAlmostEqual(report["normals"]["max_angle_degrees"], 45)
+        self.assertTrue(report["normals"]["findings_truncated"])
+        self.assertEqual(inspect_seams(self.root, include_normals=True, normal_tolerance=46)["normals"]["mismatched_samples"], 0)
+        script = Path(__file__).with_name("check_terrain_bundle.py")
+        run = subprocess.run([sys.executable, str(script), str(self.root), "--seams", "--normals"],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        with self.assertRaises(ValueError):
+            inspect_seams(self.root, include_normals=True, normal_tolerance=float("nan"))
+
 
 if __name__ == "__main__":
     unittest.main()

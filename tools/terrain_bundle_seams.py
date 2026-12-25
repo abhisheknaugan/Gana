@@ -76,6 +76,22 @@ def decode_paint(data, entry):
     return weights
 
 
+def surface_normal(tile, index):
+    """Estimate the tile-local normal using the engine's height differences."""
+    x, z = index % tile.width, index // tile.width
+    left, right = max(0, x - 1), min(tile.width - 1, x + 1)
+    down, up = max(0, z - 1), min(tile.depth - 1, z + 1)
+    dx = (tile.heights[z * tile.width + right] - tile.heights[z * tile.width + left]) / ((right - left) * tile.spacing)
+    dz = (tile.heights[up * tile.width + x] - tile.heights[down * tile.width + x]) / ((up - down) * tile.spacing)
+    length = math.hypot(dx, 1, dz)
+    return (-dx / length, 1 / length, -dz / length)
+
+
+def normal_angle(a, b):
+    cross = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+    return math.degrees(math.atan2(math.hypot(*cross), sum(x * y for x, y in zip(a, b))))
+
+
 @dataclass
 class Tile:
     object_id: int
@@ -89,9 +105,12 @@ class Tile:
     grid: tuple = (0, 0)
 
 
-def inspect_seams(directory, selected=None, audit=None, max_findings=0, include_paint=False):
+def inspect_seams(directory, selected=None, audit=None, max_findings=0, include_paint=False,
+                  include_normals=False, normal_tolerance=0.01):
     if not 0 <= max_findings <= 1000:
         raise ValueError("Maximum findings must be between 0 and 1000")
+    if not math.isfinite(normal_tolerance) or not 0 <= normal_tolerance <= 180:
+        raise ValueError("Normal tolerance must be between 0 and 180 degrees")
     directory = Path(directory)
     audit = audit if audit is not None else audit_bundle(directory)
     entries = {entry.mesh: entry for entry in audit.terrains}
@@ -183,6 +202,7 @@ def inspect_seams(directory, selected=None, audit=None, max_findings=0, include_
     missing_cells = span_x * span_z - covered_cells
     borders = {}
     paint_borders = {}
+    normal_borders = {}
     for tile in tiles:
         for z in range(tile.depth):
             xs = range(tile.width) if z in (0, tile.depth - 1) else (0, tile.width - 1)
@@ -192,6 +212,8 @@ def inspect_seams(directory, selected=None, audit=None, max_findings=0, include_
                 borders.setdefault(key, []).append((tile.object_id, tile.heights[index]))
                 if include_paint:
                     paint_borders.setdefault(key, []).append((tile.object_id, tile.paint[index * 4:index * 4 + 4]))
+                if include_normals:
+                    normal_borders.setdefault(key, []).append((tile.object_id, surface_normal(tile, index)))
     shared = [values for values in borders.values() if len(values) > 1]
     mismatched = [(key, values) for key, values in borders.items()
                   if len(values) > 1 and min(v[1] for v in values) != max(v[1] for v in values)]
@@ -228,4 +250,27 @@ def inspect_seams(directory, selected=None, audit=None, max_findings=0, include_
                 for key, values in sorted(paint_mismatches)[:max_findings]
             ]
             result["paint"]["findings_truncated"] = len(paint_mismatches) > max_findings
+    if include_normals:
+        differences = []
+        maximum = 0.0
+        for key, values in normal_borders.items():
+            if len(values) < 2:
+                continue
+            angle = max(normal_angle(a[1], b[1]) for i, a in enumerate(values) for b in values[i + 1:])
+            maximum = max(maximum, angle)
+            if angle > normal_tolerance:
+                differences.append((key, values, angle))
+        result["normals"] = {
+            "tolerance_degrees": normal_tolerance,
+            "max_angle_degrees": maximum,
+            "mismatched_samples": len(differences),
+            "affected_objects": sorted({obj for _, values, _ in differences for obj, _ in values}),
+        }
+        if max_findings:
+            result["normals"]["findings"] = [
+                {"grid": list(key), "world_xz": [base[a] + key[a] * spacing for a in range(2)],
+                 "angle_degrees": angle}
+                for key, _, angle in sorted(differences)[:max_findings]
+            ]
+            result["normals"]["findings_truncated"] = len(differences) > max_findings
     return result

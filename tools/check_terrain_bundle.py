@@ -13,6 +13,8 @@ def main(argv=None):
     parser.add_argument("bundle", help="Directory containing scene.gana-scene")
     parser.add_argument("--seams", action="store_true", help="Inspect aligned terrain height borders")
     parser.add_argument("--paint", action="store_true", help="Also inspect shared layer weights")
+    parser.add_argument("--normals", action="store_true", help="Estimate tile-local normal differences")
+    parser.add_argument("--normal-tolerance", type=float, default=0.01, help="Allowed normal difference in degrees")
     parser.add_argument("--object", type=int, action="append", help="Terrain object ID for seam inspection")
     parser.add_argument("--require-rectangle", action="store_true", help="Fail if the selected tiles leave gaps")
     parser.add_argument("--max-findings", type=int, default=0, help="Include up to 1000 mismatched sample locations")
@@ -20,11 +22,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 0 <= args.max_findings <= 1000:
         parser.error("--max-findings must be between 0 and 1000")
-    if (args.object or args.require_rectangle or args.max_findings or args.paint) and not args.seams:
-        parser.error("--object, --require-rectangle, --max-findings and --paint require --seams")
+    if (args.object or args.require_rectangle or args.max_findings or args.paint or args.normals) and not args.seams:
+        parser.error("--object, --require-rectangle, --max-findings, --paint and --normals require --seams")
+    if not 0 <= args.normal_tolerance <= 180:
+        parser.error("--normal-tolerance must be between 0 and 180")
     try:
         audit = audit_bundle(args.bundle)
-        seams = inspect_seams(args.bundle, args.object, audit, args.max_findings, args.paint) if args.seams else None
+        seams = (inspect_seams(args.bundle, args.object, audit, args.max_findings, args.paint,
+                               args.normals, args.normal_tolerance) if args.seams else None)
     except (OSError, ValueError, OverflowError) as error:
         print(f"Terrain bundle audit failed: {error}", file=sys.stderr)
         return 2
@@ -50,8 +55,15 @@ def main(argv=None):
                       f"affected objects: {seams['paint']['affected_objects']}")
                 for finding in seams["paint"].get("findings", []):
                     print(f"Paint mismatch at {finding['world_xz']}: {finding['weights']}")
+            if "normals" in seams:
+                normals = seams["normals"]
+                print(f"Normal differences: {normals['mismatched_samples']}, "
+                      f"maximum angle: {normals['max_angle_degrees']:.4f} degrees")
+                for finding in normals.get("findings", []):
+                    print(f"Normal difference at {finding['world_xz']}: {finding['angle_degrees']:.4f} degrees")
     return 1 if seams and (seams["mismatched_samples"] or (args.require_rectangle and seams["missing_cells"])
-                           or seams.get("paint", {}).get("mismatched_samples", 0)) else 0
+                           or seams.get("paint", {}).get("mismatched_samples", 0)
+                           or seams.get("normals", {}).get("mismatched_samples", 0)) else 0
 
 
 if __name__ == "__main__":
