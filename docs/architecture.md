@@ -2604,3 +2604,8 @@ Ordered rendering uploads the union of mesh buffers before entering either
 render pass. Successful uploads remain cached if a later upload fails. Frame
 statistics attribute each new upload to its first pass. The caller can retry
 after resolving a budget or device error.
+
+Retained mesh synchronization validates all requested IDs and source
+collisions before evicting cached buffers. Requested IDs are always included
+in the retained set. Device upload failures can still leave successful
+uploads cached for retry.

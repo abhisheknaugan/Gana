@@ -959,3 +959,6 @@ their buffers across consecutive frames.
 GPU smoke coverage checks that an ordered mesh budget failure occurs before
 render state changes and that a retry reuses the successful upload. Separate
 opaque and transparent meshes also verify per-pass upload accounting.
+
+Retained mesh synchronization tests verify that an invalid request leaves
+existing buffers intact and that requested meshes survive retention.

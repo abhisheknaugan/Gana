@@ -1486,6 +1486,11 @@
             "evidence": "crates/gana_editor/src/tone_map_smoke.rs#mesh_to_hdr_smoke"
           },
           {
+            "name": "Validate retained mesh requests before eviction",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_mesh_cache.rs#retained_sync_validates_before_evicting_and_keeps_requested_ids"
+          },
+          {
             "name": "Production graphics backend",
             "status": "todo"
           }
