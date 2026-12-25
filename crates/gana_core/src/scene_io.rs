@@ -534,7 +534,7 @@ fn account_bundle_terrain(
 /// Save a new directory containing a scene manifest and external terrain documents.
 /// The destination must not exist. The manifest is written after its dependencies.
 pub fn save_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
-    let (manifest, references) = prepare_bundle(scene)?;
+    let (manifest, references, _) = prepare_bundle(scene)?;
     std::fs::create_dir(directory).map_err(|e| e.to_string())?;
     let mut written = Vec::new();
     let result = (|| {
@@ -561,7 +561,25 @@ pub fn save_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
     result
 }
 
-fn prepare_bundle(scene: &Scene) -> Result<(String, std::collections::HashMap<u64, u64>), String> {
+/// Exact bytes written for a new bundle, excluding filesystem overhead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BundleEncodedSize {
+    pub manifest_bytes: usize,
+    pub terrain_bytes: usize,
+}
+
+/// Validate and measure a bundle without writing files.
+pub fn bundle_encoded_size(scene: &Scene) -> Result<BundleEncodedSize, String> {
+    let (manifest, _, terrain_bytes) = prepare_bundle(scene)?;
+    Ok(BundleEncodedSize {
+        manifest_bytes: manifest.len(),
+        terrain_bytes,
+    })
+}
+
+fn prepare_bundle(
+    scene: &Scene,
+) -> Result<(String, std::collections::HashMap<u64, u64>, usize), String> {
     let mut references = std::collections::HashMap::new();
     let mut totals = (0, 0);
     for terrain in &scene.terrains {
@@ -577,6 +595,7 @@ fn prepare_bundle(scene: &Scene) -> Result<(String, std::collections::HashMap<u6
     Ok((
         encode_with_terrain_refs(scene, Some(&references))?,
         references,
+        totals.0,
     ))
 }
 
@@ -590,7 +609,7 @@ pub fn update_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
     }
     // Reject an incomplete or unrelated destination before changing it.
     load_bundle(directory)?;
-    let (manifest, references) = prepare_bundle(scene)?;
+    let (manifest, references, _) = prepare_bundle(scene)?;
     for terrain in &scene.terrains {
         let path = directory.join(terrain_document_name(
             terrain.mesh,
