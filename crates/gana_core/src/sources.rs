@@ -224,6 +224,9 @@ impl Scene {
         if asset.id != old && next.terrains.iter().any(|terrain| terrain.mesh == old) {
             return Err("Cannot replace a generated terrain mesh through source reimport".into());
         }
+        if asset.id != old && next.terrains.iter().any(|terrain| terrain.mesh == asset.id) {
+            return Err("Cannot reimport a model as an existing generated terrain mesh".into());
+        }
         if next
             .asset_sources
             .iter()
@@ -252,6 +255,8 @@ impl Scene {
         next.validate_assets()?;
         next.validate_vegetation_bindings()?;
         next.validate_terrains()?;
+        next.validate_mesh_ray_colliders()?;
+        next.validate_box_colliders()?;
         *self = next;
         Ok(())
     }
@@ -272,6 +277,36 @@ mod tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn reimport_cannot_alias_a_generated_terrain_mesh() {
+        let mut scene = Scene::default();
+        let original = scene.add_asset(triangle(1.)).unwrap();
+        let source = scene.register_source(original, "rock.glb".into()).unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(original),
+            material: None,
+            name: "Rock".into(),
+            transform: Transform::default(),
+        });
+        scene.mesh_ray_colliders.push(1);
+        let field = crate::HeightField::flat(3, 3, 1., 0.).unwrap();
+        let terrain = MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap();
+        scene.add_asset(terrain.clone()).unwrap();
+        scene.terrains.push(crate::TerrainAsset {
+            mesh: terrain.id,
+            field,
+        });
+        let before = scene.clone();
+        assert!(scene
+            .reimport_source(source, terrain, "rock.glb".into())
+            .unwrap_err()
+            .contains("terrain"));
+        assert_eq!(scene, before);
+        scene.validate_mesh_ray_colliders().unwrap();
     }
 
     #[test]

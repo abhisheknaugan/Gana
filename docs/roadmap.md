@@ -734,6 +734,9 @@ Prefab capture rejects overlapping nested links unless the caller explicitly
 chooses flattened capture. Applying an instance rejects external children to
 avoid silently omitting them. Sync previews report changed properties and
 locally preserved overrides for existing members. Nested links are still unsupported.
+Prefab property comparisons now index scene components once per operation.
+Model reimport rejects collisions with generated terrain mesh identities and
+validates collider compatibility before replacing scene data.
 Prefab sync can be previewed without changing the scene, including conflict checks.
 Prefab audio emitters and reverb zones now survive capture, placement and linked
 sync. Audio component overrides are preserved or reverted independently, and

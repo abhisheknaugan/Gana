@@ -2516,6 +2516,9 @@ Applying a linked instance rejects external children because the prefab format
 cannot represent them as structural overrides. The read-only sync preview uses
 the same validated sync path and reports changed or locally preserved properties
 for existing members. Nested link persistence and structural overrides remain open.
+Prefab operations index component hashes for batch comparisons. Source reimport
+rejects a replacement that aliases a generated terrain mesh and validates
+colliders before committing the updated scene.
 
 The world terrain cache can reuse a verified document from another cached cell
 when mesh ID, document fingerprint and serialized size all match the receiving
