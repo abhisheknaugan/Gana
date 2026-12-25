@@ -828,8 +828,9 @@ world-space brushes across aligned tiles. Tests compare all four brush modes
 with a single heightfield and check atomic repair. The new headless seam
 command has a passing integration test on Windows. Aligned terrain groups can
 calculate shared-border normals and apply them to runtime chunk rendering
-through explicit configuration. Automatic group discovery and editor controls
-remain open.
+through explicit configuration. Connected groups can be discovered from a
+selection and checked for matching heights before activation. The headless
+groups command reports connectivity and mismatches. Editor controls remain open.
 
 Synchronized paint and paint seam repair have Rust tests and headless commands.
 Workspace tests and strict Clippy passed on Windows. Offline weight-seam checks

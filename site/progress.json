@@ -2515,11 +2515,23 @@
             },
             {
               "name": "Validate headless seam editing on the Windows toolchain",
-              "status": "todo"
+              "status": "done",
+              "evidence": "crates/gana_runtime/tests/terrain_seams_cli.rs#terrain_seams_cli_repairs_and_sculpts_without_overwriting_inputs"
             },
             {
               "name": "Match terrain normals across independently generated tile borders",
-              "status": "todo"
+              "status": "done",
+              "evidence": "crates/gana_core/src/terrain_seam_normals.rs#shared_corner_normals_include_both_axes"
+            },
+            {
+              "name": "Discover connected terrain seam groups",
+              "status": "done",
+              "evidence": "crates/gana_core/src/terrain_seams.rs#discovers_connected_tiles_including_corners_and_omits_isolated_tiles"
+            },
+            {
+              "name": "Validate discovered groups before enabling runtime normals",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/scene_terrain.rs#discovered_groups_are_enabled_atomically"
             },
           {
             "name": "Raise and lower terrain with radial brushes",
@@ -2558,7 +2570,8 @@
             },
             {
               "name": "Verify synchronized Rust paint and seam repair on the toolchain",
-              "status": "todo"
+              "status": "done",
+              "evidence": "crates/gana_runtime/tests/terrain_seams_cli.rs#terrain_seams_cli_repairs_and_sculpts_without_overwriting_inputs"
             },
           {
             "name": "Blend four terrain color layers with normalized weights",

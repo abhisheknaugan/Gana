@@ -226,6 +226,11 @@ The `normals` command exports shared-border gradients as CSV for inspection.
 Heights must already match. The CSV path must be new. Exporting does not modify
 the input bundle or enable runtime seam groups automatically.
 
+Use `gana_terrain_seams groups INPUT [OBJECT_ID ...]` to list connected
+tiles and their height mismatch counts. Edge and corner contacts connect
+tiles. Isolated tiles are omitted. The selected tiles must share a sample
+grid and spacing. The command leaves the input unchanged.
+
 ## Terrain normal and regression checks
 
 Estimate differences between tile-local heightfield normals at shared samples:

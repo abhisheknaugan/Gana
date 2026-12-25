@@ -2382,5 +2382,8 @@ For aligned terrain objects with matching border heights,
 the border. `SceneTerrain::set_seam_groups` opts the runtime renderer into
 this behavior for explicit groups. Changed objects or invalidated heightfields
 refresh the normals and rebuild render caches. These normals are transient
-and do not change scene asset IDs. Automatic group discovery and editor
-controls remain open.
+and do not change scene asset IDs. `Scene::terrain_seam_groups` discovers
+connected edges and corners within a supplied selection, omitting isolated
+tiles. `SceneTerrain::discover_seam_groups` validates matching heights before
+enabling the groups. Discovery must be called again after changing the
+selection or layout. Editor controls remain open.

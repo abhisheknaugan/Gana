@@ -91,6 +91,7 @@ cargo run -p gana_runtime --bin gana_terrain_seams -- paint-check painted_bundle
 cargo run -p gana_runtime --bin gana_terrain_seams -- normals painted_bundle normals.csv 1 2</code></pre>
 <p>Paint requires the same layer maps and tiling across the selection. Layer indices range from 0 to 3. Each output directory must be new. The offline checker can inspect weight seams and layer compatibility with <code>--seams --paint</code>. It does not validate rendered appearance.</p>
 <p>The <code>normals</code> command exports shared-border gradients as CSV for inspection. Heights must already match. The CSV path must be new. Exporting does not modify the input bundle or enable runtime seam groups automatically.</p>
+<p>Use <code>gana_terrain_seams groups INPUT [OBJECT_ID ...]</code> to list connected tiles and their height mismatch counts. Edge and corner contacts connect tiles. Isolated tiles are omitted. The selected tiles must share a sample grid and spacing. The command leaves the input unchanged.</p>
 <h2 id="terrain-normal-and-regression-checks">Terrain normal and regression checks</h2>
 <p>Estimate differences between tile-local heightfield normals at shared samples:</p>
 <pre><code>python tools/check_terrain_bundle.py bundle --seams --normals --normal-tolerance 1 --max-findings 20
