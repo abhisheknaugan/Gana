@@ -290,7 +290,7 @@ impl StreamedWorld {
             return Err("World changes exceed the memory budget".into());
         }
         let changes = Some(Arc::new(changes));
-        let loader = Self::make_loader(
+        let (loader, terrain_cache_stats) = Self::make_loader(
             &self.store,
             &self.catalog,
             changes.clone(),
@@ -299,6 +299,7 @@ impl StreamedWorld {
         )?;
         // A dropped loader cannot deliver results to the replacement channel.
         self.loader = loader;
+        self.terrain_cache_stats = terrain_cache_stats;
         let cancelled = self
             .streamer
             .cancel_pending()

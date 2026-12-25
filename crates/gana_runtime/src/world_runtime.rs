@@ -4,8 +4,12 @@ use crate::{
 };
 use gana_core::{CellCoord, Scene, WorldCellCatalog};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+type TerrainCacheStatsHandle = Arc<Mutex<crate::WorldTerrainCacheStats>>;
+type WorldCellLoader = WorldLoader<(Scene, u64)>;
+type LoaderWithCacheStats = (WorldCellLoader, Option<TerrainCacheStatsHandle>);
 
 #[path = "world_change_apply.rs"]
 mod change_apply;
@@ -100,6 +104,14 @@ pub struct WorldBudgetExclusion {
     pub estimated_available: Option<u64>,
 }
 
+/// Optional independent limits for streamed worlds. None leaves a limit unset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorldStreamOptions {
+    pub serialized_cell_bytes: Option<u64>,
+    pub estimated_cell_bytes: Option<u64>,
+    pub terrain_cache_bytes: Option<u64>,
+}
+
 /// Owns the active cell scenes and installs only results with current stream tickets.
 pub struct StreamedWorld {
     global: Scene,
@@ -111,6 +123,7 @@ pub struct StreamedWorld {
     byte_budget: Option<u64>,
     memory_budget: Option<u64>,
     terrain_cache_budget: Option<u64>,
+    terrain_cache_stats: Option<TerrainCacheStatsHandle>,
     file_sizes: BTreeMap<CellCoord, u64>,
     memory_sizes: BTreeMap<CellCoord, u64>,
     resident_sizes: BTreeMap<CellCoord, u64>,
@@ -126,6 +139,32 @@ pub struct StreamedWorld {
 }
 
 impl StreamedWorld {
+    /// Combine cell budgets, terrain caching and persistent changes.
+    pub fn with_options(
+        bundle: WorldBundle,
+        config: StreamConfig,
+        options: WorldStreamOptions,
+        changes: Option<crate::WorldChanges>,
+    ) -> Result<Self, String> {
+        if [
+            options.serialized_cell_bytes,
+            options.estimated_cell_bytes,
+            options.terrain_cache_bytes,
+        ]
+        .contains(&Some(0))
+        {
+            return Err("World budgets must be positive".into());
+        }
+        Self::with_budget(
+            bundle,
+            config,
+            options.serialized_cell_bytes,
+            options.estimated_cell_bytes,
+            changes,
+            options.terrain_cache_bytes,
+        )
+    }
+
     pub fn new(bundle: WorldBundle, config: StreamConfig) -> Result<Self, String> {
         Self::with_budget(bundle, config, None, None, None, None)
     }
@@ -211,7 +250,7 @@ impl StreamedWorld {
         let streamer = WorldStreamer::for_catalog(&bundle.catalog, config)?;
         let store = bundle.store;
         let changes = changes.map(Arc::new);
-        let loader = Self::make_loader(
+        let (loader, terrain_cache_stats) = Self::make_loader(
             &store,
             &bundle.catalog,
             changes.clone(),
@@ -228,6 +267,7 @@ impl StreamedWorld {
             byte_budget,
             memory_budget,
             terrain_cache_budget: terrain_cache,
+            terrain_cache_stats,
             file_sizes: BTreeMap::new(),
             memory_sizes: BTreeMap::new(),
             resident_sizes: BTreeMap::new(),
@@ -249,15 +289,25 @@ impl StreamedWorld {
         changes: Option<Arc<crate::WorldChanges>>,
         capacity: usize,
         terrain_cache: Option<u64>,
-    ) -> Result<WorldLoader<(Scene, u64)>, String> {
+    ) -> Result<LoaderWithCacheStats, String> {
         let store = store.clone();
         let catalog = catalog.clone();
         let mut terrain_cache = terrain_cache
             .map(crate::WorldTerrainCache::new)
             .transpose()?;
-        WorldLoader::new_cancellable(capacity, move |request, cancelled| {
+        let stats = terrain_cache
+            .as_ref()
+            .map(|cache| Arc::new(Mutex::new(cache.stats())));
+        let worker_stats = stats.clone();
+        let loader = WorldLoader::new_cancellable(capacity, move |request, cancelled| {
             let (mut scene, size) = if let Some(cache) = &mut terrain_cache {
-                cache.load(&store, request.cell, cancelled)?
+                let result = cache.load(&store, request.cell, cancelled);
+                if let Some(stats) = &worker_stats {
+                    if let Ok(mut snapshot) = stats.lock() {
+                        *snapshot = cache.stats();
+                    }
+                }
+                result?
             } else {
                 store.load_with_size_cancellable(request.cell, cancelled)?
             };
@@ -283,7 +333,18 @@ impl StreamedWorld {
                 changes.apply_to_cell(&catalog, request.cell, &mut scene)?;
             }
             Ok((scene, size))
-        })
+        })?;
+        Ok((loader, stats))
+    }
+
+    /// Latest worker cache counters, when terrain caching is enabled.
+    /// Replacing persistent changes starts a new worker and resets the counters.
+    pub fn terrain_cache_stats(&self) -> Option<crate::WorldTerrainCacheStats> {
+        self.terrain_cache_stats
+            .as_ref()?
+            .lock()
+            .ok()
+            .map(|stats| *stats)
     }
 
     pub fn global(&self) -> &Scene {

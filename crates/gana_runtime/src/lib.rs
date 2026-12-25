@@ -342,7 +342,9 @@ pub use world_layer_history::WorldLayerHistory;
 pub use world_layer_validation::{PreparedWorldLayers, WorldLayerValidation};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
 pub use world_patch_validation::{PreparedWorldPatch, WorldPatchValidation};
-pub use world_runtime::{StreamedWorld, WorldBudgetExclusion, WorldDiagnostics, WorldUpdate};
+pub use world_runtime::{
+    StreamedWorld, WorldBudgetExclusion, WorldDiagnostics, WorldStreamOptions, WorldUpdate,
+};
 pub use world_store::{WorldBundle, WorldCellStore};
 pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, WorldStreamer};
 pub use world_stream_metrics::WorldStreamMetrics;

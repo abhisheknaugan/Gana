@@ -481,6 +481,55 @@ mod tests {
             assert!(!cached.cells().contains_key(&cell));
         }
         cached.shutdown().unwrap();
+        let options = crate::WorldStreamOptions {
+            serialized_cell_bytes: Some(size),
+            estimated_cell_bytes: Some(u64::MAX),
+            terrain_cache_bytes: Some(size),
+        };
+        assert!(StreamedWorld::with_options(
+            WorldBundle::open(&root).unwrap(),
+            config,
+            crate::WorldStreamOptions {
+                terrain_cache_bytes: Some(0),
+                ..options
+            },
+            None,
+        )
+        .is_err());
+        let mut combined = StreamedWorld::with_options(
+            WorldBundle::open(&root).unwrap(),
+            config,
+            options,
+            Some(crate::WorldChanges::default()),
+        )
+        .unwrap();
+        combined
+            .replace_changes(crate::WorldChanges::default())
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let update = combined.update([1., 1.]).unwrap();
+            assert!(update.failed.is_empty());
+            if combined.cells().contains_key(&cell) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(combined.terrain_cache_stats().unwrap().documents_read, 1);
+        combined.update([1000., 1000.]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let update = combined.update([1., 1.]).unwrap();
+            assert!(update.failed.is_empty());
+            if combined.cells().contains_key(&cell) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(combined.terrain_cache_stats().unwrap().reused_documents, 1);
+        combined.shutdown().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 
