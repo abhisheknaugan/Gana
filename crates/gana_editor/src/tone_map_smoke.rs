@@ -865,11 +865,17 @@ unsafe fn mesh_to_hdr_smoke(
         )?
         .with_textures(
             vec![[0., 0.]; 6],
-            vec![Texture::new(4, 4, [255, 255, 255, 255].repeat(16))?],
+            vec![
+                Texture::new(4, 4, [255, 255, 255, 255].repeat(16))?,
+                Texture::new(2, 2, [255, 255, 255, 255].repeat(4))?,
+            ],
             vec![None, None],
         )?
         .with_surface_textures(vec![
-            SurfaceTextures::default(),
+            SurfaceTextures {
+                emissive: Some(1),
+                ..Default::default()
+            },
             SurfaceTextures {
                 emissive: Some(0),
                 ..Default::default()
@@ -1024,6 +1030,7 @@ unsafe fn mesh_to_hdr_smoke(
         gana_runtime::GlWorldMipStreaming {
             textures: &mut world_stream,
             projection: &mut world_projection,
+            sources: None,
             limits: gana_runtime::GlWorldMipLimits {
                 viewport: [0, height as u32],
                 max_triangles: 4096,
@@ -1038,6 +1045,73 @@ unsafe fn mesh_to_hdr_smoke(
     {
         return Err("Invalid world viewport was not rejected before rendering".into());
     }
+    let failed_calls = std::cell::Cell::new(0);
+    let mut failed_source = |_: gana_runtime::SurfaceTextureKey, image: &Texture| {
+        failed_calls.set(failed_calls.get() + 1);
+        if failed_calls.get() == 2 {
+            Err("Injected world source failure".to_string())
+        } else {
+            Ok(std::sync::Arc::new(image.clone())
+                as std::sync::Arc<dyn gana_core::TextureMipSource>)
+        }
+    };
+    let source_failure = renderer.render_world_ordered_projected(
+        &terrain_scene,
+        &mut terrain,
+        gana_runtime::GlOrderedWorldView {
+            terrain: terrain_view,
+            forward: [0., 0., 1.],
+            material: &terrain_frame,
+        },
+        gana_runtime::GlWorldMipStreaming {
+            textures: &mut world_stream,
+            projection: &mut world_projection,
+            sources: Some(&mut failed_source),
+            limits: gana_runtime::GlWorldMipLimits {
+                viewport: [width as u32, height as u32],
+                max_triangles: 4096,
+                max_uploads: 64,
+                max_upload_bytes: 1024 * 1024,
+            },
+        },
+        &material_program,
+        |_| Err("Unexpected render state change".into()),
+    );
+    if !matches!(source_failure, Err(ref error) if error == "Injected world source failure")
+        || failed_calls.get() != 2
+    {
+        return Err("World source failure was not propagated before rendering".into());
+    }
+    let source_calls = std::cell::Cell::new(0);
+    let mut resolve_source = |_: gana_runtime::SurfaceTextureKey, image: &Texture| {
+        source_calls.set(source_calls.get() + 1);
+        Ok(std::sync::Arc::new(image.clone()) as std::sync::Arc<dyn gana_core::TextureMipSource>)
+    };
+    let deferred = renderer.render_world_ordered_projected(
+        &terrain_scene,
+        &mut terrain,
+        gana_runtime::GlOrderedWorldView {
+            terrain: terrain_view,
+            forward: [0., 0., 1.],
+            material: &terrain_frame,
+        },
+        gana_runtime::GlWorldMipStreaming {
+            textures: &mut world_stream,
+            projection: &mut world_projection,
+            sources: Some(&mut resolve_source),
+            limits: gana_runtime::GlWorldMipLimits {
+                viewport: [width as u32, height as u32],
+                max_triangles: 4096,
+                max_uploads: 0,
+                max_upload_bytes: 1024 * 1024,
+            },
+        },
+        &material_program,
+        |_| Err("Unexpected render state change".into()),
+    );
+    if !matches!(deferred, Err(ref error) if error.starts_with("World mip uploads are not ready")) {
+        return Err("Incomplete mip uploads were not deferred before drawing".into());
+    }
     let ((world_opaque, world_transparent), _, uploads) = renderer.render_world_ordered_projected(
         &terrain_scene,
         &mut terrain,
@@ -1049,6 +1123,7 @@ unsafe fn mesh_to_hdr_smoke(
         gana_runtime::GlWorldMipStreaming {
             textures: &mut world_stream,
             projection: &mut world_projection,
+            sources: Some(&mut resolve_source),
             limits: gana_runtime::GlWorldMipLimits {
                 viewport: [width as u32, height as u32],
                 max_triangles: 4096,
@@ -1078,6 +1153,7 @@ unsafe fn mesh_to_hdr_smoke(
     if world_opaque.draws.draw_calls == 0
         || world_transparent.draws.draw_calls == 0
         || uploads.uploads == 0
+        || source_calls.get() != 1
         || world_pixel != ordered_pixel
     {
         return Err(format!(
@@ -1203,7 +1279,7 @@ unsafe fn mesh_to_hdr_smoke(
         return Err("Runtime scene renderer did not release its GPU resources".into());
     }
     let removed_textures = textures.retain_scene(&Scene::default())?;
-    if removed_textures != 3 || textures.bytes() != 0 || !textures.is_empty() {
+    if removed_textures != 4 || textures.bytes() != 0 || !textures.is_empty() {
         return Err(format!(
             "Runtime scene texture cache did not release unused images: removed {removed_textures}, bytes {}, entries {}",
             textures.bytes(),
