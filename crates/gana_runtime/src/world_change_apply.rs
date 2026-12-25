@@ -295,7 +295,7 @@ impl StreamedWorld {
             &self.catalog,
             changes.clone(),
             self.config.max_in_flight,
-            self.terrain_cache_budget,
+            self.terrain_cache_budget.clone(),
         )?;
         // A dropped loader cannot deliver results to the replacement channel.
         self.loader = loader;

@@ -480,6 +480,25 @@ mod tests {
             cached.update([1000., 1000.]).unwrap();
             assert!(!cached.cells().contains_key(&cell));
         }
+        assert!(cached.set_terrain_cache_budget(0).is_err());
+        cached.set_terrain_cache_budget(1).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !cached.cells().contains_key(&cell) {
+            assert!(cached.update([1., 1.]).unwrap().failed.is_empty());
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(cached.terrain_cache_stats().unwrap().resident_cells, 0);
+        assert_eq!(cached.terrain_cache_stats().unwrap().budget_bytes, 1);
+        cached.update([1000., 1000.]).unwrap();
+        cached.set_terrain_cache_budget(size).unwrap();
+        while !cached.cells().contains_key(&cell) {
+            assert!(cached.update([1., 1.]).unwrap().failed.is_empty());
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(cached.terrain_cache_stats().unwrap().resident_cells, 1);
+        assert_eq!(cached.terrain_cache_stats().unwrap().budget_bytes, size);
         cached.shutdown().unwrap();
         let options = crate::WorldStreamOptions {
             serialized_cell_bytes: Some(size),
