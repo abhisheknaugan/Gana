@@ -260,3 +260,26 @@ Optional `objects` selects terrain object IDs when `seams` is enabled.
 The suite exits with status 1 for failed checks and 2 for invalid configuration.
 The single-bundle checker exits with status 1 for mismatched seams or a
 requested rectangle with gaps, and 2 for invalid input.
+
+## Repeatable terrain fixtures
+
+Generate a new local corpus of ridge, basin, saddle and stepped binary PGM
+heightmaps, then verify the files and regenerate their hashes from the seed:
+
+```text
+python tools/generate_terrain_corpus.py new_corpus --width 513 --depth 513 --tile-side 257 --seed 42
+python tools/verify_terrain_corpus.py new_corpus --recompute
+python tools/inspect_terrain_heightmap.py new_corpus/ridge.pgm --tile-side 257 --require-budget
+```
+
+The generator writes only to a new directory and records settings and SHA-256
+hashes in `terrain-corpus.json`. Use `--dry-run` to inspect the plan first.
+The single-file generator also accepts 8-bit output and custom spacing and
+height ranges. Large maps may fit the PGM format while exceeding the scene
+bundle's sample budget. The plan and inspector report this separately.
+
+The inspector reports the largest adjacent height step across planned tile
+boundaries. It does not predict a seam mismatch because adjacent samples can
+legitimately differ. Corpus verification checks hashes and metadata, with
+`--recompute` additionally checking deterministic generation. These checks
+do not exercise the Rust importer or renderer.

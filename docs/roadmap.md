@@ -828,3 +828,8 @@ Read-only Python checks can audit terrain document fingerprints, report seam
 locations and coverage gaps, compare terrain revisions and placements, and
 run declared bundle checks against byte budgets. Full mesh validation and
 runtime acceptance still require the engine.
+
+Deterministic PGM fixture generation now covers ridge, basin, saddle and
+stepped maps. Offline verification checks corpus hashes, sampling metadata
+and optional regeneration from the seed. Importing those fixtures through
+the engine remains a separate acceptance step.
