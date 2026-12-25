@@ -3,7 +3,7 @@ use crate::{RenderBatch, RenderBatcher, RenderInstance, ViewFrustum};
 use gana_core::{
     Affine, HeightField, Material, Scene, TerrainLodView, TerrainRenderCache, TerrainSeamNormals,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 struct TerrainInstance {
     mesh: u64,
@@ -59,6 +59,7 @@ pub struct SceneTerrain {
     cells: usize,
     instances: BTreeMap<u64, TerrainInstance>,
     seam_groups: Vec<Vec<u64>>,
+    seam_indices: Vec<usize>,
     seam_signature: Option<SeamSignature>,
     seam_normals: TerrainSeamNormals,
 }
@@ -88,6 +89,7 @@ impl SceneTerrain {
             cells,
             instances: BTreeMap::new(),
             seam_groups: Vec::new(),
+            seam_indices: Vec::new(),
             seam_signature: None,
             seam_normals: TerrainSeamNormals::new(),
         })
@@ -103,6 +105,7 @@ impl SceneTerrain {
             }
         }
         self.seam_groups = groups;
+        self.seam_indices.clear();
         self.seam_signature = None;
         Ok(())
     }
@@ -126,13 +129,40 @@ impl SceneTerrain {
     }
 
     fn refresh_seam_normals(&mut self, scene: &Scene) -> Result<bool, String> {
-        let mut signature = Vec::new();
-        for &id in self.seam_groups.iter().flatten() {
-            let object = scene
-                .objects
+        // Reuse object indices while IDs remain in place. Reordering or removal
+        // triggers a single scene scan, preserving the first matching index.
+        let ids: Vec<_> = self.seam_groups.iter().flatten().copied().collect();
+        if self.seam_indices.len() != ids.len()
+            || self.seam_indices.iter().zip(&ids).any(|(&index, &id)| {
+                scene
+                    .objects
+                    .get(index)
+                    .is_none_or(|object| object.id != id)
+            })
+        {
+            let wanted: HashSet<_> = ids.iter().copied().collect();
+            let mut indices = HashMap::with_capacity(wanted.len());
+            for (index, object) in scene.objects.iter().enumerate() {
+                if wanted.contains(&object.id) {
+                    indices.entry(object.id).or_insert(index);
+                    if indices.len() == wanted.len() {
+                        break;
+                    }
+                }
+            }
+            self.seam_indices = ids
                 .iter()
-                .find(|o| o.id == id)
-                .ok_or("Missing terrain seam object")?;
+                .map(|id| {
+                    indices
+                        .get(id)
+                        .copied()
+                        .ok_or("Missing terrain seam object")
+                })
+                .collect::<Result<_, _>>()?;
+        }
+        let mut signature = Vec::new();
+        for (&id, &index) in ids.iter().zip(&self.seam_indices) {
+            let object = &scene.objects[index];
             let t = &object.transform;
             let components = [t.position, t.rotation, t.scale];
             let bits = std::array::from_fn(|i| components[i / 3][i % 3].to_bits());
@@ -509,6 +539,68 @@ mod tests {
             .unwrap();
         assert!(terrain.discover_seam_groups(&scene, &ids).is_err());
         assert_eq!(terrain.seam_groups, vec![ids]);
+    }
+
+    #[test]
+    fn seam_refresh_resolves_ids_after_scene_reordering() {
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend([0; 15]);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.discover_seam_groups(&scene, &ids).unwrap();
+        assert!(terrain.refresh_seam_normals(&scene).unwrap());
+        let expected = terrain.seam_normals.clone();
+        scene.objects.reverse();
+        assert!(!terrain.refresh_seam_normals(&scene).unwrap());
+        let removed = scene.objects.pop().unwrap();
+        assert!(terrain.refresh_seam_normals(&scene).is_err());
+        scene.objects.push(removed);
+        assert!(!terrain.refresh_seam_normals(&scene).unwrap());
+        assert_eq!(terrain.seam_normals, expected);
+    }
+
+    #[test]
+    #[ignore = "synthetic terrain lookup benchmark"]
+    fn benchmark_seam_signature_with_many_unrelated_objects() {
+        use std::{hint::black_box, time::Instant};
+        let mut bytes = b"P5\n17 17\n255\n".to_vec();
+        bytes.extend([0; 289]);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut unrelated = scene.objects[0].clone();
+        unrelated.mesh = None;
+        let others: Vec<_> = (10_000..30_000)
+            .map(|id| {
+                let mut object = unrelated.clone();
+                object.id = id;
+                object
+            })
+            .collect();
+        scene.objects.splice(0..0, others);
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.set_seam_groups(vec![ids.clone()]).unwrap();
+        terrain.refresh_seam_normals(&scene).unwrap();
+        let start = Instant::now();
+        for _ in 0..20 {
+            for id in &ids {
+                black_box(scene.objects.iter().find(|o| o.id == *id).unwrap());
+            }
+        }
+        let linear = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..20 {
+            assert!(!black_box(terrain.refresh_seam_normals(&scene).unwrap()));
+        }
+        eprintln!(
+            "{} terrain IDs among {} objects: repeated lookup {:?}, full indexed signature {:?}",
+            ids.len(),
+            scene.objects.len(),
+            linear,
+            start.elapsed()
+        );
     }
 
     #[test]
