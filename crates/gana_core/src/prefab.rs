@@ -31,6 +31,43 @@ pub struct PrefabSyncPreview {
     pub reparented: Vec<u64>,
     pub removed: Vec<u64>,
     pub preserved_overrides: usize,
+    /// Property changes on existing members, in template and property order.
+    pub properties: Vec<PrefabPropertyPreview>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrefabProperty {
+    Name,
+    Transform,
+    Mesh,
+    Material,
+    BoxCollider,
+    Particles,
+    AudioEmitter,
+    AudioZone,
+    MeshRayCollider,
+}
+
+impl PrefabProperty {
+    const ALL: [Self; 9] = [
+        Self::Name,
+        Self::Transform,
+        Self::Mesh,
+        Self::Material,
+        Self::BoxCollider,
+        Self::Particles,
+        Self::AudioEmitter,
+        Self::AudioZone,
+        Self::MeshRayCollider,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrefabPropertyPreview {
+    pub template: u64,
+    pub property: PrefabProperty,
+    /// True when a local override prevents the source value from being applied.
+    pub preserved: bool,
 }
 
 fn hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
@@ -331,6 +368,18 @@ impl Prefab {
     /// Capture a hierarchy with its root at the origin. Child transforms remain local.
     pub fn from_scene(scene: &Scene, root: u64) -> Result<Self, String> {
         let indices = scene.subtree(root)?;
+        let objects: HashSet<_> = indices.iter().map(|&i| scene.objects[i].id).collect();
+        if scene.prefab_links.iter().any(|link| {
+            link.members.iter().any(|m| objects.contains(&m.object))
+                && (link.root != root || link.members.iter().any(|m| !objects.contains(&m.object)))
+        }) {
+            return Err("Nested prefab links cannot be captured yet -- explicitly flatten the hierarchy first".into());
+        }
+        Self::from_scene_flattened(scene, root)
+    }
+    /// Capture current values as independent objects, discarding any included links.
+    pub fn from_scene_flattened(scene: &Scene, root: u64) -> Result<Self, String> {
+        let indices = scene.subtree(root)?;
         let mut result = Scene::default();
         let mut meshes = HashSet::new();
         let mut clips = HashSet::new();
@@ -571,6 +620,33 @@ impl Prefab {
         preview.removed.sort_unstable();
         let mut next = scene.clone();
         preview.preserved_overrides = self.sync_linked(&mut next, root, revert)?;
+        let old_objects: HashMap<_, _> = scene.objects.iter().map(|o| (o.id, o)).collect();
+        let new_objects: HashMap<_, _> = next.objects.iter().map(|o| (o.id, o)).collect();
+        let mut members = link.members.iter().collect::<Vec<_>>();
+        members.sort_by_key(|m| m.template);
+        for member in members {
+            let (Some(before), Some(after)) = (
+                old_objects.get(&member.object),
+                new_objects.get(&member.object),
+            ) else {
+                continue;
+            };
+            let current = scene_hashes(before, scene);
+            let result = scene_hashes(after, &next);
+            for (index, property) in PrefabProperty::ALL.into_iter().enumerate() {
+                if member.object == root && index == 1 {
+                    continue;
+                }
+                let preserved = !revert && current[index] != member.baseline[index];
+                if preserved || current[index] != result[index] {
+                    preview.properties.push(PrefabPropertyPreview {
+                        template: member.template,
+                        property,
+                        preserved,
+                    });
+                }
+            }
+        }
         Ok(preview)
     }
     /// Update unchanged properties from the file. Revert also replaces local overrides.
@@ -958,6 +1034,16 @@ impl Prefab {
             .iter()
             .map(|m| (m.template, m.object))
             .collect();
+        let owned: HashSet<_> = link.members.iter().map(|m| m.object).collect();
+        if scene
+            .objects
+            .iter()
+            .any(|o| !owned.contains(&o.id) && o.parent.is_some_and(|p| owned.contains(&p)))
+        {
+            return Err(
+                "Prefab instance has external children -- detach them before applying".into(),
+            );
+        }
         let objects: HashMap<_, _> = scene.objects.iter().map(|o| (o.id, o)).collect();
         let mut captured = scene.clone();
         captured.prefab_links.clear();
@@ -1062,6 +1148,106 @@ mod tests {
                 ..Transform::default()
             },
         }
+    }
+    #[test]
+    fn capture_requires_explicit_flattening_for_nested_links() {
+        let source = Scene {
+            objects: vec![object(1, None, 0.), object(2, Some(1), 1.)],
+            ..Scene::default()
+        };
+        let prefab = Prefab::from_scene(&source, 1).unwrap();
+        let mut scene = Scene {
+            objects: vec![object(10, None, 0.)],
+            ..Scene::default()
+        };
+        let nested = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "nested.prefab".into())
+            .unwrap();
+        scene
+            .objects
+            .iter_mut()
+            .find(|o| o.id == nested)
+            .unwrap()
+            .parent = Some(10);
+        assert!(Prefab::from_scene(&scene, 10)
+            .unwrap_err()
+            .contains("Nested prefab"));
+        let flat = Prefab::from_scene_flattened(&scene, 10).unwrap();
+        let decoded = Prefab::decode(&flat.encode().unwrap()).unwrap();
+        let mut destination = Scene::default();
+        decoded
+            .instantiate(&mut destination, Transform::default())
+            .unwrap();
+        assert_eq!(destination.objects.len(), 3);
+        assert!(destination.prefab_links.is_empty());
+        assert_eq!(scene.prefab_links.len(), 1);
+    }
+
+    #[test]
+    fn preview_reports_updates_overrides_and_reverts_without_mutation() {
+        let mut source = Scene {
+            objects: vec![object(1, None, 0.), object(2, Some(1), 1.)],
+            ..Scene::default()
+        };
+        let prefab = Prefab::from_scene(&source, 1).unwrap();
+        let mut scene = Scene::default();
+        let root = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "a.prefab".into())
+            .unwrap();
+        let child = scene.prefab_links[0].members[1].object;
+        scene
+            .objects
+            .iter_mut()
+            .find(|o| o.id == child)
+            .unwrap()
+            .name = "Local".into();
+        source.objects[1].name = "Source".into();
+        source.objects[1].transform.position[0] = 3.;
+        let updated = Prefab::from_scene(&source, 1).unwrap();
+        let before = scene.clone();
+        let preview = updated.preview_linked_sync(&scene, root, false).unwrap();
+        assert_eq!(
+            preview.properties,
+            vec![
+                PrefabPropertyPreview {
+                    template: 2,
+                    property: PrefabProperty::Name,
+                    preserved: true
+                },
+                PrefabPropertyPreview {
+                    template: 2,
+                    property: PrefabProperty::Transform,
+                    preserved: false
+                },
+            ]
+        );
+        assert_eq!(preview.preserved_overrides, 1);
+        let revert = updated.preview_linked_sync(&scene, root, true).unwrap();
+        assert_eq!(revert.properties.len(), 2);
+        assert!(revert.properties.iter().all(|p| !p.preserved));
+        assert_eq!(scene, before);
+    }
+
+    #[test]
+    fn applying_does_not_silently_discard_external_children() {
+        let source = Scene {
+            objects: vec![object(1, None, 0.)],
+            ..Scene::default()
+        };
+        let prefab = Prefab::from_scene(&source, 1).unwrap();
+        let mut scene = Scene::default();
+        let root = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "a.prefab".into())
+            .unwrap();
+        scene.objects.push(object(99, Some(root), 1.));
+        let before = scene.clone();
+        assert!(prefab
+            .apply_linked(&scene, root)
+            .unwrap_err()
+            .contains("external children"));
+        assert_eq!(scene, before);
+        scene.objects.pop();
+        assert!(prefab.apply_linked(&scene, root).is_ok());
     }
     #[test]
     fn terrain_prefabs_preserve_editable_fields_through_sync_and_save() {

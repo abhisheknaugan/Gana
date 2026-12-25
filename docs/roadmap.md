@@ -730,6 +730,10 @@ Linked prefab sync adds children and reparents members without replacing IDs.
 Conflicting local transforms require explicit resolution. Unreferenced members
 can be removed when local overrides permit it. External references block removal.
 Nested prefab links remain open.
+Prefab capture rejects overlapping nested links unless the caller explicitly
+chooses flattened capture. Applying an instance rejects external children to
+avoid silently omitting them. Sync previews report changed properties and
+locally preserved overrides for existing members. Nested links are still unsupported.
 Prefab sync can be previewed without changing the scene, including conflict checks.
 Prefab audio emitters and reverb zones now survive capture, placement and linked
 sync. Audio component overrides are preserved or reverted independently, and

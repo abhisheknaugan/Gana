@@ -2510,6 +2510,13 @@ Cache replacement keeps the previous verified snapshot until the new scene
 finishes validation. Cancelled or failed loads preserve the previous entry and
 its LRU position. Cloned terrain fields share their backing storage.
 
+Prefab capture rejects overlapping nested links. Callers can explicitly capture
+flattened values with `from_scene_flattened` when independent copies are intended.
+Applying a linked instance rejects external children because the prefab format
+cannot represent them as structural overrides. The read-only sync preview uses
+the same validated sync path and reports changed or locally preserved properties
+for existing members. Nested link persistence and structural overrides remain open.
+
 The world terrain cache can reuse a verified document from another cached cell
 when mesh ID, document fingerprint and serialized size all match the receiving
 snapshot. This shares decoded field storage across cells. Serialized admission
