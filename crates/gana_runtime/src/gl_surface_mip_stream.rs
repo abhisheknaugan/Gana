@@ -250,6 +250,12 @@ impl GlSurfaceMipStream {
     pub fn pending_uploads(&self) -> usize {
         self.pending.len()
     }
+
+    /// Exact CPU mip demand for the current frame. GPU uploads may still be
+    /// queued even when a level is CPU-resident.
+    pub fn demand(&self) -> crate::TextureMipDemand {
+        self.stream.demand()
+    }
     pub fn gpu_bytes(&self) -> usize {
         self.device.bytes()
     }

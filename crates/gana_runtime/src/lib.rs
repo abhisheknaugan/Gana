@@ -323,7 +323,7 @@ pub use terrain_collision::TerrainCollision;
 pub use terrain_residency::{
     BundleTerrainResidency, TerrainResidencyRefresh, TerrainResidencyStatus, TerrainResidencyStep,
 };
-pub use texture_mip_stream::{MipUpload, TextureMip, TextureMipStream};
+pub use texture_mip_stream::{MipUpload, TextureMip, TextureMipDemand, TextureMipStream};
 pub use texture_prefetch::{AsyncTextureMipSource, TextureMipWorkers};
 pub use texture_projection::TextureProjection;
 pub use timed_behavior_actions::TimedBehaviorActions;

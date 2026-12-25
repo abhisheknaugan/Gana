@@ -19,6 +19,16 @@ pub struct MipUpload {
     pub evicted: Vec<TextureMip>,
 }
 
+/// Exact requested levels in the current frame. Waiting levels may be blocked
+/// by upload budgets, residency capacity or an asynchronous source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextureMipDemand {
+    pub requested: usize,
+    pub resident: usize,
+    pub waiting: usize,
+    pub failed: usize,
+}
+
 struct Source {
     provider: Arc<dyn TextureMipSource>,
     dimensions: (u32, u32),
@@ -60,6 +70,24 @@ impl TextureMipStream {
 
     pub fn resident_bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// Report exact-level demand independently of available coarser fallbacks.
+    pub fn demand(&self) -> TextureMipDemand {
+        let mut demand = TextureMipDemand {
+            requested: self.requests.len(),
+            ..Default::default()
+        };
+        for key in self.requests.keys() {
+            if self.resident.contains_key(key) {
+                demand.resident += 1;
+            } else if self.failed.contains(key) {
+                demand.failed += 1;
+            } else {
+                demand.waiting += 1;
+            }
+        }
+        demand
     }
 
     pub fn can_register(&self, count: usize) -> bool {
@@ -497,6 +525,14 @@ mod tests {
             stream.begin_frame();
             assert!(stream.request(key, 1.));
             assert!(stream.update(1).is_empty());
+            assert_eq!(
+                stream.demand(),
+                TextureMipDemand {
+                    requested: 1,
+                    failed: 1,
+                    ..Default::default()
+                }
+            );
         }
         assert_eq!(source.reads.load(Ordering::SeqCst), 1);
         assert!(stream.take_errors().contains_key(&key));
@@ -506,7 +542,25 @@ mod tests {
         assert!(!stream.retry_failed(key));
         stream.begin_frame();
         stream.request(key, 1.);
+        assert_eq!(
+            stream.demand(),
+            TextureMipDemand {
+                requested: 1,
+                waiting: 1,
+                ..Default::default()
+            }
+        );
         assert_eq!(stream.update(1)[0].key, key);
+        assert_eq!(
+            stream.demand(),
+            TextureMipDemand {
+                requested: 1,
+                resident: 1,
+                ..Default::default()
+            }
+        );
+        stream.begin_frame();
+        assert_eq!(stream.demand(), TextureMipDemand::default());
         assert_eq!(source.reads.load(Ordering::SeqCst), 2);
     }
 

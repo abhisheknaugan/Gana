@@ -175,6 +175,11 @@ impl SurfaceMipStream {
         self.stream.resident_bytes()
     }
 
+    /// Exact-level demand for the current frame, including quarantined reads.
+    pub fn demand(&self) -> crate::TextureMipDemand {
+        self.stream.demand()
+    }
+
     pub fn registered_keys(&self) -> impl Iterator<Item = SurfaceTextureKey> + '_ {
         self.ids.keys().copied()
     }
