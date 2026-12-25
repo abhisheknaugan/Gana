@@ -2307,3 +2307,6 @@ the new mesh before switching frames. Rebinding validates geometry and obstacle
 revisions. External obstacle bounds and future targets must use the new frame.
 This is an explicit navigation operation and does not automatically rebase the
 streamed world or all runtime systems.
+
+Waypoint routes and route navigators can be rebound to a shifted navigation
+frame. Wait timers, pause state and current goals are preserved.

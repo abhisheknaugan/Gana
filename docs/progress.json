@@ -5584,6 +5584,11 @@
         "name": "Pathfinding",
         "checks": [
           {
+            "name": "Preserve waypoint waits and targets across navigation frame changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/route_navigation.rs#shifted_route_preserves_waits_and_targets"
+          },
+          {
             "name": "Rebind navigation agents and crowds after an origin shift",
             "status": "done",
             "evidence": "crates/gana_runtime/src/navigation_agent.rs#shifted_agents_preserve_routes_and_reject_unrelated_obstacles"
