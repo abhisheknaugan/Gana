@@ -96,10 +96,46 @@ impl Scene {
     }
 }
 
+impl crate::TerrainAsset {
+    /// Estimate decoded height, paint and source-layer backing storage across
+    /// terrain assets. Shared allocations count once. Meshes, GPU resources,
+    /// allocator overhead and temporary decode buffers are excluded.
+    pub fn estimated_shared_field_heap_bytes<'a>(
+        terrains: impl IntoIterator<Item = &'a Self>,
+    ) -> u64 {
+        let mut heap = HeapEstimate::default();
+        for terrain in terrains {
+            terrain.field.account_heap(&mut heap);
+        }
+        heap.bytes
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Mesh, MeshAsset};
+
+    #[test]
+    fn terrain_field_estimate_deduplicates_shared_storage() {
+        let field = crate::HeightField::flat(17, 17, 1., 0.).unwrap();
+        let terrain = crate::TerrainAsset { mesh: 1, field };
+        let shared = terrain.clone();
+        let single = crate::TerrainAsset::estimated_shared_field_heap_bytes([&terrain]);
+        assert_eq!(single, 17 * 17 * 4);
+        assert_eq!(
+            crate::TerrainAsset::estimated_shared_field_heap_bytes([&terrain, &shared]),
+            single
+        );
+        let separate = crate::TerrainAsset {
+            mesh: 2,
+            field: crate::HeightField::flat(17, 17, 1., 1.).unwrap(),
+        };
+        assert_eq!(
+            crate::TerrainAsset::estimated_shared_field_heap_bytes([&terrain, &separate]),
+            single * 2
+        );
+    }
 
     #[test]
     fn shared_mesh_allocations_are_counted_once() {

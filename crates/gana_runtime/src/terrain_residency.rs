@@ -205,6 +205,14 @@ impl BundleTerrainResidency {
         self.resident_bytes
     }
 
+    /// Estimate decoded field backing storage, excluding meshes and load buffers.
+    /// This diagnostic is separate from the serialized admission budget.
+    pub fn estimated_field_heap_bytes(&self) -> u64 {
+        TerrainAsset::estimated_shared_field_heap_bytes(
+            self.residents().map(|(_, terrain)| terrain),
+        )
+    }
+
     /// Report selected work without reading any terrain documents.
     pub fn status(&self) -> TerrainResidencyStatus {
         TerrainResidencyStatus {
@@ -358,9 +366,11 @@ mod tests {
         assert!(residency.get(ids[0]).is_none());
         let loaded = residency.step(1, u64::MAX).unwrap();
         assert_eq!(loaded.loaded_documents, 1);
+        assert!(residency.estimated_field_heap_bytes() >= 4 * 4 * 4);
         assert_eq!(residency.resident_bytes(), sizes[&ids[0]]);
         assert_eq!(residency.request(&[ids[1]]).unwrap(), Vec::<u64>::new());
         assert!(residency.get(ids[0]).is_none());
+        assert_eq!(residency.estimated_field_heap_bytes(), 0);
         assert_eq!(residency.resident_bytes(), 0);
         residency.step(1, u64::MAX).unwrap();
         assert!(residency.get(ids[1]).is_some());
