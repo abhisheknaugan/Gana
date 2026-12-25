@@ -67,6 +67,22 @@ pub struct GlProjectedSurfaceBindings<'a> {
     pub projection: &'a TextureProjection,
 }
 
+/// Per-frame limits for world texture projection and mip uploads.
+#[derive(Clone, Copy, Debug)]
+pub struct GlWorldMipLimits {
+    pub viewport: [u32; 2],
+    pub max_triangles: usize,
+    pub max_uploads: usize,
+    pub max_upload_bytes: usize,
+}
+
+/// Persistent texture resources used when preparing an ordered world frame.
+pub struct GlWorldMipStreaming<'a> {
+    pub textures: &'a mut crate::GlSurfaceMipStream,
+    pub projection: &'a mut TextureProjection,
+    pub limits: GlWorldMipLimits,
+}
+
 fn render_passes(
     mut state: impl FnMut(GlScenePass) -> Result<(), String>,
     mut draw: impl FnMut(bool) -> Result<GlSceneFrame, String>,
@@ -215,6 +231,66 @@ impl GlSceneRenderer {
             state,
         )?;
         Ok((rendered, prepared.terrain))
+    }
+
+    /// Prepare terrain, request projected mips and render both passes. The
+    /// caller must provide enough upload budget to install a fallback mip for
+    /// each newly visible texture before it can be drawn.
+    pub fn render_world_ordered_projected(
+        &mut self,
+        scene: &Scene,
+        terrain: &mut crate::SceneTerrain,
+        view: GlOrderedWorldView<'_>,
+        streaming: GlWorldMipStreaming<'_>,
+        program: &crate::GlMaterialProgram,
+        state: impl FnMut(GlScenePass) -> Result<(), String>,
+    ) -> Result<
+        (
+            (GlSceneFrame, GlSceneFrame),
+            crate::WorldTerrainStats,
+            crate::GlMipUploadStats,
+        ),
+        String,
+    > {
+        let frame = view.material;
+        let terrain_view = view.terrain;
+        if terrain_view.view_projection != frame.view_projection || terrain_view.camera != frame.eye
+        {
+            return Err("World terrain and material cameras must match".into());
+        }
+        let limits = streaming.limits;
+        if limits.viewport.contains(&0) {
+            return Err("World texture projection requires a nonzero viewport".into());
+        }
+        let prepared =
+            terrain.prepare_world_ordered(&mut self.batcher, scene, terrain_view, view.forward)?;
+        streaming.projection.update_ordered_detailed(
+            &prepared.scene,
+            &prepared.passes,
+            frame.view_projection,
+            limits.viewport,
+            limits.max_triangles,
+        )?;
+        streaming.textures.prepare_ordered_projected(
+            &prepared.scene,
+            &prepared.passes,
+            streaming.projection,
+        )?;
+        let uploads = streaming
+            .textures
+            .update_budgeted(limits.max_uploads, limits.max_upload_bytes)?;
+        let rendered = self.render_ordered_projected(
+            &prepared.scene,
+            &prepared.passes,
+            GlProjectedSurfaceBindings {
+                textures: streaming.textures,
+                projection: streaming.projection,
+            },
+            program,
+            frame,
+            state,
+        )?;
+        Ok((rendered, prepared.terrain, uploads))
     }
 
     /// Upload visible mesh assets, submit their instances and bind each source
