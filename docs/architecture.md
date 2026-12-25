@@ -2273,3 +2273,14 @@ Reachability results can be sampled by horizontal polygon area using three
 caller-supplied random values. Samples follow the polygon triangle surface.
 The cost budget applies to polygon centers, so it does not guarantee an exact
 travel distance to each sampled point.
+
+Verified terrain documents can be staged into a matching bundle snapshot without
+rereading their files. Staging checks revision fingerprints and sizes, shares
+immutable field storage and rejects mismatches atomically. Pending documents
+can be prioritized explicitly.
+
+StreamedWorld::with_terrain_cache enables a worker-owned, least-recently-used
+cache across cell loads. The budget counts serialized terrain bytes retained by
+the cache. It excludes installed scenes, transient decoding and GPU memory.
+Documents larger than the cache budget still load through ordinary staging.
+Cell installation remains atomic at scene granularity.

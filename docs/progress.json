@@ -4049,6 +4049,16 @@
         "name": "Terrain streaming",
         "checks": [
           {
+            "name": "Reuse verified resident terrain in staged scene loads",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_residency.rs#resident_revisions_stage_without_rereading_and_reject_stale_snapshots"
+          },
+          {
+            "name": "Bound and evict terrain cached across world cell loads",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_terrain_cache.rs#cache_reuses_revisions_evicts_and_respects_cancellation"
+          },
+          {
             "name": "Rebalance terrain residency after budget changes",
             "status": "done",
             "evidence": "crates/gana_runtime/src/terrain_residency.rs#budget_changes_reconsider_original_priority_without_losing_state_on_error"

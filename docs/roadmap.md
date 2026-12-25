@@ -781,3 +781,8 @@ polygons and do not provide automatic semantic area tagging.
 Bounded navigation reachability queries can enumerate eligible polygons for
 AI destination selection. Results respect dynamic obstacles and route costs
 and report when the polygon limit truncates the search.
+
+World streaming can optionally reuse verified terrain revisions across cell
+loads with a shared serialized-byte cache budget. Cache eviction does not
+unload installed scenes. Incremental installation of individual terrain
+documents remains open.
