@@ -1017,7 +1017,7 @@ unsafe fn mesh_to_hdr_smoke(
         crate::native::glClear(0x00000100);
     }
     let mut world_stream =
-        unsafe { gana_runtime::GlSurfaceMipStream::new(texture_api, 1024 * 1024) };
+        unsafe { gana_runtime::GlSurfaceMipStream::new(texture_api, 8) };
     let mut world_projection = TextureProjection::default();
     let invalid_view = renderer.render_world_ordered_projected(
         &terrain_scene,
@@ -1031,6 +1031,7 @@ unsafe fn mesh_to_hdr_smoke(
             textures: &mut world_stream,
             projection: &mut world_projection,
             sources: None,
+            retention: gana_runtime::GlWorldMipRetention::Keep,
             limits: gana_runtime::GlWorldMipLimits {
                 viewport: [0, height as u32],
                 max_triangles: 4096,
@@ -1067,6 +1068,7 @@ unsafe fn mesh_to_hdr_smoke(
             textures: &mut world_stream,
             projection: &mut world_projection,
             sources: Some(&mut failed_source),
+            retention: gana_runtime::GlWorldMipRetention::Keep,
             limits: gana_runtime::GlWorldMipLimits {
                 viewport: [width as u32, height as u32],
                 max_triangles: 4096,
@@ -1087,6 +1089,10 @@ unsafe fn mesh_to_hdr_smoke(
         source_calls.set(source_calls.get() + 1);
         Ok(std::sync::Arc::new(image.clone()) as std::sync::Arc<dyn gana_core::TextureMipSource>)
     };
+    // Seed an unrelated texture while the first world upload is pending.
+    let unrelated_mesh = &scene.assets[0].mesh;
+    let unrelated_surface = gana_runtime::resolve_render_surface(unrelated_mesh, Some(0), None);
+    world_stream.register(unrelated_mesh, unrelated_surface)?;
     let deferred = renderer.render_world_ordered_projected(
         &terrain_scene,
         &mut terrain,
@@ -1099,6 +1105,7 @@ unsafe fn mesh_to_hdr_smoke(
             textures: &mut world_stream,
             projection: &mut world_projection,
             sources: Some(&mut resolve_source),
+            retention: gana_runtime::GlWorldMipRetention::VisibleExclusive,
             limits: gana_runtime::GlWorldMipLimits {
                 viewport: [width as u32, height as u32],
                 max_triangles: 4096,
@@ -1124,6 +1131,7 @@ unsafe fn mesh_to_hdr_smoke(
             textures: &mut world_stream,
             projection: &mut world_projection,
             sources: Some(&mut resolve_source),
+            retention: gana_runtime::GlWorldMipRetention::VisibleExclusive,
             limits: gana_runtime::GlWorldMipLimits {
                 viewport: [width as u32, height as u32],
                 max_triangles: 4096,
@@ -1152,7 +1160,7 @@ unsafe fn mesh_to_hdr_smoke(
     }
     if world_opaque.draws.draw_calls == 0
         || world_transparent.draws.draw_calls == 0
-        || uploads.uploads == 0
+        || uploads.uploads < 2
         || source_calls.get() != 1
         || world_pixel != ordered_pixel
     {
@@ -1160,11 +1168,62 @@ unsafe fn mesh_to_hdr_smoke(
             "Projected world mismatch: {ordered_pixel:?} vs {world_pixel:?}, {uploads:?}"
         ));
     }
+    if world_stream
+        .flush_pending_budgeted(64, 1024 * 1024)?
+        .uploads
+        != 0
+    {
+        return Err("Flushing pending uploads unexpectedly generated new mips".into());
+    }
     let demand = world_stream.demand();
     if demand.requested == 0 || demand.requested != demand.resident + demand.waiting + demand.failed
     {
         return Err(format!("Invalid world mip demand counters: {demand:?}"));
     }
+    let mut retention_batcher = gana_runtime::RenderBatcher::default();
+    let retained_world = terrain.prepare_world_ordered(
+        &mut retention_batcher,
+        &terrain_scene,
+        terrain_view,
+        [0., 0., 1.],
+    )?;
+    world_stream.set_budget(12)?;
+    world_stream.register(unrelated_mesh, unrelated_surface)?;
+    if world_stream
+        .retain_ordered(&retained_world.scene, &retained_world.passes)
+        .is_ok()
+    {
+        return Err("World texture retention accepted pending uploads".into());
+    }
+    world_stream.update(64)?;
+    let invalid_plan = gana_runtime::RenderPassPlan {
+        opaque: vec![gana_runtime::RenderBatch {
+            mesh: u64::MAX,
+            material: None,
+            mirrored: false,
+            instances: Vec::new(),
+        }],
+        transparent: Vec::new(),
+    };
+    if world_stream
+        .retain_ordered(&retained_world.scene, &invalid_plan)
+        .is_ok()
+    {
+        return Err("World texture retention accepted a missing mesh".into());
+    }
+    let removed = world_stream.retain_ordered(&retained_world.scene, &retained_world.passes)?;
+    if removed != 1
+        || world_stream.retain_ordered(&retained_world.scene, &retained_world.passes)? != 0
+    {
+        return Err(format!(
+            "World texture retention removed {removed} unrelated textures"
+        ));
+    }
+    world_stream.validate_ordered_projected(
+        &retained_world.scene,
+        &retained_world.passes,
+        &world_projection,
+    )?;
     drop(world_stream);
     // Compare ordered full, streamed and projected textures on the same mesh.
     let ordered_batches: Vec<_> = batches
