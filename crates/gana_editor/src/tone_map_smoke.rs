@@ -1399,20 +1399,19 @@ unsafe fn mesh_to_hdr_smoke(
     {
         return Err("Ordered mesh budget failure occurred after rendering began".into());
     }
-    let retry_plan = gana_runtime::RenderPassPlan {
-        opaque: vec![gana_runtime::RenderBatch {
-            mesh: batches[0].mesh.min(glass),
-            material: Some(Material::default()),
-            mirrored: false,
-            instances: vec![instance],
-        }],
-        transparent: Vec::new(),
-    };
+    if limited_renderer.set_mesh_budget(0).is_ok() {
+        return Err("Mesh budget accepted less than current residency".into());
+    }
+    limited_renderer.set_mesh_budget(
+        opaque_bytes
+            .checked_add(glass_bytes)
+            .ok_or("Mesh budget overflow")?,
+    )?;
     target.begin()?;
     let mut retry_state = unsafe { GlSceneState::capture(state_api)? };
-    let (retry, _) = limited_renderer.render_ordered(
+    let (retry_opaque, retry_transparent) = limited_renderer.render_ordered(
         &retention_scene,
-        &retry_plan,
+        &retention_plan,
         &mut textures,
         &material_program,
         &frame,
@@ -1420,9 +1419,15 @@ unsafe fn mesh_to_hdr_smoke(
     )?;
     drop(retry_state);
     target.end([width as u32, height as u32])?;
-    if retry.meshes.uploaded != 0 || retry.meshes.reused != 1 {
+    if retry_opaque.meshes.uploaded + retry_transparent.meshes.uploaded != 1
+        || retry_opaque.meshes.reused + retry_transparent.meshes.reused != 1
+    {
         return Err("Ordered mesh retry did not reuse the successful upload".into());
     }
+    if limited_renderer.retain_meshes([batches[0].mesh.min(glass)]) != 1 {
+        return Err("Explicit mesh retention did not release one buffer".into());
+    }
+    limited_renderer.set_mesh_budget(opaque_bytes.max(glass_bytes))?;
     limited_renderer.release()?;
     renderer.set_mesh_retention(gana_runtime::GlSceneMeshRetention::VisibleBatches);
     for iteration in 0..2 {
