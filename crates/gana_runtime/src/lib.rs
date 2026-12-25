@@ -33,6 +33,7 @@ mod gl_instanced_draw;
 mod gl_material_program;
 mod gl_mesh_device;
 mod gl_scene_renderer;
+mod gl_scene_state;
 mod gl_surface_mip_stream;
 mod gl_texture_device;
 mod gl_tone_mapper;
@@ -198,6 +199,7 @@ pub use gl_scene_renderer::{
     GlCulledSceneFrame, GlOrderedWorldView, GlSceneFrame, GlSceneMemory, GlScenePass,
     GlSceneRenderer, GlSceneView, GlStreamedSurfaceBindings,
 };
+pub use gl_scene_state::{GlSceneState, GlSceneStateApi};
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};
 pub use gl_texture_device::{GlMipTextureDevice, GlTextureApi, GlTextureDevice};
 pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
