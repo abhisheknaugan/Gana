@@ -2232,3 +2232,9 @@ reflects the mesh. Two inherited reflections cancel.
 The static glTF compatibility inspector reports omitted vertex colors,
 missing texture coordinates and unsupported texture coordinate sets or
 transforms for all supported material texture channels.
+
+OBJ and MTL readers share a bounded logical-line reader for backslash
+continuations. Dependency inspection, cache snapshots and live conversion
+use the same statements and retain physical source line numbers for errors.
+MTL dissolve and transparency set opacity in source order, with values
+restricted to the range from zero to one.

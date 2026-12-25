@@ -581,6 +581,16 @@
         "name": "Static Wavefront OBJ",
         "checks": [
           {
+            "name": "Import continued OBJ and MTL statements in cached models",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#continued_obj_and_mtl_statements_work_in_cached_imports"
+          },
+          {
+            "name": "Import MTL transparency and dissolve in source order",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/obj.rs#mtl_transparency_and_dissolve_follow_source_order"
+          },
+          {
             "name": "Import single-component OBJ texture coordinates",
             "status": "done",
             "evidence": "crates/gana_assets/src/obj.rs#single_component_obj_uv_defaults_v_to_zero"
