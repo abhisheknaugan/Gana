@@ -2216,6 +2216,10 @@ Set `check_snapshot` to true to also assemble and validate the resident scene
 at each stop. This can temporarily increase memory use.
 Each stop can include `required_objects` with scene-local IDs. Use decimal
 strings for large IDs. Missing IDs fail the traversal check.
+Set `motion_samples` to sample linear movement between stops while the worker
+runs. `motion_interval_ms` defaults to 16 and accepts values from 1 to 100.
+The route is limited to 10,000 movement samples and 60 seconds of scheduled
+movement. Each stop settles after its movement segment.
 Timing depends on the machine and filesystem. The timeout applies to settling
 each stop. Shutdown may wait for an in-progress IO operation. The verifier
 does not render or simulate gameplay.

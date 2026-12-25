@@ -4884,6 +4884,11 @@
             "evidence": "crates/gana_runtime/tests/world_export_cli.rs#world_export_accepts_scene_bundles_and_terrain_cell_storage"
           },
           {
+            "name": "Sample moving observers during headless world traversal",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/world_export_cli.rs#world_export_accepts_scene_bundles_and_terrain_cell_storage"
+          },
+          {
             "name": "Implement, test and document Persistent world changes",
             "status": "todo"
           }

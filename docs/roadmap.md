@@ -20,6 +20,7 @@ ownership, duplicate object IDs and optional serialized-byte limits.
 Optional shared-resource checks compare full resource values across cells.
 The headless traversal verifier drives the streaming worker along declared
 stops, checks required cells and reports memory peaks and load latency.
+Optional movement samples exercise streaming between stops while IO is active.
 
 The read-only `gana_asset_audit` command validates supported model, texture and
 WAV sources across a project folder. It offers JSON output and a strict mode
