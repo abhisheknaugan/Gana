@@ -1,0 +1,386 @@
+//! Resumable execution for the same graph VM used by play sessions.
+use super::{ExecPort, GraphEvent, GraphState, NodeKind, Program, Value};
+use std::collections::{btree_map, BTreeMap, BTreeSet};
+
+const EXECUTION_BUDGET: usize = 1024;
+
+/// Why bounded debugger execution stopped. Breakpoints stop before execution.
+#[derive(Debug, PartialEq, Eq)]
+pub enum GraphDebugStop {
+    Breakpoint(u32),
+    StepLimit,
+    Complete,
+}
+
+/// A staged graph event. Inspect or step it without modifying the caller's state.
+/// Dropping the session discards all staged changes and signals.
+pub struct GraphDebugSession<'a> {
+    program: &'a Program,
+    state: GraphState,
+    roots: btree_map::Iter<'a, u32, NodeKind>,
+    event: GraphEvent,
+    next: Option<u32>,
+    signals: Vec<u32>,
+    remaining: usize,
+    failed: bool,
+}
+
+impl Program {
+    /// Begin an event in a private state snapshot. Tick advancement is staged too.
+    pub fn debug_session(
+        &self,
+        event: GraphEvent,
+        state: &GraphState,
+    ) -> Result<GraphDebugSession<'_>, String> {
+        let mut state = state.clone();
+        if event == GraphEvent::Tick {
+            state.ticks = state
+                .ticks
+                .checked_add(1)
+                .ok_or("Graph tick count overflow")?;
+        }
+        let mut roots = self.nodes.iter();
+        let next = next_root(&mut roots, event);
+        Ok(GraphDebugSession {
+            program: self,
+            state,
+            roots,
+            event,
+            next,
+            signals: Vec::new(),
+            remaining: EXECUTION_BUDGET,
+            failed: false,
+        })
+    }
+}
+
+fn next_root(roots: &mut btree_map::Iter<'_, u32, NodeKind>, event: GraphEvent) -> Option<u32> {
+    roots.find_map(|(&id, &kind)| {
+        let matches = match (event, kind) {
+            (GraphEvent::Start, NodeKind::Start)
+            | (GraphEvent::Tick, NodeKind::Tick)
+            | (GraphEvent::Interact, NodeKind::Interact)
+            | (GraphEvent::CinematicMarker(_), NodeKind::CinematicMarker) => true,
+            (GraphEvent::CinematicMarker(a), NodeKind::NamedCinematicMarker(b))
+            | (GraphEvent::InteractObject(a), NodeKind::InteractObject(b))
+            | (GraphEvent::UiClick(a), NodeKind::UiClick(b)) => a == b,
+            _ => false,
+        };
+        matches.then_some(id)
+    })
+}
+
+impl GraphDebugSession<'_> {
+    /// Advance at most `max_steps` nodes, stopping before a breakpoint. Call
+    /// `step` to pass a breakpoint before continuing with the same set.
+    pub fn run_until_breakpoint(
+        &mut self,
+        breakpoints: &BTreeSet<u32>,
+        max_steps: usize,
+    ) -> Result<GraphDebugStop, String> {
+        if self.failed {
+            return Err("Graph debug session failed".into());
+        }
+        for _ in 0..max_steps {
+            let Some(node) = self.next else {
+                return Ok(GraphDebugStop::Complete);
+            };
+            if breakpoints.contains(&node) {
+                return Ok(GraphDebugStop::Breakpoint(node));
+            }
+            self.step()?;
+        }
+        Ok(if self.next.is_none() {
+            GraphDebugStop::Complete
+        } else {
+            GraphDebugStop::StepLimit
+        })
+    }
+
+    /// The next execution node, suitable for checking a breakpoint before step.
+    pub fn next_node(&self) -> Option<u32> {
+        if self.failed {
+            None
+        } else {
+            self.next
+        }
+    }
+
+    /// Read the staged state. It is not installed in the caller's state.
+    pub fn state(&self) -> &GraphState {
+        &self.state
+    }
+
+    /// Execute one node. Errors permanently invalidate this session.
+    pub fn step(&mut self) -> Result<Option<u32>, String> {
+        if self.failed {
+            return Err("Graph debug session failed".into());
+        }
+        let Some(id) = self.next else {
+            return Ok(None);
+        };
+        self.failed = true;
+        if self.remaining == 0 {
+            return Err("Graph execution budget exceeded".into());
+        }
+        self.remaining -= 1;
+        let mut port = ExecPort::Next;
+        let mut cache = BTreeMap::new();
+        let mut stop = false;
+        match self.program.nodes[&id] {
+            NodeKind::SetNumber(slot) => {
+                let Value::Number(value) =
+                    self.program
+                        .evaluate(self.program.data[&(id, 0)], &self.state, &mut cache)?
+                else {
+                    return Err("Expected number".into());
+                };
+                self.state.set_number(slot, value)?;
+            }
+            NodeKind::SetVisible(object) => {
+                let Value::Bool(value) =
+                    self.program
+                        .evaluate(self.program.data[&(id, 0)], &self.state, &mut cache)?
+                else {
+                    return Err("Expected boolean".into());
+                };
+                self.state.visibility.insert(object, value);
+            }
+            NodeKind::SetUiVisible(node) => {
+                let Value::Bool(value) =
+                    self.program
+                        .evaluate(self.program.data[&(id, 0)], &self.state, &mut cache)?
+                else {
+                    return Err("Expected boolean".into());
+                };
+                self.state.ui_visibility.insert(node, value);
+            }
+            NodeKind::Branch => {
+                let Value::Bool(value) =
+                    self.program
+                        .evaluate(self.program.data[&(id, 0)], &self.state, &mut cache)?
+                else {
+                    return Err("Expected boolean".into());
+                };
+                port = if value {
+                    ExecPort::True
+                } else {
+                    ExecPort::False
+                };
+            }
+            NodeKind::SetLocale(id) => self.state.locale_requested = Some(id),
+            NodeKind::PlaySceneCinematic => self.state.cinematic_requested = true,
+            NodeKind::Emit(signal) => self.signals.push(signal),
+            NodeKind::EveryTicks(period) => {
+                stop = self.state.ticks == 0 || !self.state.ticks.is_multiple_of(u64::from(period));
+            }
+            NodeKind::AfterTicks(tick) => stop = self.state.ticks < u64::from(tick),
+            _ => {}
+        }
+        self.next = if stop {
+            None
+        } else {
+            self.program.exec.get(&(id, port)).copied()
+        }
+        .or_else(|| next_root(&mut self.roots, self.event));
+        self.failed = false;
+        Ok(Some(id))
+    }
+
+    /// Return the staged result only after all matching roots have completed.
+    pub fn finish(self) -> Result<(GraphState, Vec<u32>), String> {
+        if self.failed || self.next.is_some() {
+            return Err("Graph debug session is incomplete or failed".into());
+        }
+        Ok((self.state, self.signals))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{DataLink, ExecLink, Graph, GraphNode};
+    use super::*;
+
+    fn program(divisor: f32) -> Program {
+        Graph {
+            nodes: [
+                NodeKind::Tick,
+                NodeKind::Number(6.0),
+                NodeKind::SetNumber(0),
+                NodeKind::Number(divisor),
+                NodeKind::Divide,
+                NodeKind::SetNumber(1),
+                NodeKind::Emit(42),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| GraphNode {
+                id: i as u32 + 1,
+                kind,
+            })
+            .collect(),
+            exec: [(1, 3), (3, 6), (6, 7)]
+                .into_iter()
+                .map(|(from, to)| ExecLink {
+                    from,
+                    to,
+                    port: ExecPort::Next,
+                })
+                .collect(),
+            data: [(2, 3, 0), (2, 5, 0), (4, 5, 1), (5, 6, 0)]
+                .into_iter()
+                .map(|(from, to, input)| DataLink { from, to, input })
+                .collect(),
+        }
+        .compile()
+        .unwrap()
+    }
+
+    #[test]
+    fn stepping_matches_normal_execution_and_keeps_state_staged() {
+        let program = program(2.0);
+        let original = GraphState::default();
+        let mut debug = program.debug_session(GraphEvent::Tick, &original).unwrap();
+        assert_eq!(debug.next_node(), Some(1));
+        assert_eq!(debug.step().unwrap(), Some(1));
+        assert_eq!(debug.step().unwrap(), Some(3));
+        assert_eq!(debug.state().number(0), Some(6.0));
+        assert_eq!(original.number(0), Some(0.0));
+        assert_eq!(debug.next_node(), Some(6));
+        while debug.step().unwrap().is_some() {}
+        let (result, signals) = debug.finish().unwrap();
+        let mut normal = original;
+        assert_eq!(program.run(GraphEvent::Tick, &mut normal).unwrap(), signals);
+        assert_eq!(normal, result);
+        assert_eq!(signals, vec![42]);
+    }
+
+    #[test]
+    fn incomplete_and_failed_debug_sessions_cannot_commit() {
+        let program = program(0.0);
+        let original = GraphState::default();
+        assert!(program
+            .debug_session(GraphEvent::Tick, &original)
+            .unwrap()
+            .finish()
+            .is_err());
+        let mut debug = program.debug_session(GraphEvent::Tick, &original).unwrap();
+        debug.step().unwrap();
+        debug.step().unwrap();
+        assert!(debug.step().unwrap_err().contains("division by zero"));
+        assert!(debug.step().is_err());
+        assert!(debug.finish().is_err());
+        assert_eq!(original, GraphState::default());
+    }
+
+    #[test]
+    fn breakpoints_stop_before_execution_and_respect_step_limits() {
+        let program = program(2.0);
+        let mut debug = program
+            .debug_session(GraphEvent::Tick, &GraphState::default())
+            .unwrap();
+        let breakpoints = BTreeSet::from([3, 7]);
+        assert_eq!(
+            debug.run_until_breakpoint(&breakpoints, 0).unwrap(),
+            GraphDebugStop::StepLimit
+        );
+        assert_eq!(
+            debug.run_until_breakpoint(&breakpoints, 10).unwrap(),
+            GraphDebugStop::Breakpoint(3)
+        );
+        assert_eq!(debug.state().number(0), Some(0.0));
+        debug.step().unwrap();
+        assert_eq!(
+            debug.run_until_breakpoint(&breakpoints, 1).unwrap(),
+            GraphDebugStop::StepLimit
+        );
+        assert_eq!(
+            debug.run_until_breakpoint(&breakpoints, 10).unwrap(),
+            GraphDebugStop::Breakpoint(7)
+        );
+        debug.step().unwrap();
+        assert_eq!(
+            debug.run_until_breakpoint(&breakpoints, 10).unwrap(),
+            GraphDebugStop::Complete
+        );
+        assert_eq!(debug.finish().unwrap().1, vec![42]);
+    }
+
+    #[test]
+    fn shared_paths_cannot_bypass_event_execution_budget() {
+        let mut nodes = Vec::new();
+        let mut exec = Vec::new();
+        for id in 1..=5 {
+            nodes.push(GraphNode {
+                id,
+                kind: NodeKind::Start,
+            });
+            exec.push(ExecLink {
+                from: id,
+                port: ExecPort::Next,
+                to: 6,
+            });
+        }
+        for id in 6..=255 {
+            nodes.push(GraphNode {
+                id,
+                kind: NodeKind::Emit(id),
+            });
+            if id < 255 {
+                exec.push(ExecLink {
+                    from: id,
+                    port: ExecPort::Next,
+                    to: id + 1,
+                });
+            }
+        }
+        let program = Graph {
+            nodes,
+            exec,
+            data: vec![],
+        }
+        .compile()
+        .unwrap();
+        let original = GraphState::default();
+        let mut state = original.clone();
+        assert!(program
+            .run(GraphEvent::Start, &mut state)
+            .unwrap_err()
+            .contains("budget"));
+        assert_eq!(state, original);
+        let mut debug = program.debug_session(GraphEvent::Start, &state).unwrap();
+        assert!(debug
+            .run_until_breakpoint(&BTreeSet::new(), 2000)
+            .unwrap_err()
+            .contains("budget"));
+        assert!(debug.finish().is_err());
+    }
+
+    #[test]
+    #[ignore = "Synthetic graph timing, run explicitly with --release --ignored --nocapture"]
+    fn benchmark_graph_event_and_stepping() {
+        use std::{hint::black_box, time::Instant};
+        let program = program(2.0);
+        const EVENTS: usize = 50_000;
+        let start = Instant::now();
+        let mut state = GraphState::default();
+        for _ in 0..EVENTS {
+            black_box(program.run(GraphEvent::Tick, &mut state).unwrap());
+        }
+        let normal = start.elapsed();
+        let start = Instant::now();
+        let mut state = GraphState::default();
+        for _ in 0..EVENTS {
+            let mut debug = program.debug_session(GraphEvent::Tick, &state).unwrap();
+            while debug.step().unwrap().is_some() {}
+            let (next, signals) = debug.finish().unwrap();
+            state = next;
+            black_box(signals);
+        }
+        eprintln!(
+            "{EVENTS} synthetic events, normal {normal:?}, stepped {:?}",
+            start.elapsed()
+        );
+        black_box(state);
+    }
+}

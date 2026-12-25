@@ -1170,6 +1170,16 @@ impl PlaySession {
         self.graph.as_ref().map(|(_, state)| state)
     }
 
+    /// Preview an event against the current graph snapshot. This does not
+    /// dispatch signals, change the scene or advance the live session.
+    pub fn debug_graph_event(
+        &self,
+        event: GraphEvent,
+    ) -> Result<crate::GraphDebugSession<'_>, String> {
+        let (program, state) = self.graph.as_ref().ok_or("No graph is attached")?;
+        program.debug_session(event, state)
+    }
+
     /// Drain targeted audio interactions after advancing the session.
     pub fn drain_audio_interactions(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.audio_interactions)
@@ -2171,6 +2181,36 @@ impl PlaySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_debug_preview_does_not_change_live_session() {
+        let mut play = PlaySession::new(&Scene::default(), [0.0; 3]).unwrap();
+        assert!(play.debug_graph_event(GraphEvent::Tick).is_err());
+        let graph = Graph {
+            nodes: vec![
+                crate::GraphNode {
+                    id: 1,
+                    kind: crate::NodeKind::Tick,
+                },
+                crate::GraphNode {
+                    id: 2,
+                    kind: crate::NodeKind::Emit(17),
+                },
+            ],
+            exec: vec![crate::ExecLink {
+                from: 1,
+                port: crate::ExecPort::Next,
+                to: 2,
+            }],
+            ..Default::default()
+        };
+        play.attach_graph(&graph).unwrap();
+        let mut debug = play.debug_graph_event(GraphEvent::Tick).unwrap();
+        while debug.step().unwrap().is_some() {}
+        assert_eq!(debug.finish().unwrap().1, vec![17]);
+        assert_eq!(play.graph_state().unwrap().ticks(), 0);
+        assert!(play.drain_graph_signals().is_empty());
+    }
 
     #[test]
     fn play_rebase_preserves_scene_physics_and_interpolation() {

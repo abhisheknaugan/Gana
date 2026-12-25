@@ -2320,3 +2320,14 @@ nodes and buttons, localization catalogs and cinematic timelines. Live session
 attachment also checks its current resources. Binding findings identify unused
 condition names and slots without reachable graph writes. These are advisory
 because an external host can initialize slots or use additional conditions.
+
+Graph events use a shared resumable executor for normal play and debugging.
+A debug session stages state and signals, supports bounded execution and stops
+before breakpoints. Only a completed session returns a result. Live previews
+never dispatch signals or modify the play session. The editor debugger UI
+remains open.
+
+A synthetic Windows release test ran 50,000 small tick events in 13.228 ms
+through normal execution and 12.454 ms through explicit stepping in one run.
+This single run is sensitive to noise and does not measure a prior version or
+a production scene.

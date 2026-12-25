@@ -1,5 +1,9 @@
 use std::collections::{BTreeMap, HashSet};
 
+#[path = "graph_debug.rs"]
+mod debug;
+pub use debug::{GraphDebugSession, GraphDebugStop};
+
 pub const MAX_GRAPH_NODES: usize = 256;
 pub const GRAPH_VARIABLES: usize = 64;
 
@@ -582,94 +586,15 @@ impl Program {
         state: &mut GraphState,
         mut trace: Option<&mut Vec<u32>>,
     ) -> Result<Vec<u32>, String> {
-        let mut next_state = state.clone();
-        if event == GraphEvent::Tick {
-            next_state.ticks = next_state
-                .ticks
-                .checked_add(1)
-                .ok_or("Graph tick count overflow")?;
-        }
-        let mut signals = Vec::new();
-        let mut budget = 1024usize;
-        for (&root, &kind) in &self.nodes {
-            let matches_event = match (event, kind) {
-                (GraphEvent::Start, NodeKind::Start)
-                | (GraphEvent::Tick, NodeKind::Tick)
-                | (GraphEvent::Interact, NodeKind::Interact)
-                | (GraphEvent::CinematicMarker(_), NodeKind::CinematicMarker) => true,
-                (GraphEvent::CinematicMarker(a), NodeKind::NamedCinematicMarker(b)) => a == b,
-                (GraphEvent::InteractObject(a), NodeKind::InteractObject(b)) => a == b,
-                (GraphEvent::UiClick(a), NodeKind::UiClick(b)) => a == b,
-                _ => false,
-            };
-            if !matches_event {
-                continue;
+        let mut session = self.debug_session(event, state)?;
+        while let Some(node) = session.next_node() {
+            if let Some(trace) = trace.as_mut() {
+                trace.push(node);
             }
-            let mut current = Some(root);
-            while let Some(id) = current {
-                if budget == 0 {
-                    return Err("Graph execution budget exceeded".into());
-                }
-                budget -= 1;
-                if let Some(trace) = trace.as_mut() {
-                    trace.push(id);
-                }
-                let mut port = ExecPort::Next;
-                let mut cache = BTreeMap::new();
-                match self.nodes[&id] {
-                    NodeKind::SetNumber(slot) => {
-                        let source = self.data[&(id, 0)];
-                        let Value::Number(value) =
-                            self.evaluate(source, &next_state, &mut cache)?
-                        else {
-                            return Err("Expected number".into());
-                        };
-                        next_state.set_number(slot, value)?;
-                    }
-                    NodeKind::SetVisible(object) => {
-                        let source = self.data[&(id, 0)];
-                        let Value::Bool(value) = self.evaluate(source, &next_state, &mut cache)?
-                        else {
-                            return Err("Expected boolean".into());
-                        };
-                        next_state.visibility.insert(object, value);
-                    }
-                    NodeKind::SetUiVisible(node) => {
-                        let source = self.data[&(id, 0)];
-                        let Value::Bool(value) = self.evaluate(source, &next_state, &mut cache)?
-                        else {
-                            return Err("Expected boolean".into());
-                        };
-                        next_state.ui_visibility.insert(node, value);
-                    }
-                    NodeKind::Branch => {
-                        let source = self.data[&(id, 0)];
-                        let Value::Bool(value) = self.evaluate(source, &next_state, &mut cache)?
-                        else {
-                            return Err("Expected boolean".into());
-                        };
-                        port = if value {
-                            ExecPort::True
-                        } else {
-                            ExecPort::False
-                        };
-                    }
-                    NodeKind::SetLocale(id) => next_state.locale_requested = Some(id),
-                    NodeKind::PlaySceneCinematic => next_state.cinematic_requested = true,
-                    NodeKind::Emit(signal) => signals.push(signal),
-                    NodeKind::EveryTicks(period)
-                        if next_state.ticks == 0
-                            || !next_state.ticks.is_multiple_of(u64::from(period)) =>
-                    {
-                        break
-                    }
-                    NodeKind::AfterTicks(tick) if next_state.ticks < u64::from(tick) => break,
-                    _ => {}
-                }
-                current = self.exec.get(&(id, port)).copied();
-            }
+            session.step()?;
         }
-        *state = next_state;
+        let (next, signals) = session.finish()?;
+        *state = next;
         Ok(signals)
     }
 }

@@ -3866,6 +3866,26 @@
             "evidence": "crates/gana_editor/src/graph_editor.rs#preview_highlights_executed_nodes_and_resets_after_edits"
           },
           {
+            "name": "Step a staged graph event and preserve live state",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph_debug.rs#stepping_matches_normal_execution_and_keeps_state_staged"
+          },
+          {
+            "name": "Stop graph execution before breakpoints",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph_debug.rs#breakpoints_stop_before_execution_and_respect_step_limits"
+          },
+          {
+            "name": "Enforce graph execution budget during debugging",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph_debug.rs#shared_paths_cannot_bypass_event_execution_budget"
+          },
+          {
+            "name": "Preview graph events without dispatching live signals",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#graph_debug_preview_does_not_change_live_session"
+          },
+          {
             "name": "Implement, test and document Graph debugging",
             "status": "todo"
           }

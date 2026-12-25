@@ -800,3 +800,7 @@ usage. Scene behavior bundle validation checks authored resource references.
 The read-only `gana_graph_inspect SCENE_OR_BUNDLE [BEHAVIOR_BUNDLE]` command
 reports this information and optional advisory binding findings. Full runtime
 debugging and reusable functions remain open.
+
+The graph executor supports staged stepping and bounded breakpoints, including
+read-only previews against a play session. Editor debugger controls and broader
+production debugging remain open.
