@@ -636,6 +636,16 @@
         "name": "Static glTF and GLB",
         "checks": [
           {
+            "name": "Import sparse glTF vertex positions",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#gltf_sparse_positions_import_as_mesh"
+          },
+          {
+            "name": "Validate sparse accessor indices and apply overrides",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/tests.rs#gltf_sparse_accessors_apply_overrides_and_validate_indices"
+          },
+          {
             "name": "Respect glTF opaque and blend material alpha factors",
             "status": "done",
             "evidence": "crates/gana_assets/src/tests.rs#gltf_material_alpha_respects_alpha_mode"

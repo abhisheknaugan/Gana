@@ -429,7 +429,7 @@ The runtime state machine evaluates ordered transitions using flags, numbers and
 
 ## glTF rig import
 
-The rig importer reads skin joints, ancestor transforms, inverse bind matrices and translation, rotation and scale animation channels. It supports step, linear and cubic tracks. Sparse and compressed accessors are rejected. The static mesh import path remains separate.
+The rig importer reads skin joints, ancestor transforms, inverse bind matrices and translation, rotation and scale animation channels. It supports step, linear and cubic tracks. Compressed buffer views are rejected. The static mesh import path remains separate.
 
 ## Animation events
 
@@ -2215,3 +2215,8 @@ a notice. The glTF conversion cache version changes with these semantics.
 `RemoteRoster::snap` requires current membership and rejects pre-admission snaps.
 Player admission and respawn validate positions against the snapshot wire limits
 before changing world or peer state.
+
+The glTF accessor reader applies sparse overrides to a strided base or an
+initially zero-filled accessor. It validates index types, ordering, bounds,
+offset alignment and buffer lengths. Sparse data is expanded into a bounded
+packed buffer. Compressed buffer views remain unsupported.
