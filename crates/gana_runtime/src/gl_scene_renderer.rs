@@ -46,6 +46,13 @@ pub struct GlSceneView {
     pub material_frame: MaterialFrame,
 }
 
+/// Matching camera and material inputs for an ordered world frame.
+pub struct GlOrderedWorldView<'a> {
+    pub terrain: crate::WorldTerrainView,
+    pub forward: [f32; 3],
+    pub material: &'a MaterialFrame,
+}
+
 /// The caller supplies projected UV tile sizes and installs stream uploads
 /// before rendering. Missing fine uploads fall back to an uploaded coarser mip.
 pub struct GlStreamedSurfaceBindings<'a> {
@@ -163,6 +170,36 @@ impl GlSceneRenderer {
         };
         let rendered = self.render(&prepared.scene, &prepared.batches, textures, program, frame)?;
         Ok((rendered, stats))
+    }
+
+    /// Render integrated terrain and static meshes in opaque and transparent
+    /// passes. The state callback must restore the caller's state on `Restore`.
+    pub fn render_world_ordered(
+        &mut self,
+        scene: &Scene,
+        terrain: &mut crate::SceneTerrain,
+        view: GlOrderedWorldView<'_>,
+        textures: &mut GlTextureDevice,
+        program: &crate::GlMaterialProgram,
+        state: impl FnMut(GlScenePass) -> Result<(), String>,
+    ) -> Result<((GlSceneFrame, GlSceneFrame), crate::WorldTerrainStats), String> {
+        let frame = view.material;
+        let terrain_view = view.terrain;
+        if terrain_view.view_projection != frame.view_projection || terrain_view.camera != frame.eye
+        {
+            return Err("World terrain and material cameras must match".into());
+        }
+        let prepared =
+            terrain.prepare_world_ordered(&mut self.batcher, scene, terrain_view, view.forward)?;
+        let rendered = self.render_ordered(
+            &prepared.scene,
+            &prepared.passes,
+            textures,
+            program,
+            frame,
+            state,
+        )?;
+        Ok((rendered, prepared.terrain))
     }
 
     /// Upload visible mesh assets, submit their instances and bind each source

@@ -195,8 +195,8 @@ pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
 pub use gl_material_program::{GlMaterialApi, GlMaterialProgram, MaterialFrame};
 pub use gl_mesh_device::GlMeshDevice;
 pub use gl_scene_renderer::{
-    GlCulledSceneFrame, GlSceneFrame, GlSceneMemory, GlScenePass, GlSceneRenderer, GlSceneView,
-    GlStreamedSurfaceBindings,
+    GlCulledSceneFrame, GlOrderedWorldView, GlSceneFrame, GlSceneMemory, GlScenePass,
+    GlSceneRenderer, GlSceneView, GlStreamedSurfaceBindings,
 };
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};
 pub use gl_texture_device::{GlMipTextureDevice, GlTextureApi, GlTextureDevice};
@@ -302,7 +302,8 @@ pub use scene_particles::{ParticleBatch, SceneParticles};
 pub use scene_rigid_boxes::SceneRigidBoxes;
 pub use scene_simulation::SceneSimulationLod;
 pub use scene_terrain::{
-    SceneTerrain, TerrainFrame, WorldTerrainFrame, WorldTerrainStats, WorldTerrainView,
+    OrderedWorldTerrainFrame, SceneTerrain, TerrainFrame, WorldTerrainFrame, WorldTerrainStats,
+    WorldTerrainView,
 };
 pub use scene_vegetation::{
     SceneVegetation, SceneVegetationBatches, SceneVegetationConfig, SceneVegetationFrame,

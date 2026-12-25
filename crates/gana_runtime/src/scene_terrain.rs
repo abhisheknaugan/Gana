@@ -53,6 +53,13 @@ pub struct WorldTerrainFrame {
     pub visible_terrain_instances: usize,
 }
 
+/// Prepared world geometry split into opaque and back-to-front passes.
+pub struct OrderedWorldTerrainFrame {
+    pub scene: Scene,
+    pub passes: crate::RenderPassPlan,
+    pub terrain: WorldTerrainStats,
+}
+
 /// Owns per-object terrain caches. Terrain edits are detected by comparing the
 /// saved heightfield, and rebuild that object's cache.
 pub struct SceneTerrain {
@@ -81,6 +88,32 @@ fn mirrored(a: Affine) -> bool {
 }
 
 impl SceneTerrain {
+    /// Prepare static meshes and terrain with a shared transparent draw order.
+    pub fn prepare_world_ordered(
+        &mut self,
+        batcher: &mut RenderBatcher,
+        scene: &Scene,
+        view: WorldTerrainView,
+        forward: [f32; 3],
+    ) -> Result<OrderedWorldTerrainFrame, String> {
+        if !forward.iter().all(|v| v.is_finite()) || forward.iter().all(|v| *v == 0.) {
+            return Err("Invalid render ordering camera".into());
+        }
+        let frame = self.prepare_world(batcher, scene, view)?;
+        let terrain = WorldTerrainStats {
+            loaded_chunks: frame.loaded_chunks,
+            rebuilt_chunks: frame.rebuilt_chunks,
+            removed_chunks: frame.removed_chunks,
+            visible_terrain_instances: frame.visible_terrain_instances,
+        };
+        let passes = crate::plan_render_passes(&frame.scene, frame.batches, view.camera, forward)?;
+        Ok(OrderedWorldTerrainFrame {
+            scene: frame.scene,
+            passes,
+            terrain,
+        })
+    }
+
     pub fn new(cells: usize) -> Result<Self, String> {
         if !(4..=128).contains(&cells) || !cells.is_power_of_two() {
             return Err("Invalid terrain chunk size".into());
@@ -661,6 +694,65 @@ mod tests {
                 .rebuilt_chunks,
             0
         );
+    }
+
+    #[test]
+    fn ordered_world_combines_terrain_and_sorts_transparent_instances() {
+        let mut scene = scene();
+        scene.objects[0].transform.position = [0.; 3];
+        scene.objects[1].transform.position = [1000., 0., 0.];
+        let mesh = gana_core::Mesh::new(
+            vec![[-0.2, -0.2, 0.], [0.2, -0.2, 0.], [0., 0.2, 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let id = scene
+            .add_asset(MeshAsset::new("Glass".into(), mesh).unwrap())
+            .unwrap();
+        for (object, z) in [(3, -0.5), (4, 0.5)] {
+            scene.objects.push(SceneObject {
+                id: object,
+                parent: None,
+                mesh: Some(id),
+                name: "Glass".into(),
+                material: Some(Material {
+                    base_color: [1., 1., 1., 0.5],
+                    ..Default::default()
+                }),
+                transform: Transform {
+                    position: [0., 0., z],
+                    ..Default::default()
+                },
+            });
+        }
+        let view = WorldTerrainView {
+            camera: [0.; 3],
+            view_projection: [
+                1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+            ],
+            radius: 30.,
+            lod: view(),
+            max_new_chunks: 16,
+            max_instances: 8,
+        };
+        let mut terrain = SceneTerrain::new(8).unwrap();
+        let mut batcher = RenderBatcher::default();
+        assert!(terrain
+            .prepare_world_ordered(&mut batcher, &scene, view, [0.; 3])
+            .is_err());
+        let frame = terrain
+            .prepare_world_ordered(&mut batcher, &scene, view, [0., 0., 1.])
+            .unwrap();
+        assert!(frame.terrain.loaded_chunks > 0);
+        assert!(frame.terrain.visible_terrain_instances > 0);
+        assert!(!frame.passes.opaque.is_empty());
+        let objects: Vec<_> = frame
+            .passes
+            .transparent
+            .iter()
+            .flat_map(|b| b.instances.iter().map(|i| i.object))
+            .collect();
+        assert_eq!(objects, vec![4, 3]);
     }
 
     #[test]
