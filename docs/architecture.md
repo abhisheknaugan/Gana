@@ -2456,6 +2456,14 @@ when mesh ID, document fingerprint and serialized size all match the receiving
 snapshot. This shares decoded field storage across cells. Serialized admission
 still counts each cell's documents independently. Reuse counts are recorded
 after a successful load. Cache eviction leaves caller-owned scenes intact.
+An index maps each revision to its resident cells and is updated on replacement
+and eviction. Cancellation is checked during revision lookup.
+
+Graph debug sessions can return a structured trace for each successful step.
+It records the node kind, evaluated inputs, next node, emitted signal and tick.
+Failed steps invalidate the session. The headless graph inspector prints this
+information and accepts `--max-steps N` from 1 through 1024 with `--trace-tick`.
+Stopping at a breakpoint or step limit discards the staged event state.
 
 An ignored synthetic Windows debug test loaded 12 cells sharing one 33 by 33
 field in 59.7 ms with independent caches and 39.0 ms with a shared cache on one

@@ -799,6 +799,7 @@ documents remains open.
 Cached cells can share decoded terrain revisions when their mesh ID, document
 fingerprint and serialized size match. Serialized cache admission remains
 per-cell, and cancelled loads do not count as successful reuse.
+Revision lookup uses an index maintained during cell replacement and eviction.
 
 The terrain cache reports estimated decoded field storage alongside serialized
 bytes. Its budget can be changed on the streaming worker before the next load,
@@ -824,6 +825,9 @@ debugging and reusable functions remain open.
 The graph executor supports staged stepping and bounded breakpoints, including
 read-only previews against a play session. Editor debugger controls and broader
 production debugging remain open.
+
+Structured step traces report inputs, control flow and emitted signals. The
+headless inspector can stop after a specified number of steps.
 
 Use `gana_graph_inspect SCENE_OR_BUNDLE --trace-tick N --break NODE` to
 inspect a simulated tick. Tick replay is limited to 10,000 ticks and starts

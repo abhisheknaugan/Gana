@@ -4199,6 +4199,11 @@
             "evidence": "crates/gana_runtime/src/terrain_residency.rs#resident_revisions_stage_without_rereading_and_reject_stale_snapshots"
           },
           {
+            "name": "Index cached terrain revisions through eviction and replacement",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_terrain_cache.rs#shares_verified_documents_across_cells_but_rejects_changed_terrain"
+          },
+          {
             "name": "Share verified terrain revisions across cached world cells",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_terrain_cache.rs#shares_verified_documents_across_cells_but_rejects_changed_terrain"
@@ -5802,6 +5807,16 @@
             "name": "Assign navigation areas by polygon slope",
             "status": "done",
             "evidence": "crates/gana_runtime/src/navigation.rs#slope_area_assignment_preserves_unmatched_polygons"
+          },
+          {
+            "name": "Report graph step inputs, control flow and emitted signals",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph_debug.rs#traced_branch_reports_the_taken_edge"
+          },
+          {
+            "name": "Bound headless graph traces by step count",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/bin/gana_graph_inspect.rs#trace_stops_before_breakpoint_and_bounds_tick_replay"
           },
           {
             "name": "Inspect and assign navigation areas without overwriting files",
