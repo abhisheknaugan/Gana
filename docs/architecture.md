@@ -2169,6 +2169,20 @@ for both opaque and transparent batches.
 Use `cargo run -p gana_runtime --bin gana_world_export -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE --terrain-bundles`
 to export a world with bundled terrain cells. Omit the flag to use inline cells.
 The exporter requires a new output directory.
+Use `gana_world_export plan SCENE_OR_BUNDLE CELL_SIZE --terrain-bundles --json`
+to partition and measure the proposed output without writing files. The plan
+reports per-cell encoding errors and exact serialized bytes, excluding filesystem
+overhead. Omit `--terrain-bundles` to evaluate inline storage.
+Add `--max-cell-bytes N` to fail the plan when any cell exceeds the specified
+serialized-byte budget. The report remains available on stdout.
+The export command also accepts `--max-cell-bytes N` and checks the plan before
+creating the output directory. This adds a serialization pass when enabled.
+
+Run `gana_world_audit DIRECTORY --json --max-cell-bytes N` to decode exported
+cells individually and check ownership, catalog coverage, duplicate object IDs
+and serialized size. The budget is optional. Status 1 indicates cell errors
+and status 2 indicates invalid arguments or a world-open failure. The audit
+does not compare shared resource contents or exercise runtime behavior.
 
 `BundleTerrainResidency` selects immutable terrain documents in caller priority
 order under a serialized-byte budget. Its synchronous steps bound document count

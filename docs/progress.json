@@ -4859,6 +4859,21 @@
             "evidence": "crates/gana_runtime/tests/world_export_cli.rs#world_export_accepts_scene_bundles_and_terrain_cell_storage"
           },
           {
+            "name": "Preflight world export sizes without writing output",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/world_export_cli.rs#world_export_accepts_scene_bundles_and_terrain_cell_storage"
+          },
+          {
+            "name": "Reject oversized world exports before creating output",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/world_export_cli.rs#world_export_accepts_scene_bundles_and_terrain_cell_storage"
+          },
+          {
+            "name": "Audit world cell ownership and duplicate object IDs",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_audit.rs#audit_detects_duplicate_ids_and_changed_coverage"
+          },
+          {
             "name": "Implement, test and document Persistent world changes",
             "status": "todo"
           }
