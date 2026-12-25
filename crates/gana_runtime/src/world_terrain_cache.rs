@@ -1,7 +1,14 @@
 //! Optional serialized-byte-bounded terrain reuse for world cell loading.
 use crate::{BundleTerrainResidency, WorldCellStore};
+use gana_core::scene_io::BundleTerrainEntry;
 use gana_core::{CellCoord, Scene, TerrainAsset};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+type RevisionKey = (u64, u64, u64);
+
+fn revision_key(entry: BundleTerrainEntry) -> RevisionKey {
+    (entry.mesh, entry.fingerprint, entry.serialized_bytes)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WorldTerrainCacheStats {
@@ -28,6 +35,7 @@ pub struct WorldTerrainCache {
     budget: u64,
     field_budget: Option<u64>,
     cells: BTreeMap<CellCoord, BundleTerrainResidency>,
+    revisions: BTreeMap<RevisionKey, BTreeSet<CellCoord>>,
     order: VecDeque<CellCoord>,
     stats: WorldTerrainCacheStats,
 }
@@ -41,6 +49,7 @@ impl WorldTerrainCache {
             budget,
             field_budget: None,
             cells: BTreeMap::new(),
+            revisions: BTreeMap::new(),
             order: VecDeque::new(),
             stats: WorldTerrainCacheStats::default(),
         })
@@ -70,13 +79,37 @@ impl WorldTerrainCache {
         )
     }
 
+    fn remove_cell(&mut self, cell: CellCoord) -> Option<BundleTerrainResidency> {
+        let removed = self.cells.remove(&cell)?;
+        for (&id, _) in removed.residents() {
+            let key = revision_key(removed.verified(id).unwrap().entry());
+            let sources = self
+                .revisions
+                .get_mut(&key)
+                .expect("Missing terrain revision index");
+            sources.remove(&cell);
+            if sources.is_empty() {
+                self.revisions.remove(&key);
+            }
+        }
+        Some(removed)
+    }
+
+    fn insert_cell(&mut self, cell: CellCoord, residency: BundleTerrainResidency) {
+        assert!(!self.cells.contains_key(&cell));
+        for (&id, _) in residency.residents() {
+            let key = revision_key(residency.verified(id).unwrap().entry());
+            self.revisions.entry(key).or_default().insert(cell);
+        }
+        self.cells.insert(cell, residency);
+    }
+
     fn evict_oldest(&mut self) -> Result<CellCoord, String> {
         let cell = self
             .order
             .pop_front()
             .ok_or("World terrain cache accounting mismatch")?;
-        self.cells
-            .remove(&cell)
+        self.remove_cell(cell)
             .ok_or("World terrain cache accounting mismatch")?;
         self.stats.evicted_cells = self.stats.evicted_cells.saturating_add(1);
         Ok(cell)
@@ -108,8 +141,7 @@ impl WorldTerrainCache {
         while retained > budget {
             let cell = self.order.pop_front().expect("Terrain cache LRU is empty");
             retained -= self
-                .cells
-                .remove(&cell)
+                .remove_cell(cell)
                 .expect("Terrain cache LRU is inconsistent")
                 .resident_bytes();
             self.stats.evicted_cells = self.stats.evicted_cells.saturating_add(1);
@@ -135,7 +167,7 @@ impl WorldTerrainCache {
         let previous = self.cells.get(&cell).cloned();
         let Some(reader) = store.terrain_reader(cell)? else {
             let result = store.load_with_size_cancellable(cell, cancelled)?;
-            self.cells.remove(&cell);
+            self.remove_cell(cell);
             self.order.retain(|key| *key != cell);
             return Ok(result);
         };
@@ -153,15 +185,23 @@ impl WorldTerrainCache {
         };
         // A document can be referenced by several cells. Reuse only revisions
         // verified against the receiving snapshot, before issuing more reads.
-        for (other_cell, other) in &self.cells {
-            if residency.pending_documents().len() == 0 {
-                break;
+        let mut shared = Vec::new();
+        for entry in residency.pending_entries() {
+            if cancelled() {
+                return Err("World cell load cancelled".into());
             }
-            if *other_cell != cell {
-                let reused = residency.reuse_from(other);
-                reused_documents = reused_documents.saturating_add(reused as u64);
+            if let Some(sources) = self.revisions.get(&revision_key(entry)) {
+                if let Some(document) = sources
+                    .iter()
+                    .filter(|&&source| source != cell)
+                    .find_map(|source| self.cells.get(source)?.verified(entry.mesh))
+                {
+                    shared.push(document);
+                }
             }
         }
+        reused_documents =
+            reused_documents.saturating_add(residency.reuse_verified(&shared)? as u64);
         let status = residency.status();
         let required = status.resident_bytes + status.pending_bytes;
         while residency.status().pending_documents != 0 {
@@ -187,7 +227,7 @@ impl WorldTerrainCache {
             return Err("World cell load cancelled".into());
         }
         self.stats.reused_documents = self.stats.reused_documents.saturating_add(reused_documents);
-        self.cells.remove(&cell);
+        self.remove_cell(cell);
         self.order.retain(|key| *key != cell);
         let candidate_fits = self.field_budget.is_none_or(|limit| {
             TerrainAsset::estimated_shared_field_heap_bytes(
@@ -215,7 +255,7 @@ impl WorldTerrainCache {
                     .resident_bytes();
                 self.evict_oldest()?;
             }
-            self.cells.insert(cell, residency);
+            self.insert_cell(cell, residency);
             self.order.push_back(cell);
         }
         Ok(result)
@@ -286,6 +326,19 @@ mod tests {
         assert_eq!(cache.stats().estimated_field_heap_bytes, 9 * 9 * 4);
         assert_eq!(cache.load(&store, c, &|| false).unwrap().0, changed);
         assert_eq!(cache.stats().documents_read, 2);
+        let id = original.terrains[0].mesh;
+        let key = revision_key(cache.cells[&a].verified(id).unwrap().entry());
+        assert_eq!(cache.revisions[&key], BTreeSet::from([a, b]));
+        assert_eq!(cache.evict_oldest().unwrap(), a);
+        assert_eq!(cache.revisions[&key], BTreeSet::from([b]));
+        cache.load(&store, a, &|| false).unwrap();
+        assert_eq!(cache.stats().documents_read, 2);
+        assert_eq!(cache.evict_oldest().unwrap(), b);
+        assert_eq!(cache.evict_oldest().unwrap(), c);
+        assert_eq!(cache.evict_oldest().unwrap(), a);
+        assert!(cache.revisions.is_empty());
+        cache.load(&store, b, &|| false).unwrap();
+        assert_eq!(cache.stats().documents_read, 3);
     }
 
     #[test]

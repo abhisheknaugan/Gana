@@ -225,6 +225,42 @@ impl BundleTerrainResidency {
         self.pending.iter().map(|id| (*id, self.sizes[id]))
     }
 
+    pub(crate) fn pending_entries(&self) -> impl ExactSizeIterator<Item = BundleTerrainEntry> + '_ {
+        self.pending.iter().map(|id| self.entries[id])
+    }
+
+    pub(crate) fn verified(&self, id: u64) -> Option<&VerifiedBundleTerrain> {
+        self.resident.get(&id)
+    }
+
+    /// Install already verified pending revisions as one atomic operation.
+    pub(crate) fn reuse_verified(
+        &mut self,
+        documents: &[&VerifiedBundleTerrain],
+    ) -> Result<usize, String> {
+        if documents.is_empty() {
+            return Ok(0);
+        }
+        let pending: BTreeSet<_> = self.pending.iter().copied().collect();
+        let mut seen = BTreeSet::new();
+        for document in documents {
+            let entry = document.entry();
+            if !seen.insert(entry.mesh)
+                || !pending.contains(&entry.mesh)
+                || self.entries.get(&entry.mesh) != Some(&entry)
+            {
+                return Err("Verified terrain does not match a pending revision".into());
+            }
+        }
+        for document in documents {
+            let entry = document.entry();
+            self.resident_bytes += entry.serialized_bytes;
+            self.resident.insert(entry.mesh, (*document).clone());
+        }
+        self.pending.retain(|id| !seen.contains(id));
+        Ok(seen.len())
+    }
+
     pub fn resident_bytes(&self) -> u64 {
         self.resident_bytes
     }
@@ -400,6 +436,29 @@ mod tests {
         assert!(residency.get(ids[1]).is_some());
         assert!(residency.request(&[ids[1], ids[1]]).is_err());
         assert!(residency.get(ids[1]).is_some());
+    }
+
+    #[test]
+    fn verified_reuse_is_atomic_and_respects_selected_documents() {
+        let (_directory, reader, ids) = fixture();
+        let mut source = BundleTerrainResidency::new(reader.clone(), u64::MAX).unwrap();
+        source.request(&ids).unwrap();
+        source.step(2, u64::MAX).unwrap();
+        let first = source.verified(ids[0]).unwrap();
+        let second = source.verified(ids[1]).unwrap();
+        let mut target = BundleTerrainResidency::new(reader, u64::MAX).unwrap();
+        target.request(&[ids[0]]).unwrap();
+        assert!(target.reuse_verified(&[first, first]).is_err());
+        assert!(target.reuse_verified(&[first, second]).is_err());
+        assert_eq!(target.status().resident_documents, 0);
+        assert_eq!(target.reuse_verified(&[first]).unwrap(), 1);
+        assert!(target.reuse_verified(&[first]).is_err());
+        assert!(target
+            .get(ids[0])
+            .unwrap()
+            .field
+            .shares_storage(&source.get(ids[0]).unwrap().field));
+        assert_eq!(target.status().pending_documents, 0);
     }
 
     #[test]
