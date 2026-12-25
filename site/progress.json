@@ -4049,6 +4049,11 @@
         "name": "Terrain streaming",
         "checks": [
           {
+            "name": "Combine terrain caching with world budgets and persistent changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_store.rs#terrain_cell_bundles_stream_with_actual_serialized_budgets"
+          },
+          {
             "name": "Reuse verified resident terrain in staged scene loads",
             "status": "done",
             "evidence": "crates/gana_runtime/src/terrain_residency.rs#resident_revisions_stage_without_rereading_and_reject_stale_snapshots"

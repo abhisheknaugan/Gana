@@ -2284,3 +2284,8 @@ cache across cell loads. The budget counts serialized terrain bytes retained by
 the cache. It excludes installed scenes, transient decoding and GPU memory.
 Documents larger than the cache budget still load through ordinary staging.
 Cell installation remains atomic at scene granularity.
+
+WorldStreamOptions combines serialized cell, estimated decoded cell and terrain
+cache budgets with persistent changes. StreamedWorld::terrain_cache_stats
+reports the worker cache counters. Replacing persistent changes recreates the
+worker and resets these counters.
