@@ -12,6 +12,13 @@ pub struct WorldTraversalStop {
     pub required_objects: Vec<u64>,
 }
 
+/// Optional linear movement between stops. Each sample updates the live worker.
+#[derive(Clone, Copy, Debug)]
+pub struct WorldTraversalMotion {
+    pub samples_per_segment: usize,
+    pub interval: Duration,
+}
+
 #[derive(Clone, Debug)]
 pub struct WorldTraversalStopReport {
     pub observer: [f64; 2],
@@ -53,6 +60,7 @@ pub fn verify_world_traversal(
     stops: &[WorldTraversalStop],
     timeout: Duration,
     check_snapshot: bool,
+    motion: Option<WorldTraversalMotion>,
 ) -> Result<WorldTraversalReport, String> {
     if stops.is_empty()
         || stops.len() > 10_000
@@ -67,6 +75,21 @@ pub fn verify_world_traversal(
     {
         return Err("Invalid world traversal route or timeout".into());
     }
+    if let Some(motion) = motion {
+        let samples = stops
+            .len()
+            .saturating_sub(1)
+            .checked_mul(motion.samples_per_segment);
+        if !(1..=1000).contains(&motion.samples_per_segment)
+            || motion.interval.is_zero()
+            || motion.interval > Duration::from_millis(100)
+            || samples.is_none_or(|n| {
+                n > 10_000 || motion.interval.saturating_mul(n as u32) > Duration::from_secs(60)
+            })
+        {
+            return Err("Invalid world traversal motion limits".into());
+        }
+    }
     for stop in stops {
         for &cell in &stop.required_cells {
             if bundle.catalog.coverage(cell).is_none() {
@@ -76,11 +99,37 @@ pub fn verify_world_traversal(
     }
     let mut world = StreamedWorld::with_options(bundle, config, options, None)?;
     let mut reports = Vec::new();
-    for stop in stops {
+    for (index, stop) in stops.iter().enumerate() {
         let start = Instant::now();
         let mut errors = Vec::new();
         let (mut peak_serialized_bytes, mut peak_estimated_bytes) = (0, 0);
-        loop {
+        if let (Some(motion), Some(previous)) = (motion, index.checked_sub(1).map(|i| &stops[i])) {
+            for sample in 1..=motion.samples_per_segment {
+                let t = sample as f64 / motion.samples_per_segment as f64;
+                let observer = std::array::from_fn(|axis| {
+                    previous.observer[axis] * (1. - t) + stop.observer[axis] * t
+                });
+                match world.update(observer) {
+                    Ok(update) => {
+                        for (cell, error) in update.failed {
+                            errors.push(format!("Cell ({}, {}): {error}", cell.x, cell.z));
+                        }
+                        let diagnostics = world.diagnostics();
+                        peak_serialized_bytes =
+                            peak_serialized_bytes.max(diagnostics.serialized_bytes);
+                        peak_estimated_bytes =
+                            peak_estimated_bytes.max(diagnostics.estimated_bytes);
+                    }
+                    Err(error) => errors.push(error),
+                }
+                if !errors.is_empty() {
+                    break;
+                }
+                std::thread::sleep(motion.interval);
+            }
+        }
+        let settle_start = Instant::now();
+        while errors.is_empty() {
             match world.update(stop.observer) {
                 Ok(update) => {
                     let diagnostics = world.diagnostics();
@@ -103,7 +152,7 @@ pub fn verify_world_traversal(
                     break;
                 }
             }
-            if start.elapsed() >= timeout {
+            if settle_start.elapsed() >= timeout {
                 errors.push("Streaming did not settle before the timeout".into());
                 break;
             }

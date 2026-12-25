@@ -1,7 +1,8 @@
 //! Verify a world streaming route using the runtime worker. Outputs JSON.
 use gana_core::CellCoord;
 use gana_runtime::{
-    verify_world_traversal, StreamConfig, WorldBundle, WorldStreamOptions, WorldTraversalStop,
+    verify_world_traversal, StreamConfig, WorldBundle, WorldStreamOptions, WorldTraversalMotion,
+    WorldTraversalStop,
 };
 use json::JsonValue;
 use std::{io::Read, path::Path, time::Duration};
@@ -13,6 +14,7 @@ struct Route {
     timeout: Duration,
     max_load_p95_ms: Option<f64>,
     check_snapshot: bool,
+    motion: Option<WorldTraversalMotion>,
 }
 
 fn parse_route(path: &Path) -> Result<Route, String> {
@@ -61,6 +63,17 @@ fn parse_route(path: &Path) -> Result<Route, String> {
         doc["check_snapshot"]
             .as_bool()
             .ok_or("Invalid check_snapshot")?
+    };
+    let motion = match (
+        optional_budget("motion_samples")?,
+        optional_budget("motion_interval_ms")?,
+    ) {
+        (None, None) => None,
+        (Some(samples), interval) => Some(WorldTraversalMotion {
+            samples_per_segment: usize::try_from(samples).map_err(|_| "Invalid motion_samples")?,
+            interval: Duration::from_millis(interval.unwrap_or(16)),
+        }),
+        (None, Some(_)) => return Err("motion_interval_ms requires motion_samples".into()),
     };
     let max_load_p95_ms = if doc["max_load_p95_ms"].is_null() {
         None
@@ -122,6 +135,7 @@ fn parse_route(path: &Path) -> Result<Route, String> {
         timeout: Duration::from_millis(timeout),
         max_load_p95_ms,
         check_snapshot,
+        motion,
     })
 }
 
@@ -138,6 +152,7 @@ fn run() -> Result<bool, String> {
         &route.stops,
         route.timeout,
         route.check_snapshot,
+        route.motion,
     )?;
     let mut results = JsonValue::new_array();
     for stop in &report.stops {

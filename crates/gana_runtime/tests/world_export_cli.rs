@@ -172,6 +172,26 @@ fn world_export_accepts_scene_bundles_and_terrain_cell_storage() {
         traversal["stops"][0]["snapshot_checked"].as_bool(),
         Some(true)
     );
+    let moving_route = route_text.replace(
+        "\"timeout_ms\":5000",
+        "\"timeout_ms\":5000,\"motion_samples\":2,\"motion_interval_ms\":1",
+    );
+    std::fs::write(&route, &moving_route).unwrap();
+    let moving = traverse().arg(&output).arg(&route).output().unwrap();
+    assert!(
+        moving.status.success(),
+        "{}",
+        String::from_utf8_lossy(&moving.stderr)
+    );
+    let moving = json::parse(std::str::from_utf8(&moving.stdout).unwrap()).unwrap();
+    assert_eq!(moving["unloaded"], 1);
+    std::fs::write(
+        &route,
+        moving_route.replace("\"motion_samples\":2", "\"motion_samples\":1001"),
+    )
+    .unwrap();
+    let invalid_motion = traverse().arg(&output).arg(&route).output().unwrap();
+    assert_eq!(invalid_motion.status.code(), Some(2));
     let strict_route = route_text.replace(
         "\"timeout_ms\":5000",
         "\"timeout_ms\":5000,\"max_load_p95_ms\":0.000000001",
