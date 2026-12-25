@@ -42,6 +42,47 @@ fn scene_inspection_reports_terrain_and_mesh_without_modifying_file() {
     scene.register_source(unused, "unused.obj".into()).unwrap();
     let original = scene_io::encode(&scene).unwrap();
     std::fs::write(&path, &original).unwrap();
+    let bundle = root.join("scene.bundle");
+    scene_io::save_bundle(&bundle, &scene).unwrap();
+    for input in [&path, &bundle] {
+        let output = Command::new(env!("CARGO_BIN_EXE_gana_scene_inspect"))
+            .arg(input)
+            .args(["--json", "--unreferenced-only", "--top", "1"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+        assert_eq!(report["version"], 1);
+        assert_eq!(report["bundled"].as_bool(), Some(input == &bundle));
+        assert_eq!(report["inline_bytes"].as_usize(), Some(original.len()));
+        assert_eq!(report["meshes"].len(), 1);
+        assert_eq!(
+            report["meshes"][0]["id"].as_str(),
+            Some(unused.to_string().as_str())
+        );
+        assert_eq!(
+            report["meshes"][0]["scene_unreferenced"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            report["terrains"][0]["mesh"].as_str(),
+            Some(mesh.to_string().as_str())
+        );
+    }
+    for (budget, passed) in [(original.len(), true), (original.len() - 1, false)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_gana_scene_inspect"))
+            .arg(&bundle)
+            .args(["--json", "--max-inline-bytes", &budget.to_string()])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), passed);
+        let report = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+        assert_eq!(report["inline_budget_passed"].as_bool(), Some(passed));
+    }
     let output = Command::new(env!("CARGO_BIN_EXE_gana_scene_inspect"))
         .arg(&path)
         .output()
@@ -101,5 +142,6 @@ fn scene_inspection_reports_terrain_and_mesh_without_modifying_file() {
         .status
         .success());
     std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir_all(bundle).unwrap();
     std::fs::remove_dir(root).unwrap();
 }

@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 gana_core = { path = "../gana_core" }
+json = { path = "../../vendor/json" }
 
 [dev-dependencies]
 gana_assets = { path = "../gana_assets" }
