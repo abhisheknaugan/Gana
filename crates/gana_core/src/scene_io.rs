@@ -218,6 +218,7 @@ fn read_external_terrain_cancellable(
 
 /// A snapshot of a bundle's terrain references. Documents are decoded individually.
 /// Retain the bundle directory and its immutable revisions while readers are active.
+#[derive(Clone)]
 pub struct BundleTerrainReader {
     directory: std::path::PathBuf,
     references: std::collections::BTreeMap<u64, (u64, u64)>,

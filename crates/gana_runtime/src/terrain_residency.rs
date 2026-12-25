@@ -36,6 +36,7 @@ pub struct TerrainResidencyStatus {
 /// Owns decoded terrain from one immutable bundle snapshot. The budget counts
 /// serialized document bytes, not decoded heap allocations. Call step on an IO
 /// worker when blocking file reads are inappropriate on the frame thread.
+#[derive(Clone)]
 pub struct BundleTerrainResidency {
     reader: BundleTerrainReader,
     sizes: BTreeMap<u64, u64>,
