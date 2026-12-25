@@ -29,15 +29,33 @@ fn trace_tick(
     if !(1..=10_000).contains(&tick) {
         return Err("Trace tick must be between 1 and 10000".into());
     }
-    if !(1..=1024).contains(&max_steps) {
-        return Err("Trace step limit must be between 1 and 1024".into());
-    }
     let mut state = GraphState::default();
     program.run(GraphEvent::Start, &mut state)?;
     for _ in 1..tick {
         program.run(GraphEvent::Tick, &mut state)?;
     }
-    let mut debug = program.debug_session(GraphEvent::Tick, &state)?;
+    trace_event(
+        program,
+        GraphEvent::Tick,
+        &state,
+        breakpoints,
+        max_steps,
+        out,
+    )
+}
+
+fn trace_event(
+    program: &Program,
+    event: GraphEvent,
+    state: &GraphState,
+    breakpoints: &BTreeSet<u32>,
+    max_steps: usize,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    if !(1..=1024).contains(&max_steps) {
+        return Err("Trace step limit must be between 1 and 1024".into());
+    }
+    let mut debug = program.debug_session(event, state)?;
     let mut steps = 0;
     while let Some(node) = debug.next_node() {
         if steps == max_steps {
@@ -59,26 +77,59 @@ fn trace_tick(
         steps += 1;
     }
     let (state, signals) = debug.finish()?;
-    writeln!(out, "Completed tick {}, signals {signals:?}", state.ticks())
-        .map_err(|e| e.to_string())?;
+    writeln!(
+        out,
+        "Completed event {event:?}, tick {}, signals {signals:?}",
+        state.ticks()
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
+fn parse_event(text: &str) -> Result<GraphEvent, String> {
+    match text {
+        "start" => Ok(GraphEvent::Start),
+        "interact" => Ok(GraphEvent::Interact),
+        _ => {
+            let (kind, id) = text.split_once(':').ok_or("Invalid trace event")?;
+            let id = id
+                .parse::<u64>()
+                .ok()
+                .filter(|id| *id != 0)
+                .ok_or("Invalid trace event ID")?;
+            match kind {
+                "object" => Ok(GraphEvent::InteractObject(id)),
+                "ui" => Ok(GraphEvent::UiClick(id)),
+                "marker" => Ok(GraphEvent::CinematicMarker(id)),
+                _ => Err("Invalid trace event".into()),
+            }
+        }
+    }
+}
+
 fn run() -> Result<(), String> {
-    const USAGE: &str = "Usage: gana_graph_inspect SCENE_OR_BUNDLE [BEHAVIOR_BUNDLE] [--trace-tick N] [--break NODE] [--max-steps N]";
+    const USAGE: &str = "Usage: gana_graph_inspect SCENE_OR_BUNDLE [BEHAVIOR_BUNDLE] [--trace-tick N | --trace-event start|interact|object:ID|ui:ID|marker:ID] [--break NODE] [--max-steps N]";
     let mut args = std::env::args_os().skip(1);
     let scene_path = args.next().ok_or(USAGE)?;
     let mut behavior_path = None;
     let mut tick = None;
+    let mut event = None;
     let mut max_steps = None;
     let mut breakpoints = BTreeSet::new();
     while let Some(arg) = args.next() {
-        if arg == "--trace-tick" && tick.is_none() {
+        if arg == "--trace-tick" && tick.is_none() && event.is_none() {
             tick = Some(
                 args.next()
                     .and_then(|n| n.to_str().and_then(|s| s.parse::<u32>().ok()))
                     .ok_or(USAGE)?,
             );
+        } else if arg == "--trace-event" && tick.is_none() && event.is_none() {
+            event = Some(parse_event(
+                args.next()
+                    .and_then(|s| s.to_str().map(str::to_owned))
+                    .as_deref()
+                    .ok_or(USAGE)?,
+            )?);
         } else if arg == "--max-steps" && max_steps.is_none() {
             max_steps = Some(
                 args.next()
@@ -101,7 +152,7 @@ fn run() -> Result<(), String> {
             return Err(USAGE.into());
         }
     }
-    if tick.is_none() && (!breakpoints.is_empty() || max_steps.is_some()) {
+    if tick.is_none() && event.is_none() && (!breakpoints.is_empty() || max_steps.is_some()) {
         return Err(USAGE.into());
     }
     let scene = read_scene(Path::new(&scene_path))?;
@@ -135,6 +186,21 @@ fn run() -> Result<(), String> {
             &mut std::io::stdout().lock(),
         )?;
     }
+    if let Some(event) = event {
+        let program = graph.compile()?;
+        let mut state = GraphState::default();
+        if event != GraphEvent::Start {
+            program.run(GraphEvent::Start, &mut state)?;
+        }
+        trace_event(
+            &program,
+            event,
+            &state,
+            &breakpoints,
+            max_steps.unwrap_or(1024),
+            &mut std::io::stdout().lock(),
+        )?;
+    }
     Ok(())
 }
 
@@ -149,6 +215,69 @@ fn main() {
 mod tests {
     use super::*;
     use gana_runtime::{ExecLink, ExecPort, GraphNode, NodeKind};
+
+    #[test]
+    fn trace_named_events_select_only_matching_roots() {
+        assert_eq!(
+            parse_event("object:42").unwrap(),
+            GraphEvent::InteractObject(42)
+        );
+        assert_eq!(parse_event("ui:7").unwrap(), GraphEvent::UiClick(7));
+        assert_eq!(
+            parse_event("marker:8").unwrap(),
+            GraphEvent::CinematicMarker(8)
+        );
+        assert!(parse_event("object:0").is_err());
+        assert!(parse_event("unknown:7").is_err());
+        let program = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::UiClick(7),
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::Emit(11),
+                },
+                GraphNode {
+                    id: 3,
+                    kind: NodeKind::UiClick(8),
+                },
+                GraphNode {
+                    id: 4,
+                    kind: NodeKind::Emit(12),
+                },
+            ],
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 2,
+                },
+                ExecLink {
+                    from: 3,
+                    port: ExecPort::Next,
+                    to: 4,
+                },
+            ],
+            ..Default::default()
+        }
+        .compile()
+        .unwrap();
+        let mut output = Vec::new();
+        trace_event(
+            &program,
+            parse_event("ui:7").unwrap(),
+            &GraphState::default(),
+            &BTreeSet::new(),
+            10,
+            &mut output,
+        )
+        .unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("emitted Some(11)"));
+        assert!(!output.contains("emitted Some(12)"));
+    }
 
     #[test]
     fn trace_stops_before_breakpoint_and_bounds_tick_replay() {
