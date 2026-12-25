@@ -25,7 +25,7 @@ def records(stream):
         yield first[:512], size
 
 
-def inspect_scene(path: Path, top: int = 10) -> dict:
+def inspect_scene(path: Path, top: int = 10, include_meshes: bool = False) -> dict:
     if not 1 <= top <= 1000:
         raise ValueError("top must be between 1 and 1000")
     categories = defaultdict(int)
@@ -33,10 +33,19 @@ def inspect_scene(path: Path, top: int = 10) -> dict:
     current = None
     mesh_count = 0
     total = 0
+    meshes_by_id = {}
 
     def finish_mesh():
         if current is None:
             return
+        if include_meshes:
+            mesh_id = current["id"]
+            if not mesh_id.isdecimal() or mesh_id in meshes_by_id:
+                raise ValueError("Invalid or duplicate mesh ID")
+            if len(meshes_by_id) >= 100_000:
+                raise ValueError("Too many mesh records for comparison")
+            meshes_by_id[mesh_id] = {key: value for key, value in current.items()
+                                     if key != "sequence"}
         # Sequence number makes equal sizes deterministic without comparing dicts.
         item = (current["bytes"], -current["sequence"], current.copy())
         if len(largest) < top:
@@ -85,9 +94,12 @@ def inspect_scene(path: Path, top: int = 10) -> dict:
     meshes = [entry[2] for entry in sorted(largest, key=lambda entry: entry[:2], reverse=True)]
     for mesh in meshes:
         del mesh["sequence"]
-    return {"version": version, "input_bytes": total, "inline_limit_bytes": INLINE_LIMIT,
-            "headroom_bytes": INLINE_LIMIT - total, "category_bytes": dict(categories),
-            "mesh_count": mesh_count, "largest_meshes": meshes}
+    result = {"version": version, "input_bytes": total, "inline_limit_bytes": INLINE_LIMIT,
+              "headroom_bytes": INLINE_LIMIT - total, "category_bytes": dict(categories),
+              "mesh_count": mesh_count, "largest_meshes": meshes}
+    if include_meshes:
+        result["meshes_by_id"] = meshes_by_id
+    return result
 
 
 def main() -> int:
