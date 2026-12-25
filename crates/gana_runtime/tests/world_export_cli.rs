@@ -154,6 +154,45 @@ fn world_export_accepts_scene_bundles_and_terrain_cell_storage() {
     assert_eq!(limited.status.code(), Some(1));
     let limited = json::parse(std::str::from_utf8(&limited.stdout).unwrap()).unwrap();
     assert_eq!(limited["failures"], 1);
+    let route = root.join("route.json");
+    let route_text = r#"{"load_distance":5,"unload_distance":10,"max_resident":2,"max_in_flight":1,"timeout_ms":5000,"check_snapshot":true,"stops":[{"observer":[1,1],"required_cells":[[0,0]],"required_objects":["1"]},{"observer":[1000,1000]}]}"#;
+    std::fs::write(&route, route_text).unwrap();
+    let traverse = || Command::new(env!("CARGO_BIN_EXE_gana_world_traverse"));
+    let traversal = traverse().arg(&output).arg(&route).output().unwrap();
+    assert!(
+        traversal.status.success(),
+        "{}",
+        String::from_utf8_lossy(&traversal.stderr)
+    );
+    let traversal = json::parse(std::str::from_utf8(&traversal.stdout).unwrap()).unwrap();
+    assert_eq!(traversal["valid"].as_bool(), Some(true));
+    assert_eq!(traversal["loaded"], 1);
+    assert_eq!(traversal["unloaded"], 1);
+    assert_eq!(
+        traversal["stops"][0]["snapshot_checked"].as_bool(),
+        Some(true)
+    );
+    let strict_route = route_text.replace(
+        "\"timeout_ms\":5000",
+        "\"timeout_ms\":5000,\"max_load_p95_ms\":0.000000001",
+    );
+    std::fs::write(&route, strict_route).unwrap();
+    let strict = traverse().arg(&output).arg(&route).output().unwrap();
+    assert_eq!(strict.status.code(), Some(1));
+    let strict = json::parse(std::str::from_utf8(&strict.stdout).unwrap()).unwrap();
+    assert_eq!(strict["latency_budget_passed"].as_bool(), Some(false));
+    std::fs::write(&route, route_text.replace("[1,1]", "[1000,1000]")).unwrap();
+    let missing = traverse().arg(&output).arg(&route).output().unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    let missing = json::parse(std::str::from_utf8(&missing.stdout).unwrap()).unwrap();
+    assert_eq!(missing["stops"][0]["missing_cells"].len(), 1);
+    assert_eq!(missing["stops"][0]["missing_objects"][0], "1");
+    std::fs::write(&route, route_text.replace("[[0,0]]", "[[99,99]]")).unwrap();
+    let unknown = traverse().arg(&output).arg(&route).output().unwrap();
+    assert_eq!(unknown.status.code(), Some(2));
+    std::fs::write(&route, route_text.replace("5000", "60001")).unwrap();
+    let invalid_timeout = traverse().arg(&output).arg(&route).output().unwrap();
+    assert_eq!(invalid_timeout.status.code(), Some(2));
     std::fs::write(output.join("cell_0_0.bundle/scene.gana-scene"), "invalid").unwrap();
     let broken = audit().arg(&output).arg("--json").output().unwrap();
     assert_eq!(broken.status.code(), Some(1));

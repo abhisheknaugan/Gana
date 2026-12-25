@@ -1,0 +1,164 @@
+//! Headless acceptance checks for streaming an exported world along a route.
+use crate::{StreamConfig, StreamedWorld, WorldBundle, WorldStreamMetrics, WorldStreamOptions};
+use gana_core::CellCoord;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug)]
+pub struct WorldTraversalStop {
+    pub observer: [f64; 2],
+    /// Cells that must be resident after this stop settles.
+    pub required_cells: Vec<CellCoord>,
+    /// Scene-local object IDs required in the resident cells.
+    pub required_objects: Vec<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct WorldTraversalStopReport {
+    pub observer: [f64; 2],
+    pub elapsed: Duration,
+    pub resident_cells: usize,
+    pub serialized_bytes: u64,
+    pub estimated_bytes: u64,
+    pub peak_serialized_bytes: u64,
+    pub peak_estimated_bytes: u64,
+    pub budget_excluded: usize,
+    pub snapshot_checked: bool,
+    pub missing_cells: Vec<CellCoord>,
+    pub missing_objects: Vec<u64>,
+    pub errors: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct WorldTraversalReport {
+    pub stops: Vec<WorldTraversalStopReport>,
+    pub metrics: WorldStreamMetrics,
+}
+
+impl WorldTraversalReport {
+    pub fn is_valid(&self) -> bool {
+        self.stops.iter().all(|stop| {
+            stop.errors.is_empty()
+                && stop.missing_cells.is_empty()
+                && stop.missing_objects.is_empty()
+        })
+    }
+}
+
+/// Stream each stop until the loader is idle, or until its timeout expires.
+/// This measures local IO and installation, not rendering or gameplay.
+pub fn verify_world_traversal(
+    bundle: WorldBundle,
+    config: StreamConfig,
+    options: WorldStreamOptions,
+    stops: &[WorldTraversalStop],
+    timeout: Duration,
+    check_snapshot: bool,
+) -> Result<WorldTraversalReport, String> {
+    if stops.is_empty()
+        || stops.len() > 10_000
+        || timeout.is_zero()
+        || timeout > Duration::from_secs(60)
+        || stops.iter().any(|stop| {
+            stop.observer.iter().any(|v| !v.is_finite())
+                || stop.required_cells.len() > 100_000
+                || stop.required_objects.len() > 100_000
+                || stop.required_objects.contains(&0)
+        })
+    {
+        return Err("Invalid world traversal route or timeout".into());
+    }
+    for stop in stops {
+        for &cell in &stop.required_cells {
+            if bundle.catalog.coverage(cell).is_none() {
+                return Err(format!("Unknown required cell ({}, {})", cell.x, cell.z));
+            }
+        }
+    }
+    let mut world = StreamedWorld::with_options(bundle, config, options, None)?;
+    let mut reports = Vec::new();
+    for stop in stops {
+        let start = Instant::now();
+        let mut errors = Vec::new();
+        let (mut peak_serialized_bytes, mut peak_estimated_bytes) = (0, 0);
+        loop {
+            match world.update(stop.observer) {
+                Ok(update) => {
+                    let diagnostics = world.diagnostics();
+                    peak_serialized_bytes = peak_serialized_bytes.max(diagnostics.serialized_bytes);
+                    peak_estimated_bytes = peak_estimated_bytes.max(diagnostics.estimated_bytes);
+                    for (cell, error) in update.failed {
+                        errors.push(format!("Cell ({}, {}): {error}", cell.x, cell.z));
+                    }
+                    if !errors.is_empty()
+                        || (world.diagnostics().pending_loads == 0
+                            && update.loaded.is_empty()
+                            && update.unloaded.is_empty()
+                            && update.deferred_loads.is_empty())
+                    {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    errors.push(error);
+                    break;
+                }
+            }
+            if start.elapsed() >= timeout {
+                errors.push("Streaming did not settle before the timeout".into());
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let missing_cells = stop
+            .required_cells
+            .iter()
+            .copied()
+            .filter(|cell| !world.cells().contains_key(cell))
+            .collect();
+        let missing_objects = if stop.required_objects.is_empty() {
+            Vec::new()
+        } else {
+            let resident: std::collections::HashSet<_> = world
+                .cells()
+                .values()
+                .flat_map(|scene| scene.objects.iter().map(|object| object.id))
+                .collect();
+            stop.required_objects
+                .iter()
+                .copied()
+                .filter(|id| !resident.contains(id))
+                .collect()
+        };
+        let mut snapshot_checked = false;
+        if check_snapshot && errors.is_empty() {
+            match world.snapshot() {
+                Ok(_) => snapshot_checked = true,
+                Err(error) => errors.push(format!("World snapshot: {error}")),
+            }
+        }
+        let diagnostics = world.diagnostics();
+        reports.push(WorldTraversalStopReport {
+            observer: stop.observer,
+            elapsed: start.elapsed(),
+            resident_cells: diagnostics.resident_cells,
+            serialized_bytes: diagnostics.serialized_bytes,
+            estimated_bytes: diagnostics.estimated_bytes,
+            peak_serialized_bytes,
+            peak_estimated_bytes,
+            budget_excluded: diagnostics.excluded_cells,
+            snapshot_checked,
+            missing_cells,
+            missing_objects,
+            errors,
+        });
+        if !reports.last().unwrap().errors.is_empty() {
+            break;
+        }
+    }
+    let metrics = world.stream_metrics();
+    world.shutdown()?;
+    Ok(WorldTraversalReport {
+        stops: reports,
+        metrics,
+    })
+}
