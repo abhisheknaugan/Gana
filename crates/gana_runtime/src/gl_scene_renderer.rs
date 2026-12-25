@@ -221,6 +221,17 @@ impl GlSceneRenderer {
         self.mesh_retention = retention;
     }
 
+    /// Change the GPU mesh payload budget. Retain the desired meshes first if
+    /// the new budget is below current residency.
+    pub fn set_mesh_budget(&mut self, budget: usize) -> Result<(), String> {
+        self.meshes.set_budget(budget)
+    }
+
+    /// Release cached mesh buffers outside the supplied complete live set.
+    pub fn retain_meshes(&mut self, ids: impl IntoIterator<Item = u64>) -> usize {
+        self.meshes.retain(ids)
+    }
+
     /// Upload the union of both passes before changing render state. On an
     /// upload failure, completed uploads remain cached for a retry.
     fn prepare_ordered_meshes(

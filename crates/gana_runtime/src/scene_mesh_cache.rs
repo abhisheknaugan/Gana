@@ -169,6 +169,12 @@ impl<D: MeshBufferDevice> SceneMeshCache<D> {
     }
 }
 
+impl SceneMeshCache<GlMeshDevice> {
+    pub fn set_budget(&mut self, budget: usize) -> Result<(), String> {
+        self.device.set_budget(budget)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

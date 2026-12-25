@@ -44,6 +44,19 @@ impl GlMeshDevice {
         self.bytes
     }
 
+    pub fn budget(&self) -> usize {
+        self.budget
+    }
+
+    /// Change the payload budget without evicting buffers implicitly.
+    pub fn set_budget(&mut self, budget: usize) -> Result<(), String> {
+        if self.bytes > budget {
+            return Err("Resident mesh buffers exceed the new budget".into());
+        }
+        self.budget = budget;
+        Ok(())
+    }
+
     /// Names are valid until replacement or removal.
     pub fn buffers(&self, mesh: u64) -> Option<(u32, u32, &[MeshDrawRange])> {
         self.meshes
