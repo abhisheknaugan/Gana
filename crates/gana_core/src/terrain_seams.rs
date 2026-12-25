@@ -2,8 +2,11 @@
 use super::HeightField;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "terrain_seam_paint.rs"]
+mod paint;
 #[path = "terrain_seam_sculpt.rs"]
 mod sculpt;
+pub use paint::{TerrainPaintResult, TerrainPaintSeamReport};
 pub use sculpt::TerrainSculptResult;
 
 /// How to resolve different heights at the same grid sample.

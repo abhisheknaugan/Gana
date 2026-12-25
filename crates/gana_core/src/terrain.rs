@@ -22,7 +22,10 @@ pub use chunks::{
 };
 pub use generation::TerrainNoise;
 pub use pgm::{TerrainHeightTile, TiledHeightmap};
-pub use seams::{TerrainSculptResult, TerrainSeamPolicy, TerrainSeamReport, TerrainStitchResult};
+pub use seams::{
+    TerrainPaintResult, TerrainPaintSeamReport, TerrainSculptResult, TerrainSeamPolicy,
+    TerrainSeamReport, TerrainStitchResult,
+};
 
 pub const MAX_TERRAIN_SIDE: usize = 257;
 pub const MAX_TERRAIN_LAYER_SIDE: u32 = 256;
@@ -455,6 +458,33 @@ pub struct Brush {
     pub strength: f32,
 }
 
+// The caller validates the layer and alpha. Preserve an exact sum of 255.
+fn blend_paint_weights(old: [u8; 4], layer: usize, alpha: f32) -> [u8; 4] {
+    let target = (f32::from(old[layer]) + (255. - f32::from(old[layer])) * alpha).round() as u8;
+    if target == old[layer] {
+        return old;
+    }
+    let remaining = 255 - u16::from(target);
+    let old_remaining = 255 - u16::from(old[layer]);
+    let mut next = [0u8; 4];
+    next[layer] = target;
+    let mut assigned = 0u16;
+    let mut largest = (layer + 1) % 4;
+    for i in 0..4 {
+        if i == layer {
+            continue;
+        }
+        if old[i] > old[largest] {
+            largest = i;
+        }
+        let value = u16::from(old[i]) * remaining / old_remaining;
+        next[i] = value as u8;
+        assigned += value;
+    }
+    next[largest] += (remaining - assigned) as u8;
+    next
+}
+
 impl HeightField {
     pub fn new(
         width: usize,
@@ -619,29 +649,10 @@ impl HeightField {
                 let alpha = t * t * (3. - 2. * t) * strength;
                 let index = z * self.width + x;
                 let old = weights[index];
-                let target =
-                    (f32::from(old[layer]) + (255. - f32::from(old[layer])) * alpha).round() as u8;
-                if target == old[layer] {
+                let next = blend_paint_weights(old, layer, alpha);
+                if next == old {
                     continue;
                 }
-                let remaining = 255 - u16::from(target);
-                let old_remaining = 255 - u16::from(old[layer]);
-                let mut next = [0u8; 4];
-                next[layer] = target;
-                let mut assigned = 0u16;
-                let mut largest = (layer + 1) % 4;
-                for i in 0..4 {
-                    if i == layer {
-                        continue;
-                    }
-                    if old[i] > old[largest] {
-                        largest = i;
-                    }
-                    let value = u16::from(old[i]) * remaining / old_remaining;
-                    next[i] = value as u8;
-                    assigned += value;
-                }
-                next[largest] += (remaining - assigned) as u8;
                 weights[index] = next;
                 let b = bounds.get_or_insert([[x, z], [x, z]]);
                 b[0][0] = b[0][0].min(x);
