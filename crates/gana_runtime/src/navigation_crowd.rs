@@ -1,4 +1,4 @@
-use super::{NavAgent, NavObstacles, Point};
+use super::{NavAgent, NavObstacles, NavQueryFilter, Point};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -95,6 +95,21 @@ impl<'a> NavCrowd<'a> {
             .ok_or("Unknown crowd agent")?
             .agent
             .set_speed(speed)
+    }
+
+    /// Change one member's route preferences without affecting other members.
+    pub fn set_filter(
+        &mut self,
+        id: u64,
+        filter: NavQueryFilter,
+        obstacles: &NavObstacles<'_>,
+    ) -> Result<bool, String> {
+        self.check(obstacles)?;
+        self.agents
+            .get_mut(&id)
+            .ok_or("Unknown crowd agent")?
+            .agent
+            .set_filter(filter, obstacles)
     }
 
     pub fn set_target(
@@ -315,6 +330,40 @@ mod tests {
     use crate::{NavBuildSettings, NavMesh};
     use gana_core::HeightField;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn crowd_filters_are_independent() {
+        let field = HeightField::flat(4, 4, 1., 0.).unwrap();
+        let mesh = NavMesh::from_heightfield(&field, NavBuildSettings::default(), &BTreeSet::new())
+            .unwrap();
+        let obstacles = NavObstacles::new(&mesh);
+        let mut crowd = NavCrowd::new(&obstacles, 1.).unwrap();
+        for id in [1, 2] {
+            crowd
+                .insert(id, [-1., 0., 0.], 1., 0.2, 0.01, &obstacles)
+                .unwrap();
+            crowd.set_target(id, [1., 0., 0.], &obstacles).unwrap();
+        }
+        let center = crowd.agent(1).unwrap().path().unwrap().polygons[1];
+        let mut filter = NavQueryFilter::default();
+        filter.set_excluded(center, true);
+        assert!(crowd.set_filter(1, filter.clone(), &obstacles).unwrap());
+        assert!(!crowd
+            .agent(1)
+            .unwrap()
+            .path()
+            .unwrap()
+            .polygons
+            .contains(&center));
+        assert!(crowd
+            .agent(2)
+            .unwrap()
+            .path()
+            .unwrap()
+            .polygons
+            .contains(&center));
+        assert!(crowd.set_filter(99, filter, &obstacles).is_err());
+    }
 
     #[test]
     fn crowd_steering_is_deterministic_and_avoids_head_on_motion() {

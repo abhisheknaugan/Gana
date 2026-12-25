@@ -1,4 +1,5 @@
 use gana_core::{HeightField, PartitionBounds, WorldPartition};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
@@ -24,6 +25,52 @@ pub struct NavPoint {
 pub struct NavPath {
     pub polygons: Vec<usize>,
     pub points: Vec<Point>,
+}
+
+/// Per-query polygon exclusions and traversal cost multipliers.
+/// Multipliers are at least one so the A* distance heuristic remains admissible.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NavQueryFilter {
+    excluded: BTreeSet<usize>,
+    costs: BTreeMap<usize, f32>,
+}
+
+impl NavQueryFilter {
+    pub fn set_excluded(&mut self, polygon: usize, excluded: bool) {
+        if excluded {
+            self.excluded.insert(polygon);
+        } else {
+            self.excluded.remove(&polygon);
+        }
+    }
+
+    pub fn set_cost(&mut self, polygon: usize, multiplier: f32) -> Result<(), String> {
+        if !(1.0..=10_000.0).contains(&multiplier) {
+            return Err("Navigation cost must be between 1 and 10000".into());
+        }
+        if multiplier == 1. {
+            self.costs.remove(&polygon);
+        } else {
+            self.costs.insert(polygon, multiplier);
+        }
+        Ok(())
+    }
+
+    pub fn cost(&self, polygon: usize) -> f32 {
+        self.costs.get(&polygon).copied().unwrap_or(1.)
+    }
+
+    pub(crate) fn validate(&self, count: usize) -> Result<(), String> {
+        if self
+            .excluded
+            .iter()
+            .chain(self.costs.keys())
+            .any(|&p| p >= count)
+        {
+            return Err("Navigation filter polygon is out of range".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,6 +184,17 @@ impl<'a> NavObstacles<'a> {
 
     pub fn path(&self, start: Point, end: Point, max_snap: f32) -> Result<Option<NavPath>, String> {
         self.mesh.path(start, end, max_snap, &self.blocked)
+    }
+
+    pub fn path_with_filter(
+        &self,
+        start: Point,
+        end: Point,
+        max_snap: f32,
+        filter: &NavQueryFilter,
+    ) -> Result<Option<NavPath>, String> {
+        self.mesh
+            .path_with_filter(start, end, max_snap, &self.blocked, filter)
     }
 }
 
@@ -596,10 +654,43 @@ impl NavMesh {
         max_snap: f32,
         blocked: &BTreeSet<usize>,
     ) -> Result<Option<NavPath>, String> {
-        let Some(start) = self.nearest(start, max_snap, blocked)? else {
+        self.path_impl(start, end, max_snap, blocked, None)
+    }
+
+    /// Find a path using additional polygon exclusions and traversal costs.
+    pub fn path_with_filter(
+        &self,
+        start: Point,
+        end: Point,
+        max_snap: f32,
+        blocked: &BTreeSet<usize>,
+        filter: &NavQueryFilter,
+    ) -> Result<Option<NavPath>, String> {
+        self.path_impl(start, end, max_snap, blocked, Some(filter))
+    }
+
+    fn path_impl(
+        &self,
+        start: Point,
+        end: Point,
+        max_snap: f32,
+        blocked: &BTreeSet<usize>,
+        filter: Option<&NavQueryFilter>,
+    ) -> Result<Option<NavPath>, String> {
+        let blocked = if let Some(filter) = filter {
+            filter.validate(self.polygons.len())?;
+            if filter.excluded.is_empty() {
+                Cow::Borrowed(blocked)
+            } else {
+                Cow::Owned(blocked.union(&filter.excluded).copied().collect())
+            }
+        } else {
+            Cow::Borrowed(blocked)
+        };
+        let Some(start) = self.nearest(start, max_snap, &blocked)? else {
             return Ok(None);
         };
-        let Some(end) = self.nearest(end, max_snap, blocked)? else {
+        let Some(end) = self.nearest(end, max_snap, &blocked)? else {
             return Ok(None);
         };
         let mut costs = vec![f32::INFINITY; self.polygons.len()];
@@ -640,8 +731,9 @@ impl NavMesh {
                 if blocked.contains(&neighbor) {
                     continue;
                 }
-                let cost =
-                    current.cost + distance(self.centers[current.polygon], self.centers[neighbor]);
+                let multiplier = filter.map_or(1., |f| f.cost(neighbor));
+                let cost = current.cost
+                    + distance(self.centers[current.polygon], self.centers[neighbor]) * multiplier;
                 if cost < costs[neighbor] {
                     costs[neighbor] = cost;
                     parents[neighbor] = Some(current.polygon);
@@ -739,6 +831,55 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert!((p.position[1] - y).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn query_filters_prefer_cheaper_routes_and_combine_with_obstacles() {
+        let mesh = grid();
+        let mut obstacles = NavObstacles::new(&mesh);
+        let start = [0.5, 0., 1.5];
+        let end = [2.5, 0., 1.5];
+        let mut filter = NavQueryFilter::default();
+        let direct = obstacles.path(start, end, 0.01).unwrap().unwrap();
+        assert!(direct.polygons.contains(&4));
+        assert_eq!(
+            obstacles
+                .path_with_filter(start, end, 0.01, &filter)
+                .unwrap(),
+            Some(direct)
+        );
+        filter.set_cost(4, 100.).unwrap();
+        let detour = obstacles
+            .path_with_filter(start, end, 0.01, &filter)
+            .unwrap()
+            .unwrap();
+        assert!(!detour.polygons.contains(&4));
+        filter.set_cost(4, 1.).unwrap();
+        filter.set_excluded(4, true);
+        obstacles
+            .set_box(
+                1,
+                NavObstacle::new([1.1, -0.1, 0.1], [1.9, 1., 0.9]).unwrap(),
+            )
+            .unwrap();
+        let route = obstacles
+            .path_with_filter(start, end, 0.01, &filter)
+            .unwrap()
+            .unwrap();
+        assert!(!route.polygons.contains(&4));
+        assert!(!route.polygons.contains(&1));
+        filter.set_excluded(7, true);
+        assert!(obstacles
+            .path_with_filter(start, end, 0.01, &filter)
+            .unwrap()
+            .is_none());
+        filter.set_excluded(99, true);
+        assert!(obstacles
+            .path_with_filter(start, end, 0.01, &filter)
+            .is_err());
+        for cost in [f32::NAN, f32::INFINITY, 0.5, 10001.] {
+            assert!(filter.set_cost(0, cost).is_err());
         }
     }
 

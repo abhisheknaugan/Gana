@@ -1,4 +1,6 @@
-use crate::{BehaviorStatus, NavAgent, NavAgentState, NavObstacles, SceneBehaviorMailbox};
+use crate::{
+    BehaviorStatus, NavAgent, NavAgentState, NavObstacles, NavQueryFilter, SceneBehaviorMailbox,
+};
 use std::collections::BTreeMap;
 
 struct AgentBinding<'a> {
@@ -61,6 +63,20 @@ impl<'a> NavigationBehaviorHost<'a> {
         self.agents
             .get(&entity)
             .map(|binding| binding.agent.position())
+    }
+
+    /// Update route preferences for one registered behavior agent.
+    pub fn set_filter(
+        &mut self,
+        entity: u64,
+        filter: NavQueryFilter,
+        obstacles: &NavObstacles<'_>,
+    ) -> Result<bool, String> {
+        self.agents
+            .get_mut(&entity)
+            .ok_or("Unknown navigation behavior agent")?
+            .agent
+            .set_filter(filter, obstacles)
     }
 
     /// Apply agent positions to visual-only objects in a play session atomically.
@@ -126,6 +142,27 @@ impl<'a> NavigationBehaviorHost<'a> {
 mod tests {
     use super::*;
     use crate::{EntityBehaviorContext, NavMesh, NavObstacle};
+
+    #[test]
+    fn host_filters_report_blocked_behavior_actions() {
+        let mesh = NavMesh::new(
+            vec![[0., 0., 0.], [0., 0., 4.], [4., 0., 4.], [4., 0., 0.]],
+            vec![vec![0, 1, 2, 3]],
+        )
+        .unwrap();
+        let obstacles = NavObstacles::new(&mesh);
+        let agent = NavAgent::new(&obstacles, [1., 0., 1.], 1., 0.01).unwrap();
+        let mut host = NavigationBehaviorHost::new("move").unwrap();
+        host.register(1, agent, [3., 0., 1.]).unwrap();
+        let mut filter = NavQueryFilter::default();
+        filter.set_excluded(0, true);
+        assert!(host.set_filter(1, filter.clone(), &obstacles).unwrap());
+        assert!(host.set_filter(2, filter, &obstacles).is_err());
+        let mut mailbox = SceneBehaviorMailbox::new(16).unwrap();
+        mailbox.action(1, "move", 0.);
+        host.update(&mut mailbox, &obstacles, 1.).unwrap();
+        assert_eq!(mailbox.action(1, "move", 0.), BehaviorStatus::Failure);
+    }
 
     #[test]
     fn navigation_host_moves_cancels_retargets_and_completes() {

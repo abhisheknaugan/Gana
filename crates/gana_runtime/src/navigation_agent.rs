@@ -1,4 +1,4 @@
-use super::{cross, NavMesh, NavObstacles, NavPath, Point};
+use super::{cross, NavMesh, NavObstacles, NavPath, NavQueryFilter, Point};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ pub struct NavAgent<'a> {
     position: Point,
     speed: f32,
     max_snap: f32,
+    filter: NavQueryFilter,
     target: Option<Point>,
     path: Option<NavPath>,
     corridor: BTreeSet<usize>,
@@ -45,6 +46,7 @@ impl<'a> NavAgent<'a> {
             position: point.position,
             speed,
             max_snap,
+            filter: NavQueryFilter::default(),
             target: None,
             path: None,
             corridor: BTreeSet::new(),
@@ -65,6 +67,29 @@ impl<'a> NavAgent<'a> {
     }
     pub fn target(&self) -> Option<Point> {
         self.target
+    }
+
+    pub fn filter(&self) -> &NavQueryFilter {
+        &self.filter
+    }
+
+    /// Apply a per-agent filter and immediately replan any active target.
+    pub fn set_filter(
+        &mut self,
+        filter: NavQueryFilter,
+        obstacles: &NavObstacles<'_>,
+    ) -> Result<bool, String> {
+        self.check_mesh(obstacles)?;
+        filter.validate(self.mesh.polygons.len())?;
+        if self.filter == filter {
+            return Ok(false);
+        }
+        let previous = std::mem::replace(&mut self.filter, filter);
+        if let Err(error) = self.replan(obstacles) {
+            self.filter = previous;
+            return Err(error);
+        }
+        Ok(true)
     }
 
     pub fn set_speed(&mut self, speed: f32) -> Result<(), String> {
@@ -101,7 +126,7 @@ impl<'a> NavAgent<'a> {
     fn replan(&mut self, obstacles: &NavObstacles<'_>) -> Result<(), String> {
         self.check_mesh(obstacles)?;
         let path = if let Some(target) = self.target {
-            obstacles.path(self.position, target, self.max_snap)?
+            obstacles.path_with_filter(self.position, target, self.max_snap, &self.filter)?
         } else {
             None
         };
@@ -359,6 +384,34 @@ mod tests {
     use super::*;
     use crate::{NavBuildSettings, NavObstacle};
     use gana_core::HeightField;
+
+    #[test]
+    fn agent_filters_replan_and_reject_invalid_changes_atomically() {
+        let field = HeightField::flat(4, 4, 1., 0.).unwrap();
+        let mesh = NavMesh::from_heightfield(&field, NavBuildSettings::default(), &BTreeSet::new())
+            .unwrap();
+        let obstacles = NavObstacles::new(&mesh);
+        let mut agent = NavAgent::new(&obstacles, [-1., 0., 0.], 1., 0.01).unwrap();
+        agent.set_target([1., 0., 0.], &obstacles).unwrap();
+        let center = *agent.path().unwrap().polygons.iter().nth(1).unwrap();
+        let mut filter = NavQueryFilter::default();
+        filter.set_excluded(center, true);
+        assert!(agent.set_filter(filter.clone(), &obstacles).unwrap());
+        assert!(!agent.path().unwrap().polygons.contains(&center));
+        assert!(!agent.set_filter(filter.clone(), &obstacles).unwrap());
+        let mut invalid = filter.clone();
+        invalid.set_excluded(usize::MAX, true);
+        assert!(agent.set_filter(invalid, &obstacles).is_err());
+        assert_eq!(agent.filter(), &filter);
+        assert_eq!(agent.target(), Some([1., 0., 0.]));
+        agent
+            .set_filter(NavQueryFilter::default(), &obstacles)
+            .unwrap();
+        assert_eq!(
+            agent.advance(10., &obstacles).unwrap(),
+            NavAgentState::Arrived
+        );
+    }
 
     #[test]
     fn tracked_targets_accumulate_small_moves_and_validate_inputs() {
