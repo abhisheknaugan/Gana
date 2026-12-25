@@ -207,20 +207,24 @@ in the bundle for reference safety, so repeated edits can reach the terrain
 asset limit. The core API offers explicit cleanup with protected mesh IDs.
 These commands do not repair normal or paint discontinuities.
 
-The paint commands below operate on shared layer weights. The Rust commands
-await toolchain verification.
+The paint commands below operate on shared layer weights.
 
 ```text
 cargo run -p gana_runtime --bin gana_terrain_seams -- paint-inspect input_bundle 1 2
 cargo run -p gana_runtime --bin gana_terrain_seams -- paint-stitch input_bundle repaired_bundle average 1 2
 cargo run -p gana_runtime --bin gana_terrain_seams -- paint repaired_bundle painted_bundle 0 0 5 0.5 1 1 2
 cargo run -p gana_runtime --bin gana_terrain_seams -- paint-check painted_bundle 1 2
+cargo run -p gana_runtime --bin gana_terrain_seams -- normals painted_bundle normals.csv 1 2
 ```
 
 Paint requires the same layer maps and tiling across the selection. Layer
 indices range from 0 to 3. Each output directory must be new. The offline
 checker can inspect weight seams and layer compatibility with `--seams --paint`.
 It does not validate rendered appearance.
+
+The `normals` command exports shared-border gradients as CSV for inspection.
+Heights must already match. The CSV path must be new. Exporting does not modify
+the input bundle or enable runtime seam groups automatically.
 
 ## Terrain normal and regression checks
 

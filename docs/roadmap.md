@@ -817,8 +817,8 @@ from default graph state. The optional behavior bundle reports binding findings.
 
 Tiled PGM and grayscale PNG heightmaps can be imported into a new bundle with
 `gana_terrain_import`. Shared edge heights and positions are preserved. The
-single-field editor dialog retains its current limits. Cross-tile normals and
-world partition generation remain open.
+single-field editor dialog retains its current limits. World partition
+generation remains open.
 
 The headless `gana_terrain_join` command exports aligned terrain objects to a
 16-bit PGM and rejects gaps or inconsistent seams.
@@ -826,13 +826,13 @@ The headless `gana_terrain_join` command exports aligned terrain objects to a
 Core terrain tools now inspect and repair shared height samples and apply
 world-space brushes across aligned tiles. Tests compare all four brush modes
 with a single heightfield and check atomic repair. The new headless seam
-command has an integration test awaiting Windows toolchain verification.
-Cross-tile normal continuity and editor controls for these operations remain
-open.
+command has a passing integration test on Windows. Aligned terrain groups can
+calculate shared-border normals and apply them to runtime chunk rendering
+through explicit configuration. Automatic group discovery and editor controls
+remain open.
 
-Synchronized paint and paint seam repair are implemented in the Rust source
-with tests and headless commands. Compilation and runtime verification remain
-open after the Windows toolchain approval block. Offline weight-seam checks
+Synchronized paint and paint seam repair have Rust tests and headless commands.
+Workspace tests and strict Clippy passed on Windows. Offline weight-seam checks
 and suite configuration have passing Python tests.
 
 Read-only Python checks can audit terrain document fingerprints, report seam

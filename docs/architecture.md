@@ -2375,5 +2375,12 @@ Repair can average weights with deterministic integer rounding or use the
 lowest object ID. Paint operations require matching layer maps and tiling,
 and painting rejects existing weight seams until repaired. The same staged
 asset installation and explicit cleanup rules apply as for sculpting. Rust
-compilation and integration tests for this addition remain unverified because
-the Windows build was blocked by automatic review.
+workspace tests and strict Clippy passed on Windows.
+
+For aligned terrain objects with matching border heights,
+`Scene::terrain_seam_normals` computes shared gradients from both sides of
+the border. `SceneTerrain::set_seam_groups` opts the runtime renderer into
+this behavior for explicit groups. Changed objects or invalidated heightfields
+refresh the normals and rebuild render caches. These normals are transient
+and do not change scene asset IDs. Automatic group discovery and editor
+controls remain open.
