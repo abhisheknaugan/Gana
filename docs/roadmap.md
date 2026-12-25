@@ -740,6 +740,11 @@ validates collider compatibility before replacing scene data.
 The read-only `gana_prefab_inspect SCENE_OR_BUNDLE PREFAB ROOT_ID` command
 reports structural and property changes. `--revert` previews replacing local
 overrides and `--json` emits a versioned report. Conflicts return a nonzero exit.
+An ignored synthetic test compares indexed prefab hashes with the original scan.
+One Windows debug run with 2,000 objects and 1,000 boxes took 6.43 ms for the
+scan and 3.37 ms for the index. Both produced identical hashes. Run
+`cargo test -p gana_core --lib benchmark_prefab_component_hash_index -- --ignored --nocapture`
+to repeat the measurement. Timings vary by machine and build profile.
 Prefab sync can be previewed without changing the scene, including conflict checks.
 Prefab audio emitters and reverb zones now survive capture, placement and linked
 sync. Audio component overrides are preserved or reverted independently, and

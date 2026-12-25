@@ -1180,6 +1180,34 @@ mod tests {
             assert_eq!(indexed[&object.id], scene_hashes(object, scene));
         }
     }
+    #[test]
+    #[ignore = "synthetic timing benchmark"]
+    fn benchmark_prefab_component_hash_index() {
+        let mut scene = Scene::default();
+        for id in 1..=2000 {
+            scene.objects.push(object(id, None, id as f32));
+            if id % 2 == 0 {
+                scene.box_colliders.push(crate::BoxCollider {
+                    object: id,
+                    half_extents: [0.5; 3],
+                    trigger: false,
+                    body: None,
+                });
+            }
+        }
+        let start = std::time::Instant::now();
+        let scanned: HashMap<_, _> = scene
+            .objects
+            .iter()
+            .map(|o| (o.id, scene_hashes(o, &scene)))
+            .collect();
+        let scan_time = start.elapsed();
+        let start = std::time::Instant::now();
+        let indexed = indexed_scene_hashes(&scene);
+        let index_time = start.elapsed();
+        assert_eq!(indexed, scanned);
+        eprintln!("2000 objects, 1000 boxes: scan {scan_time:?}, indexed {index_time:?}");
+    }
     fn object(id: u64, parent: Option<u64>, x: f32) -> SceneObject {
         SceneObject {
             id,
