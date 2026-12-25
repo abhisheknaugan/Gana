@@ -138,6 +138,28 @@ mod tests {
     }
 
     #[test]
+    fn terrain_field_estimate_counts_shared_layers_and_copy_on_write_paint() {
+        let mut field = crate::HeightField::flat(17, 17, 1., 0.).unwrap();
+        field
+            .set_layer_texture(1, Some(crate::Texture::new(2, 2, vec![10; 16]).unwrap()))
+            .unwrap();
+        field.paint([0., 0.], 3., 1., 1).unwrap();
+        let first = crate::TerrainAsset { mesh: 1, field };
+        let mut second = first.clone();
+        let size = crate::TerrainAsset::estimated_shared_field_heap_bytes([&first]);
+        assert!(size >= 17 * 17 * 8 + 16);
+        assert_eq!(
+            crate::TerrainAsset::estimated_shared_field_heap_bytes([&first, &second]),
+            size
+        );
+        second.field.paint([2., 0.], 2., 1., 2).unwrap();
+        assert_eq!(
+            crate::TerrainAsset::estimated_shared_field_heap_bytes([&first, &second]),
+            size + 17 * 17 * 4
+        );
+    }
+
+    #[test]
     fn shared_mesh_allocations_are_counted_once() {
         let mesh = Mesh::new(vec![[0.; 3]; 1000], vec![[0, 1, 2]]).unwrap();
         let asset = MeshAsset::new("mesh".into(), mesh).unwrap();
