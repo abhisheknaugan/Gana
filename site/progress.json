@@ -357,7 +357,7 @@
           {
             "name": "Workspace tabs and sections share tested hit geometry",
             "status": "done",
-            "evidence": "crates/gana_editor/src/editor_chrome.rs#workspace_tabs_and_sections_share_hit_geometry"
+            "evidence": "crates/gana_editor/src/editor_chrome.rs#viewport_controls_and_sections_share_hit_geometry"
           },
           {
             "name": "Color conversion and material edits support validation and undo",

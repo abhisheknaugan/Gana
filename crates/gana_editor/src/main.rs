@@ -76,6 +76,7 @@ mod toolbar_icons;
 mod tooltip;
 #[cfg(any(windows, test))]
 mod ui_editor;
+#[cfg(windows)]
 mod ui_text;
 #[cfg(any(windows, test))]
 mod viewport_profile;
