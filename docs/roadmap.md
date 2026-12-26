@@ -1037,3 +1037,6 @@ bindings, allowing callers to invalidate renderer caches selectively.
 The opt-in rigid headless runner verifies saved scenes through fixed-step
 physics and bound pose updates. CLI repeat checks and explicit mesh surface
 selection are tested. This remains an experimental path outside PlaySession.
+
+The standard gameplay headless CLI supports JSON reports and saved fingerprint
+comparisons for same-build regression checks. A changed fingerprint fails the command.

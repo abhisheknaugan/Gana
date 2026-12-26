@@ -2739,3 +2739,7 @@ Run cargo run -p gana_runtime --bin gana_rigid_headless -- SCENE 120 --sweeps --
 The rigid CLI accepts --expect-fingerprint HEX16 to fail on a changed
 same-build result. Fingerprints are diagnostic and can change across builds
 or platforms. Repeat verification runs the simulation twice.
+
+The standard gameplay headless CLI also accepts --json and --expect-fingerprint HEX16.
+A mismatch exits with an error before reporting success. JSON includes event counts,
+final character position and verification flags for automation.
