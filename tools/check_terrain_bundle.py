@@ -5,6 +5,7 @@ import json
 import sys
 
 from terrain_bundle_audit import audit_bundle
+from terrain_bundle_channels import validate_channels
 from terrain_bundle_seams import inspect_seams
 
 
@@ -12,6 +13,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", help="Directory containing scene.gana-scene")
     parser.add_argument("--seams", action="store_true", help="Inspect aligned terrain height borders")
+    parser.add_argument("--channels", action="store_true", help="Validate height, paint and layer data")
     parser.add_argument("--paint", action="store_true", help="Also inspect shared layer weights")
     parser.add_argument("--normals", action="store_true", help="Estimate tile-local normal differences")
     parser.add_argument("--normal-tolerance", type=float, help="Allowed normal difference in degrees, default 0.01")
@@ -30,6 +32,7 @@ def main(argv=None):
         parser.error("--normal-tolerance must be between 0 and 180")
     try:
         audit = audit_bundle(args.bundle)
+        channels = validate_channels(args.bundle, audit) if args.channels else None
         seams = (inspect_seams(args.bundle, args.object, audit, args.max_findings, args.paint,
                                args.normals, 0.01 if args.normal_tolerance is None else args.normal_tolerance)
                  if args.seams else None)
@@ -37,12 +40,14 @@ def main(argv=None):
         print(f"Terrain bundle audit failed: {error}", file=sys.stderr)
         return 2
     if args.json:
-        print(json.dumps({"bundle": asdict(audit), "seams": seams}, indent=2, allow_nan=False))
+        print(json.dumps({"bundle": asdict(audit), "seams": seams, "channels": channels}, indent=2, allow_nan=False))
     else:
         print(f"Manifest: {audit.manifest_bytes} bytes")
         print(f"Referenced terrain: {len(audit.terrains)} documents, {sum(t.size for t in audit.terrains)} bytes")
         print(f"Retained terrain: {audit.retained_documents} documents, {audit.retained_bytes} bytes")
         print(f"Other entries: {audit.other_entries}")
+        if channels is not None:
+            print(f"Validated channels: {channels['documents']} documents, {channels['samples']} samples")
         if seams is not None:
             print(f"Shared samples: {seams['shared_samples']}, mismatches: {seams['mismatched_samples']}, "
                   f"maximum difference: {seams['max_height_difference']}")

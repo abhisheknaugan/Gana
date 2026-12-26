@@ -112,9 +112,11 @@ python tools/compare_terrain_bundles.py before_bundle after_bundle --seams --pai
 <p>The Python tools can inspect existing version 54 bundles without building the engine or modifying the bundle. Run:</p>
 <pre><code>python tools/check_terrain_bundle.py bundle --seams --require-rectangle --max-findings 20
 python tools/check_terrain_bundle.py bundle --seams --object 1 --object 2 --json
+python tools/check_terrain_bundle.py bundle --channels --json
 python tools/compare_terrain_bundles.py before_bundle after_bundle --fail-on-change
 python tools/check_terrain_suite.py terrain-suite.json</code></pre>
 <p>The audit checks referenced document fingerprints, identities, dimensions and size budgets. It reports retained document sizes. Seam inspection checks height samples on aligned, unparented, unit-scale objects at Y=0. It reports edge-connected groups and missing grid cells in the selection&#x27;s bounding rectangle. A single tile has no shared samples. Normal and paint continuity are outside this check. The tools do not validate complete meshes, material data or runtime behavior. Use the engine&#x27;s bundle loader for full validation.</p>
+<p>Add <code>--channels</code> to decode and validate height samples, paint weights and layer map records for every referenced terrain document. The report includes document and sample counts. This check does not regenerate or verify mesh content IDs. Set <code>&quot;validate_channels&quot;: true</code> on a suite entry to enable it without requiring seam inspection.</p>
 <p>The comparison tracks terrain document revisions and object placement changes by scene-local ID. It does not compare unrelated scene properties. The <code>--fail-on-change</code> option exits with status 1 for a terrain revision or placement change. An invalid input exits with status 2.</p>
 <p>An example suite file beside the bundle directories is:</p>
 <pre><code>{

@@ -7,6 +7,7 @@ import sys
 
 from strict_json import unique_keys
 from terrain_bundle_audit import audit_bundle
+from terrain_bundle_channels import validate_channels
 from terrain_bundle_seams import inspect_seams
 
 
@@ -20,7 +21,7 @@ def load_suite(path):
         raise ValueError("Expected between 1 and 256 bundles")
     names = set()
     allowed = {"name", "path", "seams", "paint", "normal_tolerance_degrees", "require_rectangle", "objects",
-               "max_referenced_bytes", "max_retained_bytes"}
+               "max_referenced_bytes", "max_retained_bytes", "validate_channels"}
     for bundle in bundles:
         if not isinstance(bundle, dict) or set(bundle) - allowed:
             raise ValueError("Invalid bundle configuration")
@@ -33,7 +34,7 @@ def load_suite(path):
         target = (path.parent / relative).resolve()
         if not target.is_relative_to(path.parent):
             raise ValueError(f"Bundle path leaves the suite directory: {name}")
-        for key in ("seams", "paint", "require_rectangle"):
+        for key in ("seams", "paint", "require_rectangle", "validate_channels"):
             if key in bundle and type(bundle[key]) is not bool:
                 raise ValueError(f"Invalid {key}: {name}")
         if (bundle.get("require_rectangle") or bundle.get("paint") or "objects" in bundle
@@ -65,6 +66,8 @@ def check_suite(path):
             if not target.is_relative_to(root):
                 raise ValueError("Bundle path leaves the suite directory")
             audit = audit_bundle(target)
+            if bundle.get("validate_channels"):
+                result["channels"] = validate_channels(target, audit)
             result["referenced_bytes"] = sum(t.size for t in audit.terrains)
             result["retained_bytes"] = audit.retained_bytes
             for key in ("referenced_bytes", "retained_bytes"):

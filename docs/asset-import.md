@@ -296,6 +296,7 @@ engine or modifying the bundle. Run:
 ```text
 python tools/check_terrain_bundle.py bundle --seams --require-rectangle --max-findings 20
 python tools/check_terrain_bundle.py bundle --seams --object 1 --object 2 --json
+python tools/check_terrain_bundle.py bundle --channels --json
 python tools/compare_terrain_bundles.py before_bundle after_bundle --fail-on-change
 python tools/check_terrain_suite.py terrain-suite.json
 ```
@@ -307,6 +308,12 @@ edge-connected groups and missing grid cells in the selection's bounding
 rectangle. A single tile has no shared samples. Normal and paint continuity
 are outside this check. The tools do not validate complete meshes, material
 data or runtime behavior. Use the engine's bundle loader for full validation.
+
+Add `--channels` to decode and validate height samples, paint weights and
+layer map records for every referenced terrain document. The report includes
+document and sample counts. This check does not regenerate or verify mesh
+content IDs. Set `"validate_channels": true` on a suite entry to enable it
+without requiring seam inspection.
 
 The comparison tracks terrain document revisions and object placement changes
 by scene-local ID. It does not compare unrelated scene properties. The
