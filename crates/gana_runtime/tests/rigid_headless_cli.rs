@@ -55,7 +55,13 @@ fn rigid_cli_loads_scene_and_verifies_repeat() {
     std::fs::write(&path, scene_io::encode(&scene).unwrap()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
         .arg(&path)
-        .args(["120", "--sweeps", "--verify-repeat", "--json"])
+        .args([
+            "120",
+            "--sweeps",
+            "--contact-events",
+            "--verify-repeat",
+            "--json",
+        ])
         .output()
         .unwrap();
     assert!(
@@ -67,12 +73,20 @@ fn rigid_cli_loads_scene_and_verifies_repeat() {
     assert_eq!(report["ticks"].as_u64(), Some(120));
     assert_eq!(report["repeat_verified"].as_bool(), Some(true));
     assert_eq!(report["dynamic_bodies"].as_u64(), Some(1));
+    assert_eq!(report["contact_events"].as_bool(), Some(true));
+    assert!(report["contacts_began"].as_u64().unwrap() > 0);
     assert!(report["changed_pose_updates"].as_u64().unwrap() > 0);
     let bundle = fixture.0.join("bundle");
     scene_io::save_bundle(&bundle, &scene).unwrap();
     let bundled = Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
         .arg(&bundle)
-        .args(["120", "--sweeps", "--verify-repeat", "--json"])
+        .args([
+            "120",
+            "--sweeps",
+            "--contact-events",
+            "--verify-repeat",
+            "--json",
+        ])
         .output()
         .unwrap();
     assert!(
@@ -88,6 +102,7 @@ fn rigid_cli_loads_scene_and_verifies_repeat() {
         .args([
             "120",
             "--sweeps",
+            "--contact-events",
             "--expect-fingerprint",
             fingerprint,
             "--json",
@@ -109,6 +124,7 @@ fn rigid_cli_loads_scene_and_verifies_repeat() {
         .args([
             "120",
             "--sweeps",
+            "--contact-events",
             "--expect-fingerprint",
             "0000000000000000",
         ])

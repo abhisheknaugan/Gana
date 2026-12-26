@@ -1040,3 +1040,6 @@ selection are tested. This remains an experimental path outside PlaySession.
 
 The standard gameplay headless CLI supports JSON reports and saved fingerprint
 comparisons for same-build regression checks. A changed fingerprint fails the command.
+
+Rigid headless runs optionally sample post-step contact transitions and include
+their counts in reports and their ordered identities in replay fingerprints.

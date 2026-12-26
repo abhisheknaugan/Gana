@@ -1,6 +1,6 @@
 use crate::{
-    FixedClock, MeshCollision, PlaySession, RigidBoxMaterial, RigidStaticSurfaces, RigidStepStats,
-    SceneRigidBoxes, TerrainCollision,
+    FixedClock, MeshCollision, PlaySession, RigidBoxMaterial, RigidContactTracker,
+    RigidContactTransition, RigidStaticSurfaces, RigidStepStats, SceneRigidBoxes, TerrainCollision,
 };
 use gana_core::Scene;
 
@@ -26,6 +26,8 @@ pub struct RigidHeadlessOptions {
     pub mesh_surfaces: bool,
     /// Sweep translating boxes against static surfaces.
     pub sweeps: bool,
+    /// Sample post-step overlaps for contact transitions. This adds query work.
+    pub contact_events: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -33,6 +35,8 @@ pub struct RigidHeadlessReport {
     pub ticks: u64,
     pub dynamic_bodies: usize,
     pub changed_pose_updates: u64,
+    pub contacts_began: u64,
+    pub contacts_ended: u64,
     pub stats: RigidStepStats,
     /// Same-build diagnostic digest of simulation state and pose changes.
     pub fingerprint: u64,
@@ -89,10 +93,15 @@ pub fn run_rigid_headless(
         ..Default::default()
     };
     let mut fingerprint = Fingerprint(0xcbf29ce484222325);
-    fingerprint.bytes(b"gana-rigid-headless-v2");
-    fingerprint.bytes(&[u8::from(options.mesh_surfaces), u8::from(options.sweeps)]);
+    fingerprint.bytes(b"gana-rigid-headless-v3");
+    fingerprint.bytes(&[
+        u8::from(options.mesh_surfaces),
+        u8::from(options.sweeps),
+        u8::from(options.contact_events),
+    ]);
     fingerprint.number(ticks);
     fingerprint.number(preview.world().state_fingerprint());
+    let mut contacts = RigidContactTracker::default();
     for tick in 0..ticks {
         let (plan, stats, changed) = preview.advance_frame_to_bound_scene(
             &mut clock,
@@ -112,6 +121,25 @@ pub fn run_rigid_headless(
         fingerprint.number(changed.len() as u64);
         for id in changed {
             fingerprint.number(id);
+        }
+        if options.contact_events {
+            let events = contacts.sample_with_static_surfaces(preview.world(), surfaces)?;
+            fingerprint.number(events.len() as u64);
+            for event in events {
+                let (kind, first, second) = match event {
+                    RigidContactTransition::Began(a, b) => {
+                        report.contacts_began += 1;
+                        (0, a, b)
+                    }
+                    RigidContactTransition::Ended(a, b) => {
+                        report.contacts_ended += 1;
+                        (1, a, b)
+                    }
+                };
+                fingerprint.number(kind);
+                fingerprint.number(first);
+                fingerprint.number(second);
+            }
         }
     }
     report.fingerprint = fingerprint.0;
@@ -224,6 +252,7 @@ mod tests {
         let options = RigidHeadlessOptions {
             mesh_surfaces: true,
             sweeps: true,
+            ..Default::default()
         };
         let report = run_rigid_headless(&restored, 120, options).unwrap();
         assert_eq!(report, run_rigid_headless(&scene, 120, options).unwrap());
@@ -231,6 +260,19 @@ mod tests {
         assert!(report.changed_pose_updates > 0 && report.stats.manifold_solves > 0);
         assert_eq!(scene, original);
         assert!(run_rigid_headless(&scene, MAX_HEADLESS_TICKS + 1, options).is_err());
+        let sampled = run_rigid_headless(
+            &scene,
+            120,
+            RigidHeadlessOptions {
+                contact_events: true,
+                ..options
+            },
+        )
+        .unwrap();
+        assert!(sampled.contacts_began > 0);
+        assert_eq!(report.contacts_began, 0);
+        assert_eq!(report.contacts_ended, 0);
+        assert_ne!(sampled.fingerprint, report.fingerprint);
     }
 
     #[test]
@@ -314,6 +356,7 @@ mod tests {
             RigidHeadlessOptions {
                 mesh_surfaces: true,
                 sweeps: true,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -325,6 +368,7 @@ mod tests {
             RigidHeadlessOptions {
                 mesh_surfaces: true,
                 sweeps: false,
+                ..Default::default()
             },
         )
         .unwrap();

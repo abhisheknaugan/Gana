@@ -3388,6 +3388,11 @@
             "evidence": "crates/gana_runtime/src/headless.rs#rigid_fingerprint_covers_initial_state_and_options_without_ticks"
           },
           {
+            "name": "Sample rigid contact transitions during headless replay",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/rigid_headless_cli.rs#rigid_cli_loads_scene_and_verifies_repeat"
+          },
+          {
             "name": "Verify rigid headless CLI and repeat output",
             "status": "done",
             "evidence": "crates/gana_runtime/tests/rigid_headless_cli.rs#rigid_cli_loads_scene_and_verifies_repeat"

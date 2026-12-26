@@ -3,7 +3,7 @@ use gana_core::scene_io;
 use gana_runtime::{run_rigid_headless, RigidHeadlessOptions, MAX_HEADLESS_TICKS};
 use std::io::Read;
 
-const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--verify-repeat] [--expect-fingerprint HEX16] [--json]";
+const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--contact-events] [--verify-repeat] [--expect-fingerprint HEX16] [--json]";
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
@@ -18,6 +18,8 @@ fn run() -> Result<(), String> {
             options.mesh_surfaces = true;
         } else if arg == "--sweeps" && !options.sweeps {
             options.sweeps = true;
+        } else if arg == "--contact-events" && !options.contact_events {
+            options.contact_events = true;
         } else if arg == "--verify-repeat" && !repeat {
             repeat = true;
         } else if arg == "--json" && !json {
@@ -70,7 +72,9 @@ fn run() -> Result<(), String> {
         let output = json::object! {
             version: 1, ticks: report.ticks, dynamic_bodies: report.dynamic_bodies,
             changed_pose_updates: report.changed_pose_updates,
+            contacts_began: report.contacts_began, contacts_ended: report.contacts_ended,
             mesh_surfaces: options.mesh_surfaces, sweeps: options.sweeps,
+            contact_events: options.contact_events,
             repeat_verified: repeat, fingerprint_verified: expected.is_some(),
             fingerprint: format!("{:016x}", report.fingerprint),
             substeps: stats.substeps, candidate_pairs: stats.candidate_pairs,
@@ -94,6 +98,12 @@ fn run() -> Result<(), String> {
     } else {
         println!("Ticks: {}\nDynamic bodies: {}\nChanged pose updates: {}\nSolver: {:?}\nFingerprint: {:016x}",
             report.ticks, report.dynamic_bodies, report.changed_pose_updates, stats, report.fingerprint);
+        if options.contact_events {
+            println!(
+                "Contacts began: {}\nContacts ended: {}",
+                report.contacts_began, report.contacts_ended
+            );
+        }
         if repeat {
             println!("Repeat verification: passed");
         }

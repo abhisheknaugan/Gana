@@ -2746,3 +2746,7 @@ final character position and verification flags for automation.
 Rigid replay fingerprints include the initial body state, tick count and
 selected options, including for zero-tick runs. They do not identify all
 authoring data or static surface geometry.
+
+The rigid headless CLI can sample post-step contact transitions with
+--contact-events. Reports count begins and ends and fingerprint their ordered
+identities. Sampling adds collision queries and can miss transient sweep hits.
