@@ -181,7 +181,8 @@ pub use crash_report::{install_crash_report_hook, write_crash_report};
 pub use diagnostics::{Diagnostic, DiagnosticLog, Severity};
 pub use dynamic_resolution::{DynamicResolution, ResolutionSettings};
 pub use dynamics::{
-    BoxDynamics, Buoyancy, DistanceJoint, DistanceJointDiagnostic, DynamicBox, DynamicBoxHit,
+    BoxDynamics, Buoyancy, DistanceJoint, DistanceJointDiagnostic, DistanceLimitDiagnostic,
+    DistanceLimitJoint, DynamicBox, DynamicBoxHit,
 };
 pub use environment::{
     sky_radiance, sun_direction, HeightFog, Weather, WeatherKey, WeatherTimeline,
@@ -379,7 +380,7 @@ pub use world_terrain_cache::{WorldTerrainCache, WorldTerrainCacheStats};
 pub use world_traversal::{
     verify_world_traversal, WorldTraversalMemoryKind, WorldTraversalMemoryLimits,
     WorldTraversalMemoryViolation, WorldTraversalMotion, WorldTraversalReport, WorldTraversalStop,
-    WorldTraversalStopReport,
+    WorldTraversalStopReport, WorldTraversalTimeViolation,
 };
 
 // Resource revisions distinguish recycled OpenGL names across device lifetimes.

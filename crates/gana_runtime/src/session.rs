@@ -456,6 +456,24 @@ impl PlaySession {
             .map_or_else(Vec::new, BoxDynamics::distance_joint_diagnostics)
     }
 
+    /// Add or remove a runtime-only distance interval between dynamic boxes.
+    pub fn add_distance_limit(&mut self, joint: crate::DistanceLimitJoint) -> Result<(), String> {
+        self.dynamics
+            .as_mut()
+            .ok_or("Session has no dynamic boxes")?
+            .add_distance_limit(joint)
+    }
+
+    pub fn remove_distance_limit(&mut self, a: u64, b: u64) -> Option<crate::DistanceLimitJoint> {
+        self.dynamics.as_mut()?.remove_distance_limit(a, b)
+    }
+
+    pub fn distance_limit_diagnostics(&self) -> Vec<crate::DistanceLimitDiagnostic> {
+        self.dynamics
+            .as_ref()
+            .map_or_else(Vec::new, BoxDynamics::distance_limit_diagnostics)
+    }
+
     /// Configure runtime box constraint passes. The default is four.
     pub fn set_box_solver_iterations(&mut self, iterations: u8) -> Result<(), String> {
         self.dynamics

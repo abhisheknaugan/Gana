@@ -212,6 +212,24 @@ pub struct DistanceJointDiagnostic {
     pub axial_speed: Option<f32>,
 }
 
+/// A center-to-center constraint that permits motion within a distance interval.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DistanceLimitJoint {
+    pub a: u64,
+    pub b: u64,
+    pub min_distance: f32,
+    pub max_distance: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DistanceLimitDiagnostic {
+    pub joint: DistanceLimitJoint,
+    pub current_distance: f32,
+    /// Signed distance outside the permitted interval, zero inside it.
+    pub error: f32,
+    pub axial_speed: Option<f32>,
+}
+
 impl DynamicBox {
     /// Sweep two boxes at constant velocity. Initial overlaps are excluded.
     pub fn sweep_against(
@@ -436,6 +454,7 @@ fn advance_continuous(
 pub struct BoxDynamics {
     bodies: BTreeMap<u64, DynamicBox>,
     joints: BTreeMap<(u64, u64), DistanceJoint>,
+    limit_joints: BTreeMap<(u64, u64), DistanceLimitJoint>,
     gravity: V,
     buoyancy: BTreeMap<u64, Buoyancy>,
     continuous_pairs: bool,
@@ -447,6 +466,7 @@ impl Default for BoxDynamics {
         Self {
             bodies: BTreeMap::new(),
             joints: BTreeMap::new(),
+            limit_joints: BTreeMap::new(),
             gravity: [0., -20., 0.],
             buoyancy: BTreeMap::new(),
             continuous_pairs: false,
@@ -559,6 +579,7 @@ impl BoxDynamics {
 
     pub fn remove(&mut self, id: u64) -> Option<DynamicBox> {
         self.joints.retain(|&(a, b), _| a != id && b != id);
+        self.limit_joints.retain(|&(a, b), _| a != id && b != id);
         self.buoyancy.remove(&id);
         self.bodies.remove(&id)
     }
@@ -568,7 +589,7 @@ impl BoxDynamics {
             || !self.bodies.contains_key(&joint.a)
             || !self.bodies.contains_key(&joint.b)
             || !(0.001..=1e6).contains(&joint.distance)
-            || self.joints.len() >= 1024
+            || self.joints.len() + self.limit_joints.len() >= 1024
         {
             return Err("Invalid distance joint".into());
         }
@@ -576,7 +597,7 @@ impl BoxDynamics {
             std::mem::swap(&mut joint.a, &mut joint.b);
         }
         let key = (joint.a, joint.b);
-        if self.joints.contains_key(&key) {
+        if self.joints.contains_key(&key) || self.limit_joints.contains_key(&key) {
             return Err("Duplicate distance joint".into());
         }
         self.joints.insert(key, joint);
@@ -585,6 +606,51 @@ impl BoxDynamics {
 
     pub fn remove_distance_joint(&mut self, a: u64, b: u64) -> Option<DistanceJoint> {
         self.joints.remove(&(a.min(b), a.max(b)))
+    }
+
+    /// Add a unilateral distance interval. A body pair may have one constraint.
+    pub fn add_distance_limit(&mut self, mut joint: DistanceLimitJoint) -> Result<(), String> {
+        if joint.a == joint.b
+            || !self.bodies.contains_key(&joint.a)
+            || !self.bodies.contains_key(&joint.b)
+            || !(0.001..=1e6).contains(&joint.min_distance)
+            || !(joint.min_distance..=1e6).contains(&joint.max_distance)
+            || self.joints.len() + self.limit_joints.len() >= 1024
+        {
+            return Err("Invalid distance limit".into());
+        }
+        if joint.a > joint.b {
+            std::mem::swap(&mut joint.a, &mut joint.b);
+        }
+        let key = (joint.a, joint.b);
+        if self.joints.contains_key(&key) || self.limit_joints.contains_key(&key) {
+            return Err("Duplicate distance constraint".into());
+        }
+        self.limit_joints.insert(key, joint);
+        Ok(())
+    }
+
+    pub fn remove_distance_limit(&mut self, a: u64, b: u64) -> Option<DistanceLimitJoint> {
+        self.limit_joints.remove(&(a.min(b), a.max(b)))
+    }
+
+    pub fn distance_limit_diagnostics(&self) -> Vec<DistanceLimitDiagnostic> {
+        self.limit_joints
+            .values()
+            .map(|&joint| {
+                let a = &self.bodies[&joint.a];
+                let b = &self.bodies[&joint.b];
+                let delta = std::array::from_fn(|i| a.position[i] - b.position[i]);
+                let distance = dot(delta, delta).sqrt();
+                let relative = std::array::from_fn(|i| a.velocity[i] - b.velocity[i]);
+                DistanceLimitDiagnostic {
+                    joint,
+                    current_distance: distance,
+                    error: distance - distance.clamp(joint.min_distance, joint.max_distance),
+                    axial_speed: (distance > 1e-6).then(|| dot(relative, delta) / distance),
+                }
+            })
+            .collect()
     }
 
     /// Inspect distance joints in canonical body-ID order without solving them.
@@ -788,9 +854,18 @@ impl BoxDynamics {
                     paths.as_deref_mut(),
                 )?;
             }
-            for joint in self.joints.values() {
-                let i = bodies.binary_search_by_key(&joint.a, |b| b.id).unwrap();
-                let j = bodies.binary_search_by_key(&joint.b, |b| b.id).unwrap();
+            let constraints = self
+                .joints
+                .values()
+                .map(|j| (j.a, j.b, j.distance, j.distance, true))
+                .chain(
+                    self.limit_joints
+                        .values()
+                        .map(|j| (j.a, j.b, j.min_distance, j.max_distance, false)),
+                );
+            for (first, second, min, max, fixed) in constraints {
+                let i = bodies.binary_search_by_key(&first, |b| b.id).unwrap();
+                let j = bodies.binary_search_by_key(&second, |b| b.id).unwrap();
                 let (left, right) = bodies.split_at_mut(j);
                 let (a, b) = (&mut left[i], &mut right[0]);
                 let delta: V = std::array::from_fn(|k| a.position[k] - b.position[k]);
@@ -802,7 +877,7 @@ impl BoxDynamics {
                 };
                 let ia = 1. / a.mass;
                 let ib = 1. / b.mass;
-                let correction = (length - joint.distance) / (ia + ib);
+                let correction = (length - length.clamp(min, max)) / (ia + ib);
                 let old = a.position;
                 translate_static(
                     a,
@@ -822,7 +897,13 @@ impl BoxDynamics {
                 )?;
                 record_motion(paths.as_deref_mut(), b, old);
                 let relative = std::array::from_fn(|k| a.velocity[k] - b.velocity[k]);
-                let impulse = -dot(relative, normal) / (ia + ib);
+                let speed = dot(relative, normal);
+                let impulse =
+                    if fixed || (length <= min && speed < 0.) || (length >= max && speed > 0.) {
+                        -speed / (ia + ib)
+                    } else {
+                        0.
+                    };
                 a.velocity = add_scaled(a.velocity, normal, impulse * ia);
                 b.velocity = add_scaled(b.velocity, normal, -impulse * ib);
             }
@@ -1090,6 +1171,77 @@ mod tests {
         assert!(dynamics.set_buoyancy(99, Some(settings)).is_err());
         dynamics.remove(1);
         assert!(!dynamics.has_buoyancy());
+    }
+
+    #[test]
+    fn distance_limits_allow_free_motion_and_resist_only_outward_speed() {
+        let world = CollisionWorld::default();
+        for (position, speed, expected_position, expected_speed) in [
+            (4., 2., 4.2, 2.),
+            (6.1, 2., 6., 0.),
+            (6.1, -2., 5.9, -2.),
+            (1.9, -2., 2., 0.),
+            (1.9, 2., 2.1, 2.),
+        ] {
+            let mut dynamics = BoxDynamics::default();
+            dynamics.set_gravity([0.; 3]).unwrap();
+            dynamics.insert(body(1, [0.; 3], [0.; 3])).unwrap();
+            dynamics
+                .insert(body(2, [position, 0., 0.], [speed, 0., 0.]))
+                .unwrap();
+            dynamics
+                .add_distance_limit(DistanceLimitJoint {
+                    a: 2,
+                    b: 1,
+                    min_distance: 2.,
+                    max_distance: 6.,
+                })
+                .unwrap();
+            dynamics.step(&world, 0.1).unwrap();
+            let a = dynamics.body(1).unwrap();
+            let b = dynamics.body(2).unwrap();
+            assert!((b.position[0] - a.position[0] - expected_position).abs() < 1e-4);
+            assert!((b.velocity[0] - a.velocity[0] - expected_speed).abs() < 1e-4);
+            assert!(dynamics.distance_limit_diagnostics()[0].error.abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn distance_limits_validate_pairs_and_follow_body_removal() {
+        let mut dynamics = BoxDynamics::default();
+        dynamics.insert(body(1, [0.; 3], [0.; 3])).unwrap();
+        dynamics.insert(body(2, [4., 0., 0.], [0.; 3])).unwrap();
+        let joint = DistanceLimitJoint {
+            a: 2,
+            b: 1,
+            min_distance: 2.,
+            max_distance: 3.,
+        };
+        assert!(dynamics
+            .add_distance_limit(DistanceLimitJoint {
+                max_distance: f32::NAN,
+                ..joint
+            })
+            .is_err());
+        assert!(dynamics
+            .add_distance_limit(DistanceLimitJoint {
+                max_distance: 1.,
+                ..joint
+            })
+            .is_err());
+        dynamics.add_distance_limit(joint).unwrap();
+        assert_eq!(dynamics.distance_limit_diagnostics()[0].error, 1.);
+        assert!(dynamics.add_distance_limit(joint).is_err());
+        assert!(dynamics
+            .add_distance_joint(DistanceJoint {
+                a: 1,
+                b: 2,
+                distance: 3.
+            })
+            .is_err());
+        dynamics.remove(2);
+        assert!(dynamics.distance_limit_diagnostics().is_empty());
+        assert!(dynamics.remove_distance_limit(1, 2).is_none());
     }
 
     #[test]
