@@ -825,6 +825,26 @@
               "evidence": "crates/gana_core/src/sources.rs#dependency_report_includes_indirect_lod_instances"
             },
           {
+            "name": "Detect bounded content changes in asset watches",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/asset_watch.rs#content_stamps_detect_equal_length_edits_and_bound_reads"
+          },
+          {
+            "name": "Drain affected asset IDs from a watcher",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/asset_watch.rs#draining_affected_preserves_changes_on_registry_mismatch"
+          },
+          {
+            "name": "Reimport affected models transactionally",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/model_reimport.rs#dependency_reimports_are_atomic_and_refresh_scene_references"
+          },
+          {
+            "name": "Verify model reimport plans without writing",
+            "status": "done",
+            "evidence": "crates/gana_assets/tests/model_reimport_plan_cli.rs#plan_and_verify_do_not_write_project_files"
+          },
+          {
             "name": "Implement, test and document Dependency tracking",
             "status": "todo"
           },

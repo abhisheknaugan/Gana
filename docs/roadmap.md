@@ -1081,3 +1081,11 @@ Box distance limits now persist in scene and terrain bundles and load into
 play sessions. Same-cell world exports retain them. Cross-cell limits and
 prefab capture are rejected. The headless CLI reports peak error and can
 enforce an error budget. Angular joints and rigid-preview support remain open.
+
+The asset registry can drive transactional model reimports for scene sources
+with matching project-relative paths. The read-only reimport planner supports
+in-memory verification for glTF, GLB and OBJ. Automatic editor application
+remains open.
+
+Asset watches optionally hash bounded file contents to detect edits that
+preserve size and timestamp. Metadata polling remains the default.

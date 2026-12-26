@@ -2815,3 +2815,22 @@ The headless runner samples absolute distance-limit errors and fingerprints
 the authored limits and sampled distances. Use --max-distance-limit-error
 UNITS to fail a run when the peak exceeds a chosen tolerance. The initial
 scene is included in the peak, even if the first tick resolves the error.
+
+Dependency-triggered model reimport uses the asset registry's reverse graph.
+For scene sources with matching project-relative registry paths, it imports
+glTF, GLB or OBJ from a source snapshot, updates scene references and refreshes
+the dependency graph. Failure leaves both in-memory inputs unchanged. Source
+files and cache products are never written. A second fingerprint check detects
+changes observed during the import. Separate filesystem changes can still occur
+after the check.
+
+Run gana_model_reimport_plan PROJECT_ROOT REGISTRY SCENE_OR_BUNDLE CHANGED_PATH
+for a read-only plan. Add --verify to execute the transaction on in-memory
+copies and report old and new mesh IDs. The command never saves the copies.
+AssetWatch::drain_affected returns changed IDs and their transitive dependents.
+
+The watcher defaults to metadata polling. AssetWatchMode::Content reads and
+hashes each registered file on every poll, up to a caller-selected limit of
+64 MiB per file. Oversized or unreadable files are reported as unavailable.
+Content mode can detect same-size edits even when timestamps are unchanged.
+Choose the poll interval carefully for large registries.
