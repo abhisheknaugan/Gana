@@ -5,7 +5,7 @@ use gana_runtime::{
 };
 use std::io::Read;
 
-const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--contact-events] [--debug-contacts LIMIT] [--verify-repeat] [--expect-fingerprint HEX16] [--json]";
+const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--contact-events] [--debug-contacts LIMIT] [--verify-repeat] [--expect-fingerprint HEX16] [--max-distance-limit-error UNITS] [--json]";
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
@@ -15,6 +15,7 @@ fn run() -> Result<(), String> {
     let mut repeat = false;
     let mut json = false;
     let mut expected = None;
+    let mut max_distance_error: Option<f32> = None;
     while let Some(arg) = args.next() {
         if arg == "--mesh-surfaces" && !options.mesh_surfaces {
             options.mesh_surfaces = true;
@@ -29,6 +30,15 @@ fn run() -> Result<(), String> {
             if !(1..=65_536).contains(&options.debug_contact_limit) {
                 return Err(USAGE.into());
             }
+        } else if arg == "--max-distance-limit-error" && max_distance_error.is_none() {
+            let value = args.next().ok_or(USAGE)?;
+            max_distance_error = Some(
+                value
+                    .to_str()
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .filter(|v| v.is_finite() && *v >= 0.)
+                    .ok_or("Invalid distance error budget")?,
+            );
         } else if arg == "--verify-repeat" && !repeat {
             repeat = true;
         } else if arg == "--json" && !json {
@@ -77,6 +87,8 @@ fn run() -> Result<(), String> {
         return Err("Repeated rigid runs produced different results".into());
     }
     let stats = report.stats;
+    let distance_budget_passed =
+        max_distance_error.is_none_or(|limit| report.peak_distance_limit_error <= limit);
     if json {
         let debug = report.debug_snapshot.as_ref().map_or(json::Null, |snapshot| {
             let contacts: Vec<_> = snapshot.contacts.iter().map(|contact| {
@@ -96,6 +108,8 @@ fn run() -> Result<(), String> {
             version: 1, ticks: report.ticks, dynamic_bodies: report.dynamic_bodies,
             changed_pose_updates: report.changed_pose_updates,
             contacts_began: report.contacts_began, contacts_ended: report.contacts_ended,
+            peak_distance_limit_error: report.peak_distance_limit_error,
+            distance_limit_budget_passed: distance_budget_passed,
             mesh_surfaces: options.mesh_surfaces, sweeps: options.sweeps,
             contact_events: options.contact_events,
             debug_snapshot: debug,
@@ -103,6 +117,7 @@ fn run() -> Result<(), String> {
             fingerprint: format!("{:016x}", report.fingerprint),
             substeps: stats.substeps, candidate_pairs: stats.candidate_pairs,
             manifold_solves: stats.manifold_solves, contact_point_solves: stats.contact_point_solves,
+            distance_limit_solves: stats.distance_limit_solves,
             terrain_manifold_solves: stats.terrain_manifold_solves,
             terrain_contact_point_solves: stats.terrain_contact_point_solves,
             terrain_sweeps: stats.terrain_sweeps, terrain_sweep_hits: stats.terrain_sweep_hits,
@@ -134,6 +149,13 @@ fn run() -> Result<(), String> {
         if repeat {
             println!("Repeat verification: passed");
         }
+        println!(
+            "Peak distance limit error: {}",
+            report.peak_distance_limit_error
+        );
+    }
+    if !distance_budget_passed {
+        return Err("Distance limit error budget exceeded".into());
     }
     Ok(())
 }

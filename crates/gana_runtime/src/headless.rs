@@ -42,6 +42,8 @@ pub struct RigidHeadlessReport {
     pub changed_pose_updates: u64,
     pub contacts_began: u64,
     pub contacts_ended: u64,
+    /// Peak absolute center-distance limit error, sampled at start and each tick.
+    pub peak_distance_limit_error: f32,
     pub debug_snapshot: Option<RigidDebugSnapshot>,
     pub stats: RigidStepStats,
     /// Same-build diagnostic digest of simulation state and pose changes.
@@ -99,6 +101,12 @@ pub fn run_rigid_headless(
     let mut report = RigidHeadlessReport {
         ticks,
         dynamic_bodies: preview.interpolated_poses(1.)?.len(),
+        peak_distance_limit_error: preview
+            .world()
+            .distance_limit_diagnostics()
+            .iter()
+            .map(|d| d.error.abs())
+            .fold(0., f32::max),
         ..Default::default()
     };
     let mut fingerprint = Fingerprint(0xcbf29ce484222325);
@@ -124,6 +132,12 @@ pub fn run_rigid_headless(
             return Err("Rigid headless simulation did not advance exactly one tick".into());
         }
         report.stats.accumulate(stats);
+        report.peak_distance_limit_error = preview
+            .world()
+            .distance_limit_diagnostics()
+            .iter()
+            .map(|d| d.error.abs())
+            .fold(report.peak_distance_limit_error, f32::max);
         report.changed_pose_updates += changed.len() as u64;
         fingerprint.number(tick);
         fingerprint.number(preview.world().state_fingerprint());

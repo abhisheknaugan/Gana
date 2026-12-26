@@ -1,6 +1,7 @@
 //! Oriented rigid-box primitives. These are independent of the translational box solver.
 
 use gana_core::Rotation;
+use std::collections::BTreeMap;
 
 type V = [f32; 3];
 
@@ -215,6 +216,8 @@ pub struct RigidStepStats {
     pub candidate_pairs: usize,
     pub manifold_solves: usize,
     pub contact_point_solves: usize,
+    /// Center-distance limit projections across solver passes.
+    pub distance_limit_solves: usize,
     /// Terrain patches and points processed across solver iterations.
     pub terrain_manifold_solves: usize,
     pub terrain_contact_point_solves: usize,
@@ -245,6 +248,7 @@ impl RigidStepStats {
         self.candidate_pairs += other.candidate_pairs;
         self.manifold_solves += other.manifold_solves;
         self.contact_point_solves += other.contact_point_solves;
+        self.distance_limit_solves += other.distance_limit_solves;
         self.terrain_manifold_solves += other.terrain_manifold_solves;
         self.terrain_contact_point_solves += other.terrain_contact_point_solves;
         self.terrain_sweeps += other.terrain_sweeps;
@@ -1830,6 +1834,7 @@ fn advance_with_surface_sweeps(
 pub struct RigidBoxWorld {
     bodies: Vec<WorldBody>,
     gravity: V,
+    distance_limits: BTreeMap<(u64, u64), crate::DistanceLimitJoint>,
 }
 
 impl Default for RigidBoxWorld {
@@ -1837,6 +1842,7 @@ impl Default for RigidBoxWorld {
         Self {
             bodies: Vec::new(),
             gravity: [0., -9.81, 0.],
+            distance_limits: BTreeMap::new(),
         }
     }
 }
@@ -1880,6 +1886,14 @@ impl RigidBoxWorld {
                     entry.material.friction,
                 ],
             );
+        }
+        if !self.distance_limits.is_empty() {
+            bytes(&mut hash, b"rigid-distance-limits-v1");
+            for joint in self.distance_limits.values() {
+                bytes(&mut hash, &joint.a.to_le_bytes());
+                bytes(&mut hash, &joint.b.to_le_bytes());
+                floats(&mut hash, [joint.min_distance, joint.max_distance]);
+            }
         }
         hash
     }
@@ -1951,6 +1965,60 @@ impl RigidBoxWorld {
             .binary_search_by_key(&id, |b| b.id)
             .ok()
             .map(|i| &self.bodies[i].body)
+    }
+
+    /// Constrain the centers of two dynamic bodies to a distance interval.
+    pub fn add_distance_limit(
+        &mut self,
+        mut joint: crate::DistanceLimitJoint,
+    ) -> Result<(), String> {
+        let dynamic = |id| {
+            self.bodies
+                .binary_search_by_key(&id, |b| b.id)
+                .ok()
+                .is_some_and(|i| !self.bodies[i].fixed)
+        };
+        if joint.a == joint.b
+            || !dynamic(joint.a)
+            || !dynamic(joint.b)
+            || !(0.001..=1e6).contains(&joint.min_distance)
+            || !(joint.min_distance..=1e6).contains(&joint.max_distance)
+            || self.distance_limits.len() >= 1024
+        {
+            return Err("Invalid rigid distance limit".into());
+        }
+        if joint.a > joint.b {
+            std::mem::swap(&mut joint.a, &mut joint.b);
+        }
+        let key = (joint.a, joint.b);
+        if self.distance_limits.contains_key(&key) {
+            return Err("Duplicate rigid distance limit".into());
+        }
+        self.distance_limits.insert(key, joint);
+        Ok(())
+    }
+
+    pub fn remove_distance_limit(&mut self, a: u64, b: u64) -> Option<crate::DistanceLimitJoint> {
+        self.distance_limits.remove(&(a.min(b), a.max(b)))
+    }
+
+    pub fn distance_limit_diagnostics(&self) -> Vec<crate::DistanceLimitDiagnostic> {
+        self.distance_limits
+            .values()
+            .map(|&joint| {
+                let a = self.body(joint.a).unwrap();
+                let b = self.body(joint.b).unwrap();
+                let delta = sub(a.position, b.position);
+                let distance = dot(delta, delta).sqrt();
+                crate::DistanceLimitDiagnostic {
+                    joint,
+                    current_distance: distance,
+                    error: distance - distance.clamp(joint.min_distance, joint.max_distance),
+                    axial_speed: (distance > 1e-6)
+                        .then(|| dot(sub(a.velocity, b.velocity), delta) / distance),
+                }
+            })
+            .collect()
     }
 
     /// Set pair filtering for fixed or dynamic bodies. Explicit spatial queries
@@ -2565,6 +2633,7 @@ impl RigidBoxWorld {
 
     pub fn remove(&mut self, id: u64) -> Option<RigidBox> {
         let index = self.bodies.binary_search_by_key(&id, |b| b.id).ok()?;
+        self.distance_limits.retain(|&(a, b), _| a != id && b != id);
         Some(self.bodies.remove(index).body)
     }
 
@@ -2775,7 +2844,58 @@ impl RigidBoxWorld {
         }
         // Correct a fraction of the penetration after impulses, with a small slop.
         let mut moved_by_correction = vec![false; self.bodies.len()];
-        for (i, j) in pairs {
+        // Limits act at the centers, so they do not add angular impulses.
+        // Project before contact correction and refresh affected surface queries.
+        for _ in 0..4 {
+            for joint in self.distance_limits.values() {
+                let i = self
+                    .bodies
+                    .binary_search_by_key(&joint.a, |b| b.id)
+                    .unwrap();
+                let j = self
+                    .bodies
+                    .binary_search_by_key(&joint.b, |b| b.id)
+                    .unwrap();
+                let (left, right) = self.bodies.split_at_mut(j);
+                let (a, b) = (&mut left[i].body, &mut right[0].body);
+                let delta = sub(a.position, b.position);
+                let length = dot(delta, delta).sqrt();
+                let normal = if length > 1e-6 {
+                    scale(delta, 1. / length)
+                } else {
+                    [1., 0., 0.]
+                };
+                let ia = 1. / a.mass;
+                let ib = 1. / b.mass;
+                let correction =
+                    (length - length.clamp(joint.min_distance, joint.max_distance)) / (ia + ib);
+                let speed = dot(sub(a.velocity, b.velocity), normal);
+                let impulse = if (length <= joint.min_distance && speed < 0.)
+                    || (length >= joint.max_distance && speed > 0.)
+                {
+                    -speed / (ia + ib)
+                } else {
+                    0.
+                };
+                if correction != 0. || impulse != 0. {
+                    stats.distance_limit_solves += 1;
+                }
+                if correction != 0. {
+                    a.position = sub(a.position, scale(normal, correction * ia));
+                    b.position = add(b.position, scale(normal, correction * ib));
+                    if !bounded(a.position, 1e6) || !bounded(b.position, 1e6) {
+                        return Err("Rigid distance correction exceeds limits".into());
+                    }
+                    moved_by_correction[i] = true;
+                    moved_by_correction[j] = true;
+                }
+                if impulse != 0. {
+                    a.set_velocity(add(a.velocity, scale(normal, impulse * ia)))?;
+                    b.set_velocity(sub(b.velocity, scale(normal, impulse * ib)))?;
+                }
+            }
+        }
+        for (i, j) in self.candidates() {
             let (left, right) = self.bodies.split_at_mut(j);
             let a = &mut left[i];
             let b = &mut right[0];
@@ -2926,6 +3046,70 @@ impl RigidBoxWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rigid_distance_limits_project_centers_and_preserve_free_motion() {
+        let mut world = RigidBoxWorld::default();
+        world.set_gravity([0.; 3]).unwrap();
+        for (id, x, mass, fixed) in [(1, 0., 1., false), (2, 4., 3., false), (3, 10., 1., true)] {
+            let body = RigidBox::new([x, 0., 0.], [0.1; 3], mass, Rotation::default()).unwrap();
+            world
+                .insert(id, body, fixed, RigidBoxMaterial::default())
+                .unwrap();
+        }
+        let joint = crate::DistanceLimitJoint {
+            a: 2,
+            b: 1,
+            min_distance: 1.,
+            max_distance: 2.,
+        };
+        assert!(world
+            .add_distance_limit(crate::DistanceLimitJoint { b: 3, ..joint })
+            .is_err());
+        let before = world.state_fingerprint();
+        world.add_distance_limit(joint).unwrap();
+        assert_ne!(world.state_fingerprint(), before);
+        assert!(world.add_distance_limit(joint).is_err());
+        world.set_body_velocity(1, [-2., 0., 0.]).unwrap();
+        let stats = world.step_with_stats(0.01).unwrap();
+        assert!(stats.distance_limit_solves > 0);
+        let diagnostic = world.distance_limit_diagnostics()[0];
+        assert!(diagnostic.error.abs() < 1e-5);
+        assert!(diagnostic.axial_speed.unwrap().abs() < 1e-5);
+        world.set_body_velocity(1, [0.5, 0., 0.]).unwrap();
+        world.step(0.01).unwrap();
+        let diagnostic = world.distance_limit_diagnostics()[0];
+        assert!(diagnostic.current_distance < 2.);
+        assert!(diagnostic.current_distance > 1.);
+        assert!(world.remove(2).is_some());
+        assert!(world.distance_limit_diagnostics().is_empty());
+    }
+
+    #[test]
+    fn rigid_distance_limits_separate_coincident_centers_without_rotation() {
+        let mut world = RigidBoxWorld::default();
+        world.set_gravity([0.; 3]).unwrap();
+        for id in [1, 2] {
+            let body = RigidBox::new([0.; 3], [0.1; 3], 1., Rotation::default()).unwrap();
+            world
+                .insert(id, body, false, RigidBoxMaterial::default())
+                .unwrap();
+        }
+        world
+            .add_distance_limit(crate::DistanceLimitJoint {
+                a: 1,
+                b: 2,
+                min_distance: 1.,
+                max_distance: 2.,
+            })
+            .unwrap();
+        world.step(1. / 60.).unwrap();
+        let limit = world.distance_limit_diagnostics()[0];
+        assert!((limit.current_distance - 1.).abs() < 1e-5);
+        for id in [1, 2] {
+            assert_eq!(world.body(id).unwrap().angular_momentum(), [0.; 3]);
+        }
+    }
 
     #[test]
     fn filtered_sweeps_skip_nonmatching_nearer_bodies() {

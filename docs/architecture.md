@@ -2852,3 +2852,11 @@ scan. `--interval-ms 50..60000` sets the polling interval and
 `--content-bytes 1..67108864` opts into bounded content hashing. The report
 includes direct changes, affected paths and current watch issues. A change
 must survive two polls to be reported. The command does not write project files.
+
+The experimental rigid-box preview loads authored center-distance limits between
+dynamic boxes. It projects center positions and axial velocities during each
+substep without adding angular impulses. Contact and surface correction can
+leave residual limit error in crowded scenes. Rigid world diagnostics expose
+the signed error and axial speed, and the rigid headless runner can enforce
+`--max-distance-limit-error UNITS` over the initial state and sampled ticks.
+Angular constraints remain open. The default play solver remains separate.

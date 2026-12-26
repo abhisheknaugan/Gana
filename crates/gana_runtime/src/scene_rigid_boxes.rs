@@ -29,10 +29,8 @@ impl SceneRigidBoxes {
     /// Import box colliders only. Reject unsupported triggers and buoyancy
     /// rather than silently treating them as ordinary solid boxes.
     pub fn from_scene_boxes(scene: &Scene) -> Result<Self, String> {
-        if !scene.box_distance_limits.is_empty() {
-            return Err("Rigid box preview does not support authored distance limits".into());
-        }
         scene.validate_box_colliders()?;
+        scene.validate_box_distance_limits()?;
         let transforms = scene.world_transforms()?;
         let objects: HashMap<_, _> = scene
             .objects
@@ -68,6 +66,14 @@ impl SceneRigidBoxes {
             if collider.body.is_some() {
                 dynamic_scales.insert(collider.object, scene.objects[index].transform.scale);
             }
+        }
+        for limit in &scene.box_distance_limits {
+            world.add_distance_limit(crate::DistanceLimitJoint {
+                a: limit.a,
+                b: limit.b,
+                min_distance: limit.min_distance,
+                max_distance: limit.max_distance,
+            })?;
         }
         let previous = dynamic_scales
             .keys()

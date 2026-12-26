@@ -115,10 +115,37 @@ fn authored_limits_load_into_play_sessions() {
     );
     assert!(run("3").status.success());
     assert!(!run("NaN").status.success());
+    let rigid = |limit| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
+            .arg(&path)
+            .args([
+                "1",
+                "--json",
+                "--verify-repeat",
+                "--max-distance-limit-error",
+                limit,
+            ])
+            .output()
+            .unwrap()
+    };
+    let failed = rigid("2");
+    assert_eq!(failed.status.code(), Some(1));
+    let report = json::parse(std::str::from_utf8(&failed.stdout).unwrap()).unwrap();
+    assert_eq!(report["peak_distance_limit_error"].as_f32(), Some(3.));
+    assert_eq!(
+        report["distance_limit_budget_passed"].as_bool(),
+        Some(false)
+    );
+    assert!(rigid("3").status.success());
+    assert!(!rigid("NaN").status.success());
     std::fs::remove_file(path).unwrap();
     let mut session = PlaySession::new(&scene, [0., 10., 0.]).unwrap();
     assert_eq!(session.distance_limit_diagnostics()[0].error, 3.);
     session.advance(1. / 60.).unwrap();
     assert!(session.distance_limit_diagnostics()[0].error.abs() < 1e-4);
-    assert!(SceneRigidBoxes::from_scene_boxes(&scene).is_err());
+    let mut preview = SceneRigidBoxes::from_scene_boxes(&scene).unwrap();
+    assert_eq!(preview.world().distance_limit_diagnostics()[0].error, 3.);
+    let stats = preview.step_with_stats(1. / 60.).unwrap();
+    assert!(stats.distance_limit_solves > 0);
+    assert!(preview.world().distance_limit_diagnostics()[0].error.abs() < 1e-4);
 }
