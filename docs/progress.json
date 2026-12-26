@@ -1411,6 +1411,11 @@
         "name": "Rasterized preview",
         "checks": [
           {
+            "name": "Preserve follow smoothing on invalid camera lenses",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_camera.rs#smoothed_session_camera_preserves_history_on_invalid_lens"
+          },
+          {
             "name": "Resolve cinematic and rig render cameras in play sessions",
             "status": "done",
             "evidence": "crates/gana_runtime/src/render_camera.rs#session_render_camera_uses_cinematic_lens_then_restores_rig"

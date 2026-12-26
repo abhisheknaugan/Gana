@@ -16,6 +16,7 @@ Runtime follow and cinematic poses can now construct render cameras. Camera
 projection and picking support origin shifts and double-precision world positions.
 Play sessions can resolve the active camera with the cinematic lens and restore
 the rig lens after a cut ends.
+The smoothed render camera preserves its follow history on invalid lens input.
 
 Scene size inspection accepts bundles and emits JSON with optional inline size
 budgets. Cached world loads check cancellation during manifest reads and before

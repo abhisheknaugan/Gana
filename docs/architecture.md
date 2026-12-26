@@ -19,6 +19,7 @@ rays using the same lens. World positions can be converted through a
 `WorldOrigin` before building the local camera.
 Play sessions can resolve a render camera from the active cinematic or the
 configured camera rig. Cinematic cuts retain the authored lens and roll.
+The smoothed variant preserves follow history if camera validation fails.
 
 ## System boundaries
 

@@ -1854,6 +1854,28 @@ impl PlaySession {
         crate::RenderCamera::from_pose(pose, default_vertical_fov, viewport, clip)
     }
 
+    /// Resolve a render camera with third-person return smoothing. Failed
+    /// camera or lens validation leaves the caller's smoothing history intact.
+    pub fn render_camera_smoothed(
+        &self,
+        rig: &crate::CameraRig,
+        orientation: [f32; 2],
+        lens: crate::CameraLens,
+        elapsed: f32,
+        smoothing: &mut crate::CameraFollowSmoothing,
+    ) -> Result<crate::RenderCamera, String> {
+        let [yaw, pitch] = orientation;
+        let mut next = smoothing.clone();
+        let pose = self.camera_pose_smoothed(rig, yaw, pitch, elapsed, &mut next)?;
+        let camera = if let Some(cinematic) = self.cinematic_pose()? {
+            crate::RenderCamera::from_cinematic_pose(cinematic, lens.viewport, lens.clip)?
+        } else {
+            crate::RenderCamera::from_pose(pose, lens.vertical_fov, lens.viewport, lens.clip)?
+        };
+        *smoothing = next;
+        Ok(camera)
+    }
+
     pub fn camera_pose(
         &self,
         rig: &crate::CameraRig,

@@ -1,6 +1,16 @@
 //! Shared OpenGL camera math for editor and runtime rendering.
 use crate::{MaterialFrame, WorldTerrainView};
 
+/// Perspective lens settings for runtime camera resolution.
+#[derive(Clone, Copy, Debug)]
+pub struct CameraLens {
+    /// Vertical field of view in radians.
+    pub vertical_fov: f32,
+    pub viewport: [u32; 2],
+    /// Near and far distances in local world units.
+    pub clip: [f32; 2],
+}
+
 /// Build a column-major OpenGL view matrix from an orthonormal world basis.
 /// The camera looks along `forward` and OpenGL camera space looks down -Z.
 pub fn render_view_matrix(
@@ -35,6 +45,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn smoothed_session_camera_preserves_history_on_invalid_lens() {
+        let rig = crate::CameraRig {
+            mode: crate::CameraMode::ThirdPerson,
+            ..Default::default()
+        };
+        let mut smoothing = crate::CameraFollowSmoothing::default();
+        let blocked = crate::CameraPose {
+            position: [0., rig.eye_height, -1.],
+            forward: [0., 0., 1.],
+        };
+        smoothing.apply(&rig, [0.; 3], blocked, 0.1).unwrap();
+        let mut baseline = smoothing.clone();
+        let session = crate::PlaySession::new(&Default::default(), [0.; 3]).unwrap();
+        let invalid = CameraLens {
+            vertical_fov: 0.,
+            viewport: [800, 600],
+            clip: [0.1, 100.],
+        };
+        assert!(session
+            .render_camera_smoothed(&rig, [0., 0.], invalid, 0.1, &mut smoothing)
+            .is_err());
+        let clear = crate::CameraPose {
+            position: [0., rig.eye_height, -4.],
+            ..blocked
+        };
+        assert_eq!(
+            smoothing.apply(&rig, [0.; 3], clear, 0.1).unwrap(),
+            baseline.apply(&rig, [0.; 3], clear, 0.1).unwrap(),
+        );
+        let lens = CameraLens {
+            vertical_fov: 1.,
+            ..invalid
+        };
+        assert!(session
+            .render_camera_smoothed(&rig, [0., 0.], lens, 0.1, &mut smoothing)
+            .is_ok());
+    }
+
+    #[test]
     fn session_render_camera_uses_cinematic_lens_then_restores_rig() {
         let sequence = crate::CameraSequence::new(
             vec![crate::CameraKey {
@@ -57,6 +106,20 @@ mod tests {
             .render_camera(&rig, 0., 0., 1., [800, 600], [0.1, 100.])
             .unwrap();
         assert!((active.projection_matrix()[5] - 1.).abs() < 0.0001);
+        let smoothed = session
+            .render_camera_smoothed(
+                &rig,
+                [0., 0.],
+                CameraLens {
+                    vertical_fov: 0.5,
+                    viewport: [800, 600],
+                    clip: [0.1, 100.],
+                },
+                0.1,
+                &mut Default::default(),
+            )
+            .unwrap();
+        assert_eq!(smoothed.view_projection(), active.view_projection());
         assert_ne!(active.view_matrix(), before.view_matrix());
         session.stop_cinematic();
         let restored = session
