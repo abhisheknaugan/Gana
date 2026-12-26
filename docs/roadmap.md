@@ -2,6 +2,8 @@
 
 The [version-one scope](v1-scope.md) is the release contract. The milestones and checks below describe implementation work and current evidence. Use the scope's delivery sequence and acceptance gates when selecting the next work. A checklist percentage does not measure release readiness.
 
+The [release gate catalog](v1-release.json) and [checklist routing](v1-check-routing.json) connect the roadmap to V1 acceptance. Update them alongside implementation and follow the [progress workflow](progress-workflows.md).
+
 The [progress dashboard](https://abhisheknaugan.github.io/Gana/progress.html) tracks named checks within features. Update `docs/progress.json` when feature behavior changes, and add an evidence path and symbol for each verified check, then run `python tools/build_progress.py` and commit the generated files in `site` and the status SVGs in `docs`. Run `python tools/build_progress.py --check` to check for stale output. The Pages workflow validates and publishes the dashboard on pushes to main.
 
 The levels below define the intended scope and order. A feature is complete when its behavior is implemented, tested and documented. Work can cross levels when a dependency requires it. Record the reason and keep the original deliverables visible.

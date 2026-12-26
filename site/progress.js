@@ -37,7 +37,7 @@ function openCheck(id) {
 search.addEventListener("input", filterChecks);
 status.addEventListener("change", filterChecks);
 document.addEventListener("click", event => {
-  const link = event.target.closest(".map a");
+  const link = event.target.closest('.map a, .release-scope a[href^="#"]');
   if (!link) return;
   event.preventDefault();
   const hash = link.getAttribute("href");

@@ -16,6 +16,7 @@ PAGES = {
     "architecture": "Architecture",
     "roadmap": "Roadmap",
     "v1-scope": "Version one scope",
+    "progress-workflows": "Progress tracking",
     "open-source-survey": "Open-source survey",
 }
 INLINE = re.compile(r"\x60([^\x60]+)\x60|\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*")

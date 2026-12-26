@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import quote
 import progress_graphics as graphics
+import v1_tracking as v1
 from strict_json import unique_keys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,6 +84,51 @@ def evidence_url(evidence):
     return REPO + "/blob/main/" + quote(path, safe="/") + "#:~:text=" + quote(symbol, safe="")
 
 
+def release_section(groups):
+    release, routing = v1.load(groups)
+    counts = v1.summary(release)
+    total = sum(counts.values())
+    anchors = {}
+    for group in groups:
+        index = 0
+        for feature in group["features"]:
+            anchors[group["id"], feature["name"]] = f'{group["id"]}-{index}'
+            index += len(feature["checks"])
+    rows = []
+    complete = 0
+    for requirement in release["requirements"]:
+        gates = requirement["gates"]
+        verified = sum(gate["status"] == "verified" for gate in gates)
+        complete += verified == len(gates)
+        status = ("Verified" if verified == len(gates) else
+                  "In review" if any(g["status"] != "unassessed" for g in gates) else "Unassessed")
+        checks = []
+        for gate in gates:
+            evidence = gate.get("evidence")
+            link = ""
+            if evidence:
+                for record in evidence:
+                    url = REPO + "/blob/main/" + quote(record["path"], safe="/")
+                    link += (f' <a href="{html.escape(url, quote=True)}">'
+                             f'{html.escape(record["target"])} evidence</a>')
+            checks.append(f'<li><span>{html.escape(gate["name"])}</span> '
+                          f'<em>{html.escape(gate["status"].title())}</em>{link}</li>')
+        related = v1.related_features(groups, routing, requirement["id"])
+        links = " · ".join(f'<a href="#{anchors[group, feature]}">{html.escape(feature)}</a>'
+                           for group, feature in related)
+        rows.append(f'<details class="release-card"><summary><b>{requirement["id"]} '
+                    f'{html.escape(requirement["name"])}</b><span>{status} · {verified}/{len(gates)}</span>'
+                    f'</summary><p class="hint">Targets {html.escape(", ".join(requirement["targets"]))}</p>'
+                    f'<ul>{"".join(checks)}</ul><p class="hint">Related checklist areas '
+                    f'{links or "None yet"}</p></details>')
+    return f'''<section class="release-scope" aria-label="Version one release gates">
+<h2>Version one release gates</h2>
+<p>{complete}/{len(release["requirements"])} requirements verified · {counts["verified"]}/{total} acceptance gates verified</p>
+<p class="hint">{counts["unassessed"]} unassessed · {counts["open"]} open. Gate verification requires end-to-end evidence. Related checklist areas provide context and do not certify release readiness.</p>
+<p><a href="v1-scope.html">Release scope</a> · <a href="v1-release.json">Gate data</a> · <a href="v1-check-routing.json">Checklist routing</a></p>
+{"".join(rows)}</section>'''
+
+
 def render(groups):
     esc = html.escape
     items = [item for group in groups for item in graphics.checks(group)]
@@ -111,6 +157,7 @@ def render(groups):
 <body><main>
 <nav class="site-nav" aria-label="Project"><a href="guide.html">Documentation</a><a href="v1-scope.html">Version one scope</a><a href="progress.html" aria-current="page">Progress</a><a href="{REPO}">GitHub</a></nav>
 <h1>Progress</h1>
+{release_section(groups)}
 <section class="check-summary" aria-label="Checklist summary">
 <div class="check-summary-heading"><strong>Current checklist</strong><span>{total:g}%</span></div>
 <progress aria-label="Verified checks" value="{done}" max="{len(items)}">{total:g}%</progress>
@@ -145,6 +192,8 @@ def main():
         SITE / "index.html": page,
         SITE / "progress.html": page,
         SITE / "progress.json": SOURCE.read_text(encoding="utf-8"),
+        SITE / "v1-release.json": (ROOT / "docs/v1-release.json").read_text(encoding="utf-8"),
+        SITE / "v1-check-routing.json": (ROOT / "docs/v1-check-routing.json").read_text(encoding="utf-8"),
         ROOT / "docs/status-badges.svg": graphics.badges(groups),
         ROOT / "docs/status-map.svg": graphics.feature_map(groups),
     }

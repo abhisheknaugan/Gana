@@ -1,0 +1,806 @@
+{
+  "format": 1,
+  "requirements": [
+    {
+      "id": "V1-01",
+      "name": "Projects and workspace",
+      "gates": [
+        {
+          "id": "V1-01-G01",
+          "name": "Create, open and switch projects from a clean installation",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-01-G02",
+          "name": "Persist project settings and local preferences independently",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-01-G03",
+          "name": "Recover an interrupted project save and resolve portable paths",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor"
+      ]
+    },
+    {
+      "id": "V1-02",
+      "name": "Editor shell",
+      "gates": [
+        {
+          "id": "V1-02-G01",
+          "name": "Dock, split, float and restore editor panels across DPI scales",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-02-G02",
+          "name": "Navigate core tasks with keyboard, search and context menus",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-02-G03",
+          "name": "Undo and redo scene edits with accessible focus feedback",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor"
+      ]
+    },
+    {
+      "id": "V1-03",
+      "name": "Scene authoring",
+      "gates": [
+        {
+          "id": "V1-03-G01",
+          "name": "Multi-select, transform, snap and parent scene objects",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-03-G02",
+          "name": "Edit nested prefab instances and preserve overrides on reimport",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-03-G03",
+          "name": "Save, reopen and undo scene edits without broken references",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor"
+      ]
+    },
+    {
+      "id": "V1-04",
+      "name": "Content pipeline",
+      "gates": [
+        {
+          "id": "V1-04-G01",
+          "name": "Browse and preview typed assets with import settings",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-04-G02",
+          "name": "Reimport and relink dependencies while retaining stable IDs",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-04-G03",
+          "name": "Cook dependencies and report missing source assets",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-05",
+      "name": "Interchange",
+      "gates": [
+        {
+          "id": "V1-05-G01",
+          "name": "Import documented glTF and OBJ material and animation variants",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-05-G02",
+          "name": "Import PBR maps and high-precision terrain with correct data roles",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-05-G03",
+          "name": "Round-trip WAV, compressed audio and HDR environment assets through a package",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-06",
+      "name": "Materials",
+      "gates": [
+        {
+          "id": "V1-06-G01",
+          "name": "Author and instance PBR materials with correct texture color spaces",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-06-G02",
+          "name": "Validate visual material graphs and shader errors",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-06-G03",
+          "name": "Preserve material parameters and editor/runtime appearance after reload",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-07",
+      "name": "Rendering",
+      "gates": [
+        {
+          "id": "V1-07-G01",
+          "name": "Render PBR scenes with local and directional lighting and shadows",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-07-G02",
+          "name": "Validate exposure, antialiasing and quality presets on target GPUs",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-07-G03",
+          "name": "Compare editor and standalone captures and GPU timings",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-07-G04",
+          "name": "Record platform baselines and meet the Windows 1080p/60 target on named hardware",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-08",
+      "name": "World appearance",
+      "gates": [
+        {
+          "id": "V1-08-G01",
+          "name": "Author sky, fog, clouds and day/night transitions",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-08-G02",
+          "name": "Render water, decals and vegetation response in play",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-08-G03",
+          "name": "Verify weather transitions and visual parity in a packaged scene",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-09",
+      "name": "Terrain",
+      "gates": [
+        {
+          "id": "V1-09-G01",
+          "name": "Import a multi-tile heightfield and edit across tile seams",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-09-G02",
+          "name": "Paint layers and verify terrain collision and LOD",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-09-G03",
+          "name": "Stream saved terrain with roads or paths and consistent placement",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-10",
+      "name": "Vegetation",
+      "gates": [
+        {
+          "id": "V1-10-G01",
+          "name": "Author species and paint seeded vegetation with exclusion masks",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-10-G02",
+          "name": "Regenerate placement with stable variations and editable overrides",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-10-G03",
+          "name": "Measure instancing, distance detail and memory during traversal",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-11",
+      "name": "Large worlds",
+      "gates": [
+        {
+          "id": "V1-11-G01",
+          "name": "Stream partitioned worlds under bounded memory budgets",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-11-G02",
+          "name": "Rebase coordinates and preserve world layers and changes",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-11-G03",
+          "name": "Traverse the reference world at walking and vehicle speeds with HLOD",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-11-G04",
+          "name": "Enforce traversal and memory budgets on the 10 km by 10 km reference world",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-12",
+      "name": "Physics",
+      "gates": [
+        {
+          "id": "V1-12-G01",
+          "name": "Simulate rigid bodies, constraints and collision filters",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-12-G02",
+          "name": "Run character movement with triggers and shape queries",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-12-G03",
+          "name": "Inspect contacts and verify deterministic supported fixed-step scenarios",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-13",
+      "name": "Characters",
+      "gates": [
+        {
+          "id": "V1-13-G01",
+          "name": "Import a skinned character and animation clips",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-13-G02",
+          "name": "Retarget and blend locomotion with root motion and basic IK",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-13-G03",
+          "name": "Verify state transitions and animation in a packaged game",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-14",
+      "name": "Gameplay",
+      "gates": [
+        {
+          "id": "V1-14-G01",
+          "name": "Remap input and control cameras in a playable scene",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-14-G02",
+          "name": "Run reusable components, events, timers and interactions",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-14-G03",
+          "name": "Transition between scenes while retaining intended gameplay state",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-15",
+      "name": "Visual scripting",
+      "gates": [
+        {
+          "id": "V1-15-G01",
+          "name": "Author typed per-object graphs with reusable functions",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-15-G02",
+          "name": "Validate graph errors and debug live values and breakpoints",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-15-G03",
+          "name": "Run a code-free gameplay interaction in a package",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-16",
+      "name": "AI and navigation",
+      "gates": [
+        {
+          "id": "V1-16-G01",
+          "name": "Generate tiled navigation and query routes across boundaries",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-16-G02",
+          "name": "Handle dynamic obstacles and inspect agent perception",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-16-G03",
+          "name": "Author and debug behavior state during streamed play",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-17",
+      "name": "Audio",
+      "gates": [
+        {
+          "id": "V1-17-G01",
+          "name": "Preview spatial and nonspatial sounds with attenuation",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-17-G02",
+          "name": "Mix buses and environmental zones with bounded voices",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-17-G03",
+          "name": "Verify looping, playback and resource use in a package",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-18",
+      "name": "Effects",
+      "gates": [
+        {
+          "id": "V1-18-G01",
+          "name": "Author reusable particles and decals with bounded resources",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-18-G02",
+          "name": "Place effects and trigger parameter changes in play",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-18-G03",
+          "name": "Inspect effect costs and verify packaged playback",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-19",
+      "name": "Game UI",
+      "gates": [
+        {
+          "id": "V1-19-G01",
+          "name": "Author reusable anchored HUD and menu widgets",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-19-G02",
+          "name": "Navigate settings using keyboard and controller focus",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-19-G03",
+          "name": "Validate scaling and localization at multiple resolutions",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-20",
+      "name": "Cinematics",
+      "gates": [
+        {
+          "id": "V1-20-G01",
+          "name": "Author and scrub camera, animation and audio timeline tracks",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-20-G02",
+          "name": "Trigger timeline events and support playback and skipping",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-20-G03",
+          "name": "Restore gameplay control after a packaged cutscene",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-21",
+      "name": "Persistence",
+      "gates": [
+        {
+          "id": "V1-21-G01",
+          "name": "Save and reload supported player and world state after restart",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-21-G02",
+          "name": "Migrate supported versions and recover a corrupted save",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-21-G03",
+          "name": "Reject invalid state without partially mutating the session",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-22",
+      "name": "Networking",
+      "gates": [
+        {
+          "id": "V1-22-G01",
+          "name": "Launch a dedicated server with eight reference clients",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-22-G02",
+          "name": "Validate authority, replication and prediction under loss and latency",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-22-G03",
+          "name": "Exercise reconnect, reconciliation and network diagnostics",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-22-G04",
+          "name": "Run the documented latency, jitter, loss and reconnect test profile",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime",
+        "linux-server"
+      ]
+    },
+    {
+      "id": "V1-23",
+      "name": "Runtime and extensibility",
+      "gates": [
+        {
+          "id": "V1-23-G01",
+          "name": "Run standalone players on Windows, Linux and macOS",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-23-G02",
+          "name": "Run a headless dedicated server on Linux without editor dependencies",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-23-G03",
+          "name": "Build and load a documented extension against the public API",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime",
+        "linux-server"
+      ]
+    },
+    {
+      "id": "V1-24",
+      "name": "Developer tooling",
+      "gates": [
+        {
+          "id": "V1-24-G01",
+          "name": "Build a custom Rust gameplay component against documented APIs",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-24-G02",
+          "name": "Run project validation and tests from the command line",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-24-G03",
+          "name": "Reproduce an automated build from a clean checkout",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime",
+        "linux-server"
+      ]
+    },
+    {
+      "id": "V1-25",
+      "name": "Team workflows",
+      "gates": [
+        {
+          "id": "V1-25-G01",
+          "name": "Merge independent scene edits using source control",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-25-G02",
+          "name": "Detect external asset changes and preserve references on reimport",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-25-G03",
+          "name": "Reproduce cooked output from a clean team checkout",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-26",
+      "name": "Localization and input",
+      "gates": [
+        {
+          "id": "V1-26-G01",
+          "name": "Switch translation catalogs with fallback and plural handling",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-26-G02",
+          "name": "Display Unicode text and navigate localized UI",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-26-G03",
+          "name": "Remap keyboard and gamepad bindings and persist preferences",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime"
+      ]
+    },
+    {
+      "id": "V1-27",
+      "name": "Diagnostics",
+      "gates": [
+        {
+          "id": "V1-27-G01",
+          "name": "Capture structured logs and CPU/GPU timing with memory diagnostics",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-27-G02",
+          "name": "Diagnose an injected streaming failure and frame spike",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-27-G03",
+          "name": "Recover a project and produce a reproducible crash report",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-27-G04",
+          "name": "Detect performance regressions and retain reproducible CPU, GPU and memory reports",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime",
+        "linux-server"
+      ]
+    },
+    {
+      "id": "V1-28",
+      "name": "Shipping",
+      "gates": [
+        {
+          "id": "V1-28-G01",
+          "name": "Cook dependencies and build packages using configurable profiles",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-28-G02",
+          "name": "Verify manifests, license notices and clean-machine launch",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-28-G03",
+          "name": "Build and run the standalone open-world showcase from a clean checkout",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-28-G04",
+          "name": "Reject a release candidate with missing required platform, recovery or showcase evidence",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor",
+        "windows-runtime",
+        "linux-runtime",
+        "macos-runtime",
+        "linux-server"
+      ]
+    },
+    {
+      "id": "V1-29",
+      "name": "Accessibility",
+      "gates": [
+        {
+          "id": "V1-29-G01",
+          "name": "Complete core editor tasks using keyboard-only navigation",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-29-G02",
+          "name": "Verify text and controls at supported DPI scales and contrast settings",
+          "status": "unassessed"
+        },
+        {
+          "id": "V1-29-G03",
+          "name": "Remap shortcuts and input and verify clear accessible errors",
+          "status": "unassessed"
+        }
+      ],
+      "targets": [
+        "windows-editor"
+      ]
+    }
+  ],
+  "scope_sha256": "f7bcbb21355721ca47f3423e5a7950f022cb6f161d29cdf30a56fac4a44e0a55"
+}

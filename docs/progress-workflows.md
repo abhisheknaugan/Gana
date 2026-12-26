@@ -1,5 +1,25 @@
 # Progress checklist workflows
 
+## Version-one release tracking
+
+The [V1 scope](v1-scope.md) is the release contract. The [release catalog](v1-release.json) contains stable requirement and gate IDs, declared targets and acceptance status. The [routing map](v1-check-routing.json) associates each historical checklist feature with related V1 requirements. Checks inherit their feature's routing. A related check provides navigation and does not verify a release gate.
+
+Gates begin as `unassessed` until reviewed. Set a reviewed, incomplete gate to `open`. Set it to `verified` only after the full acceptance behavior passes on every declared target. A verified gate requires an `evidence` array with one record per target. Each record contains a repository-relative report `path`, reproducible `command`, `target` and ISO `date`. Reports should record the revision, environment, result and relevant limitations. A file existing is not proof that its results are correct. Review the report and rerun checks when behavior changes.
+
+When changing the scope, review the corresponding gates and target lists, preserve existing IDs where meaning is unchanged, update the routing and record the new scope digest after review. Print the digest with `python tools/v1_tracking.py --scope-hash` and update `scope_sha256` in the release catalog. New checklist groups and features must be routed explicitly. Reassess affected verified gates when their evidence becomes stale.
+
+```powershell
+python tools/v1_tracking.py --requirement V1-10
+python tools/build_progress.py
+python tools/build_guide.py
+python tools/build_progress.py --check
+python tools/build_guide.py --check
+```
+
+The dashboard shows V1 acceptance status separately from historical checklist progress. A requirement is verified only when all its gates are verified. Unassessed means the release evidence has not been reviewed.
+
+## Historical checklist
+
 The dashboard counts each catalog check equally. Its percentage describes the current checklist, and can change when checks are added or removed. It does not measure release readiness.
 
 Inspect the current evidence locations

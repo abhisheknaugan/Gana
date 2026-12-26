@@ -86,6 +86,10 @@ Version one requires a standalone open-world showcase with a playable loop, a st
 
 No release claim is made from API presence, a preview-only control or a passing unit test alone. A capability is ready when its supported authoring path, runtime behavior, persistence, tests and documentation are verified together.
 
+## Tracking and maintenance
+
+The [release gate catalog](v1-release.json) records acceptance gates and target-specific evidence. The [checklist routing](v1-check-routing.json) connects existing subsystem checks to related V1 requirements. These links provide context and do not automatically verify a release gate. Follow the [progress workflow](progress-workflows.md) when changing scope, implementation or evidence.
+
 ## Reference workflows
 
 These references inform workflow design and provide useful comparisons. Gana retains its own architecture and licensing requirements.

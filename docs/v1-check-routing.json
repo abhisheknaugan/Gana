@@ -1,0 +1,581 @@
+{
+  "foundation": {
+    "Rust workspace": [
+      "V1-24"
+    ],
+    "Scene data": [
+      "V1-03"
+    ],
+    "Native window": [
+      "V1-02"
+    ],
+    "Graphics initialization": [
+      "V1-07"
+    ],
+    "3D viewport": [
+      "V1-02"
+    ],
+    "Editor camera": [
+      "V1-02"
+    ],
+    "Grid and axes": [
+      "V1-02"
+    ],
+    "Input handling": [
+      "V1-26"
+    ],
+    "Frame timing": [
+      "V1-27"
+    ],
+    "Logging and diagnostics": [
+      "V1-27"
+    ],
+    "Automated tests": [
+      "V1-24"
+    ],
+    "Performance measurements": [
+      "V1-27"
+    ],
+    "Task scheduling": [
+      "V1-24"
+    ],
+    "Standalone application lifecycle": [
+      "V1-23"
+    ]
+  },
+  "editor": {
+    "Main editor interface prototype": [
+      "V1-02",
+      "V1-29"
+    ],
+    "Object selection": [
+      "V1-03"
+    ],
+    "Move, rotate and scale": [
+      "V1-03"
+    ],
+    "Scene hierarchy": [
+      "V1-03"
+    ],
+    "Parenting": [
+      "V1-03"
+    ],
+    "Inspector": [
+      "V1-02",
+      "V1-29"
+    ],
+    "Duplicate and delete": [
+      "V1-03"
+    ],
+    "Snapping": [
+      "V1-03"
+    ],
+    "Undo and redo": [
+      "V1-03"
+    ],
+    "Scene save and load": [
+      "V1-03",
+      "V1-25"
+    ],
+    "Command search": [
+      "V1-02",
+      "V1-29"
+    ],
+    "Dockable panels": [
+      "V1-02"
+    ],
+    "Tooltips": [
+      "V1-02"
+    ],
+    "World-preserving reparenting": [
+      "V1-03"
+    ]
+  },
+  "assets": {
+    "Static Wavefront OBJ": [
+      "V1-05"
+    ],
+    "Static glTF and GLB": [
+      "V1-05"
+    ],
+    "Asset browser": [
+      "V1-04"
+    ],
+    "Asset identifiers": [
+      "V1-04"
+    ],
+    "Dependency tracking": [
+      "V1-04",
+      "V1-25"
+    ],
+    "Material editing": [
+      "V1-06"
+    ],
+    "Base-color textures": [
+      "V1-06"
+    ],
+    "Normal maps": [
+      "V1-06"
+    ],
+    "Smooth normals": [
+      "V1-07"
+    ],
+    "Roughness and metallic maps": [
+      "V1-06"
+    ],
+    "External asset cache": [
+      "V1-04"
+    ],
+    "Prefabs": [
+      "V1-03"
+    ],
+    "Level-of-detail generation": [
+      "V1-11"
+    ],
+    "Asset conversion pipeline": [
+      "V1-04"
+    ],
+    "Static import compatibility inspection": [
+      "V1-04"
+    ],
+    "Emissive material factors": [
+      "V1-06"
+    ],
+    "Emissive and occlusion maps": [
+      "V1-06"
+    ]
+  },
+  "rendering": {
+    "Rasterized preview": [
+      "V1-07"
+    ],
+    "Directional lighting": [
+      "V1-07"
+    ],
+    "Ambient brightness": [
+      "V1-07"
+    ],
+    "Directional shadow maps": [
+      "V1-07"
+    ],
+    "Shadow quality controls": [
+      "V1-07"
+    ],
+    "Preview local light selection": [
+      "V1-07"
+    ],
+    "Point lights": [
+      "V1-07"
+    ],
+    "Spot lights": [
+      "V1-07"
+    ],
+    "Physically based materials": [
+      "V1-07"
+    ],
+    "Cascaded shadows": [
+      "V1-07"
+    ],
+    "Environment lighting": [
+      "V1-07"
+    ],
+    "Reflection probes": [
+      "V1-07"
+    ],
+    "Ambient occlusion": [
+      "V1-07"
+    ],
+    "Anti-aliasing": [
+      "V1-07"
+    ],
+    "HDR and tone mapping": [
+      "V1-07"
+    ],
+    "Mesh buffer submission": [
+      "V1-07"
+    ],
+    "Visibility culling": [
+      "V1-07"
+    ],
+    "GPU instancing": [
+      "V1-07"
+    ],
+    "GPU profiling": [
+      "V1-07"
+    ],
+    "HDR viewport bloom": [
+      "V1-07"
+    ],
+    "Procedural environment lighting": [
+      "V1-07"
+    ],
+    "Viewport quality controls": [
+      "V1-07"
+    ],
+    "Viewport diagnostics": [
+      "V1-07"
+    ],
+    "Viewport GPU timing": [
+      "V1-07"
+    ],
+    "Mixed scene viewport profiling": [
+      "V1-07"
+    ],
+    "Editor occlusion culling": [
+      "V1-07"
+    ],
+    "Viewport contact shading preview": [
+      "V1-07"
+    ]
+  },
+  "landscape": {
+    "Heightmap import and export": [
+      "V1-09"
+    ],
+    "Terrain sculpting": [
+      "V1-09"
+    ],
+    "Terrain painting": [
+      "V1-09"
+    ],
+    "Terrain level of detail": [
+      "V1-09"
+    ],
+    "Vegetation placement": [
+      "V1-10"
+    ],
+    "Roads and paths": [
+      "V1-09"
+    ],
+    "Water surfaces": [
+      "V1-08"
+    ],
+    "Procedural terrain": [
+      "V1-09"
+    ],
+    "Terrain chunk geometry": [
+      "V1-09"
+    ],
+    "Terrain collision": [
+      "V1-09"
+    ],
+    "Volumetric terrain": [
+      "V1-09"
+    ]
+  },
+  "runtime": {
+    "Play, pause and stop": [
+      "V1-14"
+    ],
+    "Runtime input mapping": [
+      "V1-26"
+    ],
+    "Game cameras": [
+      "V1-14"
+    ],
+    "Fixed-step simulation": [
+      "V1-12"
+    ],
+    "Rigid bodies": [
+      "V1-12"
+    ],
+    "Collision and triggers": [
+      "V1-12"
+    ],
+    "Raycasts and shape casts": [
+      "V1-12"
+    ],
+    "Joints and constraints": [
+      "V1-12"
+    ],
+    "Character controller": [
+      "V1-12"
+    ],
+    "Physics debugging": [
+      "V1-12"
+    ]
+  },
+  "scripting": {
+    "Graph editor": [
+      "V1-15"
+    ],
+    "Typed connections": [
+      "V1-15"
+    ],
+    "Events and variables": [
+      "V1-15"
+    ],
+    "Conditions and loops": [
+      "V1-15"
+    ],
+    "Functions and timers": [
+      "V1-15"
+    ],
+    "Reusable graphs": [
+      "V1-15"
+    ],
+    "Validation": [
+      "V1-15"
+    ],
+    "Runtime execution": [
+      "V1-15"
+    ],
+    "Graph debugging": [
+      "V1-15"
+    ],
+    "Code-free game export": [
+      "V1-15"
+    ]
+  },
+  "world": {
+    "World partitioning": [
+      "V1-11"
+    ],
+    "Background streaming": [
+      "V1-11"
+    ],
+    "Terrain streaming": [
+      "V1-09"
+    ],
+    "Texture streaming": [
+      "V1-04"
+    ],
+    "Large-world coordinates": [
+      "V1-11"
+    ],
+    "Hierarchical level of detail": [
+      "V1-11"
+    ],
+    "Memory budgets": [
+      "V1-11"
+    ],
+    "Persistent world changes": [
+      "V1-21"
+    ],
+    "Distance-based simulation": [
+      "V1-11"
+    ],
+    "Vegetation scaling": [
+      "V1-10"
+    ]
+  },
+  "animation": {
+    "Skeletal meshes": [
+      "V1-13"
+    ],
+    "Animation import": [
+      "V1-13"
+    ],
+    "Animation playback": [
+      "V1-13"
+    ],
+    "Blending": [
+      "V1-13"
+    ],
+    "State machines": [
+      "V1-13"
+    ],
+    "Animation events": [
+      "V1-13"
+    ],
+    "Inverse kinematics": [
+      "V1-13"
+    ],
+    "Root motion": [
+      "V1-13"
+    ],
+    "Retargeting": [
+      "V1-13"
+    ],
+    "Facial animation": [
+      "V1-13"
+    ]
+  },
+  "navigation": {
+    "Navigation meshes": [
+      "V1-16"
+    ],
+    "Pathfinding": [
+      "V1-16"
+    ],
+    "Dynamic obstacles": [
+      "V1-16"
+    ],
+    "Crowd movement": [
+      "V1-16"
+    ],
+    "Waypoints": [
+      "V1-16"
+    ],
+    "Perception": [
+      "V1-16"
+    ],
+    "Behavior trees": [
+      "V1-16"
+    ],
+    "AI debugging": [
+      "V1-16"
+    ]
+  },
+  "effects": {
+    "Spatial audio": [
+      "V1-17"
+    ],
+    "Audio mixing": [
+      "V1-17"
+    ],
+    "Audio zones": [
+      "V1-17"
+    ],
+    "Particle systems": [
+      "V1-18"
+    ],
+    "Decals": [
+      "V1-18"
+    ],
+    "Weather": [
+      "V1-08"
+    ],
+    "Sky and atmosphere": [
+      "V1-08"
+    ],
+    "Fog": [
+      "V1-08"
+    ],
+    "Water and vegetation animation": [
+      "V1-08"
+    ]
+  },
+  "tools": {
+    "UI designer": [
+      "V1-19"
+    ],
+    "Menus and HUDs": [
+      "V1-19"
+    ],
+    "Cinematic timeline": [
+      "V1-20"
+    ],
+    "Camera sequencing": [
+      "V1-20"
+    ],
+    "Save games": [
+      "V1-21"
+    ],
+    "Localization": [
+      "V1-26"
+    ],
+    "Project templates": [
+      "V1-01"
+    ],
+    "Plugin SDK": [
+      "V1-23"
+    ],
+    "Standalone packaging": [
+      "V1-28",
+      "V1-25"
+    ],
+    "Crash reporting": [
+      "V1-27"
+    ]
+  },
+  "network": {
+    "Network transport": [
+      "V1-22"
+    ],
+    "Session management": [
+      "V1-22"
+    ],
+    "Dedicated server": [
+      "V1-22"
+    ],
+    "Authority and replication": [
+      "V1-22"
+    ],
+    "Prediction": [
+      "V1-22"
+    ],
+    "Reconciliation": [
+      "V1-22"
+    ],
+    "Interpolation": [
+      "V1-22"
+    ],
+    "Connection recovery": [
+      "V1-22"
+    ],
+    "Network debugging": [
+      "V1-27"
+    ],
+    "Multiplayer tests": [
+      "V1-22"
+    ]
+  },
+  "optimization": {
+    "GPU-driven rendering": [
+      "V1-07"
+    ],
+    "Advanced visibility": [
+      "V1-07"
+    ],
+    "Temporal upscaling": [
+      "V1-07"
+    ],
+    "Dynamic resolution": [
+      "V1-07"
+    ],
+    "Virtual texturing": [
+      "V1-04"
+    ],
+    "Indirect lighting": [
+      "V1-07"
+    ],
+    "Shader caching": [
+      "V1-07"
+    ],
+    "CPU job scheduling": [
+      "V1-24"
+    ],
+    "Memory profiling": [
+      "V1-27"
+    ],
+    "Hardware presets": [
+      "V1-07"
+    ],
+    "Performance regression tests": [
+      "V1-27"
+    ]
+  },
+  "readiness": {
+    "Windows validation": [
+      "V1-23"
+    ],
+    "Linux validation": [
+      "V1-23"
+    ],
+    "macOS validation": [
+      "V1-23"
+    ],
+    "Versioned formats and migrations": [
+      "V1-21"
+    ],
+    "License tracking": [
+      "V1-28"
+    ],
+    "Integration tests": [
+      "V1-24"
+    ],
+    "Stress and stability tests": [
+      "V1-27"
+    ],
+    "Large-world benchmarks": [
+      "V1-11"
+    ],
+    "Release automation": [
+      "V1-28"
+    ],
+    "Production documentation": [
+      "V1-24"
+    ]
+  }
+}

@@ -16,6 +16,15 @@ h1 { font-size: 26px; margin: 0 0 10px; border-bottom: 1px solid #30363d; paddin
 .check-summary progress { display: block; width: 100%; height: 16px; margin: 8px 0; accent-color: #2ea043; }
 .check-summary p { margin: 4px 0; }
 .check-summary .hint { max-width: 760px; }
+.release-scope { margin: 20px 0 28px; }
+.release-scope h2 { font-size: 20px; margin: 0 0 6px; }
+.release-scope p { margin: 6px 0; }
+.release-card { border-bottom: 1px solid #30363d; }
+.release-card summary { padding: 7px 0; }
+.release-card summary span { float: right; color: #a6adb3; font-size: 13px; }
+.release-card ul { padding-left: 22px; font-size: 14px; }
+.release-card li em { color: #a6adb3; font-style: normal; margin-left: 8px; }
+.release-card .hint { padding-bottom: 8px; }
 .badges { margin-bottom: 16px; }
 .badges svg { display: block; max-width: 100%; height: auto; }
 .map svg { display: block; width: 100%; height: auto; }
