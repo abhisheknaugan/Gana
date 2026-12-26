@@ -503,6 +503,119 @@ fn border(x: f32, y: f32, w: f32, h: f32, c: f32) {
 fn label(base: u32, x: f32, y: f32, s: &str, c: f32) {
     label_rgba(base, x, y, s, [c, c, c, 1.]);
 }
+fn section_label(x: f32, y: f32, text: &str) {
+    unsafe {
+        let blending = glIsEnabled(0x0be2) != 0;
+        glEnable(0x0be2);
+        glBlendFunc(0x0302, 0x0303);
+        crate::ui_text::draw_weight(text, x, y, 21., [0.93, 0.93, 0.93, 1.], true);
+        if !blending {
+            glDisable(0x0be2);
+        }
+    }
+}
+
+fn draw_details(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, base: u32) {
+    use crate::details::{self, Row};
+    let width = geometry.panel_width as f32;
+    section_label(x + 12., 272., "Details");
+    label(base, x + width - 18., 272., "x", 0.65);
+    let search = e
+        .edit
+        .as_ref()
+        .filter(|edit| edit.field == Field::DetailsSearch)
+        .map_or(e.details.query.as_str(), |edit| edit.text.as_str());
+    rounded_rect(x + 12., 298., width - 24., 26., 4., [0.15, 0.16, 0.17]);
+    label(
+        base,
+        x + 19.,
+        301.,
+        if search.is_empty() {
+            "Search properties"
+        } else {
+            search
+        },
+        if search.is_empty() { 0.60 } else { 0.95 },
+    );
+    let offset = geometry.inspector_offset
+        + if geometry.floating.is_none() {
+            crate::editor::PANEL_SHIFT
+        } else {
+            0
+        };
+    let bottom = geometry.floating.map_or(h - BOTTOM, |r| r.y + r.height);
+    let top = (details::CONTENT_Y + offset).max(0);
+    let ix = geometry.inspector_x.unwrap_or(x as i32);
+    unsafe {
+        glScissor(
+            ix,
+            (h - bottom).max(0),
+            geometry.panel_width,
+            (bottom - top).max(0),
+        );
+    }
+    let rows = details::rows(e);
+    let visible = ((bottom - top).max(0) / details::ROW_HEIGHT) as usize;
+    let scroll = e
+        .details
+        .scroll
+        .min(rows.len().saturating_sub(visible.max(1)));
+    for (n, row) in rows.iter().skip(scroll).take(visible).enumerate() {
+        let y = (details::CONTENT_Y + n as i32 * details::ROW_HEIGHT) as f32;
+        match row {
+            Row::Section(_, title, collapsed) => {
+                rounded_rect(x + 8., y + 1., width - 16., 24., 4., [0.12, 0.13, 0.14]);
+                label(
+                    base,
+                    x + 14.,
+                    y + 2.,
+                    if *collapsed { ">" } else { "v" },
+                    0.65,
+                );
+                section_label(x + 30., y + 2., title);
+            }
+            Row::Property(name, value, field) => {
+                label(base, x + 16., y + 2., name, 0.75);
+                let editing = e.edit.as_ref().filter(|edit| edit.field == *field);
+                rounded_rect(
+                    x + width * 0.53,
+                    y + 2.,
+                    width * 0.47 - 12.,
+                    22.,
+                    4.,
+                    if editing.is_some() {
+                        [0.19, 0.27, 0.32]
+                    } else {
+                        [0.14, 0.15, 0.16]
+                    },
+                );
+                let value = editing.map_or(value.as_str(), |edit| edit.text.as_str());
+                let clipped: String = value
+                    .chars()
+                    .take(((width * 0.47 - 24.) / 7.).max(1.) as usize)
+                    .collect();
+                label(base, x + width * 0.53 + 5., y + 2., &clipped, 0.95);
+            }
+            Row::Action(title, _) => label(base, x + 22., y + 2., title, 0.88),
+            Row::Info(title) => label(base, x + 22., y + 2., title, 0.60),
+            Row::ReadOnly(name, value) => {
+                label(base, x + 16., y + 2., name, 0.75);
+                let clipped: String = value
+                    .chars()
+                    .take(((width * 0.47 - 16.) / 7.).max(1.) as usize)
+                    .collect();
+                label(base, x + width * 0.53 + 5., y + 2., &clipped, 0.65);
+            }
+        }
+    }
+    unsafe {
+        if let Some(r) = geometry.floating {
+            glScissor(r.x, h - r.y - r.height, r.width, r.height);
+        } else {
+            glScissor(ix, BOTTOM, geometry.panel_width, (h - TOP - BOTTOM).max(0));
+        }
+    }
+}
 fn label_rgba(base: u32, x: f32, y: f32, s: &str, color: [f32; 4]) {
     let display = s.replace(" -- ", " ");
     let s = display.as_str();
@@ -2901,14 +3014,14 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             label(
                 base,
                 x + 12.,
-                60.,
+                58.,
                 "Scene",
                 if e.asset_view { 0.6 } else { 1. },
             );
             label(
                 base,
                 x + 88.,
-                60.,
+                58.,
                 if e.asset_view && e.project_view {
                     "Project"
                 } else {
@@ -2916,9 +3029,8 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 },
                 if e.asset_view { 1. } else { 0.6 },
             );
-            label(base, x + 156., 60., "::", 0.55);
-            label(base, x + 190., 60., "Import", 0.9);
-            label(base, x + geometry.panel_width as f32 - 16., 60., "x", 0.65);
+            label(base, x + 190., 58., "Import", 0.9);
+            label(base, x + geometry.panel_width as f32 - 16., 58., "x", 0.65);
             if e.parenting.is_some() {
                 label(base, x + 146., 60., "Pick", 0.8);
             }
@@ -2961,6 +3073,16 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             } else if e.asset_view {
                 for (row, index) in e.asset_indices().skip(e.asset_scroll).take(6).enumerate() {
                     let asset = &e.scene.assets[index];
+                    if e.details.asset == Some(asset.id) {
+                        rounded_rect(
+                            x + 8.,
+                            112. + row as f32 * 24.,
+                            (geometry.panel_width - 16) as f32,
+                            23.,
+                            4.,
+                            [0.18, 0.20, 0.22],
+                        );
+                    }
                     let name: String = asset.name.chars().take(26).collect();
                     label(base, x + 16., 115. + row as f32 * 24., &name, 0.94);
                 }
@@ -3019,7 +3141,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                         .chars()
                         .take(28usize.saturating_sub(depth.min(6) * 2))
                         .collect();
-                    label(base, icon_x + 21., y + 3., &name, 0.94);
+                    label(base, icon_x + 21., y + 1., &name, 0.94);
                 }
             }
         }
@@ -3495,6 +3617,13 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                 }) as f32,
             0.,
         );
+    }
+    if crate::details::active(e) {
+        draw_details(e, geometry, x, h, base);
+        unsafe {
+            glPopMatrix();
+        }
+        return;
     }
     if e.dock.scene_visible && geometry.inspector_offset == 0 && geometry.floating.is_none() {
         line(
@@ -4480,20 +4609,7 @@ pub fn draw_detached_inspector(e: &Editor, w: i32, h: i32, base: u32) {
         glEnable(SCISSOR);
         glScissor(0, 0, w, h);
     }
-    let geometry = crate::dock::Geometry {
-        viewport_x: 0,
-        viewport_width: 0,
-        panel_x: None,
-        panel_width: w,
-        inspector_x: Some(0),
-        inspector_offset: -264,
-        floating: Some(crate::dock::FloatRect {
-            x: 0,
-            y: 0,
-            width: w,
-            height: h,
-        }),
-    };
+    let geometry = crate::details::detached_geometry(w, h);
     draw_inspector(e, geometry, 0., h, base);
     unsafe {
         glDisable(SCISSOR);

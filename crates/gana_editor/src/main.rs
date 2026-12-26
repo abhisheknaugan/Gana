@@ -9,6 +9,8 @@ mod bloom;
 #[cfg(any(windows, test))]
 mod character_preview;
 #[cfg(any(windows, test))]
+mod details;
+#[cfg(any(windows, test))]
 mod dock;
 #[cfg(any(windows, test))]
 mod editor;

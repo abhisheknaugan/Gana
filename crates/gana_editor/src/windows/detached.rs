@@ -197,7 +197,7 @@ unsafe extern "system" fn panel_proc(hwnd: Handle, msg: u32, wp: usize, lp: isiz
                                 win.painted = true;
                                 println!("Detached Inspector smoke test -- {w}x{h}, OpenGL error {error}");
                                 if error != 0 { win.smoke_error = Some(format!("Detached Inspector OpenGL error {error}")); }
-                                PostMessageW(hwnd, DOWN, 0, 20 | (48 << 16));
+                                PostMessageW(hwnd, DOWN, 0, 180 | (105 << 16));
                                 PostMessageW(hwnd, CHAR, 'Z' as usize, 0);
                                 PostMessageW(hwnd, KEY, 13, 0);
                                 PostMessageW(hwnd, CLOSE, 0, 0);
@@ -225,9 +225,62 @@ unsafe extern "system" fn panel_proc(hwnd: Handle, msg: u32, wp: usize, lp: isiz
         }
         return 0;
     }
+    if matches!(msg, MOVE | UP | CAPTURE_CHANGED | WHEEL) {
+        WINDOW.with(|cell| {
+            if let Ok(mut slot) = cell.try_borrow_mut() {
+                if let Some(win) = slot.as_mut() {
+                    if msg == MOVE {
+                        if let Some(drag) = win.value_drag.as_mut() {
+                            let pixels = xy(lp).0 - drag.start_x;
+                            if pixels.abs() >= 3 || drag.moved {
+                                drag.moved = true;
+                                if let Some(edit) =
+                                    win.editor.edit.as_mut().filter(|e| e.field == drag.field)
+                                {
+                                    edit.text = format!(
+                                        "{:.3}",
+                                        crate::details::drag_value(
+                                            drag.value,
+                                            pixels,
+                                            drag.field,
+                                            key_down(0x10)
+                                        )
+                                    );
+                                    edit.replace = false;
+                                }
+                            }
+                        }
+                    } else if msg == UP {
+                        if let Some(drag) = win.value_drag.take() {
+                            if drag.moved {
+                                win.editor.commit_edit();
+                            }
+                            ReleaseCapture();
+                        }
+                    } else if msg == CAPTURE_CHANGED {
+                        if win.value_drag.take().is_some() {
+                            win.editor.edit = None;
+                        }
+                    } else if crate::details::active(&win.editor) {
+                        let (_, height) = dimensions(hwnd);
+                        let (_, top, bottom) = crate::details::content_bounds(
+                            crate::details::detached_geometry(320, height),
+                            height,
+                        );
+                        let visible = ((bottom - top).max(0) / crate::details::ROW_HEIGHT) as usize;
+                        let count = crate::details::rows(&win.editor).len();
+                        let delta = ((wp >> 16) as u16 as i16) as i32 / 120;
+                        win.editor.details.scroll_by(-delta * 3, count, visible);
+                    }
+                }
+            }
+        });
+        invalidate(hwnd);
+        return 0;
+    }
     if msg == DOWN {
         let (x, y) = xy(lp);
-        let (w, _) = dimensions(hwnd);
+        let (w, height) = dimensions(hwnd);
         WINDOW.with(|cell| {
             if let Ok(mut slot) = cell.try_borrow_mut() {
                 if let Some(win) = slot.as_mut() {
@@ -235,6 +288,42 @@ unsafe extern "system" fn panel_proc(hwnd: Handle, msg: u32, wp: usize, lp: isiz
                         return;
                     }
                     let width = w.clamp(260, 480);
+                    if let Some(hit) = crate::details::hit(
+                        &win.editor,
+                        crate::details::detached_geometry(width, height),
+                        height,
+                        x,
+                        y,
+                    ) {
+                        if let crate::details::Hit::Row(crate::details::Row::Property(
+                            _,
+                            _,
+                            field,
+                        )) = &hit
+                        {
+                            if crate::details::numeric(*field) {
+                                win.editor.commit_edit();
+                                win.editor.begin_edit(*field);
+                                if let Some(value) = win
+                                    .editor
+                                    .edit
+                                    .as_ref()
+                                    .and_then(|e| e.text.parse::<f32>().ok())
+                                {
+                                    win.value_drag = Some(ValueDrag {
+                                        field: *field,
+                                        start_x: x,
+                                        value,
+                                        moved: false,
+                                    });
+                                    SetCapture(hwnd);
+                                }
+                                return;
+                            }
+                        }
+                        details_click(win.main_hwnd, &mut win.editor, hit);
+                        return;
+                    }
                     if (0..width).contains(&x) && (0..330).contains(&y) {
                         let saved = win.editor.dock;
                         win.editor.dock = dock::Dock {

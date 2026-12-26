@@ -1448,6 +1448,8 @@ pub enum Mode {
 pub enum Field {
     Name,
     AssetSearch,
+    DetailsSearch,
+    Collider(usize),
     Value(usize, usize),
     Material(usize),
     Lighting(usize),
@@ -1521,9 +1523,11 @@ pub struct CameraPlayback {
 }
 
 pub struct Editor {
+    pub details: crate::details::Details,
     pub workspace: crate::editor_chrome::Workspace,
     pub workspace_section: usize,
     pub workspace_positions: [Option<(i32, i32)>; 7],
+    pub workspace_dragging: bool,
     pub workspace_dock: Option<crate::dock::Dock>,
     pub grid_visible: bool,
     pub open_menu: Option<usize>,
@@ -1653,6 +1657,7 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            details: Default::default(),
             workspace: Default::default(),
             workspace_section: 0,
             workspace_positions: [
@@ -1664,6 +1669,7 @@ impl Default for Editor {
                 None,
                 Some((16, 8)),
             ],
+            workspace_dragging: false,
             workspace_dock: None,
             grid_visible: true,
             open_menu: None,
@@ -5512,6 +5518,7 @@ impl Editor {
         }
     }
     fn reveal_selection(&mut self) {
+        self.details.scroll = 0;
         if let (Some(i), Ok(order)) = (self.selected, self.scene.hierarchy_order()) {
             if let Some(row) = order.iter().position(|&(index, _)| index == i) {
                 self.list_scroll = row.saturating_sub(6);
@@ -5625,6 +5632,24 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if field == Field::DetailsSearch {
+            self.edit = Some(Edit {
+                field,
+                text: self.details.query.clone(),
+                replace: true,
+            });
+            return;
+        }
+        if let Field::Collider(index) = field {
+            if let Some(value) = crate::details::collider_value(self, index) {
+                self.edit = Some(Edit {
+                    field,
+                    text: format!("{value:.3}"),
+                    replace: true,
+                });
+            }
+            return;
+        }
         if matches!(
             field,
             Field::CinematicDuration | Field::CinematicPreviewTime
@@ -6077,6 +6102,8 @@ impl Editor {
                     format!("{:.3}", self.object_material(o).all_factors()[channel])
                 }
                 Field::AssetSearch
+                | Field::DetailsSearch
+                | Field::Collider(_)
                 | Field::Lighting(_)
                 | Field::Environment(_)
                 | Field::PostProcessing(_)
@@ -6428,6 +6455,7 @@ impl Editor {
                     edit.field,
                     Field::Name
                         | Field::AssetSearch
+                        | Field::DetailsSearch
                         | Field::UiText
                         | Field::UiLocalizationKey
                         | Field::Localization(_)
@@ -6448,6 +6476,15 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if edit.field == Field::DetailsSearch {
+            self.details.query = edit.text;
+            self.details.scroll = 0;
+            return;
+        }
+        if let Field::Collider(index) = edit.field {
+            crate::details::set_collider(self, index, &edit.text);
+            return;
+        }
         let cinematic_limit = self.cinematic_time_limit();
         if matches!(
             edit.field,

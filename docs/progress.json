@@ -455,6 +455,26 @@
         "name": "Inspector",
         "checks": [
           {
+            "name": "Contextual property sections filter and collapse",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/details.rs#sections_filter_and_collapse"
+          },
+          {
+            "name": "Collider edits validate and support undo and redo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/details.rs#collider_edits_validate_and_undo_as_one_change"
+          },
+          {
+            "name": "Detached Details uses shared hit geometry and scrolling",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/details.rs#detached_hit_and_scroll_share_visible_rows"
+          },
+          {
+            "name": "Numeric dragging supports fine adjustment and material bounds",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/details.rs#numeric_drag_respects_precision_and_material_bounds"
+          },
+          {
             "name": "Material overrides can be edited and undone",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#material_override_can_be_edited_reset_and_undone"

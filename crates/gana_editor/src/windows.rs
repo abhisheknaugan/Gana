@@ -34,6 +34,7 @@ const KEY_UP: u32 = 0x0101;
 const CHAR: u32 = 0x0102;
 const TIMER: u32 = 0x0113;
 const DOWN: u32 = 0x0201;
+const DOUBLE: u32 = 0x0203;
 const UP: u32 = 0x0202;
 const RIGHT_DOWN: u32 = 0x0204;
 const RIGHT_UP: u32 = 0x0205;
@@ -48,6 +49,14 @@ const RAW_INPUT: u32 = 0x00ff;
 struct WorkspaceDrag {
     offset: (i32, i32),
     original: Option<(i32, i32)>,
+}
+
+#[derive(Clone, Copy)]
+struct ValueDrag {
+    field: Field,
+    start_x: i32,
+    value: f32,
+    moved: bool,
 }
 
 struct Window {
@@ -67,6 +76,7 @@ struct Window {
     dock_resize: Option<(i32, Side)>,
     float_drag: Option<((i32, i32), i32, i32)>,
     workspace_drag: Option<WorkspaceDrag>,
+    value_drag: Option<ValueDrag>,
     terrain_stroke: Option<(i32, i32, Instant, bool)>,
     smoke: bool,
     painted: bool,
@@ -3719,6 +3729,75 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
     }
 }
+fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
+    use crate::details::{Action, Hit, Row};
+    e.commit_edit();
+    match hit {
+        Hit::Search => e.begin_edit(Field::DetailsSearch),
+        Hit::Row(Row::Section(section, ..)) => e.details.toggle(section),
+        Hit::Row(Row::Property(_, _, field)) => e.begin_edit(field),
+        Hit::Row(Row::Action(_, action)) => match action {
+            Action::ImportModel => {
+                let path = e.project_catalog.as_ref().and_then(|catalog| {
+                    let asset = catalog.assets.iter().find(|a| {
+                        Some(
+                            a.relative_path
+                                .to_string_lossy()
+                                .replace('\\', "/")
+                                .as_str(),
+                        ) == e.project_registry.focused()
+                    })?;
+                    let path = catalog.source_path(asset).canonicalize().ok()?;
+                    path.starts_with(&catalog.root).then_some(path)
+                });
+                if let Some(path) = path {
+                    let scroll = e.asset_scroll;
+                    import_mesh_at(hwnd, e, path);
+                    e.asset_view = true;
+                    e.project_view = true;
+                    e.asset_scroll = scroll;
+                } else {
+                    e.status = "Project model is unavailable".into();
+                }
+            }
+            Action::AttachAudio => execute(hwnd, e, Command::AttachAudio),
+            Action::AudioLoop => e.edit_audio(1),
+            Action::AudioSpatial => e.edit_audio(2),
+            Action::ChooseColor => {
+                if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
+                    let c = e.object_material(o).base_color;
+                    e.color_picker = Some(crate::editor_chrome::rgb_to_hsv([c[0], c[1], c[2]]));
+                }
+            }
+            Action::Particles => {
+                let was_missing = e.selected_particle_index().is_none();
+                e.toggle_particle_emitter();
+                if was_missing && e.selected_particle_index().is_some() {
+                    e.details.toggle(crate::details::Section::Particles);
+                }
+            }
+            Action::OpenParticles => e.show_particle_inspector(),
+            Action::PlaceAsset => {
+                if let Some(id) = e.details.asset {
+                    e.place_asset(id);
+                }
+            }
+            Action::AddBox => e.edit_box_collider(0),
+            Action::RemoveBox => e.edit_box_collider(2),
+            Action::Trigger => e.edit_box_collider(1),
+            Action::Dynamic => e.edit_box_body(0),
+            Action::MeshRay => e.toggle_mesh_ray_collider(),
+            Action::Buoyancy => e.edit_box_body(4),
+            Action::OpenMaterial => {
+                open_workspace(e, crate::editor_chrome::Workspace::Materials, 0)
+            }
+            Action::OpenAudio => open_workspace(e, crate::editor_chrome::Workspace::Audio, 0),
+            Action::AudioZone => e.edit_audio_zone(None),
+        },
+        Hit::Row(Row::Info(_) | Row::ReadOnly(..)) => {}
+    }
+}
+
 fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
     let geometry = e.dock.geometry_in(w, h);
     let vw = geometry.panel_x.or(geometry.inspector_x).unwrap_or(w);
@@ -3736,6 +3815,10 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         if let Some(command) = command {
             execute(hwnd, e, command);
         }
+        return;
+    }
+    if let Some(hit) = crate::details::hit(e, geometry, h, x, y) {
+        details_click(hwnd, e, hit);
         return;
     }
     let split = geometry.floating.is_some()
@@ -3844,26 +3927,24 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                         return;
                     }
                 }
-                let path = e.project_catalog.as_ref().and_then(|catalog| {
-                    let path = catalog
-                        .source_path(catalog.assets.get(index?)?)
-                        .canonicalize()
-                        .ok()?;
-                    path.starts_with(&catalog.root).then_some(path)
-                });
-                if let Some(path) = path {
-                    let scroll = e.asset_scroll;
-                    import_mesh_at(hwnd, e, path);
-                    e.asset_view = true;
-                    e.project_view = true;
-                    e.asset_scroll = scroll;
+                if index.is_some() {
+                    e.details.scroll = 0;
+                    e.details.query.clear();
+                    e.dock.inspector_visible = true;
+                    e.dock.visible = true;
+                    e.status = "Project model selected".into();
                 }
             } else if e.asset_view {
                 let index = e
                     .asset_indices()
                     .nth(e.asset_scroll + ((y - 112) / 24) as usize);
                 if let Some(id) = index.and_then(|i| e.scene.assets.get(i)).map(|a| a.id) {
-                    e.place_asset(id);
+                    e.details.asset = Some(id);
+                    e.details.scroll = 0;
+                    e.details.query.clear();
+                    e.dock.inspector_visible = true;
+                    e.dock.visible = true;
+                    e.status = "Mesh asset selected".into();
                 }
             } else if let Some((index, _)) = e
                 .scene
@@ -3872,6 +3953,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 .and_then(|order| order.get(row).copied())
             {
                 e.selected = Some(index);
+                e.details.scroll = 0;
                 e.lighting_view = false;
                 e.material_view = false;
                 e.audio_view = false;
@@ -7202,11 +7284,58 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
                 return true;
             }
+            DOUBLE => {
+                let (x, y) = xy(lp);
+                let (w, h) = dimensions(hwnd);
+                let g = e.dock.geometry_in(w, h);
+                if e.asset_view
+                    && (if e.project_view {
+                        e.project_registry.focused().is_some()
+                    } else {
+                        e.details.asset.is_some()
+                    })
+                    && e.dock.scene_visible
+                    && g.panel_x
+                        .is_some_and(|left| (left..left + g.panel_width).contains(&x))
+                    && (112 + crate::editor::PANEL_SHIFT..256 + crate::editor::PANEL_SHIFT)
+                        .contains(&y)
+                {
+                    e.dock.float_inspector();
+                    invalidate(hwnd);
+                }
+                return true;
+            }
             DOWN => {
                 win.hover.clear();
                 KillTimer(hwnd, 2);
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
+                if !e.player_mode && e.palette.is_none() && e.parenting.is_none() {
+                    if let Some(crate::details::Hit::Row(crate::details::Row::Property(
+                        _,
+                        _,
+                        field,
+                    ))) = crate::details::hit(e, e.dock.geometry_in(w, h), h, x, y)
+                    {
+                        if crate::details::numeric(field) {
+                            e.commit_edit();
+                            e.begin_edit(field);
+                            if let Some(value) =
+                                e.edit.as_ref().and_then(|v| v.text.parse::<f32>().ok())
+                            {
+                                win.value_drag = Some(ValueDrag {
+                                    field,
+                                    start_x: x,
+                                    value,
+                                    moved: false,
+                                });
+                                SetCapture(hwnd);
+                                invalidate(hwnd);
+                                return true;
+                            }
+                        }
+                    }
+                }
                 if !e.player_mode && chrome_click(hwnd, e, x, y, w, h) {
                     return true;
                 }
@@ -7233,6 +7362,15 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             offset: (x - panel.x, y - panel.y),
                             original: e.workspace_positions[e.workspace as usize],
                         });
+                        let bounds = crate::editor_chrome::workspace_panel(
+                            e.workspace,
+                            geometry.viewport_x,
+                            geometry.viewport_width,
+                            h,
+                        );
+                        e.workspace_positions[e.workspace as usize] =
+                            Some((panel.x - bounds.x, panel.y - bounds.y));
+                        e.workspace_dragging = true;
                         SetCapture(hwnd);
                         return true;
                     }
@@ -7336,11 +7474,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             UP => {
-                if win.workspace_drag.take().is_some() {
-                    let position = &mut e.workspace_positions[e.workspace as usize];
-                    if position.is_some_and(|(x, _)| x <= 12) {
-                        *position = None;
+                if let Some(drag) = win.value_drag.take() {
+                    if drag.moved {
+                        e.commit_edit();
                     }
+                    ReleaseCapture();
+                    invalidate(hwnd);
+                    return true;
+                }
+                if win.workspace_drag.take().is_some() {
+                    e.workspace_dragging = false;
                     ReleaseCapture();
                     invalidate(hwnd);
                     return true;
@@ -7408,6 +7551,27 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             MOVE => {
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
+                if let Some(drag) = win.value_drag.as_mut() {
+                    let pixels = x - drag.start_x;
+                    if pixels.abs() >= 3 || drag.moved {
+                        drag.moved = true;
+                        if let Some(edit) = e.edit.as_mut().filter(|v| v.field == drag.field) {
+                            edit.text = format!(
+                                "{:.3}",
+                                crate::details::drag_value(
+                                    drag.value,
+                                    pixels,
+                                    drag.field,
+                                    GetAsyncKeyState(0x10) < 0
+                                )
+                            );
+                            edit.replace = false;
+                        }
+                        invalidate(hwnd);
+                    }
+                    let _ = y;
+                    return true;
+                }
                 if e.ui.dragging() {
                     let geometry = e.dock.geometry_in(w, h);
                     e.ui.drag_to([(x - geometry.viewport_x) as f32, (y - TOP) as f32]);
@@ -7546,7 +7710,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             CAPTURE_CHANGED | KILL_FOCUS => {
+                if win.value_drag.take().is_some() {
+                    e.edit = None;
+                }
                 if let Some(WorkspaceDrag { original, .. }) = win.workspace_drag.take() {
+                    e.workspace_dragging = false;
                     e.workspace_positions[e.workspace as usize] = original;
                 }
                 e.ui.end_drag(true);
@@ -7748,6 +7916,21 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 ScreenToClient(hwnd, &mut point);
                 let (w, h) = dimensions(hwnd);
                 let geometry = e.dock.geometry_in(w, h);
+                if crate::details::active(e)
+                    && geometry
+                        .inspector_x
+                        .is_some_and(|left| (left..left + geometry.panel_width).contains(&point.x))
+                {
+                    let (_, top, bottom) = crate::details::content_bounds(geometry, h);
+                    if (top..bottom).contains(&point.y) {
+                        let count = crate::details::rows(e).len();
+                        let visible = ((bottom - top).max(0) / crate::details::ROW_HEIGHT) as usize;
+                        e.details
+                            .scroll_by(-(delta.round() as i32) * 3, count, visible);
+                        invalidate(hwnd);
+                        return true;
+                    }
+                }
                 if geometry
                     .floating
                     .is_some_and(|r| r.contains(point.x, point.y))
@@ -7787,6 +7970,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 KillTimer(hwnd, 2);
                 if wp == 27 {
                     if let Some(WorkspaceDrag { original, .. }) = win.workspace_drag.take() {
+                        e.workspace_dragging = false;
                         e.workspace_positions[e.workspace as usize] = original;
                         ReleaseCapture();
                         invalidate(hwnd);
@@ -9058,7 +9242,7 @@ pub fn run() -> Result<(), String> {
         let instance = GetModuleHandleW(ptr::null());
         let class_name = wide("GanaEditorWindow");
         let class = WndClass {
-            style: 0x23,
+            style: 0x2b,
             proc: Some(wnd_proc),
             cls_extra: 0,
             wnd_extra: 0,
@@ -9194,6 +9378,7 @@ pub fn run() -> Result<(), String> {
                 dock_resize: None,
                 float_drag: None,
                 workspace_drag: None,
+                value_drag: None,
                 terrain_stroke: None,
                 smoke,
                 painted: false,

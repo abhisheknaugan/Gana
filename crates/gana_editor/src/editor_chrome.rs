@@ -59,8 +59,14 @@ pub fn positioned_panel(
             }
         };
         panel.height = panel.height.min(preferred_height);
-        panel.x = (bounds.x + dx).clamp(bounds.x, bounds.x + vw - panel.width);
-        panel.y = (bounds.y + dy).clamp(bounds.y, bounds.y + bounds.height - panel.height);
+        panel.x = bounds.x + dx;
+        panel.y = bounds.y + dy;
+        if !e.workspace_dragging {
+            panel.x = panel.x.clamp(bounds.x, bounds.x + vw - panel.width);
+            panel.y = panel
+                .y
+                .clamp(bounds.y, bounds.y + bounds.height - panel.height);
+        }
     }
     panel
 }
@@ -564,6 +570,19 @@ pub fn rgb_to_hsv([r, g, b]: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragged_workspace_follows_pointer_beyond_dock_bounds() {
+        let mut e = crate::editor::Editor::default();
+        e.workspace = Workspace::Materials;
+        e.workspace_positions[Workspace::Materials as usize] = Some((-80, 30));
+        e.workspace_dragging = true;
+        let bounds = workspace_panel(e.workspace, 100, 700, 800);
+        let panel = positioned_panel(&e, 100, 700, 800);
+        assert_eq!((panel.x, panel.y), (bounds.x - 80, bounds.y + 30));
+        e.workspace_dragging = false;
+        assert_eq!(positioned_panel(&e, 100, 700, 800).x, bounds.x);
+    }
     #[test]
     fn menus_share_hit_geometry() {
         for (i, (_, items)) in MENUS.iter().enumerate() {

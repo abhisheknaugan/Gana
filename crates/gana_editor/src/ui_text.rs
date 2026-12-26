@@ -2,14 +2,17 @@ use crate::native::*;
 use std::sync::OnceLock;
 use std::{cell::RefCell, collections::HashMap, ffi::c_void};
 
-const INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+const REGULAR: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
+const MEDIUM: &[u8] = include_bytes!("../assets/fonts/Roboto-Medium.ttf");
 static FONT_INSTALLED: OnceLock<bool> = OnceLock::new();
 
 pub fn install_font() -> bool {
     *FONT_INSTALLED.get_or_init(|| unsafe {
-        let mut count = 0;
-        AddFontMemResourceEx(INTER.as_ptr().cast(), INTER.len() as u32, 0, &mut count) != 0
-            && count > 0
+        [REGULAR, MEDIUM].into_iter().all(|data| {
+            let mut count = 0;
+            AddFontMemResourceEx(data.as_ptr().cast(), data.len() as u32, 0, &mut count) != 0
+                && count > 0
+        })
     })
 }
 
@@ -86,7 +89,7 @@ struct Entry {
 
 #[derive(Default)]
 struct Cache {
-    entries: HashMap<String, Entry>,
+    entries: HashMap<(String, bool), Entry>,
     clock: u64,
     bytes: usize,
 }
@@ -96,7 +99,7 @@ thread_local! {
 }
 
 // GDI lays out the UTF-16 string using the installed Windows font system.
-fn rasterize(text: &str) -> Option<(i32, i32, Vec<u8>)> {
+fn rasterize(text: &str, medium: bool) -> Option<(i32, i32, Vec<u8>)> {
     if text.is_empty() || text.len() > 4096 {
         return None;
     }
@@ -111,11 +114,26 @@ fn rasterize(text: &str) -> Option<(i32, i32, Vec<u8>)> {
         if dc == 0 {
             return None;
         }
-        let face: Vec<u16> = if install_font() { "Inter" } else { "Arial" }
+        let face: Vec<u16> = if install_font() { "Roboto" } else { "Arial" }
             .encode_utf16()
             .chain(Some(0))
             .collect();
-        let font = CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, face.as_ptr());
+        let font = CreateFontW(
+            -12,
+            0,
+            0,
+            0,
+            if medium { 500 } else { 400 },
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            4,
+            0,
+            face.as_ptr(),
+        );
         if font == 0 {
             DeleteDC(dc);
             return None;
@@ -196,16 +214,17 @@ fn rasterize(text: &str) -> Option<(i32, i32, Vec<u8>)> {
     }
 }
 
-fn entry(text: &str) -> Option<Entry> {
+fn entry(text: &str, medium: bool) -> Option<Entry> {
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         cache.clock = cache.clock.wrapping_add(1);
         let now = cache.clock;
-        if let Some(entry) = cache.entries.get_mut(text) {
+        let key = (text.to_owned(), medium);
+        if let Some(entry) = cache.entries.get_mut(&key) {
             entry.used = now;
             return Some(*entry);
         }
-        let (width, height, pixels) = rasterize(text)?;
+        let (width, height, pixels) = rasterize(text, medium)?;
         while cache.bytes + pixels.len() > BUDGET || cache.entries.len() >= MAX_ENTRIES {
             let key = cache.entries.iter().min_by_key(|(_, v)| v.used)?.0.clone();
             let old = cache.entries.remove(&key)?;
@@ -244,16 +263,20 @@ fn entry(text: &str) -> Option<Entry> {
             used: now,
         };
         cache.bytes += pixels.len();
-        cache.entries.insert(text.to_owned(), value);
+        cache.entries.insert(key, value);
         Some(value)
     })
 }
 
 pub fn draw(text: &str, x: f32, y: f32, height: f32, color: [f32; 4]) -> bool {
+    draw_weight(text, x, y, height, color, false)
+}
+
+pub fn draw_weight(text: &str, x: f32, y: f32, height: f32, color: [f32; 4], medium: bool) -> bool {
     if text.is_empty() {
         return true;
     }
-    let Some(entry) = entry(text) else {
+    let Some(entry) = entry(text, medium) else {
         return false;
     };
     let w = entry.width as f32;
@@ -293,8 +316,8 @@ mod tests {
 
     #[test]
     fn unicode_text_produces_distinct_raster_data() {
-        let (w, h, pixels) = rasterize("ΩéЖ").expect("Windows font raster");
-        let (_, _, fallback) = rasterize("???").expect("Windows font raster");
+        let (w, h, pixels) = rasterize("ΩéЖ", false).expect("Windows font raster");
+        let (_, _, fallback) = rasterize("???", false).expect("Windows font raster");
         assert!(w > 0 && h > 0);
         assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
         assert_ne!(pixels, fallback);
