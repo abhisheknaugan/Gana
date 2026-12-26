@@ -1,5 +1,5 @@
 //! Inspect or verify model reimports without changing project files.
-use gana_assets::{plan_model_reimports, reimport_changed_models, AssetRegistry};
+use gana_assets::{plan_model_reimports_in_project, reimport_changed_models, AssetRegistry};
 use gana_core::scene_io;
 use std::{io::Read, path::Path};
 
@@ -54,7 +54,12 @@ fn run() -> Result<(), String> {
                 .ok_or_else(|| format!("Unknown registry path: {path}"))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let plans = plan_model_reimports(&registry, &scene, changed.iter().copied())?;
+    let plans = plan_model_reimports_in_project(
+        Path::new(&root),
+        &registry,
+        &scene,
+        changed.iter().copied(),
+    )?;
     let mut entries = json::JsonValue::new_array();
     if verify {
         for result in reimport_changed_models(Path::new(&root), &mut registry, &mut scene, changed)?

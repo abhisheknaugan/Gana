@@ -2824,6 +2824,11 @@ files and cache products are never written. A second fingerprint check detects
 changes observed during the import. Separate filesystem changes can still occur
 after the check.
 
+The project-aware planner also resolves legacy absolute scene links inside the
+project, including missing files whose existing ancestors can be resolved.
+External links are excluded. Reimport preserves the original scene link while
+using the registry's portable path for filesystem access.
+
 Run gana_model_reimport_plan PROJECT_ROOT REGISTRY SCENE_OR_BUNDLE CHANGED_PATH
 for a read-only plan. Add --verify to execute the transaction on in-memory
 copies and report old and new mesh IDs. The command never saves the copies.

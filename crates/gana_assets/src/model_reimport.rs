@@ -1,7 +1,10 @@
 //! Apply dependency-triggered model imports as one in-memory transaction.
 use crate::{import_model_snapshot, model_fingerprint, AssetId, AssetRegistry};
 use gana_core::Scene;
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::BTreeSet,
+    path::{Component, Path, PathBuf},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelReimportPlan {
@@ -26,13 +29,70 @@ pub fn plan_model_reimports(
     scene: &Scene,
     changed: impl IntoIterator<Item = AssetId>,
 ) -> Result<Vec<ModelReimportPlan>, String> {
+    plan_with_root(None, registry, scene, changed)
+}
+
+/// Also match legacy absolute scene links inside the project. Paths outside the
+/// project and links through external symlinks are excluded.
+pub fn plan_model_reimports_in_project(
+    root: &Path,
+    registry: &AssetRegistry,
+    scene: &Scene,
+    changed: impl IntoIterator<Item = AssetId>,
+) -> Result<Vec<ModelReimportPlan>, String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    plan_with_root(Some(&root), registry, scene, changed)
+}
+
+fn project_relative(root: &Path, path: &Path) -> Option<String> {
+    // Resolve existing ancestors so a missing source can still be planned.
+    let mut ancestor = path;
+    let mut suffix = Vec::new();
+    let resolved = loop {
+        match ancestor.canonicalize() {
+            Ok(path) => break path,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                suffix.push(ancestor.file_name()?.to_owned());
+                ancestor = ancestor.parent()?;
+            }
+            Err(_) => return None,
+        }
+    };
+    let resolved: PathBuf = suffix.iter().rev().fold(resolved, |p, part| p.join(part));
+    let parts = resolved
+        .strip_prefix(root)
+        .ok()?
+        .components()
+        .map(|part| match part {
+            Component::Normal(part) => part.to_str(),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(parts.join("/"))
+}
+
+fn plan_with_root(
+    root: Option<&Path>,
+    registry: &AssetRegistry,
+    scene: &Scene,
+    changed: impl IntoIterator<Item = AssetId>,
+) -> Result<Vec<ModelReimportPlan>, String> {
     let affected = registry.affected_by_many(changed)?;
     let mut plans = Vec::new();
     for source in &scene.asset_sources {
-        let Some(id) = registry.find(&source.path).ok().flatten() else {
+        let path = if Path::new(&source.path).is_absolute() {
+            root.and_then(|root| project_relative(root, Path::new(&source.path)))
+        } else {
+            Some(source.path.clone())
+        };
+        let Some(id) = path
+            .as_deref()
+            .and_then(|path| registry.find(path).ok().flatten())
+        else {
             continue;
         };
-        let model = Path::new(&source.path)
+        let path = registry.assets()[&id].source();
+        let model = Path::new(path)
             .extension()
             .and_then(|s| s.to_str())
             .is_some_and(|s| {
@@ -44,7 +104,7 @@ pub fn plan_model_reimports(
             plans.push(ModelReimportPlan {
                 registry_id: id,
                 scene_source: source.id,
-                path: source.path.clone(),
+                path: path.to_owned(),
                 old_mesh: source.mesh,
             });
         }
@@ -61,8 +121,8 @@ pub fn reimport_changed_models(
     scene: &mut Scene,
     changed: impl IntoIterator<Item = AssetId>,
 ) -> Result<Vec<ModelReimport>, String> {
-    let plans = plan_model_reimports(registry, scene, changed)?;
     let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let plans = plan_with_root(Some(&root), registry, scene, changed)?;
     let mut next_registry = registry.clone();
     let mut next_scene = scene.clone();
     let mut results = Vec::new();
@@ -88,8 +148,15 @@ pub fn reimport_changed_models(
         }
         let new_mesh = asset.id;
         if new_mesh != plan.old_mesh {
+            let original_path = next_scene
+                .asset_sources
+                .iter()
+                .find(|s| s.id == plan.scene_source)
+                .ok_or("Missing scene source")?
+                .path
+                .clone();
             next_scene
-                .reimport_source(plan.scene_source, asset, plan.path.clone())
+                .reimport_source(plan.scene_source, asset, original_path)
                 .map_err(|e| format!("{}: {e}", plan.path))?;
         }
         results.push(ModelReimport {
@@ -107,6 +174,48 @@ pub fn reimport_changed_models(
 mod tests {
     use super::*;
     use gana_core::{SceneObject, Transform};
+
+    #[test]
+    fn project_plans_legacy_absolute_links_without_rewriting_them() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-absolute-link-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("model.obj");
+        std::fs::write(&path, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        let mut registry = AssetRegistry::default();
+        let id = registry.index_model(&root, "model.obj").unwrap().source;
+        let (asset, _) = import_model_snapshot(&path).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene.add_asset(asset).unwrap();
+        let original = path.canonicalize().unwrap().to_str().unwrap().to_owned();
+        scene.register_source(mesh, original.clone()).unwrap();
+        assert!(plan_model_reimports(&registry, &scene, [id])
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            plan_model_reimports_in_project(&root, &registry, &scene, [id])
+                .unwrap()
+                .len(),
+            1
+        );
+        std::fs::write(&path, "v 0 0 0\nv 2 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        let results = reimport_changed_models(&root, &mut registry, &mut scene, [id]).unwrap();
+        assert_ne!(results[0].plan.old_mesh, results[0].new_mesh);
+        assert_eq!(scene.asset_sources[0].path, original);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            plan_model_reimports_in_project(&root, &registry, &scene, [id])
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(reimport_changed_models(&root, &mut registry, &mut scene, [id]).is_err());
+        std::fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn dependency_reimports_are_atomic_and_refresh_scene_references() {

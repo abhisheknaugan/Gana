@@ -116,7 +116,8 @@ pub use mip_archive::{
 };
 pub use mip_cache::open_cached_texture_mips;
 pub use model_reimport::{
-    plan_model_reimports, reimport_changed_models, ModelReimport, ModelReimportPlan,
+    plan_model_reimports, plan_model_reimports_in_project, reimport_changed_models, ModelReimport,
+    ModelReimportPlan,
 };
 pub use obj::{import_obj, inspect_obj_compatibility, inspect_obj_dependencies};
 pub use project::{
