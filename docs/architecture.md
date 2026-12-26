@@ -2683,3 +2683,7 @@ leaves the body at its last contact with remaining motion unadvanced.
 Scene rigid previews can return combined solver statistics across all fixed
 steps in a frame. Zero-step frames report no work. Statistics and poses
 are published only after the entire frame succeeds.
+
+Heightfields and static meshes share oriented rigid-box surface queries.
+Mesh queries traverse the existing local triangle trees and evaluate
+contacts in world space, preserving nonuniform instance scale.

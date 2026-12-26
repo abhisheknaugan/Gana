@@ -86,6 +86,7 @@ mod replication;
 mod retarget;
 mod retarget_map;
 mod rigid_box;
+mod rigid_surface;
 mod root_motion;
 mod route_navigation;
 mod runtime_visibility;
@@ -298,6 +299,9 @@ pub use rigid_box::{
     RigidCollisionFilter, RigidContactTracker, RigidContactTransition, RigidKineticEnergy,
     RigidStepStats,
 };
+pub use rigid_surface::{
+    RigidSurfaceContact, RigidSurfaceSweepHit, RigidTerrainContact, RigidTerrainSweepHit,
+};
 pub use root_motion::{root_motion, RootMotion};
 pub use route_navigation::RouteNavigator;
 pub use save_game::{migrate_save, SaveStore};
@@ -327,7 +331,7 @@ pub use snapshot_channel::{SnapshotReceiver, SnapshotSender};
 pub use spatial_origin::{rebase_collision_caches, rebase_physics_state};
 pub use surface_mip_stream::SurfaceMipStream;
 pub use surface_textures::{SurfaceTextureKey, SurfaceTextureSet};
-pub use terrain_collision::{RigidTerrainContact, RigidTerrainSweepHit, TerrainCollision};
+pub use terrain_collision::TerrainCollision;
 pub use terrain_residency::{
     BundleTerrainResidency, TerrainResidencyRefresh, TerrainResidencyStatus, TerrainResidencyStep,
 };

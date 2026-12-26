@@ -20,54 +20,7 @@ pub struct TerrainCollision {
     terrain: Vec<Terrain>,
 }
 
-/// A bounded contact patch between an oriented rigid box and one terrain object.
-/// The normal points toward the box and points lie on the terrain surface.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RigidTerrainContact {
-    pub object: u64,
-    pub normal: [f32; 3],
-    pub penetration: f32,
-    pub points: Vec<[f32; 3]>,
-}
-
-/// First contact for a translating rigid box with fixed orientation.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RigidTerrainSweepHit {
-    pub object: u64,
-    pub distance: f32,
-    pub center: [f32; 3],
-    pub normal: [f32; 3],
-    pub point: [f32; 3],
-}
-
-// Clip a triangle in box-local coordinates to the six box planes.
-fn clipped_box_triangle(triangle: [[f32; 3]; 3], half: [f32; 3]) -> Vec<[f32; 3]> {
-    let mut polygon = triangle.to_vec();
-    for axis in 0..3 {
-        for sign in [-1., 1.] {
-            let input = std::mem::take(&mut polygon);
-            if input.is_empty() {
-                return polygon;
-            }
-            let limit = half[axis] + 1e-5;
-            let mut a = *input.last().unwrap();
-            let mut da = sign * a[axis] - limit;
-            for b in input {
-                let db = sign * b[axis] - limit;
-                if (da <= 0.) != (db <= 0.) {
-                    let t = da / (da - db);
-                    polygon.push(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t));
-                }
-                if db <= 0. {
-                    polygon.push(b);
-                }
-                a = b;
-                da = db;
-            }
-        }
-    }
-    polygon
-}
+use crate::rigid_surface::{rigid_surface_contacts, rigid_surface_sweep};
 
 impl TerrainCollision {
     /// Sweep an oriented box through heightfield triangles without rotating it.
@@ -78,71 +31,10 @@ impl TerrainCollision {
         direction: [f32; 3],
         max: f32,
         exclude: Option<u64>,
-    ) -> Result<Option<RigidTerrainSweepHit>, String> {
-        let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
-        if !length.is_finite() || length < 1e-8 || !max.is_finite() || max < 0. {
-            return Err("Invalid rigid terrain sweep".into());
-        }
-        let direction = direction.map(|v| v / length);
-        let center = body.position();
-        let end = std::array::from_fn(|i| center[i] + direction[i] * max);
-        if !end.iter().all(|v| v.is_finite()) {
-            return Err("Rigid terrain sweep overflow".into());
-        }
-        let rotation = body.rotation();
-        let inverse = rotation.inverse();
-        let local_direction = inverse.rotate_vector(direction);
-        let half = body.half_extents();
-        let (min, max_bounds) = body.bounds();
-        let bounds_half =
-            std::array::from_fn(|i| (max_bounds[i] - center[i]).max(center[i] - min[i]));
-        let mut best: Option<RigidTerrainSweepHit> = None;
-        let mut best_witness_error = f32::INFINITY;
-        self.visit_box_triangles(center, bounds_half, end, exclude, |object, triangle| {
-            let local =
-                triangle.map(|p| inverse.rotate_vector(std::array::from_fn(|i| p[i] - center[i])));
-            if let Some((distance, normal)) = sweep_box_triangle(
-                [0.; 3],
-                half,
-                local_direction,
-                local,
-                best.map_or(max, |h| h.distance),
-            ) {
-                let local_center = local_direction.map(|v| v * distance);
-                let support = std::array::from_fn(|i| {
-                    local_center[i]
-                        - if normal[i] > 1e-5 {
-                            half[i]
-                        } else if normal[i] < -1e-5 {
-                            -half[i]
-                        } else {
-                            0.
-                        }
-                });
-                let witness = closest_triangle(support, local);
-                let witness_error = (0..3)
-                    .map(|i| (witness[i] - support[i]).powi(2))
-                    .sum::<f32>();
-                if best.is_some_and(|h| {
-                    distance > h.distance
-                        || (distance == h.distance
-                            && (object > h.object
-                                || (object == h.object && witness_error >= best_witness_error)))
-                }) {
-                    return;
-                }
-                best_witness_error = witness_error;
-                let point = rotation.rotate_vector(witness);
-                best = Some(RigidTerrainSweepHit {
-                    object,
-                    distance,
-                    normal: rotation.rotate_vector(normal),
-                    center: std::array::from_fn(|i| center[i] + direction[i] * distance),
-                    point: std::array::from_fn(|i| center[i] + point[i]),
-                });
-            }
-        })?;
-        Ok(best)
+    ) -> Result<Option<crate::RigidTerrainSweepHit>, String> {
+        rigid_surface_sweep(body, direction, max, |center, half, end, visit| {
+            self.visit_box_triangles(center, half, end, exclude, visit)
+        })
     }
     /// Query rotated boxes against actual heightfield triangles. Contacts are
     /// grouped by terrain and reduced to at most four spread-out points.
@@ -150,89 +42,10 @@ impl TerrainCollision {
         &self,
         body: &crate::RigidBox,
         exclude: Option<u64>,
-    ) -> Result<Vec<RigidTerrainContact>, String> {
-        let center = body.position();
-        let rotation = body.rotation();
-        let inverse = rotation.inverse();
-        let half = body.half_extents();
-        let (min, max) = body.bounds();
-        let bounds_half = std::array::from_fn(|i| (max[i] - center[i]).max(center[i] - min[i]));
-        let mut patches =
-            std::collections::BTreeMap::<u64, Vec<(f32, [f32; 3], Vec<[f32; 3]>)>>::new();
-        let mut count = 0usize;
-        self.visit_box_triangles(center, bounds_half, center, exclude, |object, triangle| {
-            let local =
-                triangle.map(|p| inverse.rotate_vector(std::array::from_fn(|i| p[i] - center[i])));
-            if let Some((depth, normal)) = box_triangle_overlap([0.; 3], half, local) {
-                count += 1;
-                if count > 4096 {
-                    return;
-                }
-                let points = clipped_box_triangle(local, half)
-                    .into_iter()
-                    .map(|p| {
-                        let p = rotation.rotate_vector(p);
-                        std::array::from_fn(|i| p[i] + center[i])
-                    })
-                    .collect();
-                patches.entry(object).or_default().push((
-                    depth,
-                    rotation.rotate_vector(normal),
-                    points,
-                ));
-            }
-        })?;
-        if count > 4096 {
-            return Err("Rigid terrain contact triangle budget exceeded".into());
-        }
-        let mut result = Vec::new();
-        for (object, patch) in patches {
-            let (depth, normal, _) = patch.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-            let mut candidates = Vec::<[f32; 3]>::new();
-            for (_, n, points) in &patch {
-                if (0..3).map(|i| n[i] * normal[i]).sum::<f32>() < 0.95 {
-                    continue;
-                }
-                candidates.extend(points.iter().copied());
-            }
-            let mut points = Vec::<[f32; 3]>::new();
-            while !candidates.is_empty() && points.len() < 4 {
-                let index = (0..candidates.len())
-                    .max_by(|&a, &b| {
-                        let distance = |p: [f32; 3]| -> f32 {
-                            if points.is_empty() {
-                                (0..3).map(|i| (p[i] - center[i]).powi(2)).sum()
-                            } else {
-                                points
-                                    .iter()
-                                    .map(|q| (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f32>())
-                                    .fold(f32::INFINITY, f32::min)
-                            }
-                        };
-                        distance(candidates[a])
-                            .total_cmp(&distance(candidates[b]))
-                            .then(b.cmp(&a))
-                    })
-                    .unwrap();
-                let candidate = candidates.swap_remove(index);
-                if points
-                    .iter()
-                    .any(|q| (0..3).map(|i| (candidate[i] - q[i]).powi(2)).sum::<f32>() < 1e-8)
-                {
-                    break;
-                }
-                points.push(candidate);
-            }
-            if !points.is_empty() {
-                result.push(RigidTerrainContact {
-                    object,
-                    normal: *normal,
-                    penetration: *depth,
-                    points,
-                });
-            }
-        }
-        Ok(result)
+    ) -> Result<Vec<crate::RigidTerrainContact>, String> {
+        rigid_surface_contacts(body, |center, half, end, visit| {
+            self.visit_box_triangles(center, half, end, exclude, visit)
+        })
     }
     /// Shift terrain transforms and bounds while retaining heightfield storage.
     pub fn shift_origin(&mut self, delta: [f32; 3]) -> Result<(), String> {

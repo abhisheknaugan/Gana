@@ -1006,3 +1006,6 @@ and contact query refreshes for runtime diagnostics.
 
 Scene previews aggregate rigid solver counters across fixed steps, including
 terrain sweep diagnostics. Frame failure preserves the clock and preview.
+
+Static mesh queries support oriented rigid-box contacts and fixed-rotation
+sweeps using the same surface calculations as heightfields.

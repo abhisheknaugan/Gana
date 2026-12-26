@@ -286,6 +286,60 @@ pub struct MeshCollision {
 }
 
 impl MeshCollision {
+    fn visit_rigid_triangles(
+        &self,
+        center: V,
+        half: V,
+        end: V,
+        exclude: Option<u64>,
+        visit: &mut dyn FnMut(u64, [V; 3]),
+    ) -> Result<(), String> {
+        let direction = sub(end, center);
+        if !direction.iter().all(|v| v.is_finite()) {
+            return Err("Invalid rigid mesh query".into());
+        }
+        for instance in &self.instances {
+            if exclude == Some(instance.object) {
+                continue;
+            }
+            instance
+                .tree
+                .visit_box_triangles(instance, center, half, direction, 1., |triangle| {
+                    visit(instance.object, triangle);
+                });
+        }
+        Ok(())
+    }
+
+    /// Query an oriented rigid box against static mesh triangles.
+    pub fn rigid_box_contacts(
+        &self,
+        body: &crate::RigidBox,
+        exclude: Option<u64>,
+    ) -> Result<Vec<crate::RigidSurfaceContact>, String> {
+        crate::rigid_surface::rigid_surface_contacts(body, |center, half, end, visit| {
+            self.visit_rigid_triangles(center, half, end, exclude, visit)
+        })
+    }
+
+    /// Sweep a fixed-orientation rigid box against static mesh triangles.
+    pub fn sweep_rigid_box(
+        &self,
+        body: &crate::RigidBox,
+        direction: V,
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Option<crate::RigidSurfaceSweepHit>, String> {
+        crate::rigid_surface::rigid_surface_sweep(
+            body,
+            direction,
+            max,
+            |center, half, end, visit| {
+                self.visit_rigid_triangles(center, half, end, exclude, visit)
+            },
+        )
+    }
+
     /// Shift instance transforms without rebuilding shared local triangle trees.
     pub fn shift_origin(&mut self, delta: V) -> Result<(), String> {
         if !delta.iter().all(|v| v.is_finite()) {
@@ -766,6 +820,39 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(world.raycast([0., 0., 0.], [0.; 3], 1., None).is_err());
+    }
+
+    #[test]
+    fn rigid_mesh_queries_respect_rotation_scale_and_exclusion() {
+        let world = MeshCollision::from_scene(&scene(), &[1, 2]).unwrap();
+        let rotation = gana_core::Rotation::from_scaled_axis([0., 0., 0.3]).unwrap();
+        let body = crate::RigidBox::new([0.5, 0.5, 1.6], [0.2; 3], 1., rotation).unwrap();
+        let hit = world
+            .sweep_rigid_box(&body, [0., 0., 1.], 5., None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.object, 1);
+        assert!((hit.distance - 0.2).abs() < 1e-4);
+        assert!(hit.normal[2] < -0.99);
+        assert_eq!(
+            world
+                .sweep_rigid_box(&body, [0., 0., 1.], 5., Some(1))
+                .unwrap()
+                .unwrap()
+                .object,
+            2
+        );
+        let overlap = crate::RigidBox::new([0.5, 0.5, 1.9], [0.2; 3], 1., rotation).unwrap();
+        let contacts = world.rigid_box_contacts(&overlap, None).unwrap();
+        assert_eq!(contacts.len(), 1);
+        assert_eq!(contacts[0].object, 1);
+        assert!((contacts[0].penetration - 0.1).abs() < 1e-4);
+        assert!(!contacts[0].points.is_empty());
+        assert!(world
+            .rigid_box_contacts(&overlap, Some(1))
+            .unwrap()
+            .is_empty());
+        assert!(world.sweep_rigid_box(&body, [0.; 3], 1., None).is_err());
     }
 
     #[test]
