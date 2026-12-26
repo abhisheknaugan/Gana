@@ -1,6 +1,7 @@
 //! Headless acceptance checks for streaming an exported world along a route.
 use crate::{StreamConfig, StreamedWorld, WorldBundle, WorldStreamMetrics, WorldStreamOptions};
 use gana_core::CellCoord;
+use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
@@ -31,6 +32,10 @@ pub struct WorldTraversalStopReport {
     /// Completed cell loads observed during movement and settling at this stop.
     pub load_samples: usize,
     pub slowest_load: Option<WorldTraversalLoadPeak>,
+    /// Cells loaded again after an earlier installation on this route.
+    pub reloaded_cells: usize,
+    /// Repeated installations by cell, in coordinate order.
+    pub reload_counts: Vec<(CellCoord, usize)>,
     pub budget_excluded: usize,
     pub snapshot_checked: bool,
     pub missing_cells: Vec<CellCoord>,
@@ -48,10 +53,24 @@ pub struct WorldTraversalLoadPeak {
 struct StopLoads {
     samples: usize,
     peak: Option<WorldTraversalLoadPeak>,
+    reloads: usize,
+    reload_counts: BTreeMap<CellCoord, usize>,
 }
 
 impl StopLoads {
-    fn record(&mut self, loads: &[(CellCoord, Duration)]) {
+    fn record(
+        &mut self,
+        cells: &[CellCoord],
+        loads: &[(CellCoord, Duration)],
+        seen: &mut HashSet<CellCoord>,
+    ) {
+        for &cell in cells {
+            if !seen.insert(cell) {
+                self.reloads = self.reloads.saturating_add(1);
+                let count = self.reload_counts.entry(cell).or_default();
+                *count = count.saturating_add(1);
+            }
+        }
         for &(cell, latency) in loads {
             self.samples = self.samples.saturating_add(1);
             if self.peak.is_none_or(|old| latency > old.latency) {
@@ -104,6 +123,13 @@ pub struct WorldTraversalTimeViolation {
 }
 
 impl WorldTraversalReport {
+    /// Number of repeated cell installations over the entire route.
+    pub fn cell_reloads(&self) -> usize {
+        self.stops.iter().fold(0usize, |total, stop| {
+            total.saturating_add(stop.reloaded_cells)
+        })
+    }
+
     /// Find any completed cell load exceeding the limit, including loads
     /// that have since fallen out of the streaming metrics' rolling window.
     pub fn load_budget_violations(&self, limit: Duration) -> Vec<WorldTraversalLoadViolation> {
@@ -227,6 +253,7 @@ pub fn verify_world_traversal(
     }
     let mut world = StreamedWorld::with_options(bundle, config, options, None)?;
     let mut reports = Vec::new();
+    let mut seen_loads = HashSet::new();
     for (index, stop) in stops.iter().enumerate() {
         let start = Instant::now();
         let mut errors = Vec::new();
@@ -240,7 +267,7 @@ pub fn verify_world_traversal(
                 });
                 match world.update(observer) {
                     Ok(update) => {
-                        loads.record(&update.load_latencies);
+                        loads.record(&update.loaded, &update.load_latencies, &mut seen_loads);
                         for (cell, error) in update.failed {
                             errors.push(format!("Cell ({}, {}): {error}", cell.x, cell.z));
                         }
@@ -262,7 +289,7 @@ pub fn verify_world_traversal(
         while errors.is_empty() {
             match world.update(stop.observer) {
                 Ok(update) => {
-                    loads.record(&update.load_latencies);
+                    loads.record(&update.loaded, &update.load_latencies, &mut seen_loads);
                     let diagnostics = world.diagnostics();
                     peak_serialized_bytes = peak_serialized_bytes.max(diagnostics.serialized_bytes);
                     peak_estimated_bytes = peak_estimated_bytes.max(diagnostics.estimated_bytes);
@@ -327,6 +354,8 @@ pub fn verify_world_traversal(
             peak_estimated_bytes,
             load_samples: loads.samples,
             slowest_load: loads.peak,
+            reloaded_cells: loads.reloads,
+            reload_counts: loads.reload_counts.into_iter().collect(),
             budget_excluded: diagnostics.excluded_cells,
             snapshot_checked,
             missing_cells,
@@ -350,13 +379,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reloads_count_repeated_installations_across_stops() {
+        let a = CellCoord { x: 0, z: 0 };
+        let b = CellCoord { x: 1, z: 0 };
+        let mut seen = HashSet::new();
+        let mut first = StopLoads::default();
+        first.record(&[a, b], &[], &mut seen);
+        let mut second = StopLoads::default();
+        second.record(&[a, a], &[], &mut seen);
+        assert_eq!(first.reloads, 0);
+        assert_eq!(second.reloads, 2);
+        assert_eq!(second.reload_counts.get(&a), Some(&2));
+        assert_eq!(seen.len(), 2);
+    }
+
+    #[test]
     fn load_budget_retains_early_peaks() {
         let first = CellCoord { x: 1, z: 2 };
         let later = CellCoord { x: 3, z: 4 };
         let mut loads = StopLoads::default();
-        loads.record(&[(first, Duration::from_millis(20))]);
-        loads.record(&vec![(later, Duration::from_millis(10)); 300]);
-        loads.record(&[(later, Duration::from_millis(20))]);
+        let mut seen = HashSet::new();
+        loads.record(&[first], &[(first, Duration::from_millis(20))], &mut seen);
+        loads.record(
+            &[],
+            &vec![(later, Duration::from_millis(10)); 300],
+            &mut seen,
+        );
+        loads.record(&[], &[(later, Duration::from_millis(20))], &mut seen);
         assert_eq!(loads.samples, 302);
         assert_eq!(loads.peak.unwrap().cell, first);
         let stop = WorldTraversalStopReport {
@@ -369,6 +418,8 @@ mod tests {
             peak_estimated_bytes: 0,
             load_samples: loads.samples,
             slowest_load: loads.peak,
+            reloaded_cells: loads.reloads,
+            reload_counts: loads.reload_counts.into_iter().collect(),
             budget_excluded: 0,
             snapshot_checked: false,
             missing_cells: vec![],
@@ -407,6 +458,8 @@ mod tests {
             peak_estimated_bytes: 0,
             load_samples: 0,
             slowest_load: None,
+            reloaded_cells: 0,
+            reload_counts: vec![],
             budget_excluded: 0,
             snapshot_checked: false,
             missing_cells: vec![],
@@ -445,6 +498,8 @@ mod tests {
             peak_estimated_bytes: 40,
             load_samples: 0,
             slowest_load: None,
+            reloaded_cells: 0,
+            reload_counts: vec![],
             budget_excluded: 0,
             snapshot_checked: false,
             missing_cells: vec![],

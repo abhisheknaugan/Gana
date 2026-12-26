@@ -171,6 +171,25 @@ fn world_export_accepts_scene_bundles_and_terrain_cell_storage() {
     assert_eq!(traversal["stops"][0]["load_samples"], 1);
     assert_eq!(traversal["stops"][0]["slowest_load"]["cell"][0], 0);
     assert_eq!(traversal["cell_load_budget_passed"].as_bool(), Some(true));
+    assert_eq!(traversal["cell_reloads"], 0);
+    let revisit = route_text
+        .replace(
+            "{\"observer\":[1000,1000]}",
+            "{\"observer\":[1000,1000]},{\"observer\":[1,1]}",
+        )
+        .replace(
+            "\"timeout_ms\":5000",
+            "\"timeout_ms\":5000,\"max_cell_reloads\":0",
+        );
+    std::fs::write(&route, revisit).unwrap();
+    let reloaded = traverse().arg(&output).arg(&route).output().unwrap();
+    assert_eq!(reloaded.status.code(), Some(1));
+    let reloaded = json::parse(std::str::from_utf8(&reloaded.stdout).unwrap()).unwrap();
+    assert_eq!(reloaded["cell_reloads"], 1);
+    assert_eq!(reloaded["stops"][2]["reloaded_cells"], 1);
+    assert_eq!(reloaded["stops"][2]["reload_counts"][0]["count"], 1);
+    assert_eq!(reloaded["stops"][2]["reload_counts"][0]["cell"][0], 0);
+    assert_eq!(reloaded["reload_budget_passed"].as_bool(), Some(false));
     assert_eq!(
         traversal["stops"][0]["snapshot_checked"].as_bool(),
         Some(true)

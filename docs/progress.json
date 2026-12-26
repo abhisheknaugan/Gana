@@ -8280,6 +8280,11 @@
             "evidence": "crates/gana_runtime/src/world_traversal.rs#load_budget_retains_early_peaks"
           },
           {
+            "name": "Count repeated cell installations along traversal routes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_traversal.rs#reloads_count_repeated_installations_across_stops"
+          },
+          {
             "name": "Traversal streaming metric verification",
             "status": "done",
             "evidence": "crates/gana_runtime/examples/world_traversal.rs#Streaming metrics disagree with traversal results"

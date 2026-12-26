@@ -14,6 +14,7 @@ struct Route {
     timeout: Duration,
     max_load_p95_ms: Option<f64>,
     max_cell_load: Option<Duration>,
+    max_cell_reloads: Option<u64>,
     max_stop_elapsed: Option<Duration>,
     check_snapshot: bool,
     motion: Option<WorldTraversalMotion>,
@@ -104,6 +105,15 @@ fn parse_route(path: &Path) -> Result<Route, String> {
         }
         Some(Duration::from_secs_f64(ms / 1000.))
     };
+    let max_cell_reloads = if doc["max_cell_reloads"].is_null() {
+        None
+    } else {
+        Some(
+            doc["max_cell_reloads"]
+                .as_u64()
+                .ok_or("Invalid max_cell_reloads")?,
+        )
+    };
     if !doc["stops"].is_array() {
         return Err("Invalid stops".into());
     }
@@ -156,6 +166,7 @@ fn parse_route(path: &Path) -> Result<Route, String> {
         timeout: Duration::from_millis(timeout),
         max_load_p95_ms,
         max_cell_load,
+        max_cell_reloads,
         max_stop_elapsed,
         check_snapshot,
         motion,
@@ -208,6 +219,17 @@ fn run() -> Result<bool, String> {
         };
         item["missing_cells"] = missing;
         item["load_samples"] = stop.load_samples.into();
+        item["reloaded_cells"] = stop.reloaded_cells.into();
+        item["reload_counts"] = stop
+            .reload_counts
+            .iter()
+            .map(|(cell, count)| {
+                json::object! {
+                    cell: [cell.x, cell.z], count: *count
+                }
+            })
+            .collect::<Vec<_>>()
+            .into();
         item["slowest_load"] = stop.slowest_load.map_or(json::Null, |peak| {
             json::object! { cell: [peak.cell.x, peak.cell.z], latency_ms: peak.latency.as_secs_f64() * 1000. }
         });
@@ -230,7 +252,16 @@ fn run() -> Result<bool, String> {
         .max_cell_load
         .map_or_else(Vec::new, |limit| report.load_budget_violations(limit));
     let load_passed = load_violations.is_empty();
-    let valid = report.is_valid() && latency_passed && memory_passed && time_passed && load_passed;
+    let cell_reloads = report.cell_reloads();
+    let reload_passed = route
+        .max_cell_reloads
+        .is_none_or(|limit| cell_reloads as u64 <= limit);
+    let valid = report.is_valid()
+        && latency_passed
+        && memory_passed
+        && time_passed
+        && load_passed
+        && reload_passed;
     let load_violations: Vec<_> = load_violations.iter().map(|v| json::object! {
         stop_index: v.stop_index, cell: [v.peak.cell.x, v.peak.cell.z],
         latency_ms: v.peak.latency.as_secs_f64() * 1000., limit_ms: v.limit.as_secs_f64() * 1000.
@@ -252,6 +283,8 @@ fn run() -> Result<bool, String> {
     time_budget_passed: time_passed, time_violations: time_violations };
     output["cell_load_budget_passed"] = load_passed.into();
     output["cell_load_violations"] = load_violations.into();
+    output["cell_reloads"] = cell_reloads.into();
+    output["reload_budget_passed"] = reload_passed.into();
     output["stops"] = results;
     println!("{}", output.dump());
     Ok(valid)

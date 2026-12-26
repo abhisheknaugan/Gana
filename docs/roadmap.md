@@ -1090,6 +1090,7 @@ and current machine load.
 Use max_cell_load_ms to catch individual streaming stalls at each stop.
 The report identifies the cell and retains the peak even after it leaves the
 rolling percentile window. Stops with no completed loads do not violate it.
+Use max_cell_reloads to bound repeated cell installations across a route.
 
 Box distance limits now persist in scene and terrain bundles and load into
 play sessions. Same-cell world exports retain them. Cross-cell limits and

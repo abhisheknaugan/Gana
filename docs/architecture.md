@@ -2839,6 +2839,12 @@ limit fails the route when a completed load exceeds it. Stops without loads
 have no peak and do not violate the limit. The rolling global latency window
 can still be used for percentile budgets.
 
+Traversal also counts repeated installations of a cell across the route.
+Set max_cell_reloads to fail routes with excessive streaming churn. Zero
+permits initial loads only. Counts include movement and settling, and each
+repeat is attributed to the stop where the installation was observed.
+Each stop also lists repeated cells and their counts in coordinate order.
+
 Authored box distance limits are stored in scene versions 55 and 56
 (inline and terrain bundle respectively). They load into PlaySession and
 require two dynamic box bodies. Equal bounds form a fixed distance limit.
