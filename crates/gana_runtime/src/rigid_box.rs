@@ -201,6 +201,15 @@ pub struct RigidStepStats {
     /// Heightfield contact queries, including refreshes after position correction.
     pub terrain_contact_queries: usize,
     pub terrain_contact_refreshes: usize,
+    /// Equivalent counters for opt-in static triangle mesh collision.
+    pub mesh_manifold_solves: usize,
+    pub mesh_contact_point_solves: usize,
+    pub mesh_sweeps: usize,
+    pub mesh_sweep_hits: usize,
+    pub mesh_sweep_rotation_fallbacks: usize,
+    pub mesh_sweep_budget_exhaustions: usize,
+    pub mesh_contact_queries: usize,
+    pub mesh_contact_refreshes: usize,
 }
 
 impl RigidStepStats {
@@ -218,6 +227,14 @@ impl RigidStepStats {
         self.terrain_sweep_budget_exhaustions += other.terrain_sweep_budget_exhaustions;
         self.terrain_contact_queries += other.terrain_contact_queries;
         self.terrain_contact_refreshes += other.terrain_contact_refreshes;
+        self.mesh_manifold_solves += other.mesh_manifold_solves;
+        self.mesh_contact_point_solves += other.mesh_contact_point_solves;
+        self.mesh_sweeps += other.mesh_sweeps;
+        self.mesh_sweep_hits += other.mesh_sweep_hits;
+        self.mesh_sweep_rotation_fallbacks += other.mesh_sweep_rotation_fallbacks;
+        self.mesh_sweep_budget_exhaustions += other.mesh_sweep_budget_exhaustions;
+        self.mesh_contact_queries += other.mesh_contact_queries;
+        self.mesh_contact_refreshes += other.mesh_contact_refreshes;
     }
 }
 
@@ -277,6 +294,37 @@ impl RigidContactTracker {
                     .map(|_| (first.id, second.id))
             })
             .collect();
+        self.update(next)
+    }
+
+    /// Sample body pairs and static surface overlaps together. Failed queries
+    /// leave the previous sample intact. Transient sweep hits can occur between samples.
+    pub fn sample_with_static_surfaces(
+        &mut self,
+        world: &RigidBoxWorld,
+        surfaces: RigidStaticSurfaces<'_>,
+    ) -> Result<Vec<RigidContactTransition>, String> {
+        let mut next: std::collections::BTreeSet<_> = world
+            .contacts()
+            .into_iter()
+            .map(|contact| (contact.first, contact.second))
+            .collect();
+        let mut stats = RigidStepStats::default();
+        for entry in &world.bodies {
+            if entry.fixed || !entry.filter.allows(RigidCollisionFilter::default()) {
+                continue;
+            }
+            for (_, contact) in surfaces.contacts(&entry.body, entry.id, &mut stats, false)? {
+                next.insert((entry.id.min(contact.object), entry.id.max(contact.object)));
+            }
+        }
+        Ok(self.update(next))
+    }
+
+    fn update(
+        &mut self,
+        next: std::collections::BTreeSet<(u64, u64)>,
+    ) -> Vec<RigidContactTransition> {
         let mut events = Vec::new();
         for &(a, b) in self.pairs.union(&next) {
             if !self.pairs.contains(&(a, b)) {
@@ -1598,12 +1646,105 @@ struct WorldBody {
     torque: V,
 }
 
-// Translational terrain CCD for boxes with no angular momentum. After an
+/// Static collision snapshots used by the experimental rigid-box solver.
+/// Terrain and mesh instances should represent distinct objects.
+#[derive(Clone, Copy, Default)]
+pub struct RigidStaticSurfaces<'a> {
+    pub terrain: Option<&'a crate::TerrainCollision>,
+    pub meshes: Option<&'a crate::MeshCollision>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SurfaceKind {
+    Terrain,
+    Mesh,
+}
+
+impl RigidStaticSurfaces<'_> {
+    fn contacts(
+        self,
+        body: &RigidBox,
+        exclude: u64,
+        stats: &mut RigidStepStats,
+        refresh: bool,
+    ) -> Result<Vec<(SurfaceKind, crate::RigidSurfaceContact)>, String> {
+        let mut contacts = Vec::new();
+        if let Some(terrain) = self.terrain {
+            stats.terrain_contact_queries += 1;
+            stats.terrain_contact_refreshes += usize::from(refresh);
+            contacts.extend(
+                terrain
+                    .rigid_box_contacts(body, Some(exclude))?
+                    .into_iter()
+                    .map(|contact| (SurfaceKind::Terrain, contact)),
+            );
+        }
+        if let Some(meshes) = self.meshes {
+            stats.mesh_contact_queries += 1;
+            stats.mesh_contact_refreshes += usize::from(refresh);
+            let mesh_contacts = meshes.rigid_box_contacts(body, Some(exclude))?;
+            contacts.extend(
+                mesh_contacts
+                    .into_iter()
+                    .filter(|contact| {
+                        !contacts
+                            .iter()
+                            .any(|(_, existing)| existing.object == contact.object)
+                    })
+                    .map(|contact| (SurfaceKind::Mesh, contact))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        contacts.sort_by_key(|(_, contact)| contact.object);
+        Ok(contacts)
+    }
+
+    fn sweep(
+        self,
+        body: &RigidBox,
+        direction: V,
+        max: f32,
+        exclude: u64,
+        stats: &mut RigidStepStats,
+    ) -> Result<Option<(SurfaceKind, crate::RigidSurfaceSweepHit)>, String> {
+        let mut best = None;
+        if let Some(terrain) = self.terrain {
+            stats.terrain_sweeps += 1;
+            best = terrain
+                .sweep_rigid_box(body, direction, max, Some(exclude))?
+                .map(|hit| (SurfaceKind::Terrain, hit));
+        }
+        if let Some(meshes) = self.meshes {
+            stats.mesh_sweeps += 1;
+            if let Some(hit) = meshes.sweep_rigid_box(body, direction, max, Some(exclude))? {
+                if best.is_none_or(|(_, old): (SurfaceKind, crate::RigidSurfaceSweepHit)| {
+                    hit.distance < old.distance
+                        || (hit.distance == old.distance && hit.object < old.object)
+                }) {
+                    best = Some((SurfaceKind::Mesh, hit));
+                }
+            }
+        }
+        Ok(best)
+    }
+
+    fn rotation_fallback(self, stats: &mut RigidStepStats) {
+        stats.terrain_sweep_rotation_fallbacks += usize::from(self.terrain.is_some());
+        stats.mesh_sweep_rotation_fallbacks += usize::from(self.meshes.is_some());
+    }
+
+    fn budget_exhausted(self, stats: &mut RigidStepStats) {
+        stats.terrain_sweep_budget_exhaustions += usize::from(self.terrain.is_some());
+        stats.mesh_sweep_budget_exhaustions += usize::from(self.meshes.is_some());
+    }
+}
+
+// Translational static-surface CCD for boxes with no angular momentum. After an
 // impact introduces rotation, the remaining time uses the discrete path.
-fn advance_with_terrain_sweeps(
+fn advance_with_surface_sweeps(
     entry: &mut WorldBody,
     dt: f32,
-    terrain: &crate::TerrainCollision,
+    surfaces: RigidStaticSurfaces<'_>,
     material: RigidBoxMaterial,
     stats: &mut RigidStepStats,
 ) -> Result<(), String> {
@@ -1621,19 +1762,21 @@ fn advance_with_terrain_sweeps(
                 && entry.body.angular_momentum != [0.; 3]
                 && entry.filter.allows(RigidCollisionFilter::default())
             {
-                stats.terrain_sweep_rotation_fallbacks += 1;
+                surfaces.rotation_fallback(stats);
             }
             entry.body.advance(remaining)?;
             return Ok(());
         }
-        stats.terrain_sweeps += 1;
-        let Some(hit) =
-            terrain.sweep_rigid_box(&entry.body, velocity, speed * remaining, Some(entry.id))?
+        let Some((kind, hit)) =
+            surfaces.sweep(&entry.body, velocity, speed * remaining, entry.id, stats)?
         else {
             entry.body.advance(remaining)?;
             return Ok(());
         };
-        stats.terrain_sweep_hits += 1;
+        match kind {
+            SurfaceKind::Terrain => stats.terrain_sweep_hits += 1,
+            SurfaceKind::Mesh => stats.mesh_sweep_hits += 1,
+        }
         let elapsed = (hit.distance / speed).clamp(0., remaining);
         entry.body.advance(elapsed)?;
         remaining -= elapsed;
@@ -1651,7 +1794,7 @@ fn advance_with_terrain_sweeps(
     }
     // Stop at the last contact if the sweep iteration budget is exhausted.
     if remaining > 1e-8 {
-        stats.terrain_sweep_budget_exhaustions += 1;
+        surfaces.budget_exhausted(stats);
     }
     Ok(())
 }
@@ -2450,8 +2593,8 @@ impl RigidBoxWorld {
         &mut self,
         dt: f32,
         stats: &mut RigidStepStats,
-        terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
-        sweep_terrain: bool,
+        surfaces: Option<(RigidStaticSurfaces<'_>, RigidBoxMaterial)>,
+        sweep_surfaces: bool,
     ) -> Result<(), String> {
         stats.substeps += 1;
         for entry in &mut self.bodies {
@@ -2461,8 +2604,8 @@ impl RigidBoxWorld {
                     .body
                     .set_velocity(add(entry.body.velocity, scale(acceleration, dt)))?;
                 entry.body.apply_angular_impulse(scale(entry.torque, dt))?;
-                if let Some((terrain, material)) = terrain.filter(|_| sweep_terrain) {
-                    advance_with_terrain_sweeps(entry, dt, terrain, material, stats)?;
+                if let Some((surfaces, material)) = surfaces.filter(|_| sweep_surfaces) {
+                    advance_with_surface_sweeps(entry, dt, surfaces, material, stats)?;
                 } else {
                     entry.body.advance(dt)?;
                 }
@@ -2470,15 +2613,14 @@ impl RigidBoxWorld {
         }
         let pairs = self.candidates();
         stats.candidate_pairs += pairs.len();
-        let terrain_contacts = if let Some((terrain, _)) = terrain {
+        let surface_contacts = if let Some((surfaces, _)) = surfaces {
             self.bodies
                 .iter()
                 .map(|entry| {
                     if entry.fixed || !entry.filter.allows(RigidCollisionFilter::default()) {
                         return Ok(Vec::new());
                     }
-                    stats.terrain_contact_queries += 1;
-                    terrain.rigid_box_contacts(&entry.body, Some(entry.id))
+                    surfaces.contacts(&entry.body, entry.id, stats, false)
                 })
                 .collect::<Result<Vec<_>, String>>()?
         } else {
@@ -2522,13 +2664,21 @@ impl RigidBoxWorld {
                     }
                 }
             }
-            if let Some((_, material)) = terrain {
-                for (entry, contacts) in self.bodies.iter_mut().zip(&terrain_contacts) {
-                    for contact in contacts {
+            if let Some((_, material)) = surfaces {
+                for (entry, contacts) in self.bodies.iter_mut().zip(&surface_contacts) {
+                    for (kind, contact) in contacts {
                         stats.manifold_solves += 1;
                         stats.contact_point_solves += contact.points.len();
-                        stats.terrain_manifold_solves += 1;
-                        stats.terrain_contact_point_solves += contact.points.len();
+                        match kind {
+                            SurfaceKind::Terrain => {
+                                stats.terrain_manifold_solves += 1;
+                                stats.terrain_contact_point_solves += contact.points.len();
+                            }
+                            SurfaceKind::Mesh => {
+                                stats.mesh_manifold_solves += 1;
+                                stats.mesh_contact_point_solves += contact.points.len();
+                            }
+                        }
                         for &point in &contact.points {
                             entry.body.resolve_static_contact(
                                 point,
@@ -2563,32 +2713,36 @@ impl RigidBoxWorld {
                 return Err("Rigid world correction exceeds limits".into());
             }
         }
-        if let Some((terrain, _)) = terrain {
+        if let Some((surfaces, _)) = surfaces {
             for (index, entry) in self.bodies.iter_mut().enumerate() {
                 if entry.fixed || !entry.filter.allows(RigidCollisionFilter::default()) {
                     continue;
                 }
-                // Impulses do not change poses. Reuse the initial terrain query
+                // Impulses do not change poses. Reuse the initial surface query
                 // unless a box-pair correction moved this body.
                 let refreshed;
                 let contacts = if moved_by_correction[index] {
-                    stats.terrain_contact_queries += 1;
-                    stats.terrain_contact_refreshes += 1;
-                    refreshed = terrain.rigid_box_contacts(&entry.body, Some(entry.id))?;
+                    refreshed = surfaces.contacts(&entry.body, entry.id, stats, true)?;
                     &refreshed
                 } else {
-                    &terrain_contacts[index]
+                    &surface_contacts[index]
                 };
-                if let Some(contact) = contacts
-                    .iter()
-                    .max_by(|a, b| a.penetration.total_cmp(&b.penetration))
-                {
-                    entry.body.position = add(
-                        entry.body.position,
-                        scale(contact.normal, 0.5 * (contact.penetration - 0.001).max(0.)),
-                    );
+                // Correct each surface plane, accounting for displacement already
+                // applied by earlier contacts in this pass.
+                let mut ordered: Vec<_> = contacts.iter().collect();
+                ordered.sort_by(|a, b| {
+                    b.1.penetration
+                        .total_cmp(&a.1.penetration)
+                        .then(a.1.object.cmp(&b.1.object))
+                });
+                let mut displacement = [0.; 3];
+                for (_, contact) in ordered {
+                    let depth = contact.penetration - dot(displacement, contact.normal);
+                    let delta = scale(contact.normal, 0.5 * (depth - 0.001).max(0.));
+                    entry.body.position = add(entry.body.position, delta);
+                    displacement = add(displacement, delta);
                     if !bounded(entry.body.position, 1e6) {
-                        return Err("Rigid terrain correction exceeds limits".into());
+                        return Err("Rigid surface correction exceeds limits".into());
                     }
                 }
             }
@@ -2616,7 +2770,15 @@ impl RigidBoxWorld {
         material: RigidBoxMaterial,
     ) -> Result<RigidStepStats, String> {
         material.validate()?;
-        self.step_internal(dt, Some((terrain, material)), false)
+        self.step_with_static_surfaces(
+            dt,
+            RigidStaticSurfaces {
+                terrain: Some(terrain),
+                meshes: None,
+            },
+            material,
+            false,
+        )
     }
 
     /// Also sweep translating boxes against terrain. Rotation is not swept.
@@ -2628,14 +2790,35 @@ impl RigidBoxWorld {
         material: RigidBoxMaterial,
     ) -> Result<RigidStepStats, String> {
         material.validate()?;
-        self.step_internal(dt, Some((terrain, material)), true)
+        self.step_with_static_surfaces(
+            dt,
+            RigidStaticSurfaces {
+                terrain: Some(terrain),
+                meshes: None,
+            },
+            material,
+            true,
+        )
+    }
+
+    /// Step against static terrain and mesh snapshots. Sweeps cover translation
+    /// with fixed orientation. Rotating bodies use discrete contacts.
+    pub fn step_with_static_surfaces(
+        &mut self,
+        dt: f32,
+        surfaces: RigidStaticSurfaces<'_>,
+        material: RigidBoxMaterial,
+        sweeps: bool,
+    ) -> Result<RigidStepStats, String> {
+        material.validate()?;
+        self.step_internal(dt, Some((surfaces, material)), sweeps)
     }
 
     fn step_internal(
         &mut self,
         dt: f32,
-        terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
-        sweep_terrain: bool,
+        surfaces: Option<(RigidStaticSurfaces<'_>, RigidBoxMaterial)>,
+        sweep_surfaces: bool,
     ) -> Result<RigidStepStats, String> {
         if !(0. ..=0.1).contains(&dt) {
             return Err("Invalid rigid world timestep".into());
@@ -2647,7 +2830,7 @@ impl RigidBoxWorld {
         let mut next = self.clone();
         let mut stats = RigidStepStats::default();
         for _ in 0..steps {
-            next.substep(dt / steps as f32, &mut stats, terrain, sweep_terrain)?;
+            next.substep(dt / steps as f32, &mut stats, surfaces, sweep_surfaces)?;
         }
         for entry in &mut next.bodies {
             entry.force = [0.; 3];

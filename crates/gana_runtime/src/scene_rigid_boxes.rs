@@ -1,14 +1,14 @@
 //! Opt-in adapter for testing the discrete rigid-box world with scene colliders.
 
 use crate::{
-    FixedClock, RigidBox, RigidBoxMaterial, RigidBoxWorld, RigidCollisionFilter, RigidStepStats,
-    StepPlan,
+    FixedClock, RigidBox, RigidBoxMaterial, RigidBoxWorld, RigidCollisionFilter,
+    RigidStaticSurfaces, RigidStepStats, StepPlan,
 };
 use gana_core::{Affine, JointPose, Rotation, Scene, Transform, WorldOrigin};
 use std::collections::{BTreeMap, HashMap};
 
 /// A snapshot of scene box colliders. Changes never modify the authoring scene.
-/// Terrain, mesh collisions, triggers and buoyancy are not simulated here.
+/// Static surfaces are opt-in. Triggers and buoyancy are not simulated here.
 #[derive(Clone, Debug)]
 pub struct SceneRigidBoxes {
     world: RigidBoxWorld,
@@ -123,7 +123,15 @@ impl SceneRigidBoxes {
         terrain: &crate::TerrainCollision,
         material: RigidBoxMaterial,
     ) -> Result<RigidStepStats, String> {
-        self.step_internal(dt, Some((terrain, material)), false)
+        self.step_with_static_surfaces(
+            dt,
+            RigidStaticSurfaces {
+                terrain: Some(terrain),
+                meshes: None,
+            },
+            material,
+            false,
+        )
     }
 
     /// Enable translational terrain sweeps for this preview step.
@@ -133,20 +141,27 @@ impl SceneRigidBoxes {
         terrain: &crate::TerrainCollision,
         material: RigidBoxMaterial,
     ) -> Result<RigidStepStats, String> {
-        self.step_internal(dt, Some((terrain, material)), true)
+        self.step_with_static_surfaces(
+            dt,
+            RigidStaticSurfaces {
+                terrain: Some(terrain),
+                meshes: None,
+            },
+            material,
+            true,
+        )
     }
 
     fn step_internal(
         &mut self,
         dt: f32,
-        terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
+        surfaces: Option<(RigidStaticSurfaces<'_>, RigidBoxMaterial)>,
         sweeps: bool,
     ) -> Result<RigidStepStats, String> {
-        let step_world = |world: &mut RigidBoxWorld| match terrain {
-            Some((terrain, material)) if sweeps => {
-                world.step_with_terrain_sweeps(dt, terrain, material)
+        let step_world = |world: &mut RigidBoxWorld| match surfaces {
+            Some((surfaces, material)) => {
+                world.step_with_static_surfaces(dt, surfaces, material, sweeps)
             }
-            Some((terrain, material)) => world.step_with_terrain(dt, terrain, material),
             None => world.step_with_stats(dt),
         };
         if dt == 0. {
@@ -193,8 +208,19 @@ impl SceneRigidBoxes {
         terrain: &crate::TerrainCollision,
         material: RigidBoxMaterial,
     ) -> Result<StepPlan, String> {
-        self.advance_frame_internal(clock, elapsed, Some((terrain, material)), false)
-            .map(|(plan, _)| plan)
+        self.advance_frame_internal(
+            clock,
+            elapsed,
+            Some((
+                RigidStaticSurfaces {
+                    terrain: Some(terrain),
+                    meshes: None,
+                },
+                material,
+            )),
+            false,
+        )
+        .map(|(plan, _)| plan)
     }
 
     /// Advance the fixed clock with translational terrain sweeps enabled.
@@ -217,17 +243,51 @@ impl SceneRigidBoxes {
         terrain: &crate::TerrainCollision,
         material: RigidBoxMaterial,
     ) -> Result<(StepPlan, RigidStepStats), String> {
-        self.advance_frame_internal(clock, elapsed, Some((terrain, material)), true)
+        self.advance_frame_internal(
+            clock,
+            elapsed,
+            Some((
+                RigidStaticSurfaces {
+                    terrain: Some(terrain),
+                    meshes: None,
+                },
+                material,
+            )),
+            true,
+        )
+    }
+
+    /// Step this preview against static terrain and mesh snapshots.
+    pub fn step_with_static_surfaces(
+        &mut self,
+        dt: f32,
+        surfaces: RigidStaticSurfaces<'_>,
+        material: RigidBoxMaterial,
+        sweeps: bool,
+    ) -> Result<RigidStepStats, String> {
+        self.step_internal(dt, Some((surfaces, material)), sweeps)
+    }
+
+    /// Advance a fixed frame with static surfaces and combined solver counters.
+    pub fn advance_frame_with_static_surfaces(
+        &mut self,
+        clock: &mut FixedClock,
+        elapsed: f64,
+        surfaces: RigidStaticSurfaces<'_>,
+        material: RigidBoxMaterial,
+        sweeps: bool,
+    ) -> Result<(StepPlan, RigidStepStats), String> {
+        self.advance_frame_internal(clock, elapsed, Some((surfaces, material)), sweeps)
     }
 
     fn advance_frame_internal(
         &mut self,
         clock: &mut FixedClock,
         elapsed: f64,
-        terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
+        surfaces: Option<(RigidStaticSurfaces<'_>, RigidBoxMaterial)>,
         sweeps: bool,
     ) -> Result<(StepPlan, RigidStepStats), String> {
-        if let Some((_, material)) = terrain {
+        if let Some((_, material)) = surfaces {
             material.validate()?;
         }
         let mut next_clock = clock.clone();
@@ -242,7 +302,15 @@ impl SceneRigidBoxes {
         let mut next = self.clone();
         let mut stats = RigidStepStats::default();
         for _ in 0..plan.steps {
-            stats.accumulate(next.step_internal(plan.step_seconds as f32, terrain, sweeps)?);
+            stats.accumulate(match surfaces {
+                Some((surfaces, material)) => next.step_with_static_surfaces(
+                    plan.step_seconds as f32,
+                    surfaces,
+                    material,
+                    sweeps,
+                )?,
+                None => next.step_with_stats(plan.step_seconds as f32)?,
+            });
         }
         *self = next;
         *clock = next_clock;

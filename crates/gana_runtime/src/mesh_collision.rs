@@ -856,6 +856,138 @@ mod tests {
     }
 
     #[test]
+    fn rigid_contact_tracker_reports_mesh_overlap_transitions() {
+        let meshes = MeshCollision::from_scene(&scene(), &[1, 2]).unwrap();
+        let surfaces = crate::RigidStaticSurfaces {
+            terrain: None,
+            meshes: Some(&meshes),
+        };
+        let body = crate::RigidBox::new([0.5, 0.5, 1.9], [0.2; 3], 1., Default::default()).unwrap();
+        let mut world = crate::RigidBoxWorld::default();
+        world.insert(20, body, false, Default::default()).unwrap();
+        let mut tracker = crate::RigidContactTracker::default();
+        assert_eq!(
+            tracker
+                .sample_with_static_surfaces(&world, surfaces)
+                .unwrap(),
+            vec![crate::RigidContactTransition::Began(1, 20)]
+        );
+        assert!(tracker
+            .sample_with_static_surfaces(&world, surfaces)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            tracker
+                .sample_with_static_surfaces(&world, Default::default())
+                .unwrap(),
+            vec![crate::RigidContactTransition::Ended(1, 20)]
+        );
+    }
+
+    #[test]
+    fn rigid_world_sweeps_meshes_alongside_terrain() {
+        let mut scene = scene();
+        let field = gana_core::HeightField::flat(9, 9, 1., 0.).unwrap();
+        let ground = scene
+            .add_asset(MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(gana_core::TerrainAsset {
+            mesh: ground,
+            field,
+        });
+        scene.objects.push(SceneObject {
+            id: 10,
+            parent: None,
+            mesh: Some(ground),
+            material: None,
+            name: "Ground".into(),
+            transform: Transform::default(),
+        });
+        let terrain = crate::TerrainCollision::new(&scene).unwrap();
+        let meshes = MeshCollision::from_scene(&scene, &[1, 2]).unwrap();
+        let surfaces = crate::RigidStaticSurfaces {
+            terrain: Some(&terrain),
+            meshes: Some(&meshes),
+        };
+        let mut body =
+            crate::RigidBox::new([0.5, 1., 0.], [0.2; 3], 1., Default::default()).unwrap();
+        body.set_velocity([0., 0., 1000.]).unwrap();
+        let mut world = crate::RigidBoxWorld::default();
+        world.set_gravity([0.; 3]).unwrap();
+        world.insert(20, body, false, Default::default()).unwrap();
+        let before = world.state_fingerprint();
+        assert!(world
+            .step_with_static_surfaces(
+                0.005,
+                surfaces,
+                crate::RigidBoxMaterial {
+                    friction: f32::NAN,
+                    ..Default::default()
+                },
+                true
+            )
+            .is_err());
+        assert_eq!(world.state_fingerprint(), before);
+        let stats = world
+            .step_with_static_surfaces(0.005, surfaces, Default::default(), true)
+            .unwrap();
+        assert!(stats.mesh_sweep_hits > 0);
+        assert!(stats.terrain_sweeps > 0 && stats.mesh_sweeps > 0);
+        assert!(world.body(20).unwrap().position()[2] < 2.01);
+        assert!(world.body(20).unwrap().velocity()[2] < 1.);
+
+        let mut corner = crate::RigidBoxWorld::default();
+        corner.set_gravity([0.; 3]).unwrap();
+        corner
+            .insert(
+                20,
+                crate::RigidBox::new([0.5, 0.1, 1.95], [0.2; 3], 1., Default::default()).unwrap(),
+                false,
+                Default::default(),
+            )
+            .unwrap();
+        corner
+            .step_with_static_surfaces(0.001, surfaces, Default::default(), false)
+            .unwrap();
+        let position = corner.body(20).unwrap().position();
+        assert!(position[1] > 0.14, "{position:?}");
+        assert!(position[2] < 1.91, "{position:?}");
+
+        scene.objects.push(SceneObject {
+            id: 20,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Body".into(),
+            transform: Transform {
+                position: [0.5, 1., 0.],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(gana_core::BoxCollider {
+            object: 20,
+            half_extents: [0.2; 3],
+            trigger: false,
+            body: Some(Default::default()),
+        });
+        let mut preview = crate::SceneRigidBoxes::from_scene_boxes(&scene).unwrap();
+        preview.set_velocity(20, [0., 0., 1000.]).unwrap();
+        let mut clock = crate::FixedClock::new(120., 4).unwrap();
+        let (plan, stats) = preview
+            .advance_frame_with_static_surfaces(
+                &mut clock,
+                1. / 120.,
+                surfaces,
+                Default::default(),
+                true,
+            )
+            .unwrap();
+        assert_eq!(plan.steps, 1);
+        assert!(stats.mesh_sweep_hits > 0);
+        assert!(preview.world().body(20).unwrap().position()[2] < 2.01);
+    }
+
+    #[test]
     fn sphere_cast_uses_world_radius_on_scaled_mesh_edges() {
         let world = MeshCollision::from_scene(&scene(), &[1, 2]).unwrap();
         let hit = world

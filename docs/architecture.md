@@ -2687,3 +2687,17 @@ are published only after the entire frame succeeds.
 Heightfields and static meshes share oriented rigid-box surface queries.
 Mesh queries traverse the existing local triangle trees and evaluate
 contacts in world space, preserving nonuniform instance scale.
+
+The experimental rigid world can combine static mesh and terrain snapshots.
+The solver chooses the earliest sweep hit across both sources and records
+separate work counters. Scene previews support the same fixed-frame path.
+Surface instances should have distinct object IDs. Rotating bodies still
+use discrete contacts and general convex shapes remain unsupported.
+
+Rigid contact tracking can sample static surfaces with body pairs. Failed
+surface queries preserve the previous sample. Events describe overlap at
+sample times and can miss transient sweep hits.
+
+At multi-surface corners, position correction processes planes in depth
+order and accounts for displacement already applied during the pass.
+The plane approximation is refreshed on the next substep.

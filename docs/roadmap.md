@@ -1009,3 +1009,12 @@ terrain sweep diagnostics. Frame failure preserves the clock and preview.
 
 Static mesh queries support oriented rigid-box contacts and fixed-rotation
 sweeps using the same surface calculations as heightfields.
+
+Rigid-box previews can resolve and sweep against static mesh triangles
+and heightfields together. Fixed-frame statistics distinguish mesh and
+terrain work. Rotational CCD and general rigid shapes remain open.
+
+Rigid contact transitions can include static mesh and terrain overlaps.
+Sampling is atomic on query failure and excludes transient sweep-only hits.
+
+Multi-surface correction handles independent contact planes at corners.

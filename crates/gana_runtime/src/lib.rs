@@ -297,7 +297,7 @@ pub use rigid_box::{
 };
 pub use rigid_box::{
     RigidCollisionFilter, RigidContactTracker, RigidContactTransition, RigidKineticEnergy,
-    RigidStepStats,
+    RigidStaticSurfaces, RigidStepStats,
 };
 pub use rigid_surface::{
     RigidSurfaceContact, RigidSurfaceSweepHit, RigidTerrainContact, RigidTerrainSweepHit,
