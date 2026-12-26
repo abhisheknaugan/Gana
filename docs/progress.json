@@ -1280,6 +1280,11 @@
             "evidence": "crates/gana_assets/tests/asset_inspect_cli.rs#missing_dependency_is_reported_and_fails_without_creating_products"
           },
           {
+            "name": "Audit skinned glTF character nodes without writing",
+            "status": "done",
+            "evidence": "crates/gana_assets/tests/asset_audit_cli.rs#character_audit_checks_each_skinned_node_without_writing"
+          },
+          {
             "name": "Implement, test and document Asset conversion pipeline",
             "status": "todo"
           }

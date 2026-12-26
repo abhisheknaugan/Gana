@@ -104,7 +104,10 @@ pub use cache::{
     import_gltf_cached, import_model_snapshot, import_obj_cached, inspect_gltf_dependencies,
     model_fingerprint, CacheState, CachedImport, DependencyInspection, SourceDependency,
 };
-pub use character::{import_first_gltf_character, import_gltf_character, ImportedCharacter};
+pub use character::{
+    audit_gltf_characters, import_first_gltf_character, import_gltf_character,
+    CharacterImportAudit, CharacterImportSummary, ImportedCharacter,
+};
 pub use compatibility::{inspect_gltf_compatibility, ImportNotice};
 pub use mip_archive::{
     write_texture_mip_archive, ArchiveMipSource, MipArchiveInfo, TextureMipArchive,

@@ -18,6 +18,69 @@ pub struct ImportedCharacter {
     pub morph_animation_indices: Vec<usize>,
 }
 
+/// Read-only summary of one successfully imported skinned node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CharacterImportSummary {
+    pub vertices: usize,
+    pub triangles: usize,
+    pub joints: usize,
+    pub animation_clips: usize,
+    pub morph_targets: usize,
+    pub morph_animations: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CharacterImportAudit {
+    pub node: usize,
+    pub name: Option<String>,
+    pub result: Result<CharacterImportSummary, String>,
+}
+
+/// Validate every skinned mesh node using the character importer. No cache is written.
+/// Document and buffers are loaded once. Individual node failures are retained.
+pub fn audit_gltf_characters(path: &Path) -> Result<Vec<CharacterImportAudit>, String> {
+    let bytes = read_file(path, MAX_FILE)?;
+    let (doc, bin) = source_document(&bytes, path)?;
+    if !optional_array(&doc["extensionsRequired"], "extensionsRequired")?.is_empty() {
+        return Err("Required glTF extensions are not supported".into());
+    }
+    let nodes = optional_array(&doc["nodes"], "nodes")?;
+    let indices: Vec<_> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| !node["mesh"].is_null() && !node["skin"].is_null())
+        .map(|(index, _)| index)
+        .collect();
+    if indices.len() > 128 {
+        return Err("Too many skinned mesh nodes for character audit".into());
+    }
+    if indices.is_empty() {
+        return Ok(Vec::new());
+    }
+    let files = SourceFiles::Live(path.parent().unwrap_or_else(|| Path::new(".")));
+    let buffers = load_buffers(&doc, bin, files)?;
+    Ok(indices
+        .into_iter()
+        .map(|node| {
+            let result = character(&doc, &buffers, node, source_name(path), files).map(|c| {
+                CharacterImportSummary {
+                    vertices: c.mesh.mesh.vertices().len(),
+                    triangles: c.mesh.mesh.triangles().len(),
+                    joints: c.rig.skeleton.joints().len(),
+                    animation_clips: c.rig.clips.len(),
+                    morph_targets: c.morph_targets.len(),
+                    morph_animations: c.morph_animations.len(),
+                }
+            });
+            CharacterImportAudit {
+                node,
+                name: nodes[node]["name"].as_str().map(str::to_owned),
+                result,
+            }
+        })
+        .collect())
+}
+
 fn morph_animations(
     doc: &JsonValue,
     buffers: &[Vec<u8>],
@@ -184,6 +247,12 @@ fn character(
     let node = &doc["nodes"][node_index];
     let skin = number(&node["skin"], "skin index")?;
     let mesh_index = number(&node["mesh"], "mesh index")?;
+    if skin >= array(&doc["skins"], "skins")?.len() {
+        return Err("Skin index out of range".into());
+    }
+    if mesh_index >= array(&doc["meshes"], "meshes")?.len() {
+        return Err("Mesh index out of range".into());
+    }
     let rig = import_rig(doc, buffers, skin)?;
     let mesh = &doc["meshes"][mesh_index];
     let mut weights = Vec::new();

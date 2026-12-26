@@ -2775,3 +2775,19 @@ max_peak_estimated_bytes limits. The verifier compares sampled peaks during
 movement and settling against each limit. Equality passes. The CLI reports
 per-stop violations and exits with status 1 when a limit is exceeded. These
 figures describe tracked resident data and estimates, not process memory.
+
+A local Windows release benchmark stepped a synthetic chain of 64 boxes and
+63 distance joints for 100 ticks with zero gravity. One, four and 16 passes
+took 0.726 ms, 2.126 ms and 7.771 ms respectively on one run. The final summed
+absolute joint errors were 4.1405, 1.9795 and 0.1100 world units. This measures
+this synthetic chain only. Run benchmark_distance_chain_solver_passes with
+--release --ignored --nocapture to repeat it.
+
+The asset audit accepts --characters to validate each skinned glTF or GLB node
+using the character importer. It reports joint, clip and morph counts or a
+node-specific error. It loads document buffers once per source and writes no
+cache. Up to 128 skinned nodes per source are supported by the audit. Static
+import notices still appear for static sources. When the static importer
+rejects a skinned or morph scene, the audit reports the static check as skipped.
+Character validation covers skinned nodes only, so mixed scenes still need
+separate validation of their static nodes.

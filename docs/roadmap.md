@@ -1061,3 +1061,6 @@ cover accuracy and cost.
 
 World traversal routes can enforce peak serialized and estimated resident-byte
 limits. Reports identify each failing stop and metric. Limits are opt-in.
+
+The read-only asset audit can validate skinned glTF and GLB nodes with
+--characters. It reports per-node import failures and rig and morph counts.
