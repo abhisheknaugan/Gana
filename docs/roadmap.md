@@ -997,3 +997,6 @@ General rigid shapes, mesh contacts and continuous collision remain open.
 Opt-in terrain sweeps prevent tested fast translating boxes from tunneling.
 The scene preview supports the same path with a fixed clock. Rotation and
 box-to-box continuous collision remain open.
+
+Rigid-box terrain contacts are reused for unchanged poses and refreshed
+after box-pair position corrections. A regression test covers this path.

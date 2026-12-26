@@ -2667,3 +2667,11 @@ orientation before advancing it. The solver resolves the first surface hit
 and can repeat up to four times per substep. Bodies with angular momentum
 use discrete movement, including after an impact introduces rotation.
 This does not provide rotational CCD or continuous box-to-box contacts.
+
+The rigid-box solver reuses initial terrain contacts when impulses leave
+the pose unchanged. It refreshes queries for bodies moved by box-pair
+position correction. A synthetic release benchmark measures oriented
+terrain contact queries with 256 boxes on a flat heightfield.
+On one Windows release run, 256 queries on a flat 129 by 129 heightfield
+took a median 1.279 ms over 15 iterations. This measures CPU queries only.
+Repeat with cargo test --release -p gana_runtime --lib benchmark_rigid_terrain_contacts -- --ignored --nocapture.

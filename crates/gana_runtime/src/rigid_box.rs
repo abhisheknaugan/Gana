@@ -2508,6 +2508,7 @@ impl RigidBoxWorld {
             }
         }
         // Correct a fraction of the penetration after impulses, with a small slop.
+        let mut moved_by_correction = vec![false; self.bodies.len()];
         for (i, j) in pairs {
             let (left, right) = self.bodies.split_at_mut(j);
             let a = &mut left[i];
@@ -2518,6 +2519,10 @@ impl RigidBoxWorld {
             let ia = if a.fixed { 0. } else { 1. / a.body.mass };
             let ib = if b.fixed { 0. } else { 1. / b.body.mass };
             let correction = 0.5 * (contact.penetration - 0.001).max(0.) / (ia + ib);
+            if correction > 0. {
+                moved_by_correction[i] |= ia > 0.;
+                moved_by_correction[j] |= ib > 0.;
+            }
             a.body.position = add(a.body.position, scale(contact.normal, correction * ia));
             b.body.position = sub(b.body.position, scale(contact.normal, correction * ib));
             if !bounded(a.body.position, 1e6) || !bounded(b.body.position, 1e6) {
@@ -2525,11 +2530,19 @@ impl RigidBoxWorld {
             }
         }
         if let Some((terrain, _)) = terrain {
-            for entry in &mut self.bodies {
+            for (index, entry) in self.bodies.iter_mut().enumerate() {
                 if entry.fixed || !entry.filter.allows(RigidCollisionFilter::default()) {
                     continue;
                 }
-                let contacts = terrain.rigid_box_contacts(&entry.body, Some(entry.id))?;
+                // Impulses do not change poses. Reuse the initial terrain query
+                // unless a box-pair correction moved this body.
+                let refreshed;
+                let contacts = if moved_by_correction[index] {
+                    refreshed = terrain.rigid_box_contacts(&entry.body, Some(entry.id))?;
+                    &refreshed
+                } else {
+                    &terrain_contacts[index]
+                };
                 if let Some(contact) = contacts
                     .iter()
                     .max_by(|a, b| a.penetration.total_cmp(&b.penetration))

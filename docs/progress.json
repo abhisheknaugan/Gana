@@ -3084,6 +3084,11 @@
         "name": "Terrain collision",
         "checks": [
           {
+            "name": "Refresh terrain contacts after rigid box position corrections",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#terrain_contacts_refresh_after_box_pair_position_correction"
+          },
+          {
             "name": "Sweep oriented rigid boxes against terrain triangles",
             "status": "done",
             "evidence": "crates/gana_runtime/src/terrain_collision.rs#rigid_terrain_sweep_handles_rotation_and_initial_motion"

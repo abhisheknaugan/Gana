@@ -942,6 +942,63 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "synthetic CPU benchmark"]
+    fn benchmark_rigid_terrain_contacts() {
+        use std::{hint::black_box, time::Instant};
+        let scene = collision_scene(
+            HeightField::flat(129, 129, 1., 0.).unwrap(),
+            Transform::default(),
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let rotation = gana_core::Rotation::from_scaled_axis([0., 0.2, 0.1]).unwrap();
+        let bodies: Vec<_> = (0..256)
+            .map(|i| {
+                crate::RigidBox::new(
+                    [(i % 16) as f32 * 6. - 45., 0.4, (i / 16) as f32 * 6. - 45.],
+                    [0.5; 3],
+                    1.,
+                    rotation,
+                )
+                .unwrap()
+            })
+            .collect();
+        let mut times = Vec::new();
+        for _ in 0..15 {
+            let start = Instant::now();
+            for body in &bodies {
+                black_box(terrain.rigid_box_contacts(black_box(body), None).unwrap());
+            }
+            times.push(start.elapsed());
+        }
+        times.sort_unstable();
+        eprintln!("256 oriented terrain contact queries median {:?}", times[7]);
+    }
+
+    #[test]
+    fn terrain_contacts_refresh_after_box_pair_position_correction() {
+        let scene = collision_scene(
+            HeightField::flat(9, 9, 1., 0.).unwrap(),
+            Transform::default(),
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let mut world = crate::RigidBoxWorld::default();
+        world.set_gravity([0.; 3]).unwrap();
+        let body =
+            |y| crate::RigidBox::new([0.1, y, 0.2], [0.5; 3], 1., Default::default()).unwrap();
+        world
+            .insert(2, body(0.5), false, Default::default())
+            .unwrap();
+        world
+            .insert(3, body(1.1), true, Default::default())
+            .unwrap();
+        world
+            .step_with_terrain(0.001, &terrain, Default::default())
+            .unwrap();
+        let y = world.body(2).unwrap().position()[1];
+        assert!((0.39..0.42).contains(&y), "{y}");
+    }
+
+    #[test]
     fn terrain_sweeps_prevent_fast_translating_boxes_from_tunneling() {
         let scene = collision_scene(
             HeightField::flat(9, 9, 1., 0.).unwrap(),
