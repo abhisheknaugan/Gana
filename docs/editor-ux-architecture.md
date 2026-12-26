@@ -48,7 +48,7 @@ Scene lighting is scene-wide. Point and spot lights currently have their own sce
 - `editor.rs` owns editing, checkpoints and scene mutation. Collider changes validate the candidate scene before a checkpoint and assignment. Asset metadata is read-only. Instance material edits create an override.
 - `render.rs` draws the same row model used by input. Clipping limits rows to the available panel height. `windows.rs` handles mouse capture, wheel and keyboard input. The detached inspector uses the same geometry contract.
 - `editor_chrome.rs` owns workspace navigation and settings surfaces. `dock.rs` owns panel geometry and persisted layout. Specialized editors reuse the existing scene editing functions.
-- `ui_text.rs` renders bundled Roboto regular and medium through Windows GDI into a bounded texture cache. Text is pixel aligned. Section headings use medium weight, values and labels use regular. The Windows fallback is Arial.
+- `ui_text.rs` renders bundled Inter regular and medium through Windows GDI into a bounded texture cache. Text is pixel aligned and supersampled before upload. Section headings use medium weight, values and labels use regular. The Windows fallback is Arial.
 
 ## Interaction contract
 
@@ -60,9 +60,9 @@ Use compact, content-sized rows, restrained neutral surfaces, no decorative shad
 
 ## Docking direction
 
-The current inspector can float, detach or join the side dock. Workspace panels can float and follow the pointer while dragged. The current layout does not yet support arbitrary split docking or a persistent bottom dock.
+The Scene hierarchy and Details can occupy separate side docks or share a vertically split dock. Details can float, detach or dock in the bottom area. The resizable bottom Library stays outside the viewport and can be hidden. Workspace panels follow the pointer while dragged. Layouts persist locally. The redesigned layout uses a new versioned file so previous layout data remains untouched.
 
-The next docking milestone needs a layout tree with horizontal and vertical splits and tab groups. Reserve left, right and bottom regions before computing the viewport rectangle. Support stacking panels in either side region and resizing each split. Use the bottom region for the asset browser and output tools. A collapsed content drawer can open on demand. Keep the viewport visible and update its projection and picking bounds when the layout changes.
+The next docking milestone needs a general layout tree with horizontal and vertical splits and tab groups. The current layout supports the specific arrangements above, and specialized workspace panels still overlay the viewport. General stacking, arbitrary tabs and insertion previews remain open. Keep the viewport visible and update its projection and picking bounds when the layout changes.
 
 During a drag, render the actual panel at the pointer offset. Show a separate, subtle insertion preview for tab, split or bottom targets. Commit the layout only on release. Escape restores the original layout. Dropping beside an existing panel must preserve both panels. Save and restore the layout with validation and offer Reset Layout. Test resizing, narrow windows and cancellation across all targets.
 

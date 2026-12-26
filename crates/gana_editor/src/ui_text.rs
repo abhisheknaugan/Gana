@@ -1,9 +1,8 @@
 use crate::native::*;
-use std::sync::OnceLock;
-use std::{cell::RefCell, collections::HashMap, ffi::c_void};
+use std::{cell::RefCell, collections::HashMap, ffi::c_void, sync::OnceLock};
 
-const REGULAR: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
-const MEDIUM: &[u8] = include_bytes!("../assets/fonts/Roboto-Medium.ttf");
+const REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+const MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
 static FONT_INSTALLED: OnceLock<bool> = OnceLock::new();
 
 pub fn install_font() -> bool {
@@ -114,12 +113,12 @@ fn rasterize(text: &str, medium: bool) -> Option<(i32, i32, Vec<u8>)> {
         if dc == 0 {
             return None;
         }
-        let face: Vec<u16> = if install_font() { "Roboto" } else { "Arial" }
+        let face: Vec<u16> = (if install_font() { "Inter" } else { "Arial" })
             .encode_utf16()
             .chain(Some(0))
             .collect();
         let font = CreateFontW(
-            -12,
+            -26,
             0,
             0,
             0,
@@ -142,8 +141,8 @@ fn rasterize(text: &str, medium: bool) -> Option<(i32, i32, Vec<u8>)> {
         let mut bounds = Rect {
             left: 0,
             top: 0,
-            right: 4096,
-            bottom: 128,
+            right: 8192,
+            bottom: 256,
         };
         const FORMAT: u32 = 0x20 | 0x800; // single line, literal ampersands
         let measured = DrawTextW(
@@ -153,8 +152,8 @@ fn rasterize(text: &str, medium: bool) -> Option<(i32, i32, Vec<u8>)> {
             &mut bounds,
             FORMAT | 0x400,
         );
-        let width = (bounds.right + 2).clamp(1, 4096);
-        let height = (bounds.bottom + 2).clamp(1, 128);
+        let width = (bounds.right + 4).clamp(2, 8192);
+        let height = (bounds.bottom + 4).clamp(2, 256);
         if measured == 0 {
             SelectObject(dc, old_font);
             DeleteObject(font);
@@ -199,18 +198,32 @@ fn rasterize(text: &str, medium: bool) -> Option<(i32, i32, Vec<u8>)> {
         DrawTextW(dc, text.as_ptr(), text.len() as i32, &mut rect, FORMAT);
         GdiFlush();
         let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), len);
-        let rgba = pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| [255, 255, 255, p[0].max(p[1]).max(p[2])])
-            .collect();
+        // Rasterize at twice the display size and average coverage into device pixels.
+        // Grayscale coverage avoids subpixel color fringes on the OpenGL surface.
+        let out_w = (width + 1) / 2;
+        let out_h = (height + 1) / 2;
+        let mut rgba = Vec::with_capacity((out_w * out_h * 4) as usize);
+        for y in 0..out_h as usize {
+            for x in 0..out_w as usize {
+                let mut alpha = 0u32;
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let (sx, sy) = (x * 2 + dx, y * 2 + dy);
+                        if sx < width as usize && sy < height as usize {
+                            let i = (sy * width as usize + sx) * 4;
+                            alpha += u32::from(pixels[i].max(pixels[i + 1]).max(pixels[i + 2]));
+                        }
+                    }
+                }
+                rgba.extend_from_slice(&[255, 255, 255, ((alpha + 2) / 4) as u8]);
+            }
+        }
         SelectObject(dc, old_bitmap);
         DeleteObject(bitmap);
         SelectObject(dc, old_font);
         DeleteObject(font);
         DeleteDC(dc);
-        Some((width, height, rgba))
+        Some((out_w, out_h, rgba))
     }
 }
 

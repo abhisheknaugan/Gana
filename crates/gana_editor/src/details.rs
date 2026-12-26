@@ -14,10 +14,12 @@ pub enum Section {
     Audio,
     AudioZone,
     Particles,
+    Terrain,
+    Components,
 }
 
 impl Section {
-    fn bit(self) -> u8 {
+    fn bit(self) -> u16 {
         1 << self as u8
     }
 }
@@ -26,7 +28,9 @@ pub struct Details {
     pub query: String,
     pub scroll: usize,
     pub asset: Option<u64>,
-    collapsed: u8,
+    pub asset_mode: bool,
+    pub project_mode: bool,
+    collapsed: u16,
 }
 
 impl Default for Details {
@@ -35,6 +39,8 @@ impl Default for Details {
             query: String::new(),
             scroll: 0,
             asset: None,
+            asset_mode: false,
+            project_mode: false,
             collapsed: Section::Particles.bit(),
         }
     }
@@ -73,6 +79,7 @@ pub enum Action {
     ChooseColor,
     Particles,
     OpenParticles,
+    OpenTerrain,
 }
 
 #[derive(Clone, Debug)]
@@ -92,6 +99,7 @@ pub enum Hit {
 
 pub fn detached_geometry(width: i32, height: i32) -> crate::dock::Geometry {
     crate::dock::Geometry {
+        bottom_height: 0,
         viewport_x: 0,
         viewport_width: 0,
         panel_x: None,
@@ -116,7 +124,9 @@ pub fn content_bounds(g: crate::dock::Geometry, height: i32) -> (i32, i32, i32) 
         };
     let bottom = g
         .floating
-        .map_or(height - crate::editor::BOTTOM, |r| r.y + r.height);
+        .map_or(height - crate::editor::BOTTOM - g.bottom_height, |r| {
+            r.y + r.height
+        });
     (offset, (CONTENT_Y + offset).max(0), bottom)
 }
 
@@ -169,7 +179,7 @@ pub fn rows(e: &Editor) -> Vec<Row> {
         .map_or(e.details.query.as_str(), |v| v.text.as_str())
         .trim()
         .to_lowercase();
-    if e.asset_view && e.project_view {
+    if e.details.project_mode || (e.asset_view && e.project_view) {
         let Some(asset) = e.project_catalog.as_ref().and_then(|c| {
             c.assets.iter().find(|a| {
                 Some(
@@ -204,7 +214,7 @@ pub fn rows(e: &Editor) -> Vec<Row> {
         }));
         return rows;
     }
-    if e.asset_view && !e.project_view {
+    if e.details.asset_mode || (e.asset_view && !e.project_view) {
         if let Some(asset) = e.details.asset.and_then(|id| e.scene.asset(id)) {
             let bounds = asset.mesh.bounds();
             let mut content = vec![
@@ -269,11 +279,33 @@ pub fn rows(e: &Editor) -> Vec<Row> {
             result.extend(filtered);
         }
     };
+    let kind = if o.mesh.is_some_and(|id| e.scene.terrain(id).is_some()) {
+        "Terrain"
+    } else if o.mesh.is_some() {
+        "Mesh instance"
+    } else {
+        "Built-in cube"
+    };
     section(
         Section::Object,
         "Object",
-        vec![Row::Property("Name", o.name.clone(), Field::Name)],
+        vec![
+            Row::Property("Name", o.name.clone(), Field::Name),
+            Row::ReadOnly("Type", kind.into()),
+        ],
     );
+    if let Some(field) = o.mesh.and_then(|id| e.scene.terrain(id)) {
+        let (width, depth, spacing) = field.dimensions();
+        section(
+            Section::Terrain,
+            "Terrain",
+            vec![
+                Row::ReadOnly("Grid", format!("{width} × {depth}")),
+                Row::ReadOnly("Sample spacing", format!("{spacing:.3}")),
+                Row::Action("Open terrain tools", Action::OpenTerrain),
+            ],
+        );
+    }
     let mut transform = Vec::new();
     for (g, (names, values)) in [
         (
@@ -441,12 +473,6 @@ pub fn rows(e: &Editor) -> Vec<Row> {
             Action::AudioSpatial,
         ));
         section(Section::Audio, "Audio", audio);
-    } else {
-        section(
-            Section::Audio,
-            "Audio",
-            vec![Row::Action("Attach audio file", Action::AttachAudio)],
-        );
     }
     let mut zone = Vec::new();
     if let Some(z) = e.selected_zone_index().map(|i| e.scene.audio_zones[i]) {
@@ -466,10 +492,8 @@ pub fn rows(e: &Editor) -> Vec<Row> {
             ));
         }
         zone.push(Row::Action("Remove audio zone", Action::AudioZone));
-    } else {
-        zone.push(Row::Action("Add audio zone", Action::AudioZone));
+        section(Section::AudioZone, "Audio zone", zone);
     }
-    section(Section::AudioZone, "Audio zone", zone);
     let mut particles = Vec::new();
     if let Some(i) = e.selected_particle_index() {
         let emitter = &e.scene.particle_emitters[i];
@@ -480,10 +504,21 @@ pub fn rows(e: &Editor) -> Vec<Row> {
         }
         particles.push(Row::Action("Open particle editor", Action::OpenParticles));
         particles.push(Row::Action("Remove particle emitter", Action::Particles));
-    } else {
-        particles.push(Row::Action("Add particle emitter", Action::Particles));
+        section(Section::Particles, "Particles", particles);
     }
-    section(Section::Particles, "Particles", particles);
+    let mut available = Vec::new();
+    if e.selected_audio_index().is_none() {
+        available.push(Row::Action("Attach audio file", Action::AttachAudio));
+    }
+    if e.selected_zone_index().is_none() {
+        available.push(Row::Action("Add audio zone", Action::AudioZone));
+    }
+    if e.selected_particle_index().is_none() {
+        available.push(Row::Action("Add particle emitter", Action::Particles));
+    }
+    if !available.is_empty() {
+        section(Section::Components, "Add components", available);
+    }
     result
 }
 

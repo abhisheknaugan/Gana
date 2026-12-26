@@ -1449,6 +1449,7 @@ pub enum Field {
     Name,
     AssetSearch,
     DetailsSearch,
+    BrowserSearch,
     Collider(usize),
     Value(usize, usize),
     Material(usize),
@@ -1524,6 +1525,7 @@ pub struct CameraPlayback {
 
 pub struct Editor {
     pub details: crate::details::Details,
+    pub browser: crate::browser::Browser,
     pub workspace: crate::editor_chrome::Workspace,
     pub workspace_section: usize,
     pub workspace_positions: [Option<(i32, i32)>; 7],
@@ -1658,6 +1660,7 @@ impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
             details: Default::default(),
+            browser: Default::default(),
             workspace: Default::default(),
             workspace_section: 0,
             workspace_positions: [
@@ -5517,7 +5520,12 @@ impl Editor {
             self.status = "Hierarchy deleted".into();
         }
     }
-    fn reveal_selection(&mut self) {
+    pub fn reveal_selection(&mut self) {
+        self.details.asset_mode = false;
+        self.details.project_mode = false;
+        self.details.query.clear();
+        self.dock.visible = true;
+        self.dock.inspector_visible = true;
         self.details.scroll = 0;
         if let (Some(i), Ok(order)) = (self.selected, self.scene.hierarchy_order()) {
             if let Some(row) = order.iter().position(|&(index, _)| index == i) {
@@ -5632,6 +5640,14 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if field == Field::BrowserSearch {
+            self.edit = Some(Edit {
+                field,
+                text: self.browser.query.clone(),
+                replace: true,
+            });
+            return;
+        }
         if field == Field::DetailsSearch {
             self.edit = Some(Edit {
                 field,
@@ -6102,6 +6118,7 @@ impl Editor {
                     format!("{:.3}", self.object_material(o).all_factors()[channel])
                 }
                 Field::AssetSearch
+                | Field::BrowserSearch
                 | Field::DetailsSearch
                 | Field::Collider(_)
                 | Field::Lighting(_)
@@ -6455,6 +6472,7 @@ impl Editor {
                     edit.field,
                     Field::Name
                         | Field::AssetSearch
+                        | Field::BrowserSearch
                         | Field::DetailsSearch
                         | Field::UiText
                         | Field::UiLocalizationKey
@@ -6476,6 +6494,11 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if edit.field == Field::BrowserSearch {
+            self.browser.query = edit.text;
+            self.browser.scroll = 0;
+            return;
+        }
         if edit.field == Field::DetailsSearch {
             self.details.query = edit.text;
             self.details.scroll = 0;

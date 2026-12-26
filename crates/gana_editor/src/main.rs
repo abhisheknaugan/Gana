@@ -7,6 +7,8 @@ mod adaptive_resolution;
 #[cfg(windows)]
 mod bloom;
 #[cfg(any(windows, test))]
+mod browser;
+#[cfg(any(windows, test))]
 mod character_preview;
 #[cfg(any(windows, test))]
 mod details;
@@ -56,6 +58,10 @@ mod shader_binary;
 mod shader_cache;
 #[cfg(windows)]
 mod shadows;
+#[cfg(windows)]
+mod sky;
+#[cfg(any(windows, test))]
+mod starter_scene;
 #[cfg(any(windows, test))]
 mod terrain_toolbar;
 #[cfg(any(windows, test))]

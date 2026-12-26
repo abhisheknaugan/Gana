@@ -82,6 +82,7 @@ crates/gana_core/src/world_origin.rs	World / Streaming
 crates/gana_core/src/world_partition.rs	World / Streaming
 crates/gana_editor/src/adaptive_resolution.rs	Editor / Rendering
 crates/gana_editor/src/bloom.rs	Editor / Rendering
+crates/gana_editor/src/browser.rs	Editor / Interface
 crates/gana_editor/src/character_preview.rs	Editor / Animation
 crates/gana_editor/src/details.rs	Editor / Interface
 crates/gana_editor/src/dock.rs	Editor / Interface
@@ -108,6 +109,8 @@ crates/gana_editor/src/scene_reimport.rs	Editor / Content
 crates/gana_editor/src/shader_binary.rs	Editor / Rendering
 crates/gana_editor/src/shader_cache.rs	Editor / Rendering
 crates/gana_editor/src/shadows.rs	Editor / Rendering
+crates/gana_editor/src/sky.rs	Editor / Rendering
+crates/gana_editor/src/starter_scene.rs	Editor / Scene
 crates/gana_editor/src/terrain_toolbar.rs	Editor / Terrain
 crates/gana_editor/src/terrain_viewport.rs	Editor / Terrain
 crates/gana_editor/src/texture_upload.rs	Editor / Rendering
@@ -120,10 +123,10 @@ crates/gana_editor/src/viewport_profile.rs	Editor / Rendering
 crates/gana_editor/src/viewport_stats.rs	Editor / Rendering
 crates/gana_editor/src/visibility.rs	Editor / Rendering
 crates/gana_editor/src/water_refraction.rs	Editor / Rendering
+crates/gana_editor/src/windows.rs	Editor / Scene
 crates/gana_editor/src/windows/audio_output.rs	Editor / Scene
 crates/gana_editor/src/windows/detached.rs	Editor / Scene
 crates/gana_editor/src/windows/mouse_look.rs	Editor / Scene
-crates/gana_editor/src/windows.rs	Editor / Scene
 crates/gana_editor/src/world_preview.rs	Editor / World
 crates/gana_example_plugin/src/lib.rs	Extensions / Plugins
 crates/gana_plugin_api/src/lib.rs	Extensions / Plugins

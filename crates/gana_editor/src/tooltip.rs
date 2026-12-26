@@ -11,63 +11,63 @@ pub struct Tool {
 pub const TOOLS: [Tool; 9] = [
     Tool {
         x: 10,
-        width: 64,
+        width: 30,
         label: "New",
         hint: "New scene  --  Ctrl+N",
         command: Some(Command::New),
     },
     Tool {
-        x: 78,
-        width: 68,
+        x: 42,
+        width: 30,
         label: "Open",
         hint: "Open scene  --  Ctrl+O",
         command: Some(Command::Open),
     },
     Tool {
-        x: 150,
-        width: 62,
+        x: 74,
+        width: 30,
         label: "Save",
         hint: "Save scene  --  Ctrl+S",
         command: Some(Command::Save),
     },
     Tool {
-        x: 224,
+        x: 122,
         width: 66,
         label: "Move",
         hint: "Move selection  --  1",
         command: Some(Command::Move),
     },
     Tool {
-        x: 294,
+        x: 190,
         width: 76,
         label: "Rotate",
         hint: "Rotate selection  --  2",
         command: Some(Command::Rotate),
     },
     Tool {
-        x: 374,
+        x: 268,
         width: 66,
         label: "Scale",
         hint: "Scale selection  --  3",
         command: Some(Command::Scale),
     },
     Tool {
-        x: 444,
+        x: 336,
         width: 64,
         label: "Snap",
         hint: "Toggle snapping  --  G",
         command: Some(Command::ToggleSnap),
     },
     Tool {
-        x: 520,
+        x: 416,
         width: 76,
         label: "Search",
         hint: "Find a command  --  Ctrl+P",
         command: None,
     },
     Tool {
-        x: 600,
-        width: 60,
+        x: 504,
+        width: 64,
         label: "Play",
         hint: "Play the scene on terrain",
         command: Some(Command::PlayScene),
@@ -459,10 +459,11 @@ mod tests {
         hover.reveal(target(12));
         assert_eq!(hover.current().unwrap().text, TOOLS[0].hint);
         assert!(!hover.update(target(20)));
-        assert!(hover.update(target(80)));
+        let open = TOOLS[1].x + 2;
+        assert!(hover.update(target(open)));
         hover.reveal(target(12));
         assert!(hover.current().is_none());
-        hover.reveal(target(80));
+        hover.reveal(target(open));
         assert_eq!(hover.current().unwrap().text, TOOLS[1].hint);
         hover.clear();
         assert!(hover.current().is_none());

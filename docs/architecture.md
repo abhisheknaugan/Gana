@@ -2950,3 +2950,17 @@ contact point solves across body, terrain and mesh contacts. Optional
 --max-candidate-pairs-per-tick and --max-contact-solves-per-tick budgets fail
 when the corresponding peak exceeds the limit. These counters measure solver
 work, not elapsed CPU time.
+
+## Editor workspace and tool library
+
+The Windows editor owns its custom frame, layout, tool library and selection state in
+gana_editor. The default workspace reserves separate regions for the hierarchy,
+viewport, contextual Details and the bottom Library. The Library routes existing
+commands through workflow collections and a searchable advanced catalog. Runtime-only
+capabilities are identified explicitly. This change adds no runtime or core APIs.
+
+The current docking implementation supports side splits, a resizable Library,
+bottom-docked Details and floating or detached inspectors. A general docking tree,
+independent asset editors and live multiplayer diagnostics remain future work.
+The [editor UX architecture](editor-ux-architecture.md) describes the interaction
+contracts and delivery sequence.

@@ -8,6 +8,10 @@ The dashboard percentage is the share of currently listed checks marked verified
 
 ## Current progress
 
+The Windows editor now opens a resizable bottom Library with categorized tool
+collections, contextual asset inspection and a separate Scene and Details layout.
+General split docking and independent asset editors remain on the UI roadmap.
+
 The Windows editor provides contextual, searchable Details sections for object
 transforms, collision, material overrides, audio and particles. Numeric fields
 support horizontal dragging and exact entry. Mesh and project model selection

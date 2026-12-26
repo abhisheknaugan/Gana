@@ -15,6 +15,9 @@ pub enum Action {
     Workspace(Workspace),
     ProjectSettings,
     EditorPreferences,
+    ToggleBrowser,
+    DockInspectorBottom,
+    OpenCreateBrowser,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -80,30 +83,40 @@ pub const MATERIAL_FIELDS: [(usize, i32, &str); 6] = [
     (8, 310, "Blue"),
 ];
 
-pub const WORKSPACES: [(Workspace, &str, i32); 7] = [
-    (Workspace::Scene, "Scene", 56),
-    (Workspace::Materials, "Materials", 80),
-    (Workspace::Lighting, "Lighting", 72),
-    (Workspace::Audio, "Audio", 56),
-    (Workspace::Effects, "Effects", 64),
-    (Workspace::Scripting, "Scripting", 80),
-    (Workspace::Terrain, "Terrain", 66),
-];
-const COMPACT_WORKSPACES: [(Workspace, &str, i32); 7] = [
-    (Workspace::Scene, "Scene", 44),
-    (Workspace::Materials, "Mat", 34),
-    (Workspace::Lighting, "Light", 43),
-    (Workspace::Audio, "Audio", 43),
-    (Workspace::Effects, "FX", 27),
-    (Workspace::Scripting, "Script", 48),
-    (Workspace::Terrain, "Terrain", 54),
-];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderAction {
+    Scene,
+    Grid,
+    Focus,
+}
 
-pub fn workspace_tabs(viewport_width: i32) -> &'static [(Workspace, &'static str, i32)] {
-    if viewport_width < 510 {
-        &COMPACT_WORKSPACES
+pub fn workspace_name(workspace: Workspace) -> &'static str {
+    match workspace {
+        Workspace::Scene => "Viewport",
+        Workspace::Materials => "Materials",
+        Workspace::Lighting => "Lighting",
+        Workspace::Audio => "Audio",
+        Workspace::Effects => "Effects",
+        Workspace::Scripting => "Visual scripting",
+        Workspace::Terrain => "Terrain",
+    }
+}
+
+/// Coordinates are relative to the viewport and shared by drawing and input.
+pub fn header_controls(
+    width: i32,
+    workspace: Workspace,
+) -> Vec<(HeaderAction, &'static str, i32, i32)> {
+    if workspace != Workspace::Scene {
+        return vec![(HeaderAction::Scene, "‹ Scene", 8, 66)];
+    }
+    if width >= 340 {
+        vec![
+            (HeaderAction::Grid, "Grid", width - 120, 50),
+            (HeaderAction::Focus, "Focus", width - 66, 58),
+        ]
     } else {
-        &WORKSPACES
+        Vec::new()
     }
 }
 pub const WORKSPACE_BAR: i32 = 36;
@@ -196,21 +209,21 @@ pub fn align_camera(camera: &mut crate::math::Camera, axis: usize) {
     camera.position = focus - camera.forward() * 5.;
 }
 
-pub fn workspace_at(x: i32, y: i32, viewport_x: i32, viewport_width: i32) -> Option<Workspace> {
+pub fn header_at(
+    x: i32,
+    y: i32,
+    viewport_x: i32,
+    viewport_width: i32,
+    workspace: Workspace,
+) -> Option<HeaderAction> {
     if !(crate::editor::TOP..crate::editor::TOP + WORKSPACE_BAR).contains(&y) {
         return None;
     }
-    let mut left = viewport_x + 8;
-    if x >= viewport_x + viewport_width {
-        return None;
-    }
-    for &(workspace, _, width) in workspace_tabs(viewport_width) {
-        if (left..left + width).contains(&x) {
-            return Some(workspace);
-        }
-        left += width;
-    }
-    None
+    let relative_x = x - viewport_x;
+    header_controls(viewport_width, workspace)
+        .into_iter()
+        .find(|(_, _, left, width)| (*left..*left + *width).contains(&relative_x))
+        .map(|(action, _, _, _)| action)
 }
 
 pub fn workspace_panel(
@@ -338,11 +351,14 @@ pub const MENUS: &[(&str, &[Item])] = &[
     (
         "Add",
         &[
+            Item {
+                label: "Create catalog",
+                action: Action::OpenCreateBrowser,
+            },
             command("Point light", Command::AddPointLight),
             command("Spot light", Command::AddSpotLight),
             command("Terrain", Command::AddTerrain),
             command("Water", Command::AddWater),
-            command("Cube", Command::AddCube),
             command("Scene camera from view", Command::SetSceneCamera),
         ],
     ),
@@ -351,7 +367,11 @@ pub const MENUS: &[(&str, &[Item])] = &[
         &[
             command("Focus selection", Command::Focus),
             command("Toggle viewport grid", Command::ToggleGrid),
-            command("Scene and assets", Command::ToggleScenePanel),
+            command("Scene hierarchy", Command::ToggleScenePanel),
+            Item {
+                label: "Content browser",
+                action: Action::ToggleBrowser,
+            },
             command("Inspector", Command::ToggleInspectorPanel),
             command("Viewport diagnostics", Command::ToggleViewportDiagnostics),
             command("Reset layout", Command::ResetLayout),
@@ -392,6 +412,10 @@ pub const MENUS: &[(&str, &[Item])] = &[
         &[
             command("Dock inspector left", Command::DockInspectorLeft),
             command("Dock inspector right", Command::DockInspectorRight),
+            Item {
+                label: "Dock inspector at bottom",
+                action: Action::DockInspectorBottom,
+            },
             command("Float inspector", Command::FloatInspector),
             command("Detach inspector", Command::DetachInspector),
             command("Join inspector to scene", Command::JoinInspector),
@@ -602,25 +626,31 @@ mod tests {
         assert_eq!(menu_at(10, 0), None);
     }
     #[test]
-    fn workspace_tabs_and_sections_share_hit_geometry() {
+    fn viewport_controls_and_sections_share_hit_geometry() {
         for viewport_width in [320, 510, 1000] {
-            let mut x = 108;
-            for &(workspace, _, width) in workspace_tabs(viewport_width) {
+            for (action, _, left, width) in header_controls(viewport_width, Workspace::Scene) {
                 assert_eq!(
-                    workspace_at(x, crate::editor::TOP + 4, 100, viewport_width),
-                    Some(workspace)
+                    header_at(
+                        100 + left,
+                        crate::editor::TOP + 4,
+                        100,
+                        viewport_width,
+                        Workspace::Scene
+                    ),
+                    Some(action)
                 );
-                x += width;
+                assert!(left >= 0 && left + width <= viewport_width);
             }
-            assert!(x <= 100 + viewport_width);
-        }
-        let mut x = 108;
-        for (workspace, _, width) in WORKSPACES {
             assert_eq!(
-                workspace_at(x, crate::editor::TOP + 4, 100, 1000),
-                Some(workspace)
+                header_at(
+                    109,
+                    crate::editor::TOP + 4,
+                    100,
+                    viewport_width,
+                    Workspace::Terrain
+                ),
+                Some(HeaderAction::Scene)
             );
-            x += width;
         }
         assert_eq!(
             section_at(

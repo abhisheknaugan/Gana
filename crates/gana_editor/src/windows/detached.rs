@@ -327,6 +327,9 @@ unsafe extern "system" fn panel_proc(hwnd: Handle, msg: u32, wp: usize, lp: isiz
                     if (0..width).contains(&x) && (0..330).contains(&y) {
                         let saved = win.editor.dock;
                         win.editor.dock = dock::Dock {
+                            bottom_height: 0,
+                            inspector_bottom: false,
+                            scene_height: 210,
                             side: Side::Right,
                             visible: true,
                             width,

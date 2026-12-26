@@ -74,6 +74,9 @@ struct Window {
     hover: tooltip::Hover,
     dock_drag: Option<Side>,
     dock_resize: Option<(i32, Side)>,
+    bottom_resize: Option<i32>,
+    scene_resize: Option<i32>,
+    inspector_drag: Option<(dock::Dock, i32, i32, i32, i32)>,
     float_drag: Option<((i32, i32), i32, i32)>,
     workspace_drag: Option<WorkspaceDrag>,
     value_drag: Option<ValueDrag>,
@@ -2043,6 +2046,17 @@ fn chrome_action(hwnd: Handle, e: &mut Editor, action: crate::editor_chrome::Act
     match action {
         Action::Command(command) => execute(hwnd, e, command),
         Action::Commands => e.palette = Some(Palette::default()),
+        Action::DockInspectorBottom => e.dock.dock_bottom(),
+        Action::OpenCreateBrowser => {
+            e.dock.bottom_height = e.dock.bottom_height.max(180);
+            e.browser.select_tab(crate::browser::Tab::Create);
+        }
+        Action::ToggleBrowser => {
+            if e.dock.inspector_bottom {
+                e.dock.dock_inspector(Side::Right);
+            }
+            e.dock.bottom_height = if e.dock.bottom_height > 0 { 0 } else { 180 };
+        }
         Action::Workspace(workspace) => open_workspace(e, workspace, 0),
         Action::ProjectSettings => e.settings.page = SettingsPage::Project,
         Action::EditorPreferences => e.settings.page = SettingsPage::Editor,
@@ -2081,7 +2095,30 @@ fn open_workspace(e: &mut Editor, workspace: crate::editor_chrome::Workspace, se
     e.particle_page = None;
     match workspace {
         Workspace::Scene => {}
-        Workspace::Terrain => {}
+        Workspace::Terrain => {
+            let selected_is_terrain = e
+                .selected
+                .and_then(|i| e.scene.objects.get(i))
+                .and_then(|o| o.mesh)
+                .is_some_and(|id| e.scene.terrain(id).is_some());
+            if !selected_is_terrain {
+                let mut terrains = e.scene.objects.iter().enumerate().filter_map(|(i, o)| {
+                    o.mesh
+                        .filter(|&id| e.scene.terrain(id).is_some())
+                        .map(|_| i)
+                });
+                if let Some(index) = terrains.next().filter(|_| terrains.next().is_none()) {
+                    e.selected = Some(index);
+                    e.details.asset_mode = false;
+                    e.details.project_mode = false;
+                    e.details.scroll = 0;
+                    e.details.query.clear();
+                    let dock = e.dock;
+                    e.reveal_selection();
+                    e.dock = dock;
+                }
+            }
+        }
         Workspace::Scripting => {
             e.graph.active = true;
             e.ui.active = false;
@@ -2108,10 +2145,18 @@ fn workspace_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32)
         return false;
     }
     let geometry = e.dock.geometry_in(w, h);
-    if let Some(workspace) =
-        chrome::workspace_at(x, y, geometry.viewport_x, geometry.viewport_width)
-    {
-        open_workspace(e, workspace, 0);
+    if let Some(action) = chrome::header_at(
+        x,
+        y,
+        geometry.viewport_x,
+        geometry.viewport_width,
+        e.workspace,
+    ) {
+        match action {
+            chrome::HeaderAction::Scene => open_workspace(e, Workspace::Scene, 0),
+            chrome::HeaderAction::Grid => execute(hwnd, e, Command::ToggleGrid),
+            chrome::HeaderAction::Focus => execute(hwnd, e, Command::Focus),
+        }
         invalidate(hwnd);
         return true;
     }
@@ -2254,6 +2299,9 @@ fn workspace_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32)
     } else {
         let saved = e.dock;
         e.dock = dock::Dock {
+            bottom_height: 0,
+            inspector_bottom: false,
+            scene_height: 210,
             side: Side::Right,
             visible: true,
             width: panel.width,
@@ -3724,7 +3772,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             e.status = "Inspector detached".into();
         }
         Command::ResetLayout => {
-            e.dock = dock::Dock::default();
+            e.dock = dock::Dock::standard();
             e.status = "Panel layout reset".into();
         }
     }
@@ -3791,6 +3839,7 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
             Action::OpenMaterial => {
                 open_workspace(e, crate::editor_chrome::Workspace::Materials, 0)
             }
+            Action::OpenTerrain => open_workspace(e, crate::editor_chrome::Workspace::Terrain, 0),
             Action::OpenAudio => open_workspace(e, crate::editor_chrome::Workspace::Audio, 0),
             Action::AudioZone => e.edit_audio_zone(None),
         },
@@ -3798,10 +3847,108 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
     }
 }
 
+fn browser_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) -> bool {
+    use crate::browser::{self, Item, Layout};
+    let Some(layout) = Layout::new(w, h, e.dock) else {
+        return false;
+    };
+    if !(layout.top..h - BOTTOM).contains(&y) || x >= e.dock.browser_width(w) {
+        return false;
+    }
+    if e.browser.notice.is_some() {
+        e.browser.notice = None;
+        invalidate(hwnd);
+        return true;
+    }
+    if y < layout.top + 34 {
+        if layout.search_rect().contains(x, y) {
+            e.begin_edit(Field::BrowserSearch);
+        } else if e.browser.category.is_some() && x < layout.width.min(360) {
+            e.commit_edit();
+            e.browser.select_category(None);
+        } else if let Some(tab) = layout.tab_at(x, y) {
+            e.commit_edit();
+            e.browser.select_tab(tab);
+        }
+    } else if layout.search_rect().contains(x, y) {
+        e.begin_edit(Field::BrowserSearch);
+    } else if let Some(index) = layout.hit(x, y) {
+        let item = browser::page(e, e.browser.scroll * layout.columns + index, 1)
+            .0
+            .first()
+            .map(|i| i.0);
+        e.commit_edit();
+        match item {
+            Some(Item::Object(i)) => {
+                open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
+                e.asset_view = false;
+                e.project_view = false;
+                e.selected = Some(i);
+                e.reveal_selection();
+                e.status = "Object selected".into();
+            }
+            Some(Item::Mesh(id)) => {
+                open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
+                e.asset_view = false;
+                e.project_view = false;
+                e.details.asset_mode = true;
+                e.details.project_mode = false;
+                e.details.asset = Some(id);
+                e.details.query.clear();
+                e.details.scroll = 0;
+                e.dock.visible = true;
+                e.dock.inspector_visible = true;
+                e.status = "Mesh asset selected".into();
+            }
+            Some(Item::Project(i)) => {
+                let result = e
+                    .project_catalog
+                    .as_ref()
+                    .ok_or_else(|| "Project catalog unavailable".to_string())
+                    .and_then(|catalog| e.project_registry.focus(catalog, i));
+                match result {
+                    Ok(()) => {
+                        open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
+                        e.asset_view = false;
+                        e.project_view = false;
+                        e.details.project_mode = true;
+                        e.details.asset_mode = false;
+                        e.details.query.clear();
+                        e.details.scroll = 0;
+                        e.dock.visible = true;
+                        e.dock.inspector_visible = true;
+                        e.status = "Project model selected".into();
+                    }
+                    Err(error) => e.status = error,
+                }
+            }
+            Some(Item::Workspace(workspace, section)) => open_workspace(e, workspace, section),
+            Some(Item::Settings(project)) => {
+                e.settings.page = if project {
+                    crate::editor_chrome::SettingsPage::Project
+                } else {
+                    crate::editor_chrome::SettingsPage::Editor
+                }
+            }
+            Some(Item::Commands) => e.palette = Some(Palette::default()),
+            Some(Item::Create(command) | Item::Run(command)) => execute(hwnd, e, command),
+            Some(Item::Category(category)) => e.browser.select_category(Some(category)),
+            Some(Item::AllActions) => {
+                e.browser.all_actions = true;
+                e.browser.scroll = 0;
+            }
+            Some(Item::Unavailable(message)) => e.browser.notice = Some(message),
+            _ => {}
+        }
+    }
+    invalidate(hwnd);
+    true
+}
+
 fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
     let geometry = e.dock.geometry_in(w, h);
     let vw = geometry.panel_x.or(geometry.inspector_x).unwrap_or(w);
-    let vh = (h - TOP - BOTTOM).max(1);
+    let vh = e.dock.viewport_height(h);
     if let Some(palette) = &e.palette {
         let mut layout = PaletteLayout::new(geometry.viewport_width as f32);
         layout.x += geometry.viewport_x as f32;
@@ -3829,7 +3976,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         || (geometry.floating.is_none()
             && split
             && y >= TOP
-            && y < h - BOTTOM
+            && y < h - BOTTOM - e.dock.bottom_pixels(h)
             && geometry
                 .inspector_x
                 .is_some_and(|ix| (ix..ix + geometry.panel_width).contains(&x)));
@@ -3911,7 +4058,8 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             return;
         }
         let py = y as f32;
-        if e.dock.scene_visible && (88. ..256.).contains(&py) {
+        let scene_rows = e.dock.scene_rows(geometry, h);
+        if e.dock.scene_visible && (88. ..88. + scene_rows as f32 * 24.).contains(&py) {
             if e.asset_view && y < 112 {
                 e.begin_edit(Field::AssetSearch);
                 return;
@@ -3953,6 +4101,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 .and_then(|order| order.get(row).copied())
             {
                 e.selected = Some(index);
+                e.reveal_selection();
                 e.details.scroll = 0;
                 e.lighting_view = false;
                 e.material_view = false;
@@ -4479,7 +4628,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     let (w, h) = dimensions(hwnd);
                     if win.editor.ui.active && win.editor.play.is_none() {
                         let width = win.editor.dock.geometry_in(w, h).viewport_width;
-                        if let Err(error) = win.editor.ui.layout_preview(width.max(1) as f32, (h - TOP - BOTTOM).max(1) as f32) {
+                        if let Err(error) = win.editor.ui.layout_preview(width.max(1) as f32, win.editor.dock.viewport_height(h) as f32) {
                             win.editor.status = error;
                         }
                     }
@@ -4489,11 +4638,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         } else {
                             win.editor.dock.geometry_in(w, h).viewport_width
                         };
-                        let height = if win.editor.player_mode { h } else { (h - TOP - BOTTOM).max(1) };
+                        let height = if win.editor.player_mode { h } else { win.editor.dock.viewport_height(h) };
                         if let Err(error) = ui.layout(width.max(1) as f32, height.max(1) as f32) {
                             win.editor.status = error;
                         }
                     }
+                    win.editor.browser.record(&win.editor.status);
                     if let Some(preview) = &mut win.editor.character_preview {
                         preview.view.camera = win.editor.camera;
                         if preview.upload_pending {
@@ -4555,6 +4705,49 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         return;
                     }
                     render::draw(&win.editor, w, h, win.font);
+                    if !win.painted && std::env::args().any(|a| a == "--sky-smoke-test") {
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let height = win.editor.dock.viewport_height(h);
+                        match crate::sky::measure(win.editor.camera, geometry.viewport_width, height, win.editor.scene.lighting) {
+                            Some([min, median, p95]) if glGetError() == 0 => {
+                                println!("Sky shader {}x{} - synchronous min {min:.3} ms, median {median:.3} ms, p95 {p95:.3} ms", geometry.viewport_width, height);
+                            }
+                            _ => win.smoke_error = Some("Procedural sky shader unavailable or failed".into()),
+                        }
+                    }
+                    if !win.painted && std::env::args().any(|a| a == "--editor-layout-smoke-test") {
+                        let e = &mut win.editor;
+                        e.dock = dock::Dock::standard();
+                        e.replace_scene(Scene::default(), None);
+                        e.add_terrain();
+                        e.selected = None;
+                        e.browser.select_tab(crate::browser::Tab::Assets);
+                        let layout = crate::browser::Layout::new(w, h, e.dock).unwrap();
+                        let cell = layout.cell(0);
+                        let selected = browser_click(hwnd, e, cell.x + 8, cell.y + 8, w, h)
+                            && e.selected.is_some()
+                            && crate::details::rows(e).iter().any(|r| matches!(r, crate::details::Row::Section(crate::details::Section::Terrain, ..)));
+                        browser_click(hwnd, e, layout.tab_left() + layout.tab_width() + 4, layout.top + 12, w, h);
+                        browser_click(hwnd, e, cell.x + 8, cell.y + 8, w, h);
+                        let created = e.scene.objects.len() == 2 && e.selected == Some(1)
+                            && crate::details::rows(e).iter().any(|r| matches!(r, crate::details::Row::Section(crate::details::Section::Collision, ..)));
+                        e.dock.dock_bottom();
+                        let g = e.dock.geometry_in(w, h);
+                        let persisted = dock::Dock::decode(&e.dock.encode()) == Some(e.dock);
+                        let bottom = g.floating.is_some_and(|r| r.y == h - BOTTOM - g.bottom_height);
+                        render::draw(e, w, h, win.font);
+                        e.dock = dock::Dock::standard();
+                        e.selected = None;
+                        open_workspace(e, crate::editor_chrome::Workspace::Terrain, 0);
+                        let terrain_open = crate::terrain_toolbar::visible(e);
+                        render::draw(e, w, h, win.font);
+                        open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
+                        let error = glGetError();
+                        println!("Editor layout smoke - terrain {selected}, creation {created}, bottom {bottom}, persistence {persisted}, terrain workspace {terrain_open}, GL {error}");
+                        if !selected || !created || !bottom || !persisted || !terrain_open || error != 0 {
+                            win.smoke_error = Some("Editor layout smoke failed".into());
+                        }
+                    }
                     if !win.painted && std::env::args().any(|a| a == "--runtime-tone-map-smoke-test") {
                         if let Err(error) = unsafe { crate::tone_map_smoke::run(w, h) } {
                             win.smoke_error = Some(error);
@@ -4688,7 +4881,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         win.editor.camera.pitch = direction.1.asin();
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let vw = geometry.viewport_width;
-                        let vh = (h - TOP - BOTTOM).max(1);
+                        let vh = win.editor.dock.viewport_height(h);
                         let mut images = Vec::new();
                         for enabled in [false, true, false] {
                             win.editor.contact_shading = enabled;
@@ -4991,7 +5184,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.cascade_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let vw = geometry.viewport_width;
-                        let vh = (h - TOP - BOTTOM).max(1);
+                        let vh = win.editor.dock.viewport_height(h);
                         let mut shaded = Vec::new();
                         for z in [4., 25., 70.] {
                             let point = V3(-3., 0.01, z);
@@ -5020,7 +5213,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.shadow_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let vw = geometry.viewport_width;
-                        let vh = (h - TOP - BOTTOM).max(1);
+                        let vh = win.editor.dock.viewport_height(h);
                         if let Some((x, y)) =
                             win.editor
                                 .camera
@@ -5088,7 +5281,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.metallic_roughness_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
-                        let height = (h - TOP - BOTTOM).max(1);
+                        let height = win.editor.dock.viewport_height(h);
                         let mut mapped = vec![0u8; width as usize * height as usize * 4];
                         let mut plain = vec![0u8; mapped.len()];
                         glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, mapped.as_mut_ptr().cast());
@@ -5120,7 +5313,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.graph_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
-                        let height = (h - TOP - BOTTOM).max(1);
+                        let height = win.editor.dock.viewport_height(h);
                         let mut canvas = vec![0u8; width as usize * height as usize * 4];
                         let mut scene = vec![0u8; canvas.len()];
                         glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, canvas.as_mut_ptr().cast());
@@ -5139,7 +5332,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.play_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
-                        let height = (h - TOP - BOTTOM).max(1);
+                        let height = win.editor.dock.viewport_height(h);
                         let mut first = vec![0u8; width as usize * height as usize * 4];
                         let mut third = vec![0u8; first.len()];
                         glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, first.as_mut_ptr().cast());
@@ -5158,7 +5351,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.terrain_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
-                        let height = (h - TOP - BOTTOM).max(1);
+                        let height = win.editor.dock.viewport_height(h);
                         win.editor.selected = None;
                         render::draw(&win.editor, w, h, win.font);
                         let mut before = vec![0u8; width as usize * height as usize * 4];
@@ -5214,7 +5407,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.spot_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
-                        let height = (h - TOP - BOTTOM).max(1);
+                        let height = win.editor.dock.viewport_height(h);
                         let mut images = Vec::new();
                         for direction in [[-0.5, -0.6, -0.8], [0.5, 0.6, 0.8]] {
                             win.editor.scene.spot_lights[0].direction = direction;
@@ -5234,7 +5427,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.point_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
-                        let height = (h - TOP - BOTTOM).max(1);
+                        let height = win.editor.dock.viewport_height(h);
                         let mut images = Vec::new();
                         for step in 0..3 {
                             match step {
@@ -5272,7 +5465,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.environment_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
-                        let height = (h - TOP - BOTTOM).max(1);
+                        let height = win.editor.dock.viewport_height(h);
                         let mut samples = Vec::new();
                         for position in [V3(4., 4., 6.), V3(-6., 4., 4.)] {
                             win.editor.camera.position = position;
@@ -5294,7 +5487,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.pbr_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
-                        let height = (h - TOP - BOTTOM).max(1);
+                        let height = win.editor.dock.viewport_height(h);
                         let mut images = Vec::new();
                         for (roughness, metallic) in [(0.12, 0.), (0.9, 0.), (0.12, 1.)] {
                             let material = win.editor.scene.objects[0].material.as_mut().unwrap();
@@ -5563,7 +5756,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.lighting_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let vw = geometry.viewport_width;
-                        let vh = (h - TOP - BOTTOM).max(1);
+                        let vh = win.editor.dock.viewport_height(h);
                         if let Some((x, y)) =
                             win.editor
                                 .camera
@@ -5612,7 +5805,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.buffer_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
-                        let height = (h - TOP - BOTTOM).max(1);
+                        let height = win.editor.dock.viewport_height(h);
                         let mut buffered = vec![0u8; width as usize * height as usize * 4];
                         let mut immediate = vec![0u8; buffered.len()];
                         glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, buffered.as_mut_ptr().cast());
@@ -5630,7 +5823,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if win.uniform_smoke && !win.painted {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
-                        let height = (h - TOP - BOTTOM).max(1);
+                        let height = win.editor.dock.viewport_height(h);
                         let mut cached = vec![0u8; width as usize * height as usize * 4];
                         let mut forced = vec![0u8; cached.len()];
                         let original = win.editor.camera;
@@ -5670,7 +5863,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 geometry.viewport_x,
                                 BOTTOM,
                                 geometry.viewport_width,
-                                (h - TOP - BOTTOM).max(1),
+                                win.editor.dock.viewport_height(h),
                             )
                         };
                         let mut batched = vec![0u8; width as usize * height as usize * 4];
@@ -5773,7 +5966,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.editor.start_cinematic_play();
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let width = geometry.viewport_width;
-                            let height = (h - TOP - BOTTOM).max(1);
+                            let height = win.editor.dock.viewport_height(h);
                             let mut images = Vec::new();
                             for time in [0., 1., 2.] {
                                 if let Some(play) = &mut win.editor.play {
@@ -5807,7 +6000,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.editor.start_cinematic_play();
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let width = geometry.viewport_width;
-                            let height = (h - TOP - BOTTOM).max(1);
+                            let height = win.editor.dock.viewport_height(h);
                             let mut images = Vec::new();
                             for time in [0., 0.5] {
                                 if let Some(play) = &mut win.editor.play {
@@ -5831,7 +6024,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--scene-camera-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let width = geometry.viewport_width;
-                            let height = (h - TOP - BOTTOM).max(1);
+                            let height = win.editor.dock.viewport_height(h);
                             let mut images = Vec::new();
                             let saved = win.editor.scene.scene_camera;
                             let view = win.editor.camera;
@@ -5856,7 +6049,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--render-snapshot-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let selected = win.editor.selected;
                             let mut images = Vec::new();
                             for selection in [selected, None] {
@@ -5973,7 +6166,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--decal-alpha-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let decal = win.editor.scene.objects.pop().unwrap();
                             let mut images = Vec::new();
                             for mode in 0..3 {
@@ -6010,7 +6203,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--decal-smoke-test" || a == "--view-decal-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let decal = win.editor.scene.objects.pop();
                             let mut images = Vec::new();
                             for visible in [false, true] {
@@ -6044,7 +6237,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--water-reflection-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let mut images = Vec::new();
                             for strength in [0., 1.] {
                                 crate::water_refraction::set_reflection_strength(strength);
@@ -6099,7 +6292,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--water-depth-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             crate::water_refraction::set_depth_debug(true);
                             crate::water_refraction::set_distortion_pixels(128.);
                             render::draw(&win.editor, w, h, win.font);
@@ -6117,7 +6310,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--water-refraction-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let mut images = Vec::new();
                             for distortion in [0., 8.] {
                                 crate::water_refraction::set_distortion_pixels(distortion);
@@ -6136,7 +6329,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--water-alpha-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let index = win.editor.scene.objects.len() - 1;
                             let mut images = Vec::new();
                             for alpha in [None, Some(0.), Some(1.)] {
@@ -6168,7 +6361,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--water-play-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let mut images = Vec::new();
                             for _ in 0..2 {
                                 render::draw(&win.editor, w, h, win.font);
@@ -6189,7 +6382,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--water-wave-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let mut images = Vec::new();
                             for _ in 0..2 {
                                 render::draw(&win.editor, w, h, win.font);
@@ -6208,7 +6401,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--particle-sprite-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let original = win.editor.particle_instances.clone();
                             let mut images = Vec::new();
                             for sprite in [gana_core::ParticleSprite::Square, gana_core::ParticleSprite::Soft] {
@@ -6251,7 +6444,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--particle-preview-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let instances = win.editor.particle_instances.clone();
                             let mut images = Vec::new();
                             for visible in [true, false] {
@@ -6272,7 +6465,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--particle-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let mut images = Vec::new();
                             for visible in [true, false] {
                                 if !visible { win.editor.particle_instances.clear(); }
@@ -6297,7 +6490,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         if std::env::args().any(|a| a == "--audio-zone-smoke-test") {
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let zones = win.editor.scene.audio_zones.clone();
                             let mut images = Vec::new();
                             for visible in [true, false] {
@@ -6319,7 +6512,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             let original = win.editor.scene.assets[0].clone();
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let mut images = Vec::new();
                             for mode in 0..4 {
                                 let mut mesh = (*original.mesh).clone();
@@ -6362,7 +6555,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 && !win.editor.scene.objects.is_empty();
                             let geometry = win.editor.dock.geometry_in(w, h);
                             let vw = geometry.viewport_width;
-                            let vh = (h - TOP - BOTTOM).max(1);
+                            let vh = win.editor.dock.viewport_height(h);
                             let mut images = Vec::new();
                             for visible in [true, false] {
                                 let objects = if !visible {
@@ -7288,6 +7481,35 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
                 let g = e.dock.geometry_in(w, h);
+                if let Some(layout) = crate::browser::Layout::new(w, h, e.dock) {
+                    if let Some(index) = layout.hit(x, y) {
+                        let item =
+                            crate::browser::page(e, e.browser.scroll * layout.columns + index, 1)
+                                .0
+                                .first()
+                                .map(|v| v.0);
+                        match item {
+                            Some(crate::browser::Item::Object(i))
+                                if e.scene
+                                    .objects
+                                    .get(i)
+                                    .and_then(|o| o.mesh)
+                                    .is_some_and(|id| e.scene.terrain(id).is_some()) =>
+                            {
+                                e.selected = Some(i);
+                                open_workspace(e, crate::editor_chrome::Workspace::Terrain, 0);
+                            }
+                            Some(
+                                crate::browser::Item::Object(_)
+                                | crate::browser::Item::Mesh(_)
+                                | crate::browser::Item::Project(_),
+                            ) => e.dock.float_inspector(),
+                            _ => {}
+                        }
+                        invalidate(hwnd);
+                        return true;
+                    }
+                }
                 if e.asset_view
                     && (if e.project_view {
                         e.project_registry.focused().is_some()
@@ -7311,6 +7533,39 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
                 if !e.player_mode && e.palette.is_none() && e.parenting.is_none() {
+                    let geometry = e.dock.geometry_in(w, h);
+                    if e.dock.scene_split_at(geometry, x, y) {
+                        win.scene_resize = Some(e.dock.scene_height);
+                        SetCapture(hwnd);
+                        return true;
+                    }
+                    let bottom = e.dock.bottom_pixels(h);
+                    if bottom > 0
+                        && (h - BOTTOM - bottom - 3..=h - BOTTOM - bottom + 3).contains(&y)
+                    {
+                        win.bottom_resize = Some(e.dock.bottom_height);
+                        SetCapture(hwnd);
+                        return true;
+                    }
+                    if browser_click(hwnd, e, x, y, w, h) {
+                        return true;
+                    }
+                    let inspector_header = geometry.inspector_x.is_some_and(|left| {
+                        (left + 8..left + geometry.panel_width - 28).contains(&x)
+                            && (272 + crate::editor::PANEL_SHIFT + geometry.inspector_offset
+                                ..298 + crate::editor::PANEL_SHIFT + geometry.inspector_offset)
+                                .contains(&y)
+                    });
+                    if inspector_header
+                        && (geometry.floating.is_none() || e.dock.inspector_bottom)
+                        && crate::details::active(e)
+                    {
+                        let left = geometry.inspector_x.unwrap();
+                        let top = 264 + geometry.inspector_offset;
+                        win.inspector_drag = Some((e.dock, x, y, x - left, y - top));
+                        SetCapture(hwnd);
+                        return true;
+                    }
                     if let Some(crate::details::Hit::Row(crate::details::Row::Property(
                         _,
                         _,
@@ -7385,7 +7640,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     && geometry.floating.is_none_or(|r| !r.contains(x, y))
                     && (geometry.viewport_x..geometry.viewport_x + geometry.viewport_width)
                         .contains(&x)
-                    && (TOP..h - BOTTOM).contains(&y)
+                    && (TOP..h - BOTTOM - e.dock.bottom_pixels(h)).contains(&y)
                 {
                     e.commit_edit();
                     let point = [(x - geometry.viewport_x) as f32, (y - TOP) as f32];
@@ -7432,7 +7687,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     && e.parenting.is_none()
                     && (geometry.viewport_x..geometry.viewport_x + geometry.viewport_width)
                         .contains(&x)
-                    && (TOP..h - BOTTOM).contains(&y)
+                    && (TOP..h - BOTTOM - e.dock.bottom_pixels(h)).contains(&y)
                 {
                     e.status = e
                         .graph
@@ -7446,12 +7701,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     && x >= geometry.viewport_x
                     && x < geometry.viewport_x + geometry.viewport_width
                     && y >= TOP
-                    && y < h - BOTTOM
+                    && y < h - BOTTOM - e.dock.bottom_pixels(h)
                 {
                     e.add_path_point(
                         ((x - geometry.viewport_x) as f32, (y - TOP) as f32),
                         geometry.viewport_width as f32,
-                        (h - TOP - BOTTOM).max(1) as f32,
+                        e.dock.viewport_height(h) as f32,
                     );
                 } else if e.terrain_brush.is_some()
                     && e.palette.is_none()
@@ -7459,12 +7714,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     && x >= geometry.viewport_x
                     && x < geometry.viewport_x + geometry.viewport_width
                     && y >= TOP
-                    && y < h - BOTTOM
+                    && y < h - BOTTOM - e.dock.bottom_pixels(h)
                 {
                     let changed = e.sculpt_terrain(
                         ((x - geometry.viewport_x) as f32, (y - TOP) as f32),
                         geometry.viewport_width as f32,
-                        (h - TOP - BOTTOM).max(1) as f32,
+                        e.dock.viewport_height(h) as f32,
                         true,
                     );
                     win.terrain_stroke = Some((x, y, Instant::now(), changed));
@@ -7474,6 +7729,32 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             UP => {
+                if let Some((original, sx, sy, _, _)) = win.inspector_drag.take() {
+                    let (x, y) = xy(lp);
+                    if (x - sx).abs() + (y - sy).abs() >= 4 {
+                        let (w, h) = dimensions(hwnd);
+                        if y >= h - BOTTOM - e.dock.bottom_pixels(h).max(32) {
+                            e.dock.dock_bottom();
+                        } else if x < e.dock.width || x >= w - e.dock.width {
+                            e.dock.dock_inspector(dock::side_at(x, w));
+                        }
+                    } else {
+                        e.dock = original;
+                    }
+                    ReleaseCapture();
+                    invalidate(hwnd);
+                    return true;
+                }
+                if win.scene_resize.take().is_some() {
+                    ReleaseCapture();
+                    invalidate(hwnd);
+                    return true;
+                }
+                if win.bottom_resize.take().is_some() {
+                    ReleaseCapture();
+                    invalidate(hwnd);
+                    return true;
+                }
                 if let Some(drag) = win.value_drag.take() {
                     if drag.moved {
                         e.commit_edit();
@@ -7551,6 +7832,28 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             MOVE => {
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
+                if let Some((_, sx, sy, dx, dy)) = win.inspector_drag {
+                    if (x - sx).abs() + (y - sy).abs() >= 4 {
+                        if e.dock.floating.is_none() {
+                            e.dock.float_inspector();
+                        }
+                        e.dock.move_float(x - dx, y - dy, w, h);
+                        invalidate(hwnd);
+                    }
+                    return true;
+                }
+                if win.scene_resize.is_some() {
+                    e.dock.scene_height = (y - 102).clamp(120, 500);
+                    SetCursor(LoadCursorW(0, 32645usize as *const u16));
+                    invalidate(hwnd);
+                    return true;
+                }
+                if win.bottom_resize.is_some() {
+                    e.dock.bottom_height = (h - BOTTOM - y).clamp(74, 500);
+                    SetCursor(LoadCursorW(0, 32645usize as *const u16));
+                    invalidate(hwnd);
+                    return true;
+                }
                 if let Some(drag) = win.value_drag.as_mut() {
                     let pixels = x - drag.start_x;
                     if pixels.abs() >= 3 || drag.moved {
@@ -7654,7 +7957,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     let inside = x >= geometry.viewport_x
                         && x < geometry.viewport_x + geometry.viewport_width
                         && y >= TOP
-                        && y < h - BOTTOM
+                        && y < h - BOTTOM - e.dock.bottom_pixels(h)
                         && !(e.workspace == crate::editor_chrome::Workspace::Terrain
                             && crate::editor_chrome::positioned_panel(
                                 e,
@@ -7667,7 +7970,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         e.terrain_hit(
                             ((x - geometry.viewport_x) as f32, (y - TOP) as f32),
                             geometry.viewport_width as f32,
-                            (h - TOP - BOTTOM).max(1) as f32,
+                            e.dock.viewport_height(h) as f32,
                         )
                     } else {
                         None
@@ -7680,7 +7983,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             let applied = e.sculpt_terrain(
                                 ((x - geometry.viewport_x) as f32, (y - TOP) as f32),
                                 geometry.viewport_width as f32,
-                                (h - TOP - BOTTOM).max(1) as f32,
+                                e.dock.viewport_height(h) as f32,
                                 !changed,
                             );
                             win.terrain_stroke = Some((x, y, Instant::now(), changed || applied));
@@ -7722,6 +8025,15 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 win.terrain_stroke = None;
                 if let Some((original, _, _)) = win.float_drag.take() {
                     e.dock.floating = Some(original);
+                }
+                if let Some((original, ..)) = win.inspector_drag.take() {
+                    e.dock = original;
+                }
+                if let Some(height) = win.scene_resize.take() {
+                    e.dock.scene_height = height;
+                }
+                if let Some(height) = win.bottom_resize.take() {
+                    e.dock.bottom_height = height;
                 }
                 if let Some((width, _)) = win.dock_resize.take() {
                     e.dock.width = width;
@@ -7916,6 +8228,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 ScreenToClient(hwnd, &mut point);
                 let (w, h) = dimensions(hwnd);
                 let geometry = e.dock.geometry_in(w, h);
+                if let Some(layout) = crate::browser::Layout::new(w, h, e.dock).filter(|l| {
+                    point.y >= l.top && point.y < h - BOTTOM && point.x < e.dock.browser_width(w)
+                }) {
+                    let count = crate::browser::page(e, 0, 0).1;
+                    let max = count.div_ceil(layout.columns).saturating_sub(layout.rows);
+                    e.browser.scroll = (e.browser.scroll as i32 - delta.round() as i32)
+                        .clamp(0, max as i32) as usize;
+                    invalidate(hwnd);
+                    return true;
+                }
                 if crate::details::active(e)
                     && geometry
                         .inspector_x
@@ -7949,7 +8271,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         e.asset_scroll = (e.asset_scroll as i32 - delta.round() as i32)
                             .clamp(0, max as i32) as usize;
                     } else {
-                        let max = e.scene.objects.len().saturating_sub(7);
+                        let max = e
+                            .scene
+                            .objects
+                            .len()
+                            .saturating_sub(e.dock.scene_rows(geometry, h).max(1));
                         e.list_scroll = (e.list_scroll as i32 - delta.round() as i32)
                             .clamp(0, max as i32) as usize;
                     }
@@ -8652,6 +8978,8 @@ pub fn run() -> Result<(), String> {
             "Registry smoke test - index, save, load, impact, background indexing and watch passed"
         );
     }
+    let layout_smoke = std::env::args().any(|a| a == "--editor-layout-smoke-test");
+    let sky_smoke = std::env::args().any(|a| a == "--sky-smoke-test");
     let dock_smoke = std::env::args().any(|a| a == "--dock-left-smoke-test");
     let hidden_smoke = std::env::args().any(|a| a == "--panels-hidden-smoke-test");
     let inspector_smoke = std::env::args().any(|a| a == "--inspector-only-smoke-test");
@@ -8664,28 +8992,19 @@ pub fn run() -> Result<(), String> {
         editor.scene = Scene::default();
         editor.selected = None;
         editor.grid_visible = false;
-        editor.scene.lighting.shadows = false;
         editor.scene.lighting.environment = editor.settings.new_scene_environment.lighting();
-        editor.scene.lighting.direction = [-0.5, 0.16, -0.85];
-        editor.terrain_amplitude = 2.;
-        editor.terrain_wavelength = 18.;
-        editor.add_terrain();
-        editor.generate_terrain_hills();
-        if let Some(object) = editor
-            .selected
-            .and_then(|i| editor.scene.objects.get_mut(i))
-        {
-            object.material = Some(gana_core::Material {
-                base_color: [0.20, 0.32, 0.13, 1.],
-                roughness: 0.9,
-                ..Default::default()
-            });
+        editor.scene.lighting.direction = [-0.32, 0.24, -0.93];
+        editor.scene.lighting.ambient = 0.30;
+        editor.scene.lighting.shadows = false;
+        match crate::starter_scene::landscape() {
+            Ok(field) => editor.add_terrain_field(field),
+            Err(error) => editor.status = error,
         }
         let scene = editor.scene.clone();
         editor.replace_scene(scene, None);
-        editor.selected = Some(0);
-        editor.camera.position = V3(12., 6., 16.);
-        let direction = (V3(0., 3., 0.) - editor.camera.position).unit();
+        editor.selected = None;
+        editor.camera.position = V3(30., 12., 45.);
+        let direction = (V3(0., 3., -25.) - editor.camera.position).unit();
         editor.camera.yaw = direction.0.atan2(direction.2);
         editor.camera.pitch = direction.1.asin();
         editor.status = "Ready".into();
@@ -8699,8 +9018,7 @@ pub fn run() -> Result<(), String> {
         if path.exists() {
             editor.dock = dock::load_layout(path);
         } else {
-            editor.dock.side = Side::Left;
-            editor.dock.dock_inspector(Side::Right);
+            editor.dock = dock::Dock::standard();
         }
     }
     if dock_smoke {
@@ -9294,7 +9612,9 @@ pub fn run() -> Result<(), String> {
                 return Err(e);
             }
         };
-        let smoke = contact_smoke
+        let smoke = layout_smoke
+            || sky_smoke
+            || contact_smoke
             || occlusion_smoke
             || viewport_profile
             || instance_bench
@@ -9376,6 +9696,9 @@ pub fn run() -> Result<(), String> {
                 hover: tooltip::Hover::default(),
                 dock_drag: None,
                 dock_resize: None,
+                bottom_resize: None,
+                scene_resize: None,
+                inspector_drag: None,
                 float_drag: None,
                 workspace_drag: None,
                 value_drag: None,
@@ -9435,7 +9758,8 @@ pub fn run() -> Result<(), String> {
                 detached::close(&mut win);
                 wglMakeCurrent(win.dc, win.rc);
                 if let Some(path) = &layout_path {
-                    if let Err(error) = dock::save_layout(path, win.editor.dock) {
+                    let layout = win.editor.workspace_dock.unwrap_or(win.editor.dock);
+                    if let Err(error) = dock::save_layout(path, layout) {
                         eprintln!("Could not save editor layout: {error}");
                     }
                 }

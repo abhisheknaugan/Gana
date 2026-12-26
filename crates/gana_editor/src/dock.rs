@@ -13,6 +13,9 @@ pub enum Side {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dock {
+    pub bottom_height: i32,
+    pub inspector_bottom: bool,
+    pub scene_height: i32,
     pub side: Side,
     pub visible: bool,
     pub width: i32,
@@ -27,6 +30,9 @@ pub struct Dock {
 impl Default for Dock {
     fn default() -> Self {
         Self {
+            bottom_height: 0,
+            inspector_bottom: false,
+            scene_height: 210,
             side: Side::Right,
             visible: true,
             width: PANEL,
@@ -42,6 +48,7 @@ impl Default for Dock {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Geometry {
+    pub bottom_height: i32,
     pub viewport_x: i32,
     pub viewport_width: i32,
     pub panel_x: Option<i32>,
@@ -66,17 +73,113 @@ impl FloatRect {
 }
 
 impl Dock {
+    pub fn browser_width(self, width: i32) -> i32 {
+        if self.inspector_bottom && self.visible && self.inspector_visible {
+            (width - self.width.clamp(PANEL, MAX_PANEL)).max(1)
+        } else {
+            width
+        }
+    }
+
+    pub fn dock_bottom(&mut self) {
+        self.detached = false;
+        self.floating = None;
+        self.inspector_bottom = true;
+        self.visible = true;
+        self.inspector_visible = true;
+        self.bottom_height = self.bottom_height.max(320);
+    }
+
+    pub fn standard() -> Self {
+        Self {
+            side: Side::Left,
+            inspector_side: Some(Side::Right),
+            bottom_height: 204,
+            ..Self::default()
+        }
+    }
+
+    pub fn scene_rows(self, geometry: Geometry, height: i32) -> usize {
+        let shared = geometry.panel_x.is_some()
+            && geometry.panel_x == geometry.inspector_x
+            && geometry.floating.is_none()
+            && self.scene_visible
+            && self.inspector_visible;
+        let bottom = if shared {
+            312 + geometry.inspector_offset
+        } else {
+            height - crate::editor::BOTTOM - geometry.bottom_height
+        };
+        ((bottom - (88 + crate::editor::PANEL_SHIFT)).max(0) / 24) as usize
+    }
+
+    pub fn scene_split_at(self, geometry: Geometry, x: i32, y: i32) -> bool {
+        self.scene_visible
+            && self.inspector_visible
+            && geometry.floating.is_none()
+            && geometry.panel_x.is_some()
+            && geometry.panel_x == geometry.inspector_x
+            && geometry
+                .panel_x
+                .is_some_and(|left| (left..left + geometry.panel_width).contains(&x))
+            && (309 + geometry.inspector_offset..=315 + geometry.inspector_offset).contains(&y)
+    }
+
+    pub fn bottom_pixels(self, height: i32) -> i32 {
+        self.bottom_height.clamp(
+            0,
+            (height - crate::editor::TOP - crate::editor::BOTTOM - 180).max(0),
+        )
+    }
+
+    pub fn viewport_height(self, height: i32) -> i32 {
+        (height - crate::editor::TOP - crate::editor::BOTTOM - self.bottom_pixels(height)).max(1)
+    }
+
     pub fn geometry_in(self, width: i32, height: i32) -> Geometry {
+        let bottom_height = self.bottom_pixels(height);
+        if self.inspector_bottom
+            && self.visible
+            && self.inspector_visible
+            && !self.detached
+            && bottom_height >= 74
+        {
+            let mut background = self;
+            background.inspector_visible = false;
+            let mut g = background.geometry(width);
+            let panel_width = if g.panel_x.is_some() {
+                g.panel_width
+            } else {
+                self.width.clamp(PANEL, MAX_PANEL).min(width.max(1))
+            };
+            let rect = FloatRect {
+                x: width - panel_width,
+                y: height - crate::editor::BOTTOM - bottom_height,
+                width: panel_width,
+                height: bottom_height,
+            };
+            g.bottom_height = bottom_height;
+            g.panel_width = panel_width;
+            g.inspector_x = Some(rect.x);
+            g.inspector_offset = rect.y - 264;
+            g.floating = Some(rect);
+            return g;
+        }
+        let height = height - bottom_height;
         if self.detached {
             let mut background = self;
             background.inspector_visible = false;
-            return background.geometry(width);
+            let mut geometry = background.geometry(width);
+            geometry.bottom_height = bottom_height;
+            return geometry;
         }
         let Some((x, y)) = self
             .floating
             .filter(|_| self.visible && self.inspector_visible)
         else {
-            return self.geometry(width);
+            let mut geometry = self.geometry(width);
+            geometry.bottom_height = bottom_height;
+            return geometry;
         };
         let mut background = self;
         background.inspector_visible = false;
@@ -102,10 +205,12 @@ impl Dock {
         g.inspector_x = Some(fx);
         g.inspector_offset = fy - 264;
         g.floating = Some(rect);
+        g.bottom_height = bottom_height;
         g
     }
 
     pub fn detach_inspector(&mut self) {
+        self.inspector_bottom = false;
         self.detached = true;
         self.floating = None;
         self.visible = true;
@@ -113,6 +218,7 @@ impl Dock {
     }
 
     pub fn float_inspector(&mut self) {
+        self.inspector_bottom = false;
         self.detached = false;
         self.floating.get_or_insert((300, 90));
         self.visible = true;
@@ -129,6 +235,7 @@ impl Dock {
     pub fn geometry(self, width: i32) -> Geometry {
         let width = width.max(1);
         let empty = Geometry {
+            bottom_height: 0,
             viewport_x: 0,
             viewport_width: width,
             panel_x: None,
@@ -169,6 +276,7 @@ impl Dock {
         };
         let panel_x = position(primary_side);
         Geometry {
+            bottom_height: 0,
             viewport_x: left,
             viewport_width: width - count * panel_width,
             panel_x: Some(panel_x),
@@ -182,12 +290,13 @@ impl Dock {
             inspector_offset: if split || !self.scene_visible {
                 -210
             } else {
-                0
+                self.scene_height.clamp(120, 500) - 210
             },
         }
     }
 
     pub fn dock_inspector(&mut self, side: Side) {
+        self.inspector_bottom = false;
         self.detached = false;
         self.floating = None;
         self.inspector_side = (side != self.side).then_some(side);
@@ -196,6 +305,7 @@ impl Dock {
     }
 
     pub fn join_inspector(&mut self) {
+        self.inspector_bottom = false;
         self.detached = false;
         self.floating = None;
         self.inspector_side = None;
@@ -269,11 +379,11 @@ impl Dock {
             Side::Right => "right",
         };
         format!(
-            "version=5\nside={side}\nvisible={}\nwidth={}\nscene={}\ninspector={}\ninspector_side={}\nfloat={}\ndetached={}\nbounds={}\n",
+            "version=7\nside={side}\nvisible={}\nwidth={}\nscene={}\ninspector={}\ninspector_side={}\nfloat={}\ndetached={}\nbounds={}\nbottom_height={}\nscene_height={}\ninspector_bottom={}\n",
             self.visible, self.width, self.scene_visible, self.inspector_visible,
             match self.inspector_side { None => "shared", Some(Side::Left) => "left", Some(Side::Right) => "right" },
             self.floating.map_or_else(|| "none".to_string(), |(x,y)| format!("{x},{y}")), self.detached,
-            self.native_bounds.map_or_else(|| "none".to_string(), |(x,y,w,h)| format!("{x},{y},{w},{h}"))
+            self.native_bounds.map_or_else(|| "none".to_string(), |(x,y,w,h)| format!("{x},{y},{w},{h}")), self.bottom_height, self.scene_height, self.inspector_bottom
         )
     }
 
@@ -288,6 +398,9 @@ impl Dock {
         let mut floating = None;
         let mut detached = None;
         let mut bounds = None;
+        let mut bottom_height = None;
+        let mut scene_height = None;
+        let mut inspector_bottom = None;
         for line in text.lines() {
             let (key, value) = line.split_once('=')?;
             match key {
@@ -303,6 +416,15 @@ impl Dock {
                 "width" if width.is_none() => width = Some(value.parse::<i32>().ok()?),
                 "scene" if scene.is_none() => scene = Some(value.parse::<bool>().ok()?),
                 "inspector" if inspector.is_none() => inspector = Some(value.parse::<bool>().ok()?),
+                "inspector_bottom" if inspector_bottom.is_none() => {
+                    inspector_bottom = Some(value.parse::<bool>().ok()?)
+                }
+                "bottom_height" if bottom_height.is_none() => {
+                    bottom_height = Some(value.parse::<i32>().ok()?)
+                }
+                "scene_height" if scene_height.is_none() => {
+                    scene_height = Some(value.parse::<i32>().ok()?)
+                }
                 "bounds" if bounds.is_none() => {
                     bounds = Some(if value == "none" {
                         None
@@ -360,27 +482,51 @@ impl Dock {
             "2" if inspector_side.is_none() && floating.is_none() => (scene?, inspector?),
             "3" if floating.is_none() => (scene?, inspector?),
             "4" if detached.is_none() => (scene?, inspector?),
-            "5" => (scene?, inspector?),
+            "5" | "6" | "7" => (scene?, inspector?),
             _ => return None,
         };
         let width = width?;
+        let (bottom_height, scene_height) = if matches!(version?, "6" | "7") {
+            let (b, s) = (bottom_height?, scene_height?);
+            if !(0..=500).contains(&b) || !(120..=500).contains(&s) {
+                return None;
+            }
+            (b, s)
+        } else {
+            (180, 210)
+        };
         if !(PANEL..=MAX_PANEL).contains(&width) {
             return None;
         }
         Some(Self {
+            bottom_height,
+            inspector_bottom: if version? == "7" {
+                inspector_bottom?
+            } else {
+                false
+            },
+            scene_height,
             side: side?,
             visible: visible?,
             width,
             scene_visible,
             inspector_visible,
-            native_bounds: if version? == "5" { bounds? } else { None },
-            detached: if version? == "5" { detached? } else { false },
-            floating: if matches!(version?, "4" | "5") {
+            native_bounds: if matches!(version?, "5" | "6" | "7") {
+                bounds?
+            } else {
+                None
+            },
+            detached: if matches!(version?, "5" | "6" | "7") {
+                detached?
+            } else {
+                false
+            },
+            floating: if matches!(version?, "4" | "5" | "6" | "7") {
                 floating?
             } else {
                 None
             },
-            inspector_side: if matches!(version?, "3" | "4" | "5") {
+            inspector_side: if matches!(version?, "3" | "4" | "5" | "6" | "7") {
                 inspector_side?
             } else {
                 None
@@ -391,7 +537,7 @@ impl Dock {
 
 pub fn layout_path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
-        .map(|p| PathBuf::from(p).join("Gana").join("editor-layout-v2.txt"))
+        .map(|p| PathBuf::from(p).join("Gana").join("editor-layout-v4.txt"))
 }
 
 pub fn load_layout(path: &Path) -> Dock {
@@ -452,11 +598,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bottom_inspector_reserves_space_and_round_trips() {
+        let mut dock = Dock::standard();
+        let original = dock.geometry_in(1200, 800);
+        assert_eq!(original.bottom_height, 204);
+        assert_eq!(dock.viewport_height(800), 468);
+        dock.dock_bottom();
+        let geometry = dock.geometry_in(1200, 800);
+        let rect = geometry.floating.unwrap();
+        assert_eq!(rect.y, 800 - crate::editor::BOTTOM - 320);
+        assert_eq!(rect.x, dock.browser_width(1200));
+        assert_eq!(Dock::decode(&dock.encode()), Some(dock));
+        dock.float_inspector();
+        assert!(!dock.inspector_bottom);
+        dock.dock_inspector(Side::Left);
+        assert!(!dock.inspector_bottom);
+    }
+
+    #[test]
+    fn shared_scene_split_resizes_without_consuming_viewport() {
+        let dock = Dock {
+            bottom_height: 180,
+            scene_height: 300,
+            ..Default::default()
+        };
+        let geometry = dock.geometry_in(1000, 800);
+        assert!(dock.scene_split_at(geometry, 850, 402));
+        assert_eq!(geometry.inspector_offset, 90);
+        assert_eq!(dock.viewport_height(800), 492);
+        assert!(dock.scene_rows(geometry, 800) > 7);
+    }
+
+    #[test]
     fn layouts_partition_the_window() {
         let mut dock = Dock::default();
         assert_eq!(
             dock.geometry(1000),
             Geometry {
+                bottom_height: 0,
                 viewport_x: 0,
                 viewport_width: 740,
                 panel_x: Some(740),
@@ -471,6 +650,7 @@ mod tests {
         assert_eq!(
             dock.geometry(1000),
             Geometry {
+                bottom_height: 0,
                 viewport_x: 400,
                 viewport_width: 600,
                 panel_x: Some(0),
@@ -586,6 +766,9 @@ mod tests {
     #[test]
     fn layout_round_trips_and_rejects_invalid_settings() {
         let dock = Dock {
+            bottom_height: 180,
+            inspector_bottom: false,
+            scene_height: 210,
             side: Side::Left,
             visible: false,
             width: 410,
