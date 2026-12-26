@@ -4016,6 +4016,11 @@
             "evidence": "crates/gana_runtime/tests/authored_box_limits.rs#authored_limits_load_into_play_sessions"
           },
           {
+            "name": "Tune rigid distance limit passes for chains",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#rigid_distance_limit_passes_reduce_chain_error"
+          },
+          {
             "name": "Constrain dynamic box distance to an interval",
             "status": "done",
             "evidence": "crates/gana_runtime/src/dynamics.rs#distance_limits_allow_free_motion_and_resist_only_outward_speed"

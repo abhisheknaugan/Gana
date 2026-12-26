@@ -93,6 +93,11 @@ impl SceneRigidBoxes {
         &self.world
     }
 
+    /// Tune center-limit projection accuracy for this preview.
+    pub fn set_distance_limit_iterations(&mut self, iterations: usize) -> Result<(), String> {
+        self.world.set_distance_limit_iterations(iterations)
+    }
+
     /// Shift the preview and its interpolation history into a new origin frame.
     /// The authoring scene is unchanged.
     pub fn shift_origin(&mut self, delta: [f32; 3]) -> Result<(), String> {

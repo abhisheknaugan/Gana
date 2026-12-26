@@ -1835,6 +1835,7 @@ pub struct RigidBoxWorld {
     bodies: Vec<WorldBody>,
     gravity: V,
     distance_limits: BTreeMap<(u64, u64), crate::DistanceLimitJoint>,
+    distance_limit_iterations: usize,
 }
 
 impl Default for RigidBoxWorld {
@@ -1843,6 +1844,7 @@ impl Default for RigidBoxWorld {
             bodies: Vec::new(),
             gravity: [0., -9.81, 0.],
             distance_limits: BTreeMap::new(),
+            distance_limit_iterations: 4,
         }
     }
 }
@@ -1889,6 +1891,10 @@ impl RigidBoxWorld {
         }
         if !self.distance_limits.is_empty() {
             bytes(&mut hash, b"rigid-distance-limits-v1");
+            bytes(
+                &mut hash,
+                &(self.distance_limit_iterations as u64).to_le_bytes(),
+            );
             for joint in self.distance_limits.values() {
                 bytes(&mut hash, &joint.a.to_le_bytes());
                 bytes(&mut hash, &joint.b.to_le_bytes());
@@ -2000,6 +2006,19 @@ impl RigidBoxWorld {
 
     pub fn remove_distance_limit(&mut self, a: u64, b: u64) -> Option<crate::DistanceLimitJoint> {
         self.distance_limits.remove(&(a.min(b), a.max(b)))
+    }
+
+    /// Set the number of center-limit projection passes per substep.
+    pub fn set_distance_limit_iterations(&mut self, iterations: usize) -> Result<(), String> {
+        if !(1..=32).contains(&iterations) {
+            return Err("Invalid rigid distance limit iterations".into());
+        }
+        self.distance_limit_iterations = iterations;
+        Ok(())
+    }
+
+    pub fn distance_limit_iterations(&self) -> usize {
+        self.distance_limit_iterations
     }
 
     pub fn distance_limit_diagnostics(&self) -> Vec<crate::DistanceLimitDiagnostic> {
@@ -2846,7 +2865,7 @@ impl RigidBoxWorld {
         let mut moved_by_correction = vec![false; self.bodies.len()];
         // Limits act at the centers, so they do not add angular impulses.
         // Project before contact correction and refresh affected surface queries.
-        for _ in 0..4 {
+        for _ in 0..self.distance_limit_iterations {
             for joint in self.distance_limits.values() {
                 let i = self
                     .bodies
@@ -2895,7 +2914,12 @@ impl RigidBoxWorld {
                 }
             }
         }
-        for (i, j) in self.candidates() {
+        let correction_pairs = if moved_by_correction.iter().any(|&moved| moved) {
+            self.candidates()
+        } else {
+            pairs
+        };
+        for (i, j) in correction_pairs {
             let (left, right) = self.bodies.split_at_mut(j);
             let a = &mut left[i];
             let b = &mut right[0];
@@ -3108,6 +3132,90 @@ mod tests {
         assert!((limit.current_distance - 1.).abs() < 1e-5);
         for id in [1, 2] {
             assert_eq!(world.body(id).unwrap().angular_momentum(), [0.; 3]);
+        }
+    }
+
+    #[test]
+    fn rigid_distance_limit_passes_reduce_chain_error() {
+        let error = |passes| {
+            let mut world = RigidBoxWorld::default();
+            world.set_gravity([0.; 3]).unwrap();
+            assert_eq!(world.distance_limit_iterations(), 4);
+            assert!(world.set_distance_limit_iterations(0).is_err());
+            assert!(world.set_distance_limit_iterations(33).is_err());
+            world.set_distance_limit_iterations(passes).unwrap();
+            for id in 1..=8 {
+                let body =
+                    RigidBox::new([id as f32 * 2.2, 0., 0.], [0.1; 3], 1., Rotation::default())
+                        .unwrap();
+                world
+                    .insert(id, body, false, RigidBoxMaterial::default())
+                    .unwrap();
+            }
+            for id in 1..8 {
+                world
+                    .add_distance_limit(crate::DistanceLimitJoint {
+                        a: id,
+                        b: id + 1,
+                        min_distance: 1.9,
+                        max_distance: 2.1,
+                    })
+                    .unwrap();
+            }
+            world.step(1. / 120.).unwrap();
+            world
+                .distance_limit_diagnostics()
+                .iter()
+                .map(|d| d.error.abs())
+                .sum::<f32>()
+        };
+        let low = error(1);
+        let high = error(16);
+        assert!(high < low * 0.1, "low={low}, high={high}");
+    }
+
+    #[test]
+    #[ignore = "synthetic rigid limit cost benchmark, run in release with --ignored --nocapture"]
+    fn benchmark_rigid_distance_limits() {
+        for passes in [0, 4, 16] {
+            let constrained = passes != 0;
+            let mut world = RigidBoxWorld::default();
+            world.set_gravity([0.; 3]).unwrap();
+            if constrained {
+                world.set_distance_limit_iterations(passes).unwrap();
+            }
+            for id in 1..=64 {
+                let body =
+                    RigidBox::new([id as f32 * 2.2, 0., 0.], [0.1; 3], 1., Rotation::default())
+                        .unwrap();
+                world
+                    .insert(id, body, false, RigidBoxMaterial::default())
+                    .unwrap();
+            }
+            if constrained {
+                for id in 1..64 {
+                    world
+                        .add_distance_limit(crate::DistanceLimitJoint {
+                            a: id,
+                            b: id + 1,
+                            min_distance: 1.9,
+                            max_distance: 2.1,
+                        })
+                        .unwrap();
+                }
+            }
+            let start = std::time::Instant::now();
+            let mut stats = RigidStepStats::default();
+            for _ in 0..120 {
+                stats.accumulate(world.step_with_stats(1. / 60.).unwrap());
+            }
+            let elapsed = start.elapsed();
+            let error = world
+                .distance_limit_diagnostics()
+                .iter()
+                .map(|d| d.error.abs())
+                .fold(0., f32::max);
+            std::eprintln!("passes={passes} bodies=64 ticks=120 elapsed={elapsed:?} solves={} max_final_error={error}", stats.distance_limit_solves);
         }
     }
 
