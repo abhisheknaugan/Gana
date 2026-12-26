@@ -24,6 +24,27 @@ pub struct ClusterLightRecord {
     pub cone_cosines: [f32; 4],
 }
 
+fn point_record(p: PointLight) -> ClusterLightRecord {
+    ClusterLightRecord {
+        position_radius: [p.position[0], p.position[1], p.position[2], p.radius],
+        color_intensity: [p.color[0], p.color[1], p.color[2], p.intensity],
+        ..Default::default()
+    }
+}
+
+fn spot_record(s: SpotLight) -> ClusterLightRecord {
+    ClusterLightRecord {
+        direction: [s.direction[0], s.direction[1], s.direction[2], 0.],
+        cone_cosines: [
+            s.inner_angle.to_radians().cos(),
+            s.outer_angle.to_radians().cos(),
+            0.,
+            0.,
+        ],
+        ..point_record(s.point)
+    }
+}
+
 /// A matched grid and light table. Encoded indices address the corresponding
 /// point or spot table. Rebuild together when light positions or ordering change.
 #[derive(Debug)]
@@ -61,31 +82,40 @@ impl ClusteredLightFrame {
         spots: &[SpotLight],
     ) -> Result<Self, String> {
         let grid = LightClusters::build(origin, cell_size, dimensions, points, spots)?;
-        let record = |p: PointLight| ClusterLightRecord {
-            position_radius: [p.position[0], p.position[1], p.position[2], p.radius],
-            color_intensity: [p.color[0], p.color[1], p.color[2], p.intensity],
-            ..Default::default()
-        };
-        let points = points.iter().copied().map(record).collect();
-        let spots = spots
-            .iter()
-            .map(|s| ClusterLightRecord {
-                direction: [s.direction[0], s.direction[1], s.direction[2], 0.],
-                cone_cosines: [
-                    s.inner_angle.to_radians().cos(),
-                    s.outer_angle.to_radians().cos(),
-                    0.,
-                    0.,
-                ],
-                ..record(s.point)
-            })
-            .collect();
+        let points = points.iter().copied().map(point_record).collect();
+        let spots = spots.iter().copied().map(spot_record).collect();
         Ok(Self {
             layout: grid.layout(),
             clusters: grid.pack(),
             points,
             spots,
         })
+    }
+
+    /// The caller must verify that light geometry and active status are unchanged.
+    pub(crate) fn refresh_records(
+        &mut self,
+        points: &[PointLight],
+        spots: &[SpotLight],
+    ) -> Result<(), String> {
+        if points.len() != self.points.len() || spots.len() != self.spots.len() {
+            return Err("Light table sizes changed".into());
+        }
+        for p in points {
+            p.validate()?;
+        }
+        for s in spots {
+            s.validate()?;
+        }
+        self.points
+            .iter_mut()
+            .zip(points)
+            .for_each(|(out, p)| *out = point_record(*p));
+        self.spots
+            .iter_mut()
+            .zip(spots)
+            .for_each(|(out, s)| *out = spot_record(*s));
+        Ok(())
     }
 
     pub fn layout(&self) -> LightGridLayout {
@@ -589,5 +619,26 @@ mod tests {
         assert!(LightGridLayout::around([0.; 3], 1., [0, 1, 1]).is_err());
         assert!(LightGridLayout::around([0.; 3], 1., [usize::MAX, 2, 2]).is_err());
         assert!(LightGridLayout::around([100_000_000.; 3], 0.01, [2; 3]).is_err());
+    }
+
+    #[test]
+    fn refresh_records_validates_before_changing_any_table() {
+        let point = PointLight::default();
+        let spot = SpotLight::default();
+        let mut frame = ClusteredLightFrame::build([0.; 3], 1., [2; 3], &[point], &[spot]).unwrap();
+        let before = frame.points()[0];
+        let brighter = PointLight {
+            intensity: 30.,
+            ..point
+        };
+        let invalid = SpotLight {
+            outer_angle: 0.,
+            ..spot
+        };
+        assert!(frame.refresh_records(&[brighter], &[invalid]).is_err());
+        assert_eq!(frame.points()[0], before);
+        frame.refresh_records(&[brighter], &[spot]).unwrap();
+        assert_eq!(frame.points()[0].color_intensity[3], 30.);
+        assert!(frame.refresh_records(&[], &[spot]).is_err());
     }
 }

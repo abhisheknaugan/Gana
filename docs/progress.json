@@ -1624,6 +1624,21 @@
         "name": "Preview local light selection",
         "checks": [
           {
+            "name": "Reuse camera light grids and update shading records independently",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_camera_clusters.rs#same_geometry"
+          },
+          {
+            "name": "Verify camera light preparation on GPU",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#clustered_light_smoke"
+          },
+          {
+            "name": "Validate light record updates before mutation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/light_clusters.rs#refresh_records_validates_before_changing_any_table"
+          },
+          {
             "name": "Snap camera light grids to stable cell boundaries",
             "status": "done",
             "evidence": "crates/gana_runtime/src/light_clusters.rs#camera_grid_moves_only_when_crossing_cell_boundaries"

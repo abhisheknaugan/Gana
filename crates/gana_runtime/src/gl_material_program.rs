@@ -117,6 +117,7 @@ pub struct GlMaterialProgram {
     uniforms: BTreeMap<&'static str, i32>,
     frame_ready: std::cell::Cell<bool>,
     clustered: Option<crate::GlClusteredLights>,
+    camera_clusters: Option<crate::gl_camera_clusters::CameraClusters>,
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -192,6 +193,7 @@ impl GlMaterialProgram {
             uniforms,
             frame_ready: std::cell::Cell::new(false),
             clustered: None,
+            camera_clusters: None,
             _thread: PhantomData,
         };
         unsafe {
@@ -241,7 +243,39 @@ impl GlMaterialProgram {
     /// Rebind the frame after replacing the snapshot.
     pub fn set_clustered_lights(&mut self, lights: Option<crate::GlClusteredLights>) {
         self.frame_ready.set(false);
+        self.camera_clusters = None;
         self.clustered = lights;
+    }
+
+    /// Enable explicit camera-grid preparation before rendering.
+    /// # Safety
+    /// The API must belong to this program's current OpenGL context and remain
+    /// valid through the program's destruction.
+    pub unsafe fn enable_camera_clusters(
+        &mut self,
+        api: crate::GlClusterApi,
+        config: crate::GlCameraClusterConfig,
+    ) -> Result<(), String> {
+        let state = crate::gl_camera_clusters::CameraClusters::new(api, config)?;
+        self.frame_ready.set(false);
+        self.clustered = None;
+        self.camera_clusters = Some(state);
+        Ok(())
+    }
+
+    /// Prepare or reuse the camera grid. Call before binding each frame.
+    /// On failure the previous clustered snapshot is discarded.
+    pub fn prepare_camera_clusters(
+        &mut self,
+        camera: [f32; 3],
+        points: &[gana_core::PointLight],
+        spots: &[gana_core::SpotLight],
+    ) -> Result<crate::GlCameraClusterStats, String> {
+        self.frame_ready.set(false);
+        self.camera_clusters
+            .as_mut()
+            .ok_or("Camera clustering is not enabled")?
+            .prepare(&mut self.clustered, camera, points, spots)
     }
 
     /// Update the installed snapshot without reallocating its GPU buffers.
@@ -251,6 +285,9 @@ impl GlMaterialProgram {
         frame: &crate::ClusteredLightFrame,
     ) -> Result<(), String> {
         self.frame_ready.set(false);
+        if self.camera_clusters.is_some() {
+            return Err("Use prepare_camera_clusters for camera-managed lights".into());
+        }
         self.clustered
             .as_mut()
             .ok_or("No clustered light snapshot installed")?

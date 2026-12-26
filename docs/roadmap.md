@@ -978,3 +978,7 @@ checks updated lighting through the shared material program.
 
 A camera-centered grid helper keeps the layout stable within a cell and
 rejects unrepresentable coordinates. Automatic renderer scheduling remains open.
+
+The shared material program now offers opt-in camera-grid preparation.
+GPU smoke tests cover reuse, shading-only updates, grid movement and recovery.
+The editor and player still need to choose when to enable this path.

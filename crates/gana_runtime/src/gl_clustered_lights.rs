@@ -159,11 +159,27 @@ impl GlClusteredLights {
         self.bytes
     }
 
+    pub(crate) fn can_update(&self, frame: &ClusteredLightFrame) -> bool {
+        payloads(frame).map(|(_, bytes, _)| bytes) == self.lengths
+    }
+
     /// Update existing buffers when the four payload sizes are unchanged.
     /// A device error invalidates the snapshot until a successful retry.
     pub fn update(&mut self, frame: &ClusteredLightFrame) -> Result<(), String> {
+        self.upload(frame, false)
+    }
+
+    /// Update only light records after the caller has preserved grid membership.
+    pub(crate) fn update_shading(&mut self, frame: &ClusteredLightFrame) -> Result<(), String> {
+        if !self.valid || self.layout != frame.layout() {
+            return Err("Cluster grid must be valid and unchanged".into());
+        }
+        self.upload(frame, true)
+    }
+
+    fn upload(&mut self, frame: &ClusteredLightFrame, shading_only: bool) -> Result<(), String> {
         let data = payloads(frame);
-        if data.map(|(_, bytes, _)| bytes) != self.lengths {
+        if !self.can_update(frame) {
             return Err("Cluster payload sizes changed, create a new snapshot".into());
         }
         let error = unsafe { (self.api.get_error)() };
@@ -172,7 +188,11 @@ impl GlClusteredLights {
         }
         self.valid = false;
         unsafe {
-            for (i, &(ptr, bytes, _)) in data.iter().enumerate() {
+            for (i, &(ptr, bytes, _)) in
+                data.iter()
+                    .enumerate()
+                    .skip(if shading_only { 2 } else { 0 })
+            {
                 (self.api.bind_buffer)(TEXTURE_BUFFER, self.buffers[i]);
                 (self.api.buffer_sub_data)(TEXTURE_BUFFER, 0, bytes as isize, ptr);
             }

@@ -27,6 +27,7 @@ mod facial;
 mod foot_lock;
 mod foot_plant;
 mod fragments;
+mod gl_camera_clusters;
 mod gl_clustered_lights;
 mod gl_hdr_target;
 mod gl_instance_device;
@@ -191,6 +192,7 @@ pub use foot_plant::{
     FootPlantSettings, FootPlantStatus, TerrainPlantFrame, TerrainPosePlantFrame,
 };
 pub use fragments::{FragmentAssembler, Fragmenter};
+pub use gl_camera_clusters::{GlCameraClusterAction, GlCameraClusterConfig, GlCameraClusterStats};
 pub use gl_clustered_lights::{GlClusterApi, GlClusteredLights};
 pub use gl_hdr_target::{GlHdrTarget, GlHdrTargetApi};
 pub use gl_instance_device::{GlInstanceApi, GlInstanceDevice};

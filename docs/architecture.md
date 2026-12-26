@@ -2632,3 +2632,11 @@ The camera-centered grid helper snaps its origin to cell boundaries so small
 camera movements keep the same layout. It rejects invalid sizes and coordinates
 that cannot represent adjacent cells. Callers choose the grid dimensions and
 when to rebuild the light lists.
+
+The material program can opt into camera-grid preparation. It retains the CPU
+grid and light inputs to reuse unchanged frames. Color, intensity and inner
+cone changes update only GPU light records when membership is unchanged.
+Position, radius, outer cone, direction and zero-intensity changes rebuild
+membership. Failed preparation discards the GPU snapshot and cached inputs.
+The configured budget covers GPU payloads per snapshot. The retained CPU grid
+and temporary replacement allocations require additional memory.

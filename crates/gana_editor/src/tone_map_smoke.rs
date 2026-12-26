@@ -28,7 +28,10 @@ unsafe fn clustered_light_smoke(
     height: i32,
 ) -> Result<(), String> {
     use gana_core::{PointLight, SpotLight};
-    use gana_runtime::{ClusteredLightFrame, GlClusterApi, GlClusteredLights, MaterialLocalLights};
+    use gana_runtime::{
+        ClusteredLightFrame, GlCameraClusterAction, GlCameraClusterConfig, GlClusterApi,
+        GlClusteredLights, MaterialLocalLights,
+    };
     type Gen = unsafe extern "system" fn(i32, *mut u32);
     type Delete = unsafe extern "system" fn(i32, *const u32);
     type Bind = unsafe extern "system" fn(u32, u32);
@@ -97,7 +100,7 @@ unsafe fn clustered_light_smoke(
         environment_reflection: 0.,
         local_lights: MaterialLocalLights::new(&[point], &[])?,
     };
-    let mut pixels = [[0u8; 4]; 6];
+    let mut pixels = [[0u8; 4]; 13];
     for (pass, pixel) in pixels.iter_mut().enumerate() {
         if matches!(pass, 1 | 4 | 5) {
             let origin = if pass == 5 { [10.; 3] } else { [-2.; 3] };
@@ -134,8 +137,57 @@ unsafe fn clustered_light_smoke(
                 }
                 program.set_clustered_lights(Some(gpu));
             }
-        } else {
+        } else if pass < 6 {
             program.set_clustered_lights(None);
+        }
+        if pass >= 6 {
+            if pass == 6 {
+                unsafe {
+                    program.enable_camera_clusters(
+                        api,
+                        GlCameraClusterConfig {
+                            cell_size: 1.,
+                            dimensions: [4; 3],
+                            byte_budget: 1024 * 1024,
+                        },
+                    )?
+                };
+            }
+            if pass == 8 {
+                let invalid = PointLight {
+                    radius: 0.,
+                    ..point
+                };
+                if program
+                    .prepare_camera_clusters([0.; 3], &[invalid], &[spot])
+                    .is_ok()
+                {
+                    return Err("Camera light preparation accepted an invalid light".into());
+                }
+            }
+            let camera = match pass {
+                7 => [0.1; 3],
+                12 => [1.1, 0., 0.],
+                _ => [0.; 3],
+            };
+            let light = if pass == 10 {
+                PointLight {
+                    intensity: 0.1,
+                    ..point
+                }
+            } else {
+                point
+            };
+            let stats = program.prepare_camera_clusters(camera, &[light; 5], &[spot])?;
+            let expected = match pass {
+                7 | 9 => stats.action == GlCameraClusterAction::Reused,
+                10 | 11 => stats.action == GlCameraClusterAction::ShadingUpdated,
+                12 => stats.action != GlCameraClusterAction::Reused,
+                _ => stats.action == GlCameraClusterAction::Allocated,
+            };
+            if !expected || stats.payload_bytes == 0 {
+                return Err(format!("Unexpected camera cluster preparation: {stats:?}"));
+            }
         }
         let mut frame = frame;
         if pass >= 3 {
@@ -190,6 +242,20 @@ unsafe fn clustered_light_smoke(
                 .zip(pixels[i])
                 .any(|(a, b)| a.abs_diff(b) > 2)
         })
+        || [6, 7, 8, 9, 11, 12].into_iter().any(|i| {
+            pixels[1]
+                .iter()
+                .zip(pixels[i])
+                .any(|(a, b)| a.abs_diff(b) > 2)
+        })
+        || pixels[10][0] >= pixels[1][0]
+        || [6, 7, 8, 9, 11].into_iter().any(|i| {
+            pixels[1]
+                .iter()
+                .zip(pixels[i])
+                .any(|(a, b)| a.abs_diff(b) > 2)
+        })
+        || pixels[10][0] >= pixels[1][0]
     {
         return Err(format!(
             "Clustered light pixel comparison failed: {pixels:?}"
