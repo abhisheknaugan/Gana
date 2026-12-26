@@ -1,6 +1,7 @@
 use crate::{
     FixedClock, MeshCollision, PlaySession, RigidBoxMaterial, RigidContactTracker,
-    RigidContactTransition, RigidStaticSurfaces, RigidStepStats, SceneRigidBoxes, TerrainCollision,
+    RigidContactTransition, RigidDebugSnapshot, RigidStaticSurfaces, RigidStepStats,
+    SceneRigidBoxes, TerrainCollision,
 };
 use gana_core::Scene;
 
@@ -28,15 +29,18 @@ pub struct RigidHeadlessOptions {
     pub sweeps: bool,
     /// Sample post-step overlaps for contact transitions. This adds query work.
     pub contact_events: bool,
+    /// Maximum contact patches in the final debug snapshot. Zero disables it.
+    pub debug_contact_limit: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RigidHeadlessReport {
     pub ticks: u64,
     pub dynamic_bodies: usize,
     pub changed_pose_updates: u64,
     pub contacts_began: u64,
     pub contacts_ended: u64,
+    pub debug_snapshot: Option<RigidDebugSnapshot>,
     pub stats: RigidStepStats,
     /// Same-build diagnostic digest of simulation state and pose changes.
     pub fingerprint: u64,
@@ -71,6 +75,9 @@ pub fn run_rigid_headless(
 ) -> Result<RigidHeadlessReport, String> {
     if ticks > MAX_HEADLESS_TICKS {
         return Err("Headless tick limit exceeded".into());
+    }
+    if options.debug_contact_limit > 65_536 {
+        return Err("Invalid rigid debug contact limit".into());
     }
     let mut preview = SceneRigidBoxes::from_scene_boxes(scene)?;
     let terrain = TerrainCollision::new(scene)?;
@@ -143,6 +150,13 @@ pub fn run_rigid_headless(
         }
     }
     report.fingerprint = fingerprint.0;
+    if options.debug_contact_limit > 0 {
+        report.debug_snapshot = Some(
+            preview
+                .world()
+                .debug_snapshot(surfaces, options.debug_contact_limit)?,
+        );
+    }
     Ok(report)
 }
 
@@ -312,6 +326,59 @@ mod tests {
     }
 
     #[test]
+    fn rigid_debug_snapshot_includes_terrain_contacts() {
+        use gana_core::{
+            BoxBody, BoxCollider, HeightField, MeshAsset, SceneObject, TerrainAsset, Transform,
+        };
+        let mut scene = Scene::default();
+        let field = HeightField::flat(3, 3, 1., 0.).unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        for (id, position, asset) in [(1, [0.5, 0.25, 0.5], None), (2, [0.; 3], Some(mesh))] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: asset,
+                material: None,
+                name: id.to_string(),
+                transform: Transform {
+                    position,
+                    ..Default::default()
+                },
+            });
+        }
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        });
+        let options = RigidHeadlessOptions {
+            debug_contact_limit: 4,
+            ..Default::default()
+        };
+        let snapshot = run_rigid_headless(&scene, 0, options)
+            .unwrap()
+            .debug_snapshot
+            .unwrap();
+        assert!(snapshot
+            .contacts
+            .iter()
+            .any(|c| c.source == crate::RigidDebugContactSource::Terrain));
+        assert!(run_rigid_headless(
+            &scene,
+            0,
+            RigidHeadlessOptions {
+                debug_contact_limit: 65_537,
+                ..options
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
     fn rigid_headless_mesh_surfaces_are_explicit() {
         use gana_core::{BoxBody, BoxCollider, Mesh, MeshAsset, SceneObject, Transform};
         let mut scene = Scene::default();
@@ -349,6 +416,25 @@ mod tests {
             body: Some(BoxBody::default()),
         });
         scene.mesh_ray_colliders.push(2);
+        scene.objects[0].transform.position[1] = 0.25;
+        let snapshot = run_rigid_headless(
+            &scene,
+            0,
+            RigidHeadlessOptions {
+                mesh_surfaces: true,
+                debug_contact_limit: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .debug_snapshot
+        .unwrap();
+        assert_eq!(snapshot.total_contacts, 1);
+        assert_eq!(
+            snapshot.contacts[0].source,
+            crate::RigidDebugContactSource::Mesh
+        );
+        scene.objects[0].transform.position[1] = 2.;
         let without = run_rigid_headless(&scene, 90, RigidHeadlessOptions::default()).unwrap();
         let with = run_rigid_headless(
             &scene,

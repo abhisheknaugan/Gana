@@ -1046,3 +1046,11 @@ their counts in reports and their ordered identities in replay fingerprints.
 
 The runtime offers opt-in third-person follow-distance smoothing. It retracts
 immediately on obstruction and eases back out after clearance.
+
+Read-only rigid debug snapshots expose body, terrain and mesh contact geometry
+and kinetic energy. Use --debug-contacts LIMIT with the rigid headless CLI to
+inspect the final state. Constraint diagnostics remain open.
+
+Runtime-only distance joints can be added, removed and inspected in play sessions.
+Diagnostics report signed length error and axial speed. Authored joints and
+angular constraints remain open.

@@ -3966,6 +3966,11 @@
             "evidence": "crates/gana_runtime/src/dynamics.rs#distance_joints_preserve_length_and_are_removed_with_bodies"
           },
           {
+            "name": "Inspect runtime distance joint errors and axial speed",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/runtime_acceptance.rs#play_session_distance_joints_are_runtime_only_and_inspectable"
+          },
+          {
             "name": "Add angular and other joint types",
             "status": "todo"
           }
@@ -4027,6 +4032,11 @@
             "name": "Toggle scene collider wireframes in the viewport",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#physics_debug_does_not_modify_scene_or_undo"
+          },
+          {
+            "name": "Inspect bounded rigid contact geometry and energy",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#debug_snapshot_bounds_contacts_without_mutating_world"
           },
           {
             "name": "Add contact and constraint diagnostics",

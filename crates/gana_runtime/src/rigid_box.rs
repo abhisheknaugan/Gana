@@ -174,6 +174,32 @@ pub struct WorldRigidBoxContact {
     pub manifold: BoxManifold,
 }
 
+/// Source of a sampled rigid contact patch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RigidDebugContactSource {
+    Body,
+    Terrain,
+    Mesh,
+}
+
+/// Read-only contact geometry for physics inspection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigidDebugContact {
+    pub first: u64,
+    pub second: u64,
+    pub source: RigidDebugContactSource,
+    pub normal: [f32; 3],
+    pub penetration: f32,
+    pub points: Vec<[f32; 3]>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigidDebugSnapshot {
+    pub contacts: Vec<RigidDebugContact>,
+    pub total_contacts: usize,
+    pub kinetic_energy: RigidKineticEnergy,
+}
+
 /// Kinetic energy in world units, excluding gravitational potential energy.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RigidKineticEnergy {
@@ -1976,6 +2002,62 @@ impl RigidBoxWorld {
             .collect()
     }
 
+    /// Inspect current contact geometry without stepping or changing the world.
+    /// The limit bounds returned patches. Query work still depends on scene size.
+    /// Normals point from `second` toward `first`.
+    pub fn debug_snapshot(
+        &self,
+        surfaces: RigidStaticSurfaces<'_>,
+        limit: usize,
+    ) -> Result<RigidDebugSnapshot, String> {
+        if !(1..=65_536).contains(&limit) {
+            return Err("Invalid rigid debug contact limit".into());
+        }
+        let mut retained = std::collections::BTreeMap::new();
+        let mut total_contacts = 0;
+        let mut record = |contact: RigidDebugContact| {
+            total_contacts += 1;
+            retained.insert((contact.first, contact.second, contact.source), contact);
+            if retained.len() > limit {
+                retained.pop_last();
+            }
+        };
+        for contact in self.contacts() {
+            record(RigidDebugContact {
+                first: contact.first,
+                second: contact.second,
+                source: RigidDebugContactSource::Body,
+                normal: contact.manifold.contact.normal,
+                penetration: contact.manifold.contact.penetration,
+                points: contact.manifold.points,
+            });
+        }
+        let mut stats = RigidStepStats::default();
+        for entry in &self.bodies {
+            if entry.fixed || !entry.filter.allows(RigidCollisionFilter::default()) {
+                continue;
+            }
+            for (kind, contact) in surfaces.contacts(&entry.body, entry.id, &mut stats, false)? {
+                record(RigidDebugContact {
+                    first: entry.id,
+                    second: contact.object,
+                    source: match kind {
+                        SurfaceKind::Terrain => RigidDebugContactSource::Terrain,
+                        SurfaceKind::Mesh => RigidDebugContactSource::Mesh,
+                    },
+                    normal: contact.normal,
+                    penetration: contact.penetration,
+                    points: contact.points,
+                });
+            }
+        }
+        Ok(RigidDebugSnapshot {
+            contacts: retained.into_values().collect(),
+            total_contacts,
+            kinetic_energy: self.kinetic_energy(),
+        })
+    }
+
     /// Find the nearest box hit, optionally excluding one body. Equal-distance
     /// hits are resolved by the lowest body ID.
     pub fn raycast(
@@ -3443,6 +3525,41 @@ mod tests {
             .iter()
             .all(|c| !c.manifold.points.is_empty() && c.manifold.points.len() <= 4));
         assert_eq!(world.contacts(), contacts);
+    }
+
+    #[test]
+    fn debug_snapshot_bounds_contacts_without_mutating_world() {
+        let mut world = RigidBoxWorld::default();
+        for (id, x, fixed) in [(9, 0., true), (3, 0.5, false), (7, 1., true)] {
+            world
+                .insert(
+                    id,
+                    body([x, 0., 0.], [1.; 3]),
+                    fixed,
+                    RigidBoxMaterial::default(),
+                )
+                .unwrap();
+        }
+        let before = world.state_fingerprint();
+        let snapshot = world
+            .debug_snapshot(RigidStaticSurfaces::default(), 1)
+            .unwrap();
+        assert_eq!(snapshot.total_contacts, 2);
+        assert_eq!(snapshot.contacts.len(), 1);
+        let contact = &snapshot.contacts[0];
+        assert_eq!(
+            (contact.first, contact.second, contact.source),
+            (3, 7, RigidDebugContactSource::Body)
+        );
+        assert!(contact.penetration > 0. && !contact.points.is_empty());
+        assert_eq!(snapshot.kinetic_energy, world.kinetic_energy());
+        assert_eq!(before, world.state_fingerprint());
+        assert!(world
+            .debug_snapshot(RigidStaticSurfaces::default(), 0)
+            .is_err());
+        assert!(world
+            .debug_snapshot(RigidStaticSurfaces::default(), 65_537)
+            .is_err());
     }
 
     #[test]

@@ -70,6 +70,25 @@ fn rigid_cli_loads_scene_and_verifies_repeat() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    let debug = Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
+        .arg(&path)
+        .args(["120", "--debug-contacts", "1", "--verify-repeat", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        debug.status.success(),
+        "{}",
+        String::from_utf8_lossy(&debug.stderr)
+    );
+    let debug = json::parse(std::str::from_utf8(&debug.stdout).unwrap()).unwrap();
+    assert!(debug["debug_snapshot"]["contacts"].len() <= 1);
+    assert!(debug["debug_snapshot"]["linear_energy"].is_number());
+    let invalid_limit = Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
+        .arg(&path)
+        .args(["--debug-contacts", "0"])
+        .output()
+        .unwrap();
+    assert!(!invalid_limit.status.success());
     assert_eq!(report["ticks"].as_u64(), Some(120));
     assert_eq!(report["repeat_verified"].as_bool(), Some(true));
     assert_eq!(report["dynamic_bodies"].as_u64(), Some(1));

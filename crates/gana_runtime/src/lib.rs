@@ -180,7 +180,9 @@ pub use collision::{
 pub use crash_report::{install_crash_report_hook, write_crash_report};
 pub use diagnostics::{Diagnostic, DiagnosticLog, Severity};
 pub use dynamic_resolution::{DynamicResolution, ResolutionSettings};
-pub use dynamics::{BoxDynamics, Buoyancy, DistanceJoint, DynamicBox, DynamicBoxHit};
+pub use dynamics::{
+    BoxDynamics, Buoyancy, DistanceJoint, DistanceJointDiagnostic, DynamicBox, DynamicBoxHit,
+};
 pub use environment::{
     sky_radiance, sun_direction, HeightFog, Weather, WeatherKey, WeatherTimeline,
 };
@@ -299,8 +301,9 @@ pub use rigid_box::{
     WorldSphereSweepHit,
 };
 pub use rigid_box::{
-    RigidCollisionFilter, RigidContactTracker, RigidContactTransition, RigidKineticEnergy,
-    RigidStaticSurfaces, RigidStepStats,
+    RigidCollisionFilter, RigidContactTracker, RigidContactTransition, RigidDebugContact,
+    RigidDebugContactSource, RigidDebugSnapshot, RigidKineticEnergy, RigidStaticSurfaces,
+    RigidStepStats,
 };
 pub use rigid_surface::{
     RigidSurfaceContact, RigidSurfaceSweepHit, RigidTerrainContact, RigidTerrainSweepHit,

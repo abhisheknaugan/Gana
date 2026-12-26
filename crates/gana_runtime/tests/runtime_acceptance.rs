@@ -179,3 +179,35 @@ fn sustained_play_keeps_contacts_settled_and_outputs_repeatable() {
     // Preview must not mutate the authored scene.
     assert_eq!(restored.objects[2].transform.position, [0., 3., 0.]);
 }
+
+#[test]
+fn play_session_distance_joints_are_runtime_only_and_inspectable() {
+    let scene = Scene {
+        objects: vec![object(1, [0., 5., 0.]), object(2, [4., 5., 0.])],
+        box_colliders: [1, 2]
+            .into_iter()
+            .map(|object| BoxCollider {
+                object,
+                half_extents: [0.25; 3],
+                trigger: false,
+                body: Some(BoxBody::default()),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let mut play =
+        PlaySession::new_with_colliders(&scene, [100., 0., 100.], &scene.box_colliders).unwrap();
+    let joint = gana_runtime::DistanceJoint {
+        a: 1,
+        b: 2,
+        distance: 3.,
+    };
+    play.add_distance_joint(joint).unwrap();
+    assert!(play.add_distance_joint(joint).is_err());
+    assert_eq!(play.distance_joint_diagnostics()[0].error, 1.);
+    play.advance(1. / 60.).unwrap();
+    assert!(play.distance_joint_diagnostics()[0].error.abs() < 0.001);
+    assert_eq!(scene.objects[1].transform.position, [4., 5., 0.]);
+    assert_eq!(play.remove_distance_joint(2, 1), Some(joint));
+    assert!(play.distance_joint_diagnostics().is_empty());
+}

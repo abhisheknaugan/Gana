@@ -2755,3 +2755,12 @@ PlaySession offers optional third-person follow-distance smoothing after
 obstruction queries. Retraction is immediate and return uses an exponential
 response in elapsed seconds. Camera cuts reset the history. This does not smooth
 rotation or replace collision queries.
+
+Rigid world debug snapshots expose bounded contact patches, source types and
+kinetic energy without stepping the world. The returned patch count is limited,
+while total contacts and query cost depend on scene size. The rigid headless
+CLI accepts --debug-contacts LIMIT to include a final snapshot in JSON.
+
+Play sessions support runtime-only distance joints between dynamic boxes.
+Diagnostics report current distance, signed error and axial relative speed.
+The speed is undefined for coincident centers. These joints are not serialized.

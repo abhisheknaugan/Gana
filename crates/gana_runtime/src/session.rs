@@ -437,6 +437,25 @@ impl PlaySession {
             .apply_impulse(id, impulse)
     }
 
+    /// Add a runtime-only distance constraint between dynamic boxes.
+    pub fn add_distance_joint(&mut self, joint: crate::DistanceJoint) -> Result<(), String> {
+        self.dynamics
+            .as_mut()
+            .ok_or("Session has no dynamic boxes")?
+            .add_distance_joint(joint)
+    }
+
+    pub fn remove_distance_joint(&mut self, a: u64, b: u64) -> Option<crate::DistanceJoint> {
+        self.dynamics.as_mut()?.remove_distance_joint(a, b)
+    }
+
+    /// Inspect the current runtime constraints without changing the scene.
+    pub fn distance_joint_diagnostics(&self) -> Vec<crate::DistanceJointDiagnostic> {
+        self.dynamics
+            .as_ref()
+            .map_or_else(Vec::new, BoxDynamics::distance_joint_diagnostics)
+    }
+
     /// Opt in to continuous collision detection between dynamic boxes for this session.
     pub fn set_continuous_box_pairs(&mut self, enabled: bool) -> Result<(), String> {
         let dynamics = self

@@ -201,6 +201,17 @@ pub struct DistanceJoint {
     pub distance: f32,
 }
 
+/// Read-only distance constraint error in the current simulation state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DistanceJointDiagnostic {
+    pub joint: DistanceJoint,
+    pub current_distance: f32,
+    /// Current distance minus the requested distance.
+    pub error: f32,
+    /// Relative speed along the axis, absent when centers coincide.
+    pub axial_speed: Option<f32>,
+}
+
 impl DynamicBox {
     /// Sweep two boxes at constant velocity. Initial overlaps are excluded.
     pub fn sweep_against(
@@ -558,6 +569,31 @@ impl BoxDynamics {
 
     pub fn remove_distance_joint(&mut self, a: u64, b: u64) -> Option<DistanceJoint> {
         self.joints.remove(&(a.min(b), a.max(b)))
+    }
+
+    /// Inspect distance joints in canonical body-ID order without solving them.
+    pub fn distance_joint_diagnostics(&self) -> Vec<DistanceJointDiagnostic> {
+        self.joints
+            .values()
+            .map(|&joint| {
+                let a = &self.bodies[&joint.a];
+                let b = &self.bodies[&joint.b];
+                let delta = std::array::from_fn(|i| a.position[i] - b.position[i]);
+                let distance = dot(delta, delta).sqrt();
+                let axial_speed = if distance > 1e-6 {
+                    let relative = std::array::from_fn(|i| a.velocity[i] - b.velocity[i]);
+                    Some(dot(relative, delta) / distance)
+                } else {
+                    None
+                };
+                DistanceJointDiagnostic {
+                    joint,
+                    current_distance: distance,
+                    error: distance - joint.distance,
+                    axial_speed,
+                }
+            })
+            .collect()
     }
 
     /// Advance atomically. Static colliders must exclude the dynamic bodies.
@@ -1069,6 +1105,37 @@ mod tests {
         assert!((b.velocity[0] - a.velocity[0]).abs() < 0.001);
         dynamics.remove(1);
         assert!(dynamics.remove_distance_joint(1, 2).is_none());
+    }
+
+    #[test]
+    fn distance_joint_diagnostics_report_error_speed_and_coincident_centers() {
+        let mut dynamics = BoxDynamics::default();
+        dynamics.insert(body(1, [0.; 3], [1., 0., 0.])).unwrap();
+        dynamics.insert(body(2, [4., 0., 0.], [0.; 3])).unwrap();
+        dynamics.insert(body(3, [0.; 3], [0.; 3])).unwrap();
+        dynamics
+            .add_distance_joint(DistanceJoint {
+                a: 2,
+                b: 1,
+                distance: 3.,
+            })
+            .unwrap();
+        dynamics
+            .add_distance_joint(DistanceJoint {
+                a: 1,
+                b: 3,
+                distance: 2.,
+            })
+            .unwrap();
+        let diagnostics = dynamics.distance_joint_diagnostics();
+        assert_eq!(diagnostics[0].joint.a, 1);
+        assert_eq!(diagnostics[0].joint.b, 2);
+        assert_eq!(diagnostics[0].current_distance, 4.);
+        assert_eq!(diagnostics[0].error, 1.);
+        assert_eq!(diagnostics[0].axial_speed, Some(-1.));
+        assert_eq!(diagnostics[1].error, -2.);
+        assert_eq!(diagnostics[1].axial_speed, None);
+        assert_eq!(diagnostics, dynamics.distance_joint_diagnostics());
     }
 
     #[test]

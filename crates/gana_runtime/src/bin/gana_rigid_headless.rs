@@ -1,9 +1,11 @@
 //! Run the opt-in rigid-box acceptance path without a graphics device.
 use gana_core::scene_io;
-use gana_runtime::{run_rigid_headless, RigidHeadlessOptions, MAX_HEADLESS_TICKS};
+use gana_runtime::{
+    run_rigid_headless, RigidDebugContactSource, RigidHeadlessOptions, MAX_HEADLESS_TICKS,
+};
 use std::io::Read;
 
-const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--contact-events] [--verify-repeat] [--expect-fingerprint HEX16] [--json]";
+const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--contact-events] [--debug-contacts LIMIT] [--verify-repeat] [--expect-fingerprint HEX16] [--json]";
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
@@ -20,6 +22,13 @@ fn run() -> Result<(), String> {
             options.sweeps = true;
         } else if arg == "--contact-events" && !options.contact_events {
             options.contact_events = true;
+        } else if arg == "--debug-contacts" && options.debug_contact_limit == 0 {
+            let value = args.next().ok_or(USAGE)?;
+            options.debug_contact_limit =
+                value.to_str().ok_or(USAGE)?.parse().map_err(|_| USAGE)?;
+            if !(1..=65_536).contains(&options.debug_contact_limit) {
+                return Err(USAGE.into());
+            }
         } else if arg == "--verify-repeat" && !repeat {
             repeat = true;
         } else if arg == "--json" && !json {
@@ -69,12 +78,27 @@ fn run() -> Result<(), String> {
     }
     let stats = report.stats;
     if json {
+        let debug = report.debug_snapshot.as_ref().map_or(json::Null, |snapshot| {
+            let contacts: Vec<_> = snapshot.contacts.iter().map(|contact| {
+                let source = match contact.source {
+                    RigidDebugContactSource::Body => "body",
+                    RigidDebugContactSource::Terrain => "terrain",
+                    RigidDebugContactSource::Mesh => "mesh",
+                };
+                json::object! { first: contact.first, second: contact.second, source: source,
+                    normal: contact.normal.to_vec(), penetration: contact.penetration,
+                    points: contact.points.iter().map(|p| p.to_vec()).collect::<Vec<_>>() }
+            }).collect();
+            json::object! { total_contacts: snapshot.total_contacts, contacts: contacts,
+                linear_energy: snapshot.kinetic_energy.linear, angular_energy: snapshot.kinetic_energy.angular }
+        });
         let output = json::object! {
             version: 1, ticks: report.ticks, dynamic_bodies: report.dynamic_bodies,
             changed_pose_updates: report.changed_pose_updates,
             contacts_began: report.contacts_began, contacts_ended: report.contacts_ended,
             mesh_surfaces: options.mesh_surfaces, sweeps: options.sweeps,
             contact_events: options.contact_events,
+            debug_snapshot: debug,
             repeat_verified: repeat, fingerprint_verified: expected.is_some(),
             fingerprint: format!("{:016x}", report.fingerprint),
             substeps: stats.substeps, candidate_pairs: stats.candidate_pairs,
@@ -103,6 +127,9 @@ fn run() -> Result<(), String> {
                 "Contacts began: {}\nContacts ended: {}",
                 report.contacts_began, report.contacts_ended
             );
+        }
+        if let Some(snapshot) = &report.debug_snapshot {
+            println!("Final contact snapshot: {snapshot:?}");
         }
         if repeat {
             println!("Repeat verification: passed");
