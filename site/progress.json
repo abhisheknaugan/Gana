@@ -1280,6 +1280,11 @@
             "evidence": "crates/gana_assets/tests/asset_inspect_cli.rs#missing_dependency_is_reported_and_fails_without_creating_products"
           },
           {
+            "name": "Audit static nodes in mixed glTF scenes",
+            "status": "done",
+            "evidence": "crates/gana_assets/tests/asset_audit_cli.rs#character_audit_checks_each_skinned_node_without_writing"
+          },
+          {
             "name": "Audit skinned glTF character nodes without writing",
             "status": "done",
             "evidence": "crates/gana_assets/tests/asset_audit_cli.rs#character_audit_checks_each_skinned_node_without_writing"
@@ -3971,6 +3976,11 @@
             "evidence": "crates/gana_runtime/src/dynamics.rs#distance_joints_preserve_length_and_are_removed_with_bodies"
           },
           {
+            "name": "Constrain dynamic box distance to an interval",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#distance_limits_allow_free_motion_and_resist_only_outward_speed"
+          },
+          {
             "name": "Inspect runtime distance joint errors and axial speed",
             "status": "done",
             "evidence": "crates/gana_runtime/tests/runtime_acceptance.rs#play_session_distance_joints_are_runtime_only_and_inspectable"
@@ -4850,6 +4860,11 @@
       {
         "name": "Memory budgets",
         "checks": [
+            {
+              "name": "Verify world traversal stop time budgets",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/world_traversal.rs#time_budget_reports_only_stops_exceeding_limit"
+            },
             {
               "name": "Enforce independent resource category limits",
               "status": "done",

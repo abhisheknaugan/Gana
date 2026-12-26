@@ -2788,6 +2788,18 @@ using the character importer. It reports joint, clip and morph counts or a
 node-specific error. It loads document buffers once per source and writes no
 cache. Up to 128 skinned nodes per source are supported by the audit. Static
 import notices still appear for static sources. When the static importer
-rejects a skinned or morph scene, the audit reports the static check as skipped.
-Character validation covers skinned nodes only, so mixed scenes still need
-separate validation of their static nodes.
+rejects a skinned or morph scene, the audit checks static nodes in the default
+scene individually. Mixed scene reports include node errors and geometry bounds.
+Character bounds are in mesh space and static bounds include scene transforms.
+The static audit limits total vertices to the importer vertex limit.
+
+Runtime box distance limits permit free motion between minimum and maximum
+center distances. The solver corrects violations and removes outward axial
+speed at the active boundary. Fixed and limited constraints cannot share a
+body pair. Limits are runtime-only and are removed with either body.
+The PlaySession API exposes creation, removal and read-only diagnostics.
+
+World traversal routes accept an optional max_stop_elapsed_ms wall-time limit.
+The measured interval includes movement, settling and optional snapshot checks.
+Reports list violating stops and fail the command when the limit is exceeded.
+Machine load affects this measurement, so compare runs on the same hardware.

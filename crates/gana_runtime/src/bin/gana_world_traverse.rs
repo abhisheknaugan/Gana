@@ -13,6 +13,7 @@ struct Route {
     stops: Vec<WorldTraversalStop>,
     timeout: Duration,
     max_load_p95_ms: Option<f64>,
+    max_stop_elapsed: Option<Duration>,
     check_snapshot: bool,
     motion: Option<WorldTraversalMotion>,
     memory_limits: WorldTraversalMemoryLimits,
@@ -84,6 +85,15 @@ fn parse_route(path: &Path) -> Result<Route, String> {
     if max_load_p95_ms.is_some_and(|v: f64| v <= 0.) {
         return Err("Invalid max_load_p95_ms".into());
     }
+    let max_stop_elapsed = if doc["max_stop_elapsed_ms"].is_null() {
+        None
+    } else {
+        let ms = number("max_stop_elapsed_ms")?;
+        if !(0.001..=3_600_000.).contains(&ms) {
+            return Err("Invalid max_stop_elapsed_ms".into());
+        }
+        Some(Duration::from_secs_f64(ms / 1000.))
+    };
     if !doc["stops"].is_array() {
         return Err("Invalid stops".into());
     }
@@ -135,6 +145,7 @@ fn parse_route(path: &Path) -> Result<Route, String> {
         stops,
         timeout: Duration::from_millis(timeout),
         max_load_p95_ms,
+        max_stop_elapsed,
         check_snapshot,
         motion,
         memory_limits: WorldTraversalMemoryLimits {
@@ -196,7 +207,14 @@ fn run() -> Result<bool, String> {
         .is_none_or(|limit| metrics.latency_samples > 0 && p95_ms <= limit);
     let violations = report.memory_budget_violations(route.memory_limits);
     let memory_passed = violations.is_empty();
-    let valid = report.is_valid() && latency_passed && memory_passed;
+    let time_violations = route
+        .max_stop_elapsed
+        .map_or_else(Vec::new, |limit| report.time_budget_violations(limit));
+    let time_passed = time_violations.is_empty();
+    let valid = report.is_valid() && latency_passed && memory_passed && time_passed;
+    let time_violations: Vec<_> = time_violations.iter().map(|v| json::object! {
+        stop_index: v.stop_index, elapsed_ms: v.elapsed.as_secs_f64() * 1000., limit_ms: v.limit.as_secs_f64() * 1000.
+    }).collect();
     let memory_violations: Vec<_> = violations.iter().map(|v| {
         let kind = match v.kind {
             WorldTraversalMemoryKind::Serialized => "serialized",
@@ -207,7 +225,8 @@ fn run() -> Result<bool, String> {
     let mut output = json::object! { version: 1, valid: valid, updates: metrics.updates,
     loaded: metrics.loaded, unloaded: metrics.unloaded, failed: metrics.failed,
     budget_rejected: metrics.budget_rejected, latency_p95_ms: p95_ms, latency_samples: metrics.latency_samples,
-    latency_budget_passed: latency_passed, memory_budget_passed: memory_passed, memory_violations: memory_violations };
+    latency_budget_passed: latency_passed, memory_budget_passed: memory_passed, memory_violations: memory_violations,
+    time_budget_passed: time_passed, time_violations: time_violations };
     output["stops"] = results;
     println!("{}", output.dump());
     Ok(valid)

@@ -212,6 +212,18 @@ fn world_export_accepts_scene_bundles_and_terrain_cell_storage() {
     );
     let moving = json::parse(std::str::from_utf8(&moving.stdout).unwrap()).unwrap();
     assert_eq!(moving["unloaded"], 1);
+    let time_route = moving_route.replace(
+        "\"motion_interval_ms\":1",
+        "\"motion_interval_ms\":10,\"max_stop_elapsed_ms\":0.001",
+    );
+    std::fs::write(&route, time_route).unwrap();
+    let over_time = traverse().arg(&output).arg(&route).output().unwrap();
+    assert_eq!(over_time.status.code(), Some(1));
+    let over_time = json::parse(std::str::from_utf8(&over_time.stdout).unwrap()).unwrap();
+    assert_eq!(over_time["time_budget_passed"].as_bool(), Some(false));
+    assert!(over_time["time_violations"]
+        .members()
+        .any(|v| v["stop_index"].as_usize() == Some(1)));
     std::fs::write(
         &route,
         moving_route.replace("\"motion_samples\":2", "\"motion_samples\":1001"),

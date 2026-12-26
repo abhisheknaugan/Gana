@@ -62,7 +62,31 @@ pub struct WorldTraversalMemoryViolation {
     pub limit_bytes: u64,
 }
 
+/// A stop whose measured wall time exceeded the requested budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldTraversalTimeViolation {
+    pub stop_index: usize,
+    pub elapsed: Duration,
+    pub limit: Duration,
+}
+
 impl WorldTraversalReport {
+    /// Includes movement, settling and optional snapshot validation time.
+    /// Equality passes. Wall time is sensitive to machine load.
+    pub fn time_budget_violations(&self, limit: Duration) -> Vec<WorldTraversalTimeViolation> {
+        self.stops
+            .iter()
+            .enumerate()
+            .filter_map(|(stop_index, stop)| {
+                (stop.elapsed > limit).then_some(WorldTraversalTimeViolation {
+                    stop_index,
+                    elapsed: stop.elapsed,
+                    limit,
+                })
+            })
+            .collect()
+    }
+
     /// Check peaks observed during movement and settling. Equality passes.
     pub fn memory_budget_violations(
         &self,
@@ -268,6 +292,42 @@ pub fn verify_world_traversal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_budget_reports_only_stops_exceeding_limit() {
+        let stop = WorldTraversalStopReport {
+            observer: [0.; 2],
+            elapsed: Duration::from_millis(10),
+            resident_cells: 0,
+            serialized_bytes: 0,
+            estimated_bytes: 0,
+            peak_serialized_bytes: 0,
+            peak_estimated_bytes: 0,
+            budget_excluded: 0,
+            snapshot_checked: false,
+            missing_cells: vec![],
+            missing_objects: vec![],
+            errors: vec![],
+        };
+        let report = WorldTraversalReport {
+            stops: vec![
+                stop.clone(),
+                WorldTraversalStopReport {
+                    elapsed: Duration::from_millis(11),
+                    ..stop
+                },
+            ],
+            metrics: Default::default(),
+        };
+        assert_eq!(
+            report.time_budget_violations(Duration::from_millis(10)),
+            vec![WorldTraversalTimeViolation {
+                stop_index: 1,
+                elapsed: Duration::from_millis(11),
+                limit: Duration::from_millis(10)
+            }]
+        );
+    }
 
     #[test]
     fn memory_budgets_use_peaks_and_allow_exact_limits() {
