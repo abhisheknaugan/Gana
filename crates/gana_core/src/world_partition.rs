@@ -81,11 +81,27 @@ impl WorldPartition {
             }
             meshes.insert(chain.base, bounds);
         }
+        let mut colliders = std::collections::HashMap::new();
+        for collider in &scene.box_colliders {
+            collider.validate()?;
+            if colliders
+                .insert(collider.object, collider.half_extents)
+                .is_some()
+            {
+                return Err("Duplicate world box collider".into());
+            }
+        }
         for (object, world) in scene.objects.iter().zip(transforms) {
-            let local = match object.mesh {
+            let mut local = match object.mesh {
                 Some(id) => *meshes.get(&id).ok_or("Missing world mesh")?,
                 None => [[-0.5; 3], [0.5; 3]],
             };
+            if let Some(extents) = colliders.remove(&object.id) {
+                for (axis, extent) in extents.into_iter().enumerate() {
+                    local[0][axis] = local[0][axis].min(-extent);
+                    local[1][axis] = local[1][axis].max(extent);
+                }
+            }
             let mut min = [f64::INFINITY; 2];
             let mut max = [f64::NEG_INFINITY; 2];
             for corner in 0..8 {
@@ -99,6 +115,9 @@ impl WorldPartition {
                 }
             }
             index.insert(object.id, PartitionBounds::new(min, max)?)?;
+        }
+        if !colliders.is_empty() {
+            return Err("Missing world box collider object".into());
         }
         Ok(index)
     }
@@ -306,6 +325,32 @@ mod tests {
 
     fn bounds(min: [f64; 2], max: [f64; 2]) -> PartitionBounds {
         PartitionBounds::new(min, max).unwrap()
+    }
+
+    #[test]
+    fn scene_bounds_include_scaled_box_colliders() {
+        use crate::{BoxCollider, Scene};
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Collider".into(),
+            transform: Transform {
+                position: [10., 0., 20.],
+                scale: [2., 1., 3.],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [4., 1., 2.],
+            trigger: false,
+            body: None,
+        });
+        let partition = WorldPartition::from_scene(&scene, 10.).unwrap();
+        assert_eq!(partition.bounds(1).unwrap(), bounds([2., 14.], [18., 26.]));
     }
 
     #[test]

@@ -107,7 +107,25 @@ impl Drop for Window {
     }
 }
 
-pub fn run(package: GamePackage, mut session: PlaySession, smoke: bool) -> Result<(), String> {
+pub fn run(package: GamePackage, session: PlaySession, smoke: bool) -> Result<(), String> {
+    run_inner(package, session, smoke, None)
+}
+
+pub fn run_streamed(
+    package: GamePackage,
+    session: PlaySession,
+    game: gana_player::world::StreamedGame,
+    smoke: bool,
+) -> Result<(), String> {
+    run_inner(package, session, smoke, Some(game))
+}
+
+fn run_inner(
+    package: GamePackage,
+    mut session: PlaySession,
+    smoke: bool,
+    mut game: Option<gana_player::world::StreamedGame>,
+) -> Result<(), String> {
     let window = Window::new()?;
     // All GPU resources are released before the window's GL context.
     let result = unsafe {
@@ -221,7 +239,13 @@ pub fn run(package: GamePackage, mut session: PlaySession, smoke: bool) -> Resul
             }
             session.set_view_direction(yaw, pitch)?;
             let simulation_dt = if smoke { 1. / 60. } else { dt };
-            session.advance(simulation_dt)?;
+            let ready = match &mut game {
+                Some(game) => game.sync(&mut session)?,
+                None => true,
+            };
+            if ready {
+                session.advance(simulation_dt)?;
+            }
             if let Some((effects, _)) = &mut particles {
                 effects.advance(session.scene(), simulation_dt)?;
             }
@@ -336,7 +360,7 @@ pub fn run(package: GamePackage, mut session: PlaySession, smoke: bool) -> Resul
             if let Some(ui) = session.ui() {
                 overlay::draw(session.scene(), ui.draws(), &mut textures, width, height)?;
             }
-            if smoke && frames == 0 {
+            if smoke && game.is_none() && frames == 0 {
                 let mut ui_pixel = [0u8; 4];
                 glReadPixels(
                     30,
@@ -383,7 +407,11 @@ pub fn run(package: GamePackage, mut session: PlaySession, smoke: bool) -> Resul
             }
             frames += 1;
             if smoke && frames >= 3 {
-                println!("Player viewport smoke test -- {frames} frames, error 0");
+                if game.is_some() {
+                    println!("Streamed gameplay viewport smoke passed: {frames} frames, error 0");
+                } else {
+                    println!("Player viewport smoke test -- {frames} frames, error 0");
+                }
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));

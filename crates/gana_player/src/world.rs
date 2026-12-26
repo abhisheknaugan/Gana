@@ -45,19 +45,38 @@ impl WorldPreview {
         })
     }
 
-    /// Refresh the snapshot only when residency changes.
-    pub fn update(&mut self, observer: [f64; 2]) -> Result<bool, String> {
+    fn poll_residency(&mut self, observer: [f64; 2]) -> Result<(), String> {
         let update = self.world.update(observer)?;
         self.dirty |= !update.loaded.is_empty() || !update.unloaded.is_empty();
         if let Some((cell, error)) = update.failed.first() {
             return Err(format!("World cell ({}, {}): {error}", cell.x, cell.z));
         }
+        Ok(())
+    }
+
+    fn refresh_snapshot(&mut self) -> Result<bool, String> {
         let changed = self.dirty;
         if changed {
             self.scene = self.world.snapshot()?;
             self.dirty = false;
         }
         Ok(changed)
+    }
+
+    /// Refresh the snapshot only when residency changes.
+    pub fn update(&mut self, observer: [f64; 2]) -> Result<bool, String> {
+        self.poll_residency(observer)?;
+        self.refresh_snapshot()
+    }
+
+    fn missing_near(&self, position: [f64; 2]) -> Result<Vec<gana_core::CellCoord>, String> {
+        Ok(self
+            .world
+            .catalog()
+            .near(position, 2.)?
+            .into_iter()
+            .filter(|cell| !self.world.cells().contains_key(cell))
+            .collect())
     }
 
     pub fn scene(&self) -> &Scene {
@@ -111,4 +130,118 @@ pub fn check_route(path: &Path, observers: &[[f64; 2]]) -> Result<(), String> {
         return Err("World traversal failed or exceeded the streaming budget".into());
     }
     Ok(())
+}
+
+/// Gameplay for the static subset of a streamed world. Simulation waits while
+/// requested cells are loading so the character cannot fall through them.
+pub struct StreamedGame {
+    preview: WorldPreview,
+    pending_install: bool,
+}
+
+impl StreamedGame {
+    pub fn start(
+        path: &Path,
+    ) -> Result<(Self, crate::GamePackage, gana_runtime::PlaySession), String> {
+        let preview = WorldPreview::open(path)?;
+        if !preview.world.catalog().includes_collider_bounds() {
+            return Err(
+                "Re-export the world to include collider bounds before using streamed gameplay"
+                    .into(),
+            );
+        }
+        gana_runtime::PlaySession::validate_streamed_static_scene(preview.scene())?;
+        let mut game = Self {
+            preview,
+            pending_install: true,
+        };
+        let spawn = game
+            .preview
+            .scene()
+            .player_start
+            .map_or([0., 2., 0.], |s| s.position);
+        game.wait_for_position([f64::from(spawn[0]), f64::from(spawn[2])])?;
+        let package = crate::GamePackage {
+            scene: game.preview.scene().clone(),
+            hlod: Vec::new(),
+            behaviors: None,
+        };
+        gana_runtime::PlaySession::validate_streamed_static_scene(&package.scene)?;
+        let mut session = package.start()?;
+        game.wait_for_session(&mut session)?;
+        Ok((game, package, session))
+    }
+
+    fn poll(&mut self, position: [f64; 2]) -> Result<bool, String> {
+        self.preview.poll_residency(position)?;
+        let diagnostics = self.preview.diagnostics();
+        if diagnostics.excluded_cells != 0 {
+            return Err("Streamed gameplay exceeded the world residency budget".into());
+        }
+        if diagnostics.pending_loads != 0 {
+            return Ok(false);
+        }
+        if !self.preview.missing_near(position)?.is_empty() {
+            return Err("Required nearby cells exceed the residency limit".into());
+        }
+        self.pending_install |= self.preview.refresh_snapshot()?;
+        Ok(true)
+    }
+
+    fn wait_for_position(&mut self, position: [f64; 2]) -> Result<(), String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if self.poll(position)? {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err("Timed out loading the streamed gameplay spawn".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    /// Return false while loading. Call before each simulation advance.
+    pub fn sync(&mut self, session: &mut gana_runtime::PlaySession) -> Result<bool, String> {
+        let p = session.character().position;
+        if p.iter().any(|v| !v.is_finite() || v.abs() > 100_000.) {
+            return Err("Streamed gameplay exceeds the supported local coordinate range".into());
+        }
+        if !self.poll([f64::from(p[0]), f64::from(p[2])])? {
+            return Ok(false);
+        }
+        if self.pending_install {
+            session.replace_streamed_static_scene(self.preview.scene())?;
+            self.pending_install = false;
+        }
+        Ok(true)
+    }
+
+    fn wait_for_session(&mut self, session: &mut gana_runtime::PlaySession) -> Result<(), String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !self.sync(session)? {
+            if std::time::Instant::now() >= deadline {
+                return Err("Timed out loading streamed gameplay cells".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        Ok(())
+    }
+
+    /// Advance a fixed number of headless ticks, waiting for required cells.
+    pub fn advance_ticks(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        ticks: u32,
+    ) -> Result<(), String> {
+        for _ in 0..ticks {
+            self.wait_for_session(session)?;
+            session.advance(1. / 60.)?;
+            session.drain_graph_signals();
+            session.drain_trigger_events();
+            session.drain_cinematic_events();
+            session.drain_audio_interactions();
+        }
+        Ok(())
+    }
 }

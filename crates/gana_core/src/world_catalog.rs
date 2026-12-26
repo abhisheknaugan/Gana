@@ -7,6 +7,7 @@ use std::fmt::Write;
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldCellCatalog {
     cell_size: f64,
+    includes_collider_bounds: bool,
     coverage: BTreeMap<CellCoord, PartitionBounds>,
     index: WorldPartition,
     owners: Vec<CellCoord>,
@@ -33,10 +34,16 @@ impl WorldCellCatalog {
         }
         Ok(Self {
             cell_size,
+            includes_collider_bounds: true,
             coverage,
             index,
             owners,
         })
+    }
+
+    /// Version 2 catalogs include authored box collider bounds.
+    pub fn includes_collider_bounds(&self) -> bool {
+        self.includes_collider_bounds
     }
 
     pub fn cell_size(&self) -> f64 {
@@ -67,7 +74,11 @@ impl WorldCellCatalog {
     }
 
     pub fn encode(&self) -> Result<String, String> {
-        let mut text = format!("gana-world-catalog 1\ncell-size {}\n", self.cell_size);
+        let version = if self.includes_collider_bounds { 2 } else { 1 };
+        let mut text = format!(
+            "gana-world-catalog {version}\ncell-size {}\n",
+            self.cell_size
+        );
         for (cell, b) in &self.coverage {
             writeln!(
                 &mut text,
@@ -87,9 +98,11 @@ impl WorldCellCatalog {
             return Err("World catalog exceeds limits".into());
         }
         let mut lines = text.lines();
-        if lines.next() != Some("gana-world-catalog 1") {
-            return Err("Unsupported world catalog format".into());
-        }
+        let includes_collider_bounds = match lines.next() {
+            Some("gana-world-catalog 1") => false,
+            Some("gana-world-catalog 2") => true,
+            _ => return Err("Unsupported world catalog format".into()),
+        };
         let size = lines
             .next()
             .and_then(|s| s.strip_prefix("cell-size "))
@@ -115,13 +128,40 @@ impl WorldCellCatalog {
                 return Err("Duplicate world cell".into());
             }
         }
-        Self::new(size, coverage)
+        let mut catalog = Self::new(size, coverage)?;
+        catalog.includes_collider_bounds = includes_collider_bounds;
+        Ok(catalog)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_catalogs_remain_identifiable_after_round_trip() {
+        let text = "gana-world-catalog 1\ncell-size 10\ncell 0 0 0 0 1 1\n";
+        let catalog = WorldCellCatalog::decode(text).unwrap();
+        assert!(!catalog.includes_collider_bounds());
+        assert!(catalog
+            .encode()
+            .unwrap()
+            .starts_with("gana-world-catalog 1"));
+        let current = WorldCellCatalog::new(
+            10.,
+            [(
+                CellCoord { x: 0, z: 0 },
+                PartitionBounds::new([0., 0.], [1., 1.]).unwrap(),
+            )]
+            .into(),
+        )
+        .unwrap();
+        assert!(current.includes_collider_bounds());
+        assert!(current
+            .encode()
+            .unwrap()
+            .starts_with("gana-world-catalog 2"));
+    }
 
     #[test]
     fn catalog_finds_overhanging_content_and_round_trips() {

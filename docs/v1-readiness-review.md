@@ -68,11 +68,11 @@ Connect species, seeded placement, exclusions and density editing to saved scene
 
 ## V1-11
 
-**Open G03.** World streaming has a runtime service, an editor preview and a
-[standalone read-only preview](../crates/gana_player/src/world.rs) with headless
-route checks. The Windows smoke fixture verifies rendered streamed geometry.
-The exported game still uses a scene package. Streamed gameplay and the
-reference-world traversal remain open. See the [player guide](standalone-player.md).
+**Open G03.** The [standalone player](../crates/gana_player/src/world.rs)
+supports read-only preview, headless route checks and static streamed gameplay.
+Tests exercise movement, collision, trigger transitions and Windows rendering.
+Stateful cell systems, origin rebasing, game packaging and the reference-world
+traversal remain open. See the [player guide](standalone-player.md).
 
 Run the 10 km reference world with physics, vegetation, origin changes and persisted edits under memory budgets.
 

@@ -427,6 +427,10 @@ impl StreamedWorld {
         Ok(())
     }
 
+    pub fn catalog(&self) -> &gana_core::WorldCellCatalog {
+        &self.catalog
+    }
+
     pub fn global(&self) -> &Scene {
         &self.global
     }

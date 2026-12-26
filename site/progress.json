@@ -4655,6 +4655,46 @@
             "status": "done",
             "evidence": "crates/gana_player/tests/world.rs#world_preview_gpu_smoke"
           },
+          {
+            "name": "Include box colliders in world coverage",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_partition.rs#scene_bounds_include_scaled_box_colliders"
+          },
+          {
+            "name": "Identify legacy world catalogs",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_catalog.rs#legacy_catalogs_remain_identifiable_after_round_trip"
+          },
+          {
+            "name": "Move and collide across streamed cells",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_gameplay_preserves_motion_and_collides_after_cell_changes"
+          },
+          {
+            "name": "Reject unsupported streamed gameplay systems",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_gameplay_rejects_legacy_catalog_and_unsupported_systems"
+          },
+          {
+            "name": "Replace static scenes transactionally",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_scene_replacement_is_transactional"
+          },
+          {
+            "name": "Preserve trigger transitions across residency changes",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_static_replacement_preserves_trigger_transitions"
+          },
+          {
+            "name": "Render streamed gameplay on Windows",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_gameplay_gpu_smoke"
+          },
+          {
+            "name": "Measure static streamed snapshot rebuild cost",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_static_snapshot_rebuild_benchmark"
+          },
             {
               "name": "Stream shared cells around multiple observers",
               "status": "done",

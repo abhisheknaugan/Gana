@@ -1117,6 +1117,71 @@ impl PlaySession {
         Ok(())
     }
 
+    /// Validate the initial streamed gameplay subset. Static geometry, terrain,
+    /// box triggers and mesh ray colliders are supported. Stateful systems need
+    /// explicit per-cell lifecycle handling before they can be enabled.
+    pub fn validate_streamed_static_scene(scene: &Scene) -> Result<(), String> {
+        if scene.box_colliders.iter().any(|c| c.body.is_some())
+            || !scene.box_distance_limits.is_empty()
+            || scene.visual_graph.is_some()
+            || scene.visual_ui.is_some()
+            || scene.cinematic_timeline.is_some()
+            || scene.scene_camera.is_some()
+            || scene.vegetation_profile.is_some()
+            || !scene.vegetation_mesh_bindings.is_empty()
+            || !scene.audio_clips.is_empty()
+            || !scene.audio_emitters.is_empty()
+            || !scene.audio_zones.is_empty()
+            || !scene.particle_emitters.is_empty()
+        {
+            return Err("Streamed static gameplay does not yet support dynamic bodies, graphs, UI, cinematics, scene cameras, vegetation, audio or particles".into());
+        }
+        Ok(())
+    }
+
+    /// Replace resident static geometry transactionally while retaining the
+    /// character, input, fixed clock, water time and pending trigger events.
+    /// Authored object edits are replaced by the supplied snapshot.
+    pub fn replace_streamed_static_scene(&mut self, scene: &Scene) -> Result<(), String> {
+        Self::validate_streamed_static_scene(&self.scene)?;
+        Self::validate_streamed_static_scene(scene)?;
+        if self.dynamics.is_some()
+            || self.graph.is_some()
+            || self.behaviors.is_some()
+            || self.cinematic.is_some()
+        {
+            return Err("Session contains stateful systems unsupported by static streaming".into());
+        }
+        let candidate =
+            Self::new_with_colliders(scene, self.character.position, &scene.box_colliders)?;
+        let world = candidate
+            .colliders
+            .as_ref()
+            .ok_or("Missing static collision world")?;
+        let mut overlaps = self.trigger_overlaps.clone();
+        let mut events = self.trigger_events.clone();
+        Self::collect_triggers(
+            world,
+            None,
+            &self.character,
+            &[],
+            None,
+            &mut overlaps,
+            &mut events,
+        )?;
+        self.scene = candidate.scene;
+        self.terrain = candidate.terrain;
+        self.colliders = candidate.colliders;
+        self.box_objects = candidate.box_objects;
+        self.mesh_collision = candidate.mesh_collision;
+        self.mesh_objects = candidate.mesh_objects;
+        self.water_index = candidate.water_index;
+        self.vegetation = candidate.vegetation;
+        self.trigger_overlaps = overlaps;
+        self.trigger_events = events;
+        Ok(())
+    }
+
     /// The simulation snapshot, including the current positions of dynamic boxes.
     /// Wave time advances with successful simulation ticks and survives pauses.
     pub fn water_seconds(&self) -> f64 {

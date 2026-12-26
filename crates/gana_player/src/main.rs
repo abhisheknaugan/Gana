@@ -16,6 +16,7 @@ struct Options {
     scene: Option<PathBuf>,
     world: Option<PathBuf>,
     world_check: bool,
+    world_play: bool,
     world_smoke: bool,
     observers: Vec<[f64; 2]>,
     smoke: bool,
@@ -29,6 +30,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     let mut ticks = None;
     let mut world = None;
     let mut world_check = false;
+    let mut world_play = false;
     let mut world_smoke = false;
     let mut observers = Vec::new();
     while let Some(arg) = args.next() {
@@ -42,6 +44,8 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
             ));
         } else if arg == "--world-smoke" {
             world_smoke = true;
+        } else if arg == "--world-play" {
+            world_play = true;
         } else if arg == "--world-check" {
             world_check = true;
         } else if arg == "--observer" {
@@ -81,11 +85,16 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     if smoke && ticks.is_some() {
         return Err("Choose either smoke or headless mode".into());
     }
-    if world.is_some() && (scene.is_some() || smoke || ticks.is_some()) {
+    if world.is_some()
+        && (scene.is_some() || (smoke && !world_play) || (ticks.is_some() && !world_play))
+    {
         return Err("--world cannot be combined with scene or simulation modes".into());
     }
-    if world.is_none() && (world_check || world_smoke || !observers.is_empty()) {
-        return Err("--world-check and --observer require --world".into());
+    if world.is_none() && (world_check || world_smoke || world_play || !observers.is_empty()) {
+        return Err("World options require --world".into());
+    }
+    if world_play && (world_check || world_smoke || !observers.is_empty()) {
+        return Err("--world-play uses the authored spawn and cannot be combined with preview or check options".into());
     }
     if world_check && world_smoke {
         return Err("Choose either world check or world smoke".into());
@@ -102,6 +111,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
         scene,
         world,
         world_check,
+        world_play,
         world_smoke,
         observers,
         smoke,
@@ -112,6 +122,28 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
 fn run() -> Result<(), String> {
     let options = options(std::env::args_os().skip(1))?;
     if let Some(path) = &options.world {
+        if options.world_play {
+            let (mut game, package, mut session) = gana_player::world::StreamedGame::start(path)?;
+            if let Some(ticks) = options.ticks {
+                game.advance_ticks(&mut session, ticks)?;
+                println!(
+                    "Streamed player: {ticks} ticks, {} resident objects",
+                    session.scene().objects.len()
+                );
+                return Ok(());
+            }
+            #[cfg(windows)]
+            {
+                return window::run_streamed(package, session, game, options.smoke);
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = package;
+                return Err(
+                    "Streamed player graphics require Windows. Use --headless-ticks.".into(),
+                );
+            }
+        }
         if options.world_check {
             let observers = if options.observers.is_empty() {
                 vec![[0., 0.]]

@@ -65,10 +65,28 @@ are limited to the local f32 range.
 The headless route check waits for each observer stop, validates the resident
 snapshot, and fails on load errors or budget exclusions. It reports each stop's
 cell count and peak estimated memory. A stop outside the catalog can legitimately
-contain zero cells. The preview is read-only and does not run gameplay, physics,
-vegetation simulation or persistence. Export Player still produces a scene package.
-Full streamed gameplay and large-world release validation remain open under V1-11
-and V1-23.
+contain zero cells. The preview is read-only. Use the separate gameplay mode to run the static
+world subset
+
+```powershell
+cargo run -p gana_player -- --world path/to/world --world-play
+cargo run -p gana_player -- --world path/to/world --world-play --headless-ticks 120
+```
+
+Gameplay uses the authored player start and the normal movement controls.
+It streams static meshes, terrain and box collision, including triggers and
+mesh ray queries. Simulation waits while cells load. A nearby-cell check stops
+play if required collision data cannot fit within the residency limit.
+The current local coordinate range is 100 km from the origin.
+
+Re-export older world directories before gameplay. Catalog version 2 includes
+box collider extents in the streaming bounds. Older catalogs remain readable
+for inspection when their bounds cover their cells.
+
+Dynamic bodies, graphs, UI, cinematics, scene cameras, vegetation, audio and
+particles are rejected in this mode until their cell lifecycle is integrated.
+Export Player still produces a scene package. Full streamed gameplay and
+large-world release validation remain open under V1-11 and V1-23.
 
 The Windows rendering fixture can be run on an interactive OpenGL machine
 
@@ -77,3 +95,21 @@ cargo test -p gana_player --test world world_preview_gpu_smoke -- --ignored
 ```
 
 The fixture checks that streamed geometry reaches the framebuffer.
+
+The streamed gameplay rendering fixture can also be run on Windows
+
+```powershell
+cargo test -p gana_player --test world streamed_gameplay_gpu_smoke -- --ignored
+```
+
+## Static streaming cost
+
+The snapshot rebuild currently reconstructs collision and terrain indexes when
+residency changes. Measure this cost on representative worlds before setting a
+release budget. A synthetic Windows debug run with 256 boxes took 17.359 ms
+for 10 rebuilds on an AMD Family 25 Model 97 processor. This excludes IO,
+rendering and terrain. Results vary by machine and build profile.
+
+```powershell
+cargo test -p gana_player --test world streamed_static_snapshot_rebuild_benchmark -- --ignored --nocapture
+```

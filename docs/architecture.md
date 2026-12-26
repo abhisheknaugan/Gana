@@ -49,11 +49,14 @@ hierarchy and shift them with the origin.
 Runtime-added play-session limits resolve stationary anchors transactionally.
 Removing a limit releases anchors that no remaining limit references.
 
-The standalone player also offers a read-only streamed-world preview. It owns
-a bounded runtime streamer and refreshes a presentation snapshot when cells
-change. A headless route check uses the runtime traversal verifier. This path
-shares the player renderer but does not yet run the gameplay session against
-streamed cells. See [the player guide](standalone-player.md).
+The standalone player offers a read-only streamed-world preview and a
+static streamed gameplay mode. Both use the bounded runtime streamer.
+Gameplay waits for residency and installs validated static collision snapshots
+transactionally while retaining character, clock, input and trigger state.
+Catalog version 2 includes box collider bounds. Stateful systems require
+separate cell lifecycle integration and are rejected in this mode.
+A headless route check uses the runtime traversal verifier. See
+[the player guide](standalone-player.md).
 
 ## System boundaries
 
