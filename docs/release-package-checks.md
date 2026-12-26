@@ -8,6 +8,7 @@ the policy. It does not run the executable or establish that a game plays correc
 python tools/package_game.py build player.exe candidate.zip --scene main.gana-scene --assets game-assets --platform windows
 python tools/check_release_package.py candidate.zip release-policy.json
 python tools/check_release_package.py candidate.zip release-policy.json --baseline previous.zip --explain-growth
+python tools/check_release_package.py candidate.zip release-policy.json --baseline previous.zip --explain-changes
 python tools/package_game.py compare first-build.zip second-build.zip --require-identical
 ```
 
@@ -35,6 +36,10 @@ and removals. `required_sha256` can map package paths to lowercase SHA-256
 digests for critical assets. Paths use forward slashes. Required files and hashes
 use exact spelling. Forbidden directories are matched without case distinctions
 and with Unicode normalization for portability.
+
+`--explain-changes` compares verified file hashes and reports added, removed
+and modified paths. It also detects edits that leave file sizes unchanged.
+Both comparison options require a baseline for the same platform.
 
 The archive comparison checks complete ZIP bytes when `--require-identical` is
 supplied. It exits with 1 if the archives differ. Identical payloads may still

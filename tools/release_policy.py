@@ -11,6 +11,25 @@ def portable_key(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
+def package_changes(previous: dict, current: dict) -> list[dict]:
+    """Compare verified manifest records, including changes with equal byte sizes."""
+    changes = []
+    for name in sorted(previous.keys() | current.keys()):
+        before, after = previous.get(name), current.get(name)
+        if before is None:
+            kind = "added"
+        elif after is None:
+            kind = "removed"
+        elif before["sha256"] != after["sha256"]:
+            kind = "modified"
+        else:
+            continue
+        changes.append({"path": name, "kind": kind,
+                        "before_sha256": before["sha256"] if before else None,
+                        "after_sha256": after["sha256"] if after else None})
+    return changes
+
+
 def load_policy(path: Path) -> dict:
     """Read a strict, versioned policy. Unknown fields are usually spelling errors."""
     policy = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
@@ -59,7 +78,8 @@ def load_policy(path: Path) -> dict:
 
 
 def check_policy(package: Path, policy: dict, baseline: Path | None = None,
-                 explain_growth: bool = False, evidence: Path | None = None) -> dict:
+                 explain_growth: bool = False, evidence: Path | None = None,
+                 explain_changes: bool = False) -> dict:
     """Check an already validated policy. Verification never executes package contents."""
     manifest = verify(package)
     files = manifest["files"]
@@ -94,11 +114,14 @@ def check_policy(package: Path, policy: dict, baseline: Path | None = None,
                 break
     growth = None
     changes = None
+    content_changes = None
     if baseline is not None:
         previous = verify(baseline)
         if previous["platform"] != manifest["platform"]:
             errors.append("Baseline platform differs from package platform")
         else:
+            if explain_changes:
+                content_changes = package_changes(previous["files"], files)
             growth = total - sum(record["size"] for record in previous["files"].values())
             if explain_growth:
                 old = previous["files"]
@@ -118,4 +141,6 @@ def check_policy(package: Path, policy: dict, baseline: Path | None = None,
               "total_bytes": total, "growth_bytes": growth, "errors": errors}
     if explain_growth:
         result["size_changes"] = changes
+    if explain_changes:
+        result["content_changes"] = content_changes
     return result

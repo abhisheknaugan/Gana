@@ -84,6 +84,25 @@ class ReleasePolicyTests(unittest.TestCase):
         self.assertEqual([c["delta_bytes"] for c in result["size_changes"]], [3, -7])
         self.assertEqual(sum(c["delta_bytes"] for c in result["size_changes"]), -4)
 
+    def test_content_changes_detect_equal_size_edits(self):
+        (self.assets / "texture.bin").write_bytes(b"changed")
+        (self.assets / "new.bin").write_bytes(b"new")
+        self.exe.write_bytes(b"game")
+        candidate = self.root / "next.zip"
+        package(self.exe, self.assets, candidate, "windows")
+        result = check_policy(candidate, self.policy(), self.zip,
+                              explain_growth=True, explain_changes=True)
+        self.assertEqual(result["growth_bytes"], 3)
+        self.assertEqual([c["kind"] for c in result["content_changes"]], ["added", "modified"])
+        self.assertEqual([c["path"] for c in result["size_changes"]], ["assets/new.bin"])
+        modified = result["content_changes"][1]
+        self.assertNotEqual(modified["before_sha256"], modified["after_sha256"])
+        (self.assets / "texture.bin").unlink()
+        removed = self.root / "removed.zip"
+        package(self.exe, self.assets, removed, "windows")
+        changes = check_policy(removed, self.policy(), self.zip, explain_changes=True)["content_changes"]
+        self.assertEqual([c["kind"] for c in changes], ["added", "removed"])
+
     def test_cli_exit_codes(self):
         self.policy()
         script = str(Path(__file__).with_name("check_release_package.py"))
@@ -91,6 +110,11 @@ class ReleasePolicyTests(unittest.TestCase):
         success = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(success.returncode, 0)
         self.assertTrue(json.loads(success.stdout)["passed"])
+        self.assertEqual(subprocess.run(command + ["--explain-changes"], capture_output=True).returncode, 2)
+        compared = subprocess.run(command + ["--baseline", str(self.zip), "--explain-changes"],
+                                  capture_output=True, text=True)
+        self.assertEqual(compared.returncode, 0)
+        self.assertEqual(json.loads(compared.stdout)["content_changes"], [])
         self.policy(max_total_bytes=0)
         self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
         self.zip.write_bytes(b"invalid")
