@@ -13,7 +13,7 @@ transforms, collision, material overrides, audio and particles. Numeric fields
 support horizontal dragging and exact entry. Mesh and project model selection
 shows metadata before explicit placement or import. See the
 [editor UX architecture](editor-ux-architecture.md) for remaining accessibility,
-property infrastructure and discoverability work.
+property infrastructure and discoverability work. The [editor placement roadmap](editor-placement-plan.md) orders UI-only integration work.
 
 The runtime and Windows viewport now share perspective camera math. Ordered
 world inputs can be built from that camera, and invalid material frames are

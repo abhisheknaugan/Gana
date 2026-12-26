@@ -12,7 +12,7 @@ The contextual Details panel shares its row model and hit geometry across
 docked, floating and detached inspectors. Scene instance edits use validated
 undoable operations. Mesh source metadata is inspected separately. The
 [editor UX architecture](editor-ux-architecture.md) records the research,
-placement decisions and remaining work.
+placement decisions and remaining work. The [placement plan](editor-placement-plan.md) and [coverage register](editor-coverage-register.md) map current capabilities to proposed editor surfaces.
 Tool workspaces share the editor chrome layout and reuse the existing property
 editors. Scene graph actions execute in the runtime and update the play
 snapshot. The sun intensity action is serialized with the graph and bounded

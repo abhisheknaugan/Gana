@@ -1,6 +1,25 @@
 use std::{env, fs, path::Path};
 
 fn home(id: &str) -> &'static str {
+    match id {
+        "CharacterPreview" => return "Animation / character preview / open source",
+        "AddTerrain" => return "World / terrain / create",
+        "ImportHeightmap" | "ExportHeightmap" => return "World / terrain / heightmap",
+        "GenerateTerrainHills"
+        | "NextTerrainSeed"
+        | "TerrainAmplitudeUp"
+        | "TerrainAmplitudeDown"
+        | "TerrainWavelengthUp"
+        | "TerrainWavelengthDown" => return "World / terrain / generate / noise",
+        "DrawTerrainPath"
+        | "FinishTerrainPath"
+        | "CancelTerrainPath"
+        | "RemovePathPoint"
+        | "WiderTerrainPath"
+        | "NarrowerTerrainPath" => return "World / terrain / paths",
+        "DropToTerrain" => return "Scene / selection / placement",
+        _ => {}
+    }
     let groups: &[(&[&str], &str)] = &[
         (&["Graph"], "Scripting / node library"),
         (&["Ui", "PreviewUi", "ClearUi"], "UI authoring"),
@@ -197,7 +216,6 @@ fn home(id: &str) -> &'static str {
         (
             &[
                 "World",
-                "CharacterPreview",
                 "BuildTerrainNavigation",
                 "ClearNavigation",
                 "SaveNavigation",
