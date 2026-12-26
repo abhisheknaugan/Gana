@@ -202,6 +202,8 @@ fn play_session_distance_joints_are_runtime_only_and_inspectable() {
         b: 2,
         distance: 3.,
     };
+    play.set_box_solver_iterations(8).unwrap();
+    assert!(play.set_box_solver_iterations(0).is_err());
     play.add_distance_joint(joint).unwrap();
     assert!(play.add_distance_joint(joint).is_err());
     assert_eq!(play.distance_joint_diagnostics()[0].error, 1.);

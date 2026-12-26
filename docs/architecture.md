@@ -2764,3 +2764,8 @@ CLI accepts --debug-contacts LIMIT to include a final snapshot in JSON.
 Play sessions support runtime-only distance joints between dynamic boxes.
 Diagnostics report current distance, signed error and axial relative speed.
 The speed is undefined for coincident centers. These joints are not serialized.
+
+The translational box solver defaults to four correction passes per step.
+BoxDynamics and play sessions can set one to 32 passes. Additional passes
+can reduce distance-chain error while increasing collision query cost.
+The ignored benchmark_distance_chain_solver_passes test measures synthetic cost.

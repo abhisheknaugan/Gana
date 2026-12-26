@@ -3971,6 +3971,11 @@
             "evidence": "crates/gana_runtime/tests/runtime_acceptance.rs#play_session_distance_joints_are_runtime_only_and_inspectable"
           },
           {
+            "name": "Tune box constraint passes for joint chains",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#additional_solver_passes_reduce_joint_chain_error"
+          },
+          {
             "name": "Add angular and other joint types",
             "status": "todo"
           }

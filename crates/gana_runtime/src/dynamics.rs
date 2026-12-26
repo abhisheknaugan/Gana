@@ -439,6 +439,7 @@ pub struct BoxDynamics {
     gravity: V,
     buoyancy: BTreeMap<u64, Buoyancy>,
     continuous_pairs: bool,
+    solver_iterations: u8,
 }
 
 impl Default for BoxDynamics {
@@ -449,11 +450,26 @@ impl Default for BoxDynamics {
             gravity: [0., -20., 0.],
             buoyancy: BTreeMap::new(),
             continuous_pairs: false,
+            solver_iterations: 4,
         }
     }
 }
 
 impl BoxDynamics {
+    /// Set the number of pair and distance-constraint correction passes per step.
+    /// Higher values can improve chains at additional collision-query cost.
+    pub fn set_solver_iterations(&mut self, iterations: u8) -> Result<(), String> {
+        if !(1..=32).contains(&iterations) {
+            return Err("Invalid box solver iteration count".into());
+        }
+        self.solver_iterations = iterations;
+        Ok(())
+    }
+
+    pub fn solver_iterations(&self) -> u8 {
+        self.solver_iterations
+    }
+
     /// Shift body centers together. Velocities, joints and buoyancy settings
     /// are frame-independent and remain unchanged.
     pub fn shift_origin(&mut self, delta: V) -> Result<(), String> {
@@ -759,7 +775,7 @@ impl BoxDynamics {
             )?;
         }
         // Rebuild candidates after corrections, in stable body ID order.
-        for _ in 0..4 {
+        for _ in 0..self.solver_iterations {
             let pairs = overlapping_pairs(&bodies);
             for &(i, j) in &pairs {
                 solve_overlapping_pair(
@@ -1136,6 +1152,79 @@ mod tests {
         assert_eq!(diagnostics[1].error, -2.);
         assert_eq!(diagnostics[1].axial_speed, None);
         assert_eq!(diagnostics, dynamics.distance_joint_diagnostics());
+    }
+
+    #[test]
+    fn additional_solver_passes_reduce_joint_chain_error() {
+        let chain = |iterations| {
+            let mut dynamics = BoxDynamics::default();
+            assert_eq!(dynamics.solver_iterations(), 4);
+            assert!(dynamics.set_solver_iterations(0).is_err());
+            assert!(dynamics.set_solver_iterations(33).is_err());
+            assert_eq!(dynamics.solver_iterations(), 4);
+            dynamics.set_solver_iterations(iterations).unwrap();
+            dynamics.set_gravity([0.; 3]).unwrap();
+            for id in 1..=6 {
+                dynamics
+                    .insert(body(id, [id as f32 * 4., 0., 0.], [0.; 3]))
+                    .unwrap();
+            }
+            for id in 1..6 {
+                dynamics
+                    .add_distance_joint(DistanceJoint {
+                        a: id,
+                        b: id + 1,
+                        distance: 2.,
+                    })
+                    .unwrap();
+            }
+            dynamics.step(&CollisionWorld::default(), 1. / 60.).unwrap();
+            dynamics
+                .distance_joint_diagnostics()
+                .iter()
+                .map(|d| d.error.abs())
+                .sum::<f32>()
+        };
+        let low = chain(1);
+        let high = chain(16);
+        assert!(high < low * 0.1, "low={low}, high={high}");
+    }
+
+    #[test]
+    #[ignore = "synthetic solver cost benchmark, run with --release --ignored --nocapture"]
+    fn benchmark_distance_chain_solver_passes() {
+        use std::time::Instant;
+        for iterations in [1, 4, 16] {
+            let mut dynamics = BoxDynamics::default();
+            dynamics.set_solver_iterations(iterations).unwrap();
+            dynamics.set_gravity([0.; 3]).unwrap();
+            for id in 1..=64 {
+                dynamics
+                    .insert(body(id, [id as f32 * 2.1, 0., 0.], [0.; 3]))
+                    .unwrap();
+            }
+            for id in 1..64 {
+                dynamics
+                    .add_distance_joint(DistanceJoint {
+                        a: id,
+                        b: id + 1,
+                        distance: 2.,
+                    })
+                    .unwrap();
+            }
+            let world = CollisionWorld::default();
+            let start = Instant::now();
+            for _ in 0..100 {
+                dynamics.step(&world, 1. / 60.).unwrap();
+            }
+            let elapsed = start.elapsed();
+            let error: f32 = dynamics
+                .distance_joint_diagnostics()
+                .iter()
+                .map(|d| d.error.abs())
+                .sum();
+            eprintln!("passes={iterations} elapsed={elapsed:?} total_error={error}");
+        }
     }
 
     #[test]

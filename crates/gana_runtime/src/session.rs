@@ -456,6 +456,14 @@ impl PlaySession {
             .map_or_else(Vec::new, BoxDynamics::distance_joint_diagnostics)
     }
 
+    /// Configure runtime box constraint passes. The default is four.
+    pub fn set_box_solver_iterations(&mut self, iterations: u8) -> Result<(), String> {
+        self.dynamics
+            .as_mut()
+            .ok_or("Session has no dynamic boxes")?
+            .set_solver_iterations(iterations)
+    }
+
     /// Opt in to continuous collision detection between dynamic boxes for this session.
     pub fn set_continuous_box_pairs(&mut self, enabled: bool) -> Result<(), String> {
         let dynamics = self

@@ -1054,3 +1054,7 @@ inspect the final state. Constraint diagnostics remain open.
 Runtime-only distance joints can be added, removed and inspected in play sessions.
 Diagnostics report signed length error and axial speed. Authored joints and
 angular constraints remain open.
+
+Box constraint correction passes are configurable from one to 32, with four
+as the default. A chain regression test and an opt-in synthetic benchmark
+cover accuracy and cost.
