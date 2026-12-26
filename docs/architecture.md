@@ -17,6 +17,8 @@ The camera also converts runtime follow poses and cinematic rotations into
 render inputs, supports world-origin shifts, and projects points and picking
 rays using the same lens. World positions can be converted through a
 `WorldOrigin` before building the local camera.
+Play sessions can resolve a render camera from the active cinematic or the
+configured camera rig. Cinematic cuts retain the authored lens and roll.
 
 ## System boundaries
 

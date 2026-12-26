@@ -1836,6 +1836,24 @@ impl PlaySession {
         Ok(ids)
     }
 
+    /// Resolve the active render camera. Cinematics retain their authored
+    /// roll and lens; the rig uses the caller's default lens when no cut is active.
+    pub fn render_camera(
+        &self,
+        rig: &crate::CameraRig,
+        yaw: f32,
+        pitch: f32,
+        default_vertical_fov: f32,
+        viewport: [u32; 2],
+        clip: [f32; 2],
+    ) -> Result<crate::RenderCamera, String> {
+        if let Some(pose) = self.cinematic_pose()? {
+            return crate::RenderCamera::from_cinematic_pose(pose, viewport, clip);
+        }
+        let pose = self.camera_pose(rig, yaw, pitch)?;
+        crate::RenderCamera::from_pose(pose, default_vertical_fov, viewport, clip)
+    }
+
     pub fn camera_pose(
         &self,
         rig: &crate::CameraRig,

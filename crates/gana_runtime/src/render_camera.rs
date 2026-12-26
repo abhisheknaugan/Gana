@@ -35,6 +35,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn session_render_camera_uses_cinematic_lens_then_restores_rig() {
+        let sequence = crate::CameraSequence::new(
+            vec![crate::CameraKey {
+                time: 0.,
+                position: [2., 3., 4.],
+                rotation: gana_core::Rotation::from_xyzw([0., 0., 0.70710677, 0.70710677]).unwrap(),
+                vertical_fov: 90.,
+            }],
+            crate::CameraInterpolation::Linear,
+        )
+        .unwrap();
+        let timeline = crate::CinematicTimeline::new(sequence, vec![], 1.).unwrap();
+        let mut session = crate::PlaySession::new(&Default::default(), [0.; 3]).unwrap();
+        let rig = crate::CameraRig::default();
+        let before = session
+            .render_camera(&rig, 0., 0., 1., [800, 600], [0.1, 100.])
+            .unwrap();
+        session.start_cinematic(timeline, false);
+        let active = session
+            .render_camera(&rig, 0., 0., 1., [800, 600], [0.1, 100.])
+            .unwrap();
+        assert!((active.projection_matrix()[5] - 1.).abs() < 0.0001);
+        assert_ne!(active.view_matrix(), before.view_matrix());
+        session.stop_cinematic();
+        let restored = session
+            .render_camera(&rig, 0., 0., 1., [800, 600], [0.1, 100.])
+            .unwrap();
+        assert_eq!(restored.view_projection(), before.view_projection());
+    }
+
+    #[test]
     fn play_session_rebase_preserves_authored_camera_projection() {
         let scene = gana_core::Scene {
             scene_camera: Some(gana_core::SceneCamera {
