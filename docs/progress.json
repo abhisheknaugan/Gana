@@ -7507,6 +7507,31 @@
             "evidence": "crates/gana_runtime/src/save_game.rs#saves_replace_and_detect_corruption"
           },
           {
+            "name": "Reject malformed and oversized save records before allocation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/save_game.rs#reads_reject_invalid_lengths_and_trailing_bytes"
+          },
+          {
+            "name": "Serialize concurrent save writers and retain a valid backup",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/save_game.rs#concurrent_writers_leave_valid_primary_and_backup"
+          },
+          {
+            "name": "Recover a verified backup after primary corruption",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/save_game.rs#corrupt_primary_preserves_backup_and_catalog_reports_both"
+          },
+          {
+            "name": "Migrate saves without modifying stored copies",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/save_game.rs#migrated_load_is_read_only_and_rejects_future_versions"
+          },
+          {
+            "name": "Round-trip persistent world overlays through save recovery",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/save_game.rs#world_overlay_round_trip_recovers_and_validates_catalog"
+          },
+          {
             "name": "Implement, test and document Save games",
             "status": "todo"
           }

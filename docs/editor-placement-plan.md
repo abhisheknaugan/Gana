@@ -2,7 +2,7 @@
 
 ## Scope and evidence
 
-This is the UI design plan for the current engine. It changes no runtime behavior. The baseline is the checked-in source at the time of this audit. The [source inventory](editor-capability-inventory.md) maps 305 Rust source files to 34 proposed groups and indexes 3,527 public declaration names counted per file. The [command inventory](editor-command-inventory.md) lists 415 existing command-search entries and their proposed homes. These counts describe source and commands. They do not count completed features or prove that all APIs are available to users.
+This is the UI design plan for the current engine. It changes no runtime behavior. The baseline is the checked-in source at the time of this audit. The [source inventory](editor-capability-inventory.md) maps 305 Rust source files to 34 proposed groups and indexes 3,540 public declaration names counted per file. The [command inventory](editor-command-inventory.md) lists 415 existing command-search entries and their proposed homes. These counts describe source and commands. They do not count completed features or prove that all APIs are available to users.
 
 The [coverage register](editor-coverage-register.md) records current access and gaps for every route group. The [reference study](editor-reference-study.md) records the external research. The module map is maintained in [editor-module-map.tsv](editor-module-map.tsv). Each source file needs a route. The inventory generator checks for missing or stale files. Source declarations may be internal, unexported or runtime-only. A source index cannot establish a usable editing workflow by itself.
 

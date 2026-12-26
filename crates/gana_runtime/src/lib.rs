@@ -313,7 +313,10 @@ pub use rigid_surface::{
 };
 pub use root_motion::{root_motion, RootMotion};
 pub use route_navigation::RouteNavigator;
-pub use save_game::{migrate_save, SaveStore};
+pub use save_game::{
+    migrate_save, LoadedSave, LoadedWorldChanges, SaveRecovery, SaveSlotInfo, SaveSlotState,
+    SaveSource, SaveStore,
+};
 pub use scene_audio::SceneAudio;
 pub use scene_behavior::SceneBehaviorMachines;
 pub use scene_behavior_bundle::{GraphBindingFinding, SceneBehaviorBundle};

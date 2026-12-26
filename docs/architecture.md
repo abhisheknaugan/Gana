@@ -620,7 +620,11 @@ Camera sequences support linear, smooth and time-aware cubic position interpolat
 
 ## Save slots
 
-Local save slots use a versioned header, checksum and atomic replacement. Explicit migrations run sequentially.
+Local save slots use a versioned header, bounded reads, CRC checks and atomic
+replacement. Writers lock per slot and retain the previous valid primary.
+Recovery and sequential migrations are explicit and leave stored data unchanged
+until requested. World transform overlays can be saved and loaded with catalog
+validation. See [local save games](save-games.md) for limits and failure behavior.
 
 ## Localization
 
