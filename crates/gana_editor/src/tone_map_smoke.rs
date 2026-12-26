@@ -40,6 +40,10 @@ unsafe fn clustered_light_smoke(
             "glBufferData",
             unsafe extern "system" fn(u32, isize, *const c_void, u32)
         ),
+        buffer_sub_data: gl!(
+            "glBufferSubData",
+            unsafe extern "system" fn(u32, isize, isize, *const c_void)
+        ),
         gen_textures: crate::native::glGenTextures,
         delete_textures: crate::native::glDeleteTextures,
         bind_texture: crate::native::glBindTexture,
@@ -106,11 +110,26 @@ unsafe fn clustered_light_smoke(
             if pass == 1 && unsafe { GlClusteredLights::with_budget(api, &snapshot, 0) }.is_ok() {
                 return Err("Cluster light upload accepted an insufficient budget".into());
             }
-            let gpu = unsafe { GlClusteredLights::new(api, &snapshot)? };
-            if gpu.bytes() == 0 {
-                return Err("Cluster light upload reported no payload".into());
+            if pass == 1 {
+                let dim_points = [PointLight {
+                    intensity: 0.1,
+                    ..point
+                }; 5];
+                let initial = ClusteredLightFrame::build(origin, 1., [4; 3], &dim_points, &[spot])?;
+                let gpu = unsafe { GlClusteredLights::new(api, &initial)? };
+                program.set_clustered_lights(Some(gpu));
+                let wrong_size = ClusteredLightFrame::build(origin, 1., [1; 3], &[], &[])?;
+                if program.update_clustered_lights(&wrong_size).is_ok() {
+                    return Err("Cluster update accepted mismatched buffer sizes".into());
+                }
+                program.update_clustered_lights(&snapshot)?;
+            } else {
+                let gpu = unsafe { GlClusteredLights::new(api, &snapshot)? };
+                if gpu.bytes() == 0 {
+                    return Err("Cluster light upload reported no payload".into());
+                }
+                program.set_clustered_lights(Some(gpu));
             }
-            program.set_clustered_lights(Some(gpu));
         } else {
             program.set_clustered_lights(None);
         }

@@ -1624,6 +1624,11 @@
         "name": "Preview local light selection",
         "checks": [
           {
+            "name": "Update clustered buffers and recover after a device failure",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_clustered_lights.rs#cluster_update_rejects_size_changes_and_recovers_from_device_failure"
+          },
+          {
             "name": "Cull spot grid cells outside the conservative cone",
             "status": "done",
             "evidence": "crates/gana_runtime/src/light_clusters.rs#spot_grid_retains_sampled_illuminated_points"

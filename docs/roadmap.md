@@ -971,3 +971,7 @@ A Windows GPU smoke test compares clustered and uniform shading, checks
 more than four overlapping lights and verifies the outside-grid fallback.
 The editor does not enable this path automatically. Grid management and
 local shadows remain open.
+
+Clustered lights can update existing GPU buffers for equal-size payloads.
+Tests cover size rejection, device failure and retry. GPU smoke coverage
+checks updated lighting through the shared material program.

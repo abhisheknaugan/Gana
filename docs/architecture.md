@@ -2614,7 +2614,7 @@ The renderer can change its mesh payload budget when current residency fits.
 Callers may explicitly retain a live mesh set before reducing the budget.
 Budget changes never evict buffers implicitly.
 
-The shared OpenGL material program can opt into an immutable clustered light
+The shared OpenGL material program can opt into an clustered light
 snapshot. The CPU builds a bounded world-space grid and packs separate point
 and spot records into four RGBA texels each. Spot cells use a conservative
 cone test. OpenGL uploads offsets, indices and records as texture buffers,
@@ -2622,3 +2622,8 @@ subject to device limits and an optional payload budget. Points outside
 the grid use the frame's bounded local-light fallback. Replace the snapshot
 when lights move or change order. Editor preview integration, automatic
 grid placement and local shadows remain open.
+
+Clustered snapshots can update existing texture buffers when payload sizes
+match. Size changes require a new snapshot. A device error during an update
+prevents binding until a successful retry. Updates can synchronize with GPU
+work using those buffers.

@@ -244,6 +244,19 @@ impl GlMaterialProgram {
         self.clustered = lights;
     }
 
+    /// Update the installed snapshot without reallocating its GPU buffers.
+    /// Rebind the frame before drawing after an update.
+    pub fn update_clustered_lights(
+        &mut self,
+        frame: &crate::ClusteredLightFrame,
+    ) -> Result<(), String> {
+        self.frame_ready.set(false);
+        self.clustered
+            .as_mut()
+            .ok_or("No clustered light snapshot installed")?
+            .update(frame)
+    }
+
     /// Bind the program and upload frame uniforms. Leaves the program active.
     pub fn bind_frame(&self, frame: &MaterialFrame) -> Result<(), String> {
         self.frame_ready.set(false);
