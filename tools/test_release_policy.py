@@ -103,6 +103,21 @@ class ReleasePolicyTests(unittest.TestCase):
         changes = check_policy(removed, self.policy(), self.zip, explain_changes=True)["content_changes"]
         self.assertEqual([c["kind"] for c in changes], ["added", "removed"])
 
+    def test_changed_file_budget_counts_content_not_size(self):
+        (self.assets / "texture.bin").write_bytes(b"changed")
+        candidate = self.root / "next.zip"
+        package(self.exe, self.assets, candidate, "windows")
+        policy = self.policy(max_changed_files=0)
+        self.assertFalse(check_policy(candidate, policy)["passed"])
+        result = check_policy(candidate, policy, self.zip)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["changed_file_count"], 1)
+        self.assertTrue(check_policy(candidate, self.policy(max_changed_files=1), self.zip)["passed"])
+        self.assertTrue(check_policy(self.zip, policy, self.zip)["passed"])
+        for value in (-1, True, 1.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.policy(max_changed_files=value)
+
     def test_cli_exit_codes(self):
         self.policy()
         script = str(Path(__file__).with_name("check_release_package.py"))

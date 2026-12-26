@@ -34,7 +34,7 @@ def load_policy(path: Path) -> dict:
     """Read a strict, versioned policy. Unknown fields are usually spelling errors."""
     policy = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
     fields = {"format", "platform", "require_player", "max_total_bytes",
-              "max_file_bytes", "max_file_count", "max_growth_bytes", "required_files",
+              "max_file_bytes", "max_file_count", "max_growth_bytes", "max_changed_files", "required_files",
               "forbidden_dirs", "required_sha256", "required_checks"}
     if not isinstance(policy, dict) or set(policy) - fields:
         raise ValueError("Unknown release policy fields")
@@ -44,7 +44,7 @@ def load_policy(path: Path) -> dict:
         raise ValueError("Invalid policy platform")
     if type(policy.get("require_player", False)) is not bool:
         raise ValueError("require_player must be a boolean")
-    for key in ("max_total_bytes", "max_file_bytes", "max_file_count", "max_growth_bytes"):
+    for key in ("max_total_bytes", "max_file_bytes", "max_file_count", "max_growth_bytes", "max_changed_files"):
         if key in policy and (type(policy[key]) is not int or policy[key] < 0):
             raise ValueError(f"{key} must be a nonnegative integer")
     for key in ("required_files", "forbidden_dirs"):
@@ -115,13 +115,19 @@ def check_policy(package: Path, policy: dict, baseline: Path | None = None,
     growth = None
     changes = None
     content_changes = None
+    changed_file_count = None
     if baseline is not None:
         previous = verify(baseline)
         if previous["platform"] != manifest["platform"]:
             errors.append("Baseline platform differs from package platform")
         else:
-            if explain_changes:
-                content_changes = package_changes(previous["files"], files)
+            if explain_changes or "max_changed_files" in policy:
+                differences = package_changes(previous["files"], files)
+                changed_file_count = len(differences)
+                if explain_changes:
+                    content_changes = differences
+                if "max_changed_files" in policy and changed_file_count > policy["max_changed_files"]:
+                    errors.append(f"max_changed_files exceeded: {changed_file_count} > {policy['max_changed_files']}")
             growth = total - sum(record["size"] for record in previous["files"].values())
             if explain_growth:
                 old = previous["files"]
@@ -137,10 +143,14 @@ def check_policy(package: Path, policy: dict, baseline: Path | None = None,
                 errors.append(f"max_growth_bytes exceeded: {growth} > {policy['max_growth_bytes']}")
     elif "max_growth_bytes" in policy:
         errors.append("A baseline package is required for max_growth_bytes")
+    if baseline is None and "max_changed_files" in policy:
+        errors.append("A baseline package is required for max_changed_files")
     result = {"passed": not errors, "platform": manifest["platform"], "file_count": len(files),
               "total_bytes": total, "growth_bytes": growth, "errors": errors}
     if explain_growth:
         result["size_changes"] = changes
     if explain_changes:
         result["content_changes"] = content_changes
+    if explain_changes or "max_changed_files" in policy:
+        result["changed_file_count"] = changed_file_count
     return result

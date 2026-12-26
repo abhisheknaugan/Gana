@@ -40,6 +40,9 @@ and with Unicode normalization for portability.
 `--explain-changes` compares verified file hashes and reports added, removed
 and modified paths. It also detects edits that leave file sizes unchanged.
 Both comparison options require a baseline for the same platform.
+An optional `max_changed_files` budget requires a baseline and counts
+added, removed and modified paths by hash. Zero permits identical payloads
+only. A rename counts as one removal and one addition.
 
 The archive comparison checks complete ZIP bytes when `--require-identical` is
 supplied. It exits with 1 if the archives differ. Identical payloads may still
