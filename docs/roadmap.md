@@ -1117,3 +1117,13 @@ can legitimately gain kinetic energy.
 Distance limits support one fixed anchor and one dynamic body in the rigid
 world, authored scenes and play sessions. Anchors follow scene hierarchy
 transforms and origin shifts. Two fixed anchors are rejected.
+
+## Offline terrain regression suites
+
+Terrain suite entries can compare a bundle with a local baseline, enforce
+referenced and retained byte growth limits, and reject terrain revision or
+placement changes. Optional baseline seam comparisons flag increases in seam
+and coverage metrics. Optional channel comparisons describe height, paint and
+layer changes in revised documents. Retained document counts and bounded seam findings are
+available in the report. These read-only checks do not validate complete
+runtime behavior.

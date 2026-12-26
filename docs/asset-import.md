@@ -305,8 +305,8 @@ The audit checks referenced document fingerprints, identities, dimensions and
 size budgets. It reports retained document sizes. Seam inspection checks
 height samples on aligned, unparented, unit-scale objects at Y=0. It reports
 edge-connected groups and missing grid cells in the selection's bounding
-rectangle. A single tile has no shared samples. Normal and paint continuity
-are outside this check. The tools do not validate complete meshes, material
+rectangle. A single tile has no shared samples. Add paint and normal checks as described
+above. The tools do not validate complete meshes, material
 data or runtime behavior. Use the engine's bundle loader for full validation.
 
 Add `--channels` to decode and validate height samples, paint weights and
@@ -314,6 +314,28 @@ layer map records for every referenced terrain document. The report includes
 document and sample counts. This check does not regenerate or verify mesh
 content IDs. Set `"validate_channels": true` on a suite entry to enable it
 without requiring seam inspection.
+
+Suite entries also accept `max_retained_documents` to limit unreferenced
+terrain files and `max_findings` (0-1000, with `seams` enabled) to include
+bounded locations for height, paint and normal mismatches. Counts still cover
+all mismatches.
+
+Set `baseline` to a bundle directory relative to the suite file to report
+terrain revision and placement changes. With a baseline, `fail_on_change`
+fails on either kind of change. Optional `max_referenced_growth_bytes` and
+`max_retained_growth_bytes` limit increases against the baseline. Decreases
+are allowed. With `seams` enabled, `fail_on_seam_regression` compares seam
+and coverage metrics against the baseline. It flags increases in counts,
+maximum differences and disconnected groups. Both bundle paths must remain
+within the suite directory. Compare equivalent tile selections for meaningful
+results.
+
+Use `--channels` with `compare_terrain_bundles.py` to inspect revised documents
+sample by sample. The report includes changed height and paint sample counts,
+maximum height delta and layer definition changes. Different grids are
+reported without pairing samples. Added and removed meshes are listed
+separately. Set `compare_channels` in a suite entry with a baseline for the
+same report. Only revised common documents are decoded by this comparison.
 
 The comparison tracks terrain document revisions and object placement changes
 by scene-local ID. It does not compare unrelated scene properties. The
@@ -333,7 +355,10 @@ An example suite file beside the bundle directories is:
       "max_referenced_bytes": 10485760,
       "max_samples": 1000000,
       "max_documents": 256,
-      "max_retained_bytes": 0
+      "max_retained_bytes": 0,
+      "max_retained_documents": 0,
+      "baseline": "previous_ridge_bundle",
+      "max_referenced_growth_bytes": 1048576
     }
   ]
 }

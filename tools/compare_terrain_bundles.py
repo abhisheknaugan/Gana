@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 
+from terrain_channel_comparison import compare_channels
 from terrain_bundle_audit import (
     MAX_MANIFEST_BYTES, audit_bundle, fingerprint, read_regular, unsigned,
 )
@@ -90,6 +91,7 @@ def main(argv=None):
     parser.add_argument("before")
     parser.add_argument("after")
     parser.add_argument("--fail-on-change", action="store_true", help="Exit 1 if terrain revisions or placements differ")
+    parser.add_argument("--channels", action="store_true", help="Compare decoded channels of revised terrain documents")
     parser.add_argument("--seams", action="store_true", help="Compare seam and coverage metrics")
     parser.add_argument("--paint", action="store_true", help="Include paint weights in seam comparison")
     parser.add_argument("--normals", action="store_true", help="Include estimated normal differences")
@@ -103,6 +105,8 @@ def main(argv=None):
         parser.error("--normal-tolerance requires --normals")
     try:
         result = compare(args.before, args.after)
+        if args.channels:
+            result["channels"] = compare_channels(args.before, args.after)
         if args.seams:
             result["seams"] = compare_seams(args.before, args.after, args.object, args.paint, args.normals,
                                             0.01 if args.normal_tolerance is None else args.normal_tolerance)

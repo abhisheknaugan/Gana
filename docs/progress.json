@@ -2764,6 +2764,26 @@
               "evidence": "tools/test_check_terrain_suite.py#test_channel_validation_checks_content_even_with_valid_fingerprint"
             },
             {
+              "name": "Compare decoded channels of revised terrain documents",
+              "status": "done",
+              "evidence": "tools/test_compare_terrain_bundles.py#test_channel_comparison_counts_height_and_paint_changes"
+            },
+            {
+              "name": "Compare terrain suite baselines and enforce growth limits",
+              "status": "done",
+              "evidence": "tools/test_check_terrain_suite.py#test_baseline_changes_and_growth_limits"
+            },
+            {
+              "name": "Detect terrain seam coverage regressions against a baseline",
+              "status": "done",
+              "evidence": "tools/test_check_terrain_suite.py#test_baseline_seam_coverage_regression"
+            },
+            {
+              "name": "Report bounded seam findings in terrain suites",
+              "status": "done",
+              "evidence": "tools/test_check_terrain_suite.py#test_suite_includes_bounded_seam_findings"
+            },
+            {
               "name": "Enforce terrain document and sample budgets in offline suites",
               "status": "done",
               "evidence": "tools/test_check_terrain_suite.py#test_document_and_sample_budgets_count_unique_active_documents"

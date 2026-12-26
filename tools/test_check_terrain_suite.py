@@ -1,4 +1,5 @@
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -113,6 +114,76 @@ class TerrainSuiteTests(unittest.TestCase):
         self.assertEqual(len(over["failures"]), 2)
         for key in ("max_samples", "max_documents"):
             self.write_suite([{"name": "bad", "path": "bundle", key: True}])
+            with self.assertRaises(ValueError):
+                load_suite(self.suite)
+
+    def test_baseline_changes_and_growth_limits(self):
+        bundle = self.root / "bundle"
+        shutil.copytree(bundle, self.root / "baseline")
+        manifest = bundle / "scene.gana-scene"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace("61 0 0 0", "61 2 0 0"),
+                            encoding="utf-8")
+        (bundle / "terrain-9-9.gana-terrain").write_bytes(b"old revision")
+        self.write_suite([
+            {"name": "changed", "path": "bundle", "baseline": "baseline", "compare_channels": True, "fail_on_change": True,
+             "max_retained_growth_bytes": 0, "max_retained_documents": 0},
+            {"name": "allowed", "path": "bundle", "baseline": "baseline",
+             "max_referenced_growth_bytes": 0, "max_retained_growth_bytes": 12},
+        ])
+        changed, allowed = check_suite(self.suite)
+        self.assertEqual(len(changed["failures"]), 3)
+        self.assertEqual(changed["comparison"]["terrain_placements"]["changed"][0]["id"], 1)
+        self.assertEqual(changed["channel_comparison"]["revised"], [])
+        self.assertEqual(changed["retained_documents"], 1)
+        self.assertFalse(allowed["failures"])
+
+    def test_comparison_configuration_and_missing_baseline(self):
+        for config in (
+            {"fail_on_change": True}, {"baseline": "../outside"},
+            {"baseline": "baseline", "max_retained_growth_bytes": -1},
+            {"baseline": "baseline", "fail_on_change": 1},
+        ):
+            self.write_suite([{"name": "invalid", "path": "bundle", **config}])
+            with self.assertRaises(ValueError):
+                load_suite(self.suite)
+        self.write_suite([{"name": "missing", "path": "bundle", "baseline": "missing"}])
+        self.assertTrue(check_suite(self.suite)[0]["failures"])
+
+    def test_baseline_seam_coverage_regression(self):
+        bundle = self.root / "bundle"
+        manifest = bundle / "scene.gana-scene"
+        with manifest.open("a", encoding="utf-8") as stream:
+            stream.write("object 2 0 1 62 1 0 0 0 0 0 1 1 1\n")
+        shutil.copytree(bundle, self.root / "baseline")
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace("62 1 0 0", "62 3 0 0"),
+                            encoding="utf-8")
+        self.write_suite([{"name": "coverage", "path": "bundle", "baseline": "baseline",
+                           "seams": True, "fail_on_seam_regression": True}])
+        result = check_suite(self.suite)[0]
+        self.assertIn("missing_cells", result["seam_comparison"]["increased"])
+        self.assertIn("Terrain seam or coverage metrics regressed", result["failures"])
+        for config in ({"fail_on_seam_regression": True},
+                       {"baseline": "baseline", "fail_on_seam_regression": True}):
+            self.write_suite([{"name": "invalid", "path": "bundle", **config}])
+            with self.assertRaises(ValueError):
+                load_suite(self.suite)
+
+    def test_suite_includes_bounded_seam_findings(self):
+        directory = self.root / "bundle"
+        manifest = directory / "scene.gana-scene"
+        data = b"gana-terrain 1\nterrain 2 2 2 1 rle 000000043f800000\n"
+        digest = fingerprint(data)
+        (directory / f"terrain-2-{digest}.gana-terrain").write_bytes(data)
+        with manifest.open("a", encoding="utf-8") as stream:
+            stream.write(f"terrain-external 2 {digest}\nobject 2 0 2 62 1 0 0 0 0 0 1 1 1\n")
+        self.write_suite([{"name": "seams", "path": "bundle", "seams": True, "max_findings": 1}])
+        result = check_suite(self.suite)[0]
+        self.assertTrue(result["failures"])
+        self.assertEqual(len(result["seams"]["findings"]), 1)
+        self.assertTrue(result["seams"]["findings_truncated"])
+        for config in ({"max_findings": 1}, {"seams": True, "max_findings": 1001},
+                       {"seams": True, "max_findings": True}):
+            self.write_suite([{"name": "bad", "path": "bundle", **config}])
             with self.assertRaises(ValueError):
                 load_suite(self.suite)
 

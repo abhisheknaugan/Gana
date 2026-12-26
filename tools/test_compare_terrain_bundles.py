@@ -8,6 +8,7 @@ import unittest
 
 from compare_terrain_bundles import compare, compare_seams
 from terrain_bundle_audit import fingerprint
+from terrain_channel_comparison import compare_channels
 
 
 class TerrainComparisonTests(unittest.TestCase):
@@ -54,6 +55,42 @@ class TerrainComparisonTests(unittest.TestCase):
         result = compare(self.before, self.after)
         self.assertEqual(result["terrain_revisions"]["changed"][0]["id"], 1)
         self.assertEqual(result["retained_bytes_delta"], old.stat().st_size)
+
+    def revise(self, data):
+        manifest = self.after / "scene.gana-scene"
+        old = next(self.after.glob("*.gana-terrain"))
+        old_digest = old.name.split("-")[2].split(".")[0]
+        digest = fingerprint(data)
+        (self.after / f"terrain-1-{digest}.gana-terrain").write_bytes(data)
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(old_digest, str(digest)), encoding="utf-8")
+
+    def test_channel_comparison_counts_height_and_paint_changes(self):
+        data = (b"gana-terrain 1\nterrain 1 2 2 1 3f800000000000000000000000000000 "
+                b"paint 00ff0000ff000000ff000000ff000000 layers 1 0 1 1 112233ff\n")
+        self.revise(data)
+        result = compare_channels(self.before, self.after)["revised"][0]
+        self.assertFalse(result["grid_changed"])
+        self.assertTrue(result["layers_changed"])
+        self.assertEqual(result["height_samples_changed"], 1)
+        self.assertEqual(result["max_height_delta"], 1)
+        self.assertEqual(result["paint_samples_changed"], 1)
+        script = Path(__file__).with_name("compare_terrain_bundles.py")
+        run = subprocess.run([sys.executable, str(script), str(self.before), str(self.after), "--channels"],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)["channels"]["revised"][0], result)
+
+    def test_channel_comparison_does_not_pair_different_grids(self):
+        self.revise(b"gana-terrain 1\nterrain 1 3 2 1 rle 0000000600000000\n")
+        result = compare_channels(self.before, self.after)["revised"][0]
+        self.assertTrue(result["grid_changed"])
+        self.assertIsNone(result["height_samples_changed"])
+        self.assertIsNone(result["paint_samples_changed"])
+
+    def test_channel_comparison_rejects_invalid_revised_data(self):
+        self.revise(b"gana-terrain 1\nterrain 1 2 2 1 rle 000000047fc00000\n")
+        with self.assertRaisesRegex(ValueError, "height"):
+            compare_channels(self.before, self.after)
 
     def test_rejects_corrupt_bundle(self):
         next(self.after.glob("*.gana-terrain")).write_bytes(b"broken")

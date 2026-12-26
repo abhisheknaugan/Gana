@@ -115,8 +115,11 @@ python tools/check_terrain_bundle.py bundle --seams --object 1 --object 2 --json
 python tools/check_terrain_bundle.py bundle --channels --json
 python tools/compare_terrain_bundles.py before_bundle after_bundle --fail-on-change
 python tools/check_terrain_suite.py terrain-suite.json</code></pre>
-<p>The audit checks referenced document fingerprints, identities, dimensions and size budgets. It reports retained document sizes. Seam inspection checks height samples on aligned, unparented, unit-scale objects at Y=0. It reports edge-connected groups and missing grid cells in the selection&#x27;s bounding rectangle. A single tile has no shared samples. Normal and paint continuity are outside this check. The tools do not validate complete meshes, material data or runtime behavior. Use the engine&#x27;s bundle loader for full validation.</p>
+<p>The audit checks referenced document fingerprints, identities, dimensions and size budgets. It reports retained document sizes. Seam inspection checks height samples on aligned, unparented, unit-scale objects at Y=0. It reports edge-connected groups and missing grid cells in the selection&#x27;s bounding rectangle. A single tile has no shared samples. Add paint and normal checks as described above. The tools do not validate complete meshes, material data or runtime behavior. Use the engine&#x27;s bundle loader for full validation.</p>
 <p>Add <code>--channels</code> to decode and validate height samples, paint weights and layer map records for every referenced terrain document. The report includes document and sample counts. This check does not regenerate or verify mesh content IDs. Set <code>&quot;validate_channels&quot;: true</code> on a suite entry to enable it without requiring seam inspection.</p>
+<p>Suite entries also accept <code>max_retained_documents</code> to limit unreferenced terrain files and <code>max_findings</code> (0-1000, with <code>seams</code> enabled) to include bounded locations for height, paint and normal mismatches. Counts still cover all mismatches.</p>
+<p>Set <code>baseline</code> to a bundle directory relative to the suite file to report terrain revision and placement changes. With a baseline, <code>fail_on_change</code> fails on either kind of change. Optional <code>max_referenced_growth_bytes</code> and <code>max_retained_growth_bytes</code> limit increases against the baseline. Decreases are allowed. With <code>seams</code> enabled, <code>fail_on_seam_regression</code> compares seam and coverage metrics against the baseline. It flags increases in counts, maximum differences and disconnected groups. Both bundle paths must remain within the suite directory. Compare equivalent tile selections for meaningful results.</p>
+<p>Use <code>--channels</code> with <code>compare_terrain_bundles.py</code> to inspect revised documents sample by sample. The report includes changed height and paint sample counts, maximum height delta and layer definition changes. Different grids are reported without pairing samples. Added and removed meshes are listed separately. Set <code>compare_channels</code> in a suite entry with a baseline for the same report. Only revised common documents are decoded by this comparison.</p>
 <p>The comparison tracks terrain document revisions and object placement changes by scene-local ID. It does not compare unrelated scene properties. The <code>--fail-on-change</code> option exits with status 1 for a terrain revision or placement change. An invalid input exits with status 2.</p>
 <p>An example suite file beside the bundle directories is:</p>
 <pre><code>{
@@ -129,7 +132,10 @@ python tools/check_terrain_suite.py terrain-suite.json</code></pre>
       &quot;max_referenced_bytes&quot;: 10485760,
       &quot;max_samples&quot;: 1000000,
       &quot;max_documents&quot;: 256,
-      &quot;max_retained_bytes&quot;: 0
+      &quot;max_retained_bytes&quot;: 0,
+      &quot;max_retained_documents&quot;: 0,
+      &quot;baseline&quot;: &quot;previous_ridge_bundle&quot;,
+      &quot;max_referenced_growth_bytes&quot;: 1048576
     }
   ]
 }</code></pre>
