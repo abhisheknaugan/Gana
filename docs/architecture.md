@@ -2834,3 +2834,7 @@ hashes each registered file on every poll, up to a caller-selected limit of
 64 MiB per file. Oversized or unreadable files are reported as unavailable.
 Content mode can detect same-size edits even when timestamps are unchanged.
 Choose the poll interval carefully for large registries.
+AssetWatch::issues reports the latest unavailable files by registry ID, including
+size limits, paths outside the project, and IO errors. Issues clear on recovery.
+Missing files are tracked through the normal change stream. Wait for ready()
+before interpreting the initial issue snapshot.

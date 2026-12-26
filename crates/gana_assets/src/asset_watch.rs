@@ -14,7 +14,16 @@ enum Stamp {
     Present(u64, SystemTime),
     Content(u64, [u8; 32]),
     Missing,
-    Unavailable,
+    Unavailable(WatchIssue),
+}
+
+/// A registered file that cannot currently be inspected by the watcher.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WatchIssue {
+    OutsideProject,
+    NotAFile,
+    TooLarge { bytes: u64, limit: usize },
+    Io(String),
 }
 
 /// Metadata polling is the default. Content polling also reads bounded files
@@ -31,26 +40,34 @@ pub enum AssetWatchMode {
 fn stamp(root: &Path, relative: &str, mode: AssetWatchMode) -> Stamp {
     let path = match root.join(relative).canonicalize() {
         Ok(path) if path.starts_with(root) => path,
-        Ok(_) => return Stamp::Unavailable,
+        Ok(_) => return Stamp::Unavailable(WatchIssue::OutsideProject),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Stamp::Missing,
-        Err(_) => return Stamp::Unavailable,
+        Err(e) => return Stamp::Unavailable(WatchIssue::Io(e.to_string())),
     };
     if let AssetWatchMode::Content { max_file_bytes } = mode {
-        if !std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= max_file_bytes as u64)
-        {
-            return Stamp::Unavailable;
+        match std::fs::metadata(&path) {
+            Ok(meta) if !meta.is_file() => return Stamp::Unavailable(WatchIssue::NotAFile),
+            Ok(meta) if meta.len() > max_file_bytes as u64 => {
+                return Stamp::Unavailable(WatchIssue::TooLarge {
+                    bytes: meta.len(),
+                    limit: max_file_bytes,
+                });
+            }
+            Ok(_) => {}
+            Err(e) => return Stamp::Unavailable(WatchIssue::Io(e.to_string())),
         }
         return match super::read_file(&path, max_file_bytes) {
             Ok(bytes) => Stamp::Content(bytes.len() as u64, super::digest::digest(&bytes)),
-            Err(_) => Stamp::Unavailable,
+            Err(e) => Stamp::Unavailable(WatchIssue::Io(e)),
         };
     }
     match std::fs::metadata(path) {
         Ok(meta) if meta.is_file() => match meta.modified() {
             Ok(time) => Stamp::Present(meta.len(), time),
-            Err(_) => Stamp::Unavailable,
+            Err(e) => Stamp::Unavailable(WatchIssue::Io(e.to_string())),
         },
-        _ => Stamp::Unavailable,
+        Ok(_) => Stamp::Unavailable(WatchIssue::NotAFile),
+        Err(e) => Stamp::Unavailable(WatchIssue::Io(e.to_string())),
     }
 }
 
@@ -93,6 +110,7 @@ pub struct AssetWatch {
     cancel: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
     changes: Arc<Mutex<BTreeSet<AssetId>>>,
+    issues: Arc<Mutex<BTreeMap<AssetId, WatchIssue>>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -129,9 +147,11 @@ impl AssetWatch {
         let cancel = Arc::new(AtomicBool::new(false));
         let ready = Arc::new(AtomicBool::new(false));
         let changes = Arc::new(Mutex::new(BTreeSet::new()));
+        let issues = Arc::new(Mutex::new(BTreeMap::new()));
         let stop = Arc::clone(&cancel);
         let started = Arc::clone(&ready);
         let pending = Arc::clone(&changes);
+        let diagnostics = Arc::clone(&issues);
         let interval = interval.clamp(Duration::from_millis(50), Duration::from_secs(60));
         let worker = thread::Builder::new()
             .name("gana-asset-watch".into())
@@ -149,6 +169,16 @@ impl AssetWatch {
                 let Some(initial) = scan() else {
                     return;
                 };
+                let update_issues = |observed: &BTreeMap<AssetId, Stamp>| {
+                    *diagnostics.lock().unwrap_or_else(|e| e.into_inner()) = observed
+                        .iter()
+                        .filter_map(|(&id, stamp)| match stamp {
+                            Stamp::Unavailable(issue) => Some((id, issue.clone())),
+                            _ => None,
+                        })
+                        .collect();
+                };
+                update_issues(&initial);
                 let mut debounce = Debouncer::new(initial);
                 started.store(true, Ordering::Release);
                 loop {
@@ -159,6 +189,7 @@ impl AssetWatch {
                     let Some(observed) = scan() else {
                         break;
                     };
+                    update_issues(&observed);
                     let found = debounce.update(observed);
                     if !found.is_empty() {
                         pending
@@ -173,6 +204,7 @@ impl AssetWatch {
             cancel,
             ready,
             changes,
+            issues,
             worker: Some(worker),
         })
     }
@@ -185,6 +217,14 @@ impl AssetWatch {
         self.worker
             .as_ref()
             .is_some_and(|worker| !worker.is_finished())
+    }
+
+    /// Latest scan's unavailable files. Missing files are reported as changes.
+    pub fn issues(&self) -> BTreeMap<AssetId, WatchIssue> {
+        self.issues
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn drain(&self) -> BTreeSet<AssetId> {
@@ -231,7 +271,10 @@ mod tests {
         std::fs::write(root.join("file"), b"efgh").unwrap();
         assert_ne!(first, stamp(&root, "file", mode));
         std::fs::write(root.join("file"), b"abcde").unwrap();
-        assert_eq!(stamp(&root, "file", mode), Stamp::Unavailable);
+        assert_eq!(
+            stamp(&root, "file", mode),
+            Stamp::Unavailable(WatchIssue::TooLarge { bytes: 5, limit: 4 })
+        );
         let mut registry = AssetRegistry::default();
         registry.register("file").unwrap();
         assert!(AssetWatch::start_with_mode(
@@ -274,6 +317,7 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             ready: Arc::new(AtomicBool::new(true)),
             changes: Arc::new(Mutex::new(BTreeSet::from([texture]))),
+            issues: Arc::new(Mutex::new(BTreeMap::new())),
             worker: None,
         };
         assert!(watch.drain_affected(&AssetRegistry::default()).is_err());
@@ -282,6 +326,46 @@ mod tests {
             BTreeSet::from([texture, model])
         );
         assert!(watch.drain().is_empty());
+    }
+
+    #[test]
+    fn content_watch_reports_and_recovers_from_oversized_files() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-watch-issues-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("model"), b"12345").unwrap();
+        let mut registry = AssetRegistry::default();
+        let id = registry.register("model").unwrap();
+        let watch = AssetWatch::start_with_mode(
+            &root,
+            &registry,
+            Duration::from_millis(50),
+            AssetWatchMode::Content { max_file_bytes: 4 },
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !watch.ready() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            watch.issues().get(&id),
+            Some(&WatchIssue::TooLarge { bytes: 5, limit: 4 })
+        );
+        std::fs::write(root.join("model"), b"1234").unwrap();
+        loop {
+            if watch.drain().contains(&id) && watch.issues().is_empty() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(watch);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
