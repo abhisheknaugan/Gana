@@ -116,10 +116,19 @@ pub struct GlMaterialProgram {
     program: u32,
     uniforms: BTreeMap<&'static str, i32>,
     frame_ready: std::cell::Cell<bool>,
+    clustered: Option<crate::GlClusteredLights>,
     _thread: PhantomData<Rc<()>>,
 }
 
-const UNIFORMS: [&str; 32] = [
+const UNIFORMS: [&str; 40] = [
+    "cluster_enabled",
+    "cluster_origin",
+    "cluster_cell_size",
+    "cluster_dimensions",
+    "cluster_offsets",
+    "cluster_indices",
+    "cluster_points",
+    "cluster_spots",
     "point_count",
     "spot_count",
     "point_position[0]",
@@ -182,6 +191,7 @@ impl GlMaterialProgram {
             program,
             uniforms,
             frame_ready: std::cell::Cell::new(false),
+            clustered: None,
             _thread: PhantomData,
         };
         unsafe {
@@ -198,6 +208,17 @@ impl GlMaterialProgram {
             {
                 (api.uniform_1i)(result.location(name), unit as i32);
             }
+            for (unit, name) in [
+                "cluster_offsets",
+                "cluster_indices",
+                "cluster_points",
+                "cluster_spots",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                (api.uniform_1i)(result.location(name), (unit + 5) as i32);
+            }
         }
         result.check()?;
         Ok(result)
@@ -213,6 +234,14 @@ impl GlMaterialProgram {
         } else {
             Err(format!("OpenGL material error 0x{error:04x}"))
         }
+    }
+
+    /// Opt into clustered lighting for points inside the supplied grid.
+    /// Outside the grid, the frame's bounded local lights remain the fallback.
+    /// Rebind the frame after replacing the snapshot.
+    pub fn set_clustered_lights(&mut self, lights: Option<crate::GlClusteredLights>) {
+        self.frame_ready.set(false);
+        self.clustered = lights;
     }
 
     /// Bind the program and upload frame uniforms. Leaves the program active.
@@ -242,6 +271,18 @@ impl GlMaterialProgram {
                 self.location("environment_reflection"),
                 frame.environment_reflection,
             );
+            (self.api.uniform_1i)(
+                self.location("cluster_enabled"),
+                i32::from(self.clustered.is_some()),
+            );
+            if let Some(clustered) = &self.clustered {
+                let layout = clustered.layout();
+                clustered.bind()?;
+                (self.api.uniform_3fv)(self.location("cluster_origin"), 1, layout.origin.as_ptr());
+                let dims = layout.dimensions.map(|n| n as f32);
+                (self.api.uniform_3fv)(self.location("cluster_dimensions"), 1, dims.as_ptr());
+                (self.api.uniform_1f)(self.location("cluster_cell_size"), layout.cell_size);
+            }
             let lights = &frame.local_lights;
             (self.api.uniform_1i)(self.location("point_count"), lights.points as i32);
             (self.api.uniform_1i)(self.location("spot_count"), lights.spots as i32);

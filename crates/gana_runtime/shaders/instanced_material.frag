@@ -11,6 +11,14 @@ uniform vec4 spot_position[4];
 uniform vec4 spot_color[4];
 uniform vec4 spot_direction[4];
 uniform vec4 spot_cone[4];
+uniform int cluster_enabled;
+uniform vec3 cluster_origin;
+uniform float cluster_cell_size;
+uniform vec3 cluster_dimensions;
+uniform usamplerBuffer cluster_offsets;
+uniform usamplerBuffer cluster_indices;
+uniform samplerBuffer cluster_points;
+uniform samplerBuffer cluster_spots;
 uniform vec3 eye_position;
 uniform vec3 light_direction;
 uniform vec3 light_color;
@@ -86,6 +94,28 @@ vec3 local_light(vec4 position_radius, vec4 color_intensity, vec3 n, vec3 v, vec
     }
     return direct_light(n, v, l, base, r, m, color_intensity.rgb * color_intensity.w * attenuation);
 }
+bool clustered_lights(inout vec3 direct, vec3 n, vec3 v, vec3 base, float r, float m) {
+    if (cluster_enabled == 0) return false;
+    vec3 cell = floor((world_position - cluster_origin) / cluster_cell_size);
+    if (any(lessThan(cell, vec3(0))) || any(greaterThanEqual(cell, cluster_dimensions))) return false;
+    ivec3 coord = ivec3(cell), dims = ivec3(cluster_dimensions);
+    int index = (coord.z * dims.y + coord.y) * dims.x + coord.x;
+    uint start = texelFetch(cluster_offsets, index).r;
+    uint end = texelFetch(cluster_offsets, index + 1).r;
+    for (uint i = start; i < end; ++i) {
+        uint key = texelFetch(cluster_indices, int(i)).r;
+        bool spot = (key & 0x80000000u) != 0u;
+        int offset = int(key & 0x7fffffffu) * 4;
+        if (spot) {
+            direct += local_light(texelFetch(cluster_spots, offset), texelFetch(cluster_spots, offset + 1),
+                n, v, base, r, m, texelFetch(cluster_spots, offset + 2), texelFetch(cluster_spots, offset + 3), true);
+        } else {
+            direct += local_light(texelFetch(cluster_points, offset), texelFetch(cluster_points, offset + 1),
+                n, v, base, r, m, vec4(0), vec4(0), false);
+        }
+    }
+    return true;
+}
 void main() {
     vec4 base = base_color * (has_base != 0 ? texture(base_map, uv) : vec4(1));
     vec2 mr = has_metallic_roughness != 0 ? texture(metallic_roughness_map, uv).gb : vec2(1);
@@ -95,11 +125,13 @@ void main() {
     vec3 v = safe_normal(eye_position - world_position, n);
     vec3 l = safe_normal(light_direction, n);
     vec3 direct = direct_light(n, v, l, base.rgb, r, m, light_color);
-    for (int i = 0; i < point_count; ++i) {
-        direct += local_light(point_position[i], point_color[i], n, v, base.rgb, r, m, vec4(0), vec4(0), false);
-    }
-    for (int i = 0; i < spot_count; ++i) {
-        direct += local_light(spot_position[i], spot_color[i], n, v, base.rgb, r, m, spot_direction[i], spot_cone[i], true);
+    if (!clustered_lights(direct, n, v, base.rgb, r, m)) {
+        for (int i = 0; i < point_count; ++i) {
+            direct += local_light(point_position[i], point_color[i], n, v, base.rgb, r, m, vec4(0), vec4(0), false);
+        }
+        for (int i = 0; i < spot_count; ++i) {
+            direct += local_light(spot_position[i], spot_color[i], n, v, base.rgb, r, m, spot_direction[i], spot_cone[i], true);
+        }
     }
     float nv = max(dot(n, v), 0.0001);
     vec3 f0 = mix(vec3(0.04), base.rgb, m);

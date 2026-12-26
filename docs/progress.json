@@ -1623,6 +1623,21 @@
       {
         "name": "Preview local light selection",
         "checks": [
+          {
+            "name": "Cull spot grid cells outside the conservative cone",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/light_clusters.rs#spot_grid_retains_sampled_illuminated_points"
+          },
+          {
+            "name": "Pack matching clustered light records",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/light_clusters.rs#clustered_frame_keeps_gpu_records_aligned_with_indices"
+          },
+          {
+            "name": "Verify shared OpenGL clustered light shading and fallback",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/tone_map_smoke.rs#clustered_light_smoke"
+          },
             {
               "name": "Pack cluster light lists into contiguous upload buffers",
               "status": "done",

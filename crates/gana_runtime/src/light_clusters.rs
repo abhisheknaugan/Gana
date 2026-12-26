@@ -14,7 +14,147 @@ pub struct PackedLightClusters {
     pub indices: Vec<u32>,
 }
 
-/// Conservative world-space light lists for a bounded grid. Spots use their range sphere.
+/// Four RGBA texels in the order used by clustered light buffer uploads.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ClusterLightRecord {
+    pub position_radius: [f32; 4],
+    pub color_intensity: [f32; 4],
+    pub direction: [f32; 4],
+    pub cone_cosines: [f32; 4],
+}
+
+/// A matched grid and light table. Encoded indices address the corresponding
+/// point or spot table. Rebuild together when light positions or ordering change.
+#[derive(Debug)]
+pub struct ClusteredLightFrame {
+    layout: LightGridLayout,
+    clusters: PackedLightClusters,
+    points: Vec<ClusterLightRecord>,
+    spots: Vec<ClusterLightRecord>,
+}
+
+impl ClusteredLightFrame {
+    pub fn build(
+        origin: [f32; 3],
+        cell_size: f32,
+        dimensions: [usize; 3],
+        points: &[PointLight],
+        spots: &[SpotLight],
+    ) -> Result<Self, String> {
+        let grid = LightClusters::build(origin, cell_size, dimensions, points, spots)?;
+        let record = |p: PointLight| ClusterLightRecord {
+            position_radius: [p.position[0], p.position[1], p.position[2], p.radius],
+            color_intensity: [p.color[0], p.color[1], p.color[2], p.intensity],
+            ..Default::default()
+        };
+        let points = points.iter().copied().map(record).collect();
+        let spots = spots
+            .iter()
+            .map(|s| ClusterLightRecord {
+                direction: [s.direction[0], s.direction[1], s.direction[2], 0.],
+                cone_cosines: [
+                    s.inner_angle.to_radians().cos(),
+                    s.outer_angle.to_radians().cos(),
+                    0.,
+                    0.,
+                ],
+                ..record(s.point)
+            })
+            .collect();
+        Ok(Self {
+            layout: grid.layout(),
+            clusters: grid.pack(),
+            points,
+            spots,
+        })
+    }
+
+    pub fn layout(&self) -> LightGridLayout {
+        self.layout
+    }
+    pub fn clusters(&self) -> &PackedLightClusters {
+        &self.clusters
+    }
+    pub fn points(&self) -> &[ClusterLightRecord] {
+        &self.points
+    }
+    pub fn spots(&self) -> &[ClusterLightRecord] {
+        &self.spots
+    }
+
+    /// Return the conservative candidate records for a world-space point.
+    pub fn candidates(
+        &self,
+        position: [f32; 3],
+    ) -> Option<impl Iterator<Item = (ClusterLight, &ClusterLightRecord)>> {
+        let cell = self.clusters.cell(self.layout.cell_index(position)?)?;
+        Some(
+            cell.iter()
+                .copied()
+                .map(PackedLightClusters::decode_light)
+                .filter_map(|key| {
+                    let record = match key {
+                        ClusterLight::Point(i) => self.points.get(i),
+                        ClusterLight::Spot(i) => self.spots.get(i),
+                    }?;
+                    Some((key, record))
+                }),
+        )
+    }
+}
+
+/// World-space coordinates shared by CPU queries and a future GPU grid upload.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightGridLayout {
+    pub origin: [f32; 3],
+    pub cell_size: f32,
+    pub dimensions: [usize; 3],
+}
+
+impl LightGridLayout {
+    /// Return the x-major cell index, or None outside the grid.
+    pub fn cell_index(self, position: [f32; 3]) -> Option<usize> {
+        if !self.cell_size.is_finite() || self.cell_size <= 0. {
+            return None;
+        }
+        let mut coord = [0; 3];
+        for i in 0..3 {
+            let v = ((f64::from(position[i]) - f64::from(self.origin[i]))
+                / f64::from(self.cell_size))
+            .floor();
+            if !v.is_finite() || v < 0. || v >= self.dimensions[i] as f64 {
+                return None;
+            }
+            coord[i] = v as usize;
+        }
+        coord[2]
+            .checked_mul(self.dimensions[1])?
+            .checked_add(coord[1])?
+            .checked_mul(self.dimensions[0])?
+            .checked_add(coord[0])
+    }
+}
+
+impl PackedLightClusters {
+    /// Read a cell's encoded light indices, rejecting malformed offsets.
+    pub fn cell(&self, index: usize) -> Option<&[u32]> {
+        let start = *self.offsets.get(index)? as usize;
+        let end = *self.offsets.get(index.checked_add(1)?)? as usize;
+        self.indices.get(start..end)
+    }
+
+    pub fn decode_light(encoded: u32) -> ClusterLight {
+        let index = (encoded & !(1 << 31)) as usize;
+        if encoded & (1 << 31) == 0 {
+            ClusterLight::Point(index)
+        } else {
+            ClusterLight::Spot(index)
+        }
+    }
+}
+
+/// Conservative world-space light lists for a bounded grid.
 pub struct LightClusters {
     origin: [f32; 3],
     cell_size: f32,
@@ -23,6 +163,13 @@ pub struct LightClusters {
 }
 
 impl LightClusters {
+    pub fn layout(&self) -> LightGridLayout {
+        LightGridLayout {
+            origin: self.origin,
+            cell_size: self.cell_size,
+            dimensions: self.dimensions,
+        }
+    }
     /// Produce contiguous buffers suitable for upload alongside the light arrays.
     pub fn pack(&self) -> PackedLightClusters {
         let mut offsets = Vec::with_capacity(self.cells.len() + 1);
@@ -87,6 +234,10 @@ impl LightClusters {
             if light.intensity == 0. {
                 continue;
             }
+            let cone = match key {
+                ClusterLight::Point(_) => None,
+                ClusterLight::Spot(i) => Some(SpotCellCone::new(spots[i], cell_size)),
+            };
             let mut lo = [0; 3];
             let mut hi = [0; 3];
             let mut outside = false;
@@ -123,7 +274,11 @@ impl LightClusters {
                                 (p - p.clamp(min, max)).powi(2)
                             })
                             .sum();
-                        if distance2 <= f64::from(light.radius).powi(2) {
+                        if distance2 <= f64::from(light.radius).powi(2)
+                            && cone
+                                .as_ref()
+                                .is_none_or(|cone| cone.may_intersect(origin, cell_size, coord))
+                        {
                             refs += 1;
                             if refs > 8_000_000 {
                                 return Err("Light grid reference budget exceeded".into());
@@ -144,17 +299,50 @@ impl LightClusters {
 
     /// Return the light list for a point inside the grid.
     pub fn at(&self, position: [f32; 3]) -> Option<&[ClusterLight]> {
-        let mut coord = [0; 3];
-        for i in 0..3 {
-            let v = ((f64::from(position[i]) - f64::from(self.origin[i]))
-                / f64::from(self.cell_size))
-            .floor();
-            if !v.is_finite() || v < 0. || v >= self.dimensions[i] as f64 {
-                return None;
-            }
-            coord[i] = v as usize;
+        self.cells
+            .get(self.layout().cell_index(position)?)
+            .map(Vec::as_slice)
+    }
+}
+
+/// Bound the cell by a sphere and compare its angular radius with the cone.
+/// Precompute the cone terms once per light, avoiding trigonometry per cell.
+struct SpotCellCone {
+    position: [f64; 3],
+    direction: [f64; 3],
+    sine: f64,
+    cosine: f64,
+    cell_radius: f64,
+}
+
+impl SpotCellCone {
+    fn new(spot: SpotLight, cell_size: f32) -> Self {
+        let direction = spot.direction.map(f64::from);
+        let length = direction.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let (sine, cosine) = f64::from(spot.outer_angle).to_radians().sin_cos();
+        Self {
+            position: spot.point.position.map(f64::from),
+            direction: direction.map(|v| v / length),
+            sine,
+            cosine,
+            cell_radius: 3_f64.sqrt() * f64::from(cell_size) * 0.5,
         }
-        Some(&self.cells[self.index(coord)])
+    }
+
+    fn may_intersect(&self, origin: [f32; 3], cell_size: f32, coord: [usize; 3]) -> bool {
+        let half = f64::from(cell_size) * 0.5;
+        let delta: [f64; 3] = std::array::from_fn(|i| {
+            f64::from(origin[i]) + (2. * coord[i] as f64 + 1.) * half - self.position[i]
+        });
+        let distance = delta.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if distance <= self.cell_radius {
+            return true;
+        }
+        let sin_radius = (self.cell_radius / distance).clamp(0., 1.);
+        let cos_radius = (1. - sin_radius * sin_radius).max(0.).sqrt();
+        let threshold = self.cosine * cos_radius - self.sine * sin_radius;
+        let cosine = (0..3).map(|i| delta[i] * self.direction[i]).sum::<f64>() / distance;
+        cosine + 1e-12 >= threshold
     }
 }
 
@@ -198,5 +386,127 @@ mod tests {
         let packed = grid.pack();
         assert_eq!(packed.offsets, [0, 2, 2]);
         assert_eq!(packed.indices, [0, 1 << 31]);
+        assert_eq!(
+            packed
+                .cell(0)
+                .unwrap()
+                .iter()
+                .copied()
+                .map(PackedLightClusters::decode_light)
+                .collect::<Vec<_>>(),
+            [ClusterLight::Point(0), ClusterLight::Spot(0)]
+        );
+        assert_eq!(packed.cell(1), Some(&[][..]));
+        assert!(packed.cell(2).is_none());
+        assert_eq!(grid.layout().cell_index([1.5, 0.5, 0.5]), Some(1));
+        assert!(grid.layout().cell_index([2., 0., 0.]).is_none());
+    }
+
+    #[test]
+    fn spot_cones_exclude_cells_behind_and_beside_the_light() {
+        let spot = SpotLight {
+            point: PointLight {
+                position: [0.; 3],
+                radius: 9.,
+                ..Default::default()
+            },
+            direction: [1., 0., 0.],
+            inner_angle: 5.,
+            outer_angle: 10.,
+        };
+        let grid = LightClusters::build([-10.; 3], 1., [20; 3], &[], &[spot]).unwrap();
+        assert!(grid
+            .at([5.5, 0.5, 0.5])
+            .unwrap()
+            .contains(&ClusterLight::Spot(0)));
+        assert!(grid.at([-5.5, 0.5, 0.5]).unwrap().is_empty());
+        assert!(grid.at([0.5, 5.5, 0.5]).unwrap().is_empty());
+        assert!(grid
+            .at([0., 0., 0.])
+            .unwrap()
+            .contains(&ClusterLight::Spot(0)));
+    }
+
+    #[test]
+    fn spot_grid_retains_sampled_illuminated_points() {
+        let spot = SpotLight {
+            point: PointLight {
+                position: [-1.3, 0.2, 1.1],
+                radius: 6.,
+                ..Default::default()
+            },
+            direction: [0.6, 0.8, 0.],
+            inner_angle: 12.,
+            outer_angle: 32.,
+        };
+        let grid = LightClusters::build([-8.; 3], 0.5, [32; 3], &[], &[spot]).unwrap();
+        let mut hits = 0;
+        let mut seed = 12345u32;
+        for _ in 0..50_000 {
+            let p: [f32; 3] = std::array::from_fn(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed as f64 / u32::MAX as f64 * 16. - 8.) as f32
+            });
+            let d: [f32; 3] = std::array::from_fn(|i| p[i] - spot.point.position[i]);
+            let distance = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+            let dot = d[0] * 0.6 + d[1] * 0.8;
+            if distance > 0.
+                && distance < spot.point.radius
+                && dot / distance > spot.outer_angle.to_radians().cos()
+            {
+                hits += 1;
+                assert!(
+                    grid.at(p).unwrap().contains(&ClusterLight::Spot(0)),
+                    "{p:?}"
+                );
+            }
+        }
+        assert!(hits > 100);
+    }
+
+    #[test]
+    fn malformed_packed_ranges_are_rejected() {
+        let packed = PackedLightClusters {
+            offsets: vec![2, 1, 9],
+            indices: vec![0, 1],
+        };
+        assert!(packed.cell(0).is_none());
+        assert!(packed.cell(1).is_none());
+        assert!(packed.cell(usize::MAX).is_none());
+        let layout = LightGridLayout {
+            origin: [0.; 3],
+            cell_size: 0.,
+            dimensions: [1; 3],
+        };
+        assert!(layout.cell_index([0.; 3]).is_none());
+    }
+
+    #[test]
+    fn clustered_frame_keeps_gpu_records_aligned_with_indices() {
+        let points = vec![
+            PointLight {
+                position: [0.5; 3],
+                radius: 0.4,
+                ..Default::default()
+            };
+            7
+        ];
+        let spot = SpotLight {
+            point: points[0],
+            direction: [1., 0., 0.],
+            ..Default::default()
+        };
+        let frame = ClusteredLightFrame::build([0.; 3], 1., [2, 1, 1], &points, &[spot]).unwrap();
+        assert_eq!(std::mem::size_of::<ClusterLightRecord>(), 64);
+        assert_eq!(frame.points().len(), 7);
+        assert_eq!(frame.spots()[0].direction, [1., 0., 0., 0.]);
+        assert!(frame.spots()[0].cone_cosines[0] > frame.spots()[0].cone_cosines[1]);
+        let candidates: Vec<_> = frame.candidates([0.5; 3]).unwrap().collect();
+        assert_eq!(candidates.len(), 8);
+        assert_eq!(candidates[6].0, ClusterLight::Point(6));
+        assert_eq!(candidates[7].0, ClusterLight::Spot(0));
+        assert_eq!(candidates[7].1.position_radius, [0.5, 0.5, 0.5, 0.4]);
+        assert_eq!(frame.candidates([1.5, 0.5, 0.5]).unwrap().count(), 0);
+        assert!(frame.candidates([f32::NAN; 3]).is_none());
     }
 }

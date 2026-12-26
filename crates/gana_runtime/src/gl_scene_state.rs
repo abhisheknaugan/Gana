@@ -159,9 +159,9 @@ mod tests {
         error: u32,
     }
     thread_local! {
-        static STATE: RefCell<State> = RefCell::new(State {
+        static STATE: RefCell<State> = const { RefCell::new(State {
             depth: false, blend: true, mask: 0, factors: [1, 0, 2, 3], equations: [4, 5], error: 0,
-        });
+        }) };
     }
     unsafe extern "system" fn enabled(key: u32) -> u8 {
         STATE.with(|s| {

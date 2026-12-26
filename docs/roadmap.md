@@ -965,3 +965,9 @@ existing buffers intact and that requested meshes survive retention.
 
 GPU smoke coverage increases the mesh budget after a failed ordered upload,
 reuses the prior successful buffer, then trims and lowers the budget.
+
+The shared OpenGL material path can opt into clustered point and spot lights.
+A Windows GPU smoke test compares clustered and uniform shading, checks
+more than four overlapping lights and verifies the outside-grid fallback.
+The editor does not enable this path automatically. Grid management and
+local shadows remain open.

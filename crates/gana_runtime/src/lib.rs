@@ -27,6 +27,7 @@ mod facial;
 mod foot_lock;
 mod foot_plant;
 mod fragments;
+mod gl_clustered_lights;
 mod gl_hdr_target;
 mod gl_instance_device;
 mod gl_instanced_draw;
@@ -190,6 +191,7 @@ pub use foot_plant::{
     FootPlantSettings, FootPlantStatus, TerrainPlantFrame, TerrainPosePlantFrame,
 };
 pub use fragments::{FragmentAssembler, Fragmenter};
+pub use gl_clustered_lights::{GlClusterApi, GlClusteredLights};
 pub use gl_hdr_target::{GlHdrTarget, GlHdrTargetApi};
 pub use gl_instance_device::{GlInstanceApi, GlInstanceDevice};
 pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
@@ -227,7 +229,10 @@ pub use instance_upload::{
 };
 pub use interpolation::{PoseInterpolator, RemotePose};
 pub use jobs::{CancelToken, Job, JobError, JobPool};
-pub use light_clusters::{ClusterLight, LightClusters};
+pub use light_clusters::{
+    ClusterLight, ClusterLightRecord, ClusteredLightFrame, LightClusters, LightGridLayout,
+    PackedLightClusters,
+};
 pub use local_light_selection::{select_local_lights, LocalLightSelection, MAX_SELECTED_LIGHTS};
 pub use localization::{format_message, locale_id, LocalizationCatalog, PluralForm, PluralRule};
 pub use material_local_lights::{MaterialLightSelector, MaterialLocalLights};

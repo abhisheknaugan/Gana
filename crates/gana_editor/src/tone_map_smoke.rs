@@ -1,5 +1,12 @@
 //! GPU pixel check for the editor-independent runtime tone mapper.
 use crate::native::{glFinish, glGetError, glReadPixels, wglGetProcAddress};
+use std::ffi::c_void;
+
+macro_rules! gl {
+    ($name:literal, $ty:ty) => {
+        unsafe { load::<$ty>(concat!($name, "\0").as_bytes())? }
+    };
+}
 use gana_core::{
     Material, Mesh, MeshAsset, Scene, SceneObject, SurfaceTextures, Texture, Transform,
 };
@@ -10,8 +17,164 @@ use gana_runtime::{
     GlToneMapper, MaterialFrame, RenderBatcher, SurfaceMipStream, TextureProjection, ToneMapper,
     ViewFrustum,
 };
-use std::ffi::c_void;
 
+/// Compare the bounded uniform path with a clustered frame containing more
+/// than four lights, then restore the uniform path on the same program.
+unsafe fn clustered_light_smoke(
+    target: &GlHdrTarget,
+    mapper: &GlToneMapper,
+    material_api: GlMaterialApi,
+    width: i32,
+    height: i32,
+) -> Result<(), String> {
+    use gana_core::{PointLight, SpotLight};
+    use gana_runtime::{ClusteredLightFrame, GlClusterApi, GlClusteredLights, MaterialLocalLights};
+    type Gen = unsafe extern "system" fn(i32, *mut u32);
+    type Delete = unsafe extern "system" fn(i32, *const u32);
+    type Bind = unsafe extern "system" fn(u32, u32);
+    let api = GlClusterApi {
+        gen_buffers: gl!("glGenBuffers", Gen),
+        delete_buffers: gl!("glDeleteBuffers", Delete),
+        bind_buffer: gl!("glBindBuffer", Bind),
+        buffer_data: gl!(
+            "glBufferData",
+            unsafe extern "system" fn(u32, isize, *const c_void, u32)
+        ),
+        gen_textures: crate::native::glGenTextures,
+        delete_textures: crate::native::glDeleteTextures,
+        bind_texture: crate::native::glBindTexture,
+        tex_buffer: gl!("glTexBuffer", unsafe extern "system" fn(u32, u32, u32)),
+        active_texture: gl!("glActiveTexture", unsafe extern "system" fn(u32)),
+        get_integer: crate::native::glGetIntegerv,
+        get_error: glGetError,
+    };
+    let (buffers, draws, textures) = unsafe { draw_apis()? };
+    let mut program = unsafe { GlMaterialProgram::new(material_api)? };
+    let mut renderer = unsafe { GlSceneRenderer::new(buffers, draws, 1024 * 1024, 1024 * 1024)? };
+    let mut textures = unsafe { GlTextureDevice::new(textures, 1024 * 1024) };
+    let mesh = Mesh::new(
+        vec![[-0.9, -0.9, 0.], [0.9, -0.9, 0.], [0., 0.9, 0.]],
+        vec![[0, 1, 2]],
+    )?;
+    let mut scene = Scene::default();
+    let id = scene.add_asset(MeshAsset::new("cluster triangle".into(), mesh)?)?;
+    scene.objects.push(SceneObject {
+        id: 1,
+        mesh: Some(id),
+        parent: None,
+        material: None,
+        name: "cluster triangle".into(),
+        transform: Transform::default(),
+    });
+    let point = PointLight {
+        position: [0., 0., 1.],
+        color: [1., 0., 0.],
+        intensity: 0.3,
+        radius: 4.,
+    };
+    let spot = SpotLight {
+        point: PointLight {
+            color: [0., 1., 0.],
+            ..point
+        },
+        direction: [0., 0., -1.],
+        ..Default::default()
+    };
+    let frame = MaterialFrame {
+        view_projection: [
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ],
+        eye: [0., 0., 2.],
+        light_direction: [0., 0., 1.],
+        light_color: [0.; 3],
+        ambient_color: [0.; 3],
+        sky_color: [0.; 3],
+        ground_color: [0.; 3],
+        environment_reflection: 0.,
+        local_lights: MaterialLocalLights::new(&[point], &[])?,
+    };
+    let mut pixels = [[0u8; 4]; 6];
+    for (pass, pixel) in pixels.iter_mut().enumerate() {
+        if matches!(pass, 1 | 4 | 5) {
+            let origin = if pass == 5 { [10.; 3] } else { [-2.; 3] };
+            let points = if pass == 1 {
+                vec![point; 5]
+            } else {
+                vec![point]
+            };
+            let snapshot = ClusteredLightFrame::build(origin, 1., [4; 3], &points, &[spot])?;
+            if pass == 1 && unsafe { GlClusteredLights::with_budget(api, &snapshot, 0) }.is_ok() {
+                return Err("Cluster light upload accepted an insufficient budget".into());
+            }
+            let gpu = unsafe { GlClusteredLights::new(api, &snapshot)? };
+            if gpu.bytes() == 0 {
+                return Err("Cluster light upload reported no payload".into());
+            }
+            program.set_clustered_lights(Some(gpu));
+        } else {
+            program.set_clustered_lights(None);
+        }
+        let mut frame = frame;
+        if pass >= 3 {
+            frame.local_lights = MaterialLocalLights::new(&[point], &[spot])?;
+        }
+        let clear_buffer = gl!(
+            "glClearBufferfv",
+            unsafe extern "system" fn(u32, i32, *const f32)
+        );
+        target.begin()?;
+        unsafe {
+            for state in [0x0b71, 0x0b44, 0x0be2, 0x0c11, 0x0b90] {
+                crate::native::glDisable(state);
+            }
+            crate::native::glColorMask(1, 1, 1, 1);
+            let clear = [0f32; 4];
+            clear_buffer(0x1800, 0, clear.as_ptr());
+        }
+        renderer.render_culled(
+            &scene,
+            &mut textures,
+            &program,
+            GlSceneView {
+                max_instances: 16,
+                material_frame: frame,
+            },
+        )?;
+        target.end([width as u32, height as u32])?;
+        mapper.composite(target, ToneMapper::default(), true)?;
+        unsafe {
+            glFinish();
+            glReadPixels(
+                width / 2,
+                height / 2,
+                1,
+                1,
+                0x1908,
+                0x1401,
+                pixel.as_mut_ptr().cast(),
+            );
+        }
+    }
+    if pixels[1][0] <= pixels[0][0].saturating_add(10)
+        || pixels[1][1] <= pixels[0][1].saturating_add(10)
+        || pixels[0]
+            .iter()
+            .zip(pixels[2])
+            .any(|(a, b)| a.abs_diff(b) > 2)
+        || [4, 5].into_iter().any(|i| {
+            pixels[3]
+                .iter()
+                .zip(pixels[i])
+                .any(|(a, b)| a.abs_diff(b) > 2)
+        })
+    {
+        return Err(format!(
+            "Clustered light pixel comparison failed: {pixels:?}"
+        ));
+    }
+    println!("Runtime clustered lighting smoke passed with pixel samples {pixels:?}");
+    Ok(())
+}
 unsafe fn load<T: Copy>(name: &'static [u8]) -> Result<T, String> {
     let pointer = unsafe { wglGetProcAddress(name.as_ptr()) };
     if pointer.is_null() || (pointer as usize) <= 3 || pointer as usize == usize::MAX {
@@ -1716,6 +1879,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
         return Err("Runtime GPU and framebuffer sRGB outputs did not match".into());
     }
     let _mesh_pixel = unsafe { mesh_to_hdr_smoke(&target, &mapper, material_api, width, height)? };
+    unsafe { clustered_light_smoke(&target, &mapper, material_api, width, height)? };
     let (minimum_ns, median_ns) = unsafe { time_composites(&mapper, &target, width, height)? };
     println!(
         "Runtime GPU tone-map timing -- 24 draws, minimum {:.1} us, median {:.1} us",
