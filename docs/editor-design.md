@@ -1,5 +1,7 @@
 # Editor design
 
+The editor's version-one acceptance requirements are defined in the [version-one scope](v1-scope.md). The controls documented below describe the current implementation.
+
 The existing viewport uses the runtime perspective projection and view matrix.
 Editor picking is checked against the shared projection at different aspect
 ratios and camera roll angles. This does not change the editor layout or controls.

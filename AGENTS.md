@@ -1,6 +1,6 @@
 # Gana project instructions
 
-Read `docs/architecture.md`, `docs/roadmap.md` and `docs/editor-design.md` before making changes. The architecture is the project baseline. Keep the full scope visible while working on individual milestones.
+Read `docs/v1-scope.md`, `docs/architecture.md`, `docs/roadmap.md` and `docs/editor-design.md` before making changes. The version-one scope defines release requirements and acceptance gates. The architecture is the project baseline. Keep the full scope visible while working on individual milestones.
 
 ## Direction
 
@@ -12,7 +12,7 @@ Read `docs/architecture.md`, `docs/roadmap.md` and `docs/editor-design.md` befor
 
 ## Working on the project
 
-- Follow the milestone order in the roadmap. Build a small working result at each stage and keep later systems on the roadmap.
+- Select work against the version-one scope and follow the milestone order in the roadmap. Link substantial work to its V1 requirement IDs and record evidence. Build a small working result at each stage and keep later systems on the roadmap.
 - Preserve the architecture's module boundaries. Add dependencies only when a current feature needs them.
 - Evaluate upstream code for licensing, platform support and integration cost. Keep required notices and record upstream versions. Port or integrate components where appropriate.
 - Treat upstream implementations as a starting point. Look for improvements to performance, memory use, usability and maintainability in Gana's own context. Test promising ideas against a baseline before adopting them. Record results and keep useful upstream fixes in view.

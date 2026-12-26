@@ -1,5 +1,7 @@
 # Release package checks
 
+These checks contribute to the shipping gate in the [version-one scope](v1-scope.md). A passing archive check alone does not qualify a release.
+
 Build a package with `tools/package_game.py`, then check it against a project-owned
 JSON policy. The checker verifies the ZIP layout and file hashes before applying
 the policy. It does not run the executable or establish that a game plays correctly.

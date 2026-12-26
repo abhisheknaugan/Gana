@@ -6,6 +6,8 @@ Gana is an open-source game engine built in Rust for realistic open-world games.
 
 ## Status
 
+The [version-one scope](docs/v1-scope.md) defines the release target, supported workflows and acceptance gates. The [roadmap](docs/roadmap.md) and dashboard track implementation evidence.
+
 [![Gana progress](docs/status-badges.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
 
 [![Gana feature status map](docs/status-map.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
