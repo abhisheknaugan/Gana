@@ -33,6 +33,70 @@ pub struct CameraPose {
     pub forward: [f32; 3],
 }
 
+/// Optional third-person follow-distance smoothing. Obstructions shorten the
+/// camera immediately and clearance lets it return gradually.
+#[derive(Clone, Debug)]
+pub struct CameraFollowSmoothing {
+    return_rate: f32,
+    distance: Option<f32>,
+}
+
+impl Default for CameraFollowSmoothing {
+    fn default() -> Self {
+        Self {
+            return_rate: 8.,
+            distance: None,
+        }
+    }
+}
+
+impl CameraFollowSmoothing {
+    /// The return rate is an exponential response rate in inverse seconds.
+    pub fn new(return_rate: f32) -> Result<Self, String> {
+        if !(0.01..=1000.).contains(&return_rate) {
+            return Err("Invalid camera return rate".into());
+        }
+        Ok(Self {
+            return_rate,
+            distance: None,
+        })
+    }
+
+    /// Call after a teleport, camera cut or change of follow target.
+    pub fn reset(&mut self) {
+        self.distance = None;
+    }
+
+    pub(crate) fn apply(
+        &mut self,
+        rig: &CameraRig,
+        feet: [f32; 3],
+        pose: CameraPose,
+        elapsed: f32,
+    ) -> Result<CameraPose, String> {
+        if !(0. ..=1.).contains(&elapsed) {
+            return Err("Invalid camera smoothing time".into());
+        }
+        if rig.mode != CameraMode::ThirdPerson {
+            self.reset();
+            return Ok(pose);
+        }
+        let eye = [feet[0], feet[1] + rig.eye_height, feet[2]];
+        let limit = (0..3)
+            .map(|i| (eye[i] - pose.position[i]) * pose.forward[i])
+            .sum::<f32>()
+            .clamp(0., rig.follow_distance);
+        let distance = self.distance.map_or(limit, |previous| {
+            (limit + (previous - limit) * (-self.return_rate * elapsed).exp()).min(limit)
+        });
+        self.distance = Some(distance);
+        Ok(CameraPose {
+            position: std::array::from_fn(|i| eye[i] - pose.forward[i] * distance),
+            ..pose
+        })
+    }
+}
+
 impl CameraPose {
     /// Convert an authored world-space camera to a renderable pose.
     pub fn from_scene_camera(camera: gana_core::SceneCamera) -> Result<Self, String> {
@@ -145,6 +209,106 @@ impl CameraRig {
 mod tests {
     use super::*;
     use gana_core::{HeightField, MeshAsset, SceneObject, TerrainAsset, Transform};
+
+    #[test]
+    fn follow_smoothing_retracts_immediately_and_returns_independently_of_frame_rate() {
+        let rig = CameraRig {
+            mode: CameraMode::ThirdPerson,
+            ..Default::default()
+        };
+        let pose = |distance: f32| CameraPose {
+            position: [0., 1.6, -distance],
+            forward: [0., 0., 1.],
+        };
+        let mut slow = CameraFollowSmoothing::new(8.).unwrap();
+        assert_eq!(slow.apply(&rig, [0.; 3], pose(4.), 0.).unwrap(), pose(4.));
+        assert_eq!(slow.apply(&rig, [0.; 3], pose(1.), 0.).unwrap(), pose(1.));
+        let mut fast = slow.clone();
+        let a = slow.apply(&rig, [0.; 3], pose(4.), 0.1).unwrap();
+        fast.apply(&rig, [0.; 3], pose(4.), 0.05).unwrap();
+        let b = fast.apply(&rig, [0.; 3], pose(4.), 0.05).unwrap();
+        assert!(a.position[2] < -1. && a.position[2] > -4.);
+        assert!((a.position[2] - b.position[2]).abs() < 0.00001);
+        assert!(slow.apply(&rig, [0.; 3], pose(4.), f32::NAN).is_err());
+        slow.reset();
+        assert_eq!(slow.apply(&rig, [0.; 3], pose(4.), 0.).unwrap(), pose(4.));
+        assert!(CameraFollowSmoothing::new(f32::INFINITY).is_err());
+    }
+
+    #[test]
+    fn session_smoothing_respects_registered_obstructions_and_camera_cuts() {
+        use gana_core::{Mesh, MeshAsset};
+        let mut scene = Scene {
+            scene_camera: Some(gana_core::SceneCamera {
+                position: [3., 4., 5.],
+                yaw: 0.5,
+                pitch: 0.,
+            }),
+            ..Default::default()
+        };
+        let mesh = Mesh::new(
+            vec![[-2., 0., 0.], [2., 0., 0.], [0., 4., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let asset = scene
+            .add_asset(MeshAsset::new("Wall".into(), mesh).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(asset),
+            material: None,
+            name: "Wall".into(),
+            transform: Transform {
+                position: [0., 0., -2.],
+                ..Default::default()
+            },
+        });
+        let mut session = crate::PlaySession::new(&scene, [0.; 3]).unwrap();
+        let rig = CameraRig {
+            mode: CameraMode::ThirdPerson,
+            ..Default::default()
+        };
+        let mut smoothing = CameraFollowSmoothing::default();
+        assert_eq!(
+            session
+                .camera_pose_smoothed(&rig, 0., 0., 0., &mut smoothing)
+                .unwrap()
+                .position[2],
+            -4.
+        );
+        session.set_mesh_colliders(&[1]).unwrap();
+        let blocked = session
+            .camera_pose_smoothed(&rig, 0., 0., 0., &mut smoothing)
+            .unwrap();
+        assert!((blocked.position[2] + 1.8).abs() < 0.001);
+        session.set_mesh_colliders(&[]).unwrap();
+        let returning = session
+            .camera_pose_smoothed(&rig, 0., 0., 0.1, &mut smoothing)
+            .unwrap();
+        assert!(returning.position[2] < blocked.position[2] && returning.position[2] > -4.);
+        session.set_mesh_colliders(&[1]).unwrap();
+        let authored = CameraRig {
+            mode: CameraMode::Scene,
+            ..rig
+        };
+        let pose = session
+            .camera_pose_smoothed(&authored, 0., 0., 0., &mut smoothing)
+            .unwrap();
+        assert_eq!(pose.position, [3., 4., 5.]);
+        session.set_mesh_colliders(&[]).unwrap();
+        session
+            .camera_pose_smoothed(&CameraRig::default(), 0., 0., 0., &mut smoothing)
+            .unwrap();
+        assert_eq!(
+            session
+                .camera_pose_smoothed(&rig, 0., 0., 0., &mut smoothing)
+                .unwrap()
+                .position[2],
+            -4.
+        );
+    }
 
     #[test]
     fn scene_camera_mode_uses_authored_pose() {

@@ -3295,7 +3295,8 @@
           },
           {
             "name": "Support authored cameras and mesh camera obstruction",
-            "status": "todo"
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/camera.rs#session_smoothing_respects_registered_obstructions_and_camera_cuts"
           },
           {
             "name": "Sweep follow camera around box edges and handle initial overlaps",
@@ -3341,6 +3342,11 @@
             "name": "Display the authored camera frustum in the editor",
             "status": "done",
             "evidence": "crates/gana_editor/src/math.rs#camera_frustum_gizmo_keeps_shape_at_vertical_pitch"
+          },
+          {
+            "name": "Smooth third-person return after obstruction",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/camera.rs#follow_smoothing_retracts_immediately_and_returns_independently_of_frame_rate"
           },
           {
             "name": "Verify camera marker in the Windows viewport",

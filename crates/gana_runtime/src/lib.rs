@@ -166,7 +166,7 @@ pub use behavior_machine::{
     BehaviorTransition,
 };
 pub use behavior_machine_document::{BehaviorMachineDocument, MachineDocumentState};
-pub use camera::{CameraMode, CameraPose, CameraRig};
+pub use camera::{CameraFollowSmoothing, CameraMode, CameraPose, CameraRig};
 pub use character::{Character, CharacterConfig};
 pub use character_take_player::{
     CharacterDeformInput, CharacterTakeLod, CharacterTakePlayer, DeformedCharacterFrame,

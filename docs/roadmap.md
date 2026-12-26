@@ -1043,3 +1043,6 @@ comparisons for same-build regression checks. A changed fingerprint fails the co
 
 Rigid headless runs optionally sample post-step contact transitions and include
 their counts in reports and their ordered identities in replay fingerprints.
+
+The runtime offers opt-in third-person follow-distance smoothing. It retracts
+immediately on obstruction and eases back out after clearance.

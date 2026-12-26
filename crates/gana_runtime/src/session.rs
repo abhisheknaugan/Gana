@@ -1824,6 +1824,27 @@ impl PlaySession {
         Ok(pose)
     }
 
+    /// Resolve obstruction first, then smooth only the third-person return distance.
+    /// Cinematic and authored camera cuts reset the follow history.
+    pub fn camera_pose_smoothed(
+        &self,
+        rig: &crate::CameraRig,
+        yaw: f32,
+        pitch: f32,
+        elapsed: f32,
+        smoothing: &mut crate::CameraFollowSmoothing,
+    ) -> Result<crate::CameraPose, String> {
+        if !(0. ..=1.).contains(&elapsed) {
+            return Err("Invalid camera smoothing time".into());
+        }
+        let pose = self.camera_pose(rig, yaw, pitch)?;
+        if self.cinematic_pose()?.is_some() {
+            smoothing.reset();
+            return Ok(pose);
+        }
+        smoothing.apply(rig, self.render_position(), pose, elapsed)
+    }
+
     /// Return the optional authored camera without changing the player rig.
     pub fn scene_camera_pose(&self) -> Result<Option<crate::CameraPose>, String> {
         self.scene

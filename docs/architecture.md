@@ -2750,3 +2750,8 @@ authoring data or static surface geometry.
 The rigid headless CLI can sample post-step contact transitions with
 --contact-events. Reports count begins and ends and fingerprint their ordered
 identities. Sampling adds collision queries and can miss transient sweep hits.
+
+PlaySession offers optional third-person follow-distance smoothing after
+obstruction queries. Retraction is immediate and return uses an exponential
+response in elapsed seconds. Camera cuts reset the history. This does not smooth
+rotation or replace collision queries.
