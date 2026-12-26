@@ -380,9 +380,10 @@ pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, Wo
 pub use world_stream_metrics::WorldStreamMetrics;
 pub use world_terrain_cache::{WorldTerrainCache, WorldTerrainCacheStats};
 pub use world_traversal::{
-    verify_world_traversal, WorldTraversalMemoryKind, WorldTraversalMemoryLimits,
-    WorldTraversalMemoryViolation, WorldTraversalMotion, WorldTraversalReport, WorldTraversalStop,
-    WorldTraversalStopReport, WorldTraversalTimeViolation,
+    verify_world_traversal, WorldTraversalLoadPeak, WorldTraversalLoadViolation,
+    WorldTraversalMemoryKind, WorldTraversalMemoryLimits, WorldTraversalMemoryViolation,
+    WorldTraversalMotion, WorldTraversalReport, WorldTraversalStop, WorldTraversalStopReport,
+    WorldTraversalTimeViolation,
 };
 
 // Resource revisions distinguish recycled OpenGL names across device lifetimes.

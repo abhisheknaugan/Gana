@@ -1087,6 +1087,10 @@ World traversal routes can enforce max_stop_elapsed_ms. The measurement includes
 movement, settling and optional snapshot validation. Limits depend on hardware
 and current machine load.
 
+Use max_cell_load_ms to catch individual streaming stalls at each stop.
+The report identifies the cell and retains the peak even after it leaves the
+rolling percentile window. Stops with no completed loads do not violate it.
+
 Box distance limits now persist in scene and terrain bundles and load into
 play sessions. Same-cell world exports retain them. Cross-cell limits and
 prefab capture are rejected. The headless CLI reports peak error and can

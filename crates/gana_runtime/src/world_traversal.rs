@@ -28,11 +28,44 @@ pub struct WorldTraversalStopReport {
     pub estimated_bytes: u64,
     pub peak_serialized_bytes: u64,
     pub peak_estimated_bytes: u64,
+    /// Completed cell loads observed during movement and settling at this stop.
+    pub load_samples: usize,
+    pub slowest_load: Option<WorldTraversalLoadPeak>,
     pub budget_excluded: usize,
     pub snapshot_checked: bool,
     pub missing_cells: Vec<CellCoord>,
     pub missing_objects: Vec<u64>,
     pub errors: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldTraversalLoadPeak {
+    pub cell: CellCoord,
+    pub latency: Duration,
+}
+
+#[derive(Default)]
+struct StopLoads {
+    samples: usize,
+    peak: Option<WorldTraversalLoadPeak>,
+}
+
+impl StopLoads {
+    fn record(&mut self, loads: &[(CellCoord, Duration)]) {
+        for &(cell, latency) in loads {
+            self.samples = self.samples.saturating_add(1);
+            if self.peak.is_none_or(|old| latency > old.latency) {
+                self.peak = Some(WorldTraversalLoadPeak { cell, latency });
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldTraversalLoadViolation {
+    pub stop_index: usize,
+    pub peak: WorldTraversalLoadPeak,
+    pub limit: Duration,
 }
 
 #[derive(Clone, Debug)]
@@ -71,6 +104,24 @@ pub struct WorldTraversalTimeViolation {
 }
 
 impl WorldTraversalReport {
+    /// Find any completed cell load exceeding the limit, including loads
+    /// that have since fallen out of the streaming metrics' rolling window.
+    pub fn load_budget_violations(&self, limit: Duration) -> Vec<WorldTraversalLoadViolation> {
+        self.stops
+            .iter()
+            .enumerate()
+            .filter_map(|(stop_index, stop)| {
+                stop.slowest_load
+                    .filter(|peak| peak.latency > limit)
+                    .map(|peak| WorldTraversalLoadViolation {
+                        stop_index,
+                        peak,
+                        limit,
+                    })
+            })
+            .collect()
+    }
+
     /// Includes movement, settling and optional snapshot validation time.
     /// Equality passes. Wall time is sensitive to machine load.
     pub fn time_budget_violations(&self, limit: Duration) -> Vec<WorldTraversalTimeViolation> {
@@ -179,6 +230,7 @@ pub fn verify_world_traversal(
     for (index, stop) in stops.iter().enumerate() {
         let start = Instant::now();
         let mut errors = Vec::new();
+        let mut loads = StopLoads::default();
         let (mut peak_serialized_bytes, mut peak_estimated_bytes) = (0, 0);
         if let (Some(motion), Some(previous)) = (motion, index.checked_sub(1).map(|i| &stops[i])) {
             for sample in 1..=motion.samples_per_segment {
@@ -188,6 +240,7 @@ pub fn verify_world_traversal(
                 });
                 match world.update(observer) {
                     Ok(update) => {
+                        loads.record(&update.load_latencies);
                         for (cell, error) in update.failed {
                             errors.push(format!("Cell ({}, {}): {error}", cell.x, cell.z));
                         }
@@ -209,6 +262,7 @@ pub fn verify_world_traversal(
         while errors.is_empty() {
             match world.update(stop.observer) {
                 Ok(update) => {
+                    loads.record(&update.load_latencies);
                     let diagnostics = world.diagnostics();
                     peak_serialized_bytes = peak_serialized_bytes.max(diagnostics.serialized_bytes);
                     peak_estimated_bytes = peak_estimated_bytes.max(diagnostics.estimated_bytes);
@@ -271,6 +325,8 @@ pub fn verify_world_traversal(
             estimated_bytes: diagnostics.estimated_bytes,
             peak_serialized_bytes,
             peak_estimated_bytes,
+            load_samples: loads.samples,
+            slowest_load: loads.peak,
             budget_excluded: diagnostics.excluded_cells,
             snapshot_checked,
             missing_cells,
@@ -294,6 +350,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn load_budget_retains_early_peaks() {
+        let first = CellCoord { x: 1, z: 2 };
+        let later = CellCoord { x: 3, z: 4 };
+        let mut loads = StopLoads::default();
+        loads.record(&[(first, Duration::from_millis(20))]);
+        loads.record(&vec![(later, Duration::from_millis(10)); 300]);
+        loads.record(&[(later, Duration::from_millis(20))]);
+        assert_eq!(loads.samples, 302);
+        assert_eq!(loads.peak.unwrap().cell, first);
+        let stop = WorldTraversalStopReport {
+            observer: [0.; 2],
+            elapsed: Duration::ZERO,
+            resident_cells: 0,
+            serialized_bytes: 0,
+            estimated_bytes: 0,
+            peak_serialized_bytes: 0,
+            peak_estimated_bytes: 0,
+            load_samples: loads.samples,
+            slowest_load: loads.peak,
+            budget_excluded: 0,
+            snapshot_checked: false,
+            missing_cells: vec![],
+            missing_objects: vec![],
+            errors: vec![],
+        };
+        let report = WorldTraversalReport {
+            stops: vec![stop],
+            metrics: Default::default(),
+        };
+        assert!(report
+            .load_budget_violations(Duration::from_millis(20))
+            .is_empty());
+        assert_eq!(
+            report.load_budget_violations(Duration::from_millis(19)),
+            vec![WorldTraversalLoadViolation {
+                stop_index: 0,
+                peak: WorldTraversalLoadPeak {
+                    cell: first,
+                    latency: Duration::from_millis(20)
+                },
+                limit: Duration::from_millis(19),
+            }]
+        );
+    }
+
+    #[test]
     fn time_budget_reports_only_stops_exceeding_limit() {
         let stop = WorldTraversalStopReport {
             observer: [0.; 2],
@@ -303,6 +405,8 @@ mod tests {
             estimated_bytes: 0,
             peak_serialized_bytes: 0,
             peak_estimated_bytes: 0,
+            load_samples: 0,
+            slowest_load: None,
             budget_excluded: 0,
             snapshot_checked: false,
             missing_cells: vec![],
@@ -339,6 +443,8 @@ mod tests {
             estimated_bytes: 20,
             peak_serialized_bytes: 30,
             peak_estimated_bytes: 40,
+            load_samples: 0,
+            slowest_load: None,
             budget_excluded: 0,
             snapshot_checked: false,
             missing_cells: vec![],

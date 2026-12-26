@@ -168,6 +168,9 @@ fn world_export_accepts_scene_bundles_and_terrain_cell_storage() {
     assert_eq!(traversal["valid"].as_bool(), Some(true));
     assert_eq!(traversal["loaded"], 1);
     assert_eq!(traversal["unloaded"], 1);
+    assert_eq!(traversal["stops"][0]["load_samples"], 1);
+    assert_eq!(traversal["stops"][0]["slowest_load"]["cell"][0], 0);
+    assert_eq!(traversal["cell_load_budget_passed"].as_bool(), Some(true));
     assert_eq!(
         traversal["stops"][0]["snapshot_checked"].as_bool(),
         Some(true)
@@ -187,6 +190,41 @@ fn world_export_accepts_scene_bundles_and_terrain_cell_storage() {
     let invalid_memory = route_text.replace(
         "\"timeout_ms\":5000",
         "\"timeout_ms\":5000,\"max_peak_estimated_bytes\":0",
+    );
+    let load_route = route_text.replace(
+        "\"timeout_ms\":5000",
+        "\"timeout_ms\":5000,\"max_cell_load_ms\":0.001",
+    );
+    std::fs::write(&route, load_route).unwrap();
+    let over_load = traverse().arg(&output).arg(&route).output().unwrap();
+    let load_status = over_load.status.code();
+    let over_load = json::parse(std::str::from_utf8(&over_load.stdout).unwrap()).unwrap();
+    let latency = over_load["stops"][0]["slowest_load"]["latency_ms"]
+        .as_f64()
+        .unwrap();
+    assert!(latency > 0.);
+    assert_eq!(
+        over_load["cell_load_budget_passed"].as_bool(),
+        Some(latency <= 0.001)
+    );
+    assert_eq!(load_status, Some(if latency > 0.001 { 1 } else { 0 }));
+    std::fs::write(
+        &route,
+        route_text.replace(
+            "\"timeout_ms\":5000",
+            "\"timeout_ms\":5000,\"max_cell_load_ms\":0",
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        traverse()
+            .arg(&output)
+            .arg(&route)
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
     );
     std::fs::write(&route, invalid_memory).unwrap();
     assert_eq!(

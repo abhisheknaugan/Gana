@@ -13,6 +13,7 @@ struct Route {
     stops: Vec<WorldTraversalStop>,
     timeout: Duration,
     max_load_p95_ms: Option<f64>,
+    max_cell_load: Option<Duration>,
     max_stop_elapsed: Option<Duration>,
     check_snapshot: bool,
     motion: Option<WorldTraversalMotion>,
@@ -94,6 +95,15 @@ fn parse_route(path: &Path) -> Result<Route, String> {
         }
         Some(Duration::from_secs_f64(ms / 1000.))
     };
+    let max_cell_load = if doc["max_cell_load_ms"].is_null() {
+        None
+    } else {
+        let ms = number("max_cell_load_ms")?;
+        if !(0.001..=3_600_000.).contains(&ms) {
+            return Err("Invalid max_cell_load_ms".into());
+        }
+        Some(Duration::from_secs_f64(ms / 1000.))
+    };
     if !doc["stops"].is_array() {
         return Err("Invalid stops".into());
     }
@@ -145,6 +155,7 @@ fn parse_route(path: &Path) -> Result<Route, String> {
         stops,
         timeout: Duration::from_millis(timeout),
         max_load_p95_ms,
+        max_cell_load,
         max_stop_elapsed,
         check_snapshot,
         motion,
@@ -196,6 +207,10 @@ fn run() -> Result<bool, String> {
             snapshot_checked: stop.snapshot_checked
         };
         item["missing_cells"] = missing;
+        item["load_samples"] = stop.load_samples.into();
+        item["slowest_load"] = stop.slowest_load.map_or(json::Null, |peak| {
+            json::object! { cell: [peak.cell.x, peak.cell.z], latency_ms: peak.latency.as_secs_f64() * 1000. }
+        });
         item["missing_objects"] = missing_objects;
         item["errors"] = errors;
         results.push(item).map_err(|e| e.to_string())?;
@@ -211,7 +226,15 @@ fn run() -> Result<bool, String> {
         .max_stop_elapsed
         .map_or_else(Vec::new, |limit| report.time_budget_violations(limit));
     let time_passed = time_violations.is_empty();
-    let valid = report.is_valid() && latency_passed && memory_passed && time_passed;
+    let load_violations = route
+        .max_cell_load
+        .map_or_else(Vec::new, |limit| report.load_budget_violations(limit));
+    let load_passed = load_violations.is_empty();
+    let valid = report.is_valid() && latency_passed && memory_passed && time_passed && load_passed;
+    let load_violations: Vec<_> = load_violations.iter().map(|v| json::object! {
+        stop_index: v.stop_index, cell: [v.peak.cell.x, v.peak.cell.z],
+        latency_ms: v.peak.latency.as_secs_f64() * 1000., limit_ms: v.limit.as_secs_f64() * 1000.
+    }).collect();
     let time_violations: Vec<_> = time_violations.iter().map(|v| json::object! {
         stop_index: v.stop_index, elapsed_ms: v.elapsed.as_secs_f64() * 1000., limit_ms: v.limit.as_secs_f64() * 1000.
     }).collect();
@@ -227,6 +250,8 @@ fn run() -> Result<bool, String> {
     budget_rejected: metrics.budget_rejected, latency_p95_ms: p95_ms, latency_samples: metrics.latency_samples,
     latency_budget_passed: latency_passed, memory_budget_passed: memory_passed, memory_violations: memory_violations,
     time_budget_passed: time_passed, time_violations: time_violations };
+    output["cell_load_budget_passed"] = load_passed.into();
+    output["cell_load_violations"] = load_violations.into();
     output["stops"] = results;
     println!("{}", output.dump());
     Ok(valid)

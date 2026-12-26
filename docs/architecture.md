@@ -2833,6 +2833,12 @@ The measured interval includes movement, settling and optional snapshot checks.
 Reports list violating stops and fail the command when the limit is exceeded.
 Machine load affects this measurement, so compare runs on the same hardware.
 
+Traversal reports retain the slowest completed cell load and sample count per
+stop, including loads observed during movement. The optional max_cell_load_ms
+limit fails the route when a completed load exceeds it. Stops without loads
+have no peak and do not violate the limit. The rolling global latency window
+can still be used for percentile budgets.
+
 Authored box distance limits are stored in scene versions 55 and 56
 (inline and terrain bundle respectively). They load into PlaySession and
 require two dynamic box bodies. Equal bounds form a fixed distance limit.
