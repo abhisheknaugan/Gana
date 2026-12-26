@@ -21,7 +21,7 @@ def load_suite(path):
         raise ValueError("Expected between 1 and 256 bundles")
     names = set()
     allowed = {"name", "path", "seams", "paint", "normal_tolerance_degrees", "require_rectangle", "objects",
-               "max_referenced_bytes", "max_retained_bytes", "validate_channels"}
+               "max_referenced_bytes", "max_retained_bytes", "max_samples", "max_documents", "validate_channels"}
     for bundle in bundles:
         if not isinstance(bundle, dict) or set(bundle) - allowed:
             raise ValueError("Invalid bundle configuration")
@@ -50,7 +50,7 @@ def load_suite(path):
                     or any(type(i) is not int or not 0 < i < 2**64 for i in ids)
                     or len(set(ids)) != len(ids)):
                 raise ValueError(f"Invalid object selection: {name}")
-        for key in ("max_referenced_bytes", "max_retained_bytes"):
+        for key in ("max_referenced_bytes", "max_retained_bytes", "max_samples", "max_documents"):
             if key in bundle and (type(bundle[key]) is not int or bundle[key] < 0):
                 raise ValueError(f"Invalid {key}: {name}")
     return path.parent, bundles
@@ -70,7 +70,9 @@ def check_suite(path):
                 result["channels"] = validate_channels(target, audit)
             result["referenced_bytes"] = sum(t.size for t in audit.terrains)
             result["retained_bytes"] = audit.retained_bytes
-            for key in ("referenced_bytes", "retained_bytes"):
+            result["samples"] = sum(t.width * t.depth for t in audit.terrains)
+            result["documents"] = len(audit.terrains)
+            for key in ("referenced_bytes", "retained_bytes", "samples", "documents"):
                 limit = bundle.get("max_" + key)
                 if limit is not None and result[key] > limit:
                     result["failures"].append(f"{key} exceeds {limit}")

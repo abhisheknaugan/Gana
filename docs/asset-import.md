@@ -331,6 +331,8 @@ An example suite file beside the bundle directories is:
       "seams": true,
       "require_rectangle": true,
       "max_referenced_bytes": 10485760,
+      "max_samples": 1000000,
+      "max_documents": 256,
       "max_retained_bytes": 0
     }
   ]
@@ -339,6 +341,8 @@ An example suite file beside the bundle directories is:
 
 Paths are relative to the suite file and must stay inside its directory.
 Optional `objects` selects terrain object IDs when `seams` is enabled.
+The sample and document budgets count active terrain documents once, including
+documents shared by multiple scene objects. They exclude retained revisions.
 The suite exits with status 1 for failed checks and 2 for invalid configuration.
 The single-bundle checker exits with status 1 for mismatched seams or a
 requested rectangle with gaps, and 2 for invalid input.

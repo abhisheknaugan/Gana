@@ -2764,6 +2764,11 @@
               "evidence": "tools/test_check_terrain_suite.py#test_channel_validation_checks_content_even_with_valid_fingerprint"
             },
             {
+              "name": "Enforce terrain document and sample budgets in offline suites",
+              "status": "done",
+              "evidence": "tools/test_check_terrain_suite.py#test_document_and_sample_budgets_count_unique_active_documents"
+            },
+            {
               "name": "Inspect and repair shared terrain height samples atomically",
               "status": "done",
               "evidence": "crates/gana_core/src/terrain_seams.rs#stitches_shared_edges_and_corners_without_changing_other_instances"

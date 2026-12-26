@@ -99,5 +99,22 @@ class TerrainSuiteTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(json.loads(run.stdout)["channels"]["samples"], 4)
 
+    def test_document_and_sample_budgets_count_unique_active_documents(self):
+        manifest = self.root / "bundle" / "scene.gana-scene"
+        with manifest.open("a", encoding="utf-8") as stream:
+            stream.write("object 2 0 1 62 2 0 0 0 0 0 1 1 1\n")
+        self.write_suite([
+            {"name": "exact", "path": "bundle", "max_samples": 4, "max_documents": 1},
+            {"name": "over", "path": "bundle", "max_samples": 3, "max_documents": 0},
+        ])
+        exact, over = check_suite(self.suite)
+        self.assertEqual((exact["samples"], exact["documents"]), (4, 1))
+        self.assertFalse(exact["failures"])
+        self.assertEqual(len(over["failures"]), 2)
+        for key in ("max_samples", "max_documents"):
+            self.write_suite([{"name": "bad", "path": "bundle", key: True}])
+            with self.assertRaises(ValueError):
+                load_suite(self.suite)
+
 if __name__ == "__main__":
     unittest.main()
