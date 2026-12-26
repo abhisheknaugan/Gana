@@ -11,6 +11,10 @@ undone separately. Rebuild stale HLOD proxies explicitly after automatic imports
 Disabling automatic reimport cancels its current job and retains applied batches.
 Background reimport resolves relative scene links against the open project
 folder. Absolute links must also resolve inside that folder.
+After successful scene reimport, indexed models are checked and their dependency
+graphs refreshed in the background. A model that no longer produces the applied
+mesh is skipped. Refreshes queue behind an active index job and merge repeated
+requests for the same path. The registry still requires an explicit save.
 
 The material inspector exposes linear RGB emission alongside base color, roughness and metallic factors. Editing a field creates an undoable object override across all material slots.
 

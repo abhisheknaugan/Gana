@@ -195,6 +195,8 @@ pub struct ReimportSummary {
     pub skipped: Vec<String>,
     pub lods_removed: usize,
     pub stale_hlod: BTreeSet<u64>,
+    /// Scene links and resulting mesh IDs eligible for registry refresh.
+    pub refreshed_sources: std::collections::BTreeMap<String, u64>,
 }
 
 /// Apply valid results to a copy of the current scene. Failed or changed sources remain intact.
@@ -221,6 +223,9 @@ pub fn apply(
         };
         if asset.id == expected.mesh {
             summary.unchanged += 1;
+            summary
+                .refreshed_sources
+                .insert(expected.path, expected.mesh);
             continue;
         }
         if groups.iter().any(|g| g.proxy_mesh == expected.mesh) {
@@ -249,11 +254,13 @@ pub fn apply(
             }
         }
         let before = next.lod_chains.len();
+        let new_mesh = asset.id;
         match next.reimport_source(expected.id, asset, expected.path.clone()) {
             Ok(()) => {
                 summary.applied += 1;
                 summary.lods_removed += before - next.lod_chains.len();
                 summary.stale_hlod.extend(affected_groups);
+                summary.refreshed_sources.insert(expected.path, new_mesh);
             }
             Err(error) => summary.skipped.push(format!("{}: {error}", expected.path)),
         }

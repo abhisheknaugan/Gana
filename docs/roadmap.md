@@ -1084,8 +1084,10 @@ enforce an error budget. Angular joints and rigid-preview support remain open.
 
 The asset registry can drive transactional model reimports for scene sources
 with matching project-relative paths. The read-only reimport planner supports
-in-memory verification for glTF, GLB and OBJ. Automatic editor application
-remains open.
+in-memory verification for glTF, GLB and OBJ. The editor can apply watched
+changes in bounded batches and refresh indexed dependencies in the background.
+The headless all-or-nothing transaction and editor batch application have
+different rollback boundaries. Registry saving remains explicit.
 
 Asset watches optionally hash bounded file contents to detect edits that
 preserve size and timestamp. Metadata polling remains the default.

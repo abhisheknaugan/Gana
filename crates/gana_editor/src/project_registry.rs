@@ -1,6 +1,6 @@
 //! Explicit editor operations for the project asset registry.
 use gana_assets::{AssetId, AssetRegistry, AssetWatch, ProjectCatalog, RegistryInspection};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -68,6 +68,7 @@ pub struct ProjectRegistry {
     watch_error: Option<String>,
     changes: BTreeSet<AssetId>,
     pending_changes: BTreeSet<AssetId>,
+    pending_refresh: Option<(PathBuf, BTreeMap<String, u64>)>,
 }
 
 impl ProjectRegistry {
@@ -212,13 +213,57 @@ impl ProjectRegistry {
         }
         let paths = (0..catalog.assets.len())
             .map(|i| Self::relative_model(catalog, i))
+            .map(|path| path.map(|path| (path, None)))
             .collect::<Result<Vec<_>, _>>()?;
+        self.start_index_paths(catalog.root.clone(), paths)
+    }
+
+    /// Refresh existing indexed models after scene reimport. The worker checks
+    /// that each source still produces the mesh applied to the scene.
+    pub fn start_reimport_refresh(
+        &mut self,
+        root: &Path,
+        sources: BTreeMap<String, u64>,
+    ) -> Result<bool, String> {
+        if sources.is_empty() {
+            return Ok(false);
+        }
+        if self.indexing() {
+            if let Some((pending_root, pending)) = self.pending_refresh.as_mut() {
+                if pending_root != root {
+                    return Err("A registry refresh is queued for another project".into());
+                }
+                pending.extend(sources);
+            } else {
+                self.pending_refresh = Some((root.to_owned(), sources));
+            }
+            return Ok(true);
+        }
+        if self.registry.assets().is_empty() {
+            return Ok(false);
+        }
+        let paths = sources
+            .into_iter()
+            .map(|(path, mesh)| (path, Some(mesh)))
+            .collect();
+        self.start_index_paths(root.to_owned(), paths)?;
+        Ok(true)
+    }
+
+    fn start_index_paths(
+        &mut self,
+        root: PathBuf,
+        paths: Vec<(String, Option<u64>)>,
+    ) -> Result<(), String> {
+        if self.indexing() {
+            return Err("Project indexing is already running".into());
+        }
         if paths.is_empty() {
             return Err("No project models to index".into());
         }
         let total = paths.len();
-        let root = catalog.root.clone();
         let mut registry = self.registry.clone();
+        let original = registry.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let completed = Arc::new(AtomicUsize::new(0));
         let worker_cancel = Arc::clone(&cancel);
@@ -231,12 +276,62 @@ impl ProjectRegistry {
                 let mut failed = 0;
                 let mut unavailable = 0;
                 let mut errors = Vec::new();
-                for path in paths {
+                for (path, expected_mesh) in paths {
                     if worker_cancel.load(Ordering::Acquire) {
                         return;
                     }
+                    let mut fingerprint = None;
+                    let path = if let Some(expected_mesh) = expected_mesh {
+                        let relative = Self::project_path(&root, &root.join(&path));
+                        let verified = relative.and_then(|relative| {
+                            if registry.find(&relative)?.is_none() {
+                                return Ok(None);
+                            }
+                            let (asset, stamp) =
+                                gana_assets::import_model_snapshot(&root.join(&relative))?;
+                            if asset.id != expected_mesh {
+                                return Err("Model changed since scene reimport".into());
+                            }
+                            Ok(Some((relative, stamp)))
+                        });
+                        match verified {
+                            Ok(Some((relative, stamp))) => {
+                                fingerprint = Some(stamp);
+                                relative
+                            }
+                            Ok(None) => {
+                                worker_completed.fetch_add(1, Ordering::Release);
+                                continue;
+                            }
+                            Err(error) => {
+                                failed += 1;
+                                if errors.len() < 20 {
+                                    errors.push(format!("{path}: {error}"));
+                                }
+                                worker_completed.fetch_add(1, Ordering::Release);
+                                continue;
+                            }
+                        }
+                    } else {
+                        path
+                    };
                     match registry.index_model(&root, &path) {
                         Ok(inspection) => {
+                            if let Some(stamp) = fingerprint {
+                                if gana_assets::model_fingerprint(&root.join(&path)).as_ref()
+                                    != Ok(&stamp)
+                                {
+                                    registry = original;
+                                    indexed = 0;
+                                    unavailable = 0;
+                                    failed += 1;
+                                    errors.push(format!(
+                                        "{path}: model changed during registry refresh; retry"
+                                    ));
+                                    worker_completed.fetch_add(1, Ordering::Release);
+                                    break;
+                                }
+                            }
                             indexed += 1;
                             unavailable += inspection.unavailable.len();
                         }
@@ -271,19 +366,33 @@ impl ProjectRegistry {
     }
 
     pub fn cancel_index(&mut self) -> bool {
+        self.pending_refresh = None;
         self.job.take().is_some()
+    }
+
+    fn start_pending_refresh(&mut self) -> Result<(), String> {
+        if let Some((root, sources)) = self.pending_refresh.take() {
+            self.start_reimport_refresh(&root, sources)?;
+        }
+        Ok(())
     }
 
     pub fn poll_index(&mut self) -> Option<IndexUpdate> {
         let job = self.job.as_mut()?;
         match job.result.try_recv() {
-            Ok(result) => {
+            Ok(mut result) => {
                 self.job.take();
                 let changed = self.registry != result.registry;
                 self.dirty |= changed;
                 self.registry = result.registry;
                 if changed {
                     self.refresh_watch();
+                }
+                if let Err(error) = self.start_pending_refresh() {
+                    result
+                        .errors
+                        .push(format!("Queued registry refresh: {error}"));
+                    result.failed += 1;
                 }
                 Some(IndexUpdate::Finished {
                     indexed: result.indexed,
@@ -306,9 +415,11 @@ impl ProjectRegistry {
             }
             Err(TryRecvError::Disconnected) => {
                 self.job.take();
-                Some(IndexUpdate::Failed(
-                    "Project indexing stopped unexpectedly".into(),
-                ))
+                let refresh_error = self.start_pending_refresh().err();
+                Some(IndexUpdate::Failed(format!(
+                    "Project indexing stopped unexpectedly{}",
+                    refresh_error.map_or(String::new(), |e| format!(" - {e}"))
+                )))
             }
         }
     }
@@ -457,6 +568,84 @@ impl ProjectRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reimport_refresh_updates_dependencies_and_rejects_stale_meshes() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-refresh-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let model = root.join("model.obj");
+        let geometry = "v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Paint\nf 1 2 3\n";
+        std::fs::write(root.join("old.mtl"), "newmtl Paint\nKd 1 0 0\n").unwrap();
+        std::fs::write(&model, format!("mtllib old.mtl\n{geometry}")).unwrap();
+        let mut editor = ProjectRegistry::default();
+        editor.registry.index_model(&root, "model.obj").unwrap();
+        let old = editor.registry.find("old.mtl").unwrap().unwrap();
+        let model_id = editor.registry.find("model.obj").unwrap().unwrap();
+        let old_mesh = gana_assets::import_model_snapshot(&model).unwrap().0.id;
+        std::fs::write(root.join("new.mtl"), "newmtl Paint\nKd 0 1 0\n").unwrap();
+        std::fs::write(&model, format!("mtllib new.mtl\n{geometry}")).unwrap();
+        let new_mesh = gana_assets::import_model_snapshot(&model).unwrap().0.id;
+        assert_ne!(old_mesh, new_mesh);
+        let finish = |editor: &mut ProjectRegistry| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                match editor.poll_index() {
+                    Some(IndexUpdate::Finished {
+                        indexed, failed, ..
+                    }) => break (indexed, failed),
+                    Some(IndexUpdate::Failed(error)) => panic!("{error}"),
+                    _ => {}
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        assert!(editor
+            .start_reimport_refresh(
+                &root,
+                BTreeMap::from([(model.to_str().unwrap().into(), new_mesh)])
+            )
+            .unwrap());
+        assert!(editor
+            .start_reimport_refresh(&root, BTreeMap::from([("model.obj".into(), old_mesh)]))
+            .unwrap());
+        assert!(editor
+            .start_reimport_refresh(&root, BTreeMap::from([("model.obj".into(), new_mesh)]))
+            .unwrap());
+        assert!(editor
+            .start_reimport_refresh(
+                &root.join("other"),
+                BTreeMap::from([("model.obj".into(), new_mesh)])
+            )
+            .is_err());
+        assert_eq!(finish(&mut editor), (1, 0));
+        assert!(editor.indexing());
+        assert_eq!(finish(&mut editor), (1, 0));
+        let new = editor.registry.find("new.mtl").unwrap().unwrap();
+        assert!(editor
+            .registry
+            .affected_by(new)
+            .unwrap()
+            .contains(&model_id));
+        assert!(!editor
+            .registry
+            .affected_by(old)
+            .unwrap()
+            .contains(&model_id));
+        assert!(editor.dirty());
+        let before = editor.registry.clone();
+        assert!(editor
+            .start_reimport_refresh(&root, BTreeMap::from([("model.obj".into(), old_mesh)]))
+            .unwrap());
+        assert_eq!(finish(&mut editor), (0, 1));
+        assert_eq!(editor.registry, before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn watched_dependency_changes_report_affected_models() {

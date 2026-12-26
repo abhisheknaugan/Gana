@@ -1573,7 +1573,9 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
             return;
         }
     };
-    let (next, summary) = crate::scene_reimport::apply(&e.scene, &e.hlod_groups, result.results);
+    let (next, mut summary) =
+        crate::scene_reimport::apply(&e.scene, &e.hlod_groups, result.results);
+    let refreshed_sources = std::mem::take(&mut summary.refreshed_sources);
     if summary.applied > 0 {
         e.checkpoint();
         e.scene = next;
@@ -1586,6 +1588,7 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
     job.record(summary);
     if !result.last {
         e.status = "Applied a scene reimport batch - continuing".into();
+        schedule_reimport_registry_refresh(hwnd, e, refreshed_sources);
         return;
     }
     let summary = job.take_summary();
@@ -1640,6 +1643,32 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
             schedule_hlod_bake(hwnd, e);
         }
     }
+    schedule_reimport_registry_refresh(hwnd, e, refreshed_sources);
+}
+
+fn schedule_reimport_registry_refresh(
+    hwnd: Handle,
+    e: &mut Editor,
+    sources: std::collections::BTreeMap<String, u64>,
+) {
+    if let Some(root) = e
+        .project_catalog
+        .as_ref()
+        .map(|catalog| catalog.root.clone())
+    {
+        match e.project_registry.start_reimport_refresh(&root, sources) {
+            Ok(true) => {
+                if unsafe { SetTimer(hwnd, 8, 100, 0) } == 0 {
+                    e.project_registry.cancel_index();
+                    e.status.push_str(" - could not schedule registry refresh");
+                }
+            }
+            Ok(false) => {}
+            Err(error) => e
+                .status
+                .push_str(&format!(" - registry refresh deferred: {error}")),
+        }
+    }
 }
 
 fn schedule_hlod_bake(hwnd: Handle, e: &mut Editor) {
@@ -1662,8 +1691,10 @@ fn poll_project_index(hwnd: Handle, e: &mut Editor) {
             unavailable,
             errors,
         }) => {
-            unsafe {
-                KillTimer(hwnd, 8);
+            if !e.project_registry.indexing() {
+                unsafe {
+                    KillTimer(hwnd, 8);
+                }
             }
             e.status = format!(
                 "Indexed {indexed} models - {failed} failed, {unavailable} unavailable files"
@@ -1673,8 +1704,10 @@ fn poll_project_index(hwnd: Handle, e: &mut Editor) {
             }
         }
         Some(IndexUpdate::Failed(error)) => {
-            unsafe {
-                KillTimer(hwnd, 8);
+            if !e.project_registry.indexing() {
+                unsafe {
+                    KillTimer(hwnd, 8);
+                }
             }
             e.status = error;
         }
