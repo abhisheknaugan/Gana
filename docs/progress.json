@@ -3383,6 +3383,11 @@
             "evidence": "crates/gana_runtime/src/headless.rs#rigid_headless_mesh_surfaces_are_explicit"
           },
           {
+            "name": "Fingerprint initial rigid state and replay options",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/headless.rs#rigid_fingerprint_covers_initial_state_and_options_without_ticks"
+          },
+          {
             "name": "Verify rigid headless CLI and repeat output",
             "status": "done",
             "evidence": "crates/gana_runtime/tests/rigid_headless_cli.rs#rigid_cli_loads_scene_and_verifies_repeat"

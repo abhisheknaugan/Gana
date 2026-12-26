@@ -2743,3 +2743,6 @@ or platforms. Repeat verification runs the simulation twice.
 The standard gameplay headless CLI also accepts --json and --expect-fingerprint HEX16.
 A mismatch exits with an error before reporting success. JSON includes event counts,
 final character position and verification flags for automation.
+Rigid replay fingerprints include the initial body state, tick count and
+selected options, including for zero-tick runs. They do not identify all
+authoring data or static surface geometry.

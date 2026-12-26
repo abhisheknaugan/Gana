@@ -89,7 +89,10 @@ pub fn run_rigid_headless(
         ..Default::default()
     };
     let mut fingerprint = Fingerprint(0xcbf29ce484222325);
-    fingerprint.bytes(b"gana-rigid-headless-v1");
+    fingerprint.bytes(b"gana-rigid-headless-v2");
+    fingerprint.bytes(&[u8::from(options.mesh_surfaces), u8::from(options.sweeps)]);
+    fingerprint.number(ticks);
+    fingerprint.number(preview.world().state_fingerprint());
     for tick in 0..ticks {
         let (plan, stats, changed) = preview.advance_frame_to_bound_scene(
             &mut clock,
@@ -228,6 +231,42 @@ mod tests {
         assert!(report.changed_pose_updates > 0 && report.stats.manifold_solves > 0);
         assert_eq!(scene, original);
         assert!(run_rigid_headless(&scene, MAX_HEADLESS_TICKS + 1, options).is_err());
+    }
+
+    #[test]
+    fn rigid_fingerprint_covers_initial_state_and_options_without_ticks() {
+        use gana_core::{BoxBody, BoxCollider, SceneObject, Transform};
+        let mut scene = Scene::default();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Body".into(),
+            transform: Transform::default(),
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        });
+        let options = RigidHeadlessOptions::default();
+        let baseline = run_rigid_headless(&scene, 0, options).unwrap().fingerprint;
+        scene.objects[0].transform.position[0] = 1.;
+        assert_ne!(
+            baseline,
+            run_rigid_headless(&scene, 0, options).unwrap().fingerprint
+        );
+        scene.objects[0].transform.position[0] = 0.;
+        let sweeps = RigidHeadlessOptions {
+            sweeps: true,
+            ..options
+        };
+        assert_ne!(
+            baseline,
+            run_rigid_headless(&scene, 0, sweeps).unwrap().fingerprint
+        );
     }
 
     #[test]
