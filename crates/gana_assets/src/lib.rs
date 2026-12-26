@@ -10,6 +10,7 @@ mod digest;
 mod jpeg;
 mod mip_archive;
 mod mip_cache;
+mod model_reimport;
 mod obj;
 mod png;
 /// Import a bounded PNG as an RGBA texture.
@@ -99,7 +100,7 @@ mod rig;
 mod tga;
 mod validation;
 mod wav;
-pub use asset_watch::AssetWatch;
+pub use asset_watch::{AssetWatch, AssetWatchMode};
 pub use cache::{
     import_gltf_cached, import_model_snapshot, import_obj_cached, inspect_gltf_dependencies,
     model_fingerprint, CacheState, CachedImport, DependencyInspection, SourceDependency,
@@ -114,6 +115,9 @@ pub use mip_archive::{
     write_texture_mip_archive, ArchiveMipSource, MipArchiveInfo, TextureMipArchive,
 };
 pub use mip_cache::open_cached_texture_mips;
+pub use model_reimport::{
+    plan_model_reimports, reimport_changed_models, ModelReimport, ModelReimportPlan,
+};
 pub use obj::{import_obj, inspect_obj_compatibility, inspect_obj_dependencies};
 pub use project::{
     scan_asset_folder, scan_content_folder, ContentAsset, ContentCatalog, ContentKind,

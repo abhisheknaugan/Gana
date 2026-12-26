@@ -12,17 +12,39 @@ use std::time::{Duration, SystemTime};
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Stamp {
     Present(u64, SystemTime),
+    Content(u64, [u8; 32]),
     Missing,
     Unavailable,
 }
 
-fn stamp(root: &Path, relative: &str) -> Stamp {
+/// Metadata polling is the default. Content polling also reads bounded files
+/// and detects edits that preserve size and modification time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AssetWatchMode {
+    #[default]
+    Metadata,
+    Content {
+        max_file_bytes: usize,
+    },
+}
+
+fn stamp(root: &Path, relative: &str, mode: AssetWatchMode) -> Stamp {
     let path = match root.join(relative).canonicalize() {
         Ok(path) if path.starts_with(root) => path,
         Ok(_) => return Stamp::Unavailable,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Stamp::Missing,
         Err(_) => return Stamp::Unavailable,
     };
+    if let AssetWatchMode::Content { max_file_bytes } = mode {
+        if !std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= max_file_bytes as u64)
+        {
+            return Stamp::Unavailable;
+        }
+        return match super::read_file(&path, max_file_bytes) {
+            Ok(bytes) => Stamp::Content(bytes.len() as u64, super::digest::digest(&bytes)),
+            Err(_) => Stamp::Unavailable,
+        };
+    }
     match std::fs::metadata(path) {
         Ok(meta) if meta.is_file() => match meta.modified() {
             Ok(time) => Stamp::Present(meta.len(), time),
@@ -80,6 +102,21 @@ impl AssetWatch {
         registry: &AssetRegistry,
         interval: Duration,
     ) -> Result<Self, String> {
+        Self::start_with_mode(root, registry, interval, AssetWatchMode::Metadata)
+    }
+
+    /// Content mode reads each registered file on every poll. Files over the
+    /// limit are reported as unavailable, and can be watched with a larger limit.
+    pub fn start_with_mode(
+        root: &Path,
+        registry: &AssetRegistry,
+        interval: Duration,
+        mode: AssetWatchMode,
+    ) -> Result<Self, String> {
+        if matches!(mode, AssetWatchMode::Content { max_file_bytes } if !(1..=super::MAX_FILE).contains(&max_file_bytes))
+        {
+            return Err("Content watch limit must be between 1 byte and 64 MiB".into());
+        }
         let root: PathBuf = root.canonicalize().map_err(|e| e.to_string())?;
         if !root.is_dir() || registry.assets().is_empty() {
             return Err("A project folder and indexed assets are required".into());
@@ -105,7 +142,7 @@ impl AssetWatch {
                         if stop.load(Ordering::Acquire) {
                             return None;
                         }
-                        observed.insert(*id, stamp(&root, path));
+                        observed.insert(*id, stamp(&root, path, mode));
                     }
                     Some(observed)
                 };
@@ -153,6 +190,15 @@ impl AssetWatch {
     pub fn drain(&self) -> BTreeSet<AssetId> {
         std::mem::take(&mut *self.changes.lock().unwrap_or_else(|e| e.into_inner()))
     }
+
+    /// Drain changes and their transitive dependents using the supplied registry.
+    /// If any ID is missing from the registry, pending changes remain for retry.
+    pub fn drain_affected(&self, registry: &AssetRegistry) -> Result<BTreeSet<AssetId>, String> {
+        let mut changes = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+        let affected = registry.affected_by_many(changes.iter().copied())?;
+        changes.clear();
+        Ok(affected)
+    }
 }
 
 impl Drop for AssetWatch {
@@ -167,6 +213,37 @@ impl Drop for AssetWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_stamps_detect_equal_length_edits_and_bound_reads() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-content-watch-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let mode = AssetWatchMode::Content { max_file_bytes: 4 };
+        assert_eq!(stamp(&root, "file", mode), Stamp::Missing);
+        std::fs::write(root.join("file"), b"abcd").unwrap();
+        let first = stamp(&root, "file", mode);
+        std::fs::write(root.join("file"), b"efgh").unwrap();
+        assert_ne!(first, stamp(&root, "file", mode));
+        std::fs::write(root.join("file"), b"abcde").unwrap();
+        assert_eq!(stamp(&root, "file", mode), Stamp::Unavailable);
+        let mut registry = AssetRegistry::default();
+        registry.register("file").unwrap();
+        assert!(AssetWatch::start_with_mode(
+            &root,
+            &registry,
+            Duration::from_secs(1),
+            AssetWatchMode::Content { max_file_bytes: 0 }
+        )
+        .is_err());
+        std::fs::remove_file(root.join("file")).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn debounce_ignores_transient_changes_and_tracks_deletion() {
@@ -185,6 +262,26 @@ mod tests {
             debounce.update(sample(Stamp::Missing)),
             BTreeSet::from([id])
         );
+    }
+
+    #[test]
+    fn draining_affected_preserves_changes_on_registry_mismatch() {
+        let mut registry = AssetRegistry::default();
+        let texture = registry.register("texture.png").unwrap();
+        let model = registry.register("model.gltf").unwrap();
+        registry.set_dependencies(model, &[texture]).unwrap();
+        let watch = AssetWatch {
+            cancel: Arc::new(AtomicBool::new(false)),
+            ready: Arc::new(AtomicBool::new(true)),
+            changes: Arc::new(Mutex::new(BTreeSet::from([texture]))),
+            worker: None,
+        };
+        assert!(watch.drain_affected(&AssetRegistry::default()).is_err());
+        assert_eq!(
+            watch.drain_affected(&registry).unwrap(),
+            BTreeSet::from([texture, model])
+        );
+        assert!(watch.drain().is_empty());
     }
 
     #[test]
