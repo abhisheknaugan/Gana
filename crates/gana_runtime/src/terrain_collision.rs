@@ -5,6 +5,7 @@ use crate::collision::{
 use crate::SphereCastHit;
 use gana_core::{Affine, HeightField, Scene};
 
+#[derive(Clone)]
 struct Terrain {
     object: u64,
     field: HeightField,
@@ -15,7 +16,7 @@ struct Terrain {
 }
 
 /// Cached static terrain transforms for physics queries.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct TerrainCollision {
     terrain: Vec<Terrain>,
 }

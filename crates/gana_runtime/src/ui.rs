@@ -123,6 +123,7 @@ pub enum UiInput {
 }
 
 /// Retained UI layout and input. Node order determines sibling draw order.
+#[derive(Clone)]
 pub struct UiTree {
     nodes: Vec<UiNode>,
     source_text: std::collections::HashMap<u64, String>,

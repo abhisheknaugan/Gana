@@ -351,6 +351,7 @@ impl GraphState {
 }
 
 /// Validated, immutable graph with indexed connections.
+#[derive(Clone)]
 pub struct Program {
     nodes: BTreeMap<u32, NodeKind>,
     exec: BTreeMap<(u32, ExecPort), u32>,

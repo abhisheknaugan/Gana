@@ -15,6 +15,26 @@ const MAX_UI_EVENTS: usize = 1024;
 /// TriggerEvent::other for the play-session character, which has no scene object ID.
 pub const PLAYER_TRIGGER_ID: u64 = 0;
 
+/// Caller-owned spatial state associated with a play session's local frame.
+/// Effects are shifted on restore, but their playback time is not rewound.
+pub struct CheckpointFrame<'a> {
+    pub origin: &'a mut gana_core::WorldOrigin,
+    pub particles: Option<&'a mut crate::SceneParticles>,
+    pub audio: Option<&'a mut crate::SceneAudio>,
+    pub listener_motion: Option<&'a mut crate::ListenerMotion>,
+}
+
+impl<'a> CheckpointFrame<'a> {
+    pub fn new(origin: &'a mut gana_core::WorldOrigin) -> Self {
+        Self {
+            origin,
+            particles: None,
+            audio: None,
+            listener_motion: None,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct SessionCinematic {
     timeline: Arc<crate::CinematicTimeline>,
@@ -152,6 +172,146 @@ pub struct PlaySession {
 }
 
 impl PlaySession {
+    /// Save the session together with its current world-origin frame.
+    pub fn save_game_checkpoint_with_origin(
+        &self,
+        store: &crate::SaveStore,
+        slot: &str,
+        world_id: u128,
+        changes: &crate::WorldChanges,
+        catalog: &gana_core::WorldCellCatalog,
+        origin: gana_core::WorldOrigin,
+    ) -> Result<(), String> {
+        let origin = origin.encode_checkpoint();
+        gana_core::WorldOrigin::decode_checkpoint(&origin)?;
+        let play = self.encode_game_checkpoint(world_id, changes, catalog)?;
+        let payload = format!(
+            "gana-origin-play 1\norigin {}\n{}play {}\n{}",
+            origin.len(),
+            origin,
+            play.len(),
+            play
+        );
+        store.save(slot, payload.as_bytes())
+    }
+
+    /// Restore at a frame boundary, coordinating caller-owned spatial effects.
+    /// The supplied origin must describe the current session. Hold any audio
+    /// device lock throughout the call. Returned overlays still need applying.
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_game_checkpoint_with_origin(
+        &mut self,
+        store: &crate::SaveStore,
+        slot: &str,
+        world_id: u128,
+        recovery: crate::SaveRecovery,
+        catalog: &gana_core::WorldCellCatalog,
+        frame: CheckpointFrame<'_>,
+        migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
+    ) -> Result<crate::LoadedGameSession, String> {
+        let loaded = store.load_migrated(slot, recovery, migrate)?;
+        let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
+        let mut rest = text
+            .strip_prefix("gana-origin-play 1\n")
+            .ok_or("Invalid origin play checkpoint")?;
+        let target = gana_core::WorldOrigin::decode_checkpoint(crate::save_game::session_section(
+            &mut rest, "origin",
+        )?)?;
+        let play = crate::save_game::session_section(&mut rest, "play")?;
+        if !rest.is_empty() {
+            return Err("Unexpected origin play checkpoint data".into());
+        }
+        let delta = frame.origin.delta_to(target)?;
+        let shifted = delta.iter().any(|&v| v != 0.);
+        if shifted {
+            if let Some(p) = frame.particles.as_deref() {
+                p.validate_origin_shift(delta)?;
+            }
+            if let Some(a) = frame.audio.as_deref() {
+                a.validate_origin_shift(delta)?;
+            }
+            if let Some(m) = frame.listener_motion.as_deref() {
+                m.validate_origin_shift(delta)?;
+            }
+        }
+        let vegetation_frame = if shifted {
+            self.vegetation
+                .as_ref()
+                .map(|v| v.shifted_frame(delta))
+                .transpose()?
+        } else {
+            None
+        };
+        let mut candidate = self.checkpoint_candidate();
+        if shifted {
+            candidate.shift_local_frame(delta, frame.particles.is_some(), frame.audio.is_some())?;
+        }
+        let inner = crate::LoadedSave {
+            source: loaded.source,
+            original_version: loaded.original_version,
+            version: loaded.version,
+            data: play.as_bytes().to_vec(),
+        };
+        let result = candidate.restore_game_checkpoint(inner, world_id, catalog)?;
+        if shifted {
+            if let Some(p) = frame.particles {
+                p.shift_origin(delta)?;
+            }
+            if let Some(a) = frame.audio {
+                a.shift_origin(delta)?;
+            }
+            if let Some(m) = frame.listener_motion {
+                m.shift_origin(delta)?;
+            }
+        }
+        candidate.vegetation = self.vegetation.take();
+        if let (Some(v), Some(origin)) = (&mut candidate.vegetation, vegetation_frame) {
+            v.set_frame(origin);
+        }
+        *self = candidate;
+        *frame.origin = target;
+        Ok(result)
+    }
+
+    fn checkpoint_candidate(&self) -> Self {
+        Self {
+            scene: self.scene.clone(),
+            clock: self.clock.clone(),
+            water_ticks: self.water_ticks,
+            water_waves: self.water_waves.clone(),
+            water_index: self.water_index.clone(),
+            input: self.input.clone(),
+            character: self.character.clone(),
+            previous: self.previous,
+            paused: self.paused,
+            alpha: self.alpha,
+            view_yaw: self.view_yaw,
+            view_pitch: self.view_pitch,
+            colliders: self.colliders.clone(),
+            dynamics: self.dynamics.clone(),
+            body_objects: self.body_objects.clone(),
+            box_objects: self.box_objects.clone(),
+            mesh_objects: self.mesh_objects.clone(),
+            trigger_overlaps: self.trigger_overlaps.clone(),
+            trigger_events: self.trigger_events.clone(),
+            terrain: self.terrain.clone(),
+            vegetation: None,
+            mesh_collision: self.mesh_collision.clone(),
+            graph: self.graph.clone(),
+            graph_definition: self.graph_definition.clone(),
+            behaviors: self.behaviors.clone(),
+            ui: self.ui.clone(),
+            localization: self.localization.clone(),
+            locale: self.locale.clone(),
+            ui_events: self.ui_events.clone(),
+            pending_ui_clicks: self.pending_ui_clicks.clone(),
+            graph_signals: self.graph_signals.clone(),
+            audio_interactions: self.audio_interactions.clone(),
+            scene_cinematic: self.scene_cinematic.clone(),
+            cinematic: self.cinematic.clone(),
+        }
+    }
+
     /// Save player, graph, behavior and world-overlay state in one slot.
     /// Includes dynamic boxes and active cinematic playback.
     pub fn save_game_checkpoint(
@@ -162,6 +322,16 @@ impl PlaySession {
         changes: &crate::WorldChanges,
         catalog: &gana_core::WorldCellCatalog,
     ) -> Result<(), String> {
+        let payload = self.encode_game_checkpoint(world_id, changes, catalog)?;
+        store.save(slot, payload.as_bytes())
+    }
+
+    fn encode_game_checkpoint(
+        &self,
+        world_id: u128,
+        changes: &crate::WorldChanges,
+        catalog: &gana_core::WorldCellCatalog,
+    ) -> Result<String, String> {
         self.scene.lighting.validate()?;
         if !self.character.position.iter().all(|v| v.is_finite())
             || !self.character.vertical_velocity.is_finite()
@@ -219,7 +389,7 @@ impl PlaySession {
             writeln!(&mut payload, "{label} {}", data.len()).map_err(|e| e.to_string())?;
             payload.push_str(data);
         }
-        store.save(slot, payload.as_bytes())
+        Ok(payload)
     }
 
     /// Restore supported state at a frame boundary. Returned world changes
@@ -234,6 +404,15 @@ impl PlaySession {
         migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
     ) -> Result<crate::LoadedGameSession, String> {
         let loaded = store.load_migrated(slot, recovery, migrate)?;
+        self.restore_game_checkpoint(loaded, world_id, catalog)
+    }
+
+    fn restore_game_checkpoint(
+        &mut self,
+        loaded: crate::LoadedSave,
+        world_id: u128,
+        catalog: &gana_core::WorldCellCatalog,
+    ) -> Result<crate::LoadedGameSession, String> {
         let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
         let (body, version_two) = if let Some(body) = text.strip_prefix("gana-play-checkpoint 2\n")
         {
@@ -510,6 +689,17 @@ impl PlaySession {
         let Some(delta) = next_origin.rebase_exact(observer)? else {
             return Ok(None);
         };
+        self.shift_local_frame(delta, particles_coordinated, audio_coordinated)?;
+        *origin = next_origin;
+        Ok(Some(delta))
+    }
+
+    fn shift_local_frame(
+        &mut self,
+        delta: [f32; 3],
+        particles_coordinated: bool,
+        audio_coordinated: bool,
+    ) -> Result<(), String> {
         let unsupported = [
             (
                 !particles_coordinated && !self.scene.particle_emitters.is_empty(),
@@ -616,8 +806,7 @@ impl PlaySession {
         self.water_index = water_index;
         self.scene_cinematic = scene_cinematic;
         self.cinematic = cinematic;
-        *origin = next_origin;
-        Ok(Some(delta))
+        Ok(())
     }
 
     pub fn new(scene: &Scene, spawn: [f32; 3]) -> Result<Self, String> {
@@ -4661,6 +4850,276 @@ mod tests {
             &active.timeline,
             play.scene_cinematic.as_ref().unwrap()
         ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn origin_checkpoint_restores_frame_and_dynamic_state_atomically() {
+        use gana_core::{
+            BoxBody, BoxCollider, SceneObject, Transform, WorldOrigin, WorldSceneCells,
+        };
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Box".into(),
+                transform: Transform::default(),
+            }],
+            ..Default::default()
+        };
+        let catalog = WorldSceneCells::split(&scene, 10.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let root =
+            std::env::temp_dir().join(format!("gana-origin-checkpoint-{}", std::process::id()));
+        let store = crate::SaveStore::new(root.clone(), 1).unwrap();
+        let collider = BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        };
+        let mut play = PlaySession::new_with_colliders(&scene, [3., 3., 0.], &[collider]).unwrap();
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        play.set_box_velocity(1, [2., 3., 4.]).unwrap();
+        play.advance(1. / 60.).unwrap();
+        let saved_body = *play.dynamics.as_ref().unwrap().body(1).unwrap();
+        let saved_character = play.character.clone();
+        let saved_origin = origin;
+        play.save_game_checkpoint_with_origin(
+            &store,
+            "origin",
+            7,
+            &crate::WorldChanges::default(),
+            &catalog,
+            origin,
+        )
+        .unwrap();
+        play.rebase_origin(&mut origin, [5000., 0., 0.]).unwrap();
+        play.advance(1. / 60.).unwrap();
+        let before = play.character.clone();
+        let before_origin = origin;
+        assert!(play
+            .load_game_checkpoint_with_origin(
+                &store,
+                "origin",
+                8,
+                crate::SaveRecovery::PrimaryOnly,
+                &catalog,
+                CheckpointFrame::new(&mut origin),
+                |_, b| Ok(b.to_vec())
+            )
+            .is_err());
+        assert_eq!(play.character, before);
+        assert_eq!(origin, before_origin);
+        play.load_game_checkpoint_with_origin(
+            &store,
+            "origin",
+            7,
+            crate::SaveRecovery::PrimaryOnly,
+            &catalog,
+            CheckpointFrame::new(&mut origin),
+            |_, b| Ok(b.to_vec()),
+        )
+        .unwrap();
+        assert_eq!(origin, saved_origin);
+        assert_eq!(play.character, saved_character);
+        assert_eq!(play.dynamics.as_ref().unwrap().body(1), Some(&saved_body));
+        assert_eq!(
+            play.scene.objects[0].transform.position,
+            saved_body.position
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn origin_checkpoint_loads_nonzero_frames_and_rejects_invalid_envelopes() {
+        use gana_core::{SceneObject, WorldOrigin, WorldSceneCells};
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Anchor".into(),
+                transform: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let catalog = WorldSceneCells::split(&scene, 10.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let root = std::env::temp_dir().join(format!("gana-origin-nonzero-{}", std::process::id()));
+        let store = crate::SaveStore::new(root.clone(), 1).unwrap();
+        let mut play = PlaySession::new(&scene, [4., 2., 0.]).unwrap();
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        play.rebase_origin(&mut origin, [5000., 0., 0.]).unwrap();
+        let saved_origin = origin;
+        let saved_position = play.character.position;
+        let world_position = origin.to_world(saved_position).unwrap();
+        play.save_game_checkpoint_with_origin(
+            &store,
+            "origin",
+            7,
+            &crate::WorldChanges::default(),
+            &catalog,
+            origin,
+        )
+        .unwrap();
+        let (_, payload) = store.load("origin").unwrap();
+        let mut invalid = payload.clone();
+        invalid.extend_from_slice(b"extra");
+        store.save("invalid", &invalid).unwrap();
+        play.rebase_origin(&mut origin, [0.; 3]).unwrap();
+        let before_origin = origin;
+        let before_position = play.character.position;
+        for slot in ["invalid", "origin"] {
+            let mut incompatible = WorldOrigin::new(512., 2048.).unwrap();
+            let frame_origin = if slot == "invalid" {
+                &mut origin
+            } else {
+                &mut incompatible
+            };
+            assert!(play
+                .load_game_checkpoint_with_origin(
+                    &store,
+                    slot,
+                    7,
+                    crate::SaveRecovery::PrimaryOnly,
+                    &catalog,
+                    CheckpointFrame::new(frame_origin),
+                    |_, b| Ok(b.to_vec())
+                )
+                .is_err());
+        }
+        assert_eq!(origin, before_origin);
+        assert_eq!(play.character.position, before_position);
+        play.load_game_checkpoint_with_origin(
+            &store,
+            "origin",
+            7,
+            crate::SaveRecovery::PrimaryOnly,
+            &catalog,
+            CheckpointFrame::new(&mut origin),
+            |_, b| Ok(b.to_vec()),
+        )
+        .unwrap();
+        assert_eq!(origin, saved_origin);
+        assert_eq!(play.character.position, saved_position);
+        assert_eq!(
+            origin.to_world(play.character.position).unwrap(),
+            world_position
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn origin_checkpoint_requires_effect_coordination_when_changing_frames() {
+        use gana_core::{SceneObject, WorldOrigin, WorldSceneCells};
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Emitter".into(),
+                transform: Default::default(),
+            }],
+            particle_emitters: vec![gana_core::SceneParticleEmitter {
+                object: 1,
+                seed: 0,
+                autostart: true,
+                settings: Default::default(),
+            }],
+            audio_clips: vec![gana_core::SceneAudioClip {
+                id: 2,
+                clip: gana_core::AudioClip::new(8_000, 1, vec![0.5; 64]).unwrap(),
+            }],
+            audio_emitters: vec![gana_core::AudioEmitter {
+                object: 1,
+                clip: 2,
+                looping: true,
+                ..Default::default()
+            }],
+            audio_zones: vec![gana_core::SceneAudioZone {
+                object: 1,
+                inner_radius: 1.,
+                outer_radius: 20.,
+                wet: 0.3,
+                feedback: 0.2,
+            }],
+            ..Default::default()
+        };
+        let catalog = WorldSceneCells::split(&scene, 10.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let root = std::env::temp_dir().join(format!("gana-origin-effects-{}", std::process::id()));
+        let store = crate::SaveStore::new(root.clone(), 1).unwrap();
+        let mut play = PlaySession::new(&scene, [3., 3., 0.]).unwrap();
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        let mut particles = crate::SceneParticles::new(&scene).unwrap();
+        particles.advance(&scene, 0.5).unwrap();
+        let mut audio = crate::SceneAudio::new(&scene, 8_000).unwrap();
+        let mut motion = crate::ListenerMotion::default();
+        motion.sample([3., 0., 0.], 0.1);
+        play.save_game_checkpoint_with_origin(
+            &store,
+            "origin",
+            7,
+            &crate::WorldChanges::default(),
+            &catalog,
+            origin,
+        )
+        .unwrap();
+        play.rebase_origin_with_effects(
+            &mut origin,
+            [5000., 0., 0.],
+            Some(&mut particles),
+            Some(&mut audio),
+            Some(&mut motion),
+        )
+        .unwrap();
+        let before = origin;
+        assert!(play
+            .load_game_checkpoint_with_origin(
+                &store,
+                "origin",
+                7,
+                crate::SaveRecovery::PrimaryOnly,
+                &catalog,
+                CheckpointFrame::new(&mut origin),
+                |_, b| Ok(b.to_vec())
+            )
+            .is_err());
+        assert_eq!(origin, before);
+        let mut frame = CheckpointFrame::new(&mut origin);
+        frame.particles = Some(&mut particles);
+        frame.audio = Some(&mut audio);
+        frame.listener_motion = Some(&mut motion);
+        play.load_game_checkpoint_with_origin(
+            &store,
+            "origin",
+            7,
+            crate::SaveRecovery::PrimaryOnly,
+            &catalog,
+            frame,
+            |_, b| Ok(b.to_vec()),
+        )
+        .unwrap();
+        assert_eq!(origin.position(), [0.; 3]);
+        assert_eq!(motion.sample([4., 0., 0.], 0.1), [10., 0., 0.]);
+        let mut samples = [0.; 16];
+        audio.render(&mut samples).unwrap();
+        assert!(samples.iter().any(|v| *v != 0.));
+        let mut instances = Vec::new();
+        particles.instances(&mut instances);
+        assert!(!instances.is_empty());
+        assert!(instances.iter().all(|p| p.position[0].abs() < 100.));
         std::fs::remove_dir_all(root).unwrap();
     }
 

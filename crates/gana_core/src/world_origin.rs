@@ -7,6 +7,77 @@ pub struct WorldOrigin {
 }
 
 impl WorldOrigin {
+    /// Encode the local frame and its rebasing policy without losing precision.
+    pub fn encode_checkpoint(self) -> String {
+        let [x, y, z] = self.position;
+        format!(
+            "gana-world-origin 1\n{} {} {} {} {}\n",
+            x.to_bits(),
+            y.to_bits(),
+            z.to_bits(),
+            self.grid.to_bits(),
+            self.threshold.to_bits()
+        )
+    }
+
+    /// Decode a finite, grid-aligned origin and validate its rebasing policy.
+    pub fn decode_checkpoint(text: &str) -> Result<Self, String> {
+        if text.len() > 256 {
+            return Err("World origin checkpoint is too large".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-world-origin 1") {
+            return Err("Unsupported world origin checkpoint".into());
+        }
+        let fields: Vec<_> = lines
+            .next()
+            .ok_or("Missing world origin")?
+            .split_whitespace()
+            .collect();
+        let [x, y, z, grid, threshold] = fields.as_slice() else {
+            return Err("Invalid world origin".into());
+        };
+        if lines.next().is_some() {
+            return Err("Unexpected world origin data".into());
+        }
+        let number = |s: &str| -> Result<f64, String> {
+            let value = f64::from_bits(s.parse().map_err(|_| "Invalid world origin number")?);
+            if !value.is_finite() {
+                return Err("Invalid world origin number".into());
+            }
+            Ok(value)
+        };
+        let mut origin = Self::new(number(grid)?, number(threshold)?)?;
+        let position = [number(x)?, number(y)?, number(z)?];
+        if position
+            .iter()
+            .any(|&v| (v / origin.grid).round() * origin.grid != v)
+        {
+            return Err("World origin is not aligned to its grid".into());
+        }
+        origin.position = position;
+        Ok(origin)
+    }
+
+    /// Return the exact local shift required to enter another frame with the
+    /// same rebasing policy. The caller must shift all local state before
+    /// replacing its origin with the target.
+    pub fn delta_to(self, target: Self) -> Result<[f32; 3], String> {
+        if self.grid != target.grid || self.threshold != target.threshold {
+            return Err("World origin policy differs".into());
+        }
+        let delta = std::array::from_fn(|i| target.position[i] - self.position[i]);
+        let local = delta.map(|v| v as f32);
+        if (0..3).any(|i| {
+            !local[i].is_finite()
+                || f64::from(local[i]) != delta[i]
+                || self.position[i] + delta[i] != target.position[i]
+        }) {
+            return Err("World origin shift is not representable in local coordinates".into());
+        }
+        Ok(local)
+    }
+
     pub fn new(grid: f64, threshold: f64) -> Result<Self, String> {
         if !grid.is_finite() || grid <= 0. || !threshold.is_finite() || threshold < grid {
             return Err("Invalid world origin grid or threshold".into());
@@ -113,6 +184,36 @@ impl WorldOrigin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkpoint_round_trip_validates_policy_alignment_and_exact_shift() {
+        let zero = WorldOrigin::new(1024., 2048.).unwrap();
+        let mut origin = zero;
+        origin
+            .rebase_exact([1_000_000_000., -5000., 7000.])
+            .unwrap();
+        let encoded = origin.encode_checkpoint();
+        assert_eq!(WorldOrigin::decode_checkpoint(&encoded).unwrap(), origin);
+        assert_eq!(
+            zero.delta_to(origin).unwrap(),
+            origin.position().map(|v| v as f32)
+        );
+        assert!(zero
+            .delta_to(WorldOrigin::new(512., 2048.).unwrap())
+            .is_err());
+        assert!(WorldOrigin::decode_checkpoint("gana-world-origin 2\n").is_err());
+        let invalid = format!(
+            "gana-world-origin 1\n{} 0 0 {} {}\n",
+            1f64.to_bits(),
+            1024f64.to_bits(),
+            2048f64.to_bits()
+        );
+        assert!(WorldOrigin::decode_checkpoint(&invalid).is_err());
+        let mut far = WorldOrigin::new(1., 2.).unwrap();
+        far.rebase([16_777_217., 0., 0.]).unwrap();
+        let nearer = WorldOrigin::new(1., 2.).unwrap();
+        assert!(far.delta_to(nearer).is_err());
+    }
 
     #[test]
     fn exact_local_rebase_is_atomic_and_preserves_world_positions() {

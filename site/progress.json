@@ -7582,6 +7582,26 @@
             "evidence": "crates/gana_runtime/src/session.rs#play_checkpoint_restores_cinematic_events_and_scene_binding"
           },
           {
+            "name": "Validate exact world-origin checkpoint frames",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_origin.rs#checkpoint_round_trip_validates_policy_alignment_and_exact_shift"
+          },
+          {
+            "name": "Restore dynamic play state across origin frames",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#origin_checkpoint_restores_frame_and_dynamic_state_atomically"
+          },
+          {
+            "name": "Coordinate particle, audio and listener histories during frame changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#origin_checkpoint_requires_effect_coordination_when_changing_frames"
+          },
+          {
+            "name": "Validate nonzero checkpoint frames and malformed envelopes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#origin_checkpoint_loads_nonzero_frames_and_rejects_invalid_envelopes"
+          },
+          {
             "name": "Implement, test and document Save games",
             "status": "todo"
           }

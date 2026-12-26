@@ -2972,3 +2972,14 @@ bottom-docked Details and floating or detached inspectors. A general docking tre
 independent asset editors and live multiplayer diagnostics remain future work.
 The [editor UX architecture](editor-ux-architecture.md) describes the interaction
 contracts and delivery sequence.
+
+## Origin-aware play checkpoints
+
+The optional origin checkpoint envelope stores the exact f64 frame and its
+rebasing policy around the existing play payload. Loading stages a session copy,
+shifts scene and spatial query caches into the saved frame, validates the play
+payload, and then commits the session and origin. A policy mismatch or a shift
+that cannot be represented exactly as f32 is rejected. Caller-owned particle,
+audio and listener histories can be shifted through `CheckpointFrame`.
+Their playback clocks and external network state remain outside the checkpoint.
+World overlays are returned for application by the host.

@@ -74,9 +74,23 @@ Scene-owned timelines must match the current scene. Custom timelines are
 embedded in the checkpoint. Version 1 remains readable for sessions without
 dynamic bodies.
 
-Particle and audio device state, external gameplay systems, network sessions
-and the world-origin frame are not captured. Restore into the same local
-coordinate frame and coordinate those systems separately.
+The ordinary play checkpoint does not capture the world-origin frame. Restore
+it into the same local coordinate frame.
+
+`save_game_checkpoint_with_origin` wraps the play checkpoint with the current
+world origin and its grid and threshold policy. Supply the matching origin to
+`load_game_checkpoint_with_origin` through `CheckpointFrame`. Restoration
+validates the policy and exact local shift, stages the session in the saved
+frame, and commits after the inner checkpoint validates. The caller must
+apply returned world overlays as usual. Legacy play checkpoints continue to
+use the ordinary load API.
+
+When changing frames, pass any scene particle and audio systems and listener
+motion in `CheckpointFrame`. Hold the audio-device lock during the call. These
+systems are shifted into the restored frame, and their playback time is not
+rewound. External gameplay and network sessions are not captured. The caller
+must supply the frame actually used by the session and reconcile external
+systems separately.
 
 ## Checksum measurement
 
