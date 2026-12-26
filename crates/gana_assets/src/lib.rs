@@ -105,8 +105,9 @@ pub use cache::{
     model_fingerprint, CacheState, CachedImport, DependencyInspection, SourceDependency,
 };
 pub use character::{
-    audit_gltf_characters, import_first_gltf_character, import_gltf_character,
-    CharacterImportAudit, CharacterImportSummary, ImportedCharacter,
+    audit_gltf_characters, audit_gltf_static_nodes, import_first_gltf_character,
+    import_gltf_character, CharacterImportAudit, CharacterImportSummary, ImportedCharacter,
+    MeshAuditSummary, StaticNodeAudit,
 };
 pub use compatibility::{inspect_gltf_compatibility, ImportNotice};
 pub use mip_archive::{

@@ -19,7 +19,7 @@ pub struct ImportedCharacter {
 }
 
 /// Read-only summary of one successfully imported skinned node.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CharacterImportSummary {
     pub vertices: usize,
     pub triangles: usize,
@@ -27,13 +27,139 @@ pub struct CharacterImportSummary {
     pub animation_clips: usize,
     pub morph_targets: usize,
     pub morph_animations: usize,
+    pub bounds_min: [f32; 3],
+    pub bounds_max: [f32; 3],
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CharacterImportAudit {
     pub node: usize,
     pub name: Option<String>,
     pub result: Result<CharacterImportSummary, String>,
+}
+
+/// Static geometry checked in the default scene of a mixed glTF source.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StaticNodeAudit {
+    pub node: usize,
+    pub result: Result<MeshAuditSummary, String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshAuditSummary {
+    pub vertices: usize,
+    pub triangles: usize,
+    pub bounds_min: [f32; 3],
+    pub bounds_max: [f32; 3],
+}
+
+fn mesh_audit_summary(mesh: &MeshAsset) -> MeshAuditSummary {
+    let vertices = mesh.mesh.vertices();
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for vertex in vertices {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(vertex[axis]);
+            max[axis] = max[axis].max(vertex[axis]);
+        }
+    }
+    MeshAuditSummary {
+        vertices: vertices.len(),
+        triangles: mesh.mesh.triangles().len(),
+        bounds_min: min,
+        bounds_max: max,
+    }
+}
+
+/// Validate static mesh nodes alongside skinned nodes without writing products.
+pub fn audit_gltf_static_nodes(path: &Path) -> Result<Vec<StaticNodeAudit>, String> {
+    let bytes = read_file(path, MAX_FILE)?;
+    let (doc, bin) = source_document(&bytes, path)?;
+    if !optional_array(&doc["extensionsRequired"], "extensionsRequired")?.is_empty() {
+        return Err("Required glTF extensions are not supported".into());
+    }
+    let nodes = optional_array(&doc["nodes"], "nodes")?;
+    if nodes.len() > 100_000 {
+        return Err("Too many glTF nodes".into());
+    }
+    if nodes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let scenes = optional_array(&doc["scenes"], "scenes")?;
+    let roots = if scenes.is_empty() {
+        let mut children = HashSet::new();
+        for node in &nodes {
+            for child in optional_array(&node["children"], "children")? {
+                children.insert(number(child, "child index")?);
+            }
+        }
+        (0..nodes.len())
+            .filter(|i| !children.contains(i))
+            .collect::<Vec<_>>()
+    } else {
+        let index = opt_num(&doc["scene"], "default scene", 0)?;
+        let scene = scenes.get(index).ok_or("Missing default scene")?;
+        optional_array(&scene["nodes"], "scene nodes")?
+            .into_iter()
+            .map(|v| number(v, "root node"))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let files = SourceFiles::Live(path.parent().unwrap_or_else(|| Path::new(".")));
+    let buffers = load_buffers(&doc, bin, files)?;
+    let mut stack: Vec<_> = roots
+        .into_iter()
+        .rev()
+        .map(|i| (i, Affine::default()))
+        .collect();
+    let mut visited = HashSet::new();
+    let mut results = Vec::new();
+    let mut vertex_count = 0usize;
+    while let Some((index, parent)) = stack.pop() {
+        if !visited.insert(index) {
+            return Err("Repeated or cyclic glTF node".into());
+        }
+        let node = *nodes.get(index).ok_or("Node index out of range")?;
+        let world = parent.compose(node_transform(node)?);
+        if node["skin"].is_null() && !node["mesh"].is_null() {
+            let result = (|| {
+                if !node["weights"].is_null() {
+                    return Err("Static morph weights are not supported".into());
+                }
+                let mut geometry = Geometry::default();
+                append_mesh(
+                    &doc,
+                    &buffers,
+                    number(&node["mesh"], "mesh index")?,
+                    world,
+                    &mut geometry,
+                    files,
+                    false,
+                )?;
+                let mesh = finish_geometry(geometry, source_name(path))?;
+                Ok(mesh_audit_summary(&mesh))
+            })();
+            if let Ok(summary) = &result {
+                vertex_count = vertex_count.saturating_add(summary.vertices);
+                if vertex_count > MAX_VERTICES {
+                    return Err("Static scene exceeds vertex audit limit".into());
+                }
+            }
+            results.push(StaticNodeAudit {
+                node: index,
+                result,
+            });
+        }
+        for child in optional_array(&node["children"], "children")?
+            .into_iter()
+            .rev()
+        {
+            stack.push((number(child, "child index")?, world));
+        }
+    }
+    if visited.is_empty() {
+        return Err("No root nodes in glTF scene".into());
+    }
+    Ok(results)
 }
 
 /// Validate every skinned mesh node using the character importer. No cache is written.
@@ -63,6 +189,7 @@ pub fn audit_gltf_characters(path: &Path) -> Result<Vec<CharacterImportAudit>, S
         .into_iter()
         .map(|node| {
             let result = character(&doc, &buffers, node, source_name(path), files).map(|c| {
+                let mesh = mesh_audit_summary(&c.mesh);
                 CharacterImportSummary {
                     vertices: c.mesh.mesh.vertices().len(),
                     triangles: c.mesh.mesh.triangles().len(),
@@ -70,6 +197,8 @@ pub fn audit_gltf_characters(path: &Path) -> Result<Vec<CharacterImportAudit>, S
                     animation_clips: c.rig.clips.len(),
                     morph_targets: c.morph_targets.len(),
                     morph_animations: c.morph_animations.len(),
+                    bounds_min: mesh.bounds_min,
+                    bounds_max: mesh.bounds_max,
                 }
             });
             CharacterImportAudit {

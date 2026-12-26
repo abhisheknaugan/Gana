@@ -89,6 +89,10 @@ fn character_audit_checks_each_skinned_node_without_writing() {
         3
     );
     assert!(report["entries"][0]["characters"][1]["error"].is_string());
+    assert_eq!(
+        report["entries"][0]["characters"][0]["summary"]["bounds"]["max"][1].as_f64(),
+        Some(1.)
+    );
     assert_eq!(std::fs::read_to_string(&source).unwrap(), doc);
     assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
     std::fs::write(&source, doc.replace("\"skin\":99", "\"skin\":0")).unwrap();
@@ -104,6 +108,30 @@ fn character_audit_checks_each_skinned_node_without_writing() {
     );
     let valid = json::parse(std::str::from_utf8(&valid.stdout).unwrap()).unwrap();
     assert_eq!(valid["entries"][0]["characters"][1]["summary"]["joints"], 1);
+    let mixed = doc
+        .replace("\"skin\":99", "\"skin\":0")
+        .replace("[0,1,2]", "[0,1,2,3,4]")
+        .replace(
+            "{\"name\":\"broken\",\"mesh\":0,\"skin\":0}",
+            "{\"name\":\"broken\",\"mesh\":0,\"skin\":0},{\"mesh\":0},{\"mesh\":99}",
+        );
+    std::fs::write(&source, mixed).unwrap();
+    let mixed = Command::new(env!("CARGO_BIN_EXE_gana_asset_audit"))
+        .arg(&root)
+        .args(["--characters", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(mixed.status.code(), Some(1));
+    let mixed = json::parse(std::str::from_utf8(&mixed.stdout).unwrap()).unwrap();
+    assert_eq!(
+        mixed["entries"][0]["static_nodes"][0]["summary"]["triangles"],
+        1
+    );
+    assert!(mixed["entries"][0]["static_nodes"][1]["error"].is_string());
+    assert_eq!(
+        mixed["entries"][0]["static_nodes"][0]["summary"]["bounds"]["max"][0].as_f64(),
+        Some(1.)
+    );
     std::fs::remove_file(source).unwrap();
     std::fs::remove_file(root.join("mesh.bin")).unwrap();
     std::fs::remove_dir(root).unwrap();

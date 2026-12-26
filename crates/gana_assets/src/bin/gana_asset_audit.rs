@@ -1,9 +1,14 @@
 //! Validate supported sources in a project folder without modifying them.
 use gana_assets::{
-    audit_gltf_characters, scan_content_folder, ContentAudit, ContentDetails, ContentKind,
+    audit_gltf_characters, audit_gltf_static_nodes, scan_content_folder, ContentAudit,
+    ContentDetails, ContentKind,
 };
 use json::JsonValue;
 use std::path::Path;
+
+fn bounds_json(min: [f32; 3], max: [f32; 3]) -> JsonValue {
+    json::object! { min: json::array![min[0], min[1], min[2]], max: json::array![max[0], max[1], max[2]] }
+}
 
 fn run() -> Result<bool, String> {
     const USAGE: &str = "Usage: gana_asset_audit FOLDER [--json] [--strict] [--characters]";
@@ -33,6 +38,7 @@ fn run() -> Result<bool, String> {
     for (asset, entry) in catalog.assets.iter().zip(audit.results()) {
         let previous_failures = failures;
         let previous_character_failures = character_failures;
+        let mut static_failed = false;
         let path = entry.source.to_string_lossy().replace('\\', "/");
         let kind = match asset.kind {
             ContentKind::Model => "model",
@@ -142,6 +148,8 @@ fn run() -> Result<bool, String> {
                                 result["summary"] = json::object! { vertices: summary.vertices, triangles: summary.triangles,
                                 joints: summary.joints, animation_clips: summary.animation_clips,
                                 morph_targets: summary.morph_targets, morph_animations: summary.morph_animations };
+                                result["summary"]["bounds"] =
+                                    bounds_json(summary.bounds_min, summary.bounds_max);
                                 if !json_output {
                                     println!("CHARACTER {path} node {}: {summary:?}", node.node);
                                 }
@@ -159,8 +167,53 @@ fn run() -> Result<bool, String> {
                     item["characters"] = results;
                 }
             }
+            if static_skipped {
+                let static_audit = root
+                    .join(&asset.relative_path)
+                    .canonicalize()
+                    .map_err(|e| e.to_string())
+                    .and_then(|source| {
+                        if !source.starts_with(&root) || !source.is_file() {
+                            return Err("Static source leaves the project folder".into());
+                        }
+                        audit_gltf_static_nodes(&source)
+                    });
+                match static_audit {
+                    Err(error) => {
+                        static_failed = true;
+                        item["static_error"] = error.as_str().into();
+                        if !json_output {
+                            println!("ERROR {path} static scene: {error}");
+                        }
+                    }
+                    Ok(nodes) => {
+                        let mut results = JsonValue::new_array();
+                        for node in nodes {
+                            let mut result = json::object! { node: node.node };
+                            match node.result {
+                                Ok(summary) => {
+                                    result["summary"] = json::object! { vertices: summary.vertices, triangles: summary.triangles,
+                                    bounds: bounds_json(summary.bounds_min, summary.bounds_max) };
+                                }
+                                Err(error) => {
+                                    static_failed = true;
+                                    result["error"] = error.as_str().into();
+                                    if !json_output {
+                                        println!("ERROR {path} static node {}: {error}", node.node);
+                                    }
+                                }
+                            }
+                            results.push(result).map_err(|e| e.to_string())?;
+                        }
+                        item["static_nodes"] = results;
+                        item["static_check"] = "Audited default scene nodes individually".into();
+                    }
+                }
+            }
         }
-        if character_failures > previous_character_failures && failures == previous_failures {
+        if (static_failed || character_failures > previous_character_failures)
+            && failures == previous_failures
+        {
             failures += 1;
         }
         if json_output {
