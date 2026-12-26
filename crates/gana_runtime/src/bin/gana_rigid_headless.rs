@@ -1,0 +1,109 @@
+//! Run the opt-in rigid-box acceptance path without a graphics device.
+use gana_core::scene_io;
+use gana_runtime::{run_rigid_headless, RigidHeadlessOptions, MAX_HEADLESS_TICKS};
+use std::io::Read;
+
+const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--verify-repeat] [--expect-fingerprint HEX16] [--json]";
+
+fn run() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(1);
+    let path = args.next().ok_or(USAGE)?;
+    let mut ticks = None;
+    let mut options = RigidHeadlessOptions::default();
+    let mut repeat = false;
+    let mut json = false;
+    let mut expected = None;
+    while let Some(arg) = args.next() {
+        if arg == "--mesh-surfaces" && !options.mesh_surfaces {
+            options.mesh_surfaces = true;
+        } else if arg == "--sweeps" && !options.sweeps {
+            options.sweeps = true;
+        } else if arg == "--verify-repeat" && !repeat {
+            repeat = true;
+        } else if arg == "--json" && !json {
+            json = true;
+        } else if arg == "--expect-fingerprint" && expected.is_none() {
+            let value = args.next().ok_or(USAGE)?;
+            let hex = value.to_str().ok_or(USAGE)?;
+            if hex.len() != 16 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(USAGE.into());
+            }
+            expected = Some(u64::from_str_radix(hex, 16).map_err(|_| USAGE)?);
+        } else if ticks.is_none() {
+            ticks = Some(
+                arg.to_str()
+                    .ok_or(USAGE)?
+                    .parse::<u64>()
+                    .map_err(|_| USAGE)?,
+            );
+        } else {
+            return Err(USAGE.into());
+        }
+    }
+    let ticks = ticks.unwrap_or(600);
+    if ticks > MAX_HEADLESS_TICKS {
+        return Err("Tick limit exceeded".into());
+    }
+    let path = std::path::Path::new(&path);
+    let scene = if path.is_dir() {
+        scene_io::load_bundle(path)?
+    } else {
+        let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+        let mut text = String::new();
+        file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(|error| error.to_string())?;
+        scene_io::decode(&text)?
+    };
+    let report = run_rigid_headless(&scene, ticks, options)?;
+    if expected.is_some_and(|value| value != report.fingerprint) {
+        return Err(format!(
+            "Rigid fingerprint mismatch, got {:016x}",
+            report.fingerprint
+        ));
+    }
+    if repeat && run_rigid_headless(&scene, ticks, options)? != report {
+        return Err("Repeated rigid runs produced different results".into());
+    }
+    let stats = report.stats;
+    if json {
+        let output = json::object! {
+            version: 1, ticks: report.ticks, dynamic_bodies: report.dynamic_bodies,
+            changed_pose_updates: report.changed_pose_updates,
+            mesh_surfaces: options.mesh_surfaces, sweeps: options.sweeps,
+            repeat_verified: repeat, fingerprint_verified: expected.is_some(),
+            fingerprint: format!("{:016x}", report.fingerprint),
+            substeps: stats.substeps, candidate_pairs: stats.candidate_pairs,
+            manifold_solves: stats.manifold_solves, contact_point_solves: stats.contact_point_solves,
+            terrain_manifold_solves: stats.terrain_manifold_solves,
+            terrain_contact_point_solves: stats.terrain_contact_point_solves,
+            terrain_sweeps: stats.terrain_sweeps, terrain_sweep_hits: stats.terrain_sweep_hits,
+            terrain_sweep_rotation_fallbacks: stats.terrain_sweep_rotation_fallbacks,
+            terrain_sweep_budget_exhaustions: stats.terrain_sweep_budget_exhaustions,
+            terrain_contact_queries: stats.terrain_contact_queries,
+            terrain_contact_refreshes: stats.terrain_contact_refreshes,
+            mesh_manifold_solves: stats.mesh_manifold_solves,
+            mesh_contact_point_solves: stats.mesh_contact_point_solves,
+            mesh_sweeps: stats.mesh_sweeps, mesh_sweep_hits: stats.mesh_sweep_hits,
+            mesh_sweep_rotation_fallbacks: stats.mesh_sweep_rotation_fallbacks,
+            mesh_sweep_budget_exhaustions: stats.mesh_sweep_budget_exhaustions,
+            mesh_contact_queries: stats.mesh_contact_queries,
+            mesh_contact_refreshes: stats.mesh_contact_refreshes
+        };
+        println!("{}", json::stringify(output));
+    } else {
+        println!("Ticks: {}\nDynamic bodies: {}\nChanged pose updates: {}\nSolver: {:?}\nFingerprint: {:016x}",
+            report.ticks, report.dynamic_bodies, report.changed_pose_updates, stats, report.fingerprint);
+        if repeat {
+            println!("Repeat verification: passed");
+        }
+    }
+    Ok(())
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("Gana rigid headless: {error}");
+        std::process::exit(1);
+    }
+}

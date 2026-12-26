@@ -3368,6 +3368,26 @@
         "name": "Rigid bodies",
         "checks": [
           {
+            "name": "Verify saved rigid replay fingerprints in the CLI",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/rigid_headless_cli.rs#rigid_cli_loads_scene_and_verifies_repeat"
+          },
+          {
+            "name": "Replay saved rigid scenes headlessly",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/headless.rs#rigid_headless_replays_saved_scene_without_mutation"
+          },
+          {
+            "name": "Verify opt-in mesh surfaces in rigid replay",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/headless.rs#rigid_headless_mesh_surfaces_are_explicit"
+          },
+          {
+            "name": "Verify rigid headless CLI and repeat output",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/rigid_headless_cli.rs#rigid_cli_loads_scene_and_verifies_repeat"
+          },
+          {
             "name": "Advance bound render frames with rollback",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#bound_frame_rolls_back_on_stale_bindings"

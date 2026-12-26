@@ -2727,3 +2727,15 @@ invalidation. Rebind after changing the layout.
 
 Bound frame advancement stages physics and clock updates before applying
 render poses. Stale bindings preserve the previous frame and simulation.
+
+The opt-in rigid headless runner advances a scene through fixed ticks and
+bound render-pose updates. Reports include solver counters and a same-build
+fingerprint of world state and changed IDs. The authoring scene is preserved.
+The CLI accepts a scene file or bundle, an optional tick count and
+--mesh-surfaces, --sweeps, --verify-repeat and --json. Mesh surfaces use
+authored static mesh ray colliders only when explicitly enabled. Heightfields
+are included. Triggers and buoyancy are unsupported by the rigid adapter.
+Run cargo run -p gana_runtime --bin gana_rigid_headless -- SCENE 120 --sweeps --verify-repeat --json.
+The rigid CLI accepts --expect-fingerprint HEX16 to fail on a changed
+same-build result. Fingerprints are diagnostic and can change across builds
+or platforms. Repeat verification runs the simulation twice.

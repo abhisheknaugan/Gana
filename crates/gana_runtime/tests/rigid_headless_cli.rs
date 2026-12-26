@@ -1,0 +1,125 @@
+use gana_core::{scene_io, BoxBody, BoxCollider, Scene, SceneObject, Transform};
+use std::{
+    path::PathBuf,
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+struct Fixture(PathBuf);
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0.join("scene.gana"));
+        let _ = std::fs::remove_file(self.0.join("bundle").join("scene.gana-scene"));
+        let _ = std::fs::remove_dir(self.0.join("bundle"));
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+#[test]
+fn rigid_cli_loads_scene_and_verifies_repeat() {
+    let mut scene = Scene::default();
+    for (id, y, half, body) in [
+        (1, 2., [0.5; 3], Some(BoxBody::default())),
+        (2, -0.5, [5., 0.5, 5.], None),
+    ] {
+        scene.objects.push(SceneObject {
+            id,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: id.to_string(),
+            transform: Transform {
+                position: [0., y, 0.],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: id,
+            half_extents: half,
+            trigger: false,
+            body,
+        });
+    }
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("rigid-cli-test-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    let fixture = Fixture(dir);
+    let path = fixture.0.join("scene.gana");
+    std::fs::write(&path, scene_io::encode(&scene).unwrap()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
+        .arg(&path)
+        .args(["120", "--sweeps", "--verify-repeat", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    assert_eq!(report["ticks"].as_u64(), Some(120));
+    assert_eq!(report["repeat_verified"].as_bool(), Some(true));
+    assert_eq!(report["dynamic_bodies"].as_u64(), Some(1));
+    assert!(report["changed_pose_updates"].as_u64().unwrap() > 0);
+    let bundle = fixture.0.join("bundle");
+    scene_io::save_bundle(&bundle, &scene).unwrap();
+    let bundled = Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
+        .arg(&bundle)
+        .args(["120", "--sweeps", "--verify-repeat", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        bundled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bundled.stderr)
+    );
+    let bundled_report = json::parse(std::str::from_utf8(&bundled.stdout).unwrap()).unwrap();
+    assert_eq!(report, bundled_report);
+    let fingerprint = report["fingerprint"].as_str().unwrap();
+    let verified = Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
+        .arg(&path)
+        .args([
+            "120",
+            "--sweeps",
+            "--expect-fingerprint",
+            fingerprint,
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        verified.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verified.stderr)
+    );
+    let verified_report = json::parse(std::str::from_utf8(&verified.stdout).unwrap()).unwrap();
+    assert_eq!(
+        verified_report["fingerprint_verified"].as_bool(),
+        Some(true)
+    );
+    let mismatch = Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
+        .arg(&path)
+        .args([
+            "120",
+            "--sweeps",
+            "--expect-fingerprint",
+            "0000000000000000",
+        ])
+        .output()
+        .unwrap();
+    assert!(!mismatch.status.success());
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("fingerprint mismatch"));
+    let invalid = Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
+        .arg(&path)
+        .args(["--sweeps", "--sweeps"])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+}

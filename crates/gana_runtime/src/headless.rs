@@ -1,4 +1,7 @@
-use crate::PlaySession;
+use crate::{
+    FixedClock, MeshCollision, PlaySession, RigidBoxMaterial, RigidStaticSurfaces, RigidStepStats,
+    SceneRigidBoxes, TerrainCollision,
+};
 use gana_core::Scene;
 
 pub const MAX_HEADLESS_TICKS: u64 = 10_000_000;
@@ -13,6 +16,25 @@ pub struct HeadlessReport {
     pub final_position: [f32; 3],
     /// Non-cryptographic digest of ordered events and final object transforms.
     /// Exact float bits make comparisons most useful on the same build and platform.
+    pub fingerprint: u64,
+}
+
+/// Opt-in settings for the experimental rigid-box acceptance runner.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RigidHeadlessOptions {
+    /// Treat authored static mesh ray colliders as solid triangle surfaces.
+    pub mesh_surfaces: bool,
+    /// Sweep translating boxes against static surfaces.
+    pub sweeps: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RigidHeadlessReport {
+    pub ticks: u64,
+    pub dynamic_bodies: usize,
+    pub changed_pose_updates: u64,
+    pub stats: RigidStepStats,
+    /// Same-build diagnostic digest of simulation state and pose changes.
     pub fingerprint: u64,
 }
 
@@ -34,6 +56,63 @@ impl Fingerprint {
             self.bytes(&value.to_bits().to_le_bytes());
         }
     }
+}
+
+/// Run the opt-in rigid preview against an authored scene and reusable render
+/// snapshot. The source scene remains unchanged. Surface sweeps cover translation.
+pub fn run_rigid_headless(
+    scene: &Scene,
+    ticks: u64,
+    options: RigidHeadlessOptions,
+) -> Result<RigidHeadlessReport, String> {
+    if ticks > MAX_HEADLESS_TICKS {
+        return Err("Headless tick limit exceeded".into());
+    }
+    let mut preview = SceneRigidBoxes::from_scene_boxes(scene)?;
+    let terrain = TerrainCollision::new(scene)?;
+    let meshes = if options.mesh_surfaces {
+        scene.validate_mesh_ray_colliders()?;
+        Some(MeshCollision::from_scene(scene, &scene.mesh_ray_colliders)?)
+    } else {
+        None
+    };
+    let surfaces = RigidStaticSurfaces {
+        terrain: Some(&terrain),
+        meshes: meshes.as_ref(),
+    };
+    let mut render = scene.clone();
+    let bindings = preview.bind_preview_poses(&render)?;
+    let mut clock = FixedClock::new(60., 4)?;
+    let mut report = RigidHeadlessReport {
+        ticks,
+        dynamic_bodies: preview.interpolated_poses(1.)?.len(),
+        ..Default::default()
+    };
+    let mut fingerprint = Fingerprint(0xcbf29ce484222325);
+    fingerprint.bytes(b"gana-rigid-headless-v1");
+    for tick in 0..ticks {
+        let (plan, stats, changed) = preview.advance_frame_to_bound_scene(
+            &mut clock,
+            1. / 60.,
+            &mut render,
+            &bindings,
+            Some((surfaces, RigidBoxMaterial::default())),
+            options.sweeps,
+        )?;
+        if plan.steps != 1 {
+            return Err("Rigid headless simulation did not advance exactly one tick".into());
+        }
+        report.stats.accumulate(stats);
+        report.changed_pose_updates += changed.len() as u64;
+        fingerprint.number(tick);
+        fingerprint.number(preview.world().state_fingerprint());
+        fingerprint.number(changed.len() as u64);
+        for id in changed {
+            fingerprint.number(id);
+        }
+    }
+    report.fingerprint = fingerprint.0;
+    Ok(report)
 }
 
 /// Run an editor-independent scene for a bounded number of fixed ticks.
@@ -109,6 +188,114 @@ pub fn run_headless(scene: &Scene, ticks: u64) -> Result<HeadlessReport, String>
 mod tests {
     use super::*;
     use crate::{ExecLink, ExecPort, Graph, GraphNode, NodeKind};
+
+    #[test]
+    fn rigid_headless_replays_saved_scene_without_mutation() {
+        use gana_core::{BoxBody, BoxCollider, SceneObject, Transform};
+        let mut scene = Scene::default();
+        for (id, y, half, body) in [
+            (1, 2., [0.5; 3], Some(BoxBody::default())),
+            (2, -0.5, [5., 0.5, 5.], None),
+        ] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: id.to_string(),
+                transform: Transform {
+                    position: [0., y, 0.],
+                    ..Default::default()
+                },
+            });
+            scene.box_colliders.push(BoxCollider {
+                object: id,
+                half_extents: half,
+                trigger: false,
+                body,
+            });
+        }
+        let original = scene.clone();
+        let restored =
+            gana_core::scene_io::decode(&gana_core::scene_io::encode(&scene).unwrap()).unwrap();
+        let options = RigidHeadlessOptions {
+            mesh_surfaces: true,
+            sweeps: true,
+        };
+        let report = run_rigid_headless(&restored, 120, options).unwrap();
+        assert_eq!(report, run_rigid_headless(&scene, 120, options).unwrap());
+        assert_eq!(report.dynamic_bodies, 1);
+        assert!(report.changed_pose_updates > 0 && report.stats.manifold_solves > 0);
+        assert_eq!(scene, original);
+        assert!(run_rigid_headless(&scene, MAX_HEADLESS_TICKS + 1, options).is_err());
+    }
+
+    #[test]
+    fn rigid_headless_mesh_surfaces_are_explicit() {
+        use gana_core::{BoxBody, BoxCollider, Mesh, MeshAsset, SceneObject, Transform};
+        let mut scene = Scene::default();
+        let mesh = Mesh::new(
+            vec![[-5., 0., -5.], [5., 0., -5.], [0., 0., 5.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let asset = scene
+            .add_asset(MeshAsset::new("Floor".into(), mesh).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Body".into(),
+            transform: Transform {
+                position: [0., 2., 0.],
+                ..Default::default()
+            },
+        });
+        scene.objects.push(SceneObject {
+            id: 2,
+            parent: None,
+            mesh: Some(asset),
+            material: None,
+            name: "Floor".into(),
+            transform: Transform::default(),
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        });
+        scene.mesh_ray_colliders.push(2);
+        let without = run_rigid_headless(&scene, 90, RigidHeadlessOptions::default()).unwrap();
+        let with = run_rigid_headless(
+            &scene,
+            90,
+            RigidHeadlessOptions {
+                mesh_surfaces: true,
+                sweeps: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(without.stats.mesh_sweeps, 0);
+        assert!(with.stats.mesh_sweep_hits > 0, "{:?}", with.stats);
+        let discrete = run_rigid_headless(
+            &scene,
+            90,
+            RigidHeadlessOptions {
+                mesh_surfaces: true,
+                sweeps: false,
+            },
+        )
+        .unwrap();
+        assert!(
+            discrete.stats.mesh_manifold_solves > 0,
+            "{:?}",
+            discrete.stats
+        );
+        assert_ne!(without.fingerprint, with.fingerprint);
+    }
 
     #[test]
     fn headless_scene_runs_graph_and_bounds_work() {

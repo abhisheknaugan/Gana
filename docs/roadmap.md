@@ -1033,3 +1033,7 @@ Layout changes require rebinding.
 
 Bound frame advancement reports changed IDs and rolls back on stale
 bindings, allowing callers to invalidate renderer caches selectively.
+
+The opt-in rigid headless runner verifies saved scenes through fixed-step
+physics and bound pose updates. CLI repeat checks and explicit mesh surface
+selection are tested. This remains an experimental path outside PlaySession.
