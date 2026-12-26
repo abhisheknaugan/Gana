@@ -10,7 +10,7 @@ use std::{
 pub struct ModelReimportPlan {
     pub registry_id: AssetId,
     pub scene_source: u64,
-    /// Portable project-relative path shared by the registry and scene source.
+    /// Portable project-relative registry path used to read the model.
     pub path: String,
     pub old_mesh: u64,
 }

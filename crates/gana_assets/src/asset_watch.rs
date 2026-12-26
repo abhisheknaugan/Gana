@@ -26,6 +26,13 @@ pub enum WatchIssue {
     Io(String),
 }
 
+/// One atomic drain of direct file changes and their transitive dependents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WatchChanges {
+    pub changed: BTreeSet<AssetId>,
+    pub affected: BTreeSet<AssetId>,
+}
+
 /// Metadata polling is the default. Content polling also reads bounded files
 /// and detects edits that preserve size and modification time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -234,10 +241,16 @@ impl AssetWatch {
     /// Drain changes and their transitive dependents using the supplied registry.
     /// If any ID is missing from the registry, pending changes remain for retry.
     pub fn drain_affected(&self, registry: &AssetRegistry) -> Result<BTreeSet<AssetId>, String> {
+        Ok(self.drain_report(registry)?.affected)
+    }
+
+    /// Preserve direct changes separately from dependents. If resolution fails,
+    /// the entire pending set remains available for a later retry.
+    pub fn drain_report(&self, registry: &AssetRegistry) -> Result<WatchChanges, String> {
         let mut changes = self.changes.lock().unwrap_or_else(|e| e.into_inner());
         let affected = registry.affected_by_many(changes.iter().copied())?;
-        changes.clear();
-        Ok(affected)
+        let changed = std::mem::take(&mut *changes);
+        Ok(WatchChanges { changed, affected })
     }
 }
 
@@ -321,10 +334,10 @@ mod tests {
             worker: None,
         };
         assert!(watch.drain_affected(&AssetRegistry::default()).is_err());
-        assert_eq!(
-            watch.drain_affected(&registry).unwrap(),
-            BTreeSet::from([texture, model])
-        );
+        let report = watch.drain_report(&registry).unwrap();
+        assert_eq!(report.changed, BTreeSet::from([texture]));
+        assert_eq!(report.affected, BTreeSet::from([texture, model]));
+        assert!(watch.drain_affected(&registry).unwrap().is_empty());
         assert!(watch.drain().is_empty());
     }
 

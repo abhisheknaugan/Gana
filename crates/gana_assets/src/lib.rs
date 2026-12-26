@@ -100,7 +100,7 @@ mod rig;
 mod tga;
 mod validation;
 mod wav;
-pub use asset_watch::{AssetWatch, AssetWatchMode, WatchIssue};
+pub use asset_watch::{AssetWatch, AssetWatchMode, WatchChanges, WatchIssue};
 pub use cache::{
     import_gltf_cached, import_model_snapshot, import_obj_cached, inspect_gltf_dependencies,
     model_fingerprint, CacheState, CachedImport, DependencyInspection, SourceDependency,

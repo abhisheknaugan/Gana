@@ -2833,6 +2833,8 @@ Run gana_model_reimport_plan PROJECT_ROOT REGISTRY SCENE_OR_BUNDLE CHANGED_PATH
 for a read-only plan. Add --verify to execute the transaction on in-memory
 copies and report old and new mesh IDs. The command never saves the copies.
 AssetWatch::drain_affected returns changed IDs and their transitive dependents.
+AssetWatch::drain_report also preserves the direct changes separately from the
+affected set in the same drain. Registry resolution failures leave changes queued.
 
 The watcher defaults to metadata polling. AssetWatchMode::Content reads and
 hashes each registered file on every poll, up to a caller-selected limit of
@@ -2843,3 +2845,10 @@ AssetWatch::issues reports the latest unavailable files by registry ID, includin
 size limits, paths outside the project, and IO errors. Issues clear on recovery.
 Missing files are tracked through the normal change stream. Wait for ready()
 before interpreting the initial issue snapshot.
+
+Run `gana_asset_watch PROJECT_ROOT REGISTRY DURATION_MS` to observe an indexed
+project and print a JSON report. Duration is 100 to 60000 ms after the initial
+scan. `--interval-ms 50..60000` sets the polling interval and
+`--content-bytes 1..67108864` opts into bounded content hashing. The report
+includes direct changes, affected paths and current watch issues. A change
+must survive two polls to be reported. The command does not write project files.
