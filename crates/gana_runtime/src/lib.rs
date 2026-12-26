@@ -314,7 +314,7 @@ pub use scene_behavior_mailbox::{BehaviorActionEvent, SceneBehaviorMailbox};
 pub use scene_behavior_runtime::SceneBehaviorRuntime;
 pub use scene_mesh_cache::{MeshBufferDevice, MeshSyncStats, SceneMeshCache};
 pub use scene_particles::{ParticleBatch, SceneParticles};
-pub use scene_rigid_boxes::SceneRigidBoxes;
+pub use scene_rigid_boxes::{SceneRigidBoxes, SceneRigidPoseBindings};
 pub use scene_simulation::SceneSimulationLod;
 pub use scene_terrain::{
     OrderedWorldTerrainFrame, SceneTerrain, TerrainFrame, WorldTerrainFrame, WorldTerrainStats,

@@ -2707,3 +2707,23 @@ at 1.174 ms and 256 downward sweeps at 0.588 ms, median over 15 runs.
 The mesh is a flat 129 by 129 heightfield converted to triangles. These
 CPU timings exclude tree construction and simulation. Repeat with
 cargo test --release -p gana_runtime --lib benchmark_rigid_static_mesh_queries -- --ignored --nocapture.
+
+Rigid previews expose interpolated poses in object-ID order. A render
+snapshot can apply them in place after validating the dynamic layout.
+Updates are atomic and leave the authoring scene unchanged. Simulated
+rotations may exceed authored collider limits, so snapshots are render-only.
+A synthetic Windows release run with 10,000 objects and 128 moving dynamic
+poses measured median 344.5 microseconds for unbound reuse, 34.1 for bound
+updates and 927.3 for cloning over 15 iterations. Rendering is excluded.
+Repeat with cargo test --release -p gana_runtime --lib benchmark_rigid_preview_scene_updates -- --ignored --nocapture.
+
+The frame-to-scene helper stages the clock and rigid preview, then applies
+interpolated poses to a reusable render snapshot. A failed step or invalid
+layout leaves all three unchanged. Static surface sweeps are optional.
+
+Reusable rigid pose bindings cache dynamic object indices. Each update
+checks the object and collider layout and returns changed IDs for renderer
+invalidation. Rebind after changing the layout.
+
+Bound frame advancement stages physics and clock updates before applying
+render poses. Stale bindings preserve the previous frame and simulation.

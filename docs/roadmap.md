@@ -1021,3 +1021,15 @@ Multi-surface correction handles independent contact planes at corners.
 
 A synthetic release benchmark measures static mesh contact and sweep
 queries. Production scene measurements remain open.
+
+Rigid previews can update a reusable render snapshot with interpolated
+poses. Invalid layouts leave the snapshot unchanged.
+
+A fixed-frame helper commits rigid simulation and render pose updates
+together after validating the render snapshot layout.
+
+Bound rigid preview updates reuse object indices and report changed IDs.
+Layout changes require rebinding.
+
+Bound frame advancement reports changed IDs and rolls back on stale
+bindings, allowing callers to invalidate renderer caches selectively.

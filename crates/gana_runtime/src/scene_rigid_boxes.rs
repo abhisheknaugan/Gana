@@ -16,6 +16,15 @@ pub struct SceneRigidBoxes {
     dynamic_scales: BTreeMap<u64, [f32; 3]>,
 }
 
+/// Layout binding for repeated pose updates to the same render snapshot.
+/// Rebuild after changing object order, parenting or collider layout.
+#[derive(Clone, Debug)]
+pub struct SceneRigidPoseBindings {
+    objects: Vec<(u64, Option<u64>)>,
+    colliders: Vec<(u64, bool)>,
+    dynamic: Vec<(u64, usize)>,
+}
+
 impl SceneRigidBoxes {
     /// Import box colliders only. Reject unsupported triggers and buoyancy
     /// rather than silently treating them as ordinary solid boxes.
@@ -280,6 +289,47 @@ impl SceneRigidBoxes {
         self.advance_frame_internal(clock, elapsed, Some((surfaces, material)), sweeps)
     }
 
+    /// Advance physics and update a reusable render snapshot as one operation.
+    /// On failure the clock, preview and render transforms remain unchanged.
+    pub fn advance_frame_to_scene(
+        &mut self,
+        clock: &mut FixedClock,
+        elapsed: f64,
+        render_scene: &mut Scene,
+        surfaces: Option<(RigidStaticSurfaces<'_>, RigidBoxMaterial)>,
+        sweeps: bool,
+    ) -> Result<(StepPlan, RigidStepStats), String> {
+        let mut next = self.clone();
+        let mut next_clock = clock.clone();
+        let (plan, stats) =
+            next.advance_frame_internal(&mut next_clock, elapsed, surfaces, sweeps)?;
+        next.apply_preview_poses(render_scene, plan.alpha as f32)?;
+        *self = next;
+        *clock = next_clock;
+        Ok((plan, stats))
+    }
+
+    /// Advance a frame using cached pose bindings. Changed IDs can invalidate
+    /// renderer caches. A stale binding leaves the simulation and clock intact.
+    pub fn advance_frame_to_bound_scene(
+        &mut self,
+        clock: &mut FixedClock,
+        elapsed: f64,
+        render_scene: &mut Scene,
+        bindings: &SceneRigidPoseBindings,
+        surfaces: Option<(RigidStaticSurfaces<'_>, RigidBoxMaterial)>,
+        sweeps: bool,
+    ) -> Result<(StepPlan, RigidStepStats, Vec<u64>), String> {
+        let mut next = self.clone();
+        let mut next_clock = clock.clone();
+        let (plan, stats) =
+            next.advance_frame_internal(&mut next_clock, elapsed, surfaces, sweeps)?;
+        let changed = next.apply_bound_preview_poses(render_scene, bindings, plan.alpha as f32)?;
+        *self = next;
+        *clock = next_clock;
+        Ok((plan, stats, changed))
+    }
+
     fn advance_frame_internal(
         &mut self,
         clock: &mut FixedClock,
@@ -402,6 +452,167 @@ impl SceneRigidBoxes {
         });
         let rotation = previous_rotation.slerp(current.rotation(), alpha);
         Self::transform(position, rotation, scale).map(Some)
+    }
+
+    /// Return dynamic world poses in stable object-ID order for renderers that
+    /// maintain their own scene snapshot.
+    pub fn interpolated_poses(&self, alpha: f32) -> Result<Vec<(u64, Transform)>, String> {
+        if !(0. ..=1.).contains(&alpha) {
+            return Err("Invalid rigid pose interpolation weight".into());
+        }
+        self.dynamic_scales
+            .keys()
+            .map(|&id| {
+                Ok((
+                    id,
+                    self.interpolated_pose(id, alpha)?
+                        .ok_or("Missing dynamic preview pose")?,
+                ))
+            })
+            .collect()
+    }
+
+    /// Build a renderable scene snapshot using interpolated dynamic poses.
+    /// The source scene and simulation remain unchanged. The source must
+    /// contain the same dynamic root colliders used to create this preview.
+    pub fn preview_scene(&self, source: &Scene, alpha: f32) -> Result<Scene, String> {
+        let mut scene = source.clone();
+        self.apply_preview_poses(&mut scene, alpha)?;
+        Ok(scene)
+    }
+
+    /// Update a caller-owned render snapshot in place. All poses are checked
+    /// before any transform is changed. Simulated rotations may exceed the
+    /// authored box limits, so this snapshot is intended for rendering only.
+    pub fn apply_preview_poses(&self, scene: &mut Scene, alpha: f32) -> Result<(), String> {
+        if !(0. ..=1.).contains(&alpha) {
+            return Err("Invalid rigid pose interpolation weight".into());
+        }
+        let mut objects = HashMap::with_capacity(scene.objects.len());
+        for (index, object) in scene.objects.iter().enumerate() {
+            if objects.insert(object.id, index).is_some() {
+                return Err("Duplicate preview object ID".into());
+            }
+        }
+        let mut dynamic = std::collections::HashSet::new();
+        for collider in scene.box_colliders.iter().filter(|c| c.body.is_some()) {
+            if !dynamic.insert(collider.object) {
+                return Err("Duplicate dynamic preview collider".into());
+            }
+        }
+        if dynamic.len() != self.dynamic_scales.len()
+            || self.dynamic_scales.keys().any(|id| !dynamic.contains(id))
+        {
+            return Err("Scene dynamic colliders do not match rigid preview".into());
+        }
+        let parents: std::collections::HashSet<_> =
+            scene.objects.iter().filter_map(|o| o.parent).collect();
+        let mut updates = Vec::new();
+        for (id, pose) in self.interpolated_poses(alpha)? {
+            let index = *objects.get(&id).ok_or("Missing dynamic preview object")?;
+            if scene.objects[index].parent.is_some() || parents.contains(&id) {
+                return Err("Rigid preview requires dynamic leaf roots".into());
+            }
+            updates.push((index, pose));
+        }
+        for (index, pose) in updates {
+            scene.objects[index].transform = pose;
+        }
+        Ok(())
+    }
+
+    /// Resolve dynamic pose indices once for a reusable render snapshot.
+    pub fn bind_preview_poses(&self, scene: &Scene) -> Result<SceneRigidPoseBindings, String> {
+        let mut objects = HashMap::with_capacity(scene.objects.len());
+        for (index, object) in scene.objects.iter().enumerate() {
+            if objects.insert(object.id, index).is_some() {
+                return Err("Duplicate preview object ID".into());
+            }
+        }
+        let parents: std::collections::HashSet<_> =
+            scene.objects.iter().filter_map(|o| o.parent).collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut dynamic = Vec::new();
+        for collider in &scene.box_colliders {
+            if !seen.insert(collider.object) {
+                return Err("Duplicate preview collider".into());
+            }
+            if collider.body.is_none() {
+                continue;
+            }
+            let index = *objects
+                .get(&collider.object)
+                .ok_or("Missing dynamic preview object")?;
+            if scene.objects[index].parent.is_some() || parents.contains(&collider.object) {
+                return Err("Rigid preview requires dynamic leaf roots".into());
+            }
+            dynamic.push((collider.object, index));
+        }
+        dynamic.sort_unstable_by_key(|&(id, _)| id);
+        if dynamic.len() != self.dynamic_scales.len()
+            || dynamic
+                .iter()
+                .any(|(id, _)| !self.dynamic_scales.contains_key(id))
+        {
+            return Err("Scene dynamic colliders do not match rigid preview".into());
+        }
+        Ok(SceneRigidPoseBindings {
+            objects: scene.objects.iter().map(|o| (o.id, o.parent)).collect(),
+            colliders: scene
+                .box_colliders
+                .iter()
+                .map(|c| (c.object, c.body.is_some()))
+                .collect(),
+            dynamic,
+        })
+    }
+
+    /// Apply poses using a previously bound layout. Layout changes are
+    /// rejected before any transforms are written. Returns changed object IDs.
+    pub fn apply_bound_preview_poses(
+        &self,
+        scene: &mut Scene,
+        bindings: &SceneRigidPoseBindings,
+        alpha: f32,
+    ) -> Result<Vec<u64>, String> {
+        if !(0. ..=1.).contains(&alpha) {
+            return Err("Invalid rigid pose interpolation weight".into());
+        }
+        if scene.objects.len() != bindings.objects.len()
+            || scene.box_colliders.len() != bindings.colliders.len()
+            || !scene
+                .objects
+                .iter()
+                .zip(&bindings.objects)
+                .all(|(o, &(id, parent))| o.id == id && o.parent == parent)
+            || !scene
+                .box_colliders
+                .iter()
+                .zip(&bindings.colliders)
+                .all(|(c, &(id, dynamic))| c.object == id && c.body.is_some() == dynamic)
+            || bindings.dynamic.len() != self.dynamic_scales.len()
+            || bindings
+                .dynamic
+                .iter()
+                .any(|(id, _)| !self.dynamic_scales.contains_key(id))
+        {
+            return Err("Rigid preview pose bindings are stale".into());
+        }
+        let mut updates = Vec::new();
+        for &(id, index) in &bindings.dynamic {
+            let pose = self
+                .interpolated_pose(id, alpha)?
+                .ok_or("Missing dynamic preview pose")?;
+            if scene.objects[index].transform != pose {
+                updates.push((id, index, pose));
+            }
+        }
+        let mut changed = Vec::with_capacity(updates.len());
+        for (id, index, pose) in updates {
+            scene.objects[index].transform = pose;
+            changed.push(id);
+        }
+        Ok(changed)
     }
 
     fn transform(
@@ -611,6 +822,231 @@ mod tests {
         assert_eq!(pose.scale, initial.scale);
         assert_eq!(scene, original);
         assert!(preview.apply_impulse_at(2, [0.; 3], [1.; 3]).is_err());
+    }
+
+    #[test]
+    fn preview_scene_applies_interpolated_poses_without_mutating_source() {
+        let source = scene();
+        let original = source.clone();
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&source).unwrap();
+        preview.set_velocity(1, [3., 0., 0.]).unwrap();
+        preview.step(1. / 60.).unwrap();
+        let rendered = preview.preview_scene(&source, 0.5).unwrap();
+        assert_eq!(
+            rendered.objects[0].transform,
+            preview.interpolated_pose(1, 0.5).unwrap().unwrap()
+        );
+        assert_eq!(rendered.objects[1], source.objects[1]);
+        assert_eq!(source, original);
+        assert!(preview.preview_scene(&source, f32::NAN).is_err());
+        let mut render_cache = rendered.clone();
+        preview.apply_preview_poses(&mut render_cache, 1.).unwrap();
+        assert_eq!(
+            render_cache.objects[0].transform,
+            preview.pose(1).unwrap().unwrap()
+        );
+        assert_eq!(preview.interpolated_poses(0.5).unwrap().len(), 1);
+        let mut mismatched = source.clone();
+        mismatched.box_colliders[0].body = None;
+        let before = mismatched.clone();
+        assert!(preview.apply_preview_poses(&mut mismatched, 0.5).is_err());
+        assert_eq!(mismatched, before);
+        assert!(preview.preview_scene(&mismatched, 0.5).is_err());
+    }
+
+    #[test]
+    fn preview_pose_updates_reject_invalid_layout_atomically() {
+        let mut source = scene();
+        source.objects.push(object(3, None, Transform::default()));
+        source.box_colliders.push(BoxCollider {
+            object: 3,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        });
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&source).unwrap();
+        preview.set_velocity(1, [2., 0., 0.]).unwrap();
+        preview.step(1. / 60.).unwrap();
+        source.objects[2].parent = Some(2);
+        let before = source.clone();
+        assert!(preview.apply_preview_poses(&mut source, 1.).is_err());
+        assert_eq!(source, before);
+        source.objects[2].parent = None;
+        source.objects[2].id = 1;
+        let before = source.clone();
+        assert!(preview.apply_preview_poses(&mut source, 1.).is_err());
+        assert_eq!(source, before);
+    }
+
+    #[test]
+    fn frame_to_scene_commits_physics_and_render_poses_together() {
+        let source = scene();
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&source).unwrap();
+        preview.set_velocity(1, [3., 0., 0.]).unwrap();
+        let mut expected = preview.clone();
+        let mut clock = FixedClock::new(60., 4).unwrap();
+        let mut expected_clock = clock.clone();
+        let mut render = source.clone();
+        let mut invalid = source.clone();
+        invalid.box_colliders[0].body = None;
+        let fingerprint = preview.world().state_fingerprint();
+        let before = invalid.clone();
+        assert!(preview
+            .advance_frame_to_scene(&mut clock, 1. / 40., &mut invalid, None, false)
+            .is_err());
+        assert_eq!(clock.tick(), 0);
+        assert_eq!(preview.world().state_fingerprint(), fingerprint);
+        assert_eq!(invalid, before);
+        let expected_plan = expected
+            .advance_frame(&mut expected_clock, 1. / 40.)
+            .unwrap();
+        let (plan, stats) = preview
+            .advance_frame_to_scene(&mut clock, 1. / 40., &mut render, None, false)
+            .unwrap();
+        assert_eq!(plan.steps, expected_plan.steps);
+        assert_eq!(stats.substeps, 2);
+        assert_eq!(
+            preview.world().state_fingerprint(),
+            expected.world().state_fingerprint()
+        );
+        assert_eq!(
+            render.objects[0].transform,
+            expected
+                .interpolated_pose(1, plan.alpha as f32)
+                .unwrap()
+                .unwrap()
+        );
+        assert_eq!(clock.tick(), expected_clock.tick());
+    }
+
+    #[test]
+    fn bound_preview_updates_report_changes_and_reject_stale_layouts() {
+        let source = scene();
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&source).unwrap();
+        let bindings = preview.bind_preview_poses(&source).unwrap();
+        let mut bound = source.clone();
+        let mut unbound = source.clone();
+        preview.set_velocity(1, [2., 0., 0.]).unwrap();
+        preview.step(1. / 60.).unwrap();
+        preview.apply_preview_poses(&mut unbound, 0.5).unwrap();
+        assert_eq!(
+            preview
+                .apply_bound_preview_poses(&mut bound, &bindings, 0.5)
+                .unwrap(),
+            vec![1]
+        );
+        assert_eq!(bound, unbound);
+        assert!(preview
+            .apply_bound_preview_poses(&mut bound, &bindings, 0.5)
+            .unwrap()
+            .is_empty());
+        bound.objects.swap(0, 1);
+        let before = bound.clone();
+        assert!(preview
+            .apply_bound_preview_poses(&mut bound, &bindings, 1.)
+            .is_err());
+        assert_eq!(bound, before);
+        let rebound = preview.bind_preview_poses(&bound).unwrap();
+        assert_eq!(
+            preview
+                .apply_bound_preview_poses(&mut bound, &rebound, 1.)
+                .unwrap(),
+            vec![1]
+        );
+    }
+
+    #[test]
+    fn bound_frame_rolls_back_on_stale_bindings() {
+        let source = scene();
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&source).unwrap();
+        preview.set_velocity(1, [3., 0., 0.]).unwrap();
+        let bindings = preview.bind_preview_poses(&source).unwrap();
+        let mut render = source.clone();
+        render.objects.swap(0, 1);
+        let before = render.clone();
+        let fingerprint = preview.world().state_fingerprint();
+        let mut clock = FixedClock::new(60., 4).unwrap();
+        assert!(preview
+            .advance_frame_to_bound_scene(&mut clock, 1. / 40., &mut render, &bindings, None, false)
+            .is_err());
+        assert_eq!(clock.tick(), 0);
+        assert_eq!(preview.world().state_fingerprint(), fingerprint);
+        assert_eq!(render, before);
+        let bindings = preview.bind_preview_poses(&render).unwrap();
+        let (plan, _, changed) = preview
+            .advance_frame_to_bound_scene(&mut clock, 1. / 40., &mut render, &bindings, None, false)
+            .unwrap();
+        assert_eq!(plan.steps, 1);
+        assert_eq!(changed, vec![1]);
+        assert_eq!(
+            render.objects[1].transform,
+            preview
+                .interpolated_pose(1, plan.alpha as f32)
+                .unwrap()
+                .unwrap()
+        );
+    }
+
+    #[test]
+    #[ignore = "synthetic CPU benchmark"]
+    fn benchmark_rigid_preview_scene_updates() {
+        use std::{hint::black_box, time::Instant};
+        let mut source = scene();
+        for id in 3..=10_000 {
+            source.objects.push(object(
+                id,
+                None,
+                Transform {
+                    position: [id as f32 * 3., 0., 0.],
+                    ..Default::default()
+                },
+            ));
+            if id <= 129 {
+                source.box_colliders.push(BoxCollider {
+                    object: id,
+                    half_extents: [0.5; 3],
+                    trigger: false,
+                    body: Some(BoxBody::default()),
+                });
+            }
+        }
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&source).unwrap();
+        for (id, _) in preview.interpolated_poses(1.).unwrap() {
+            preview.set_velocity(id, [1., 0., 0.]).unwrap();
+        }
+        preview.step(1. / 60.).unwrap();
+        let mut snapshot = source.clone();
+        let mut bound_snapshot = source.clone();
+        let bindings = preview.bind_preview_poses(&source).unwrap();
+        let mut reuse = Vec::new();
+        let mut bound = Vec::new();
+        let mut copy = Vec::new();
+        for iteration in 0..15 {
+            let alpha = if iteration % 2 == 0 { 0.25 } else { 0.75 };
+            let start = Instant::now();
+            preview
+                .apply_preview_poses(black_box(&mut snapshot), alpha)
+                .unwrap();
+            black_box(&snapshot);
+            reuse.push(start.elapsed());
+            let start = Instant::now();
+            black_box(
+                preview
+                    .apply_bound_preview_poses(black_box(&mut bound_snapshot), &bindings, alpha)
+                    .unwrap(),
+            );
+            bound.push(start.elapsed());
+            let start = Instant::now();
+            black_box(preview.preview_scene(black_box(&source), alpha).unwrap());
+            copy.push(start.elapsed());
+        }
+        reuse.sort_unstable();
+        bound.sort_unstable();
+        copy.sort_unstable();
+        eprintln!(
+            "10k objects, 128 dynamic poses, median reuse {:?}, bound {:?}, clone {:?}",
+            reuse[7], bound[7], copy[7]
+        );
     }
 
     #[test]

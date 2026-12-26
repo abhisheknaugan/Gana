@@ -3368,6 +3368,36 @@
         "name": "Rigid bodies",
         "checks": [
           {
+            "name": "Advance bound render frames with rollback",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#bound_frame_rolls_back_on_stale_bindings"
+          },
+          {
+            "name": "Bind reusable rigid pose indices and report changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#bound_preview_updates_report_changes_and_reject_stale_layouts"
+          },
+          {
+            "name": "Advance physics and render snapshots atomically",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#frame_to_scene_commits_physics_and_render_poses_together"
+          },
+          {
+            "name": "Apply interpolated rigid poses to render snapshots",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#preview_scene_applies_interpolated_poses_without_mutating_source"
+          },
+          {
+            "name": "Reject invalid preview layouts atomically",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#preview_pose_updates_reject_invalid_layout_atomically"
+          },
+          {
+            "name": "Benchmark reusable rigid preview snapshots",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#benchmark_rigid_preview_scene_updates"
+          },
+          {
             "name": "Query transformed box penetrations without triggers",
             "status": "done",
             "evidence": "crates/gana_runtime/src/collision.rs#box_overlap_respects_rotated_boxes_triggers_and_exclusion"
