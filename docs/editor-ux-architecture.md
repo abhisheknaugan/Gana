@@ -27,7 +27,7 @@ Reviewed on 2026-12-26. Sources describe public interfaces and workflows. Forum 
 | --- | --- | --- |
 | Scene hierarchy | Objects, selection, parenting and visibility | Scene tab and viewport selection |
 | Details | Selected instance properties, transform, collision, material overrides, audio, zones and particles | Selection in the hierarchy or viewport |
-| Assets | Embedded mesh selection, source metadata and placement | Assets tab, select a mesh, double-click to float Details |
+| Content | Reusable embedded meshes and project models, source metadata and placement | Content toolbar button, select an asset, double-click to float Details |
 | Materials | Color picker, surface factors and emission for the selected instance | Materials workspace or Details |
 | Lighting | Scene sun, environment, point lights and spot lights | Lighting workspace |
 | Audio | Emitter editing and preview | Audio workspace or Details |
@@ -54,13 +54,15 @@ Scene lighting is scene-wide. Point and spot lights currently have their own sce
 
 Select an object to inspect it. Expand or collapse sections and scroll the panel. Search filters property names and section names while typing. Enter commits the search and Escape cancels editing. Click a numeric value to type. Drag horizontally to preview a new number in the field and release to apply. Hold Shift for finer steps. Values are validated by the existing edit path. Each completed drag makes at most one scene checkpoint. The viewport updates after release. Text fields remain available for exact values.
 
-Select an embedded mesh to inspect its read-only metadata. Place in scene creates an instance. Double-clicking the mesh floats the inspector. Source data and instance overrides have different lifetimes. Imported project files still use the project import workflow.
+Select an embedded mesh to inspect its read-only metadata. Place in scene creates an instance. Double-clicking the mesh floats the inspector. Source data and instance overrides have different lifetimes. Imported project files still use the project import workflow. Scene instances belong in the hierarchy. Tools and Editors expose authoring workspaces from the menu bar, with command search for less frequent actions.
+
+The base-color swatch opens the HSV picker. Surface emission controls the glow of a material and is folded separately from the optional particle emitter component. Terrain uses its own layer workflow. Optional audio and particle attachments are available under Add components. Material surface factors show a restrained fill and numeric properties support horizontal dragging, Shift for fine adjustment and exact typing.
 
 Use compact, content-sized rows, restrained neutral surfaces, no decorative shadows and minimal icons. Preserve the scene's natural colors. Use medium weight for section names and regular weight for properties. The custom Windows frame owns the title and window controls. Full DPI scaling, keyboard traversal and screen-reader support remain open.
 
 ## Docking direction
 
-The Scene hierarchy and Details can occupy separate side docks or share a vertically split dock. Details can float, detach or dock in the bottom area. The resizable bottom Library stays outside the viewport and can be hidden. Workspace panels follow the pointer while dragged. Layouts persist locally. The redesigned layout uses a new versioned file so previous layout data remains untouched.
+The Scene hierarchy and Details can occupy separate side docks or share a vertically split dock. Details can float, detach or dock in the bottom area. The resizable Content drawer stays outside the viewport and can be hidden. Workspace panels follow the pointer while dragged. Layouts persist locally. The redesigned layout uses a new versioned file so previous layout data remains untouched.
 
 The next docking milestone needs a general layout tree with horizontal and vertical splits and tab groups. The current layout supports the specific arrangements above, and specialized workspace panels still overlay the viewport. General stacking, arbitrary tabs and insertion previews remain open. Keep the viewport visible and update its projection and picking bounds when the layout changes.
 

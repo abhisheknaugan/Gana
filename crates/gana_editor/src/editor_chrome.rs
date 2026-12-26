@@ -4,7 +4,7 @@ use std::path::Path;
 pub const TITLE_HEIGHT: i32 = 26;
 pub const MENU_BOTTOM: i32 = 52;
 pub const BUTTON_WIDTH: i32 = 42;
-pub const MENU_WIDTHS: [i32; 6] = [42, 44, 42, 46, 50, 66];
+pub const MENU_WIDTHS: [i32; 7] = [42, 44, 42, 46, 50, 62, 66];
 pub const ROW_HEIGHT: i32 = 27;
 pub const POPUP_WIDTH: i32 = 244;
 
@@ -13,11 +13,11 @@ pub enum Action {
     Command(Command),
     Commands,
     Workspace(Workspace),
+    WorkspaceSection(Workspace, usize),
     ProjectSettings,
     EditorPreferences,
     ToggleBrowser,
     DockInspectorBottom,
-    OpenCreateBrowser,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,6 +40,10 @@ pub fn positioned_panel(
     h: i32,
 ) -> crate::dock::FloatRect {
     let mut panel = workspace_panel(e.workspace, vx, vw, h);
+    if let Some((_, action)) = workspace_empty(e) {
+        panel.width = panel.width.min(300);
+        panel.height = panel.height.min(if action.is_some() { 78 } else { 48 });
+    }
     if let Some((dx, dy)) = e.workspace_positions[e.workspace as usize] {
         let bounds = panel;
         if e.workspace == Workspace::Terrain {
@@ -49,7 +53,7 @@ pub fn positioned_panel(
             ));
         }
         let preferred_height = if workspace_empty(e).is_some() {
-            105
+            panel.height
         } else {
             match e.workspace {
                 Workspace::Materials => 354,
@@ -78,9 +82,9 @@ pub const MATERIAL_FIELDS: [(usize, i32, &str); 6] = [
     (3, 82, "Opacity"),
     (4, 140, "Roughness"),
     (5, 174, "Metallic"),
-    (6, 242, "Red"),
-    (7, 276, "Green"),
-    (8, 310, "Blue"),
+    (6, 242, "Emission red"),
+    (7, 276, "Emission green"),
+    (8, 310, "Emission blue"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,6 +279,14 @@ pub fn workspace_empty(e: &crate::editor::Editor) -> Option<(&'static str, Optio
         (Workspace::Materials | Workspace::Audio, _) if e.selected.is_none() => {
             Some(("Select an object in the Scene panel.", None))
         }
+        (Workspace::Materials, _)
+            if e.selected
+                .and_then(|i| e.scene.objects.get(i))
+                .and_then(|o| o.mesh)
+                .is_some_and(|id| e.scene.terrain(id).is_some()) =>
+        {
+            Some(("Use Terrain tools to edit terrain surfaces.", None))
+        }
         (Workspace::Lighting, 2) if e.scene.point_lights.is_empty() => {
             Some(("No point lights in this scene.", Some("Add point light")))
         }
@@ -329,6 +341,8 @@ pub const MENUS: &[(&str, &[Item])] = &[
             command("Open scene", Command::Open),
             command("Save scene", Command::Save),
             command("Save scene as", Command::SaveAs),
+            command("Import mesh", Command::ImportMesh),
+            command("Open asset folder", Command::OpenAssetFolder),
         ],
     ),
     (
@@ -351,10 +365,7 @@ pub const MENUS: &[(&str, &[Item])] = &[
     (
         "Add",
         &[
-            Item {
-                label: "Create catalog",
-                action: Action::OpenCreateBrowser,
-            },
+            command("Cube", Command::AddCube),
             command("Point light", Command::AddPointLight),
             command("Spot light", Command::AddSpotLight),
             command("Terrain", Command::AddTerrain),
@@ -380,22 +391,41 @@ pub const MENUS: &[(&str, &[Item])] = &[
     (
         "Tools",
         &[
-            command("Environment and sun", Command::EnvironmentLighting),
-            command("Scene lighting", Command::SceneLighting),
-            command("Post processing", Command::PostProcessing),
-            command("Visual scripting", Command::GraphEditor),
-            command("Project assets", Command::ShowProjectAssets),
             Item {
-                label: "Materials workspace",
+                label: "Lighting",
+                action: Action::Workspace(Workspace::Lighting),
+            },
+            Item {
+                label: "Environment and sun",
+                action: Action::WorkspaceSection(Workspace::Lighting, 1),
+            },
+            Item {
+                label: "Point lights",
+                action: Action::WorkspaceSection(Workspace::Lighting, 2),
+            },
+            Item {
+                label: "Spot lights",
+                action: Action::WorkspaceSection(Workspace::Lighting, 3),
+            },
+            Item {
+                label: "Materials",
                 action: Action::Workspace(Workspace::Materials),
             },
             Item {
-                label: "Audio workspace",
+                label: "Audio",
                 action: Action::Workspace(Workspace::Audio),
             },
             Item {
-                label: "Effects workspace",
+                label: "Post processing",
                 action: Action::Workspace(Workspace::Effects),
+            },
+            Item {
+                label: "Particles",
+                action: Action::WorkspaceSection(Workspace::Effects, 1),
+            },
+            Item {
+                label: "Water",
+                action: Action::WorkspaceSection(Workspace::Effects, 2),
             },
             Item {
                 label: "Terrain tools",
@@ -405,6 +435,21 @@ pub const MENUS: &[(&str, &[Item])] = &[
                 label: "All commands",
                 action: Action::Commands,
             },
+        ],
+    ),
+    (
+        "Editors",
+        &[
+            Item {
+                label: "Visual scripting",
+                action: Action::Workspace(Workspace::Scripting),
+            },
+            command("Character preview", Command::CharacterPreview),
+            command("Edit scene UI", Command::UiEditScene),
+            command("Open UI document", Command::UiOpen),
+            command("Localization catalog", Command::OpenLocalization),
+            command("Scene cinematic", Command::EditSceneCinematic),
+            command("Terrain navigation", Command::BuildTerrainNavigation),
         ],
     ),
     (

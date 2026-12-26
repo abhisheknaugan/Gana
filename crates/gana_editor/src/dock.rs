@@ -94,7 +94,7 @@ impl Dock {
         Self {
             side: Side::Left,
             inspector_side: Some(Side::Right),
-            bottom_height: 204,
+            bottom_height: 0,
             ..Self::default()
         }
     }
@@ -537,14 +537,29 @@ impl Dock {
 
 pub fn layout_path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
-        .map(|p| PathBuf::from(p).join("Gana").join("editor-layout-v4.txt"))
+        .map(|p| PathBuf::from(p).join("Gana").join("editor-layout-v5.txt"))
 }
 
 pub fn load_layout(path: &Path) -> Dock {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|s| Dock::decode(&s))
-        .unwrap_or_default()
+        .or_else(|| {
+            if path
+                .file_name()
+                .is_some_and(|name| name == "editor-layout-v5.txt")
+            {
+                let old = path.with_file_name("editor-layout-v4.txt");
+                let mut dock = Dock::decode(&std::fs::read_to_string(old).ok()?)?;
+                if dock.bottom_height == 204 && !dock.inspector_bottom {
+                    dock.bottom_height = 0;
+                }
+                Some(dock)
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(Dock::standard)
 }
 
 pub fn save_layout(path: &Path, dock: Dock) -> std::io::Result<()> {
@@ -600,6 +615,7 @@ mod tests {
     #[test]
     fn bottom_inspector_reserves_space_and_round_trips() {
         let mut dock = Dock::standard();
+        dock.bottom_height = 204;
         let original = dock.geometry_in(1200, 800);
         assert_eq!(original.bottom_height, 204);
         assert_eq!(dock.viewport_height(800), 468);

@@ -8,8 +8,8 @@ The dashboard percentage is the share of currently listed checks marked verified
 
 ## Current progress
 
-The Windows editor now opens a resizable bottom Library with categorized tool
-collections, contextual asset inspection and a separate Scene and Details layout.
+The Windows editor provides a resizable Content drawer for reusable assets,
+top-level workspace menus and contextual asset inspection alongside Scene and Details.
 General split docking and independent asset editors remain on the UI roadmap.
 
 The Windows editor provides contextual, searchable Details sections for object

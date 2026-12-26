@@ -636,6 +636,21 @@ fn draw_details(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, bas
                         [0.14, 0.15, 0.16]
                     },
                 );
+                if matches!(field, Field::Material(3..=5)) {
+                    if let Ok(amount) = value.parse::<f32>() {
+                        let fill = (width * 0.47 - 12.) * amount.clamp(0., 1.);
+                        if fill >= 5. {
+                            rounded_rect(
+                                x + width * 0.53,
+                                y + 2.,
+                                fill,
+                                22.,
+                                4.,
+                                [0.20, 0.24, 0.27],
+                            );
+                        }
+                    }
+                }
                 let value = editing.map_or(value.as_str(), |edit| edit.text.as_str());
                 let clipped: String = value
                     .chars()
@@ -643,7 +658,21 @@ fn draw_details(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, bas
                     .collect();
                 label(base, x + width * 0.53 + 5., y + 2., &clipped, 0.95);
             }
-            Row::Action(title, _) => label(base, x + 22., y + 2., title, 0.88),
+            Row::Action(title, crate::details::Action::ChooseColor) => {
+                label(base, x + 16., y + 2., title, 0.84);
+                if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
+                    let c = e.object_material(o).base_color;
+                    rounded_rect(
+                        x + width * 0.53,
+                        y + 3.,
+                        (width * 0.47 - 12.).max(12.),
+                        19.,
+                        4.,
+                        [c[0], c[1], c[2]],
+                    );
+                }
+            }
+            Row::Action(title, _) => label(base, x + 16., y + 2., title, 0.88),
             Row::Info(title) => label(base, x + 22., y + 2., title, 0.60),
             Row::ReadOnly(name, value) => {
                 label(base, x + 16., y + 2., name, 0.75);
@@ -2839,6 +2868,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             }
             Some(crate::editor::Command::ToggleSnap) => e.snap,
             Some(crate::editor::Command::PlayScene) => e.play.is_some(),
+            None if index == tooltip::CONTENT_TOOL => e.dock.bottom_height > 0,
             None => e.palette.is_some(),
             _ => false,
         };
@@ -2867,6 +2897,8 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         }
         if index < 3 {
             toolbar_icon(index, x + 7., 65.);
+        } else if index == tooltip::CONTENT_TOOL {
+            self::label(base, x + 10., 64., label, 0.95);
         } else {
             toolbar_icon(index, x + 6., 65.);
             self::label(base, x + 25., 64., label, if play { 0.88 } else { 0.95 });
@@ -3112,18 +3144,6 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 "Scene",
                 if e.asset_view { 0.6 } else { 1. },
             );
-            label(
-                base,
-                x + 88.,
-                58.,
-                if e.asset_view && e.project_view {
-                    "Project"
-                } else {
-                    "Assets"
-                },
-                if e.asset_view { 1. } else { 0.6 },
-            );
-            label(base, x + 190., 58., "Import", 0.9);
             label(base, x + geometry.panel_width as f32 - 16., 58., "x", 0.65);
             if e.parenting.is_some() {
                 label(base, x + 146., 60., "Pick", 0.8);
@@ -5423,132 +5443,45 @@ fn collection_icon(name: &str, x: f32, y: f32) {
     }
 }
 
-fn browser_icon(item: crate::browser::Item, x: f32, y: f32) {
-    use crate::browser::Item;
-    if let Item::Category(name) = item {
-        collection_icon(name, x, y);
-        return;
-    }
-    let (tone, shape) = match item {
-        Item::Category(_) => ([0.43, 0.65, 0.73], 0),
-        Item::Object(_) | Item::Mesh(_) | Item::Create(_) => ([0.48, 0.65, 0.78], 1),
-        Item::Project(_) => ([0.72, 0.59, 0.39], 2),
-        Item::Unavailable(_) => ([0.51, 0.53, 0.57], 0),
-        Item::Workspace(_, _) | Item::Run(_) => ([0.48, 0.67, 0.63], 0),
-        _ => ([0.56, 0.60, 0.70], 2),
-    };
-    rounded_rect(
-        x,
-        y,
-        27.,
-        27.,
-        6.,
-        [tone[0] * 0.27, tone[1] * 0.27, tone[2] * 0.27],
-    );
-    unsafe {
-        glColor3f(tone[0], tone[1], tone[2]);
-        match shape {
-            1 => {
-                glBegin(0x0002);
-                for (a, b) in [
-                    (13., 5.),
-                    (21., 9.),
-                    (21., 17.),
-                    (13., 22.),
-                    (5., 17.),
-                    (5., 9.),
-                ] {
-                    glVertex3f(x + a, y + b, 0.);
-                }
-                glEnd();
-                glBegin(LINES);
-                for (a, b, c, d) in [
-                    (5., 9., 13., 14.),
-                    (13., 14., 21., 9.),
-                    (13., 14., 13., 22.),
-                ] {
-                    glVertex3f(x + a, y + b, 0.);
-                    glVertex3f(x + c, y + d, 0.);
-                }
-                glEnd();
-            }
-            2 => {
-                glBegin(0x0002);
-                for (a, b) in [
-                    (5., 8.),
-                    (11., 8.),
-                    (13., 10.),
-                    (22., 10.),
-                    (20., 20.),
-                    (5., 20.),
-                ] {
-                    glVertex3f(x + a, y + b, 0.);
-                }
-                glEnd();
-            }
-            _ => {
-                for (a, b) in [(6., 6.), (15., 6.), (6., 15.), (15., 15.)] {
-                    glBegin(0x0002);
-                    for (dx, dy) in [(0., 0.), (6., 0.), (6., 6.), (0., 6.)] {
-                        glVertex3f(x + a + dx, y + b + dy, 0.);
-                    }
-                    glEnd();
-                }
-            }
-        }
-    }
-}
-
 fn draw_browser(e: &Editor, w: i32, h: i32, base: u32) {
-    use crate::browser::{self, Item, Layout, Tab};
+    use crate::browser::{self, Item, Layout};
     let Some(layout) = Layout::new(w, h, e.dock) else {
         return;
     };
-    let w = layout.width as f32;
+    let width = layout.width as f32;
     let top = layout.top as f32;
     rgb_rect(
         0.,
         top,
-        w,
+        width,
         (h - BOTTOM - layout.top) as f32,
         [0.065, 0.071, 0.079],
     );
-    rgb_rect(0., top, w, 1., [0.21, 0.23, 0.25]);
-    if let Some(category) = e.browser.category {
-        label(base, 16., top + 7., "‹  Tools", 0.68);
-        section_label(90., top + 5., category);
-    } else {
-        if layout.tab_left() > 8 {
-            section_label(14., top + 5., "Library");
-        }
-        for (i, tab) in Tab::ALL.into_iter().enumerate() {
-            let x = layout.tab_left() as f32 + i as f32 * layout.tab_width() as f32;
-            if e.browser.tab == tab {
-                rounded_rect(
-                    x,
-                    top + 5.,
-                    layout.tab_width() as f32 - 3.,
-                    24.,
-                    6.,
-                    [0.17, 0.19, 0.21],
-                );
-            }
-            label(
-                base,
-                x + 7.,
-                top + 7.,
-                tab.name(),
-                if e.browser.tab == tab { 0.97 } else { 0.66 },
-            );
-        }
-    }
+    rgb_rect(0., top, width, 1., [0.21, 0.23, 0.25]);
+    section_label(14., top + 5., "Content");
+    let import = layout.import_rect();
+    rounded_rect(
+        import.x as f32,
+        import.y as f32,
+        import.width as f32,
+        import.height as f32,
+        5.,
+        [0.14, 0.15, 0.16],
+    );
+    label(
+        base,
+        (import.x + 10) as f32,
+        (import.y + 2) as f32,
+        "Import",
+        0.86,
+    );
     let r = layout.search_rect();
     rounded_rect(
         r.x as f32,
         r.y as f32,
         r.width as f32,
         r.height as f32,
-        6.,
+        5.,
         [0.12, 0.13, 0.15],
     );
     let edit = e.edit.as_ref().filter(|v| v.field == Field::BrowserSearch);
@@ -5558,54 +5491,17 @@ fn draw_browser(e: &Editor, w: i32, h: i32, base: u32) {
         (r.x + 9) as f32,
         (r.y + 2) as f32,
         if query.is_empty() {
-            match e.browser.tab {
-                Tab::Assets => "Search assets",
-                Tab::Create => "Search creation",
-                Tab::Tools => "Search tools",
-                Tab::Activity => "Search activity",
-            }
+            "Search content"
         } else {
             query
         },
         if query.is_empty() { 0.57 } else { 0.94 },
     );
-    if let Some(notice) = e.browser.notice {
-        let y = top + layout.header as f32 + 4.;
-        section_label(16., y, "Runtime capability");
-        let chars = ((w as usize).saturating_sub(32) / 7).max(16);
-        let mut line = String::new();
-        let mut row = 0.;
-        for word in notice.split_whitespace() {
-            if !line.is_empty() && line.len() + word.len() + 1 > chars {
-                label(base, 16., y + 24. + row, &line, 0.75);
-                line.clear();
-                row += 17.;
-            }
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-        }
-        label(base, 16., y + 24. + row, &line, 0.75);
-        return;
-    }
-    let heading = if e.browser.category.is_some() {
-        "Available workflows and actions"
-    } else {
-        match e.browser.tab {
-            Tab::Assets => "Scene and project content",
-            Tab::Create => "Create in scene",
-            Tab::Tools => "Tool collections",
-            Tab::Activity => "Recent activity",
-        }
-    };
-    label(base, 15., top + 34., heading, 0.73);
     let start = e.browser.scroll * layout.columns;
     let (items, total) = browser::page(e, start, layout.visible());
     for (n, (item, name, kind)) in items.iter().enumerate() {
         let r = layout.cell(n);
         let selected = match item {
-            Item::Object(i) => e.selected == Some(*i) && !e.details.asset_mode,
             Item::Mesh(id) => e.details.asset_mode && e.details.asset == Some(*id),
             Item::Project(i) => {
                 e.details.project_mode
@@ -5622,33 +5518,34 @@ fn draw_browser(e: &Editor, w: i32, h: i32, base: u32) {
                                 )
                         })
             }
-            _ => false,
         };
         rounded_rect(
             r.x as f32,
             r.y as f32,
             r.width as f32,
             r.height as f32,
-            7.,
+            5.,
             if selected {
                 [0.16, 0.21, 0.24]
             } else {
                 [0.115, 0.125, 0.14]
             },
         );
-        browser_icon(*item, r.x as f32 + 7., r.y as f32 + 5.);
-        let max = ((r.width - 48) / 7).max(1) as usize;
+        let max = ((r.width - 20) / 7).max(1) as usize;
         let name: String = name.chars().take(max).collect();
-        let kind: String = kind.chars().take(max).collect();
-        label(base, r.x as f32 + 41., r.y as f32 + 1., &name, 0.94);
-        label(base, r.x as f32 + 41., r.y as f32 + 19., &kind, 0.59);
+        label(base, r.x as f32 + 9., r.y as f32 + 1., &name, 0.94);
+        label(base, r.x as f32 + 9., r.y as f32 + 19., kind, 0.59);
     }
     if total == 0 {
         label(
             base,
             16.,
             top + layout.header as f32 + 5.,
-            "No matching content",
+            if query.is_empty() {
+                "No project content yet. Import a mesh to begin."
+            } else {
+                "No matching content"
+            },
             0.62,
         );
     }

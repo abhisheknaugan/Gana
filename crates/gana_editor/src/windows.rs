@@ -1290,11 +1290,11 @@ fn show_project_assets(e: &mut Editor) {
         e.status = "Open an asset folder first".into();
         return;
     }
-    e.asset_view = true;
-    e.project_view = true;
-    e.asset_scroll = 0;
-    e.dock.visible = true;
-    e.dock.scene_visible = true;
+    e.asset_view = false;
+    e.project_view = false;
+    e.browser.query.clear();
+    e.browser.scroll = 0;
+    e.dock.bottom_height = e.dock.bottom_height.max(204);
     e.status = "Project assets shown".into();
 }
 fn scan_project_assets(e: &mut Editor, root: &std::path::Path) {
@@ -2047,10 +2047,6 @@ fn chrome_action(hwnd: Handle, e: &mut Editor, action: crate::editor_chrome::Act
         Action::Command(command) => execute(hwnd, e, command),
         Action::Commands => e.palette = Some(Palette::default()),
         Action::DockInspectorBottom => e.dock.dock_bottom(),
-        Action::OpenCreateBrowser => {
-            e.dock.bottom_height = e.dock.bottom_height.max(180);
-            e.browser.select_tab(crate::browser::Tab::Create);
-        }
         Action::ToggleBrowser => {
             if e.dock.inspector_bottom {
                 e.dock.dock_inspector(Side::Right);
@@ -2058,6 +2054,7 @@ fn chrome_action(hwnd: Handle, e: &mut Editor, action: crate::editor_chrome::Act
             e.dock.bottom_height = if e.dock.bottom_height > 0 { 0 } else { 180 };
         }
         Action::Workspace(workspace) => open_workspace(e, workspace, 0),
+        Action::WorkspaceSection(workspace, section) => open_workspace(e, workspace, section),
         Action::ProjectSettings => e.settings.page = SettingsPage::Project,
         Action::EditorPreferences => e.settings.page = SettingsPage::Editor,
     }
@@ -3799,11 +3796,9 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
                     path.starts_with(&catalog.root).then_some(path)
                 });
                 if let Some(path) = path {
-                    let scroll = e.asset_scroll;
                     import_mesh_at(hwnd, e, path);
-                    e.asset_view = true;
-                    e.project_view = true;
-                    e.asset_scroll = scroll;
+                    e.asset_view = false;
+                    e.project_view = false;
                 } else {
                     e.status = "Project model is unavailable".into();
                 }
@@ -3852,26 +3847,14 @@ fn browser_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) -
     let Some(layout) = Layout::new(w, h, e.dock) else {
         return false;
     };
-    if !(layout.top..h - BOTTOM).contains(&y) || x >= e.dock.browser_width(w) {
+    if !(layout.top..h - BOTTOM).contains(&y) || x >= layout.width {
         return false;
     }
-    if e.browser.notice.is_some() {
-        e.browser.notice = None;
-        invalidate(hwnd);
-        return true;
-    }
-    if y < layout.top + 34 {
-        if layout.search_rect().contains(x, y) {
-            e.begin_edit(Field::BrowserSearch);
-        } else if e.browser.category.is_some() && x < layout.width.min(360) {
-            e.commit_edit();
-            e.browser.select_category(None);
-        } else if let Some(tab) = layout.tab_at(x, y) {
-            e.commit_edit();
-            e.browser.select_tab(tab);
-        }
-    } else if layout.search_rect().contains(x, y) {
+    if layout.search_rect().contains(x, y) {
         e.begin_edit(Field::BrowserSearch);
+    } else if layout.import_rect().contains(x, y) {
+        e.commit_edit();
+        execute(hwnd, e, Command::ImportMesh);
     } else if let Some(index) = layout.hit(x, y) {
         let item = browser::page(e, e.browser.scroll * layout.columns + index, 1)
             .0
@@ -3879,14 +3862,6 @@ fn browser_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) -
             .map(|i| i.0);
         e.commit_edit();
         match item {
-            Some(Item::Object(i)) => {
-                open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
-                e.asset_view = false;
-                e.project_view = false;
-                e.selected = Some(i);
-                e.reveal_selection();
-                e.status = "Object selected".into();
-            }
             Some(Item::Mesh(id)) => {
                 open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
                 e.asset_view = false;
@@ -3922,23 +3897,7 @@ fn browser_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) -
                     Err(error) => e.status = error,
                 }
             }
-            Some(Item::Workspace(workspace, section)) => open_workspace(e, workspace, section),
-            Some(Item::Settings(project)) => {
-                e.settings.page = if project {
-                    crate::editor_chrome::SettingsPage::Project
-                } else {
-                    crate::editor_chrome::SettingsPage::Editor
-                }
-            }
-            Some(Item::Commands) => e.palette = Some(Palette::default()),
-            Some(Item::Create(command) | Item::Run(command)) => execute(hwnd, e, command),
-            Some(Item::Category(category)) => e.browser.select_category(Some(category)),
-            Some(Item::AllActions) => {
-                e.browser.all_actions = true;
-                e.browser.scroll = 0;
-            }
-            Some(Item::Unavailable(message)) => e.browser.notice = Some(message),
-            _ => {}
+            None => {}
         }
     }
     invalidate(hwnd);
@@ -4014,7 +3973,9 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
     e.commit_edit();
     if y < TOP {
         if let Some(index) = tooltip::hit(x, y) {
-            if let Some(command) = tooltip::TOOLS[index].command {
+            if index == tooltip::CONTENT_TOOL {
+                chrome_action(hwnd, e, crate::editor_chrome::Action::ToggleBrowser);
+            } else if let Some(command) = tooltip::TOOLS[index].command {
                 execute(hwnd, e, command);
             } else {
                 e.palette = Some(Palette::default());
@@ -4042,18 +4003,9 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             return;
         }
         if e.dock.scene_visible && (56..86).contains(&y) {
-            match x - vw {
-                0..=72 => {
-                    e.asset_view = false;
-                    e.project_view = false;
-                }
-                76..=150 => {
-                    e.asset_view = true;
-                    e.project_view = false;
-                    e.asset_scroll = 0;
-                }
-                184..=259 => import_mesh(hwnd, e),
-                _ => {}
+            if (0..=72).contains(&(x - vw)) {
+                e.asset_view = false;
+                e.project_view = false;
             }
             return;
         }
@@ -4643,7 +4595,6 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.editor.status = error;
                         }
                     }
-                    win.editor.browser.record(&win.editor.status);
                     if let Some(preview) = &mut win.editor.character_preview {
                         preview.view.camera = win.editor.camera;
                         if preview.upload_pending {
@@ -4720,15 +4671,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         e.dock = dock::Dock::standard();
                         e.replace_scene(Scene::default(), None);
                         e.add_terrain();
-                        e.selected = None;
-                        e.browser.select_tab(crate::browser::Tab::Assets);
-                        let layout = crate::browser::Layout::new(w, h, e.dock).unwrap();
-                        let cell = layout.cell(0);
-                        let selected = browser_click(hwnd, e, cell.x + 8, cell.y + 8, w, h)
-                            && e.selected.is_some()
+                        e.selected = Some(0);
+                        e.reveal_selection();
+                        let selected = crate::browser::page(e, 0, 0).1 == 0
                             && crate::details::rows(e).iter().any(|r| matches!(r, crate::details::Row::Section(crate::details::Section::Terrain, ..)));
-                        browser_click(hwnd, e, layout.tab_left() + layout.tab_width() + 4, layout.top + 12, w, h);
-                        browser_click(hwnd, e, cell.x + 8, cell.y + 8, w, h);
+                        execute(hwnd, e, Command::AddCube);
                         let created = e.scene.objects.len() == 2 && e.selected == Some(1)
                             && crate::details::rows(e).iter().any(|r| matches!(r, crate::details::Row::Section(crate::details::Section::Collision, ..)));
                         e.dock.dock_bottom();
@@ -7488,23 +7435,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 .0
                                 .first()
                                 .map(|v| v.0);
-                        match item {
-                            Some(crate::browser::Item::Object(i))
-                                if e.scene
-                                    .objects
-                                    .get(i)
-                                    .and_then(|o| o.mesh)
-                                    .is_some_and(|id| e.scene.terrain(id).is_some()) =>
-                            {
-                                e.selected = Some(i);
-                                open_workspace(e, crate::editor_chrome::Workspace::Terrain, 0);
-                            }
-                            Some(
-                                crate::browser::Item::Object(_)
-                                | crate::browser::Item::Mesh(_)
-                                | crate::browser::Item::Project(_),
-                            ) => e.dock.float_inspector(),
-                            _ => {}
+                        if let Some(crate::browser::Item::Mesh(_) | crate::browser::Item::Project(_)) = item {
+                            browser_click(hwnd, e, x, y, w, h);
+                            e.dock.float_inspector();
                         }
                         invalidate(hwnd);
                         return true;
@@ -7904,14 +7837,21 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     invalidate(hwnd);
                     return true;
                 }
-                let cursor = if !e
+                let detail_hit = crate::details::hit(e, e.dock.geometry_in(w, h), h, x, y);
+                let numeric_field = matches!(detail_hit,
+                    Some(crate::details::Hit::Row(crate::details::Row::Property(_, _, field))) if crate::details::numeric(field));
+                let detail_action = matches!(detail_hit, Some(crate::details::Hit::Row(
+                    crate::details::Row::Action(..) | crate::details::Row::Section(..))));
+                let divider = !e
                     .dock
                     .geometry_in(w, h)
                     .floating
                     .is_some_and(|r| r.contains(x, y))
-                    && dock::divider_at(x, y, e.dock.geometry_in(w, h), h)
-                {
+                    && dock::divider_at(x, y, e.dock.geometry_in(w, h), h);
+                let cursor = if numeric_field || divider {
                     32644
+                } else if detail_action {
+                    32649
                 } else {
                     32512
                 };
@@ -9015,11 +8955,7 @@ pub fn run() -> Result<(), String> {
         None
     };
     if let Some(path) = &layout_path {
-        if path.exists() {
-            editor.dock = dock::load_layout(path);
-        } else {
-            editor.dock = dock::Dock::standard();
-        }
+        editor.dock = dock::load_layout(path);
     }
     if dock_smoke {
         editor.dock.move_to(Side::Left);

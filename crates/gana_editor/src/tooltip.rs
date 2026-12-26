@@ -8,7 +8,8 @@ pub struct Tool {
     pub command: Option<Command>,
 }
 
-pub const TOOLS: [Tool; 9] = [
+pub const CONTENT_TOOL: usize = 9;
+pub const TOOLS: [Tool; 10] = [
     Tool {
         x: 10,
         width: 30,
@@ -72,6 +73,13 @@ pub const TOOLS: [Tool; 9] = [
         hint: "Play the scene on terrain",
         command: Some(Command::PlayScene),
     },
+    Tool {
+        x: 580,
+        width: 82,
+        label: "Content",
+        hint: "Show or hide project content",
+        command: None,
+    },
 ];
 
 pub fn hit(x: i32, y: i32) -> Option<usize> {
@@ -107,6 +115,20 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         });
     }
     let geometry = editor.dock.geometry_in(w, h);
+    if let Some(crate::details::Hit::Row(row)) = crate::details::hit(editor, geometry, h, x, y) {
+        let text = match row {
+            crate::details::Row::Property(_, _, field) if crate::details::numeric(field) => {
+                Some("Drag to adjust, Shift for fine steps, click to type")
+            }
+            crate::details::Row::Action(_, crate::details::Action::ChooseColor) => {
+                Some("Open the color picker")
+            }
+            _ => None,
+        };
+        if let Some(text) = text {
+            return Some(Hint { x, y, text });
+        }
+    }
     if editor.workspace == crate::editor_chrome::Workspace::Terrain
         && crate::terrain_toolbar::visible(editor)
     {
@@ -188,9 +210,7 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         }
         return match local {
             0..=72 => hint(56, "Scene  --  Show scene objects"),
-            76..=150 => hint(56, "Assets  --  Show imported meshes"),
             152..=179 => hint(56, "Drag to move the panel dock"),
-            184..=259 => hint(56, "Import a glTF or GLB mesh  --  Ctrl+I"),
             _ => None,
         };
     }
@@ -475,10 +495,8 @@ mod tests {
         let at = |x, y, e: &Editor| {
             target_at(740 + x, y + crate::editor::PANEL_SHIFT, 1000, 700, e).map(|h| h.text)
         };
-        assert_eq!(
-            at(190, 70, &editor),
-            Some("Import a glTF or GLB mesh  --  Ctrl+I")
-        );
+        assert_eq!(at(90, 70, &editor), None);
+        assert_eq!(at(190, 70, &editor), None);
         assert_eq!(at(20, 320, &editor), Some("Edit the object name"));
         assert_eq!(at(20, 430, &editor), Some("Local rotation in degrees"));
         assert_eq!(at(140, 340, &editor), None);

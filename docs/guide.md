@@ -30,16 +30,17 @@ Press Ctrl+I to import a static glTF, GLB or OBJ model. For the textured OBJ exa
 | Action | Control |
 | --- | --- |
 | Select an object | Click it in the viewport or scene list |
-| Add a cube | Open Library, choose Create, then Cube |
+| Add a cube | Choose Add, then Cube |
 | Add a light or terrain | Choose Add, then the desired item |
 | Edit a material color | Select an object, open Material, then choose its color swatch |
 | Open project settings or editor preferences | Choose Edit |
 | Navigate menus by keyboard | Press F10, then use the arrow keys and Enter |
-| Open a tool workspace | Open Library, choose Tools, then select a collection and workflow |
+| Open a tool workspace | Choose Tools or Editors, then the relevant workspace |
 | Return to the viewport | Click Scene in the workspace header |
 | Show the grid or focus selection | Use Grid or Focus in the viewport header |
-| Inspect an asset | Choose Library, then Assets, and select an item |
-| Resize the Library | Drag its upper divider |
+| Inspect an asset | Open Content and select an item |
+| Resize Content | Drag its upper divider |
+| Adjust a numeric property | Drag horizontally, hold Shift for fine adjustment, or click to type |
 | Sculpt or paint terrain | Select terrain, open Terrain and choose Sculpt terrain or Paint terrain |
 | Add a graph node | Open Scripting, choose a category and select a node in the library |
 | Align the viewport | Click an X, Y or Z axis in the upper-right viewport control |

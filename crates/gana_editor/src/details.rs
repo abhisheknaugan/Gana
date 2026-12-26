@@ -16,6 +16,8 @@ pub enum Section {
     Particles,
     Terrain,
     Components,
+    Emission,
+    ColorChannels,
 }
 
 impl Section {
@@ -41,7 +43,10 @@ impl Default for Details {
             asset: None,
             asset_mode: false,
             project_mode: false,
-            collapsed: Section::Particles.bit(),
+            collapsed: Section::Particles.bit()
+                | Section::Components.bit()
+                | Section::Emission.bit()
+                | Section::ColorChannels.bit(),
         }
     }
 }
@@ -416,31 +421,33 @@ pub fn rows(e: &Editor) -> Vec<Row> {
         }
     }
     section(Section::Collision, "Collision", collision);
-    let mut material = Vec::new();
-    for (i, (name, value)) in [
-        "Red",
-        "Green",
-        "Blue",
-        "Opacity",
-        "Roughness",
-        "Metallic",
-        "Emission R",
-        "Emission G",
-        "Emission B",
-    ]
-    .into_iter()
-    .zip(e.object_material(o).all_factors())
-    .enumerate()
-    {
-        material.push(Row::Property(
-            name,
-            format!("{value:.3}"),
-            Field::Material(i),
-        ));
+    if !o.mesh.is_some_and(|id| e.scene.terrain(id).is_some()) {
+        let factors = e.object_material(o).all_factors();
+        let properties = |names: &[&'static str], start: usize| {
+            names
+                .iter()
+                .enumerate()
+                .map(|(offset, &name)| {
+                    let i = start + offset;
+                    Row::Property(name, format!("{:.3}", factors[i]), Field::Material(i))
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut material = vec![Row::Action("Base color", Action::ChooseColor)];
+        material.extend(properties(&["Opacity", "Roughness", "Metallic"], 3));
+        material.push(Row::Action("Open material editor", Action::OpenMaterial));
+        section(Section::Material, "Material", material);
+        section(
+            Section::ColorChannels,
+            "Color channels",
+            properties(&["Red", "Green", "Blue"], 0),
+        );
+        section(
+            Section::Emission,
+            "Surface emission",
+            properties(&["Emission R", "Emission G", "Emission B"], 6),
+        );
     }
-    material.push(Row::Action("Choose base color", Action::ChooseColor));
-    material.push(Row::Action("Open material editor", Action::OpenMaterial));
-    section(Section::Material, "Material", material);
     if let Some(i) = e.selected_audio_index() {
         let a = &e.scene.audio_emitters[i];
         let mut audio = Vec::new();
@@ -505,6 +512,11 @@ pub fn rows(e: &Editor) -> Vec<Row> {
         particles.push(Row::Action("Open particle editor", Action::OpenParticles));
         particles.push(Row::Action("Remove particle emitter", Action::Particles));
         section(Section::Particles, "Particles", particles);
+    }
+    // Terrain has its own surface workflow. Existing attachments remain visible,
+    // but new object components are offered on ordinary scene objects.
+    if o.mesh.is_some_and(|id| e.scene.terrain(id).is_some()) {
+        return result;
     }
     let mut available = Vec::new();
     if e.selected_audio_index().is_none() {
@@ -639,6 +651,33 @@ mod tests {
         assert!(!filtered
             .iter()
             .any(|r| matches!(r, Row::Section(Section::Transform, ..))));
+    }
+
+    #[test]
+    fn material_controls_are_contextual_and_optional_components_stay_folded() {
+        let mut e = Editor::default();
+        e.selected = Some(0);
+        let initial = rows(&e);
+        assert!(initial
+            .iter()
+            .any(|r| matches!(r, Row::Action("Base color", Action::ChooseColor))));
+        assert!(initial
+            .iter()
+            .any(|r| matches!(r, Row::Section(Section::Emission, _, true))));
+        assert!(!initial
+            .iter()
+            .any(|r| matches!(r, Row::Action(_, Action::Particles))));
+        e.details.toggle(Section::Components);
+        assert!(rows(&e)
+            .iter()
+            .any(|r| matches!(r, Row::Action("Add particle emitter", Action::Particles))));
+        e.add_terrain();
+        assert!(!rows(&e)
+            .iter()
+            .any(|r| matches!(r, Row::Section(Section::Material, ..))));
+        assert!(!rows(&e)
+            .iter()
+            .any(|r| matches!(r, Row::Section(Section::Components, ..))));
     }
 
     #[test]

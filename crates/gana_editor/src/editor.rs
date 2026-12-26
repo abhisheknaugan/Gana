@@ -4974,15 +4974,8 @@ impl Editor {
                 self.checkpoint();
                 self.scene = next;
                 self.selected = Some(self.scene.objects.len() - 1);
-                self.asset_view = true;
+                self.asset_view = false;
                 self.project_view = false;
-                self.asset_scroll = self
-                    .scene
-                    .assets
-                    .iter()
-                    .position(|a| a.id == id)
-                    .unwrap_or(0)
-                    .saturating_sub(6);
                 self.status = "Static mesh imported".into();
                 self.focus();
             }
