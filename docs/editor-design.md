@@ -9,6 +9,8 @@ the indexed asset watch. Start the project asset watch separately. The setting
 lasts for the session. Play mode defers reimport, and completed batches can be
 undone separately. Rebuild stale HLOD proxies explicitly after automatic imports.
 Disabling automatic reimport cancels its current job and retains applied batches.
+Background reimport resolves relative scene links against the open project
+folder. Absolute links must also resolve inside that folder.
 
 The material inspector exposes linear RGB emission alongside base color, roughness and metallic factors. Editing a field creates an undoable object override across all material slots.
 

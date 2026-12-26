@@ -125,7 +125,7 @@ impl ReimportJob {
                         if stop.load(Ordering::Acquire) {
                             return;
                         }
-                        let asset = match Path::new(&source.path).canonicalize() {
+                        let asset = match root.join(&source.path).canonicalize() {
                             Ok(path) if path.starts_with(&root) => {
                                 import_if_unchanged(&path, gana_assets::import_model_snapshot)
                             }
@@ -498,6 +498,46 @@ mod tests {
         assert_eq!(summary.applied, 0);
         assert_eq!(summary.unchanged, 1);
         assert_eq!(summary.skipped.len(), 1);
+    }
+
+    #[test]
+    fn worker_resolves_relative_sources_against_project_root() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "gana-relative-reimport-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/pyramid.gltf");
+        std::fs::copy(fixture, root.join("model.gltf")).unwrap();
+        let mesh = gana_assets::import_gltf(&root.join("model.gltf")).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene.add_asset(mesh).unwrap();
+        scene.register_source(mesh, "model.gltf".into()).unwrap();
+        let mut outside = scene.asset_sources[0].clone();
+        outside.id += 1;
+        outside.path = "../outside.gltf".into();
+        let sources = plan(&root, &["model.gltf".into()], &scene).unwrap();
+        assert_eq!(sources.len(), 1);
+        let job = ReimportJob::start(&root, vec![sources[0].clone(), outside]).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let batch = loop {
+            if let Some(batch) = job.poll().unwrap() {
+                break batch;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert!(batch.results[0].1.is_ok());
+        assert!(batch.results[1].1.is_err());
+        let (_, summary) = apply(&scene, &[], batch.results);
+        assert_eq!(summary.unchanged, 1);
+        assert_eq!(summary.skipped.len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
