@@ -41,12 +41,25 @@ class V1TrackingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unverified"):
             v1.validate(release, self.routing, self.groups)
 
+    def test_open_gates_require_a_matching_review(self):
+        release = copy.deepcopy(self.release)
+        gate = release["requirements"][0]["gates"][0]
+        gate["status"] = "open"
+        gate.pop("review", None)
+        with self.assertRaisesRegex(ValueError, "review reference"):
+            v1.validate(release, self.routing, self.groups)
+        gate["review"] = "docs/v1-readiness-review.md#v1-02"
+        with self.assertRaisesRegex(ValueError, "Invalid review"):
+            v1.validate(release, self.routing, self.groups)
+
     def test_verification_requires_all_targets_and_existing_reports(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "docs").mkdir()
             (root / "docs/v1-scope.md").write_text(
                 (v1.ROOT / "docs/v1-scope.md").read_text(encoding="utf-8"), encoding="utf-8")
+            (root / "docs/v1-readiness-review.md").write_text(
+                (v1.ROOT / "docs/v1-readiness-review.md").read_text(encoding="utf-8"), encoding="utf-8")
             (root / "report.txt").write_text("Test results", encoding="utf-8")
             release = copy.deepcopy(self.release)
             entry = release["requirements"][0]

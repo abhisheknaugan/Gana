@@ -87,6 +87,18 @@ def validate(release, routing, groups, root=ROOT):
                     raise ValueError(f"Evidence must cover all declared targets for {ident}")
             elif evidence is not None:
                 raise ValueError(f"Unverified gate must not carry verified evidence: {ident}")
+            if gate["status"] == "open" or "review" in gate:
+                review = gate.get("review")
+                if not text(review):
+                    raise ValueError(f"Open gate needs a review reference: {ident}")
+                path, separator, anchor = review.partition("#")
+                relative = Path(path)
+                target = (root / relative).resolve()
+                if (not separator or relative.is_absolute() or ".." in relative.parts
+                        or not target.is_relative_to(root.resolve()) or not target.is_file()
+                        or anchor != key.lower()
+                        or f"## {key}" not in target.read_text(encoding="utf-8")):
+                    raise ValueError(f"Invalid review reference for {ident}")
     if seen != set(requirements):
         raise ValueError(f"Untracked V1 requirements: {sorted(set(requirements) - seen)}")
     if not isinstance(routing, dict) or set(routing) != {g["id"] for g in groups}:

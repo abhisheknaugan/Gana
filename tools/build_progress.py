@@ -111,6 +111,10 @@ def release_section(groups):
                     url = REPO + "/blob/main/" + quote(record["path"], safe="/")
                     link += (f' <a href="{html.escape(url, quote=True)}">'
                              f'{html.escape(record["target"])} evidence</a>')
+            if gate.get("review"):
+                path, _, anchor = gate["review"].partition("#")
+                url = REPO + "/blob/main/" + quote(path, safe="/") + "#" + quote(anchor)
+                link += f' <a href="{html.escape(url, quote=True)}">Review</a>'
             checks.append(f'<li><span>{html.escape(gate["name"])}</span> '
                           f'<em>{html.escape(gate["status"].title())}</em>{link}</li>')
         related = v1.related_features(groups, routing, requirement["id"])

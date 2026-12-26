@@ -10,6 +10,8 @@ The [version-one scope](docs/v1-scope.md) defines the release target, supported 
 
 The [release gate catalog](docs/v1-release.json) tracks V1 acceptance separately from the existing subsystem checklist. See the [tracking workflow](docs/progress-workflows.md).
 
+The [readiness review](docs/v1-readiness-review.md) records current integration blockers and verification work.
+
 [![Gana progress](docs/status-badges.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
 
 [![Gana feature status map](docs/status-map.svg)](https://abhisheknaugan.github.io/Gana/progress.html)

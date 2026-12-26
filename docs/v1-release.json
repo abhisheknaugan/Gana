@@ -8,7 +8,8 @@
         {
           "id": "V1-01-G01",
           "name": "Create, open and switch projects from a clean installation",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-01"
         },
         {
           "id": "V1-01-G02",
@@ -32,7 +33,8 @@
         {
           "id": "V1-02-G01",
           "name": "Dock, split, float and restore editor panels across DPI scales",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-02"
         },
         {
           "id": "V1-02-G02",
@@ -61,7 +63,8 @@
         {
           "id": "V1-03-G02",
           "name": "Edit nested prefab instances and preserve overrides on reimport",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-03"
         },
         {
           "id": "V1-03-G03",
@@ -80,7 +83,8 @@
         {
           "id": "V1-04-G01",
           "name": "Browse and preview typed assets with import settings",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-04"
         },
         {
           "id": "V1-04-G02",
@@ -117,7 +121,8 @@
         {
           "id": "V1-05-G03",
           "name": "Round-trip WAV, compressed audio and HDR environment assets through a package",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-05"
         }
       ],
       "targets": [
@@ -139,7 +144,8 @@
         {
           "id": "V1-06-G02",
           "name": "Validate visual material graphs and shader errors",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-06"
         },
         {
           "id": "V1-06-G03",
@@ -161,7 +167,8 @@
         {
           "id": "V1-07-G01",
           "name": "Render PBR scenes with local and directional lighting and shadows",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-07"
         },
         {
           "id": "V1-07-G02",
@@ -193,7 +200,8 @@
         {
           "id": "V1-08-G01",
           "name": "Author sky, fog, clouds and day/night transitions",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-08"
         },
         {
           "id": "V1-08-G02",
@@ -220,7 +228,8 @@
         {
           "id": "V1-09-G01",
           "name": "Import a multi-tile heightfield and edit across tile seams",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-09"
         },
         {
           "id": "V1-09-G02",
@@ -247,7 +256,8 @@
         {
           "id": "V1-10-G01",
           "name": "Author species and paint seeded vegetation with exclusion masks",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-10"
         },
         {
           "id": "V1-10-G02",
@@ -284,7 +294,8 @@
         {
           "id": "V1-11-G03",
           "name": "Traverse the reference world at walking and vehicle speeds with HLOD",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-11"
         },
         {
           "id": "V1-11-G04",
@@ -338,7 +349,8 @@
         {
           "id": "V1-13-G02",
           "name": "Retarget and blend locomotion with root motion and basic IK",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-13"
         },
         {
           "id": "V1-13-G03",
@@ -387,7 +399,8 @@
         {
           "id": "V1-15-G01",
           "name": "Author typed per-object graphs with reusable functions",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-15"
         },
         {
           "id": "V1-15-G02",
@@ -424,7 +437,8 @@
         {
           "id": "V1-16-G03",
           "name": "Author and debug behavior state during streamed play",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-16"
         }
       ],
       "targets": [
@@ -522,7 +536,8 @@
         {
           "id": "V1-20-G01",
           "name": "Author and scrub camera, animation and audio timeline tracks",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-20"
         },
         {
           "id": "V1-20-G02",
@@ -576,7 +591,8 @@
         {
           "id": "V1-22-G01",
           "name": "Launch a dedicated server with eight reference clients",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-22"
         },
         {
           "id": "V1-22-G02",
@@ -608,7 +624,8 @@
         {
           "id": "V1-23-G01",
           "name": "Run standalone players on Windows, Linux and macOS",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-23"
         },
         {
           "id": "V1-23-G02",
@@ -761,7 +778,8 @@
         {
           "id": "V1-28-G03",
           "name": "Build and run the standalone open-world showcase from a clean checkout",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-28"
         },
         {
           "id": "V1-28-G04",
@@ -784,7 +802,8 @@
         {
           "id": "V1-29-G01",
           "name": "Complete core editor tasks using keyboard-only navigation",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-29"
         },
         {
           "id": "V1-29-G02",

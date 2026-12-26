@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V1 readiness review · Gana</title><link rel="stylesheet" href="guide.css"></head>
+<body><header><a class="brand" href="guide.html">Gana</a><nav aria-label="Project"><a href="guide.html">Documentation</a><a href="progress.html">Progress</a><a href="https://github.com/abhisheknaugan/Gana">GitHub</a></nav></header>
+<div class="layout"><aside><span class="eyebrow">Documentation</span><nav aria-label="Documentation"><a href="guide.html">Getting started</a><a href="windows-setup.html">Windows setup</a><a href="editor-design.html">Editor</a><a href="asset-import.html">Asset import</a><a href="architecture.html">Architecture</a><a href="roadmap.html">Roadmap</a><a href="v1-scope.html">Version one scope</a><a href="v1-readiness-review.html" aria-current="page">V1 readiness review</a><a href="progress-workflows.html">Progress tracking</a><a href="open-source-survey.html">Open-source survey</a></nav></aside>
+<main><h1 id="version-one-readiness-review">Version-one readiness review</h1>
+<h2 id="review-basis">Review basis</h2>
+<p>This source and test review compares the <a href="v1-scope.html">V1 contract</a> with the checkout at <code>06a4faad</code>. It covers all 29 requirement areas. An open gate has a concrete limitation described below. Unassessed gates still need end-to-end evidence. This review does not establish release readiness or exhaustively test every input, platform and hardware configuration.</p>
+<p>The workspace all-target tests passed on Windows. The Windows player package smoke test passed on NVIDIA OpenGL 4.6 using its small graph and rigid-box fixture. That fixture does not exercise the reference world, all editor workflows or other operating systems. Ignored tests and native platform checks outside this review remain unverified.</p>
+<h2 id="v1-01">V1-01</h2>
+<p><strong>Open G01.</strong> The native editor starts in its workspace. Its project setting currently stores the new-scene environment preset. The project launcher and switching workflow still need delivery. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/main.rs">editor startup</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/editor_chrome.rs">settings</a>.</p>
+<p>Verify clean-install creation, switching, portable paths and interrupted-save recovery together.</p>
+<h2 id="v1-02">V1-02</h2>
+<p><strong>Open G01.</strong> The dock stores specific scene, inspector and bottom arrangements. General arbitrary split and tab layout trees remain open. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/dock.rs">dock state</a>.</p>
+<p>Exercise arbitrary splits, floating, DPI changes and restart restoration with keyboard navigation.</p>
+<h2 id="v1-03">V1-03</h2>
+<p><strong>Open G02.</strong> Prefab validation rejects nested links and capture can require flattening. That prevents the nested override and reimport scenario in the gate. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_core/src/prefab.rs">prefab validation</a>.</p>
+<p>Define nested identity and override semantics, then test reimport, undo and reload.</p>
+<h2 id="v1-04">V1-04</h2>
+<p><strong>Open G01.</strong> The browser enumerates project models and embedded mesh assets. Its item types do not include standalone audio or textures. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/browser.rs">browser items</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_assets/src/project.rs">catalog filtering</a>.</p>
+<p>Exercise typed previews, dependency failures and stable IDs across reimport for each supported asset type.</p>
+<h2 id="v1-05">V1-05</h2>
+<p><strong>Open G03.</strong> The catalog recognizes WAV for audio, and its texture decoder produces bounded RGBA8 images. Compressed long audio and an HDR environment import path are still required by the contract. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_assets/src/project.rs">catalog formats</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_assets/src/lib.rs">texture decoding</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_assets/src/wav.rs">WAV decoding</a>.</p>
+<p>Run a supported and rejected format corpus through import, preview, cooking and playback.</p>
+<h2 id="v1-06">V1-06</h2>
+<p><strong>Open G02.</strong> The material workspace edits scene material properties. The gameplay graph editor and material shader code do not provide a visual material graph compiler. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/editor_chrome.rs">material workspace</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/graph_editor.rs">graph editor</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/material_shader.rs">material shader</a>.</p>
+<p>Verify shared material graphs, instances, validation and runtime parity on a reference material chart.</p>
+<h2 id="v1-07">V1-07</h2>
+<p><strong>Open G01.</strong> Native player startup is Windows-only. Runtime GL renderer components and Windows smoke paths exist, but native Linux and macOS player rendering are still required. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/main.rs">platform entry point</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/gl_scene_renderer.rs">runtime renderer</a>.</p>
+<p>Compare editor and player captures on each target and measure the named hardware baseline. The performance target remains unverified.</p>
+<h2 id="v1-08">V1-08</h2>
+<p><strong>Open G01.</strong> Weather sampling exists in the runtime. The editor exposes procedural environment settings, but the inspected editor paths have no weather timeline authoring binding. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/environment.rs">weather timeline</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/editor_chrome.rs">editor settings</a>.</p>
+<p>Author and replay a day/night weather transition with matching water, fog and vegetation in the player.</p>
+<h2 id="v1-09">V1-09</h2>
+<p><strong>Open G01.</strong> The editor heightmap dialog decodes a single bounded heightfield. Tiled import is available through the core and command-line paths. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/windows.rs">editor import</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_core/src/terrain_pgm.rs">tiled heightmaps</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_assets/src/bin/gana_terrain_import.rs">terrain importer</a>.</p>
+<p>Expose tile layout, spacing and cost in the editor and test a seam-crossing edit with collision.</p>
+<h2 id="v1-10">V1-10</h2>
+<p><strong>Open G01.</strong> Species profiles, density maps and runtime instance preparation exist. The editor scatter controls do not expose the profile and density authoring workflow. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_core/src/vegetation_profile.rs">vegetation profiles</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_core/src/vegetation_density.rs">density maps</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/scene_vegetation.rs">scene vegetation</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/terrain_toolbar.rs">terrain tools</a>.</p>
+<p>Connect species, seeded placement, exclusions and density editing to saved scenes. Verify viewport and player submission under traversal budgets.</p>
+<h2 id="v1-11">V1-11</h2>
+<p><strong>Open G03.</strong> World streaming has a runtime service and a specialized preview. The exported player loads a scene and optional behavior and HLOD files. The reference-world traversal still needs a packaged, integrated world path. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/world_runtime.rs">world runtime</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/world_preview.rs">world preview</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/windows.rs">player loading</a>.</p>
+<p>Run the 10 km reference world with physics, vegetation, origin changes and persisted edits under memory budgets.</p>
+<h2 id="v1-12">V1-12</h2>
+<p><strong>Needs verification.</strong> Box bodies, distance limits and separate rigid-box simulation paths exist. Their capabilities differ from the full shape and constraint target. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_core/src/collider.rs">authored colliders</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/scene_rigid_boxes.rs">rigid adapter</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/session.rs">play session</a>.</p>
+<p>Verify supported shapes, constraint authoring, filters and character movement in the normal play and export paths.</p>
+<h2 id="v1-13">V1-13</h2>
+<p><strong>Open G02.</strong> The animation state machine is a runtime API. The character preview exposes clip and retarget controls, while the inspected editor has no animation-machine authoring binding. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/animation_machine.rs">animation machine</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/character_preview.rs">character preview</a>.</p>
+<p>Author a locomotion state machine with retargeting, root motion and IK, then run it on a scene character.</p>
+<h2 id="v1-14">V1-14</h2>
+<p><strong>Needs verification.</strong> Input actions, play sessions and behavior hosts exist. Their presence does not establish the complete third-person gameplay loop. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/input.rs">input</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/session.rs">play session</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/scene_behavior_runtime.rs">behavior runtime</a>.</p>
+<p>Build a reusable interaction with input remapping and a scene transition in a standalone game.</p>
+<h2 id="v1-15">V1-15</h2>
+<p><strong>Open G01.</strong> The editor&#x27;s graph binding writes the scene graph. Per-entity graph documents and runtime bindings exist separately. The inspected editor binding does not author those documents. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/editor.rs">editor binding</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/scene_behavior_graph_document.rs">entity graph document</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/graph_debug.rs">graph debugger</a>.</p>
+<p>Bind two entities in the editor, reuse graph logic and inspect live breakpoints and values in play.</p>
+<h2 id="v1-16">V1-16</h2>
+<p><strong>Open G03.</strong> Navigation and behavior-host APIs exist. The inspected editor paths do not bind the navigation behavior host into a complete authoring and debugging workflow. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/navigation_behavior_host.rs">navigation host</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/scene_behavior_runtime.rs">behavior runtime</a>.</p>
+<p>Place agents, author behavior, move an obstacle and inspect route changes while streaming tiles.</p>
+<h2 id="v1-17">V1-17</h2>
+<p><strong>Needs verification.</strong> The mixer supports buses, zones and voice limits. Editor controls include a bus choice on an emitter and a Windows audio output path. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/audio.rs">mixer</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/editor.rs">editor bus control</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/windows/audio_output.rs">audio output</a>.</p>
+<p>Verify reusable sound authoring, mix changes, long playback and device recovery on the declared targets.</p>
+<h2 id="v1-18">V1-18</h2>
+<p><strong>Needs verification.</strong> Scene particle settings, emission and runtime instance preparation exist. Reusable asset lifecycle and packaged budget behavior need end-to-end evidence. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_core/src/particles.rs">particle settings</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/scene_particles.rs">scene particles</a>.</p>
+<p>Create, reuse and trigger an effect from a packaged scene and measure its cost.</p>
+<h2 id="v1-19">V1-19</h2>
+<p><strong>Needs verification.</strong> The UI editor supports layout editing and localization preview. The runtime tree supports focus and activation. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/ui_editor.rs">UI editor</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/ui.rs">UI runtime</a>.</p>
+<p>Exercise controller navigation, focus order and scaling in a packaged HUD and settings menu.</p>
+<h2 id="v1-20">V1-20</h2>
+<p><strong>Open G01.</strong> The cinematic timeline stores a camera sequence and named events. Its data model has no animation or audio track collection. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/timeline.rs">timeline model</a>.</p>
+<p>Extend the track model and test authoring, scrubbing, event delivery, skipping and gameplay handoff.</p>
+<h2 id="v1-21">V1-21</h2>
+<p><strong>Needs verification.</strong> Save storage supports recovery and migration, and play checkpoints can include an origin frame. Audio and particles require coordinated handling and network sessions are outside the checkpoint contract. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/save_game.rs">save store</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/session.rs">checkpoint handling</a>.</p>
+<p>Save, restart and recover a world with dynamic bodies and rebasing. Explicitly document unsupported state.</p>
+<h2 id="v1-22">V1-22</h2>
+<p><strong>Open G01.</strong> Server and client libraries provide UDP sessions and prediction. The workspace has no dedicated server executable target. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/multiplayer_server.rs">server</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/multiplayer_client.rs">client</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/Cargo.toml">runtime targets</a>.</p>
+<p>Deliver a headless launch workflow and test eight clients with loss, jitter, reconnect and invalid input.</p>
+<h2 id="v1-23">V1-23</h2>
+<p><strong>Open G01.</strong> The Windows exporter copies the editor executable as <code>gana_player.exe</code>. Player mode is selected by executable name in Windows startup. Non-Windows native startup only reports the editor platform limitation. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/player_export.rs">exporter</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/windows.rs">player startup</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/main.rs">platform entry point</a>.</p>
+<p>Separate runtime delivery from editor dependencies and validate native players and the Linux server.</p>
+<h2 id="v1-24">V1-24</h2>
+<p><strong>Needs verification.</strong> The workspace contains a plugin API and example plugin. Existing CI builds and tests the workspace. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/Cargo.toml">workspace</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/.github/workflows/ci.yml">CI</a>.</p>
+<p>Build a new extension and a game from a clean checkout using the documented public API and command-line workflow.</p>
+<h2 id="v1-25">V1-25</h2>
+<p><strong>Needs verification.</strong> Scene serialization and world change history provide building blocks for team workflows. A clean merge of independent edits and reproducible cooked output require a dedicated test. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_core/src/scene_io.rs">scene serialization</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/world_change_history.rs">world changes</a>.</p>
+<p>Test two branches with independent and conflicting edits, including asset moves and rebuilds.</p>
+<h2 id="v1-26">V1-26</h2>
+<p><strong>Needs verification.</strong> Localization catalogs and input action mapping exist. Native text composition, controller remapping and preference persistence need full workflow evidence. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/localization.rs">localization</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/input.rs">input mapping</a>.</p>
+<p>Verify multiple scripts, plural fallback and remapping through the packaged settings UI.</p>
+<h2 id="v1-27">V1-27</h2>
+<p><strong>Needs verification.</strong> Structured diagnostics, crash hooks and viewport timings exist. The reference-world performance and recovery gate needs recorded target runs. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/diagnostics.rs">diagnostics</a>, <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_runtime/src/crash_report.rs">crash reporting</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/viewport_profile.rs">viewport profiling</a>.</p>
+<p>Inject a load failure and frame spike, capture reports and enforce measured regression budgets.</p>
+<h2 id="v1-28">V1-28</h2>
+<p><strong>Open G03.</strong> The Windows package smoke covers a small scene with a graph and box body. The example tree contains assets and has no complete open-world showcase project. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/player_export.rs">package fixture</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/examples">examples</a>.</p>
+<p>Build the showcase from a clean checkout, launch it outside the editor and record platform, recovery and performance evidence.</p>
+<h2 id="v1-29">V1-29</h2>
+<p><strong>Open G01.</strong> The editor UX architecture identifies full keyboard traversal and DPI scaling as open. Native text rendering and individual keyboard shortcuts are present. See <a href="https://github.com/abhisheknaugan/Gana/blob/main/docs/editor-ux-architecture.md">editor accessibility plan</a> and <a href="https://github.com/abhisheknaugan/Gana/blob/main/crates/gana_editor/src/windows.rs">native editor</a>.</p>
+<p>Complete core tasks with keyboard-only navigation at multiple scales and contrast settings.</p>
+<h2 id="follow-up-order">Follow-up order</h2>
+<ul>
+<li>Extract the standalone player boundary and establish native runtime entry points.</li>
+<li>Connect the player to the production renderer and compare reference captures.</li>
+<li>Load a streamed world through the packaged player and verify traversal and persistence.</li>
+<li>Expose vegetation profiles and density editing in the scene, with undo and reload.</li>
+<li>Add tiled heightmap import to the editor and verify seam edits and collision.</li>
+<li>Extend typed asset browsing and reimport to the supported content kinds.</li>
+<li>Connect material, graph and animation authoring to saved runtime data.</li>
+</ul>
+<p>Then qualify networking, accessibility, team and release workflows on the supported targets. Reorder work when a measured dependency requires it.</p>
+<p>Reassess each gate as its implementation changes. The <a href="https://github.com/abhisheknaugan/Gana/blob/main/docs/v1-release.json">release catalog</a> remains the source of gate status and target-specific evidence.</p></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"><a href="#review-basis">Review basis</a><a href="#v1-01">V1-01</a><a href="#v1-02">V1-02</a><a href="#v1-03">V1-03</a><a href="#v1-04">V1-04</a><a href="#v1-05">V1-05</a><a href="#v1-06">V1-06</a><a href="#v1-07">V1-07</a><a href="#v1-08">V1-08</a><a href="#v1-09">V1-09</a><a href="#v1-10">V1-10</a><a href="#v1-11">V1-11</a><a href="#v1-12">V1-12</a><a href="#v1-13">V1-13</a><a href="#v1-14">V1-14</a><a href="#v1-15">V1-15</a><a href="#v1-16">V1-16</a><a href="#v1-17">V1-17</a><a href="#v1-18">V1-18</a><a href="#v1-19">V1-19</a><a href="#v1-20">V1-20</a><a href="#v1-21">V1-21</a><a href="#v1-22">V1-22</a><a href="#v1-23">V1-23</a><a href="#v1-24">V1-24</a><a href="#v1-25">V1-25</a><a href="#v1-26">V1-26</a><a href="#v1-27">V1-27</a><a href="#v1-28">V1-28</a><a href="#v1-29">V1-29</a><a href="#follow-up-order">Follow-up order</a></nav></aside></div>
+<footer>Gana · Open-source game engine</footer></body></html>
