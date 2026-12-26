@@ -53,7 +53,10 @@ The standalone player offers a read-only streamed-world preview and a
 static streamed gameplay mode. Both use the bounded runtime streamer.
 Gameplay waits for residency and installs validated static collision snapshots
 transactionally while retaining character, clock, input and trigger state.
-Catalog version 2 includes box collider bounds. Stateful systems require
+Global graph, UI and localization state survive replacement. The collision
+rebuild skips global initialization so graph start actions are not replayed.
+Graphs that reference cell objects or cinematics are rejected.
+Catalog version 2 includes box collider bounds. Other stateful systems require
 separate cell lifecycle integration and are rejected in this mode.
 A headless route check uses the runtime traversal verifier. See
 [the player guide](standalone-player.md).

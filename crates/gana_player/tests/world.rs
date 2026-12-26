@@ -8,6 +8,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+static SCRATCH_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct Scratch(PathBuf);
 impl Scratch {
     fn world() -> Self {
@@ -43,8 +45,11 @@ impl Scratch {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root =
-            std::env::temp_dir().join(format!("gana-player-world-{}-{nonce}", std::process::id()));
+        let serial = SCRATCH_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "gana-player-world-{}-{nonce}-{serial}",
+            std::process::id()
+        ));
         WorldBundle::export_new(&root, scene, cell_size).unwrap();
         Self(root)
     }
@@ -276,6 +281,21 @@ fn streamed_gameplay_gpu_smoke() {
             ..Default::default()
         },
     });
+    use gana_runtime::{UiContent, UiDocument, UiLength, UiNode};
+    let mut root = UiNode::panel(1, None);
+    root.color = [0.; 4];
+    let mut button = UiNode::panel(2, Some(1));
+    button.content = UiContent::Button("Play".into());
+    button.offset = [20., 20.];
+    button.size = [UiLength::Pixels(80.); 2];
+    button.color = [1., 0., 0., 1.];
+    scene.visual_ui = Some(
+        UiDocument {
+            nodes: vec![root, button],
+        }
+        .encode()
+        .unwrap(),
+    );
     let scratch = Scratch::scene(&scene, 100.);
     let output = Command::new(env!("CARGO_BIN_EXE_gana_player"))
         .arg("--world")
@@ -364,4 +384,139 @@ fn streamed_static_snapshot_rebuild_benchmark() {
         start.elapsed().as_secs_f64() * 1000.,
         cfg!(debug_assertions)
     );
+}
+
+#[test]
+fn streamed_global_graph_ui_and_locale_survive_cell_replacement() {
+    use gana_runtime::{
+        DataLink, ExecLink, ExecPort, Graph, GraphNode, LocalizationCatalog, NodeKind, PluralForm,
+        UiContent, UiDocument, UiInput, UiLength, UiNode,
+    };
+    let mut catalog = LocalizationCatalog::new("en").unwrap();
+    catalog
+        .insert("en", "play", PluralForm::Other, "Play".into())
+        .unwrap();
+    catalog
+        .insert("fr", "play", PluralForm::Other, "Jouer".into())
+        .unwrap();
+    let mut button = UiNode::panel(2, Some(1));
+    button.content = UiContent::Button("Play".into());
+    button.localization_key = Some("play".into());
+    button.size = [UiLength::Pixels(100.); 2];
+    let ui = UiDocument {
+        nodes: vec![UiNode::panel(1, None), button, UiNode::panel(3, Some(1))],
+    };
+    let graph = Graph {
+        nodes: [
+            (1, NodeKind::Start),
+            (2, NodeKind::Bool(false)),
+            (3, NodeKind::SetUiVisible(3)),
+            (4, NodeKind::Tick),
+            (5, NodeKind::Number(0.25)),
+            (6, NodeKind::SetSunIntensity),
+            (7, NodeKind::UiClick(2)),
+            (8, NodeKind::Emit(42)),
+        ]
+        .into_iter()
+        .map(|(id, kind)| GraphNode { id, kind })
+        .collect(),
+        exec: [(1, 3), (4, 6), (7, 8)]
+            .into_iter()
+            .map(|(from, to)| ExecLink {
+                from,
+                to,
+                port: ExecPort::Next,
+            })
+            .collect(),
+        data: [(2, 3), (5, 6)]
+            .into_iter()
+            .map(|(from, to)| DataLink { from, to, input: 0 })
+            .collect(),
+    };
+    let scene = Scene {
+        visual_graph: Some(graph.encode().unwrap()),
+        visual_ui: Some(ui.encode().unwrap()),
+        localization_catalog: Some(catalog.encode().unwrap()),
+        ..Default::default()
+    };
+    let scratch = Scratch::scene(&scene, 100.);
+    let (_, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    session.set_locale("fr").unwrap();
+    session.advance(1. / 60.).unwrap();
+    assert_eq!(session.scene().lighting.intensity, 0.25);
+    session.ui_mut().unwrap().layout(800., 600.).unwrap();
+    session.ui_input(UiInput::FocusNext);
+    session.ui_input(UiInput::Activate);
+    let mut next = session.scene().clone();
+    next.objects.push(SceneObject {
+        id: 99,
+        parent: None,
+        mesh: None,
+        material: None,
+        name: "New cell".into(),
+        transform: Transform::default(),
+    });
+    session.replace_streamed_static_scene(&next).unwrap();
+    assert_eq!(session.locale(), Some("fr"));
+    assert_eq!(session.scene().lighting.intensity, 0.25);
+    let draws = session.ui_mut().unwrap().layout(800., 600.).unwrap();
+    assert!(draws
+        .iter()
+        .any(|d| d.content == UiContent::Button("Jouer".into())));
+    assert!(draws.iter().all(|d| d.id != 3));
+    session.advance(1. / 60.).unwrap();
+    assert_eq!(session.drain_graph_signals(), vec![42]);
+    assert!(session.graph_state().unwrap().ticks() >= 2);
+    let mut invalid = next.clone();
+    invalid.visual_ui = None;
+    assert!(session.replace_streamed_static_scene(&invalid).is_err());
+    assert_eq!(session.locale(), Some("fr"));
+}
+
+#[test]
+fn streamed_graph_rejects_cell_object_and_cinematic_operations() {
+    use gana_runtime::{DataLink, ExecLink, ExecPort, Graph, GraphNode, NodeKind, PlaySession};
+    for kind in [
+        NodeKind::SetVisible(99),
+        NodeKind::InteractObject(99),
+        NodeKind::PlaySceneCinematic,
+    ] {
+        let object_event = matches!(kind, NodeKind::InteractObject(_));
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::Start,
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::Bool(true),
+                },
+                GraphNode { id: 3, kind },
+                GraphNode {
+                    id: 4,
+                    kind: NodeKind::Emit(1),
+                },
+            ],
+            exec: vec![ExecLink {
+                from: if object_event { 3 } else { 1 },
+                to: if object_event { 4 } else { 3 },
+                port: ExecPort::Next,
+            }],
+            data: if matches!(kind, NodeKind::SetVisible(_)) {
+                vec![DataLink {
+                    from: 2,
+                    to: 3,
+                    input: 0,
+                }]
+            } else {
+                vec![]
+            },
+        };
+        let scene = Scene {
+            visual_graph: Some(graph.encode().unwrap()),
+            ..Default::default()
+        };
+        assert!(PlaySession::validate_streamed_static_scene(&scene).is_err());
+    }
 }

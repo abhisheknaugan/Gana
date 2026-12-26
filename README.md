@@ -18,7 +18,7 @@ The [readiness review](docs/v1-readiness-review.md) records current integration 
 
 For the Windows editor workspaces and controls, see the [editor guide](docs/guide.md) and [editor UX architecture](docs/editor-ux-architecture.md).
 For runtime persistence, see [local save games](docs/save-games.md).
-For game export, standalone execution and streamed-world inspection, see the [player guide](docs/standalone-player.md).
+For game export, standalone execution and streamed-world gameplay, see the [player guide](docs/standalone-player.md).
 
 ## Why Gana?
 

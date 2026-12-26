@@ -360,7 +360,7 @@ fn run_inner(
             if let Some(ui) = session.ui() {
                 overlay::draw(session.scene(), ui.draws(), &mut textures, width, height)?;
             }
-            if smoke && game.is_none() && frames == 0 {
+            if smoke && (game.is_none() || session.ui().is_some()) && frames == 0 {
                 let mut ui_pixel = [0u8; 4];
                 glReadPixels(
                     30,

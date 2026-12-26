@@ -813,16 +813,20 @@ impl PlaySession {
         if !scene.box_distance_limits.is_empty() {
             return Self::new_with_colliders(scene, spawn, &scene.box_colliders);
         }
-        Self::new_base(scene, spawn)
+        Self::new_base(scene, spawn, true)
     }
 
-    fn new_base(scene: &Scene, spawn: [f32; 3]) -> Result<Self, String> {
+    fn new_base(scene: &Scene, spawn: [f32; 3], initialize_globals: bool) -> Result<Self, String> {
         scene.world_transforms()?;
-        let localization = scene
-            .localization_catalog
-            .as_deref()
-            .map(crate::LocalizationCatalog::decode)
-            .transpose()?;
+        let localization = if initialize_globals {
+            scene
+                .localization_catalog
+                .as_deref()
+                .map(crate::LocalizationCatalog::decode)
+                .transpose()?
+        } else {
+            None
+        };
         let locale = localization
             .as_ref()
             .map(|catalog| catalog.fallback_locale().to_string());
@@ -855,32 +859,42 @@ impl PlaySession {
             graph: None,
             graph_definition: None,
             behaviors: None,
-            ui: scene
-                .visual_ui
-                .as_deref()
-                .map(crate::UiDocument::decode)
-                .transpose()?
-                .map(|document| document.tree())
-                .transpose()?,
+            ui: if initialize_globals {
+                scene
+                    .visual_ui
+                    .as_deref()
+                    .map(crate::UiDocument::decode)
+                    .transpose()?
+                    .map(|document| document.tree())
+                    .transpose()?
+            } else {
+                None
+            },
             localization,
             locale,
             ui_events: VecDeque::new(),
             pending_ui_clicks: VecDeque::new(),
             graph_signals: Vec::new(),
             audio_interactions: Vec::new(),
-            scene_cinematic: scene
-                .cinematic_timeline
-                .as_deref()
-                .map(crate::CinematicTimeline::decode)
-                .transpose()?
-                .map(Arc::new),
+            scene_cinematic: if initialize_globals {
+                scene
+                    .cinematic_timeline
+                    .as_deref()
+                    .map(crate::CinematicTimeline::decode)
+                    .transpose()?
+                    .map(Arc::new)
+            } else {
+                None
+            },
             cinematic: None,
         };
         session.localize_ui()?;
         scene.validate_mesh_ray_colliders()?;
         session.set_mesh_colliders(&scene.mesh_ray_colliders)?;
-        if let Some(text) = &scene.visual_graph {
-            session.attach_graph(&Graph::decode(text)?)?;
+        if initialize_globals {
+            if let Some(text) = &scene.visual_graph {
+                session.attach_graph(&Graph::decode(text)?)?;
+            }
         }
         Ok(session)
     }
@@ -890,7 +904,16 @@ impl PlaySession {
         spawn: [f32; 3],
         boxes: &[BoxCollider],
     ) -> Result<Self, String> {
-        let mut session = Self::new_base(scene, spawn)?;
+        Self::new_with_colliders_inner(scene, spawn, boxes, true)
+    }
+
+    fn new_with_colliders_inner(
+        scene: &Scene,
+        spawn: [f32; 3],
+        boxes: &[BoxCollider],
+        initialize_globals: bool,
+    ) -> Result<Self, String> {
+        let mut session = Self::new_base(scene, spawn, initialize_globals)?;
         let mut world = CollisionWorld::default();
         let mut static_boxes = Vec::new();
         let mut dynamics = BoxDynamics::default();
@@ -1117,14 +1140,12 @@ impl PlaySession {
         Ok(())
     }
 
-    /// Validate the initial streamed gameplay subset. Static geometry, terrain,
-    /// box triggers and mesh ray colliders are supported. Stateful systems need
-    /// explicit per-cell lifecycle handling before they can be enabled.
+    /// Validate the streamed gameplay subset. Global UI, localization and graphs
+    /// may persist across cells. Object-specific graph operations and other
+    /// stateful cell systems require a separate lifecycle.
     pub fn validate_streamed_static_scene(scene: &Scene) -> Result<(), String> {
         if scene.box_colliders.iter().any(|c| c.body.is_some())
             || !scene.box_distance_limits.is_empty()
-            || scene.visual_graph.is_some()
-            || scene.visual_ui.is_some()
             || scene.cinematic_timeline.is_some()
             || scene.scene_camera.is_some()
             || scene.vegetation_profile.is_some()
@@ -1134,7 +1155,24 @@ impl PlaySession {
             || !scene.audio_zones.is_empty()
             || !scene.particle_emitters.is_empty()
         {
-            return Err("Streamed static gameplay does not yet support dynamic bodies, graphs, UI, cinematics, scene cameras, vegetation, audio or particles".into());
+            return Err("Streamed gameplay does not yet support dynamic bodies, cinematics, scene cameras, vegetation, audio or particles".into());
+        }
+        if let Some(text) = &scene.visual_graph {
+            let graph = Graph::decode(text)?;
+            if graph.nodes.iter().any(|node| {
+                matches!(
+                    node.kind,
+                    crate::NodeKind::SetVisible(_)
+                        | crate::NodeKind::InteractObject(_)
+                        | crate::NodeKind::PlaySceneCinematic
+                        | crate::NodeKind::CinematicMarker
+                        | crate::NodeKind::NamedCinematicMarker(_)
+                )
+            }) {
+                return Err(
+                    "Streamed graphs cannot reference cell objects or cinematics yet".into(),
+                );
+            }
         }
         Ok(())
     }
@@ -1145,15 +1183,35 @@ impl PlaySession {
     pub fn replace_streamed_static_scene(&mut self, scene: &Scene) -> Result<(), String> {
         Self::validate_streamed_static_scene(&self.scene)?;
         Self::validate_streamed_static_scene(scene)?;
-        if self.dynamics.is_some()
-            || self.graph.is_some()
-            || self.behaviors.is_some()
-            || self.cinematic.is_some()
+        if self.scene.visual_graph != scene.visual_graph
+            || self.scene.visual_ui != scene.visual_ui
+            || self.scene.localization_catalog != scene.localization_catalog
         {
+            return Err(
+                "Global graph, UI and localization must remain unchanged during streaming".into(),
+            );
+        }
+        let authored_graph = scene
+            .visual_graph
+            .as_deref()
+            .map(Graph::decode)
+            .transpose()?
+            .map(|g| g.encode())
+            .transpose()?;
+        if self.graph_definition != authored_graph {
+            return Err("The active graph differs from the streamed world graph".into());
+        }
+        if self.dynamics.is_some() || self.behaviors.is_some() || self.cinematic.is_some() {
             return Err("Session contains stateful systems unsupported by static streaming".into());
         }
-        let candidate =
-            Self::new_with_colliders(scene, self.character.position, &scene.box_colliders)?;
+        // Global graph, UI and locale already belong to this session. Avoid
+        // restarting them while rebuilding the resident collision indexes.
+        let candidate = Self::new_with_colliders_inner(
+            scene,
+            self.character.position,
+            &scene.box_colliders,
+            false,
+        )?;
         let world = candidate
             .colliders
             .as_ref()
@@ -1170,6 +1228,9 @@ impl PlaySession {
             &mut events,
         )?;
         self.scene = candidate.scene;
+        if let Some(intensity) = self.graph_state().and_then(GraphState::sun_intensity) {
+            self.scene.lighting.intensity = intensity;
+        }
         self.terrain = candidate.terrain;
         self.colliders = candidate.colliders;
         self.box_objects = candidate.box_objects;
@@ -1182,7 +1243,6 @@ impl PlaySession {
         Ok(())
     }
 
-    /// The simulation snapshot, including the current positions of dynamic boxes.
     /// Wave time advances with successful simulation ticks and survives pauses.
     pub fn water_seconds(&self) -> f64 {
         self.water_ticks as f64 / 60.

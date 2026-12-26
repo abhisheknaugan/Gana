@@ -27,7 +27,8 @@ cargo run -p gana_player -- --world path/to/world --world-check --observer 0 0 -
 cargo run -p gana_player -- --world path/to/world --world-play --headless-ticks 120</code></pre>
 <p>Gameplay uses the authored player start and the normal movement controls. It streams static meshes, terrain and box collision, including triggers and mesh ray queries. Simulation waits while cells load. A nearby-cell check stops play if required collision data cannot fit within the residency limit. The current local coordinate range is 100 km from the origin.</p>
 <p>Re-export older world directories before gameplay. Catalog version 2 includes box collider extents in the streaming bounds. Older catalogs remain readable for inspection when their bounds cover their cells.</p>
-<p>Dynamic bodies, graphs, UI, cinematics, scene cameras, vegetation, audio and particles are rejected in this mode until their cell lifecycle is integrated. Export Player still produces a scene package. Full streamed gameplay and large-world release validation remain open under V1-11 and V1-23.</p>
+<p>Global UI, localization and graphs can run across cell changes. Graphs can handle UI clicks, change locale and sun intensity, and emit signals. Object-specific graph references and cinematic actions are rejected. The active graph, UI input and locale survive collision snapshot replacement.</p>
+<p>Dynamic bodies, cinematics, scene cameras, vegetation, audio and particles are rejected in this mode until their cell lifecycle is integrated. Export Player still produces a scene package. Full streamed gameplay and large-world release validation remain open under V1-11 and V1-23.</p>
 <p>The Windows rendering fixture can be run on an interactive OpenGL machine</p>
 <pre><code>cargo test -p gana_player --test world world_preview_gpu_smoke -- --ignored</code></pre>
 <p>The fixture checks that streamed geometry reaches the framebuffer.</p>

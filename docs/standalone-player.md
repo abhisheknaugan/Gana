@@ -83,8 +83,13 @@ Re-export older world directories before gameplay. Catalog version 2 includes
 box collider extents in the streaming bounds. Older catalogs remain readable
 for inspection when their bounds cover their cells.
 
-Dynamic bodies, graphs, UI, cinematics, scene cameras, vegetation, audio and
-particles are rejected in this mode until their cell lifecycle is integrated.
+Global UI, localization and graphs can run across cell changes. Graphs can
+handle UI clicks, change locale and sun intensity, and emit signals. Object-specific
+graph references and cinematic actions are rejected. The active graph, UI input
+and locale survive collision snapshot replacement.
+
+Dynamic bodies, cinematics, scene cameras, vegetation, audio and particles are
+rejected in this mode until their cell lifecycle is integrated.
 Export Player still produces a scene package. Full streamed gameplay and
 large-world release validation remain open under V1-11 and V1-23.
 

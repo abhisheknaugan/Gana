@@ -4695,6 +4695,21 @@
             "status": "done",
             "evidence": "crates/gana_player/tests/world.rs#streamed_static_snapshot_rebuild_benchmark"
           },
+          {
+            "name": "Render streamed gameplay UI on Windows",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_gameplay_gpu_smoke"
+          },
+          {
+            "name": "Reject graph operations on unloaded objects and cinematics",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_graph_rejects_cell_object_and_cinematic_operations"
+          },
+          {
+            "name": "Retain global graph, UI and locale across cell changes",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_global_graph_ui_and_locale_survive_cell_replacement"
+          },
             {
               "name": "Stream shared cells around multiple observers",
               "status": "done",
