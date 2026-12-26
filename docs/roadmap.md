@@ -12,6 +12,8 @@ The runtime and Windows viewport now share perspective camera math. Ordered
 world inputs can be built from that camera, and invalid material frames are
 rejected before terrain preparation. Full editor and standalone renderer
 parity remains open.
+Runtime follow and cinematic poses can now construct render cameras. Camera
+projection and picking support origin shifts and double-precision world positions.
 
 Scene size inspection accepts bundles and emits JSON with optional inline size
 budgets. Cached world loads check cancellation during manifest reads and before

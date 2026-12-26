@@ -163,6 +163,14 @@ impl Camera {
         )
     }
     pub fn ray(self, x: f32, y: f32, width: f32, height: f32) -> V3 {
+        if width >= 1. && height >= 1. && width.fract() == 0. && height.fract() == 0. {
+            if let Ok(camera) = self.render_camera([width as u32, height as u32]) {
+                let ndc = [2. * x / width - 1., 1. - 2. * y / height];
+                if let Some(direction) = camera.ray_at_ndc(ndc) {
+                    return V3::from(direction);
+                }
+            }
+        }
         let (r, u, f) = self.basis();
         let t = self.tangent();
         let nx = 2. * x / width.max(1.) - 1.;

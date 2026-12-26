@@ -35,6 +35,145 @@ mod tests {
     use super::*;
 
     #[test]
+    fn play_session_rebase_preserves_authored_camera_projection() {
+        let scene = gana_core::Scene {
+            scene_camera: Some(gana_core::SceneCamera {
+                position: [5000., 3., 0.],
+                yaw: 0.,
+                pitch: 0.,
+            }),
+            ..Default::default()
+        };
+        let mut session = crate::PlaySession::new(&scene, [5000., 0., 0.]).unwrap();
+        let mut origin = gana_core::WorldOrigin::new(1024., 2048.).unwrap();
+        let pose = session.scene_camera_pose().unwrap().unwrap();
+        let camera = RenderCamera::from_pose(pose, 1., [1280, 720], [0.1, 100.]).unwrap();
+        let point = [5001., 4., 10.];
+        let expected = camera.project_to_ndc(point).unwrap();
+        let shift = session.rebase_at_character(&mut origin).unwrap().unwrap();
+        let rebased = RenderCamera::from_pose(
+            session.scene_camera_pose().unwrap().unwrap(),
+            1.,
+            [1280, 720],
+            [0.1, 100.],
+        )
+        .unwrap();
+        let actual = rebased
+            .project_to_ndc(std::array::from_fn(|i| point[i] - shift[i]))
+            .unwrap();
+        assert!((actual[0] - expected[0]).abs() < 0.0001);
+        assert!((actual[1] - expected[1]).abs() < 0.0001);
+    }
+
+    #[test]
+    fn picking_segments_end_on_clip_planes_at_viewport_edges() {
+        let camera = camera();
+        for ndc in [[0., 0.], [-1., 1.], [1.5, -2.]] {
+            let segment = camera.ray_segment_at_ndc(ndc).unwrap();
+            for (point, z) in segment.into_iter().zip([-1., 1.]) {
+                let clip = transform(camera.view_projection(), [point[0], point[1], point[2], 1.]);
+                assert!((clip[0] / clip[3] - ndc[0]).abs() < 0.0001);
+                assert!((clip[1] / clip[3] - ndc[1]).abs() < 0.0001);
+                assert!((clip[2] / clip[3] - z).abs() < 0.0001);
+            }
+        }
+        assert!(camera.ray_segment_at_ndc([f32::INFINITY, 0.]).is_none());
+    }
+
+    #[test]
+    fn runtime_pose_handles_poles_and_rejects_invalid_directions() {
+        for forward in [[0., 0., 1.], [0., 1., 0.], [0., -1., 0.], [2., 0., 0.]] {
+            let pose = crate::CameraPose {
+                position: [1., 2., 3.],
+                forward,
+            };
+            let camera = RenderCamera::from_pose(pose, 1., [800, 600], [0.1, 100.]).unwrap();
+            let ray = camera.ray_at_ndc([0., 0.]).unwrap();
+            assert_eq!(ray, camera.forward());
+        }
+        for forward in [[0.; 3], [f32::NAN, 0., 1.]] {
+            let pose = crate::CameraPose {
+                position: [0.; 3],
+                forward,
+            };
+            assert!(RenderCamera::from_pose(pose, 1., [800, 600], [0.1, 100.]).is_err());
+        }
+    }
+
+    #[test]
+    fn cinematic_pose_preserves_roll_and_degree_fov() {
+        let rotation = gana_core::Rotation::from_xyzw([0., 0., 0.70710677, 0.70710677]).unwrap();
+        let pose = crate::CinematicPose {
+            position: [0.; 3],
+            rotation,
+            vertical_fov: 90.,
+        };
+        let camera = RenderCamera::from_cinematic_pose(pose, [800, 800], [0.1, 100.]).unwrap();
+        let ray = camera.ray_at_ndc([1., 0.]).unwrap();
+        assert!((ray[1] + std::f32::consts::FRAC_1_SQRT_2).abs() < 0.0001);
+        assert!((camera.projection_matrix()[5] - 1.).abs() < 0.0001);
+    }
+
+    #[test]
+    fn world_camera_construction_matches_rebased_local_camera() {
+        let mut origin = gana_core::WorldOrigin::new(1024., 2048.).unwrap();
+        let world = [1_000_000_000.25, 3., -1_000_000_000.5];
+        let delta = origin.rebase_exact(world).unwrap().unwrap();
+        let basis = [[-1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        let from_world =
+            RenderCamera::from_world_position(origin, world, basis, 1., [1280, 720], [0.1, 1000.])
+                .unwrap();
+        let local = origin.to_local(world).unwrap();
+        let direct =
+            RenderCamera::perspective(local, basis, 1., [1280, 720], [0.1, 1000.]).unwrap();
+        assert_eq!(from_world.view_projection(), direct.view_projection());
+        assert!(delta[0].abs() > 1e8);
+        assert!(RenderCamera::from_world_position(
+            origin,
+            [f64::NAN, 0., 0.],
+            basis,
+            1.,
+            [1280, 720],
+            [0.1, 1000.],
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn rebased_camera_preserves_projection_and_rejects_invalid_shifts() {
+        let camera = camera();
+        let delta = [1024., -2048., 4096.];
+        let shifted = camera.shifted_origin(delta).unwrap();
+        let point = [3., 4., 14.];
+        let shifted_point = std::array::from_fn(|i| point[i] - delta[i]);
+        let before = camera.project_to_ndc(point).unwrap();
+        let after = shifted.project_to_ndc(shifted_point).unwrap();
+        assert!((before[0] - after[0]).abs() < 0.0001);
+        assert!((before[1] - after[1]).abs() < 0.0001);
+        assert_eq!(camera.projection_matrix(), shifted.projection_matrix());
+        assert_eq!(
+            camera.ray_at_ndc([0.5, -0.5]),
+            shifted.ray_at_ndc([0.5, -0.5])
+        );
+        assert!(camera.shifted_origin([f32::NAN, 0., 0.]).is_err());
+    }
+
+    #[test]
+    fn ndc_rays_round_trip_visible_and_offscreen_points() {
+        let camera = camera();
+        for ndc in [[0., 0.], [1., -1.], [-2., 1.5]] {
+            let ray = camera.ray_at_ndc(ndc).unwrap();
+            let point = std::array::from_fn(|i| camera.position[i] + ray[i] * 10.);
+            let projected = camera.project_to_ndc(point).unwrap();
+            assert!((projected[0] - ndc[0]).abs() < 0.0001);
+            assert!((projected[1] - ndc[1]).abs() < 0.0001);
+        }
+        assert!(camera.ray_at_ndc([f32::NAN, 0.]).is_none());
+        assert!(camera.project_to_ndc(camera.position).is_none());
+        assert!(camera.project_to_ndc([2., 3., f32::NAN]).is_none());
+    }
+
+    #[test]
     fn camera_drives_terrain_preparation_and_scene_lighting_together() {
         let mut scene = gana_core::Scene::default();
         let field = gana_core::HeightField::flat(9, 9, 1., 0.).unwrap();
@@ -187,7 +326,11 @@ mod tests {
 #[derive(Clone, Copy, Debug)]
 pub struct RenderCamera {
     position: [f32; 3],
+    right: [f32; 3],
+    up: [f32; 3],
     forward: [f32; 3],
+    near: f32,
+    far: f32,
     viewport: [u32; 2],
     vertical_fov: f32,
     projection: [f32; 16],
@@ -196,6 +339,86 @@ pub struct RenderCamera {
 }
 
 impl RenderCamera {
+    /// Build a level-horizon camera from a runtime follow or authored pose.
+    /// The lens FOV is in radians. At the poles the right axis is fixed.
+    pub fn from_pose(
+        pose: crate::CameraPose,
+        vertical_fov: f32,
+        viewport: [u32; 2],
+        clip: [f32; 2],
+    ) -> Result<Self, String> {
+        let normalize = |v: [f32; 3]| -> Result<[f32; 3], String> {
+            let length = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            if !length.is_finite() || length <= 1e-6 {
+                return Err("Invalid camera pose direction".into());
+            }
+            Ok(v.map(|x| x / length))
+        };
+        let forward = normalize(pose.forward)?;
+        let horizontal = forward[0].hypot(forward[2]);
+        let right = if horizontal > 1e-6 {
+            [-forward[2] / horizontal, 0., forward[0] / horizontal]
+        } else {
+            normalize([
+                -1. + forward[0] * forward[0],
+                forward[0] * forward[1],
+                forward[0] * forward[2],
+            ])?
+        };
+        let up = [
+            right[1] * forward[2] - right[2] * forward[1],
+            right[2] * forward[0] - right[0] * forward[2],
+            right[0] * forward[1] - right[1] * forward[0],
+        ];
+        Self::perspective(
+            pose.position,
+            [right, up, forward],
+            vertical_fov,
+            viewport,
+            clip,
+        )
+    }
+
+    /// Preserve the full cinematic rotation, including roll. Cinematic FOV
+    /// is authored in degrees.
+    pub fn from_cinematic_pose(
+        pose: crate::CinematicPose,
+        viewport: [u32; 2],
+        clip: [f32; 2],
+    ) -> Result<Self, String> {
+        let basis = [
+            pose.rotation.rotate_vector([-1., 0., 0.]),
+            pose.rotation.rotate_vector([0., 1., 0.]),
+            pose.rotation.rotate_vector([0., 0., 1.]),
+        ];
+        Self::perspective(
+            pose.position,
+            basis,
+            pose.vertical_fov.to_radians(),
+            viewport,
+            clip,
+        )
+    }
+
+    /// Construct a camera from a double-precision world position in the
+    /// supplied origin's current local frame.
+    pub fn from_world_position(
+        origin: gana_core::WorldOrigin,
+        position: [f64; 3],
+        basis: [[f32; 3]; 3],
+        vertical_fov: f32,
+        viewport: [u32; 2],
+        clip: [f32; 2],
+    ) -> Result<Self, String> {
+        Self::perspective(
+            origin.to_local(position)?,
+            basis,
+            vertical_fov,
+            viewport,
+            clip,
+        )
+    }
+
     /// The basis must be orthonormal, with right cross forward pointing up.
     /// FOV is in radians and clip depth follows OpenGL's -1 to 1 convention.
     pub fn perspective(
@@ -277,7 +500,11 @@ impl RenderCamera {
         }
         Ok(Self {
             position,
+            right,
+            up,
             forward,
+            near,
+            far,
             viewport,
             vertical_fov,
             projection,
@@ -300,6 +527,71 @@ impl RenderCamera {
     }
     pub fn viewport(self) -> [u32; 2] {
         self.viewport
+    }
+
+    /// Move this camera into a rebased local frame. The caller must apply the
+    /// same delta to scene geometry and lights before rendering the next frame.
+    pub fn shifted_origin(self, delta: [f32; 3]) -> Result<Self, String> {
+        let position = crate::spatial_origin::shifted_position(self.position, delta)?;
+        Self::perspective(
+            position,
+            [self.right, self.up, self.forward],
+            self.vertical_fov,
+            self.viewport,
+            [self.near, self.far],
+        )
+    }
+
+    /// Return a world-space unit ray for OpenGL normalized device coordinates.
+    /// Coordinates outside the viewport are allowed for drag operations.
+    pub fn ray_at_ndc(self, ndc: [f32; 2]) -> Option<[f32; 3]> {
+        if !ndc.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let x = ndc[0] / self.projection[0];
+        let y = ndc[1] / self.projection[5];
+        let direction: [f32; 3] =
+            std::array::from_fn(|i| self.forward[i] + self.right[i] * x + self.up[i] * y);
+        let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if !length.is_finite() || length <= 0. {
+            return None;
+        }
+        Some(direction.map(|v| v / length))
+    }
+
+    /// Return the visible portion of a picking ray, clipped to the camera's
+    /// near and far planes. The endpoints are in the camera's local world frame.
+    pub fn ray_segment_at_ndc(self, ndc: [f32; 2]) -> Option<[[f32; 3]; 2]> {
+        let direction = self.ray_at_ndc(ndc)?;
+        let depth: f32 = (0..3).map(|i| direction[i] * self.forward[i]).sum();
+        if !depth.is_finite() || depth <= 0. {
+            return None;
+        }
+        let points = [self.near, self.far].map(|plane| {
+            let distance = plane / depth;
+            std::array::from_fn(|i| self.position[i] + direction[i] * distance)
+        });
+        points
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite())
+            .then_some(points)
+    }
+
+    /// Project a world point to NDC. Points before the near plane are rejected.
+    /// X and Y may lie outside the viewport.
+    pub fn project_to_ndc(self, point: [f32; 3]) -> Option<[f32; 2]> {
+        let delta: [f32; 3] = std::array::from_fn(|i| point[i] - self.position[i]);
+        let dot = |basis: [f32; 3]| (0..3).map(|i| delta[i] * basis[i]).sum::<f32>();
+        let depth = dot(self.forward);
+        if !depth.is_finite() || depth < self.near {
+            return None;
+        }
+        let ndc = [
+            dot(self.right) * self.projection[0] / depth,
+            dot(self.up) * self.projection[5] / depth,
+        ];
+        ndc.iter().all(|v| v.is_finite()).then_some(ndc)
     }
 
     pub fn material_frame(

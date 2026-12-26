@@ -1411,6 +1411,41 @@
         "name": "Rasterized preview",
         "checks": [
           {
+            "name": "Clip picking segments to camera planes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_camera.rs#picking_segments_end_on_clip_planes_at_viewport_edges"
+          },
+          {
+            "name": "Verify authored camera projection after play-session rebasing",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_camera.rs#play_session_rebase_preserves_authored_camera_projection"
+          },
+          {
+            "name": "Round trip camera picking rays and projected points",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_camera.rs#ndc_rays_round_trip_visible_and_offscreen_points"
+          },
+          {
+            "name": "Preserve camera projection across local origin shifts",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_camera.rs#rebased_camera_preserves_projection_and_rejects_invalid_shifts"
+          },
+          {
+            "name": "Build render cameras from world positions",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_camera.rs#world_camera_construction_matches_rebased_local_camera"
+          },
+          {
+            "name": "Build render cameras from runtime follow poses",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_camera.rs#runtime_pose_handles_poles_and_rejects_invalid_directions"
+          },
+          {
+            "name": "Preserve cinematic camera roll and FOV",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_camera.rs#cinematic_pose_preserves_roll_and_degree_fov"
+          },
+          {
             "name": "Verify shared camera projection against editor picking with roll",
             "status": "done",
             "evidence": "crates/gana_editor/src/math.rs#shared_projection_matches_editor_projection_and_picking_with_roll"

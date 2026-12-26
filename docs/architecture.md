@@ -13,6 +13,10 @@ The camera can also select scene lights using its frustum, with a caller-owned
 selector retaining light selection history between frames.
 This shared camera contract supports renderer convergence. The editor and
 standalone rendering paths still have separate presentation code.
+The camera also converts runtime follow poses and cinematic rotations into
+render inputs, supports world-origin shifts, and projects points and picking
+rays using the same lens. World positions can be converted through a
+`WorldOrigin` before building the local camera.
 
 ## System boundaries
 

@@ -3,6 +3,7 @@
 The existing viewport uses the runtime perspective projection and view matrix.
 Editor picking is checked against the shared projection at different aspect
 ratios and camera roll angles. This does not change the editor layout or controls.
+Viewport picking rays use the shared camera lens for integer viewport sizes.
 
 Linked prefabs preserve audio emitters and reverb zones. Sync keeps local
 component overrides, while Revert prefab overrides restores the source settings.
