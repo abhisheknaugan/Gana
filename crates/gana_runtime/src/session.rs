@@ -47,6 +47,7 @@ pub struct PlaySession {
     vegetation: Option<crate::SceneVegetation>,
     mesh_collision: crate::MeshCollision,
     graph: Option<(Program, GraphState)>,
+    graph_definition: Option<String>,
     behaviors: Option<crate::SceneBehaviorRuntime>,
     ui: Option<crate::UiTree>,
     localization: Option<crate::LocalizationCatalog>,
@@ -57,6 +58,204 @@ pub struct PlaySession {
     audio_interactions: Vec<u64>,
     scene_cinematic: Option<Arc<crate::CinematicTimeline>>,
     cinematic: Option<SessionCinematic>,
+}
+
+impl PlaySession {
+    /// Save player, graph, behavior and world-overlay state in one slot.
+    /// Dynamic rigid bodies and active cinematics are not yet supported.
+    pub fn save_game_checkpoint(
+        &self,
+        store: &crate::SaveStore,
+        slot: &str,
+        world_id: u128,
+        changes: &crate::WorldChanges,
+        catalog: &gana_core::WorldCellCatalog,
+    ) -> Result<(), String> {
+        if self.dynamics.is_some() || self.cinematic.is_some() {
+            return Err("Dynamic bodies and active cinematics cannot be checkpointed".into());
+        }
+        self.scene.lighting.validate()?;
+        if !self.character.position.iter().all(|v| v.is_finite())
+            || !self.character.vertical_velocity.is_finite()
+            || self.view_yaw.is_some_and(|v| !v.is_finite())
+            || !self.view_pitch.is_finite()
+            || self.view_pitch.abs() > std::f32::consts::FRAC_PI_2
+        {
+            return Err("Invalid player state".into());
+        }
+        let game = crate::save_game::encode_game_payload(
+            world_id,
+            changes,
+            catalog,
+            self.behaviors.as_ref(),
+        )?;
+        let graph = self
+            .graph
+            .as_ref()
+            .map(|(_, state)| state.encode_runtime_state())
+            .transpose()?
+            .unwrap_or_default();
+        let [x, y, z] = self.character.position;
+        let yaw = self
+            .view_yaw
+            .map_or_else(|| "-".into(), |v| format!("{:08x}", v.to_bits()));
+        let mut payload = format!(
+            "gana-play-checkpoint 1\nplayer {:08x} {:08x} {:08x} {:08x} {} {} {:08x} {:08x} {} {}\n",
+            x.to_bits(), y.to_bits(), z.to_bits(), self.character.vertical_velocity.to_bits(),
+            u8::from(self.character.grounded), yaw, self.view_pitch.to_bits(),
+            self.scene.lighting.intensity.to_bits(), self.clock.tick(), self.water_ticks
+        );
+        use std::fmt::Write as _;
+        for (label, data) in [
+            ("game", game.as_str()),
+            (
+                "graph-definition",
+                self.graph_definition.as_deref().unwrap_or(""),
+            ),
+            ("graph-state", graph.as_str()),
+            ("locale", self.locale.as_deref().unwrap_or("")),
+        ] {
+            writeln!(&mut payload, "{label} {}", data.len()).map_err(|e| e.to_string())?;
+            payload.push_str(data);
+        }
+        store.save(slot, payload.as_bytes())
+    }
+
+    /// Restore supported state at a frame boundary. Returned world changes
+    /// must be applied to their cells by the caller.
+    pub fn load_game_checkpoint(
+        &mut self,
+        store: &crate::SaveStore,
+        slot: &str,
+        world_id: u128,
+        recovery: crate::SaveRecovery,
+        catalog: &gana_core::WorldCellCatalog,
+        migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
+    ) -> Result<crate::LoadedGameSession, String> {
+        if self.dynamics.is_some() || self.cinematic.is_some() {
+            return Err("Dynamic bodies and active cinematics cannot be restored".into());
+        }
+        let loaded = store.load_migrated(slot, recovery, migrate)?;
+        let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
+        let body = text
+            .strip_prefix("gana-play-checkpoint 1\n")
+            .ok_or("Invalid play checkpoint")?;
+        let (player, mut rest) = body
+            .split_once('\n')
+            .ok_or("Incomplete player checkpoint")?;
+        let fields: Vec<_> = player.split_whitespace().collect();
+        let ["player", x, y, z, velocity, grounded, yaw, pitch, sun, tick, water] =
+            fields.as_slice()
+        else {
+            return Err("Invalid player checkpoint".into());
+        };
+        fn float(bits: &str) -> Result<f32, String> {
+            if bits.len() != 8 || !bits.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("Invalid checkpoint number".into());
+            }
+            let value = f32::from_bits(
+                u32::from_str_radix(bits, 16).map_err(|_| "Invalid checkpoint number")?,
+            );
+            if !value.is_finite() {
+                return Err("Invalid checkpoint number".into());
+            }
+            Ok(value)
+        }
+        let position = [float(x)?, float(y)?, float(z)?];
+        let velocity = float(velocity)?;
+        let grounded = match *grounded {
+            "0" => false,
+            "1" => true,
+            _ => return Err("Invalid grounded state".into()),
+        };
+        let yaw = if *yaw == "-" { None } else { Some(float(yaw)?) };
+        let pitch = float(pitch)?;
+        if pitch.abs() > std::f32::consts::FRAC_PI_2 {
+            return Err("Invalid view pitch".into());
+        }
+        let sun = float(sun)?;
+        let mut lighting = self.scene.lighting;
+        lighting.intensity = sun;
+        lighting.validate()?;
+        let tick = tick.parse::<u64>().map_err(|_| "Invalid clock tick")?;
+        let water = water.parse::<u64>().map_err(|_| "Invalid water tick")?;
+        let game = crate::save_game::session_section(&mut rest, "game")?;
+        let definition = crate::save_game::session_section(&mut rest, "graph-definition")?;
+        let graph = crate::save_game::session_section(&mut rest, "graph-state")?;
+        let locale = crate::save_game::session_section(&mut rest, "locale")?;
+        if !rest.is_empty() || definition != self.graph_definition.as_deref().unwrap_or("") {
+            return Err("Play checkpoint graph configuration differs".into());
+        }
+        let graph_state = match &self.graph {
+            Some(_) => Some(GraphState::decode_runtime_state(
+                graph,
+                &Graph::decode(definition)?,
+            )?),
+            None if graph.is_empty() => None,
+            None => return Err("Unexpected graph state".into()),
+        };
+        let locale = if locale.is_empty() {
+            None
+        } else {
+            if !self
+                .localization
+                .as_ref()
+                .is_some_and(|catalog| catalog.locales().contains(&locale))
+            {
+                return Err("Unknown checkpoint locale".into());
+            }
+            Some(locale.to_owned())
+        };
+        let mut ui = self
+            .scene
+            .visual_ui
+            .as_deref()
+            .map(crate::UiDocument::decode)
+            .transpose()?
+            .map(|doc| doc.tree())
+            .transpose()?;
+        if let (Some(ui), Some(catalog), Some(locale)) = (&mut ui, &self.localization, &locale) {
+            ui.localize(catalog, locale)?;
+        }
+        let (changes, checkpoint) = crate::save_game::decode_game_payload(game, world_id, catalog)?;
+        let mut behaviors = self.behaviors.clone();
+        match (&mut behaviors, checkpoint) {
+            (Some(runtime), Some(checkpoint)) => runtime.restore_checkpoint(checkpoint)?,
+            (None, None) => {}
+            _ => return Err("Play checkpoint behavior configuration differs".into()),
+        }
+        // Commit only after every section has been validated.
+        self.character.position = position;
+        self.character.vertical_velocity = velocity;
+        self.character.grounded = grounded;
+        self.previous = position;
+        self.alpha = 1.;
+        self.view_yaw = yaw;
+        self.view_pitch = pitch;
+        self.clock.restore_tick(tick);
+        self.water_ticks = water;
+        self.scene.lighting = lighting;
+        self.behaviors = behaviors;
+        if let (Some((_, state)), Some(next)) = (&mut self.graph, graph_state) {
+            *state = next;
+        }
+        self.locale = locale;
+        self.ui = ui;
+        self.apply_ui_visibility();
+        self.input.clear();
+        self.trigger_overlaps.clear();
+        self.trigger_events.clear();
+        self.ui_events.clear();
+        self.pending_ui_clicks.clear();
+        self.graph_signals.clear();
+        self.audio_interactions.clear();
+        Ok(crate::LoadedGameSession {
+            source: loaded.source,
+            original_version: loaded.original_version,
+            version: loaded.version,
+            changes,
+        })
+    }
 }
 
 impl PlaySession {
@@ -300,6 +499,7 @@ impl PlaySession {
             )?,
             mesh_collision: crate::MeshCollision::default(),
             graph: None,
+            graph_definition: None,
             behaviors: None,
             ui: scene
                 .visual_ui
@@ -1233,6 +1433,7 @@ impl PlaySession {
 
     /// Compile and start a graph before replacing the active graph.
     pub fn attach_graph(&mut self, graph: &Graph) -> Result<(), String> {
+        let definition = graph.encode()?;
         let program = graph.compile()?;
         graph.validate_scene_objects(&self.scene)?;
         for node in &graph.nodes {
@@ -1286,6 +1487,7 @@ impl PlaySession {
             self.scene.lighting.intensity = intensity;
         }
         self.graph = Some((program, state));
+        self.graph_definition = Some(definition);
         self.graph_signals = signals;
         self.pending_ui_clicks.clear();
         self.apply_ui_visibility();
@@ -4111,6 +4313,222 @@ mod tests {
         invalid.nodes[2].kind = NodeKind::SetVisible(99);
         assert!(play.attach_graph(&invalid).is_err());
         assert!(play.object_visible(42));
+    }
+
+    #[test]
+    fn play_checkpoint_without_graph_and_with_unsupported_bodies() {
+        use gana_core::{BoxBody, BoxCollider, SceneObject, Transform, WorldSceneCells};
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Box".into(),
+                transform: Transform::default(),
+            }],
+            ..Default::default()
+        };
+        let catalog = WorldSceneCells::split(&scene, 10.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let root = std::env::temp_dir().join(format!("gana-play-simple-{}", std::process::id()));
+        let store = crate::SaveStore::new(root.clone(), 1).unwrap();
+        let mut play = PlaySession::new(&scene, [0., 3., 0.]).unwrap();
+        let position = play.character.position;
+        play.save_game_checkpoint(
+            &store,
+            "simple",
+            1,
+            &crate::WorldChanges::default(),
+            &catalog,
+        )
+        .unwrap();
+        play.advance(1. / 60.).unwrap();
+        play.load_game_checkpoint(
+            &store,
+            "simple",
+            1,
+            crate::SaveRecovery::PrimaryOnly,
+            &catalog,
+            |_, b| Ok(b.to_vec()),
+        )
+        .unwrap();
+        assert_eq!(play.character.position, position);
+        let collider = BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        };
+        let dynamic = PlaySession::new_with_colliders(&scene, [3., 3., 0.], &[collider]).unwrap();
+        assert!(dynamic
+            .save_game_checkpoint(
+                &store,
+                "dynamic",
+                1,
+                &crate::WorldChanges::default(),
+                &catalog
+            )
+            .is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn play_checkpoint_restores_player_graph_and_behavior_as_one_unit() {
+        use crate::{
+            BehaviorDocument, BehaviorMachineDocument, BehaviorNode, DataLink, ExecLink, ExecPort,
+            GraphNode, MachineDocumentState, NodeKind, SceneBehaviorDocument, SimulationLodConfig,
+        };
+        use gana_core::{SceneObject, Transform, WorldSceneCells};
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Actor".into(),
+                transform: Transform::default(),
+            }],
+            ..Default::default()
+        };
+        let catalog = WorldSceneCells::split(&scene, 10.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::Tick,
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::TickCount,
+                },
+                GraphNode {
+                    id: 3,
+                    kind: NodeKind::SetNumber(0),
+                },
+            ],
+            exec: vec![ExecLink {
+                from: 1,
+                port: ExecPort::Next,
+                to: 3,
+            }],
+            data: vec![DataLink {
+                from: 2,
+                to: 3,
+                input: 0,
+            }],
+        };
+        let mut behaviors = SceneBehaviorDocument::default();
+        behaviors
+            .set(
+                1,
+                BehaviorMachineDocument::new(
+                    vec![MachineDocumentState {
+                        name: "idle".into(),
+                        behavior: BehaviorDocument::new(vec![BehaviorNode::Action("wait".into())])
+                            .unwrap(),
+                    }],
+                    vec![],
+                    0,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let mut play = PlaySession::new(&scene, [1., 3., 2.]).unwrap();
+        play.attach_graph(&graph).unwrap();
+        play.attach_scene_behaviors(&behaviors, SimulationLodConfig::default(), 16)
+            .unwrap();
+        play.set_view_direction(0.5, 0.2).unwrap();
+        play.advance(2. / 60.).unwrap();
+        let character = play.character.clone();
+        let state = play.graph_state().unwrap().clone();
+        let tick = play.clock.tick();
+        let root =
+            std::env::temp_dir().join(format!("gana-play-checkpoint-{}", std::process::id()));
+        let store = crate::SaveStore::new(root.clone(), 1).unwrap();
+        play.save_game_checkpoint(
+            &store,
+            "slot",
+            42,
+            &crate::WorldChanges::default(),
+            &catalog,
+        )
+        .unwrap();
+        play.advance(2. / 60.).unwrap();
+        let before = play.graph_state().unwrap().clone();
+        assert!(play
+            .load_game_checkpoint(
+                &store,
+                "slot",
+                43,
+                crate::SaveRecovery::PrimaryOnly,
+                &catalog,
+                |_, b| Ok(b.to_vec())
+            )
+            .is_err());
+        assert_eq!(play.graph_state().unwrap(), &before);
+        let (_, bytes) = store.load("slot").unwrap();
+        let malformed = String::from_utf8(bytes).unwrap().replace(
+            "gana-play-checkpoint 1\nplayer ",
+            "gana-play-checkpoint 1\nplayer ffffffff ",
+        );
+        store.save("malformed", malformed.as_bytes()).unwrap();
+        assert!(play
+            .load_game_checkpoint(
+                &store,
+                "malformed",
+                42,
+                crate::SaveRecovery::PrimaryOnly,
+                &catalog,
+                |_, b| Ok(b.to_vec())
+            )
+            .is_err());
+        assert_eq!(play.graph_state().unwrap(), &before);
+        let mut different = graph.clone();
+        different.nodes[1].kind = NodeKind::Number(4.);
+        play.attach_graph(&different).unwrap();
+        assert!(play
+            .load_game_checkpoint(
+                &store,
+                "slot",
+                42,
+                crate::SaveRecovery::PrimaryOnly,
+                &catalog,
+                |_, b| Ok(b.to_vec())
+            )
+            .is_err());
+        play.attach_graph(&graph).unwrap();
+        let loaded = play
+            .load_game_checkpoint(
+                &store,
+                "slot",
+                42,
+                crate::SaveRecovery::PrimaryOnly,
+                &catalog,
+                |_, b| Ok(b.to_vec()),
+            )
+            .unwrap();
+        assert_eq!(loaded.source, crate::SaveSource::Primary);
+        assert_eq!(play.character, character);
+        assert_eq!(play.graph_state().unwrap(), &state);
+        assert_eq!(play.clock.tick(), tick);
+        assert_eq!(play.view_yaw, Some(0.5));
+        assert_eq!(
+            play.scene_behaviors()
+                .unwrap()
+                .mailbox()
+                .pending_actions()
+                .count(),
+            1
+        );
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.clock.tick(), tick + 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

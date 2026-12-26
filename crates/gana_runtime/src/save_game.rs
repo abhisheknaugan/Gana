@@ -212,6 +212,84 @@ pub struct LoadedWorldChanges {
     pub changes: crate::WorldChanges,
 }
 
+/// A validated world overlay and restored scene behavior state.
+pub struct LoadedGameSession {
+    pub source: SaveSource,
+    pub original_version: u32,
+    pub version: u32,
+    pub changes: crate::WorldChanges,
+}
+
+pub(crate) fn session_section<'a>(rest: &mut &'a str, label: &str) -> Result<&'a str, String> {
+    let (line, tail) = rest.split_once('\n').ok_or("Incomplete game session")?;
+    let length: usize = line
+        .strip_prefix(label)
+        .and_then(|s| s.strip_prefix(' '))
+        .ok_or("Invalid game session section")?
+        .parse()
+        .map_err(|_| "Invalid session length")?;
+    if !tail.is_char_boundary(length) {
+        return Err("Invalid session length".into());
+    }
+    let (data, tail) = tail.split_at(length);
+    *rest = tail;
+    Ok(data)
+}
+
+pub(crate) fn encode_game_payload(
+    world_id: u128,
+    changes: &crate::WorldChanges,
+    catalog: &gana_core::WorldCellCatalog,
+    behavior: Option<&crate::SceneBehaviorRuntime>,
+) -> Result<String, String> {
+    if world_id == 0 {
+        return Err("World identity must be nonzero".into());
+    }
+    changes.validate_catalog(catalog)?;
+    let changes = changes.encode()?;
+    let behavior = behavior
+        .map(|b| b.encode_checkpoint())
+        .transpose()?
+        .unwrap_or_default();
+    let mut payload = format!("gana-game-session 1\nworld {world_id:032x}\n");
+    use std::fmt::Write as _;
+    for (label, section) in [("world-changes", changes), ("behavior", behavior)] {
+        writeln!(&mut payload, "{label} {}", section.len()).map_err(|e| e.to_string())?;
+        payload.push_str(&section);
+        if payload.len() > MAX_BYTES {
+            return Err("Game session exceeds save size limit".into());
+        }
+    }
+    Ok(payload)
+}
+
+pub(crate) fn decode_game_payload<'a>(
+    text: &'a str,
+    world_id: u128,
+    catalog: &gana_core::WorldCellCatalog,
+) -> Result<(crate::WorldChanges, Option<&'a str>), String> {
+    if world_id == 0 || text.len() > MAX_BYTES {
+        return Err("Invalid world identity or game session size".into());
+    }
+    let body = text
+        .strip_prefix("gana-game-session 1\nworld ")
+        .ok_or("Invalid game session")?;
+    let (identity, mut rest) = body.split_once('\n').ok_or("Invalid world identity")?;
+    if identity.len() != 32
+        || !identity.bytes().all(|b| b.is_ascii_hexdigit())
+        || u128::from_str_radix(identity, 16).map_err(|_| "Invalid world identity")? != world_id
+    {
+        return Err("Game session belongs to a different world".into());
+    }
+    let changes = crate::WorldChanges::decode(session_section(&mut rest, "world-changes")?)?;
+    let checkpoint = session_section(&mut rest, "behavior")?;
+    if !rest.is_empty() {
+        return Err("Unexpected game session data".into());
+    }
+    changes.validate_catalog(catalog)?;
+    Ok((changes, (!checkpoint.is_empty()).then_some(checkpoint)))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveSlotState {
     Missing,
@@ -383,6 +461,46 @@ impl SaveStore {
         let changes = crate::WorldChanges::decode(overlay)?;
         changes.validate_catalog(catalog)?;
         Ok(LoadedWorldChanges {
+            source: loaded.source,
+            original_version: loaded.original_version,
+            version: loaded.version,
+            changes,
+        })
+    }
+
+    /// Save world changes and scene behavior progress as one atomic slot.
+    pub fn save_game_session(
+        &self,
+        slot: &str,
+        world_id: u128,
+        changes: &crate::WorldChanges,
+        catalog: &gana_core::WorldCellCatalog,
+        behavior: &crate::SceneBehaviorRuntime,
+    ) -> Result<(), String> {
+        let payload = encode_game_payload(world_id, changes, catalog, Some(behavior))?;
+        self.save(slot, payload.as_bytes())
+    }
+
+    /// Validate the world and restore behavior atomically. The caller applies
+    /// returned changes to cells and restores other gameplay systems separately.
+    pub fn load_game_session(
+        &self,
+        slot: &str,
+        world_id: u128,
+        recovery: SaveRecovery,
+        catalog: &gana_core::WorldCellCatalog,
+        behavior: &mut crate::SceneBehaviorRuntime,
+        migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
+    ) -> Result<LoadedGameSession, String> {
+        if world_id == 0 {
+            return Err("World identity must be nonzero".into());
+        }
+        let loaded = self.load_migrated(slot, recovery, migrate)?;
+        let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
+        let (changes, checkpoint) = decode_game_payload(text, world_id, catalog)?;
+        let checkpoint = checkpoint.ok_or("Game session has no behavior checkpoint")?;
+        behavior.restore_checkpoint(checkpoint)?;
+        Ok(LoadedGameSession {
             source: loaded.source,
             original_version: loaded.original_version,
             version: loaded.version,
@@ -723,6 +841,108 @@ mod tests {
         assert_eq!(primary.len(), 64);
         assert_eq!(backup.len(), 64);
         assert_ne!(primary, backup);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn game_session_recovers_world_and_resumes_behavior_without_partial_restore() {
+        use crate::{
+            BehaviorDocument, BehaviorMachineDocument, BehaviorNode, BehaviorStatus,
+            EntityBehaviorContext, MachineDocumentState, SceneBehaviorDocument,
+            SceneBehaviorRuntime, SimulationLodConfig, TimedBehaviorActions,
+        };
+        use gana_core::{Scene, SceneObject, Transform, WorldSceneCells};
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Actor".into(),
+                transform: Transform::default(),
+            }],
+            ..Default::default()
+        };
+        let catalog = WorldSceneCells::split(&scene, 10.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let mut document = SceneBehaviorDocument::default();
+        document
+            .set(
+                1,
+                BehaviorMachineDocument::new(
+                    vec![MachineDocumentState {
+                        name: "idle".into(),
+                        behavior: BehaviorDocument::new(vec![BehaviorNode::Action("wait".into())])
+                            .unwrap(),
+                    }],
+                    vec![],
+                    0,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let mut runtime =
+            SceneBehaviorRuntime::new(&document, &scene, SimulationLodConfig::default(), 0.25, 16)
+                .unwrap();
+        let mut timed = TimedBehaviorActions::default();
+        timed.set_duration("wait", 1.).unwrap();
+        runtime.set_timed_actions(Some(timed));
+        for _ in 0..3 {
+            runtime.tick(&scene, [0., 0.], None).unwrap();
+        }
+        let mut changes = crate::WorldChanges::default();
+        changes
+            .set_transform(
+                &catalog,
+                gana_core::CellCoord { x: 0, z: 0 },
+                &scene,
+                1,
+                Transform {
+                    position: [0., 2., 0.],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let (root, store) = store(1);
+        store
+            .save_game_session("session", 42, &changes, &catalog, &runtime)
+            .unwrap();
+        store
+            .save_game_session("session", 42, &changes, &catalog, &runtime)
+            .unwrap();
+        fs::write(store.path("session").unwrap(), b"corrupt").unwrap();
+        runtime.tick(&scene, [0., 0.], None).unwrap();
+        let before = runtime.encode_checkpoint().unwrap();
+        assert!(store
+            .load_game_session(
+                "session",
+                43,
+                SaveRecovery::AllowBackup,
+                &catalog,
+                &mut runtime,
+                |_, b| Ok(b.to_vec())
+            )
+            .is_err());
+        assert_eq!(runtime.encode_checkpoint().unwrap(), before);
+        let loaded = store
+            .load_game_session(
+                "session",
+                42,
+                SaveRecovery::AllowBackup,
+                &catalog,
+                &mut runtime,
+                |_, b| Ok(b.to_vec()),
+            )
+            .unwrap();
+        assert_eq!(loaded.source, SaveSource::Backup);
+        assert!(loaded.changes == changes);
+        runtime.tick(&scene, [0., 0.], None).unwrap();
+        assert_eq!(
+            runtime.mailbox_mut().action(1, "wait", 0.),
+            BehaviorStatus::Success
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

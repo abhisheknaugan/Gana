@@ -10,8 +10,10 @@ The dashboard percentage is the share of currently listed checks marked verified
 
 Local save slots support serialized writers, previous-version backups, explicit
 recovery, bounded catalog verification and in-memory migrations. Persistent
-world transform overlays can be loaded against a world catalog. Full gameplay
-state persistence and world identity binding remain open. See
+world transform overlays can be loaded against a world catalog and stable world
+identity. Play checkpoints also restore player, graph and behavior state.
+Dynamic bodies, active cinematics and external systems remain outside the
+checkpoint. See
 [local save games](save-games.md).
 
 The Windows editor provides a resizable Content drawer for reusable assets,

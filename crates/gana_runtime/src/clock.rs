@@ -23,6 +23,12 @@ impl StepPlan {
 }
 
 impl FixedClock {
+    /// Restore a committed simulation tick at a frame boundary.
+    pub(crate) fn restore_tick(&mut self, tick: u64) {
+        self.tick = tick;
+        self.accumulator = 0.;
+    }
+
     pub fn new(hz: f64, max_steps: u32) -> Result<Self, String> {
         if !(1. ..=1000.).contains(&hz) || !(1..=1000).contains(&max_steps) {
             return Err("Invalid fixed clock rate or catch-up limit".into());

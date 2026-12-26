@@ -40,8 +40,35 @@ world ID assigned by the application. The save envelope binds the overlay to
 that ID and rejects accidental cross-world loads. Both methods validate cell
 references against the supplied world catalog. Loading does not modify scene cells. Apply the
 overlay through `WorldChanges::apply_to_cell` to validate the source objects
-and transforms. The ID is not authentication. The current format does not
-persist arbitrary gameplay state. Schema migrations receive the entire envelope.
+and transforms. The ID is not authentication. Schema migrations receive the
+entire envelope.
+
+## Play checkpoints
+
+`PlaySession::save_game_checkpoint` stores the player position, velocity,
+grounded state, view, committed clock and water ticks, light intensity,
+localization, visual graph state, scene behavior state and world overlays in
+one slot. The graph definition and behavior configuration must match on load.
+`load_game_checkpoint` validates every section before changing the session
+and returns the world overlay for the caller to apply to its cells.
+Interpolation resumes at the restored position. Input and transient UI,
+trigger and graph events are cleared.
+
+Behavior checkpoint version 2 also stores mailbox conditions and action
+statuses, and elapsed timed actions. Restoring cancels old host actions and
+announces resumed pending actions with fresh generations. Hosts should
+reconcile active actions after a mailbox overflow. External action effects
+remain the host's responsibility. Version 1 checkpoints still load, with
+running timers restarted.
+
+The lower-level `SaveStore::save_game_session` and `load_game_session`
+persist world overlays and scene behaviors without player or graph state.
+Both APIs support the save store's recovery and migration policies.
+
+Dynamic rigid bodies and active cinematics are currently rejected by play
+checkpoints. Particle and audio device state, external gameplay systems,
+network sessions and the world-origin frame are not captured. Restore into
+the same local coordinate frame and coordinate those systems separately.
 
 ## Checksum measurement
 

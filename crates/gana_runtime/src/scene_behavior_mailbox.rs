@@ -1,5 +1,30 @@
 use crate::{BehaviorStatus, EntityBehaviorContext, GraphBehaviorBindings, GraphState};
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt::Write;
+
+pub(crate) fn encode_action_name(name: &str) -> String {
+    let mut encoded = String::new();
+    for byte in name.as_bytes() {
+        write!(&mut encoded, "{byte:02x}").unwrap();
+    }
+    encoded
+}
+
+pub(crate) fn decode_action_name(encoded: &str) -> Result<String, String> {
+    if encoded.is_empty()
+        || encoded.len() > 512
+        || !encoded.len().is_multiple_of(2)
+        || !encoded.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("Invalid behavior name encoding".into());
+    }
+    let bytes = (0..encoded.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&encoded[i..i + 2], 16))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "Invalid behavior name encoding")?;
+    String::from_utf8(bytes).map_err(|_| "Invalid behavior name encoding".into())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BehaviorActionEvent {
@@ -26,6 +51,140 @@ pub struct SceneBehaviorMailbox {
 }
 
 impl SceneBehaviorMailbox {
+    pub(crate) fn entities(&self) -> impl Iterator<Item = u64> + '_ {
+        self.conditions.keys().chain(self.actions.keys()).copied()
+    }
+
+    pub(crate) fn encode_runtime_state(&self) -> String {
+        let mut text = format!("gana-mailbox-state 1\nnext {}\n", self.next_generation);
+        for (&entity, conditions) in &self.conditions {
+            for (name, value) in conditions {
+                writeln!(
+                    &mut text,
+                    "condition {entity} {} {}",
+                    u8::from(*value),
+                    encode_action_name(name)
+                )
+                .unwrap();
+            }
+        }
+        for (&entity, actions) in &self.actions {
+            for (name, action) in actions {
+                let status = match action.status {
+                    None => "running",
+                    Some(BehaviorStatus::Success) => "success",
+                    Some(BehaviorStatus::Failure) => "failure",
+                    Some(BehaviorStatus::Running) => unreachable!(),
+                };
+                writeln!(
+                    &mut text,
+                    "action {entity} {status} {}",
+                    encode_action_name(name)
+                )
+                .unwrap();
+            }
+        }
+        text
+    }
+
+    /// Restore into a candidate mailbox, assigning fresh generations so stale
+    /// asynchronous host completions cannot affect resumed actions.
+    pub(crate) fn restore_runtime_state(&mut self, text: &str) -> Result<(), String> {
+        if text.len() > 32 * 1024 * 1024 {
+            return Err("Mailbox checkpoint is too large".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-mailbox-state 1") {
+            return Err("Unsupported mailbox checkpoint".into());
+        }
+        let saved_next: u64 = lines
+            .next()
+            .and_then(|s| s.strip_prefix("next "))
+            .ok_or("Invalid mailbox generation")?
+            .parse()
+            .map_err(|_| "Invalid mailbox generation")?;
+        if saved_next == 0 {
+            return Err("Invalid mailbox generation".into());
+        }
+        let mut next = Self::new(self.capacity)?;
+        next.next_generation = self.next_generation.max(saved_next);
+        let mut conditions = 0;
+        let mut actions = 0;
+        for line in lines {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let [kind, entity, value, name] = fields.as_slice() else {
+                return Err("Invalid mailbox checkpoint entry".into());
+            };
+            let entity: u64 = entity.parse().map_err(|_| "Invalid mailbox entity")?;
+            let name = decode_action_name(name)?;
+            if !Self::valid(entity, &name) {
+                return Err("Invalid mailbox checkpoint entry".into());
+            }
+            match *kind {
+                "condition" => {
+                    conditions += 1;
+                    let value = match *value {
+                        "0" => false,
+                        "1" => true,
+                        _ => return Err("Invalid mailbox condition".into()),
+                    };
+                    if conditions > next.capacity
+                        || next
+                            .conditions
+                            .entry(entity)
+                            .or_default()
+                            .insert(name, value)
+                            .is_some()
+                    {
+                        return Err("Duplicate or excess mailbox condition".into());
+                    }
+                }
+                "action" => {
+                    actions += 1;
+                    let status = match *value {
+                        "running" => None,
+                        "success" => Some(BehaviorStatus::Success),
+                        "failure" => Some(BehaviorStatus::Failure),
+                        _ => return Err("Invalid mailbox action status".into()),
+                    };
+                    let generation = next.next_generation;
+                    next.next_generation = generation
+                        .checked_add(1)
+                        .ok_or("Mailbox generation exhausted")?;
+                    if actions > next.capacity
+                        || next
+                            .actions
+                            .entry(entity)
+                            .or_default()
+                            .insert(name, ActionInstance { status, generation })
+                            .is_some()
+                    {
+                        return Err("Duplicate or excess mailbox action".into());
+                    }
+                }
+                _ => return Err("Invalid mailbox checkpoint entry".into()),
+            }
+        }
+        // Discard obsolete queued starts, then cancel old host work before
+        // announcing resumed actions. Overflow remains observable to the host.
+        next.dropped = self.dropped;
+        for (entity, name) in self.active_actions() {
+            next.emit(BehaviorActionEvent::Cancelled {
+                entity,
+                name: name.into(),
+            });
+        }
+        let resumed: Vec<_> = next
+            .pending_actions()
+            .map(|(entity, name, _)| (entity, name.to_owned()))
+            .collect();
+        for (entity, name) in resumed {
+            next.emit(BehaviorActionEvent::Started { entity, name });
+        }
+        *self = next;
+        Ok(())
+    }
+
     pub fn new(capacity: usize) -> Result<Self, String> {
         if !(1..=65536).contains(&capacity) {
             return Err("Invalid behavior mailbox capacity".into());
@@ -316,6 +475,37 @@ mod tests {
 mod instance_tests {
     use super::*;
     use crate::EntityBehaviorContext;
+
+    #[test]
+    fn mailbox_checkpoint_restores_status_and_rejects_invalid_records() {
+        let mut mailbox = SceneBehaviorMailbox::new(8).unwrap();
+        mailbox.set_condition(1, "visible", true).unwrap();
+        mailbox.action(1, "walk", 0.);
+        let generation = mailbox.pending_actions().next().unwrap().2;
+        mailbox.action(2, "wait", 0.);
+        mailbox
+            .finish_action(2, "wait", BehaviorStatus::Failure)
+            .unwrap();
+        let saved = mailbox.encode_runtime_state();
+        let invalid = format!("{saved}condition 1 1 {}\n", encode_action_name("visible"));
+        assert!(mailbox.restore_runtime_state(&invalid).is_err());
+        assert_eq!(mailbox.encode_runtime_state(), saved);
+        mailbox.restore_runtime_state(&saved).unwrap();
+        assert!(mailbox.condition(1, "visible"));
+        assert!(mailbox
+            .finish_action_instance(1, "walk", generation, BehaviorStatus::Success)
+            .is_err());
+        assert_eq!(mailbox.action(2, "wait", 0.), BehaviorStatus::Failure);
+        let events: Vec<_> = mailbox.drain_events().collect();
+        assert!(matches!(
+            events.first(),
+            Some(BehaviorActionEvent::Cancelled { entity: 1, .. })
+        ));
+        assert!(matches!(
+            events.last(),
+            Some(BehaviorActionEvent::Started { entity: 1, .. })
+        ));
+    }
 
     #[test]
     fn stale_host_completion_cannot_finish_a_restarted_action() {

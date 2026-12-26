@@ -7532,6 +7532,31 @@
             "evidence": "crates/gana_runtime/src/save_game.rs#world_overlay_round_trip_recovers_and_validates_catalog"
           },
           {
+            "name": "Restore mailbox actions with fresh generations",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_behavior_mailbox.rs#mailbox_checkpoint_restores_status_and_rejects_invalid_records"
+          },
+          {
+            "name": "Resume timed actions and reject invalid checkpoints atomically",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_behavior_checkpoint.rs#timed_checkpoint_resumes_progress_and_rejects_invalid_state_atomically"
+          },
+          {
+            "name": "Recover combined world and behavior sessions",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/save_game.rs#game_session_recovers_world_and_resumes_behavior_without_partial_restore"
+          },
+          {
+            "name": "Validate visual graph checkpoint targets and numbers",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/graph.rs#graph_checkpoint_validates_targets_numbers_and_duplicates"
+          },
+          {
+            "name": "Restore player, graph and behavior from a play checkpoint",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_checkpoint_restores_player_graph_and_behavior_as_one_unit"
+          },
+          {
             "name": "Implement, test and document Save games",
             "status": "todo"
           }

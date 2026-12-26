@@ -9,6 +9,67 @@ pub struct TimedBehaviorActions {
 }
 
 impl TimedBehaviorActions {
+    pub(crate) fn encode_running(&self, mailbox: &SceneBehaviorMailbox) -> String {
+        let mut text = String::from("gana-timed-running 1\n");
+        for (entity, name, generation) in mailbox.pending_actions() {
+            if let Some(elapsed) = self.elapsed.get(&(entity, name.to_owned(), generation)) {
+                writeln!(
+                    &mut text,
+                    "timer {entity} {:016x} {}",
+                    elapsed.to_bits(),
+                    crate::scene_behavior_mailbox::encode_action_name(name)
+                )
+                .unwrap();
+            }
+        }
+        text
+    }
+
+    pub(crate) fn restore_running(
+        &mut self,
+        text: &str,
+        mailbox: &SceneBehaviorMailbox,
+    ) -> Result<(), String> {
+        if text.len() > 32 * 1024 * 1024 {
+            return Err("Timed action checkpoint is too large".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-timed-running 1") {
+            return Err("Unsupported timed action checkpoint".into());
+        }
+        let pending: BTreeMap<_, _> = mailbox
+            .pending_actions()
+            .map(|(entity, name, generation)| ((entity, name.to_owned()), generation))
+            .collect();
+        let mut elapsed = BTreeMap::new();
+        for line in lines {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let ["timer", entity, bits, name] = fields.as_slice() else {
+                return Err("Invalid timed action checkpoint".into());
+            };
+            let entity: u64 = entity.parse().map_err(|_| "Invalid timer entity")?;
+            let name = crate::scene_behavior_mailbox::decode_action_name(name)?;
+            if bits.len() != 16 {
+                return Err("Invalid timer value".into());
+            }
+            let bits = u64::from_str_radix(bits, 16).map_err(|_| "Invalid timer value")?;
+            let value = f64::from_bits(bits);
+            let duration = self.durations.get(&name).ok_or("Unknown timed action")?;
+            let generation = *pending
+                .get(&(entity, name.clone()))
+                .ok_or("Timer has no pending action")?;
+            if !value.is_finite()
+                || value < 0.
+                || value >= *duration
+                || elapsed.insert((entity, name, generation), value).is_some()
+            {
+                return Err("Invalid or duplicate timer".into());
+            }
+        }
+        self.elapsed = elapsed;
+        Ok(())
+    }
+
     pub fn set_duration(&mut self, name: &str, seconds: f64) -> Result<(), String> {
         if name.trim().is_empty()
             || name.len() > 256

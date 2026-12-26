@@ -204,6 +204,119 @@ impl Default for GraphState {
 }
 
 impl GraphState {
+    pub(crate) fn encode_runtime_state(&self) -> Result<String, String> {
+        use std::fmt::Write;
+        if self.cinematic_requested
+            || self.locale_requested.is_some()
+            || self.numbers.iter().any(|v| !v.is_finite())
+            || self
+                .sun_intensity
+                .is_some_and(|v| !(0.0..=8.0).contains(&v))
+            || self.visibility.len() > MAX_GRAPH_NODES
+            || self.ui_visibility.len() > MAX_GRAPH_NODES
+        {
+            return Err("Graph has pending requests or excessive state".into());
+        }
+        let mut out = format!("gana-graph-state 1\nticks {}\n", self.ticks);
+        out.push_str("numbers");
+        for number in self.numbers {
+            write!(&mut out, " {:08x}", number.to_bits()).unwrap();
+        }
+        out.push('\n');
+        if let Some(sun) = self.sun_intensity {
+            writeln!(&mut out, "sun {:08x}", sun.to_bits()).unwrap();
+        }
+        for (label, values) in [("object", &self.visibility), ("ui", &self.ui_visibility)] {
+            for (id, visible) in values {
+                writeln!(&mut out, "{label} {id} {}", u8::from(*visible)).unwrap();
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn decode_runtime_state(text: &str, graph: &Graph) -> Result<Self, String> {
+        if text.len() > 128 * 1024 {
+            return Err("Graph state is too large".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-graph-state 1") {
+            return Err("Unsupported graph state".into());
+        }
+        let ticks = lines
+            .next()
+            .and_then(|s| s.strip_prefix("ticks "))
+            .ok_or("Invalid graph ticks")?
+            .parse()
+            .map_err(|_| "Invalid graph ticks")?;
+        let mut numbers = lines
+            .next()
+            .ok_or("Missing graph numbers")?
+            .split_whitespace();
+        if numbers.next() != Some("numbers") {
+            return Err("Invalid graph numbers".into());
+        }
+        fn number(bits: &str) -> Result<f32, String> {
+            if bits.len() != 8 || !bits.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("Invalid graph number".into());
+            }
+            let value =
+                f32::from_bits(u32::from_str_radix(bits, 16).map_err(|_| "Invalid graph number")?);
+            if !value.is_finite() {
+                return Err("Invalid graph number".into());
+            }
+            Ok(value)
+        }
+        let mut state = Self {
+            ticks,
+            ..Self::default()
+        };
+        for value in &mut state.numbers {
+            *value = number(numbers.next().ok_or("Missing graph number")?)?;
+        }
+        if numbers.next().is_some() {
+            return Err("Excess graph numbers".into());
+        }
+        for line in lines {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            match fields.as_slice() {
+                ["sun", bits]
+                    if state.sun_intensity.is_none()
+                        && graph
+                            .nodes
+                            .iter()
+                            .any(|n| n.kind == NodeKind::SetSunIntensity) =>
+                {
+                    let value = number(bits)?;
+                    if !(0.0..=8.0).contains(&value) {
+                        return Err("Invalid sun intensity".into());
+                    }
+                    state.sun_intensity = Some(value);
+                }
+                [kind @ ("object" | "ui"), id, visible] => {
+                    let id: u64 = id.parse().map_err(|_| "Invalid graph target")?;
+                    let visible = match *visible {
+                        "0" => false,
+                        "1" => true,
+                        _ => return Err("Invalid visibility".into()),
+                    };
+                    let (values, target) = if *kind == "object" {
+                        (&mut state.visibility, NodeKind::SetVisible(id))
+                    } else {
+                        (&mut state.ui_visibility, NodeKind::SetUiVisible(id))
+                    };
+                    if id == 0
+                        || !graph.nodes.iter().any(|n| n.kind == target)
+                        || values.insert(id, visible).is_some()
+                    {
+                        return Err("Invalid or duplicate graph target".into());
+                    }
+                }
+                _ => return Err("Invalid graph state entry".into()),
+            }
+        }
+        Ok(state)
+    }
+
     pub(crate) fn take_locale_request(&mut self) -> Option<u64> {
         self.locale_requested.take()
     }
@@ -631,6 +744,47 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_checkpoint_validates_targets_numbers_and_duplicates() {
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::SetVisible(7),
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::SetUiVisible(8),
+                },
+                GraphNode {
+                    id: 3,
+                    kind: NodeKind::SetSunIntensity,
+                },
+            ],
+            ..Default::default()
+        };
+        let mut state = GraphState::default();
+        state.set_number(3, -0.).unwrap();
+        state.ticks = 99;
+        state.visibility.insert(7, false);
+        state.ui_visibility.insert(8, true);
+        state.sun_intensity = Some(2.);
+        let text = state.encode_runtime_state().unwrap();
+        assert_eq!(
+            GraphState::decode_runtime_state(&text, &graph).unwrap(),
+            state
+        );
+        assert!(
+            GraphState::decode_runtime_state(&text.replace("object 7", "object 9"), &graph)
+                .is_err()
+        );
+        assert!(GraphState::decode_runtime_state(&format!("{text}ui 8 1\n"), &graph).is_err());
+        assert!(
+            GraphState::decode_runtime_state(&text.replace("80000000", "7fc00000"), &graph)
+                .is_err()
+        );
+    }
 
     #[test]
     fn compile_errors_identify_nodes_and_connection_ports() {
