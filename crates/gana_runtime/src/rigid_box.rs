@@ -194,6 +194,31 @@ pub struct RigidStepStats {
     pub terrain_contact_point_solves: usize,
     pub terrain_sweeps: usize,
     pub terrain_sweep_hits: usize,
+    /// Remaining motion advanced discretely because the box was rotating.
+    pub terrain_sweep_rotation_fallbacks: usize,
+    /// Sweep iteration budgets exhausted with motion still remaining.
+    pub terrain_sweep_budget_exhaustions: usize,
+    /// Heightfield contact queries, including refreshes after position correction.
+    pub terrain_contact_queries: usize,
+    pub terrain_contact_refreshes: usize,
+}
+
+impl RigidStepStats {
+    /// Combine work counters from successive successful steps.
+    pub fn accumulate(&mut self, other: Self) {
+        self.substeps += other.substeps;
+        self.candidate_pairs += other.candidate_pairs;
+        self.manifold_solves += other.manifold_solves;
+        self.contact_point_solves += other.contact_point_solves;
+        self.terrain_manifold_solves += other.terrain_manifold_solves;
+        self.terrain_contact_point_solves += other.terrain_contact_point_solves;
+        self.terrain_sweeps += other.terrain_sweeps;
+        self.terrain_sweep_hits += other.terrain_sweep_hits;
+        self.terrain_sweep_rotation_fallbacks += other.terrain_sweep_rotation_fallbacks;
+        self.terrain_sweep_budget_exhaustions += other.terrain_sweep_budget_exhaustions;
+        self.terrain_contact_queries += other.terrain_contact_queries;
+        self.terrain_contact_refreshes += other.terrain_contact_refreshes;
+    }
 }
 
 /// Collision groups for solid rigid-body pairs. Both masks must accept the
@@ -1580,9 +1605,9 @@ fn advance_with_terrain_sweeps(
     dt: f32,
     terrain: &crate::TerrainCollision,
     material: RigidBoxMaterial,
-) -> Result<(usize, usize), String> {
+    stats: &mut RigidStepStats,
+) -> Result<(), String> {
     let mut remaining = dt;
-    let (mut sweeps, mut hits) = (0, 0);
     for _ in 0..4 {
         let velocity = entry.body.velocity;
         let speed = dot(velocity, velocity).sqrt();
@@ -1591,17 +1616,24 @@ fn advance_with_terrain_sweeps(
             || entry.body.angular_momentum != [0.; 3]
             || !entry.filter.allows(RigidCollisionFilter::default())
         {
+            if remaining > 1e-8
+                && speed >= 1e-8
+                && entry.body.angular_momentum != [0.; 3]
+                && entry.filter.allows(RigidCollisionFilter::default())
+            {
+                stats.terrain_sweep_rotation_fallbacks += 1;
+            }
             entry.body.advance(remaining)?;
-            return Ok((sweeps, hits));
+            return Ok(());
         }
-        sweeps += 1;
+        stats.terrain_sweeps += 1;
         let Some(hit) =
             terrain.sweep_rigid_box(&entry.body, velocity, speed * remaining, Some(entry.id))?
         else {
             entry.body.advance(remaining)?;
-            return Ok((sweeps, hits));
+            return Ok(());
         };
-        hits += 1;
+        stats.terrain_sweep_hits += 1;
         let elapsed = (hit.distance / speed).clamp(0., remaining);
         entry.body.advance(elapsed)?;
         remaining -= elapsed;
@@ -1614,11 +1646,14 @@ fn advance_with_terrain_sweeps(
         if !resolved {
             // Avoid repeatedly selecting the same zero-distance contact.
             entry.body.advance(remaining)?;
-            return Ok((sweeps, hits));
+            return Ok(());
         }
     }
     // Stop at the last contact if the sweep iteration budget is exhausted.
-    Ok((sweeps, hits))
+    if remaining > 1e-8 {
+        stats.terrain_sweep_budget_exhaustions += 1;
+    }
+    Ok(())
 }
 
 /// Experimental discrete rigid-box world. It is not yet a scene physics backend.
@@ -2427,9 +2462,7 @@ impl RigidBoxWorld {
                     .set_velocity(add(entry.body.velocity, scale(acceleration, dt)))?;
                 entry.body.apply_angular_impulse(scale(entry.torque, dt))?;
                 if let Some((terrain, material)) = terrain.filter(|_| sweep_terrain) {
-                    let (sweeps, hits) = advance_with_terrain_sweeps(entry, dt, terrain, material)?;
-                    stats.terrain_sweeps += sweeps;
-                    stats.terrain_sweep_hits += hits;
+                    advance_with_terrain_sweeps(entry, dt, terrain, material, stats)?;
                 } else {
                     entry.body.advance(dt)?;
                 }
@@ -2444,6 +2477,7 @@ impl RigidBoxWorld {
                     if entry.fixed || !entry.filter.allows(RigidCollisionFilter::default()) {
                         return Ok(Vec::new());
                     }
+                    stats.terrain_contact_queries += 1;
                     terrain.rigid_box_contacts(&entry.body, Some(entry.id))
                 })
                 .collect::<Result<Vec<_>, String>>()?
@@ -2538,6 +2572,8 @@ impl RigidBoxWorld {
                 // unless a box-pair correction moved this body.
                 let refreshed;
                 let contacts = if moved_by_correction[index] {
+                    stats.terrain_contact_queries += 1;
+                    stats.terrain_contact_refreshes += 1;
                     refreshed = terrain.rigid_box_contacts(&entry.body, Some(entry.id))?;
                     &refreshed
                 } else {

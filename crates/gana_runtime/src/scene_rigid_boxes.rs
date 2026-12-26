@@ -172,6 +172,16 @@ impl SceneRigidBoxes {
         clock: &mut FixedClock,
         elapsed: f64,
     ) -> Result<StepPlan, String> {
+        self.advance_frame_with_stats(clock, elapsed)
+            .map(|(plan, _)| plan)
+    }
+
+    /// Advance fixed steps and return combined solver work for the frame.
+    pub fn advance_frame_with_stats(
+        &mut self,
+        clock: &mut FixedClock,
+        elapsed: f64,
+    ) -> Result<(StepPlan, RigidStepStats), String> {
         self.advance_frame_internal(clock, elapsed, None, false)
     }
 
@@ -184,6 +194,7 @@ impl SceneRigidBoxes {
         material: RigidBoxMaterial,
     ) -> Result<StepPlan, String> {
         self.advance_frame_internal(clock, elapsed, Some((terrain, material)), false)
+            .map(|(plan, _)| plan)
     }
 
     /// Advance the fixed clock with translational terrain sweeps enabled.
@@ -194,6 +205,18 @@ impl SceneRigidBoxes {
         terrain: &crate::TerrainCollision,
         material: RigidBoxMaterial,
     ) -> Result<StepPlan, String> {
+        self.advance_frame_with_terrain_sweeps_and_stats(clock, elapsed, terrain, material)
+            .map(|(plan, _)| plan)
+    }
+
+    /// Advance with terrain sweeps and report combined work for all fixed steps.
+    pub fn advance_frame_with_terrain_sweeps_and_stats(
+        &mut self,
+        clock: &mut FixedClock,
+        elapsed: f64,
+        terrain: &crate::TerrainCollision,
+        material: RigidBoxMaterial,
+    ) -> Result<(StepPlan, RigidStepStats), String> {
         self.advance_frame_internal(clock, elapsed, Some((terrain, material)), true)
     }
 
@@ -203,7 +226,7 @@ impl SceneRigidBoxes {
         elapsed: f64,
         terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
         sweeps: bool,
-    ) -> Result<StepPlan, String> {
+    ) -> Result<(StepPlan, RigidStepStats), String> {
         if let Some((_, material)) = terrain {
             material.validate()?;
         }
@@ -214,15 +237,16 @@ impl SceneRigidBoxes {
         }
         if plan.steps == 0 {
             *clock = next_clock;
-            return Ok(plan);
+            return Ok((plan, RigidStepStats::default()));
         }
         let mut next = self.clone();
+        let mut stats = RigidStepStats::default();
         for _ in 0..plan.steps {
-            next.step_internal(plan.step_seconds as f32, terrain, sweeps)?;
+            stats.accumulate(next.step_internal(plan.step_seconds as f32, terrain, sweeps)?);
         }
         *self = next;
         *clock = next_clock;
-        Ok(plan)
+        Ok((plan, stats))
     }
 
     pub fn apply_impulse_at(

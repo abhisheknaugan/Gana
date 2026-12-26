@@ -991,9 +991,11 @@ mod tests {
         world
             .insert(3, body(1.1), true, Default::default())
             .unwrap();
-        world
+        let stats = world
             .step_with_terrain(0.001, &terrain, Default::default())
             .unwrap();
+        assert_eq!(stats.terrain_contact_queries, 2);
+        assert_eq!(stats.terrain_contact_refreshes, 1);
         let y = world.body(2).unwrap().position()[1];
         assert!((0.39..0.42).contains(&y), "{y}");
     }
@@ -1021,6 +1023,29 @@ mod tests {
         assert!(stats.terrain_sweeps > 0 && stats.terrain_sweep_hits > 0);
         assert!(world.body(2).unwrap().position()[1] > 0.45);
         assert!(world.body(2).unwrap().velocity()[1] > -1.);
+    }
+
+    #[test]
+    fn rotating_terrain_sweep_reports_discrete_fallback() {
+        let scene = collision_scene(
+            HeightField::flat(9, 9, 1., 0.).unwrap(),
+            Transform::default(),
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let mut body =
+            crate::RigidBox::new([0.1, 3., 0.2], [0.5; 3], 1., Default::default()).unwrap();
+        body.set_velocity([0., -1., 0.]).unwrap();
+        body.set_angular_velocity([0., 1., 0.]).unwrap();
+        let mut world = crate::RigidBoxWorld::default();
+        world.insert(2, body, false, Default::default()).unwrap();
+        let stats = world
+            .step_with_terrain_sweeps(0.001, &terrain, Default::default())
+            .unwrap();
+        assert_eq!(stats.terrain_sweep_rotation_fallbacks, 1);
+        assert_eq!(stats.terrain_sweeps, 0);
+        assert_eq!(stats.terrain_contact_queries, 1);
+        assert_eq!(stats.terrain_contact_refreshes, 0);
+        assert_eq!(stats.terrain_sweep_budget_exhaustions, 0);
     }
 
     #[test]
@@ -1111,6 +1136,41 @@ mod tests {
         });
         let terrain = TerrainCollision::new(&scene).unwrap();
         let mut preview = crate::SceneRigidBoxes::from_scene_boxes(&scene).unwrap();
+        let mut manual = preview.clone();
+        let mut framed = preview.clone();
+        let mut expected = crate::RigidStepStats::default();
+        for _ in 0..2 {
+            expected.accumulate(
+                manual
+                    .step_with_terrain_sweeps(1. / 60., &terrain, Default::default())
+                    .unwrap(),
+            );
+        }
+        let mut frame_clock = crate::FixedClock::new(60., 4).unwrap();
+        let (plan, stats) = framed
+            .advance_frame_with_terrain_sweeps_and_stats(
+                &mut frame_clock,
+                2. / 60.,
+                &terrain,
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(plan.steps, 2);
+        assert_eq!(stats, expected);
+        assert_eq!(
+            framed.world().state_fingerprint(),
+            manual.world().state_fingerprint()
+        );
+        let (plan, stats) = framed
+            .advance_frame_with_terrain_sweeps_and_stats(
+                &mut frame_clock,
+                0.,
+                &terrain,
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(plan.steps, 0);
+        assert_eq!(stats, crate::RigidStepStats::default());
         let mut clock = crate::FixedClock::new(60., 4).unwrap();
         let fingerprint = preview.world().state_fingerprint();
         let before = preview.interpolated_pose(2, 0.5).unwrap();

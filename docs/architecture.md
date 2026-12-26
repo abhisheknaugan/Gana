@@ -2675,3 +2675,11 @@ terrain contact queries with 256 boxes on a flat heightfield.
 On one Windows release run, 256 queries on a flat 129 by 129 heightfield
 took a median 1.279 ms over 15 iterations. This measures CPU queries only.
 Repeat with cargo test --release -p gana_runtime --lib benchmark_rigid_terrain_contacts -- --ignored --nocapture.
+
+Rigid step statistics count terrain contact queries and refreshes,
+rotation fallbacks and exhausted sweep budgets. An exhausted budget
+leaves the body at its last contact with remaining motion unadvanced.
+
+Scene rigid previews can return combined solver statistics across all fixed
+steps in a frame. Zero-step frames report no work. Statistics and poses
+are published only after the entire frame succeeds.

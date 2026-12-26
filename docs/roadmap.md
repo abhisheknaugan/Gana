@@ -1000,3 +1000,9 @@ box-to-box continuous collision remain open.
 
 Rigid-box terrain contacts are reused for unchanged poses and refreshed
 after box-pair position corrections. A regression test covers this path.
+
+Terrain sweep statistics expose rotation fallbacks, budget exhaustion
+and contact query refreshes for runtime diagnostics.
+
+Scene previews aggregate rigid solver counters across fixed steps, including
+terrain sweep diagnostics. Frame failure preserves the clock and preview.
