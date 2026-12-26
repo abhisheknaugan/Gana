@@ -33,6 +33,8 @@ pub struct RigidHeadlessOptions {
     pub contact_events: bool,
     /// Maximum contact patches in the final debug snapshot. Zero disables it.
     pub debug_contact_limit: usize,
+    /// Override center-distance projection passes, from 1 to 32.
+    pub distance_limit_iterations: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -44,6 +46,7 @@ pub struct RigidHeadlessReport {
     pub contacts_ended: u64,
     /// Peak absolute center-distance limit error, sampled at start and each tick.
     pub peak_distance_limit_error: f32,
+    pub distance_limit_iterations: usize,
     pub debug_snapshot: Option<RigidDebugSnapshot>,
     pub stats: RigidStepStats,
     /// Same-build diagnostic digest of simulation state and pose changes.
@@ -84,6 +87,9 @@ pub fn run_rigid_headless(
         return Err("Invalid rigid debug contact limit".into());
     }
     let mut preview = SceneRigidBoxes::from_scene_boxes(scene)?;
+    if let Some(iterations) = options.distance_limit_iterations {
+        preview.set_distance_limit_iterations(iterations)?;
+    }
     let terrain = TerrainCollision::new(scene)?;
     let meshes = if options.mesh_surfaces {
         scene.validate_mesh_ray_colliders()?;
@@ -101,6 +107,7 @@ pub fn run_rigid_headless(
     let mut report = RigidHeadlessReport {
         ticks,
         dynamic_bodies: preview.interpolated_poses(1.)?.len(),
+        distance_limit_iterations: preview.world().distance_limit_iterations(),
         peak_distance_limit_error: preview
             .world()
             .distance_limit_diagnostics()

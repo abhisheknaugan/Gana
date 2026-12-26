@@ -5,7 +5,7 @@ use gana_runtime::{
 };
 use std::io::Read;
 
-const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--contact-events] [--debug-contacts LIMIT] [--verify-repeat] [--expect-fingerprint HEX16] [--max-distance-limit-error UNITS] [--json]";
+const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--contact-events] [--debug-contacts LIMIT] [--distance-limit-passes 1..32] [--verify-repeat] [--expect-fingerprint HEX16] [--max-distance-limit-error UNITS] [--json]";
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
@@ -30,6 +30,13 @@ fn run() -> Result<(), String> {
             if !(1..=65_536).contains(&options.debug_contact_limit) {
                 return Err(USAGE.into());
             }
+        } else if arg == "--distance-limit-passes" && options.distance_limit_iterations.is_none() {
+            let value = args.next().ok_or(USAGE)?;
+            let passes: usize = value.to_str().ok_or(USAGE)?.parse().map_err(|_| USAGE)?;
+            if !(1..=32).contains(&passes) {
+                return Err(USAGE.into());
+            }
+            options.distance_limit_iterations = Some(passes);
         } else if arg == "--max-distance-limit-error" && max_distance_error.is_none() {
             let value = args.next().ok_or(USAGE)?;
             max_distance_error = Some(
@@ -109,6 +116,7 @@ fn run() -> Result<(), String> {
             changed_pose_updates: report.changed_pose_updates,
             contacts_began: report.contacts_began, contacts_ended: report.contacts_ended,
             peak_distance_limit_error: report.peak_distance_limit_error,
+            distance_limit_iterations: report.distance_limit_iterations,
             distance_limit_budget_passed: distance_budget_passed,
             mesh_surfaces: options.mesh_surfaces, sweeps: options.sweeps,
             contact_events: options.contact_events,
@@ -135,6 +143,10 @@ fn run() -> Result<(), String> {
         };
         println!("{}", json::stringify(output));
     } else {
+        println!(
+            "Distance limit passes: {}",
+            report.distance_limit_iterations
+        );
         println!("Ticks: {}\nDynamic bodies: {}\nChanged pose updates: {}\nSolver: {:?}\nFingerprint: {:016x}",
             report.ticks, report.dynamic_bodies, report.changed_pose_updates, stats, report.fingerprint);
         if options.contact_events {

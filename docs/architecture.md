@@ -2861,6 +2861,8 @@ the signed error and axial speed, and the rigid headless runner can enforce
 `--max-distance-limit-error UNITS` over the initial state and sampled ticks.
 The preview accepts 1 to 32 distance projection passes per substep, with four
 as the default. More passes can reduce chain error at additional CPU cost.
+Use `--distance-limit-passes 1..32` with `gana_rigid_headless` to compare
+settings. The JSON report includes the effective pass count and peak error.
 The ignored `benchmark_rigid_distance_limits` release test compares synthetic
 64-body runs with no limits and with four or sixteen passes.
 Angular constraints remain open. The default play solver remains separate.

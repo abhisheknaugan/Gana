@@ -138,6 +138,23 @@ fn authored_limits_load_into_play_sessions() {
     );
     assert!(rigid("3").status.success());
     assert!(!rigid("NaN").status.success());
+    let tuned = std::process::Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
+        .arg(&path)
+        .args(["1", "--json", "--distance-limit-passes", "16"])
+        .output()
+        .unwrap();
+    assert!(tuned.status.success());
+    let tuned_report = json::parse(std::str::from_utf8(&tuned.stdout).unwrap()).unwrap();
+    assert_eq!(
+        tuned_report["distance_limit_iterations"].as_usize(),
+        Some(16)
+    );
+    let invalid = std::process::Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
+        .arg(&path)
+        .args(["1", "--distance-limit-passes", "0"])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
     std::fs::remove_file(path).unwrap();
     let mut session = PlaySession::new(&scene, [0., 10., 0.]).unwrap();
     assert_eq!(session.distance_limit_diagnostics()[0].error, 3.);
