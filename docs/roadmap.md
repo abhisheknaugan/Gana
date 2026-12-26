@@ -1107,6 +1107,6 @@ Rigid headless runs report the peak total kinetic energy, its tick and the
 highest-energy dynamic body at that tick. Use --max-kinetic-energy to enforce
 an optional budget. Energy excludes gravitational potential, so falling bodies
 can legitimately gain kinetic energy.
-The experimental rigid world API also permits a distance limit between one
-fixed anchor and one dynamic body. Authored scene limits still require two
-dynamic bodies.
+Distance limits support one fixed anchor and one dynamic body in the rigid
+world, authored scenes and play sessions. Anchors follow scene hierarchy
+transforms and origin shifts. Two fixed anchors are rejected.

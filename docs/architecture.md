@@ -27,7 +27,9 @@ The optional energy budget is a scenario-specific limit and excludes potential
 energy.
 Rigid world distance limits can use one fixed anchor. The solver assigns it
 zero inverse mass and leaves its pose and velocity unchanged. Scene-authored
-limits currently retain their two-dynamic-body restriction.
+limits also support a solid stationary box as an anchor in play sessions and
+rigid previews. Play sessions resolve anchor centers through the scene
+hierarchy and shift them with the origin.
 
 ## System boundaries
 

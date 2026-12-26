@@ -453,6 +453,7 @@ fn advance_continuous(
 #[derive(Clone, Debug)]
 pub struct BoxDynamics {
     bodies: BTreeMap<u64, DynamicBox>,
+    distance_anchors: BTreeMap<u64, V>,
     joints: BTreeMap<(u64, u64), DistanceJoint>,
     limit_joints: BTreeMap<(u64, u64), DistanceLimitJoint>,
     gravity: V,
@@ -465,6 +466,7 @@ impl Default for BoxDynamics {
     fn default() -> Self {
         Self {
             bodies: BTreeMap::new(),
+            distance_anchors: BTreeMap::new(),
             joints: BTreeMap::new(),
             limit_joints: BTreeMap::new(),
             gravity: [0., -20., 0.],
@@ -501,7 +503,15 @@ impl BoxDynamics {
             body.position = crate::spatial_origin::shifted_position(body.position, delta)?;
             body.validate()?;
         }
+        let mut anchors = self.distance_anchors.clone();
+        for position in anchors.values_mut() {
+            *position = crate::spatial_origin::shifted_position(*position, delta)?;
+            if position.iter().any(|v| v.abs() > 1e6) {
+                return Err("Distance anchor exceeds local coordinate limits".into());
+            }
+        }
         self.bodies = bodies;
+        self.distance_anchors = anchors;
         Ok(())
     }
 
@@ -526,7 +536,10 @@ impl BoxDynamics {
 
     pub fn insert(&mut self, body: DynamicBox) -> Result<(), String> {
         body.validate()?;
-        if self.bodies.len() >= 1024 || self.bodies.contains_key(&body.id) {
+        if self.bodies.len() >= 1024
+            || self.bodies.contains_key(&body.id)
+            || self.distance_anchors.contains_key(&body.id)
+        {
             return Err("Dynamic box limit reached or duplicate ID".into());
         }
         self.bodies.insert(body.id, body);
@@ -584,6 +597,28 @@ impl BoxDynamics {
         self.bodies.remove(&id)
     }
 
+    /// Register a stationary world-space center for a distance limit.
+    /// Collision geometry remains the caller's responsibility.
+    pub fn insert_distance_anchor(&mut self, id: u64, position: V) -> Result<(), String> {
+        if id == 0
+            || self.bodies.contains_key(&id)
+            || self.distance_anchors.contains_key(&id)
+            || self.distance_anchors.len() >= 1024
+            || position.iter().any(|v| !v.is_finite() || v.abs() > 1e6)
+        {
+            return Err("Invalid distance anchor".into());
+        }
+        self.distance_anchors.insert(id, position);
+        Ok(())
+    }
+
+    /// Remove a stationary anchor and the limits that reference it.
+    pub fn remove_distance_anchor(&mut self, id: u64) -> Option<V> {
+        let position = self.distance_anchors.remove(&id)?;
+        self.limit_joints.retain(|&(a, b), _| a != id && b != id);
+        Some(position)
+    }
+
     pub fn add_distance_joint(&mut self, mut joint: DistanceJoint) -> Result<(), String> {
         if joint.a == joint.b
             || !self.bodies.contains_key(&joint.a)
@@ -610,9 +645,11 @@ impl BoxDynamics {
 
     /// Add a unilateral distance interval. A body pair may have one constraint.
     pub fn add_distance_limit(&mut self, mut joint: DistanceLimitJoint) -> Result<(), String> {
+        let known = |id| self.bodies.contains_key(&id) || self.distance_anchors.contains_key(&id);
         if joint.a == joint.b
-            || !self.bodies.contains_key(&joint.a)
-            || !self.bodies.contains_key(&joint.b)
+            || !known(joint.a)
+            || !known(joint.b)
+            || (!self.bodies.contains_key(&joint.a) && !self.bodies.contains_key(&joint.b))
             || !(0.001..=1e6).contains(&joint.min_distance)
             || !(joint.min_distance..=1e6).contains(&joint.max_distance)
             || self.joints.len() + self.limit_joints.len() >= 1024
@@ -638,11 +675,17 @@ impl BoxDynamics {
         self.limit_joints
             .values()
             .map(|&joint| {
-                let a = &self.bodies[&joint.a];
-                let b = &self.bodies[&joint.b];
-                let delta = std::array::from_fn(|i| a.position[i] - b.position[i]);
+                let state = |id| {
+                    self.bodies.get(&id).map_or_else(
+                        || (self.distance_anchors[&id], [0.; 3]),
+                        |body| (body.position, body.velocity),
+                    )
+                };
+                let (a_position, a_velocity) = state(joint.a);
+                let (b_position, b_velocity) = state(joint.b);
+                let delta = std::array::from_fn(|i| a_position[i] - b_position[i]);
                 let distance = dot(delta, delta).sqrt();
-                let relative = std::array::from_fn(|i| a.velocity[i] - b.velocity[i]);
+                let relative = std::array::from_fn(|i| a_velocity[i] - b_velocity[i]);
                 DistanceLimitDiagnostic {
                     joint,
                     current_distance: distance,
@@ -864,6 +907,39 @@ impl BoxDynamics {
                         .map(|j| (j.a, j.b, j.min_distance, j.max_distance, false)),
                 );
             for (first, second, min, max, fixed) in constraints {
+                let anchor = self
+                    .distance_anchors
+                    .get(&first)
+                    .map(|&p| (second, p))
+                    .or_else(|| self.distance_anchors.get(&second).map(|&p| (first, p)));
+                if let Some((dynamic_id, anchor_position)) = anchor {
+                    let index = bodies.binary_search_by_key(&dynamic_id, |b| b.id).unwrap();
+                    let body = &mut bodies[index];
+                    let delta: V = std::array::from_fn(|k| body.position[k] - anchor_position[k]);
+                    let length = dot(delta, delta).sqrt();
+                    let normal = if length > 1e-6 {
+                        delta.map(|v| v / length)
+                    } else {
+                        [1., 0., 0.]
+                    };
+                    let correction = length - length.clamp(min, max);
+                    if correction != 0. {
+                        let old = body.position;
+                        translate_static(
+                            body,
+                            normal.map(|v| -v * correction),
+                            static_world,
+                            terrain,
+                            meshes,
+                        )?;
+                        record_motion(paths.as_deref_mut(), body, old);
+                    }
+                    let speed = dot(body.velocity, normal);
+                    if fixed || (length <= min && speed < 0.) || (length >= max && speed > 0.) {
+                        body.velocity = add_scaled(body.velocity, normal, -speed);
+                    }
+                    continue;
+                }
                 let i = bodies.binary_search_by_key(&first, |b| b.id).unwrap();
                 let j = bodies.binary_search_by_key(&second, |b| b.id).unwrap();
                 let (left, right) = bodies.split_at_mut(j);
@@ -937,6 +1013,36 @@ mod tests {
             mass: 1.,
             restitution: 0.,
             friction: 0.5,
+        }
+    }
+
+    #[test]
+    fn stationary_anchors_solve_limits_and_shift_with_bodies() {
+        for anchor in [1, 2] {
+            let dynamic = 3 - anchor;
+            let mut dynamics = BoxDynamics::default();
+            dynamics.set_gravity([0.; 3]).unwrap();
+            dynamics.insert_distance_anchor(anchor, [0.; 3]).unwrap();
+            dynamics
+                .insert(body(dynamic, [4., 0., 0.], [2., 0., 0.]))
+                .unwrap();
+            let joint = DistanceLimitJoint {
+                a: 1,
+                b: 2,
+                min_distance: 1.,
+                max_distance: 2.,
+            };
+            dynamics.add_distance_limit(joint).unwrap();
+            dynamics.step(&CollisionWorld::default(), 0.01).unwrap();
+            assert!((dynamics.body(dynamic).unwrap().position[0] - 2.).abs() < 0.0001);
+            assert!(dynamics.body(dynamic).unwrap().velocity[0].abs() < 0.0001);
+            dynamics.shift_origin([1024., 0., 0.]).unwrap();
+            assert!(dynamics.distance_limit_diagnostics()[0].error.abs() < 0.0001);
+            assert_eq!(
+                dynamics.remove_distance_anchor(anchor),
+                Some([-1024., 0., 0.])
+            );
+            assert!(dynamics.distance_limit_diagnostics().is_empty());
         }
     }
 

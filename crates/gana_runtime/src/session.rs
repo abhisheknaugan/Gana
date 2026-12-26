@@ -390,6 +390,28 @@ impl PlaySession {
                 static_boxes.push(collider);
             }
         }
+        let mut anchors = HashSet::new();
+        if !scene.box_distance_limits.is_empty() {
+            let transforms = scene.world_transforms()?;
+            for id in scene
+                .box_distance_limits
+                .iter()
+                .flat_map(|limit| [limit.a, limit.b])
+            {
+                if dynamics.body(id).is_some() || anchors.contains(&id) {
+                    continue;
+                }
+                if !static_boxes
+                    .iter()
+                    .any(|collider| collider.object == id && !collider.trigger)
+                {
+                    return Err("Missing solid distance anchor".into());
+                }
+                let &(index, _) = objects.get(&id).ok_or("Missing distance anchor object")?;
+                dynamics.insert_distance_anchor(id, transforms[index].translation)?;
+                anchors.insert(id);
+            }
+        }
         for limit in &scene.box_distance_limits {
             dynamics.add_distance_limit(crate::DistanceLimitJoint {
                 a: limit.a,
@@ -2327,6 +2349,60 @@ impl PlaySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authored_fixed_anchor_follows_hierarchy_and_rebases_with_session() {
+        use gana_core::{
+            BoxBody, BoxCollider, BoxDistanceLimit, SceneObject, Transform, WorldOrigin,
+        };
+        let mut scene = Scene::default();
+        for (id, parent, x) in [(10, None, 10.), (1, Some(10), -10.), (2, None, 4.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent,
+                mesh: None,
+                material: None,
+                name: id.to_string(),
+                transform: Transform {
+                    position: [x, 0., 0.],
+                    ..Default::default()
+                },
+            });
+        }
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [0.1; 3],
+            trigger: false,
+            body: None,
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: 2,
+            half_extents: [0.1; 3],
+            trigger: false,
+            body: Some(BoxBody::default()),
+        });
+        scene.box_distance_limits.push(BoxDistanceLimit {
+            a: 1,
+            b: 2,
+            min_distance: 1.,
+            max_distance: 2.,
+        });
+        let mut rigid = crate::SceneRigidBoxes::from_scene_boxes(&scene).unwrap();
+        rigid.step(1. / 60.).unwrap();
+        assert!(rigid.world().distance_limit_diagnostics()[0].error.abs() < 0.001);
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        play.advance(1. / 60.).unwrap();
+        let before = play.distance_limit_diagnostics()[0];
+        assert!(before.error.abs() < 0.001);
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        play.rebase_origin(&mut origin, [5000., 0., 0.])
+            .unwrap()
+            .unwrap();
+        let after = play.distance_limit_diagnostics()[0];
+        assert!((before.current_distance - after.current_distance).abs() < 0.001);
+        play.advance(1. / 60.).unwrap();
+        assert!(play.distance_limit_diagnostics()[0].error.abs() < 0.001);
+    }
 
     #[test]
     fn graph_debug_preview_does_not_change_live_session() {

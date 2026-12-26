@@ -3469,6 +3469,11 @@
         "name": "Rigid bodies",
         "checks": [
           {
+            "name": "Solve authored fixed anchors across session origin shifts",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#authored_fixed_anchor_follows_hierarchy_and_rebases_with_session"
+          },
+          {
             "name": "Solve rigid distance limits with a fixed anchor",
             "status": "done",
             "evidence": "crates/gana_runtime/src/rigid_box.rs#rigid_distance_limit_can_use_either_fixed_anchor"

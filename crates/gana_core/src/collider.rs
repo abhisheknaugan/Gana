@@ -10,7 +10,7 @@ pub struct BoxCollider {
     pub body: Option<BoxBody>,
 }
 
-/// Authored center-distance interval between two dynamic box colliders.
+/// Authored center-distance interval between box colliders, at least one dynamic.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxDistanceLimit {
     pub a: u64,
@@ -24,17 +24,18 @@ impl Scene {
         if self.box_distance_limits.len() > 1024 {
             return Err("Too many box distance limits".into());
         }
-        let bodies: HashSet<_> = self
+        let bodies: std::collections::HashMap<_, _> = self
             .box_colliders
             .iter()
-            .filter(|c| c.body.is_some())
-            .map(|c| c.object)
+            .filter(|c| !c.trigger)
+            .map(|c| (c.object, c.body.is_some()))
             .collect();
         let mut pairs = HashSet::new();
         for limit in &self.box_distance_limits {
             if limit.a == limit.b
-                || !bodies.contains(&limit.a)
-                || !bodies.contains(&limit.b)
+                || !bodies.contains_key(&limit.a)
+                || !bodies.contains_key(&limit.b)
+                || !(bodies.get(&limit.a) == Some(&true) || bodies.get(&limit.b) == Some(&true))
                 || !(0.001..=1e6).contains(&limit.min_distance)
                 || !(limit.min_distance..=1e6).contains(&limit.max_distance)
                 || !pairs.insert((limit.a.min(limit.b), limit.a.max(limit.b)))
@@ -221,6 +222,12 @@ mod tests {
         assert!(scene_io::encode(&scene).is_err());
         scene.box_distance_limits.pop();
         scene.box_colliders[1].body = None;
+        assert!(scene.validate_box_distance_limits().is_ok());
+        assert_eq!(
+            scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
+        scene.box_colliders[0].body = None;
         assert!(scene.validate_box_distance_limits().is_err());
     }
 
