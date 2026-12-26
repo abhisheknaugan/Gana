@@ -63,6 +63,17 @@ pub struct GlOrderedWorldView<'a> {
     pub material: &'a MaterialFrame,
 }
 
+fn validate_world_camera(
+    view: crate::WorldTerrainView,
+    frame: &MaterialFrame,
+) -> Result<(), String> {
+    frame.validate()?;
+    if view.view_projection != frame.view_projection || view.camera != frame.eye {
+        return Err("World terrain and material cameras must match".into());
+    }
+    Ok(())
+}
+
 /// The caller supplies projected UV tile sizes and installs stream uploads
 /// before rendering. Missing fine uploads fall back to an uploaded coarser mip.
 pub struct GlStreamedSurfaceBindings<'a> {
@@ -287,9 +298,7 @@ impl GlSceneRenderer {
         program: &crate::GlMaterialProgram,
         frame: &MaterialFrame,
     ) -> Result<(GlSceneFrame, crate::WorldTerrainStats), String> {
-        if view.view_projection != frame.view_projection || view.camera != frame.eye {
-            return Err("World terrain and material cameras must match".into());
-        }
+        validate_world_camera(view, frame)?;
         let prepared = terrain.prepare_world(&mut self.batcher, scene, view)?;
         let stats = crate::WorldTerrainStats {
             loaded_chunks: prepared.loaded_chunks,
@@ -314,10 +323,7 @@ impl GlSceneRenderer {
     ) -> Result<((GlSceneFrame, GlSceneFrame), crate::WorldTerrainStats), String> {
         let frame = view.material;
         let terrain_view = view.terrain;
-        if terrain_view.view_projection != frame.view_projection || terrain_view.camera != frame.eye
-        {
-            return Err("World terrain and material cameras must match".into());
-        }
+        validate_world_camera(terrain_view, frame)?;
         let prepared =
             terrain.prepare_world_ordered(&mut self.batcher, scene, terrain_view, view.forward)?;
         let rendered = self.render_ordered(
@@ -352,10 +358,7 @@ impl GlSceneRenderer {
     > {
         let frame = view.material;
         let terrain_view = view.terrain;
-        if terrain_view.view_projection != frame.view_projection || terrain_view.camera != frame.eye
-        {
-            return Err("World terrain and material cameras must match".into());
-        }
+        validate_world_camera(terrain_view, frame)?;
         let limits = streaming.limits;
         if limits.viewport.contains(&0) {
             return Err("World texture projection requires a nonzero viewport".into());
@@ -690,6 +693,27 @@ impl GlSceneRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn world_camera_validation_rejects_invalid_and_mismatched_frames() {
+        let camera = crate::RenderCamera::perspective(
+            [0.; 3],
+            [[-1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            1.,
+            [800, 600],
+            [0.1, 100.],
+        )
+        .unwrap();
+        let view = camera.terrain_view(10., 2., 1, 100).unwrap();
+        let frame = camera.material_frame(Default::default()).unwrap();
+        assert!(validate_world_camera(view, &frame).is_ok());
+        let mut invalid = frame;
+        invalid.ambient_color[0] = f32::NAN;
+        assert!(validate_world_camera(view, &invalid).is_err());
+        let mut mismatched = frame;
+        mismatched.eye[0] = 1.;
+        assert!(validate_world_camera(view, &mismatched).is_err());
+    }
 
     #[test]
     fn surface_cleanup_preserves_both_errors() {

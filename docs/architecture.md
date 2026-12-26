@@ -4,6 +4,16 @@ Gana is a Rust-first, open-source game engine for realistic open worlds. The edi
 
 This document describes the intended architecture. The current implementation is tracked in the README and roadmap. Planned systems are not claims of completed features.
 
+The runtime `RenderCamera` builds a validated OpenGL perspective projection
+and view matrix from an orthonormal camera basis. It can produce matching
+terrain, material and ordered world inputs. The Windows editor uses its
+projection and view math for the existing viewport. World rendering validates
+material and terrain camera agreement before preparing terrain caches.
+The camera can also select scene lights using its frustum, with a caller-owned
+selector retaining light selection history between frames.
+This shared camera contract supports renderer convergence. The editor and
+standalone rendering paths still have separate presentation code.
+
 ## System boundaries
 
 The experimental `SceneRigidBoxes` adapter exposes dynamic velocity, impulse,

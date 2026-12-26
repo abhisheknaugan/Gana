@@ -80,6 +80,7 @@ mod prediction;
 mod quality;
 mod remote_players;
 mod render_batches;
+mod render_camera;
 mod render_order;
 mod render_surface;
 mod replication;
@@ -283,6 +284,7 @@ pub use render_batches::{
     FrustumCullStats, InstanceBufferKey, InstanceBufferUpdate, InstanceUploadTracker, RenderBatch,
     RenderBatcher, RenderInstance, VegetationCullStats, VegetationRenderBinding,
 };
+pub use render_camera::{render_view_matrix, RenderCamera};
 pub use render_order::{
     is_transparent_object, plan_render_passes, transparent_sort_depth, RenderPassPlan,
 };

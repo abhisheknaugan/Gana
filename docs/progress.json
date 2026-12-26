@@ -1411,6 +1411,26 @@
         "name": "Rasterized preview",
         "checks": [
           {
+            "name": "Verify shared camera projection against editor picking with roll",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/math.rs#shared_projection_matches_editor_projection_and_picking_with_roll"
+          },
+          {
+            "name": "Select scene lights using the shared camera frustum",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_camera.rs#scene_frame_selects_lights_intersecting_the_camera_frustum"
+          },
+          {
+            "name": "Prepare ordered terrain and lighting with one camera",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/render_camera.rs#camera_drives_terrain_preparation_and_scene_lighting_together"
+          },
+          {
+            "name": "Reject invalid world camera frames before terrain preparation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_scene_renderer.rs#world_camera_validation_rejects_invalid_and_mismatched_frames"
+          },
+          {
             "name": "Share transparency classification and depth sorting",
             "status": "done",
             "evidence": "crates/gana_runtime/src/render_order.rs#transparent_order_uses_transformed_bounds_and_overrides"

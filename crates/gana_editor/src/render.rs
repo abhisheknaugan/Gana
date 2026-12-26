@@ -2047,16 +2047,20 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         glEnable(DEPTH_TEST);
         glMatrixMode(PROJECTION);
         glLoadIdentity();
-        let t = f64::from(Frustum::NEAR) * f64::from(e.camera.tangent());
-        let aspect = vw as f64 / vh as f64;
-        glFrustum(
-            -t * aspect,
-            t * aspect,
-            -t,
-            t,
-            Frustum::NEAR.into(),
-            Frustum::FAR.into(),
-        );
+        if let Ok(camera) = e.camera.render_camera([vw as u32, vh as u32]) {
+            glMultMatrixf(camera.projection_matrix().as_ptr());
+        } else {
+            let t = f64::from(Frustum::NEAR) * f64::from(e.camera.tangent());
+            let aspect = vw as f64 / vh as f64;
+            glFrustum(
+                -t * aspect,
+                t * aspect,
+                -t,
+                t,
+                Frustum::NEAR.into(),
+                Frustum::FAR.into(),
+            );
+        }
         glMatrixMode(MODELVIEW);
         glLoadIdentity();
         glMultMatrixf(e.camera.view_matrix().as_ptr());

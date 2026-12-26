@@ -1,5 +1,9 @@
 # Editor design
 
+The existing viewport uses the runtime perspective projection and view matrix.
+Editor picking is checked against the shared projection at different aspect
+ratios and camera roll angles. This does not change the editor layout or controls.
+
 Linked prefabs preserve audio emitters and reverb zones. Sync keeps local
 component overrides, while Revert prefab overrides restores the source settings.
 Shared clips are reused when their IDs and content match.

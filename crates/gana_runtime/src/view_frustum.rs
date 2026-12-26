@@ -9,6 +9,17 @@ pub struct ViewFrustum {
 }
 
 impl ViewFrustum {
+    /// Test a world-space sphere conservatively. Invalid inputs remain visible.
+    pub fn intersects_sphere(&self, center: [f32; 3], radius: f32) -> bool {
+        if !center.iter().all(|v| v.is_finite()) || !radius.is_finite() || radius < 0. {
+            return true;
+        }
+        self.planes.iter().all(|plane| {
+            let distance = dot([plane[0], plane[1], plane[2]], center) + plane[3];
+            !distance.is_finite() || distance + radius >= -0.0001 * (1. + distance.abs() + radius)
+        })
+    }
+
     /// Extract the left, right, bottom, top, near and far planes from a
     /// column-major matrix using OpenGL's `-w..w` clip-depth convention.
     pub fn from_view_projection(matrix: [f32; 16]) -> Result<Self, String> {
@@ -105,6 +116,16 @@ mod tests {
             1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
         ])
         .unwrap()
+    }
+
+    #[test]
+    fn sphere_visibility_keeps_intersections_and_invalid_inputs() {
+        let frustum = identity_frustum();
+        assert!(frustum.intersects_sphere([0., 0., 0.], 0.));
+        assert!(frustum.intersects_sphere([1.5, 0., 0.], 0.5));
+        assert!(!frustum.intersects_sphere([1.6, 0., 0.], 0.5));
+        assert!(frustum.intersects_sphere([f32::NAN, 0., 0.], 1.));
+        assert!(frustum.intersects_sphere([2., 0., 0.], -1.));
     }
 
     #[test]

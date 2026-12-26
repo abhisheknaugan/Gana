@@ -149,25 +149,18 @@ impl Camera {
     }
     pub fn view_matrix(self) -> [f32; 16] {
         let (r, u, f) = self.basis();
-        let p = self.position;
-        [
-            r.0,
-            u.0,
-            -f.0,
-            0.,
-            r.1,
-            u.1,
-            -f.1,
-            0.,
-            r.2,
-            u.2,
-            -f.2,
-            0.,
-            -r.dot(p),
-            -u.dot(p),
-            f.dot(p),
-            1.,
-        ]
+        gana_runtime::render_view_matrix(self.position.array(), r.array(), u.array(), f.array())
+    }
+
+    pub fn render_camera(self, viewport: [u32; 2]) -> Result<gana_runtime::RenderCamera, String> {
+        let (right, up, forward) = self.basis();
+        gana_runtime::RenderCamera::perspective(
+            self.position.array(),
+            [right.array(), up.array(), forward.array()],
+            self.vertical_fov.to_radians(),
+            viewport,
+            [Frustum::NEAR, Frustum::FAR],
+        )
     }
     pub fn ray(self, x: f32, y: f32, width: f32, height: f32) -> V3 {
         let (r, u, f) = self.basis();
@@ -295,6 +288,38 @@ pub fn segment_distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> (f32, f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_projection_matches_editor_projection_and_picking_with_roll() {
+        for (yaw, pitch, roll, width, height) in [
+            (0., 0., 0., 800, 800),
+            (1.2, -0.7, 0.8, 1920, 1080),
+            (-2., 1.4, -1.5, 600, 1000),
+        ] {
+            let camera = Camera {
+                yaw,
+                pitch,
+                roll,
+                vertical_fov: 75.,
+                ..Camera::default()
+            };
+            let shared = camera.render_camera([width, height]).unwrap();
+            let (right, up, forward) = camera.basis();
+            let point = camera.position + forward * 12. + right * 2. + up * 1.;
+            let m = shared.view_projection();
+            let p = [point.0, point.1, point.2, 1.];
+            let clip: [f32; 4] =
+                std::array::from_fn(|row| (0..4).map(|col| m[col * 4 + row] * p[col]).sum());
+            let (x, y) = camera.project(point, width as f32, height as f32).unwrap();
+            let nx = 2. * x / width as f32 - 1.;
+            let ny = 1. - 2. * y / height as f32;
+            assert!((clip[0] / clip[3] - nx).abs() < 0.0001);
+            assert!((clip[1] / clip[3] - ny).abs() < 0.0001);
+            let ray = camera.ray(x, y, width as f32, height as f32);
+            assert!((ray - (point - camera.position).unit()).length() < 0.0001);
+            assert_eq!(shared.view_matrix(), camera.view_matrix());
+        }
+    }
 
     #[test]
     fn cinematic_rotation_round_trips_camera_basis_and_roll() {

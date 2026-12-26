@@ -8,6 +8,11 @@ The dashboard percentage is the share of currently listed checks marked verified
 
 ## Current progress
 
+The runtime and Windows viewport now share perspective camera math. Ordered
+world inputs can be built from that camera, and invalid material frames are
+rejected before terrain preparation. Full editor and standalone renderer
+parity remains open.
+
 Scene size inspection accepts bundles and emits JSON with optional inline size
 budgets. Cached world loads check cancellation during manifest reads and before
 staging reused terrain revisions. Cancellation preserves the prior cache residency.
