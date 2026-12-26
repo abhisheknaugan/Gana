@@ -982,3 +982,6 @@ rejects unrepresentable coordinates. Automatic renderer scheduling remains open.
 The shared material program now offers opt-in camera-grid preparation.
 GPU smoke tests cover reuse, shading-only updates, grid movement and recovery.
 The editor and player still need to choose when to enable this path.
+
+Camera-grid preparation enforces the payload budget during grid construction.
+Tests cover exact budget boundaries and oversized dimensions.

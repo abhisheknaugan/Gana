@@ -1624,6 +1624,11 @@
         "name": "Preview local light selection",
         "checks": [
           {
+            "name": "Limit clustered light references during grid construction",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/light_clusters.rs#payload_budget_limits_grid_references_before_packing"
+          },
+          {
             "name": "Reuse camera light grids and update shading records independently",
             "status": "done",
             "evidence": "crates/gana_runtime/src/gl_camera_clusters.rs#same_geometry"

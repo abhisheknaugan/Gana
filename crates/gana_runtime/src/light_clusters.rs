@@ -56,6 +56,41 @@ pub struct ClusteredLightFrame {
 }
 
 impl ClusteredLightFrame {
+    /// Bound the GPU payload while constructing the CPU grid. The budget
+    /// includes offsets, indices and padded light records.
+    pub fn build_with_budget(
+        origin: [f32; 3],
+        cell_size: f32,
+        dimensions: [usize; 3],
+        points: &[PointLight],
+        spots: &[SpotLight],
+        byte_budget: usize,
+    ) -> Result<Self, String> {
+        let cells = dimensions
+            .iter()
+            .try_fold(1usize, |a, &b| a.checked_mul(b))
+            .filter(|&n| n > 0 && n <= 1_000_000)
+            .ok_or("Invalid light grid dimensions")?;
+        if points.len() > 4096 || spots.len() > 4096 {
+            return Err("Too many clustered lights".into());
+        }
+        let fixed_bytes =
+            (cells + 1) * 4 + (points.len() * 64).max(16) + (spots.len() * 64).max(16);
+        let reference_bytes = byte_budget
+            .checked_sub(fixed_bytes)
+            .filter(|&n| n >= 4)
+            .ok_or("Cluster light payload exceeds budget before grid construction")?;
+        let grid = LightClusters::build_with_reference_limit(
+            origin,
+            cell_size,
+            dimensions,
+            points,
+            spots,
+            (reference_bytes / 4).min(8_000_000),
+        )?;
+        Ok(Self::from_grid(grid, points, spots))
+    }
+
     /// Build a camera-centered snapshot using a cell-aligned world origin.
     pub fn around(
         camera: [f32; 3],
@@ -82,14 +117,18 @@ impl ClusteredLightFrame {
         spots: &[SpotLight],
     ) -> Result<Self, String> {
         let grid = LightClusters::build(origin, cell_size, dimensions, points, spots)?;
+        Ok(Self::from_grid(grid, points, spots))
+    }
+
+    fn from_grid(grid: LightClusters, points: &[PointLight], spots: &[SpotLight]) -> Self {
         let points = points.iter().copied().map(point_record).collect();
         let spots = spots.iter().copied().map(spot_record).collect();
-        Ok(Self {
+        Self {
             layout: grid.layout(),
             clusters: grid.pack(),
             points,
             spots,
-        })
+        }
     }
 
     /// The caller must verify that light geometry and active status are unchanged.
@@ -282,6 +321,17 @@ impl LightClusters {
         points: &[PointLight],
         spots: &[SpotLight],
     ) -> Result<Self, String> {
+        Self::build_with_reference_limit(origin, cell_size, dimensions, points, spots, 8_000_000)
+    }
+
+    fn build_with_reference_limit(
+        origin: [f32; 3],
+        cell_size: f32,
+        dimensions: [usize; 3],
+        points: &[PointLight],
+        spots: &[SpotLight],
+        reference_limit: usize,
+    ) -> Result<Self, String> {
         let count = dimensions
             .iter()
             .try_fold(1usize, |a, &b| a.checked_mul(b))
@@ -369,7 +419,7 @@ impl LightClusters {
                                 .is_none_or(|cone| cone.may_intersect(origin, cell_size, coord))
                         {
                             refs += 1;
-                            if refs > 8_000_000 {
+                            if refs > reference_limit {
                                 return Err("Light grid reference budget exceeded".into());
                             }
                             let index = grid.index(coord);
@@ -640,5 +690,32 @@ mod tests {
         frame.refresh_records(&[brighter], &[spot]).unwrap();
         assert_eq!(frame.points()[0].color_intensity[3], 30.);
         assert!(frame.refresh_records(&[], &[spot]).is_err());
+    }
+
+    #[test]
+    fn payload_budget_limits_grid_references_before_packing() {
+        let point = PointLight {
+            position: [0.5; 3],
+            radius: 0.4,
+            ..Default::default()
+        };
+        let build = |budget| {
+            ClusteredLightFrame::build_with_budget([0.; 3], 1., [2, 1, 1], &[point], &[], budget)
+        };
+        assert!(build(91).is_err());
+        assert!(build(95).is_err());
+        let frame = build(96).unwrap();
+        assert_eq!(frame.clusters().indices.len(), 1);
+        assert!(ClusteredLightFrame::build_with_budget([0.; 3], 1., [1; 3], &[], &[], 43).is_err());
+        assert!(ClusteredLightFrame::build_with_budget([0.; 3], 1., [1; 3], &[], &[], 44).is_ok());
+        assert!(ClusteredLightFrame::build_with_budget(
+            [0.; 3],
+            1.,
+            [usize::MAX, 2, 1],
+            &[],
+            &[],
+            usize::MAX
+        )
+        .is_err());
     }
 }

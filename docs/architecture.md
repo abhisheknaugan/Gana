@@ -2640,3 +2640,7 @@ Position, radius, outer cone, direction and zero-intensity changes rebuild
 membership. Failed preparation discards the GPU snapshot and cached inputs.
 The configured budget covers GPU payloads per snapshot. The retained CPU grid
 and temporary replacement allocations require additional memory.
+
+Budgeted grid construction checks fixed payload sizes before allocating cells
+and limits light references while building. The budget describes GPU payload
+bytes, excluding CPU grid storage and driver overhead.

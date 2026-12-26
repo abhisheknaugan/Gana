@@ -111,12 +111,13 @@ impl CameraClusters {
                 });
             }
         }
-        let frame = ClusteredLightFrame::build(
+        let frame = ClusteredLightFrame::build_with_budget(
             layout.origin,
             layout.cell_size,
             layout.dimensions,
             points,
             spots,
+            self.config.byte_budget,
         )?;
         let action = if let Some(existing) = gpu.as_mut().filter(|g| g.can_update(&frame)) {
             existing.update(&frame)?;
