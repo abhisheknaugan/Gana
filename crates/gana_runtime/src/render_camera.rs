@@ -40,6 +40,351 @@ pub fn render_view_matrix(
     ]
 }
 
+/// Validated perspective camera shared by visibility, terrain and shading.
+#[derive(Clone, Copy, Debug)]
+pub struct RenderCamera {
+    position: [f32; 3],
+    right: [f32; 3],
+    up: [f32; 3],
+    forward: [f32; 3],
+    near: f32,
+    far: f32,
+    viewport: [u32; 2],
+    vertical_fov: f32,
+    projection: [f32; 16],
+    view: [f32; 16],
+    view_projection: [f32; 16],
+}
+
+impl RenderCamera {
+    /// Build a level-horizon camera from a runtime follow or authored pose.
+    /// The lens FOV is in radians. At the poles the right axis is fixed.
+    pub fn from_pose(
+        pose: crate::CameraPose,
+        vertical_fov: f32,
+        viewport: [u32; 2],
+        clip: [f32; 2],
+    ) -> Result<Self, String> {
+        let normalize = |v: [f32; 3]| -> Result<[f32; 3], String> {
+            let length = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            if !length.is_finite() || length <= 1e-6 {
+                return Err("Invalid camera pose direction".into());
+            }
+            Ok(v.map(|x| x / length))
+        };
+        let forward = normalize(pose.forward)?;
+        let horizontal = forward[0].hypot(forward[2]);
+        let right = if horizontal > 1e-6 {
+            [-forward[2] / horizontal, 0., forward[0] / horizontal]
+        } else {
+            normalize([
+                -1. + forward[0] * forward[0],
+                forward[0] * forward[1],
+                forward[0] * forward[2],
+            ])?
+        };
+        let up = [
+            right[1] * forward[2] - right[2] * forward[1],
+            right[2] * forward[0] - right[0] * forward[2],
+            right[0] * forward[1] - right[1] * forward[0],
+        ];
+        Self::perspective(
+            pose.position,
+            [right, up, forward],
+            vertical_fov,
+            viewport,
+            clip,
+        )
+    }
+
+    /// Preserve the full cinematic rotation, including roll. Cinematic FOV
+    /// is authored in degrees.
+    pub fn from_cinematic_pose(
+        pose: crate::CinematicPose,
+        viewport: [u32; 2],
+        clip: [f32; 2],
+    ) -> Result<Self, String> {
+        let basis = [
+            pose.rotation.rotate_vector([-1., 0., 0.]),
+            pose.rotation.rotate_vector([0., 1., 0.]),
+            pose.rotation.rotate_vector([0., 0., 1.]),
+        ];
+        Self::perspective(
+            pose.position,
+            basis,
+            pose.vertical_fov.to_radians(),
+            viewport,
+            clip,
+        )
+    }
+
+    /// Construct a camera from a double-precision world position in the
+    /// supplied origin's current local frame.
+    pub fn from_world_position(
+        origin: gana_core::WorldOrigin,
+        position: [f64; 3],
+        basis: [[f32; 3]; 3],
+        vertical_fov: f32,
+        viewport: [u32; 2],
+        clip: [f32; 2],
+    ) -> Result<Self, String> {
+        Self::perspective(
+            origin.to_local(position)?,
+            basis,
+            vertical_fov,
+            viewport,
+            clip,
+        )
+    }
+
+    /// The basis must be orthonormal, with right cross forward pointing up.
+    /// FOV is in radians and clip depth follows OpenGL's -1 to 1 convention.
+    pub fn perspective(
+        position: [f32; 3],
+        basis: [[f32; 3]; 3],
+        vertical_fov: f32,
+        viewport: [u32; 2],
+        clip: [f32; 2],
+    ) -> Result<Self, String> {
+        let [right, up, forward] = basis;
+        let [near, far] = clip;
+        let dot = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f32>();
+        let cross = [
+            right[1] * forward[2] - right[2] * forward[1],
+            right[2] * forward[0] - right[0] * forward[2],
+            right[0] * forward[1] - right[1] * forward[0],
+        ];
+        if !position
+            .iter()
+            .chain(&right)
+            .chain(&up)
+            .chain(&forward)
+            .all(|v| v.is_finite())
+            || [right, up, forward]
+                .iter()
+                .any(|&v| (dot(v, v) - 1.).abs() > 0.001)
+            || [
+                dot(right, up),
+                dot(right, forward),
+                dot(up, forward),
+                dot(cross, up) - 1.,
+            ]
+            .iter()
+            .any(|v| v.abs() > 0.001)
+            || viewport.contains(&0)
+            || !(0.001..std::f32::consts::PI).contains(&vertical_fov)
+            || !near.is_finite()
+            || !far.is_finite()
+            || near <= 0.
+            || far <= near
+        {
+            return Err("Invalid perspective render camera".into());
+        }
+        let aspect = viewport[0] as f32 / viewport[1] as f32;
+        let f = 1. / (vertical_fov * 0.5).tan();
+        let depth = near - far;
+        let projection = [
+            f / aspect,
+            0.,
+            0.,
+            0.,
+            0.,
+            f,
+            0.,
+            0.,
+            0.,
+            0.,
+            (far + near) / depth,
+            -1.,
+            0.,
+            0.,
+            2. * far * near / depth,
+            0.,
+        ];
+        let view = render_view_matrix(position, right, up, forward);
+        let view_projection = std::array::from_fn(|index| {
+            let (column, row) = (index / 4, index % 4);
+            (0..4)
+                .map(|k| projection[k * 4 + row] * view[column * 4 + k])
+                .sum()
+        });
+        if !projection
+            .iter()
+            .chain(&view)
+            .chain(&view_projection)
+            .all(|v| v.is_finite())
+        {
+            return Err("Render camera matrix exceeds numeric limits".into());
+        }
+        Ok(Self {
+            position,
+            right,
+            up,
+            forward,
+            near,
+            far,
+            viewport,
+            vertical_fov,
+            projection,
+            view,
+            view_projection,
+        })
+    }
+
+    pub fn view_matrix(self) -> [f32; 16] {
+        self.view
+    }
+    pub fn projection_matrix(self) -> [f32; 16] {
+        self.projection
+    }
+    pub fn view_projection(self) -> [f32; 16] {
+        self.view_projection
+    }
+    pub fn forward(self) -> [f32; 3] {
+        self.forward
+    }
+    pub fn viewport(self) -> [u32; 2] {
+        self.viewport
+    }
+
+    /// Move this camera into a rebased local frame. The caller must apply the
+    /// same delta to scene geometry and lights before rendering the next frame.
+    pub fn shifted_origin(self, delta: [f32; 3]) -> Result<Self, String> {
+        let position = crate::spatial_origin::shifted_position(self.position, delta)?;
+        Self::perspective(
+            position,
+            [self.right, self.up, self.forward],
+            self.vertical_fov,
+            self.viewport,
+            [self.near, self.far],
+        )
+    }
+
+    /// Return a world-space unit ray for OpenGL normalized device coordinates.
+    /// Coordinates outside the viewport are allowed for drag operations.
+    pub fn ray_at_ndc(self, ndc: [f32; 2]) -> Option<[f32; 3]> {
+        if !ndc.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let x = ndc[0] / self.projection[0];
+        let y = ndc[1] / self.projection[5];
+        let direction: [f32; 3] =
+            std::array::from_fn(|i| self.forward[i] + self.right[i] * x + self.up[i] * y);
+        let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if !length.is_finite() || length <= 0. {
+            return None;
+        }
+        Some(direction.map(|v| v / length))
+    }
+
+    /// Return the visible portion of a picking ray, clipped to the camera's
+    /// near and far planes. The endpoints are in the camera's local world frame.
+    pub fn ray_segment_at_ndc(self, ndc: [f32; 2]) -> Option<[[f32; 3]; 2]> {
+        let direction = self.ray_at_ndc(ndc)?;
+        let depth: f32 = (0..3).map(|i| direction[i] * self.forward[i]).sum();
+        if !depth.is_finite() || depth <= 0. {
+            return None;
+        }
+        let points = [self.near, self.far].map(|plane| {
+            let distance = plane / depth;
+            std::array::from_fn(|i| self.position[i] + direction[i] * distance)
+        });
+        points
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite())
+            .then_some(points)
+    }
+
+    /// Project a world point to NDC. Points before the near plane are rejected.
+    /// X and Y may lie outside the viewport.
+    pub fn project_to_ndc(self, point: [f32; 3]) -> Option<[f32; 2]> {
+        let delta: [f32; 3] = std::array::from_fn(|i| point[i] - self.position[i]);
+        let dot = |basis: [f32; 3]| (0..3).map(|i| delta[i] * basis[i]).sum::<f32>();
+        let depth = dot(self.forward);
+        if !depth.is_finite() || depth < self.near {
+            return None;
+        }
+        let ndc = [
+            dot(self.right) * self.projection[0] / depth,
+            dot(self.up) * self.projection[5] / depth,
+        ];
+        ndc.iter().all(|v| v.is_finite()).then_some(ndc)
+    }
+
+    pub fn material_frame(
+        self,
+        lighting: gana_core::SceneLighting,
+    ) -> Result<MaterialFrame, String> {
+        MaterialFrame::from_scene_lighting(self.view_projection, self.position, lighting)
+    }
+
+    /// Select scene lights with the camera frustum and retain selection history.
+    pub fn scene_material_frame(
+        self,
+        scene: &gana_core::Scene,
+        selector: &mut crate::MaterialLightSelector,
+    ) -> Result<MaterialFrame, String> {
+        let frustum = crate::ViewFrustum::from_view_projection(self.view_projection)?;
+        MaterialFrame::from_scene(
+            self.view_projection,
+            self.position,
+            scene,
+            selector,
+            |center, radius| frustum.intersects_sphere(center, radius),
+        )
+    }
+
+    pub fn terrain_view(
+        self,
+        radius: f32,
+        max_pixels: f32,
+        max_new_chunks: usize,
+        max_instances: usize,
+    ) -> Result<WorldTerrainView, String> {
+        if !radius.is_finite()
+            || radius <= 0.
+            || !max_pixels.is_finite()
+            || max_pixels <= 0.
+            || max_instances == 0
+        {
+            return Err("Invalid world camera limits".into());
+        }
+        Ok(WorldTerrainView {
+            camera: self.position,
+            view_projection: self.view_projection,
+            radius,
+            lod: gana_core::TerrainLodView {
+                vertical_fov: self.vertical_fov,
+                viewport_height: self.viewport[1],
+                max_pixels,
+            },
+            max_new_chunks,
+            max_instances,
+        })
+    }
+
+    /// Construct an ordered world view using the same camera for terrain and shading.
+    pub fn ordered_world_view<'a>(
+        self,
+        material: &'a MaterialFrame,
+        radius: f32,
+        max_pixels: f32,
+        max_new_chunks: usize,
+        max_instances: usize,
+    ) -> Result<crate::GlOrderedWorldView<'a>, String> {
+        material.validate()?;
+        if material.eye != self.position || material.view_projection != self.view_projection {
+            return Err("Material frame does not match render camera".into());
+        }
+        Ok(crate::GlOrderedWorldView {
+            terrain: self.terrain_view(radius, max_pixels, max_new_chunks, max_instances)?,
+            forward: self.forward,
+            material,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,350 +758,5 @@ mod tests {
         assert!(camera()
             .ordered_world_view(&frame, 100., 2., 4, 1000)
             .is_ok());
-    }
-}
-
-/// Validated perspective camera shared by visibility, terrain and shading.
-#[derive(Clone, Copy, Debug)]
-pub struct RenderCamera {
-    position: [f32; 3],
-    right: [f32; 3],
-    up: [f32; 3],
-    forward: [f32; 3],
-    near: f32,
-    far: f32,
-    viewport: [u32; 2],
-    vertical_fov: f32,
-    projection: [f32; 16],
-    view: [f32; 16],
-    view_projection: [f32; 16],
-}
-
-impl RenderCamera {
-    /// Build a level-horizon camera from a runtime follow or authored pose.
-    /// The lens FOV is in radians. At the poles the right axis is fixed.
-    pub fn from_pose(
-        pose: crate::CameraPose,
-        vertical_fov: f32,
-        viewport: [u32; 2],
-        clip: [f32; 2],
-    ) -> Result<Self, String> {
-        let normalize = |v: [f32; 3]| -> Result<[f32; 3], String> {
-            let length = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-            if !length.is_finite() || length <= 1e-6 {
-                return Err("Invalid camera pose direction".into());
-            }
-            Ok(v.map(|x| x / length))
-        };
-        let forward = normalize(pose.forward)?;
-        let horizontal = forward[0].hypot(forward[2]);
-        let right = if horizontal > 1e-6 {
-            [-forward[2] / horizontal, 0., forward[0] / horizontal]
-        } else {
-            normalize([
-                -1. + forward[0] * forward[0],
-                forward[0] * forward[1],
-                forward[0] * forward[2],
-            ])?
-        };
-        let up = [
-            right[1] * forward[2] - right[2] * forward[1],
-            right[2] * forward[0] - right[0] * forward[2],
-            right[0] * forward[1] - right[1] * forward[0],
-        ];
-        Self::perspective(
-            pose.position,
-            [right, up, forward],
-            vertical_fov,
-            viewport,
-            clip,
-        )
-    }
-
-    /// Preserve the full cinematic rotation, including roll. Cinematic FOV
-    /// is authored in degrees.
-    pub fn from_cinematic_pose(
-        pose: crate::CinematicPose,
-        viewport: [u32; 2],
-        clip: [f32; 2],
-    ) -> Result<Self, String> {
-        let basis = [
-            pose.rotation.rotate_vector([-1., 0., 0.]),
-            pose.rotation.rotate_vector([0., 1., 0.]),
-            pose.rotation.rotate_vector([0., 0., 1.]),
-        ];
-        Self::perspective(
-            pose.position,
-            basis,
-            pose.vertical_fov.to_radians(),
-            viewport,
-            clip,
-        )
-    }
-
-    /// Construct a camera from a double-precision world position in the
-    /// supplied origin's current local frame.
-    pub fn from_world_position(
-        origin: gana_core::WorldOrigin,
-        position: [f64; 3],
-        basis: [[f32; 3]; 3],
-        vertical_fov: f32,
-        viewport: [u32; 2],
-        clip: [f32; 2],
-    ) -> Result<Self, String> {
-        Self::perspective(
-            origin.to_local(position)?,
-            basis,
-            vertical_fov,
-            viewport,
-            clip,
-        )
-    }
-
-    /// The basis must be orthonormal, with right cross forward pointing up.
-    /// FOV is in radians and clip depth follows OpenGL's -1 to 1 convention.
-    pub fn perspective(
-        position: [f32; 3],
-        basis: [[f32; 3]; 3],
-        vertical_fov: f32,
-        viewport: [u32; 2],
-        clip: [f32; 2],
-    ) -> Result<Self, String> {
-        let [right, up, forward] = basis;
-        let [near, far] = clip;
-        let dot = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f32>();
-        let cross = [
-            right[1] * forward[2] - right[2] * forward[1],
-            right[2] * forward[0] - right[0] * forward[2],
-            right[0] * forward[1] - right[1] * forward[0],
-        ];
-        if !position
-            .iter()
-            .chain(&right)
-            .chain(&up)
-            .chain(&forward)
-            .all(|v| v.is_finite())
-            || [right, up, forward]
-                .iter()
-                .any(|&v| (dot(v, v) - 1.).abs() > 0.001)
-            || [
-                dot(right, up),
-                dot(right, forward),
-                dot(up, forward),
-                dot(cross, up) - 1.,
-            ]
-            .iter()
-            .any(|v| v.abs() > 0.001)
-            || viewport.contains(&0)
-            || !(0.001..std::f32::consts::PI).contains(&vertical_fov)
-            || !near.is_finite()
-            || !far.is_finite()
-            || near <= 0.
-            || far <= near
-        {
-            return Err("Invalid perspective render camera".into());
-        }
-        let aspect = viewport[0] as f32 / viewport[1] as f32;
-        let f = 1. / (vertical_fov * 0.5).tan();
-        let depth = near - far;
-        let projection = [
-            f / aspect,
-            0.,
-            0.,
-            0.,
-            0.,
-            f,
-            0.,
-            0.,
-            0.,
-            0.,
-            (far + near) / depth,
-            -1.,
-            0.,
-            0.,
-            2. * far * near / depth,
-            0.,
-        ];
-        let view = render_view_matrix(position, right, up, forward);
-        let view_projection = std::array::from_fn(|index| {
-            let (column, row) = (index / 4, index % 4);
-            (0..4)
-                .map(|k| projection[k * 4 + row] * view[column * 4 + k])
-                .sum()
-        });
-        if !projection
-            .iter()
-            .chain(&view)
-            .chain(&view_projection)
-            .all(|v| v.is_finite())
-        {
-            return Err("Render camera matrix exceeds numeric limits".into());
-        }
-        Ok(Self {
-            position,
-            right,
-            up,
-            forward,
-            near,
-            far,
-            viewport,
-            vertical_fov,
-            projection,
-            view,
-            view_projection,
-        })
-    }
-
-    pub fn view_matrix(self) -> [f32; 16] {
-        self.view
-    }
-    pub fn projection_matrix(self) -> [f32; 16] {
-        self.projection
-    }
-    pub fn view_projection(self) -> [f32; 16] {
-        self.view_projection
-    }
-    pub fn forward(self) -> [f32; 3] {
-        self.forward
-    }
-    pub fn viewport(self) -> [u32; 2] {
-        self.viewport
-    }
-
-    /// Move this camera into a rebased local frame. The caller must apply the
-    /// same delta to scene geometry and lights before rendering the next frame.
-    pub fn shifted_origin(self, delta: [f32; 3]) -> Result<Self, String> {
-        let position = crate::spatial_origin::shifted_position(self.position, delta)?;
-        Self::perspective(
-            position,
-            [self.right, self.up, self.forward],
-            self.vertical_fov,
-            self.viewport,
-            [self.near, self.far],
-        )
-    }
-
-    /// Return a world-space unit ray for OpenGL normalized device coordinates.
-    /// Coordinates outside the viewport are allowed for drag operations.
-    pub fn ray_at_ndc(self, ndc: [f32; 2]) -> Option<[f32; 3]> {
-        if !ndc.iter().all(|v| v.is_finite()) {
-            return None;
-        }
-        let x = ndc[0] / self.projection[0];
-        let y = ndc[1] / self.projection[5];
-        let direction: [f32; 3] =
-            std::array::from_fn(|i| self.forward[i] + self.right[i] * x + self.up[i] * y);
-        let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
-        if !length.is_finite() || length <= 0. {
-            return None;
-        }
-        Some(direction.map(|v| v / length))
-    }
-
-    /// Return the visible portion of a picking ray, clipped to the camera's
-    /// near and far planes. The endpoints are in the camera's local world frame.
-    pub fn ray_segment_at_ndc(self, ndc: [f32; 2]) -> Option<[[f32; 3]; 2]> {
-        let direction = self.ray_at_ndc(ndc)?;
-        let depth: f32 = (0..3).map(|i| direction[i] * self.forward[i]).sum();
-        if !depth.is_finite() || depth <= 0. {
-            return None;
-        }
-        let points = [self.near, self.far].map(|plane| {
-            let distance = plane / depth;
-            std::array::from_fn(|i| self.position[i] + direction[i] * distance)
-        });
-        points
-            .iter()
-            .flatten()
-            .all(|v| v.is_finite())
-            .then_some(points)
-    }
-
-    /// Project a world point to NDC. Points before the near plane are rejected.
-    /// X and Y may lie outside the viewport.
-    pub fn project_to_ndc(self, point: [f32; 3]) -> Option<[f32; 2]> {
-        let delta: [f32; 3] = std::array::from_fn(|i| point[i] - self.position[i]);
-        let dot = |basis: [f32; 3]| (0..3).map(|i| delta[i] * basis[i]).sum::<f32>();
-        let depth = dot(self.forward);
-        if !depth.is_finite() || depth < self.near {
-            return None;
-        }
-        let ndc = [
-            dot(self.right) * self.projection[0] / depth,
-            dot(self.up) * self.projection[5] / depth,
-        ];
-        ndc.iter().all(|v| v.is_finite()).then_some(ndc)
-    }
-
-    pub fn material_frame(
-        self,
-        lighting: gana_core::SceneLighting,
-    ) -> Result<MaterialFrame, String> {
-        MaterialFrame::from_scene_lighting(self.view_projection, self.position, lighting)
-    }
-
-    /// Select scene lights with the camera frustum and retain selection history.
-    pub fn scene_material_frame(
-        self,
-        scene: &gana_core::Scene,
-        selector: &mut crate::MaterialLightSelector,
-    ) -> Result<MaterialFrame, String> {
-        let frustum = crate::ViewFrustum::from_view_projection(self.view_projection)?;
-        MaterialFrame::from_scene(
-            self.view_projection,
-            self.position,
-            scene,
-            selector,
-            |center, radius| frustum.intersects_sphere(center, radius),
-        )
-    }
-
-    pub fn terrain_view(
-        self,
-        radius: f32,
-        max_pixels: f32,
-        max_new_chunks: usize,
-        max_instances: usize,
-    ) -> Result<WorldTerrainView, String> {
-        if !radius.is_finite()
-            || radius <= 0.
-            || !max_pixels.is_finite()
-            || max_pixels <= 0.
-            || max_instances == 0
-        {
-            return Err("Invalid world camera limits".into());
-        }
-        Ok(WorldTerrainView {
-            camera: self.position,
-            view_projection: self.view_projection,
-            radius,
-            lod: gana_core::TerrainLodView {
-                vertical_fov: self.vertical_fov,
-                viewport_height: self.viewport[1],
-                max_pixels,
-            },
-            max_new_chunks,
-            max_instances,
-        })
-    }
-
-    /// Construct an ordered world view using the same camera for terrain and shading.
-    pub fn ordered_world_view<'a>(
-        self,
-        material: &'a MaterialFrame,
-        radius: f32,
-        max_pixels: f32,
-        max_new_chunks: usize,
-        max_instances: usize,
-    ) -> Result<crate::GlOrderedWorldView<'a>, String> {
-        material.validate()?;
-        if material.eye != self.position || material.view_projection != self.view_projection {
-            return Err("Material frame does not match render camera".into());
-        }
-        Ok(crate::GlOrderedWorldView {
-            terrain: self.terrain_view(radius, max_pixels, max_new_chunks, max_instances)?,
-            forward: self.forward,
-            material,
-        })
     }
 }

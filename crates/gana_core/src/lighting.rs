@@ -109,61 +109,6 @@ impl PostProcessing {
     }
 }
 
-#[cfg(test)]
-mod post_tests {
-    use super::*;
-
-    #[test]
-    fn quality_presets_preserve_tuning_and_scale_targets() {
-        let base = PostProcessing {
-            threshold: 2.,
-            strength: 1.5,
-            ..Default::default()
-        };
-        let fast = base.with_quality(RenderQuality::Performance);
-        assert!(!fast.bloom);
-        assert_eq!(fast.antialiasing, Antialiasing::FxaaLow);
-        assert_eq!(fast.target_size(1920, 1080), (1440, 810));
-        assert!(fast.needs_hdr_target());
-        assert_eq!(fast.threshold, 2.);
-        assert_eq!(fast.strength, 1.5);
-        for quality in [
-            RenderQuality::Performance,
-            RenderQuality::Balanced,
-            RenderQuality::Quality,
-        ] {
-            let post = base.with_quality(quality);
-            assert!(post.matches_quality(quality));
-            assert!(post.validate().is_ok());
-        }
-        let direct = PostProcessing {
-            bloom: false,
-            ..Default::default()
-        };
-        assert!(!direct.needs_hdr_target());
-        assert!(PostProcessing {
-            render_scale: f32::NAN,
-            ..direct
-        }
-        .validate()
-        .is_err());
-        assert!(PostProcessing {
-            render_scale: 0.49,
-            ..direct
-        }
-        .validate()
-        .is_err());
-        assert_eq!(
-            PostProcessing {
-                render_scale: f32::NAN,
-                ..direct
-            }
-            .target_size(0, -1),
-            (1, 1)
-        );
-    }
-}
-
 /// Linear RGB colors for the procedural environment and its specular response.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EnvironmentLighting {
@@ -433,5 +378,60 @@ impl SpotLight {
             return Err("Spot direction must be nonzero and within -1 to 1; cone angles must satisfy 0 <= inner < outer <= 89".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod post_tests {
+    use super::*;
+
+    #[test]
+    fn quality_presets_preserve_tuning_and_scale_targets() {
+        let base = PostProcessing {
+            threshold: 2.,
+            strength: 1.5,
+            ..Default::default()
+        };
+        let fast = base.with_quality(RenderQuality::Performance);
+        assert!(!fast.bloom);
+        assert_eq!(fast.antialiasing, Antialiasing::FxaaLow);
+        assert_eq!(fast.target_size(1920, 1080), (1440, 810));
+        assert!(fast.needs_hdr_target());
+        assert_eq!(fast.threshold, 2.);
+        assert_eq!(fast.strength, 1.5);
+        for quality in [
+            RenderQuality::Performance,
+            RenderQuality::Balanced,
+            RenderQuality::Quality,
+        ] {
+            let post = base.with_quality(quality);
+            assert!(post.matches_quality(quality));
+            assert!(post.validate().is_ok());
+        }
+        let direct = PostProcessing {
+            bloom: false,
+            ..Default::default()
+        };
+        assert!(!direct.needs_hdr_target());
+        assert!(PostProcessing {
+            render_scale: f32::NAN,
+            ..direct
+        }
+        .validate()
+        .is_err());
+        assert!(PostProcessing {
+            render_scale: 0.49,
+            ..direct
+        }
+        .validate()
+        .is_err());
+        assert_eq!(
+            PostProcessing {
+                render_scale: f32::NAN,
+                ..direct
+            }
+            .target_size(0, -1),
+            (1, 1)
+        );
     }
 }
